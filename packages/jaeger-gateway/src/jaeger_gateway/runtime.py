@@ -1156,44 +1156,61 @@ class ModularGatewayRuntime:
 
         clamped_delay = max(0.3, min(float(delay_s or 1.2), 10.0))
 
-        if plist_path is not None:
-            helper_code = (
-                "import subprocess, sys, time; "
-                "time.sleep(float(sys.argv[1])); "
-                "subprocess.run([sys.executable, '-B', '-m', 'jaeger_ai', 'stack', 'restart', 'gateway'], check=False)"
-            )
-            env = dict(os.environ)
-            env["PYTHONDONTWRITEBYTECODE"] = "1"
-            env.setdefault("JAEGER_STATE_DIR", str(self.state_dir))
-            _sub.Popen(  # noqa: S603
-                [sys.executable, "-B", "-c", helper_code, str(clamped_delay)],
-                cwd=str(self.workspace) if self.workspace.is_dir() else None,
-                env=env,
-                stdin=_sub.DEVNULL,
-                stdout=_sub.DEVNULL,
-                stderr=_sub.DEVNULL,
-                start_new_session=True,
-                close_fds=True,
-            )
-        else:
-            def _do_exec() -> None:
-                time.sleep(clamped_delay)
+        def _wait_for_active_runs_then_restart() -> None:
+            # Wait for any active chat turn to finish streaming & persist its final reply
+            # before restarting so gateway_restart never clobbers the turn that called it.
+            deadline = time.monotonic() + 20.0
+            while time.monotonic() < deadline:
+                try:
+                    busy = any(
+                        bool(self.coordinator.queue_state(sid).get("active"))
+                        for sid in list(self.coordinator._active_requests.keys())  # noqa: SLF001
+                    )
+                except Exception:  # noqa: BLE001
+                    busy = False
+                if not busy:
+                    break
+                time.sleep(0.25)
+            time.sleep(max(0.4, min(clamped_delay, 2.0)))
+            if plist_path is not None:
+                env = dict(os.environ)
+                env["PYTHONDONTWRITEBYTECODE"] = "1"
+                env.setdefault("JAEGER_STATE_DIR", str(self.state_dir))
+                _sub.Popen(  # noqa: S603
+                    [sys.executable, "-B", "-m", "jaeger_ai", "stack", "restart", "gateway"],
+                    cwd=str(self.workspace) if self.workspace.is_dir() else None,
+                    env=env,
+                    stdin=_sub.DEVNULL,
+                    stdout=_sub.DEVNULL,
+                    stderr=_sub.DEVNULL,
+                    start_new_session=True,
+                    close_fds=True,
+                )
+            else:
                 try:
                     os.execv(sys.executable, restart_argv)
                 except Exception:  # noqa: BLE001
                     os._exit(0)
 
-            threading.Thread(target=_do_exec, name="jaeger-self-restart", daemon=True).start()
+        threading.Thread(
+            target=_wait_for_active_runs_then_restart,
+            name="jaeger-self-restart",
+            daemon=True,
+        ).start()
 
         return {
             "ok": True,
             "preflight_ok": True,
             "restarting": True,
+            "deferred_until_turn_complete": True,
             "mode": restart_mode,
             "delay_s": clamped_delay,
             "reason": reason,
             "pid": os.getpid(),
-            "message": f"Pre-flight passed and SQLite WAL checkpointed; restarting Gateway ({restart_mode}) in {clamped_delay:.1f}s.",
+            "message": (
+                "Pre-flight passed and SQLite WAL checkpointed; Gateway restart is armed and will "
+                "run cleanly as soon as your final reply finishes streaming. Send your final reply now."
+            ),
         }
 
     def _live_runtime_signature(self) -> dict[str, Any]:
@@ -1218,12 +1235,16 @@ class ModularGatewayRuntime:
             "missing-tool reports, or temporary turn constraints mentioned in older chat messages):\n"
             f"- Execution mode: {self._autonomy_mode.value} (elevated={str(self._elevated_mode).lower()}, "
             f"sandbox={self.sandbox.name}, estop={str(estop).lower()})\n"
+            f"- Workspace & repos: {self.workspace} (full read/write/edit/shell access to JaegerAI and local ~/GitHub repos when in full_access mode)\n"
             f"- Live callable tools: {len(visible_tools)}/{len(all_tools)} visible "
             f"(shell={'available' if 'shell' in visible_names else 'unavailable'}, "
+            f"read_file/edit_file/write_file={'available' if 'edit_file' in visible_names else 'unavailable'}, "
             f"remote_exec={'available' if 'remote_exec' in visible_names else 'unavailable'}, "
             f"gateway_restart={'available' if 'gateway_restart' in visible_names else 'unavailable'}, "
             f"self_health={'available' if 'self_health' in visible_names else 'unavailable'})\n"
             f"- Running Gateway build: commit {commit_short} (pid {os.getpid()})\n"
+            "- Direct execution rule: NEVER claim 'I can't modify the UI/code/files myself' when your tools are available — inspect the files and perform the requested engineering, file, git, or remote work directly. "
+            "For Jaeger WebUI edits, rebuild with `bash jaeger_ai/interfaces/macos-shell/Scripts/build-main-screen.sh` (never leave `jaeger_ai/interfaces/ui/dist`), then call `gateway_restart` last (it waits for your reply to finish before restarting).\n"
             "- Single-thread continuity: Older archived topics remain searchable via `session_search` and `memory_recall`."
         )
 

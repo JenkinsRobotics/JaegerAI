@@ -51,8 +51,17 @@ class SearchReplaceEditor:
         return "aider_search_replace"
 
     def apply(self, path: Path, payload: dict) -> EditOutcome:
-        target = str(payload.get("target", ""))
-        replacement = str(payload.get("replacement", ""))
+        target = ""
+        for key in ("target", "old_string", "old_text", "search", "old"):
+            val = payload.get(key)
+            if val is not None and str(val) != "":
+                target = str(val)
+                break
+        replacement = ""
+        for key in ("replacement", "new_string", "new_text", "replace", "new"):
+            if key in payload and payload.get(key) is not None:
+                replacement = str(payload.get(key))
+                break
         replace_all = bool(payload.get("replace_all", False))
         if not target:
             return EditOutcome(False, self.name, str(path), "Empty search target.")

@@ -2702,15 +2702,22 @@ def create_gateway_app(
         if assets_dir.is_dir():
             app.router.add_static("/assets", assets_dir, follow_symlinks=False)
 
+        _NO_CACHE_HEADERS = {
+            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+            "Pragma": "no-cache",
+            "Expires": "0",
+        }
+
         async def serve_spa(request: web.Request) -> web.StreamResponse:
             rel = request.match_info.get("tail", "").lstrip("/")
             if rel:
                 cand = (ui_root / rel).resolve()
                 if ui_root in cand.parents and cand.is_file():
-                    return web.FileResponse(cand)
+                    headers = _NO_CACHE_HEADERS if rel in ("index.html", "sw.js", "manifest.webmanifest") else None
+                    return web.FileResponse(cand, headers=headers)
             index = ui_root / "index.html"
             if index.is_file():
-                return web.FileResponse(index)
+                return web.FileResponse(index, headers=_NO_CACHE_HEADERS)
             return web.Response(text="Jaeger UI bundle not built", status=503)
 
         app.router.add_get("/", serve_spa)
