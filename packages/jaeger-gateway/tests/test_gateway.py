@@ -1374,3 +1374,61 @@ async def test_mid_run_queue_live_steer_promote_and_cancel(tmp_path: Path) -> No
             assert any("[STEER] Pivot to Plan Z" in m for m in seen_messages_step2)
     finally:
         rt.close()
+
+
+@pytest.mark.asyncio
+async def test_chat_file_attachments_persist_and_inject_preview(tmp_path: Path) -> None:
+    import base64
+
+    from aiohttp.test_utils import TestClient, TestServer
+    from jaeger_gateway import GatewayAuthPolicy, GatewayStore, RunCoordinator, SessionEventHub, create_gateway_app
+
+    store = GatewayStore(tmp_path / "gw.sqlite3")
+    hub = SessionEventHub()
+    seen_prompts: list[str] = []
+
+    def executor(sid: str, prompt: str, gen: int, _hub: SessionEventHub, images: list[str] | None = None):
+        seen_prompts.append(prompt)
+        return {"text": "Got file", "ok": True}
+
+    coord = RunCoordinator(store=store, hub=hub, executor=executor)
+    app = create_gateway_app(
+        store=store,
+        coordinator=coord,
+        hub=hub,
+        auth=GatewayAuthPolicy(allow_loopback_unauthenticated=True),
+    )
+    try:
+        sid = store.create_session(title="Attach Test")["session_id"]
+        sample_src = b"def torque_nm(v):\n    return v * 1.4\n"
+        data_url = "data:text/x-python;base64," + base64.b64encode(sample_src).decode("ascii")
+
+        async with TestClient(TestServer(app)) as client:
+            # Attachment-only submit (empty prompt) succeeds and saves file on disk
+            resp = await client.post(
+                f"/v1/sessions/{sid}/runs",
+                json={
+                    "prompt": "",
+                    "files": [{"name": "motor_calc.py", "size": len(sample_src), "data": data_url}],
+                    "wait": False,
+                },
+            )
+            assert resp.status == 202
+            payload = await resp.json()
+            assert payload["ok"] is True
+            assert len(payload["attachments"]) == 1
+            saved_path = Path(payload["attachments"][0]["path"])
+            assert saved_path.is_file()
+            assert saved_path.read_bytes() == sample_src
+
+            # Wait briefly for executor to run and verify inline preview + saved path reached model
+            for _ in range(40):
+                if seen_prompts:
+                    break
+                time.sleep(0.05)
+            assert seen_prompts
+            assert "motor_calc.py" in seen_prompts[0]
+            assert "torque_nm" in seen_prompts[0]
+            assert str(saved_path) in seen_prompts[0]
+    finally:
+        coord.close()

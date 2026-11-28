@@ -131,7 +131,12 @@ export class SessionStore {
   /**
    * Write-ahead optimistic prompt submission with rollback on transport failure.
    */
-  async sendPrompt(prompt: string, requestId?: string): Promise<string> {
+  async sendPrompt(
+    prompt: string,
+    requestId?: string,
+    images?: string[],
+    files?: { name: string; size: number; data: string }[],
+  ): Promise<string> {
     const rid =
       requestId ||
       (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
@@ -159,7 +164,7 @@ export class SessionStore {
     this.emit();
 
     try {
-      await this.transport.submitRun(this.state.sessionId, prompt, rid);
+      await this.transport.submitRun(this.state.sessionId, prompt, rid, images, files);
       this.state = {
         ...this.state,
         messages: this.state.messages.map((m) =>

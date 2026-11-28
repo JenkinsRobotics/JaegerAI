@@ -1,6 +1,28 @@
+import {
+  ArrowUp,
+  Bot,
+  Brain,
+  Building2,
+  Clapperboard,
+  Compass,
+  Cpu,
+  FileText,
+  Film,
+  MessageSquare,
+  Mic,
+  Paperclip,
+  Plug,
+  SlidersHorizontal,
+  Sparkles,
+  Square,
+  Target,
+  Users,
+  Workflow,
+  Wrench,
+} from "lucide-react";
 import { useActivityRecorder } from "./ActivityHistory";
 import { notifyRunEvent, useSetting } from "./userPreferences";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ApprovalPart, ChatMessage, MessagePart, QueuedPromptItem, SessionSummary } from "@jaeger/ui-protocol";
 import { HttpSseTransport, SessionStore } from "@jaeger/ui-sdk";
 import {
@@ -27,6 +49,13 @@ import { SettingsWorkspace } from "./SettingsWorkspace";
 import { ResearchPage } from "./ResearchPage";
 import { ToolsPage } from "./ToolsPage";
 import { characterLibrary, type LibraryCharacter } from "./characters";
+import { TasksPage } from "./pages/TasksPage";
+import { YouTubePage } from "./pages/YouTubePage";
+import { MediaPage } from "./pages/MediaPage";
+import { IntegrationsPage } from "./pages/IntegrationsPage";
+import { SkillsPage } from "./pages/SkillsPage";
+import { GoalsPage } from "./pages/GoalsPage";
+import { MemoryPage } from "./pages/MemoryPage";
 
 interface GatewayRuntimeSnapshot {
   model?: string;
@@ -151,23 +180,47 @@ interface FactRow {
 const EMOTION_OPTIONS = ["warm", "focused", "happy", "curious", "calm", "concerned", "surprised"];
 
 const workspaceNavigation = [
-  { id: "chat", label: "Chat", path: "/", aliases: ["/chat"] },
-  { id: "tools", label: "Tools", path: "/tools", aliases: ["/agents"] },
-  { id: "characters", label: "Characters", path: "/characters", aliases: ["/agents/characters"] },
-  { id: "office", label: "Office", path: "/office", aliases: ["/agents/team"] },
-  { id: "tasks", label: "Tasks", path: "/tasks", aliases: ["/work", "/work/tasks"] },
-  { id: "youtube", label: "YouTube", path: "/youtube", aliases: ["/work/youtube"] },
-  { id: "studio", label: "Media Studio", path: "/studio", aliases: ["/work/studio"] },
-  { id: "media", label: "Media & Outputs", path: "/library" },
-  { id: "research", label: "Research", path: "/research" },
-  { id: "memory", label: "Memory", path: "/memory", aliases: ["/agents/knowledge"] },
-  { id: "skills", label: "Skills", path: "/skills" },
-  { id: "goals", label: "Goals", path: "/goals" },
-  { id: "integrations", label: "Integrations", path: "/integrations", aliases: ["/settings/integrations"] },
-  { id: "models", label: "Models", path: "/models", aliases: ["/settings/models"] },
-  { id: "droid", label: "Droid", path: "/droid", aliases: ["/machine", "/settings/machine"] },
-  { id: "settings", label: "Settings", path: "/settings" },
-] as const satisfies readonly { id: string; label: string; path: string; aliases?: readonly string[] }[];
+  { id: "chat", label: "Chat", path: "/", aliases: ["/chat"], group: "Workspace" },
+  { id: "office", label: "Office", path: "/office", aliases: ["/agents/team"], group: "Workspace" },
+  { id: "tasks", label: "Tasks", path: "/tasks", aliases: ["/work", "/work/tasks"], group: "Workspace" },
+  { id: "goals", label: "Goals", path: "/goals", group: "Workspace" },
+  { id: "youtube", label: "YouTube", path: "/youtube", aliases: ["/work/youtube"], group: "Studio" },
+  { id: "studio", label: "Media Studio", path: "/studio", aliases: ["/work/studio"], group: "Studio" },
+  { id: "media", label: "Media & Outputs", path: "/library", group: "Studio" },
+  { id: "research", label: "Research", path: "/research", group: "Studio" },
+  { id: "characters", label: "Characters", path: "/characters", aliases: ["/agents/characters"], group: "System" },
+  { id: "tools", label: "Tools", path: "/tools", aliases: ["/agents"], group: "System" },
+  { id: "skills", label: "Skills", path: "/skills", group: "System" },
+  { id: "memory", label: "Memory", path: "/memory", aliases: ["/agents/knowledge"], group: "System" },
+  { id: "integrations", label: "Integrations", path: "/integrations", aliases: ["/settings/integrations"], group: "System" },
+  { id: "models", label: "Models", path: "/models", aliases: ["/settings/models"], group: "System" },
+  { id: "droid", label: "Droid", path: "/droid", aliases: ["/machine", "/settings/machine"], group: "System" },
+  { id: "settings", label: "Settings", path: "/settings", group: "System" },
+] as const satisfies readonly { id: string; label: string; path: string; aliases?: readonly string[]; group: string }[];
+
+const NAV_GROUPS = ["Workspace", "Studio", "System"] as const;
+
+function navIconFor(id: WorkspaceView): ReactNode {
+  const props = { size: 15, strokeWidth: 1.8, "aria-hidden": true as const };
+  switch (id) {
+    case "chat": return <MessageSquare {...props} />;
+    case "office": return <Building2 {...props} />;
+    case "tasks": return <Workflow {...props} />;
+    case "goals": return <Target {...props} />;
+    case "youtube": return <Clapperboard {...props} />;
+    case "studio": return <SlidersHorizontal {...props} />;
+    case "media": return <Film {...props} />;
+    case "research": return <Compass {...props} />;
+    case "characters": return <Users {...props} />;
+    case "tools": return <Wrench {...props} />;
+    case "skills": return <Sparkles {...props} />;
+    case "memory": return <Brain {...props} />;
+    case "integrations": return <Plug {...props} />;
+    case "models": return <Cpu {...props} />;
+    case "droid": return <Bot {...props} />;
+    default: return null;
+  }
+}
 
 type WorkspaceView = typeof workspaceNavigation[number]["id"];
 
@@ -221,6 +274,19 @@ function transcriptMessages(sessionId: string, page: HistoryPage): ChatMessage[]
 
 export interface JaegerAppProps {
   baseUrl?: string;
+}
+
+type ActivityPart = Extract<MessagePart, {type: "thinking" | "tool"}>;
+function groupChatParts(parts: MessagePart[]) {
+  const groups: { start: number; activity?: ActivityPart[] }[] = [];
+  parts.forEach((part, start) => {
+    if (part.type === "thinking" || part.type === "tool") {
+      const previous = groups.at(-1)?.activity;
+      if (previous) previous.push(part);
+      else groups.push({start, activity: [part]});
+    } else groups.push({start});
+  });
+  return groups;
 }
 
 export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
@@ -292,6 +358,10 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
   }, [rightSidebarOpen]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [prompt, setPrompt] = useState("");
+  const [pendingImages, setPendingImages] = useState<string[]>([]);   // data URLs, sent with the next message
+  const [pendingFiles, setPendingFiles] = useState<{ name: string; size: number; dataUrl: string }[]>([]); // non-image attachments, sent with the next message
+  const [dragActive, setDragActive] = useState(false);
+  const anyFileInputRef = useRef<HTMLInputElement | null>(null);
   const [liveReasoning, setLiveReasoning] = useState(() => readPreference("jaeger.chat.liveReasoning") === "on");
   const [liveTools, setLiveTools] = useState(() => readPreference("jaeger.chat.liveTools") === "on");
   useEffect(() => savePreference("jaeger.chat.liveReasoning", liveReasoning ? "on" : "off"), [liveReasoning]);
@@ -317,18 +387,12 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
   const [mcpServers, setMcpServers] = useState<McpServerRow[]>([]);
   const [workflows, setWorkflows] = useState<WorkflowRow[]>([]);
   const [episodes, setEpisodes] = useState<Array<{ episode_id: string; title: string; stage: string; assigned_role: string; owner_approved: boolean; timeline_clips: StudioClip[] }>>([]);
-  const [newEpTitle, setNewEpTitle] = useState("");
   const [dryRunResult, setDryRunResult] = useState<string>("");
   const [dryRunBusy, setDryRunBusy] = useState(false);
 
   const [learning, setLearning] = useState<LearningRow[]>([]);
-  const [learningQuery, setLearningQuery] = useState("");
   const [goals, setGoals] = useState<GoalRow[]>([]);
-  const [newGoalTitle, setNewGoalTitle] = useState("");
-  const [newGoalDomain, setNewGoalDomain] = useState<"youtube" | "business" | "minecraft">("youtube");
   const [facts, setFacts] = useState<FactRow[]>([]);
-  const [factKey, setFactKey] = useState("");
-  const [factVal, setFactVal] = useState("");
 
   const [models, setModels] = useState<Array<{ id: string }>>([]);
   const [activeModel, setActiveModel] = useState("");
@@ -354,12 +418,6 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
   const [droidBusy, setDroidBusy] = useState(false);
   const [droidPreview, setDroidPreview] = useState(false);
   const droidEpochRef = useRef(0);
-  const [mcpNewName, setMcpNewName] = useState("");
-  const [mcpNewUrl, setMcpNewUrl] = useState("");
-  const [mcpAetherUrl, setMcpAetherUrl] = useState("http://127.0.0.1:8780/mcp");
-  const [mcpAetherToken, setMcpAetherToken] = useState("");
-  const [mcpPresetBusy, setMcpPresetBusy] = useState("");
-  const [mcpNotice, setMcpNotice] = useState("");
   const [topicNotice, setTopicNotice] = useState("");
   const [topicBusy, setTopicBusy] = useState(false);
   const [queuedPrompts, setQueuedPrompts] = useState<QueuedPromptItem[]>([]);
@@ -730,7 +788,6 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
       void fetchJson(`${baseUrl}/v1/media/archive`).then((d) => setMediaArchive(d.items ?? []));
     } else if (dest === "memory") {
       void fetchJson(`${baseUrl}/v1/memory/facts`).then((d) => setFacts(d.facts ?? []));
-      setLearningQuery("");
       void fetchJson(`${baseUrl}/v1/memory/learning`).then((d) => setLearning(d.entries ?? []));
     } else if (dest === "goals") {
       void fetchJson(`${baseUrl}/v1/memory/goals`).then((d) => setGoals(d.goals ?? []));
@@ -927,13 +984,68 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
     document.addEventListener("visibilitychange",acquire);
     return () => {active=false;document.removeEventListener("visibilitychange",acquire);void lock?.release();};
   }, [sending,keepAwake]);
+  const readAsDataUrl = (f: File): Promise<string> =>
+    new Promise((resolve) => {
+      const r = new FileReader();
+      r.onload = () => resolve(String(r.result || ""));
+      r.onerror = () => resolve("");
+      r.readAsDataURL(f);
+    });
+
+  const addImageFiles = async (files: File[]) => {
+    const MAX_SIDE = 896;
+    const read = async (f: File): Promise<string | null> => {
+      if (typeof createImageBitmap === "function") {
+        try {
+          const bmp = await createImageBitmap(f);
+          try {
+            const k = Math.min(1, MAX_SIDE / Math.max(bmp.width, bmp.height));
+            const c = document.createElement("canvas");
+            c.width = Math.max(1, Math.round(bmp.width * k));
+            c.height = Math.max(1, Math.round(bmp.height * k));
+            const ctx = c.getContext("2d");
+            if (ctx) {
+              ctx.drawImage(bmp, 0, 0, c.width, c.height);
+              return c.toDataURL("image/jpeg", 0.85);
+            }
+          } finally { bmp.close(); }
+        } catch { /* Fall back to raw data URL */ }
+      }
+      const fallback = await readAsDataUrl(f);
+      return fallback || null;
+    };
+    const urls = (await Promise.all(files.map(read))).filter((u): u is string => !!u);
+    if (urls.length) setPendingImages((prev) => [...prev, ...urls].slice(0, 6));
+  };
+
+  const MAX_FILE_BYTES = 25 * 1024 * 1024;
+  const addAnyFiles = async (files: File[]) => {
+    const accepted: { name: string; size: number; dataUrl: string }[] = [];
+    for (const f of files.slice(0, 6)) {
+      if (f.size > MAX_FILE_BYTES) continue;
+      const dataUrl = await readAsDataUrl(f);
+      if (dataUrl) accepted.push({ name: f.name || "file", size: f.size, dataUrl });
+    }
+    if (accepted.length) setPendingFiles((prev) => [...prev, ...accepted].slice(0, 6));
+  };
+
+  const addMixedFiles = async (files: File[]) => {
+    const imgs = files.filter((f) => f.type.startsWith("image/"));
+    const rest = files.filter((f) => !f.type.startsWith("image/"));
+    if (imgs.length) await addImageFiles(imgs);
+    if (rest.length) await addAnyFiles(rest);
+  };
+
   const sendPrompt = async (voiceText?: string, mode: "auto" | "queue" | "steer" = "auto") => {
     const text = (voiceText ?? prompt).trim();
+    const imgs = voiceText ? [] : pendingImages;
+    const files = voiceText ? [] : pendingFiles;
+    const hasAttachments = imgs.length > 0 || files.length > 0;
     const isMidRunAction = sending || mode === "queue" || mode === "steer";
     const readyToSubmit = isMidRunAction
       ? historyState !== "loading" && Boolean(activeSessionId)
       : historyState === "ready";
-    if (!text || sendingRef.current || !readyToSubmit) {
+    if ((!text && !hasAttachments) || sendingRef.current || !readyToSubmit) {
       if (voiceText && text) setPrompt((draft) => draft.trim() ? `${draft} ${text}` : text);
       return false;
     }
@@ -948,11 +1060,21 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
       setHistoryError("");
       setTopicNotice("");
 
+      const filePayload = files.length
+        ? files.map((f) => ({ name: f.name, size: f.size, data: f.dataUrl }))
+        : undefined;
+      const fallbackCaption = files.length
+        ? `Attached ${files.map((f) => f.name).join(", ")}`
+        : imgs.length === 1
+          ? "Attached 1 image"
+          : `Attached ${imgs.length} images`;
+      const effectiveText = text || fallbackCaption;
+
       if (mode === "steer" && sending) {
         const resp = await fetch(`${baseUrl}/v1/sessions/${encodeURIComponent(activeSessionId)}/steer`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ prompt: text }),
+          body: JSON.stringify({ prompt: effectiveText }),
         });
         const data = (await resp.json().catch(() => ({}))) as Record<string, any>;
         if (!resp.ok || data.ok === false) {
@@ -970,25 +1092,35 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
         const resp = await fetch(`${baseUrl}/v1/sessions/${encodeURIComponent(activeSessionId)}/runs`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ prompt: text, request_id: rid, multitask_strategy: "enqueue" }),
+          body: JSON.stringify({
+            prompt: text,
+            request_id: rid,
+            multitask_strategy: "enqueue",
+            ...(imgs.length ? { images: imgs } : {}),
+            ...(filePayload?.length ? { files: filePayload } : {}),
+          }),
         });
         const data = (await resp.json().catch(() => ({}))) as Record<string, any>;
         if (!resp.ok || data.ok === false) {
           throw new Error(String(data.error || `Could not queue message (${resp.status}).`));
         }
+        if (imgs.length) setPendingImages([]);
+        if (files.length) setPendingFiles([]);
         if (Array.isArray(data.queue)) {
           setQueuedPrompts(data.queue);
         } else {
-          setQueuedPrompts((prev) => [...prev, { request_id: String(data.request_id || rid), prompt: text }]);
+          setQueuedPrompts((prev) => [...prev, { request_id: String(data.request_id || rid), prompt: effectiveText }]);
         }
         return true;
       }
 
-      await store.sendPrompt(text);
+      await store.sendPrompt(effectiveText, undefined, imgs.length ? imgs : undefined, filePayload);
+      if (imgs.length) setPendingImages([]);
+      if (files.length) setPendingFiles([]);
       void refreshSystem();
       return true;
     } catch (failure) {
-      setPrompt((current) => current ? `${current} ${text}` : text);
+      if (text) setPrompt((current) => current ? `${current} ${text}` : text);
       setHistoryError(failure instanceof Error ? failure.message : "Could not send the message.");
       return false;
     } finally {
@@ -1415,7 +1547,7 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
 
   return (
     <div
-      className="jg-ushell"
+      className="jg-ushell" data-destination={dest}
       data-testid="jaeger-modular-app"
       data-left-open={leftSidebarOpen ? "true" : "false"}
       data-right-open={rightSidebarOpen ? "true" : "false"}
@@ -1553,23 +1685,29 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
 
         {leftSidebarTab === "workspace" ? (
           <nav className="jg-ushell__rail" aria-label="Destinations">
-            {workspaceNavigation
-              .filter((item) => item.id !== "settings")
-              .map((item) => (
-                <a
-                  key={item.id}
-                  className="jg-ushell__rail-btn"
-                  href={item.path}
-                  aria-current={dest === item.id ? "page" : undefined}
-                  onClick={(event) => {
-                    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-                    event.preventDefault();
-                    setDest(item.id);
-                  }}
-                >
-                  <span>{item.label}</span>
-                </a>
-              ))}
+            {NAV_GROUPS.map((group) => (
+              <div key={group} className="jg-ushell__rail-group">
+                <div className="jg-ushell__rail-heading">{group}</div>
+                {workspaceNavigation
+                  .filter((item) => item.id !== "settings" && item.group === group)
+                  .map((item) => (
+                    <a
+                      key={item.id}
+                      className="jg-ushell__rail-btn"
+                      href={item.path}
+                      aria-current={dest === item.id ? "page" : undefined}
+                      onClick={(event) => {
+                        if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+                        event.preventDefault();
+                        setDest(item.id);
+                      }}
+                    >
+                      <span className="jg-ushell__rail-icon">{navIconFor(item.id)}</span>
+                      <span>{item.label}</span>
+                    </a>
+                  ))}
+              </div>
+            ))}
           </nav>
         ) : (
           <div className="jg-ushell__sidebar-tracker">
@@ -1870,13 +2008,7 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
                   <ApprovalCard key={approval.approvalId} approval={approval} onDecision={handleApproval} disabled={decidingApproval !== undefined} />
                 ))}
                 {messages.length === 0 && historyState === "ready" ? (
-                  <div className="jg-card" style={{ maxWidth: 680, margin: "28px auto" }}>
-                    <h3 style={{ marginTop: 0 }}>Jaeger Command Center</h3>
-                    <p style={{ color: "var(--jg-text-secondary)", marginBottom: 0 }}>
-                      Conversation is an interface to your persistent AI mind. Ask Jaeger to run YouTube research, edit code,
-                      manage your business team, or check on its autonomous world state — all under your 32 GB resource budget.
-                    </p>
-                  </div>
+                  <h2 className="jg-chat-welcome">What’s on your mind?</h2>
                 ) : (
                   messages.map((m) => {
                     const live = sending && m === messages.at(-1) && m.role === "assistant";
@@ -1891,20 +2023,25 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
                         <div style={{ fontSize: 11, fontWeight: 600, color: "var(--jg-text-muted)", marginBottom: 6 }}>
                           {m.role === "user" ? "You" : "Jaeger"}
                         </div>
-                        {m.parts.map((part, idx) => {
-                          const newest = idx === m.parts.length - 1;
-                          if (part.type === "thinking") {
-                            return <ThinkingDisclosure key={idx} part={part} autoOpen={liveReasoning && live && newest} />;
+                        {groupChatParts(m.parts).map(({start, activity}, index) => {
+                          const idx = start;
+                          const part = m.parts[idx];
+                          if (activity) {
+                            const failed = activity.filter(p => p.type === "tool" && p.status === "failed").length;
+                            const following = live && start + activity.length === m.parts.length;
+                            return <details key={index} className="jg-turn-activity" open={following && (liveReasoning || liveTools) || undefined}>
+                              <summary>{following ? "Working" : "Activity"} · {activity.length} {activity.length === 1 ? "step" : "steps"}{failed ? ` · ${failed} failed` : ""}</summary>
+                              {activity.map((item, offset) => item.type === "thinking"
+                                ? <ThinkingDisclosure key={offset} part={item} autoOpen={following && liveReasoning && start + offset === m.parts.length - 1} />
+                                : <ToolCallCard key={offset} part={item} autoOpen={liveTools && live && (start + offset >= toolBatchStart || item.status === "running")} />)}
+                            </details>;
                           }
-                          if (part.type === "tool") {
-                            const inCurrentBatch = idx >= toolBatchStart;
-                            return <ToolCallCard key={idx} part={part} autoOpen={liveTools && live && (inCurrentBatch || part.status === "running")} />;
-                          }
+                          if (part.type === "tool" || part.type === "thinking") return null;
                           if (part.type === "approval") {
-                            return <ApprovalCard key={idx} approval={part} onDecision={handleApproval} />;
+                            return <ApprovalCard key={index} approval={part} onDecision={handleApproval} />;
                           }
                           const streaming = m === messages.at(-1) && m.role === "assistant" && runStatus === "running";
-                          return <StreamingMarkdown key={idx} text={part.text} streaming={streaming} />;
+                          return <StreamingMarkdown key={index} text={part.text} streaming={streaming} />;
                         })}
                       </article>
                     );
@@ -1936,19 +2073,7 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
                   onWake={wakeDroid}
                 />
               )}
-              <div className="jg-live-details" role="group" aria-label="Live stream details">
-                <label><input type="checkbox" checked={liveReasoning} onChange={(event) => setLiveReasoning(event.target.checked)} /> Live reasoning</label>
-                <label><input type="checkbox" checked={liveTools} onChange={(event) => setLiveTools(event.target.checked)} /> Live tool details</label>
-                {topicNotice && <span role="status" className="jg-muted">{topicNotice}</span>}
-              </div>
-              {contextUsage === "on" && <ContextXrayBar
-                usedTokens={estTokens}
-                maxTokens={32768}
-                hostTotalGb={resources.host_total_gb}
-                hostAvailableGb={resources.host_available_gb}
-                activeModel={health.model || activeModel}
-              />}
-
+              {topicNotice && <span role="status" className="jg-muted">{topicNotice}</span>}
               {queuedPrompts.length > 0 && (
                 <div className="jg-queue-tray" role="region" aria-label="Queued messages">
                   <div className="jg-queue-head">
@@ -1984,19 +2109,97 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
               )}
 
               <form
-                className="jg-composer"
+                className={`jg-composer ${dragActive ? "is-drag-active" : ""}`}
                 onSubmit={(e) => {
                   e.preventDefault();
                   void sendPrompt(undefined, sending ? "queue" : "auto");
                 }}
+                onDragOver={(e) => {
+                  if (e.dataTransfer.types.includes("Files")) {
+                    e.preventDefault();
+                    if (!dragActive) setDragActive(true);
+                  }
+                }}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragActive(false);
+                }}
+                onDrop={(e) => {
+                  setDragActive(false);
+                  const all = Array.from(e.dataTransfer.files);
+                  if (all.length) {
+                    e.preventDefault();
+                    void addMixedFiles(all);
+                  }
+                }}
               >
+                <input
+                  ref={anyFileInputRef}
+                  type="file"
+                  aria-label="Choose files or images to attach"
+                  multiple
+                  hidden
+                  onChange={(e) => {
+                    const picked = Array.from(e.target.files ?? []);
+                    if (picked.length) void addMixedFiles(picked);
+                    e.target.value = "";
+                  }}
+                />
+                {(pendingImages.length > 0 || pendingFiles.length > 0) && (
+                  <div className="jg-attachments-tray" aria-label="Pending attachments">
+                    {pendingImages.length > 0 && (
+                      <div className="jg-pending-images">
+                        {pendingImages.map((src, i) => (
+                          <span key={i} className="jg-pending-image">
+                            <img src={src} alt={`attachment ${i + 1}`} />
+                            <button
+                              type="button"
+                              className="jg-btn jg-attachment-remove"
+                              aria-label={`Remove image attachment ${i + 1}`}
+                              title="Remove"
+                              onClick={() => setPendingImages((p) => p.filter((_, k) => k !== i))}
+                            >
+                              ×
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    {pendingFiles.length > 0 && (
+                      <div className="jg-pending-files">
+                        {pendingFiles.map((f, i) => (
+                          <span key={`${f.name}-${i}`} className="jg-pending-file" title={`${f.name} (${Math.max(1, Math.round(f.size / 1024))} KB)`}>
+                            <FileText size={13} aria-hidden="true" />
+                            <span className="jg-pending-file-name">{f.name}</span>
+                            <span className="jg-pending-file-size">{Math.max(1, Math.round(f.size / 1024))} KB</span>
+                            <button
+                              type="button"
+                              className="jg-attachment-file-remove"
+                              aria-label={`Remove file ${f.name}`}
+                              title="Remove"
+                              onClick={() => setPendingFiles((p) => p.filter((_, k) => k !== i))}
+                            >
+                              ×
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
                 <textarea
                   rows={1}
                   aria-label="Message Jaeger"
+                  onPaste={(event) => {
+                    const all = Array.from(event.clipboardData?.files ?? []);
+                    if (all.length) {
+                      event.preventDefault();
+                      void addMixedFiles(all);
+                    }
+                  }}
                   onKeyDown={event => {
                     if (event.nativeEvent.isComposing || event.key !== "Enter" || event.shiftKey) return;
                     if (event.altKey) {
-                      if (sending && prompt.trim()) {
+                      if (sending && (prompt.trim() || pendingImages.length || pendingFiles.length)) {
                         event.preventDefault();
                         void sendPrompt(undefined, "steer");
                       }
@@ -2010,50 +2213,41 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
                   value={prompt}
                   ref={composerRef}
                   placeholder={
-                    sending
-                      ? "Queue a follow-up (Enter) or steer Jaeger mid-run (Alt+Enter)..."
-                      : "Command Jaeger or your business team... (Cmd+K for quick actions)"
+                    dragActive
+                      ? "Drop files or images to attach…"
+                      : sending
+                        ? "Add a follow-up, drop files, or Alt+Enter to steer…"
+                        : "Message Jaeger… (attach, paste, or drop files)"
                   }
                   onChange={(e) => setPrompt(e.target.value)}
                 />
                 <div className="jg-composer-actions">
-                  {sending ? (
-                    <>
-                      <button
-                        type="button"
-                        className="jg-btn"
-                        disabled={!prompt.trim() || historyState === "loading"}
-                        title="Inject into Jaeger's active run immediately (Alt+Enter)"
-                        onClick={() => void sendPrompt(undefined, "steer")}
-                      >
-                        Steer
-                      </button>
-                      <button
-                        type="submit"
-                        className="jg-btn jg-btn-primary"
-                        disabled={!prompt.trim() || historyState === "loading"}
-                        title="Queue to run next after current turn completes (Enter)"
-                      >
-                        Queue
-                      </button>
-                      <button
-                        type="button"
-                        className="jg-btn jg-btn-danger"
-                        disabled={stopBusy}
-                        title="Stop current run cleanly"
-                        onClick={() => void stopActiveRun()}
-                      >
-                        {stopBusy ? "Stopping…" : "Stop"}
-                      </button>
-                    </>
-                  ) : (
-                    <button type="submit" className="jg-btn jg-btn-primary" disabled={!prompt.trim() || historyState !== "ready"}>
-                      Send
-                    </button>
-                  )}
-                </div>
-              </form>
-              <div className="jg-composer-meta">
+                  <button
+                    type="button"
+                    className="jg-btn"
+                    aria-label="Attach files or images"
+                    title="Attach files or images (or paste / drag & drop)"
+                    onClick={() => anyFileInputRef.current?.click()}
+                  >
+                    <Paperclip aria-hidden="true" size={18} />
+                  </button>
+                  <details className="jg-run-info">
+                    <summary aria-label="Model and stream settings">{health.model || activeModel || "Run details"}</summary>
+                    <div className="jg-run-popover">
+              <div className="jg-live-details" role="group" aria-label="Live stream details">
+                <label><input type="checkbox" checked={liveReasoning} onChange={(event) => setLiveReasoning(event.target.checked)} /> Live reasoning</label>
+                <label><input type="checkbox" checked={liveTools} onChange={(event) => setLiveTools(event.target.checked)} /> Live tool details</label>
+              </div>
+              {contextUsage === "on" && <ContextXrayBar
+                usedTokens={estTokens}
+                maxTokens={32768}
+                hostTotalGb={resources.host_total_gb}
+                hostAvailableGb={resources.host_available_gb}
+                activeModel={health.model || activeModel}
+              />}
+
+                    </div>
+                  </details>
                 <div className="jg-approval-picker" ref={approvalMenuRef}>
                   <button
                     type="button"
@@ -2101,10 +2295,47 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
                     </div>
                   )}
                 </div>
-                {(health.model || activeModel) && (
-                  <span className="jg-composer-model">{health.model || activeModel}</span>
-                )}
-              </div>
+                  {dest === "chat" && <button type="button" className="jg-btn jg-voice-shortcut" aria-label="Open Droid voice" title="Open Droid voice" onClick={() => setDest("droid")}><Mic size={19}/></button>}
+                  {sending ? (
+                    <>
+                      <button
+                        type="button"
+                        className="jg-btn"
+                        disabled={(!prompt.trim() && pendingImages.length === 0 && pendingFiles.length === 0) || historyState === "loading"}
+                        title="Inject into Jaeger's active run immediately (Alt+Enter)"
+                        onClick={() => void sendPrompt(undefined, "steer")}
+                      >
+                        Steer
+                      </button>
+                      <button
+                        type="submit"
+                        className="jg-btn jg-btn-primary"
+                        disabled={(!prompt.trim() && pendingImages.length === 0 && pendingFiles.length === 0) || historyState === "loading"}
+                        title="Queue to run next after current turn completes (Enter)"
+                      >
+                        Queue
+                      </button>
+                      <button
+                        type="button"
+                        className="jg-btn jg-btn-danger"
+                        disabled={stopBusy}
+                        title="Stop current run cleanly"
+                        onClick={() => void stopActiveRun()}
+                      >
+                        <Square size={15} fill="currentColor" aria-hidden="true"/><span className="jg-visually-hidden">{stopBusy ? "Stopping…" : "Stop"}</span>
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="submit"
+                      className="jg-btn jg-btn-primary"
+                      disabled={(!prompt.trim() && pendingImages.length === 0 && pendingFiles.length === 0) || historyState !== "ready"}
+                    >
+                      <ArrowUp size={20} aria-hidden="true"/><span className="jg-visually-hidden">Send</span>
+                    </button>
+                  )}
+                </div>
+              </form>
             </div>
 
             </div>
@@ -2113,134 +2344,15 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
         {dest === "research" && <ResearchPage baseUrl={baseUrl} />}
 
         {dest === "tasks" && (
-          <div className="jg-content jg-workspace-page">
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <h3 style={{ margin: 0 }}>Durable Business & Engineering Workflows</h3>
-              <button
-                type="button"
-                className="jg-btn jg-btn-primary"
-                onClick={async () => {
-                  await fetch(`${baseUrl}/v1/workflows`, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({
-                      name: "YouTube Channel Production Run",
-                      steps: [
-                        { id: "research", name: "Analyze Playlist & Trends" },
-                        { id: "script", name: "Draft Video Script", depends_on: ["research"] },
-                        { id: "publish", name: "Human Approval & Publish", depends_on: ["script"], requires_approval: true },
-                      ],
-                    }),
-                  });
-                  const r = await fetch(`${baseUrl}/v1/workflows`);
-                  if (r.ok) setWorkflows((await r.json()).workflows ?? []);
-                }}
-              >
-                + Launch YouTube Pipeline
-              </button>
-            </div>
-            {workflows.length === 0 ? (
-              <div className="jg-card">No active workflow runs yet. Launch a YouTube pipeline or run Safe Dry-Run above.</div>
-            ) : (
-              workflows.map((w) => (
-                <div key={w.run_id} className="jg-card">
-                  <div style={{ display: "flex", justifyContent: "space-between" }}>
-                    <strong>{w.name}</strong>
-                    <span className="jg-pill">{w.status}</span>
-                  </div>
-                  <div className="jg-muted" style={{ marginTop: 6 }}>
-                    Run ID: {w.run_id} · Steps: {w.total_steps} · Ready: {w.next_ready.join(", ") || "none"}
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
+          <TasksPage baseUrl={baseUrl} workflows={workflows} onWorkflowsChange={setWorkflows} />
         )}
 
         {dest === "youtube" && (
-          <div className="jg-content jg-workspace-page">
-            <div className="jg-card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                <strong>YouTube Channel Episodes (32 GB Phased Pipeline)</strong>
-                <span className="jg-pill">Owner Approval Required to Publish</span>
-              </div>
-              <form
-                style={{ display: "flex", gap: 8 }}
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  if (!newEpTitle.trim()) return;
-                  const r = await fetch(`${baseUrl}/v1/youtube/episodes`, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ title: newEpTitle.trim(), target_duration_s: 480 }),
-                  });
-                  if (r.ok) {
-                    setNewEpTitle("");
-                    const d = await fetchJson(`${baseUrl}/v1/youtube/episodes`);
-                    setEpisodes(d.episodes ?? []);
-                  }
-                }}
-              >
-                <input
-                  className="jg-input"
-                  value={newEpTitle}
-                  placeholder="New YouTube episode title (e.g. Ep 01: 24/7 Local Autonomous Droid)..."
-                  onChange={(e) => setNewEpTitle(e.target.value)}
-                />
-                <button type="submit" className="jg-btn jg-btn-primary">+ Create Episode</button>
-              </form>
-              {episodes.map((ep) => (
-                <div
-                  key={ep.episode_id}
-                  style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "6px 0", borderTop: "1px solid var(--jg-border-subtle)" }}
-                >
-                  <div>
-                    <strong>{ep.title}</strong>
-                    <div className="jg-muted">Stage: {ep.stage} · Lead: {ep.assigned_role} · Clips: {ep.timeline_clips?.length ?? 0}</div>
-                  </div>
-                  <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                    <button
-                      type="button"
-                      className="jg-btn-ghost"
-                      onClick={async () => {
-                        const d = await fetchJson(`${baseUrl}/v1/youtube/episodes/${encodeURIComponent(ep.episode_id)}/otio?fps=24`);
-                        if (d.otio) {
-                          const blob = new Blob([JSON.stringify(d.otio, null, 2)], { type: "application/json" });
-                          const url = URL.createObjectURL(blob);
-                          const a = document.createElement("a");
-                          a.href = url;
-                          a.download = `${ep.episode_id}.otio`;
-                          a.click();
-                          URL.revokeObjectURL(url);
-                        }
-                      }}
-                    >
-                      Export .otio
-                    </button>
-                    {!ep.owner_approved ? (
-                      <button
-                        type="button"
-                        className="jg-btn"
-                        onClick={async () => {
-                          await fetch(`${baseUrl}/v1/youtube/episodes/${encodeURIComponent(ep.episode_id)}/advance`, {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({ stage: "ready_to_publish", owner_approved: true, approval_note: "Approved in Studio UI" }),
-                          });
-                          const d = await fetchJson(`${baseUrl}/v1/youtube/episodes`);
-                          setEpisodes(d.episodes ?? []);
-                        }}
-                      >
-                        Approve to Publish
-                      </button>
-                    ) : (
-                      <span className="jg-pill">Approved</span>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
+          <YouTubePage
+            baseUrl={baseUrl}
+            episodes={episodes}
+            onEpisodesChange={(next) => setEpisodes(next as typeof episodes)}
+          />
         )}
 
         {dest === "studio" && (
@@ -2252,35 +2364,14 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
               dryRunBusy={dryRunBusy}
             />
             {dryRunResult && (
-              <div className="jg-card">
+              <div className="jg-card jg-glass-card">
                 <strong>Safe-Mode Dry-Run Result:</strong> <span className="jg-muted">{dryRunResult}</span>
               </div>
             )}
           </div>
         )}
 
-        {dest === "media" && (
-          <div className="jg-content jg-workspace-page">
-            <div className="jg-card">
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <strong>Timestamped Media Archive (Capture → Archive → Edit)</strong>
-                <span className="jg-pill">{mediaArchive.length} clips</span>
-              </div>
-              {mediaArchive.length === 0 ? (
-                <div className="jg-muted" style={{ marginTop: 6 }}>
-                  No archived clips yet. Camera, screen, and Minecraft captures indexed via <code>/v1/media/archive</code> appear here.
-                </div>
-              ) : (
-                mediaArchive.map((item) => (
-                  <div key={item.asset_id} style={{ display: "flex", justifyContent: "space-between", padding: "6px 0", borderTop: "1px solid var(--jg-border-subtle)" }}>
-                    <span><strong>[{item.kind}]</strong> {item.scene_description || item.source_path}</span>
-                    <span className="jg-pill">{item.is_reconstructed ? "Reconstructed" : "Genuine"}</span>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        )}
+        {dest === "media" && <MediaPage items={mediaArchive} />}
 
         {dest === "office" && (
           <OfficeWorkspace
@@ -2293,311 +2384,24 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
 
         {dest === "tools" && <ToolsPage baseUrl={baseUrl} />}
 
-        {dest === "skills" && (
-          <div className="jg-content jg-workspace-page">
-              <div className="jg-card">
-                <h4 style={{ marginTop: 0 }}>Installed Skills (Hermes Skills Guard)</h4>
-                {skills.length === 0 ? (
-                  <div className="jg-muted">No skills discovered yet.</div>
-                ) : (
-                  skills.map((s) => (
-                    <div key={s.path} style={{ display: "flex", justifyContent: "space-between", padding: "6px 0", borderBottom: "1px solid var(--jg-border-subtle)" }}>
-                      <span>{s.name}</span>
-                      <span className="jg-pill">{s.security_verdict || "scanned"}</span>
-                    </div>
-                  ))
-                )}
-              </div>
-          </div>
-        )}
+        {dest === "skills" && <SkillsPage skills={skills} />}
 
         {dest === "integrations" && (
-          <div className="jg-content jg-workspace-page" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-              <div className="jg-card">
-                <h4 style={{ marginTop: 0, marginBottom: 8 }}>One-Click Ecosystem MCP Presets</h4>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 10 }}>
-                  <div className="jg-card" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                      <strong>Aether Studio &amp; Aether-CAD</strong>
-                      <span className="jg-pill">streamable_http</span>
-                    </div>
-                    <div className="jg-muted" style={{ fontSize: 12 }}>
-                      17 CAD part/assembly tools + viewport PNG visual inspection (`:8780`).
-                    </div>
-                    <input
-                      className="jg-input"
-                      aria-label="Aether Studio MCP URL"
-                      placeholder="http://127.0.0.1:8780/mcp"
-                      value={mcpAetherUrl}
-                      onChange={(e) => setMcpAetherUrl(e.target.value)}
-                    />
-                    <input
-                      className="jg-input"
-                      type="password"
-                      aria-label="Aether Studio Bearer Token"
-                      placeholder="Agent Connection Bearer Token (optional)"
-                      value={mcpAetherToken}
-                      onChange={(e) => setMcpAetherToken(e.target.value)}
-                    />
-                    <button
-                      type="button"
-                      className="jg-btn jg-btn-primary"
-                      disabled={mcpPresetBusy !== ""}
-                      onClick={async () => {
-                        setMcpPresetBusy("aether_studio");
-                        setMcpNotice("");
-                        try {
-                          const r = await fetch(`${baseUrl}/v1/mcp/servers`, {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({
-                              preset: "aether_studio",
-                              url: mcpAetherUrl.trim() || "http://127.0.0.1:8780/mcp",
-                              bearer_token: mcpAetherToken.trim() || undefined,
-                              connect: true,
-                            }),
-                          });
-                          const d = await r.json();
-                          if (r.ok) {
-                            setMcpServers(d.servers ?? []);
-                            setMcpAetherToken("");
-                            setMcpNotice("Saved Aether Studio MCP preset.");
-                          } else {
-                            setMcpNotice(d.error || "Could not add Aether Studio preset.");
-                          }
-                        } catch {
-                          setMcpNotice("Gateway unreachable.");
-                        } finally {
-                          setMcpPresetBusy("");
-                        }
-                      }}
-                    >
-                      {mcpPresetBusy === "aether_studio" ? "Connecting…" : "Connect Aether Studio"}
-                    </button>
-                  </div>
-
-                  <div className="jg-card" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                      <strong>REA (Reverse Engineer Anything)</strong>
-                      <span className="jg-pill">stdio</span>
-                    </div>
-                    <div className="jg-muted" style={{ fontSize: 12 }}>
-                      Bridges Ghidra, Hopper, JADX, Electron &amp; APK binary analysis via <code>npx -y rea-agents mcp</code>.
-                    </div>
-                    <button
-                      type="button"
-                      className="jg-btn"
-                      style={{ marginTop: "auto" }}
-                      disabled={mcpPresetBusy !== ""}
-                      onClick={async () => {
-                        setMcpPresetBusy("rea");
-                        setMcpNotice("");
-                        try {
-                          const r = await fetch(`${baseUrl}/v1/mcp/servers`, {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({ preset: "rea", connect: true }),
-                          });
-                          const d = await r.json();
-                          if (r.ok) {
-                            setMcpServers(d.servers ?? []);
-                            setMcpNotice("Saved REA MCP preset.");
-                          } else {
-                            setMcpNotice(d.error || "Could not add REA preset.");
-                          }
-                        } catch {
-                          setMcpNotice("Gateway unreachable.");
-                        } finally {
-                          setMcpPresetBusy("");
-                        }
-                      }}
-                    >
-                      {mcpPresetBusy === "rea" ? "Connecting…" : "Connect REA"}
-                    </button>
-                  </div>
-                </div>
-                {mcpNotice && (
-                  <div className="jg-muted" role="status" style={{ fontSize: 12, marginTop: 8 }}>
-                    {mcpNotice}
-                  </div>
-                )}
-              </div>
-
-              <div className="jg-card">
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-                  <h4 style={{ margin: 0 }}>Live MCP Servers (Aether / REA / Resolve / Blender)</h4>
-                  <button
-                    type="button"
-                    className="jg-btn-ghost"
-                    onClick={async () => {
-                      const r = await fetch(`${baseUrl}/v1/mcp/reload`, { method: "POST" });
-                      if (r.ok) setMcpServers((await r.json()).servers ?? []);
-                    }}
-                  >
-                    Hot-Reload
-                  </button>
-                </div>
-                <form
-                  style={{ display: "flex", gap: 6, marginBottom: 8 }}
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    if (!mcpNewName.trim() || !mcpNewUrl.trim()) return;
-                    const r = await fetch(`${baseUrl}/v1/mcp/servers`, {
-                      method: "POST",
-                      headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({ name: mcpNewName.trim(), transport: "streamable_http", url: mcpNewUrl.trim(), connect: true }),
-                    });
-                    if (r.ok) {
-                      setMcpNewName("");
-                      setMcpNewUrl("");
-                      setMcpServers((await r.json()).servers ?? []);
-                    }
-                  }}
-                >
-                  <input className="jg-input" placeholder="Name (e.g. aether_studio)" value={mcpNewName} onChange={(e) => setMcpNewName(e.target.value)} />
-                  <input className="jg-input" placeholder="HTTP MCP URL" value={mcpNewUrl} onChange={(e) => setMcpNewUrl(e.target.value)} />
-                  <button type="submit" className="jg-btn">+ Connect</button>
-                </form>
-                {mcpServers.length === 0 ? (
-                  <div className="jg-muted">No external MCP servers configured in ~/.jaeger/mcp_servers.json yet.</div>
-                ) : (
-                  mcpServers.map((m) => (
-                    <div key={m.name} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, padding: "6px 0", borderBottom: "1px solid var(--jg-border-subtle)" }}>
-                      <span>{m.name} ({m.transport})</span>
-                      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                        <span className="jg-pill">{m.connected ? `Connected (${m.tools_count})` : "Offline"}</span>
-                        <button
-                          type="button"
-                          className="jg-btn-ghost"
-                          style={{ fontSize: 11.5 }}
-                          onClick={async () => {
-                            const r = await fetch(`${baseUrl}/v1/mcp/servers/${encodeURIComponent(m.name)}`, { method: "DELETE" });
-                            if (r.ok) setMcpServers((await r.json()).servers ?? []);
-                          }}
-                        >
-                          Remove
-                        </button>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-          </div>
+          <IntegrationsPage baseUrl={baseUrl} servers={mcpServers} onServersChange={setMcpServers} />
         )}
 
         {dest === "goals" && (
-          <div className="jg-content jg-workspace-page">
-            <div className="jg-card">
-              <h3 style={{ marginTop: 0 }}>Persistent Multi-Day Goals (Business & Idle Minecraft Life)</h3>
-              <form
-                style={{ display: "flex", gap: 8, marginBottom: 10 }}
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  if (!newGoalTitle.trim()) return;
-                  await fetch(`${baseUrl}/v1/memory/goals`, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ domain: newGoalDomain, title: newGoalTitle.trim(), priority: newGoalDomain === "minecraft" ? 3 : 1 }),
-                  });
-                  setNewGoalTitle("");
-                  const r = await fetch(`${baseUrl}/v1/memory/goals`);
-                  if (r.ok) setGoals((await r.json()).goals ?? []);
-                }}
-              >
-                <select className="jg-input" style={{ width: 150 }} value={newGoalDomain} onChange={(e) => setNewGoalDomain(e.target.value as "youtube" | "business" | "minecraft")}>
-                  <option value="youtube">YouTube</option>
-                  <option value="business">Business</option>
-                  <option value="minecraft">Minecraft (Idle)</option>
-                </select>
-                <input className="jg-input" placeholder="Add persistent goal (survives reboots)..." value={newGoalTitle} onChange={(e) => setNewGoalTitle(e.target.value)} />
-                <button type="submit" className="jg-btn jg-btn-primary">Add Goal</button>
-              </form>
-              {goals.length === 0 ? (
-                <div className="jg-muted">No persistent goals yet — add a YouTube milestone or idle Minecraft project!</div>
-              ) : (
-                goals.map((g) => (
-                  <div key={g.goal_id} style={{ display: "flex", justifyContent: "space-between", padding: "6px 0", borderBottom: "1px solid var(--jg-border-subtle)" }}>
-                    <span><strong>[{g.domain}]</strong> {g.title}</span>
-                    <span className="jg-pill">P{g.priority} · {g.status}</span>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
+          <GoalsPage baseUrl={baseUrl} goals={goals} onGoalsChange={setGoals} />
         )}
 
         {dest === "memory" && (
-          <div className="jg-content jg-workspace-page">
-            <div className="jg-card">
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                <h3 style={{ margin: 0 }}>Memory 2.0 Learning Inspector (Cascading Forget)</h3>
-                <input
-                  className="jg-input"
-                  style={{ maxWidth: 260 }}
-                  placeholder="Recall search..."
-                  value={learningQuery}
-                  onChange={async (e) => {
-                    const q = e.target.value;
-                    setLearningQuery(q);
-                    const r = await fetch(`${baseUrl}/v1/memory/learning?q=${encodeURIComponent(q)}`);
-                    if (r.ok) setLearning((await r.json()).entries ?? []);
-                  }}
-                />
-              </div>
-              <div style={{ marginTop: 10 }}>
-                {learning.length === 0 ? (
-                  <div className="jg-muted">No learned memories matched.</div>
-                ) : (
-                  learning.map((entry) => (
-                    <div key={entry.entry_id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 0", borderBottom: "1px solid var(--jg-border-subtle)", gap: 10 }}>
-                      <div>
-                        <span className="jg-pill">{entry.scope}</span>{" "}
-                        <span>{entry.content}</span>
-                      </div>
-                      <button
-                        type="button"
-                        className="jg-btn-ghost"
-                        onClick={async () => {
-                          await fetch(`${baseUrl}/v1/memory/learning/${encodeURIComponent(entry.entry_id)}?cascade=true`, { method: "DELETE" });
-                          setLearning((prev) => prev.filter((x) => x.entry_id !== entry.entry_id));
-                        }}
-                      >
-                        Forget
-                      </button>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
-
-            <form
-              className="jg-card"
-              style={{ display: "flex", gap: 8 }}
-              onSubmit={async (e) => {
-                e.preventDefault();
-                if (!factKey.trim()) return;
-                await fetch(`${baseUrl}/v1/memory/facts`, {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ key: factKey.trim(), value: factVal.trim() }),
-                });
-                setFactKey("");
-                setFactVal("");
-                const r = await fetch(`${baseUrl}/v1/memory/facts`);
-                if (r.ok) setFacts((await r.json()).facts ?? []);
-              }}
-            >
-              <input className="jg-input" placeholder="Fact key" value={factKey} onChange={(e) => setFactKey(e.target.value)} />
-              <input className="jg-input" placeholder="Fact value" value={factVal} onChange={(e) => setFactVal(e.target.value)} />
-              <button type="submit" className="jg-btn jg-btn-primary">Remember</button>
-            </form>
-            {facts.map((f) => (
-              <div key={`${f.subject}:${f.key}`} className="jg-card" style={{ display: "flex", justifyContent: "space-between" }}>
-                <span><strong>{f.key}</strong>: {f.value}</span>
-                <span className="jg-pill">{f.subject}</span>
-              </div>
-            ))}
-          </div>
+          <MemoryPage
+            baseUrl={baseUrl}
+            learning={learning}
+            facts={facts}
+            onLearningChange={setLearning}
+            onFactsChange={setFacts}
+          />
         )}
 
         {dest === "settings" && (

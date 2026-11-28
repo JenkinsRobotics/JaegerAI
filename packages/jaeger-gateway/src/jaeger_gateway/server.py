@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import binascii
 import json
 import math
 import os
+import re
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -182,7 +185,7 @@ def create_gateway_app(
         request[ACTOR_KEY] = decision.actor
         return await handler(request)
 
-    app = web.Application(middlewares=[auth_middleware])
+    app = web.Application(middlewares=[auth_middleware], client_max_size=40 * 1024 * 1024)
 
     async def health(_request: web.Request) -> web.Response:
         extra = await asyncio.to_thread(runtime_info) if runtime_info is not None else {}
@@ -326,6 +329,99 @@ def create_gateway_app(
         rows = store.list_messages(scope, limit=61, latest=True, before_id=before, include_presentation=True)
         return web.json_response({"ok": True, "messages": rows[-60:], "has_older": len(rows) > 60, "after_seq": cursor})
 
+    MAX_RUN_IMAGES = 6
+    MAX_RUN_IMAGE_BYTES = 4 * 1024 * 1024   # per image, after base64 decode
+    MAX_RUN_FILES = 6
+    MAX_RUN_FILE_BYTES = 25 * 1024 * 1024   # per file, after base64 decode
+    MAX_INLINE_TEXT_BYTES = 256 * 1024
+    MAX_INLINE_TEXT_CHARS = 6000
+    _TEXT_FILE_EXTS = frozenset({
+        ".txt", ".md", ".markdown", ".json", ".yaml", ".yml", ".toml", ".ini", ".cfg",
+        ".csv", ".tsv", ".log", ".xml", ".html", ".htm", ".css", ".js", ".jsx", ".ts", ".tsx",
+        ".py", ".rs", ".go", ".c", ".cc", ".cpp", ".h", ".hpp", ".ino", ".java", ".kt", ".swift",
+        ".sh", ".zsh", ".bash", ".sql", ".env", ".gitignore", ".dockerfile", ".gcode", ".scad",
+    })
+
+    def _uploads_root() -> Path:
+        raw_db = getattr(store, "_db_path", None)
+        if raw_db and str(raw_db) != ":memory:":
+            base = Path(str(raw_db)).expanduser().resolve().parent / "uploads"
+        else:
+            base = Path(tempfile.gettempdir()) / "jaeger_uploads"
+        base.mkdir(parents=True, exist_ok=True)
+        return base
+
+    def _save_run_files(sid: str, raw: Any) -> list[dict[str, Any]]:
+        """Persist owner-attached chat files safely under uploads/<sid>/ and extract bounded text previews."""
+        if not isinstance(raw, list):
+            return []
+        safe_sid = re.sub(r"[^A-Za-z0-9._-]+", "_", sid or "session")[:80] or "session"
+        session_dir = _uploads_root() / safe_sid
+        session_dir.mkdir(parents=True, exist_ok=True)
+        saved: list[dict[str, Any]] = []
+        stamp = int(time.time() * 1000)
+        for idx, item in enumerate(raw[:MAX_RUN_FILES]):
+            if not isinstance(item, dict):
+                continue
+            orig_name = Path(str(item.get("name") or f"attachment_{idx + 1}")).name
+            safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", orig_name).strip("._") or f"attachment_{idx + 1}"
+            raw_data = str(item.get("data") or item.get("dataUrl") or "").strip()
+            if not raw_data:
+                continue
+            b64_payload = raw_data.split(",", 1)[1] if raw_data.startswith("data:") and "," in raw_data else raw_data
+            b64_payload = b64_payload.strip()
+            if not b64_payload:
+                continue
+            try:
+                file_bytes = base64.b64decode(b64_payload, validate=True)
+            except (ValueError, binascii.Error):
+                continue
+            if not file_bytes or len(file_bytes) > MAX_RUN_FILE_BYTES:
+                continue
+            dest = session_dir / f"{stamp}_{idx}_{safe_name[:120]}"
+            dest.write_bytes(file_bytes)
+            excerpt = ""
+            ext = Path(safe_name).suffix.lower()
+            if len(file_bytes) <= MAX_INLINE_TEXT_BYTES and (ext in _TEXT_FILE_EXTS or b"\x00" not in file_bytes[:4096]):
+                try:
+                    decoded = file_bytes.decode("utf-8")
+                    if decoded.strip():
+                        excerpt = decoded[:MAX_INLINE_TEXT_CHARS]
+                        if len(decoded) > MAX_INLINE_TEXT_CHARS:
+                            excerpt += "\n... [truncated; full file saved on disk]"
+                except UnicodeDecodeError:
+                    excerpt = ""
+            saved.append({
+                "name": orig_name,
+                "size": len(file_bytes),
+                "path": str(dest),
+                "excerpt": excerpt,
+            })
+        return saved
+
+    def _clean_image_list(raw: Any) -> list[str]:
+        """Owner-supplied images for one run: base64 JPEG/PNG payloads, capped in count and size."""
+        if not isinstance(raw, list):
+            return []
+        out: list[str] = []
+        for item in raw[:MAX_RUN_IMAGES]:
+            if not isinstance(item, str):
+                continue
+            data = item.split(",", 1)[1] if item.startswith("data:") and "," in item else item
+            data = data.strip()
+            if not data:
+                continue
+            try:
+                raw_bytes = base64.b64decode(data, validate=True)
+            except (ValueError, binascii.Error):
+                continue
+            if not raw_bytes or len(raw_bytes) > MAX_RUN_IMAGE_BYTES:
+                continue
+            if not (raw_bytes[:3] == b"\xff\xd8\xff" or raw_bytes[:8] == b"\x89PNG\r\n\x1a\n"):
+                continue   # only real JPEG/PNG bytes go to the vision model
+            out.append(base64.b64encode(raw_bytes).decode("ascii"))
+        return out
+
     async def submit_run(request: web.Request) -> web.Response:
         sid = request.match_info["session_id"]
         guard = _external_session_guard(request, sid)
@@ -335,8 +431,27 @@ def create_gateway_app(
             return web.json_response({"ok": False, "error": "session not found"}, status=404)
         body = await request.json()
         prompt = str(body.get("prompt") or "").strip()
-        if not prompt:
+        images = _clean_image_list(body.get("images"))
+        saved_files = _save_run_files(sid, body.get("files"))
+        if not prompt and not images and not saved_files:
             return web.json_response({"ok": False, "error": "prompt is required"}, status=400)
+        if not prompt:
+            if saved_files and images:
+                prompt = "Please inspect the attached images and files."
+            elif saved_files:
+                prompt = "Please inspect the attached file(s)."
+            else:
+                prompt = "Please inspect the attached image(s)."
+        if saved_files:
+            attachment_blocks: list[str] = []
+            for f in saved_files:
+                kb = max(1, round(f["size"] / 1024))
+                header = f"[Attached file: {f['name']} ({kb} KB) — saved at {f['path']}]"
+                if f["excerpt"]:
+                    attachment_blocks.append(f"{header}\n```\n{f['excerpt']}\n```")
+                else:
+                    attachment_blocks.append(header)
+            prompt = f"{prompt}\n\n" + "\n\n".join(attachment_blocks)
         req_id = body.get("request_id")
         strategy = str(body.get("multitask_strategy") or "enqueue")
         if strategy.strip().lower() == "steer":
@@ -346,6 +461,7 @@ def create_gateway_app(
             rid, fut = coordinator.submit(
                 sid, prompt, request_id=req_id, multitask_strategy=strategy,
                 owner_schedule_proposal_allowed=_owner_local_only(request),
+                images=images,
             )
         except (RequestConflictError, RuntimeError) as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=409)
@@ -354,7 +470,13 @@ def create_gateway_app(
             return web.json_response({"ok": True, "request_id": rid, "result": res})
         q_state = coordinator.queue_state(sid)
         return web.json_response(
-            {"ok": True, "request_id": rid, "status": "queued", "queue": q_state["queue"]},
+            {
+                "ok": True,
+                "request_id": rid,
+                "status": "queued",
+                "queue": q_state["queue"],
+                "attachments": [{"name": f["name"], "size": f["size"], "path": f["path"]} for f in saved_files],
+            },
             status=202,
         )
 

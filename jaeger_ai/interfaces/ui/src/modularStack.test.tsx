@@ -377,4 +377,70 @@ describe("100% Modular @jaeger/ui-* Frontend Stack", () => {
     fireEvent.click(screen.getByText("Safe Dry-Run"));
     expect(onDryRun).toHaveBeenCalled();
   });
+
+  it("@jaeger/ui-features: attaches non-image files, enables attachment-only send, and renders modular workspace pages", async () => {
+    window.localStorage.clear();
+    window.history.pushState(null, "", "/");
+    const calls: Array<{ url: string; method: string; body?: string }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method || "GET";
+        calls.push({ url, method, body: typeof init?.body === "string" ? init.body : undefined });
+        if (url.includes("/v1/chat/session")) {
+          return { ok: true, json: async () => ({ session: { session_id: "sess-attach" } }) };
+        }
+        if (url.includes("/messages")) {
+          return { ok: true, json: async () => ({ messages: [], has_older: false, after_seq: 0 }) };
+        }
+        if (url.includes("/v1/sessions/sess-attach/events")) {
+          return await new Promise<Response>((_, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+          });
+        }
+        if (url.includes("/v1/sessions/sess-attach/queue")) {
+          return { ok: true, json: async () => ({ ok: true, active: false, queue: [] }) };
+        }
+        if (url.includes("/v1/sessions/sess-attach/runs") && method === "POST") {
+          return { ok: true, json: async () => ({ ok: true, request_id: "req_att1", status: "queued" }) };
+        }
+        if (url.includes("/v1/mcp/servers")) {
+          return { ok: true, json: async () => ({ servers: [{ name: "aether_studio", transport: "streamable_http", connected: true, tools_count: 17 }] }) };
+        }
+        return { ok: true, json: async () => ({ sessions: [], tools: [], workflows: [], facts: [], models: [], all_green: true }) };
+      }),
+    );
+
+    render(<JaegerApp />);
+    const fileInput = await screen.findByLabelText("Choose files or images to attach");
+    const sampleFile = new File(["print('hello jaeger')\n"], "servo_controller.py", { type: "text/x-python" });
+    fireEvent.change(fileInput, { target: { files: [sampleFile] } });
+
+    expect(await screen.findByText("servo_controller.py")).toBeTruthy();
+
+    // Send button is enabled even with empty prompt when a file is attached
+    const sendBtn = screen.getByRole("button", { name: "Send" });
+    expect((sendBtn as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(sendBtn);
+
+    await vi.waitFor(() => {
+      expect(
+        calls.some(
+          (c) =>
+            c.url.includes("/v1/sessions/sess-attach/runs") &&
+            c.method === "POST" &&
+            c.body?.includes("servo_controller.py"),
+        ),
+      ).toBe(true);
+    });
+
+    // Navigate to modular Integrations page and verify Jenkins Robotics preset + live server render
+    fireEvent.click(screen.getByRole("link", { name: "Integrations" }));
+    expect(await screen.findByText("Integrations & MCP Servers")).toBeTruthy();
+    expect(await screen.findByText("Aether Studio & Aether-CAD")).toBeTruthy();
+    expect(await screen.findByText("Connected (17)")).toBeTruthy();
+
+    vi.unstubAllGlobals();
+  });
 });

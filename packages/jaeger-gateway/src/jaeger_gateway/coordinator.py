@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import threading
 import time
 from collections import deque
@@ -16,7 +17,7 @@ from jaeger_loop.primitives import MailPriority, TurnMailbox
 from .store import GatewayStore
 from .stream import SessionEventHub
 
-RunExecutor = Callable[[str, str, int, SessionEventHub], Mapping[str, Any]]
+RunExecutor = Callable[[str, str, int, SessionEventHub, list[str]], Mapping[str, Any]]
 OWNER_SCHEDULE_PROPOSAL_ALLOWED: ContextVar[bool] = ContextVar("owner_schedule_proposal_allowed", default=False)
 
 
@@ -29,6 +30,7 @@ class _QueuedRun:
     enqueued_at: float = field(default_factory=time.time)
     start_guard: Callable[[], bool] | None = None
     owner_schedule_proposal_allowed: bool = False
+    images: list[str] = field(default_factory=list)   # base64 JPEG/PNG for the vision model
 
 
 class RunCoordinator:
@@ -50,6 +52,11 @@ class RunCoordinator:
         self._store = store
         self._hub = hub
         self._executor = executor
+        # Image-aware executors accept the run's images as a 5th positional arg; older ones take 4.
+        try:
+            self._executor_takes_images = len(inspect.signature(executor).parameters) >= 5
+        except (TypeError, ValueError):
+            self._executor_takes_images = True
         self._lock = threading.Lock()
         self._doorbell = threading.Condition(self._lock)
         self._queues: dict[str, deque[_QueuedRun]] = {}
@@ -233,6 +240,7 @@ class RunCoordinator:
         multitask_strategy: str = "enqueue",
         start_guard: Callable[[], bool] | None = None,
         owner_schedule_proposal_allowed: bool = False,
+        images: list[str] | None = None,
     ) -> tuple[str, Future[Mapping[str, Any]]]:
         """Admit a request idempotently with LangGraph-style multitask strategy (enqueue|reject|interrupt)."""
         strat = (multitask_strategy or "enqueue").strip().lower()
@@ -264,6 +272,7 @@ class RunCoordinator:
             future=fut,
             start_guard=start_guard,
             owner_schedule_proposal_allowed=owner_schedule_proposal_allowed,
+            images=list(images or []),
         )
         with self._doorbell:
             self._queues.setdefault(session_id, deque()).append(item)
@@ -310,7 +319,10 @@ class RunCoordinator:
             else:
                 token = OWNER_SCHEDULE_PROPOSAL_ALLOWED.set(item.owner_schedule_proposal_allowed)
                 try:
-                    result = dict(self._executor(item.session_id, item.prompt, gen, self._hub))
+                    if self._executor_takes_images:
+                        result = dict(self._executor(item.session_id, item.prompt, gen, self._hub, item.images))
+                    else:
+                        result = dict(self._executor(item.session_id, item.prompt, gen, self._hub))
                 finally:
                     OWNER_SCHEDULE_PROPOSAL_ALLOWED.reset(token)
             content = str(result.get("content") or "")

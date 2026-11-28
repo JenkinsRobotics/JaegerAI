@@ -56,30 +56,12 @@ export function ReturnBriefingBanner({
   const latestAction = briefing.recent_actions?.[0];
 
   return (
-    <div
-      className="jg-card"
-      role="region"
-      aria-label="While you were away briefing"
-      style={{
-        margin: "8px 16px 0",
-        padding: "10px 14px",
-        display: "flex",
-        justifyContent: "space-between",
-        alignItems: "center",
-        gap: 12,
-        flexWrap: "wrap",
-      }}
-    >
-      <div style={{ display: "flex", flexDirection: "column", gap: 3, minWidth: 220, flex: 1 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-          <strong style={{ fontSize: 13 }}>While you were away</strong>
-          {approvalsCount > 0 && (
-            <span className="jg-pill">{approvalsCount} approval(s) waiting</span>
-          )}
-          {actionsCount > 0 && (
-            <span className="jg-pill">{actionsCount} self-action(s)</span>
-          )}
-        </div>
+    <details className="jg-return-briefing" aria-label="While you were away briefing" open={approvalsCount > 0 || undefined}>
+      <summary>
+        <strong>While you were away</strong> ·{" "}
+        <span>{approvalsCount ? `${approvalsCount} awaiting approval` : `${actionsCount} updates`}</span>
+      </summary>
+      <div>
         <div className="jg-muted" style={{ fontSize: 12.5 }}>
           {latestAction
             ? `[${latestAction.kind ?? "auto"}] ${latestAction.summary ?? ""}`
@@ -102,6 +84,6 @@ export function ReturnBriefingBanner({
           Dismiss
         </button>
       </div>
-    </div>
+    </details>
   );
 }
