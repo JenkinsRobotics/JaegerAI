@@ -21,12 +21,14 @@ from jaeger_contracts import (
     AutonomyMode,
     DecisionKind,
     PolicyPort,
+    PolicyVerdict,
     SandboxPort,
     SandboxProfile,
     ToolResult,
 )
 
 ToolHandler = Callable[[Mapping[str, Any]], ToolResult]
+ApprovalHandler = Callable[[ActionProposal, PolicyVerdict], bool]
 
 
 @dataclass
@@ -63,6 +65,7 @@ class ToolRegistry:
         policy: PolicyPort | None = None,
         sandbox: SandboxPort | None = None,
         autonomy_mode: AutonomyMode = AutonomyMode.WORKSPACE_SANDBOX,
+        approval_handler: ApprovalHandler | None = None,
         name: str = "jaeger_tools",
     ) -> None:
         self._name = name
@@ -70,7 +73,12 @@ class ToolRegistry:
         self._policy = policy
         self._sandbox = sandbox
         self._autonomy_mode = autonomy_mode
+        self._approval_handler = approval_handler
         self._tools: dict[str, ToolSpec] = {}
+
+    def set_approval_handler(self, handler: ApprovalHandler | None) -> None:
+        """Install an interactive blocking approval handler (hermes-agent approval_gateway_wait pattern)."""
+        self._approval_handler = handler
 
     @property
     def name(self) -> str:
@@ -140,7 +148,25 @@ class ToolRegistry:
                 sandboxed=self._sandbox is not None,
             )
             verdict = self._policy.evaluate(proposal)
-            if not verdict.is_authorized:
+            if verdict.decision == DecisionKind.REQUIRE_APPROVAL and self._approval_handler is not None:
+                approved = False
+                try:
+                    approved = bool(self._approval_handler(proposal, verdict))
+                except Exception as exc:
+                    return ToolResult(
+                        tool_name=tool_name,
+                        ok=False,
+                        error=f"[require_approval] Approval wait failed: {exc}",
+                        metadata={"decision": verdict.decision.value, "policy_name": verdict.policy_name},
+                    )
+                if not approved:
+                    return ToolResult(
+                        tool_name=tool_name,
+                        ok=False,
+                        error=f"[denied] Owner denied or timed out approval for {tool_name}: {verdict.reason}",
+                        metadata={"decision": "deny", "policy_name": verdict.policy_name},
+                    )
+            elif not verdict.is_authorized:
                 return ToolResult(
                     tool_name=tool_name,
                     ok=False,
@@ -158,15 +184,26 @@ class ToolRegistry:
     def register_shell_tool(self, *, allow_network: bool = False, timeout_s: float = 30.0) -> None:
         """Register a Policy+Sandbox-gated shell tool."""
         def _run_shell(args: Mapping[str, Any]) -> ToolResult:
-            cmd = str(args.get("command") or "")
+            cmd = str(args.get("command") or args.get("cmd") or "")
+            raw_cwd = str(args.get("cwd") or "").strip()
+            run_cwd = self._workspace
+            if raw_cwd:
+                cand = Path(raw_cwd).expanduser()
+                cand = cand.resolve() if cand.is_absolute() else (self._workspace / cand).resolve()
+                if cand.is_dir() and (
+                    self._autonomy_mode == AutonomyMode.FULL_ACCESS
+                    or cand == self._workspace
+                    or self._workspace in cand.parents
+                ):
+                    run_cwd = cand
             argv: list[str] = ["/bin/sh", "-c", cmd]
             if self._sandbox is not None:
-                profile = SandboxProfile(workspace=self._workspace, allow_network=allow_network)
+                profile = SandboxProfile(workspace=run_cwd, allow_network=allow_network)
                 spec = self._sandbox.prepare(argv, profile)
                 argv = list(spec.argv)
             proc = subprocess.run(
                 argv,
-                cwd=str(self._workspace),
+                cwd=str(run_cwd),
                 capture_output=True,
                 text=True,
                 timeout=timeout_s,
@@ -182,8 +219,12 @@ class ToolRegistry:
 
         self.register(ToolSpec(
             name="shell",
-            description="Execute a shell command inside the workspace sandbox.",
-            schema={"type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]},
+            description="Execute a shell command (full host access in full_access mode; workspace-scoped otherwise). Accepts optional `cwd`.",
+            schema={
+                "type": "object",
+                "properties": {"command": {"type": "string"}, "cwd": {"type": "string"}},
+                "required": ["command"],
+            },
             handler=_run_shell,
             tier="write_local",
             read_only=False,

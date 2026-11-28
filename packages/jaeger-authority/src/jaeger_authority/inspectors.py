@@ -258,7 +258,11 @@ class BoundaryAndSecretsInspector:
                     resolved == root or root in resolved.parents
                     for root in self._allowed_roots
                 )
-                if not in_ws and not in_tmp and not in_allowed:
+                owner_full_access = (
+                    proposal.autonomy_mode == AutonomyMode.FULL_ACCESS
+                    and is_owner_actor(proposal.actor)
+                )
+                if not in_ws and not in_tmp and not in_allowed and not owner_full_access:
                     return PolicyVerdict(
                         DecisionKind.REQUIRE_APPROVAL,
                         f"Write target {resolved} escapes workspace {ws}.",

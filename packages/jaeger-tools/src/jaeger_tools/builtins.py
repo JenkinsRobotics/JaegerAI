@@ -23,7 +23,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Mapping
 
-from jaeger_contracts import SandboxProfile, ToolResult
+from jaeger_contracts import AutonomyMode, SandboxProfile, ToolResult
 
 from .editors import ApplyPatchEditor, SearchReplaceEditor, lint_guarded_edit
 from .registry import ToolRegistry, ToolSpec
@@ -31,13 +31,29 @@ from .repomap import build_repo_map
 from .web_search import web_search as run_web_search
 
 
-def _safe_resolve(workspace: Path, raw_path: str, *, extra_read_roots: tuple[Path, ...] = ()) -> Path:
+def _safe_resolve(
+    workspace: Path,
+    raw_path: str,
+    *,
+    extra_read_roots: tuple[Path, ...] = (),
+    allow_outside_workspace: bool = False,
+) -> Path:
     p = Path(raw_path).expanduser()
     resolved = p.resolve() if p.is_absolute() else (workspace / p).resolve()
+    if allow_outside_workspace:
+        return resolved
     allowed = (workspace.resolve(), *(r.expanduser().resolve() for r in extra_read_roots))
     if any(resolved == root or root in resolved.parents for root in allowed):
         return resolved
     raise PermissionError(f"Path {raw_path!r} escapes allowed workspace roots")
+
+
+def _first_arg(args: Mapping[str, Any], *keys: str) -> str:
+    for key in keys:
+        val = args.get(key)
+        if val is not None and str(val).strip():
+            return str(val).strip()
+    return ""
 
 
 def register_builtin_tools(
@@ -65,12 +81,15 @@ def register_builtin_tools(
         registry.register_shell_tool(allow_network=allow_network, timeout_s=shell_timeout_s)
         registered.append("shell")
 
+    def _full_access() -> bool:
+        return getattr(registry, "_autonomy_mode", None) == AutonomyMode.FULL_ACCESS
+
     # 2. read_file (paged line reader)
     def _read_file(args: Mapping[str, Any]) -> ToolResult:
-        raw = str(args.get("path") or "").strip()
+        raw = _first_arg(args, "path", "file_path", "TargetFile")
         if not raw:
             return ToolResult("read_file", False, error="path is required")
-        target = _safe_resolve(ws, raw, extra_read_roots=extra_read_roots)
+        target = _safe_resolve(ws, raw, extra_read_roots=extra_read_roots, allow_outside_workspace=_full_access())
         if not target.is_file():
             return ToolResult("read_file", False, error=f"File not found: {raw}")
         offset = max(1, int(args.get("offset") or 1))
@@ -83,7 +102,7 @@ def register_builtin_tools(
 
     _add(ToolSpec(
         name="read_file",
-        description="Read a workspace file with line numbers and paging (offset/limit).",
+        description="Read a file with line numbers and paging (offset/limit). Supports workspace paths, attached uploads, and any host path in full_access mode.",
         schema={
             "type": "object",
             "properties": {
@@ -101,18 +120,22 @@ def register_builtin_tools(
 
     # 3. write_file
     def _write_file(args: Mapping[str, Any]) -> ToolResult:
-        raw = str(args.get("path") or "").strip()
-        content = str(args.get("content") or "")
+        raw = _first_arg(args, "path", "file_path", "TargetFile")
+        content = str(args.get("content") if "content" in args else args.get("text", ""))
         if not raw:
             return ToolResult("write_file", False, error="path is required")
-        target = _safe_resolve(ws, raw)
+        target = _safe_resolve(ws, raw, allow_outside_workspace=_full_access())
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
-        return ToolResult("write_file", True, output=f"Wrote {len(content)} chars to {target.relative_to(ws)}")
+        try:
+            display = str(target.relative_to(ws))
+        except ValueError:
+            display = str(target)
+        return ToolResult("write_file", True, output=f"Wrote {len(content)} chars to {display}")
 
     _add(ToolSpec(
         name="write_file",
-        description="Create or overwrite a file inside the workspace.",
+        description="Create or overwrite a file (workspace path, or any non-secret host path in full_access mode).",
         schema={
             "type": "object",
             "properties": {"path": {"type": "string"}, "content": {"type": "string"}},
@@ -126,23 +149,22 @@ def register_builtin_tools(
 
     # 4. edit_file (Aider SearchReplaceEditor + SWE-agent lint-guarded auto-rollback)
     def _edit_file(args: Mapping[str, Any]) -> ToolResult:
-        raw = str(args.get("path") or "").strip()
-        target = _safe_resolve(ws, raw)
+        raw = _first_arg(args, "path", "file_path", "TargetFile")
+        if not raw:
+            return ToolResult("edit_file", False, error="path is required")
+        target = _safe_resolve(ws, raw, allow_outside_workspace=_full_access())
+        edit_payload = dict(args)
         outcome = lint_guarded_edit(
             target,
             SearchReplaceEditor(),
-            {
-                "target": str(args.get("target") or args.get("old_text") or ""),
-                "replacement": str(args.get("replacement") or args.get("new_text") or ""),
-                "replace_all": bool(args.get("replace_all", False)),
-            },
-            workspace=ws,
+            edit_payload,
+            workspace=ws if ws in target.parents or target == ws else target.parent,
         )
         return ToolResult("edit_file", outcome.ok, output=outcome.message if outcome.ok else "", error=None if outcome.ok else outcome.message)
 
     _add(ToolSpec(
         name="edit_file",
-        description="Edit a workspace file using fault-tolerant search/replace with automatic lint rollback.",
+        description="Edit a file using fault-tolerant search/replace (`target` -> `replacement`) with automatic syntax/lint rollback. Works on workspace files and any non-secret host repo in full_access mode.",
         schema={
             "type": "object",
             "properties": {
@@ -161,14 +183,21 @@ def register_builtin_tools(
 
     # 5. apply_patch (Codex 4-tier seek_sequence + lint rollback)
     def _apply_patch(args: Mapping[str, Any]) -> ToolResult:
-        raw = str(args.get("path") or "").strip()
-        target = _safe_resolve(ws, raw)
-        outcome = lint_guarded_edit(target, ApplyPatchEditor(), {"patch": str(args.get("patch") or "")}, workspace=ws)
+        raw = _first_arg(args, "path", "file_path", "TargetFile")
+        if not raw:
+            return ToolResult("apply_patch", False, error="path is required")
+        target = _safe_resolve(ws, raw, allow_outside_workspace=_full_access())
+        outcome = lint_guarded_edit(
+            target,
+            ApplyPatchEditor(),
+            {"patch": str(args.get("patch") or "")},
+            workspace=ws if ws in target.parents or target == ws else target.parent,
+        )
         return ToolResult("apply_patch", outcome.ok, output=outcome.message if outcome.ok else "", error=None if outcome.ok else outcome.message)
 
     _add(ToolSpec(
         name="apply_patch",
-        description="Apply a unified diff or SEARCH/REPLACE patch to a workspace file.",
+        description="Apply a unified diff or SEARCH/REPLACE patch to a file (workspace or any non-secret host repo in full_access mode).",
         schema={
             "type": "object",
             "properties": {"path": {"type": "string"}, "patch": {"type": "string"}},

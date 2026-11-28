@@ -327,3 +327,42 @@ def test_remote_connect_reuses_ssh_config_profile_when_allowlist_starts_empty(tm
     assert saved[0]["identity_file"] == ""
     assert any("ClearAllForwardings=yes" in a for a in seen_argvs[0])
 
+
+def test_full_access_allows_host_repo_read_write_edit_and_aliases(tmp_path: Path) -> None:
+    from jaeger_authority import PolicyEngine, UnconfinedSandbox
+    from jaeger_contracts import AutonomyMode
+    from jaeger_tools import ToolRegistry, register_builtin_tools
+
+    ws = tmp_path / "jaeger_ws"
+    other_repo = tmp_path / "sibling_repo"
+    ws.mkdir()
+    other_repo.mkdir()
+    target_file = other_repo / "app.py"
+
+    reg = ToolRegistry(
+        workspace=ws,
+        policy=PolicyEngine(),
+        sandbox=UnconfinedSandbox(),
+        autonomy_mode=AutonomyMode.FULL_ACCESS,
+    )
+    register_builtin_tools(reg, workspace=ws, include_macos=False)
+
+    # Writing outside workspace works in FULL_ACCESS for authenticated owner
+    w = reg.execute("write_file", {"file_path": str(target_file), "content": "x = 1\n"})
+    assert w.ok, w.error
+
+    # Reading outside workspace works in FULL_ACCESS
+    r = reg.execute("read_file", {"file_path": str(target_file)})
+    assert r.ok and "x = 1" in r.output
+
+    # Editing via old_string/new_string aliases works cleanly
+    e = reg.execute("edit_file", {"file_path": str(target_file), "old_string": "x = 1", "new_string": "x = 42"})
+    assert e.ok, e.error
+    assert target_file.read_text(encoding="utf-8") == "x = 42\n"
+
+    # Secret stores (~/.ssh) remain strictly denied even in FULL_ACCESS
+    denied = reg.execute("read_file", {"path": str(Path.home() / ".ssh" / "id_ed25519")})
+    assert not denied.ok
+    assert "denied" in (denied.error or "").lower()
+
+

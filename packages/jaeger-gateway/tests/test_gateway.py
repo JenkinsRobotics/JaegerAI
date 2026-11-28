@@ -1432,3 +1432,99 @@ async def test_chat_file_attachments_persist_and_inject_preview(tmp_path: Path) 
             assert str(saved_path) in seen_prompts[0]
     finally:
         coord.close()
+
+
+@pytest.mark.asyncio
+async def test_blocking_interactive_approval_wait_executes_tool_on_approve(tmp_path: Path) -> None:
+    import asyncio
+    from aiohttp.test_utils import TestClient, TestServer
+    from jaeger_contracts import AutonomyMode
+    from jaeger_gateway.runtime import ModularGatewayRuntime
+
+    rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path)
+    try:
+        rt._set_execution_mode(AutonomyMode.ASK_ON_WRITE.value)  # noqa: SLF001
+        sid = rt.store.main_chat_session()["session_id"]
+
+        class _WriteOnceModel:
+            name = "test:write-once"
+            model_id = "test:write-once"
+            calls = 0
+
+            def profile(self, _mid: str):
+                from jaeger_contracts import ModelProfile
+                return ModelProfile(model_id=self.model_id, provider="test", context_window=32000)
+
+            def complete(self, messages, *, tools=None, **_kw):
+                self.calls += 1
+                if self.calls == 1:
+                    return {
+                        "content": "",
+                        "tool_calls": [{
+                            "id": "call_w1",
+                            "name": "write_file",
+                            "arguments": {"path": "approved_note.txt", "content": "approved-by-owner"},
+                        }],
+                    }
+                return {"content": "Created approved_note.txt after approval.", "tool_calls": []}
+
+        rt.model = _WriteOnceModel()  # type: ignore[assignment]
+        app = rt.build_app(serve_ui=False)
+        async with TestClient(TestServer(app)) as client:
+            r_sub = await client.post(f"/v1/sessions/{sid}/runs", json={"prompt": "Write approved_note.txt"})
+            assert r_sub.status == 202
+
+            # Wait for the live blocking approval row to appear
+            pending: list[dict] = []
+            for _ in range(60):
+                r_ap = await client.get(f"/v1/approvals?session_id={sid}")
+                pending = (await r_ap.json()).get("approvals", [])
+                if pending:
+                    break
+                await asyncio.sleep(0.05)
+            assert pending, "Expected blocking approval.requested row in ASK_ON_WRITE mode"
+            aid = pending[0]["approval_id"]
+            assert pending[0]["tool_name"] == "write_file"
+
+            # Owner clicks Approve -> blocked tool wakes up and writes the file on the same turn
+            r_res = await client.post(f"/v1/approvals/{aid}/resolve", json={"decision": "approve"})
+            assert r_res.status == 200
+
+            for _ in range(60):
+                if (tmp_path / "approved_note.txt").is_file():
+                    break
+                await asyncio.sleep(0.05)
+            assert (tmp_path / "approved_note.txt").read_text(encoding="utf-8") == "approved-by-owner"
+    finally:
+        rt.close()
+
+
+def test_ollama_model_preserves_tool_name_parses_json_args_and_sends_local_num_ctx(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from jaeger_contracts import ModelProfile
+    from jaeger_models import providers as mod_providers
+
+    captured: dict[str, object] = {}
+
+    def fake_post_json(url: str, payload, **_kw):
+        captured["url"] = url
+        captured["payload"] = payload
+        return {"message": {"content": "done", "tool_calls": []}, "prompt_eval_count": 10, "eval_count": 5}
+
+    monkeypatch.setattr(mod_providers, "_post_json", fake_post_json)
+    m = mod_providers.OllamaModel(model="qwen3:8b")
+    monkeypatch.setattr(m, "profile", lambda _mid: ModelProfile(model_id="qwen3:8b", provider="ollama", context_window=65536))
+
+    out = m.complete([
+        {"role": "user", "content": "hi"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "name": "read_file", "arguments": '{"path": "a.py"}'}]},
+        {"role": "tool", "name": "read_file", "tool_call_id": "c1", "content": "1: print(1)"},
+    ])
+    assert out["content"] == "done"
+    payload = captured["payload"]
+    assert payload["options"]["num_ctx"] == 32768
+    assert payload["messages"][1]["tool_calls"][0]["function"]["arguments"] == {"path": "a.py"}
+    assert payload["messages"][1]["tool_calls"][0]["id"] == "c1"
+    assert payload["messages"][2]["tool_name"] == "read_file"
+    assert payload["messages"][2]["tool_call_id"] == "c1"

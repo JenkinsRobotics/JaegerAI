@@ -130,6 +130,7 @@ def create_gateway_app(
     health_auditor: Callable[[], dict[str, Any]] | None = None,
     self_healer: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     gateway_restarter: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    on_approval_resolved: Callable[[str, str, str], None] | None = None,
 ) -> web.Application:
     """Create the standalone aiohttp Gateway + optional static WebUI application."""
     policy = auth or GatewayAuthPolicy(allow_loopback_unauthenticated=True)
@@ -816,6 +817,11 @@ def create_gateway_app(
         row = store.resolve_approval(aid, decision=decision, note=note, allow_schedule_approval=owner_local)
         if row is None:
             return web.json_response({"ok": False, "error": "approval not found or already resolved"}, status=404)
+        if on_approval_resolved is not None:
+            try:
+                on_approval_resolved(aid, str(row.get("status") or decision), str(row.get("session_id") or ""))
+            except Exception:  # noqa: BLE001
+                pass
         return web.json_response({"ok": True, "approval": row})
 
     async def list_tools(_request: web.Request) -> web.Response:

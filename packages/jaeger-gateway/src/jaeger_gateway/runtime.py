@@ -153,6 +153,9 @@ from .stream import SessionEventHub
 _TRUSTED_SUPERVISED_SESSION: ContextVar[str | None] = ContextVar(
     "jaeger_trusted_supervised_session", default=None
 )
+_ACTIVE_TURN_CONTEXT: ContextVar[tuple[str, int] | None] = ContextVar(
+    "jaeger_active_turn_context", default=None
+)
 
 
 def _env_truthy(name: str, default: bool = False) -> bool:
@@ -410,6 +413,7 @@ class ModularGatewayRuntime:
         self._subagent_meta: dict[str, dict[str, Any]] = {}
 
         safe_read_roots = (
+            self.state_dir / "uploads",
             self.state_dir / "offload",
             self.state_dir / "reports",
             self.state_dir / "venv",
@@ -433,11 +437,14 @@ class ModularGatewayRuntime:
         else:
             self.sandbox = MacOsSeatbeltSandbox()
         self.pty = None if portable_core else PtySessionManager(self.workspace, sandbox=self.sandbox)
+        self._approval_waiters_lock = threading.Lock()
+        self._approval_waiters: dict[str, tuple[threading.Event, list[str]]] = {}
         self.tools = ToolRegistry(
             workspace=self.workspace,
             policy=self.policy,
             sandbox=self.sandbox,
             autonomy_mode=self._autonomy_mode,
+            approval_handler=self._request_tool_approval,
         )
         register_builtin_tools(
             self.tools,
@@ -1212,6 +1219,77 @@ class ModularGatewayRuntime:
                 "run cleanly as soon as your final reply finishes streaming. Send your final reply now."
             ),
         }
+
+    def _request_tool_approval(self, proposal: Any, verdict: Any) -> bool:
+        """Blocking gateway approval wait (hermes-agent tools/approval_gateway_wait.py pattern).
+
+        Emits `approval.requested` into the active chat session, blocks on a per-approval
+        threading.Event until the owner clicks Approve or Deny (or E-Stop / timeout), and
+        lets the tool execute immediately upon approval.
+        """
+        turn_ctx = _ACTIVE_TURN_CONTEXT.get()
+        if turn_ctx is None:
+            return False
+        session_id, generation = turn_ctx
+        tool_name = str(getattr(proposal, "tool_name", "tool") or "tool")
+        args = dict(getattr(proposal, "arguments", {}) or {})
+        preview = str(args.get("command") or args.get("path") or args.get("file_path") or args)[:280]
+        reason = str(getattr(verdict, "reason", "Approval required") or "Approval required")
+        prompt_text = f"{reason}\nAction: {tool_name}({preview})"
+        row = self.store.create_approval(session_id, tool_name, prompt_text)
+        aid = str(row["approval_id"])
+
+        ev = threading.Event()
+        holder: list[str] = []
+        with self._approval_waiters_lock:
+            self._approval_waiters[aid] = (ev, holder)
+
+        self.hub.publish(
+            session_id,
+            "approval.requested",
+            {"approval_id": aid, "tool_name": tool_name, "prompt": prompt_text},
+            generation=generation,
+        )
+        self.global_bus.publish(
+            "approval.requested",
+            {"approval_id": aid, "session_id": session_id, "tool_name": tool_name, "prompt": prompt_text},
+        )
+        timeout_s = max(5.0, float(os.environ.get("JAEGER_APPROVAL_TIMEOUT_S") or "180"))
+        deadline = time.monotonic() + timeout_s
+        try:
+            while time.monotonic() < deadline:
+                if self.governor.snapshot().get("estop_active"):
+                    return False
+                if ev.wait(timeout=0.5):
+                    decision = holder[0] if holder else "denied"
+                    return decision in ("approve", "approved", "allow", "yes")
+            return False
+        finally:
+            with self._approval_waiters_lock:
+                self._approval_waiters.pop(aid, None)
+
+    def _notify_approval_resolved(self, approval_id: str, decision: str, session_id: str = "") -> None:
+        """Wake any blocked tool call waiting on this approval and publish SSE approval.resolved."""
+        with self._approval_waiters_lock:
+            entry = self._approval_waiters.get(approval_id)
+            if entry is not None:
+                ev, holder = entry
+                if not holder:
+                    holder.append(decision.lower())
+                ev.set()
+        if session_id:
+            try:
+                self.hub.publish(
+                    session_id,
+                    "approval.resolved",
+                    {"approval_id": approval_id, "decision": decision},
+                )
+            except Exception:  # noqa: BLE001
+                pass
+        self.global_bus.publish(
+            "approval.resolved",
+            {"approval_id": approval_id, "session_id": session_id, "decision": decision},
+        )
 
     def _live_runtime_signature(self) -> dict[str, Any]:
         """Compact fingerprint of live capabilities used to auto-refresh single-thread context."""
@@ -3659,6 +3737,7 @@ class ModularGatewayRuntime:
                     _SseLoopMiddleware(session_id, generation, hub, global_bus=self.global_bus),
                 ],
                 session_id=session_id,
+                verify_after_edit=True,
                 system_prompt=self.identity.compile_system_prompt() + "\n" + self._awareness_brief() + (
                     self._live_runtime_truth_block()
                 ) + digest_prompt_note + (
@@ -3732,14 +3811,18 @@ class ModularGatewayRuntime:
 
             max_steps = max(8, min(int(os.environ.get("JAEGER_MAX_STEPS") or "32"), 64))
             active_mailbox = self.coordinator.get_active_mailbox(session_id)
-            result = loop.run_turn(
-                effective_prompt,
-                max_steps=max_steps,
-                extra_slices=2,
-                pre_slice_guard=lambda: bool(self.governor.snapshot().get("estop_active")),
-                history=loop.select_history(prompt, iter(recent_verbatim_newest)),
-                mailbox=active_mailbox,
-            )
+            turn_token = _ACTIVE_TURN_CONTEXT.set((session_id, generation))
+            try:
+                result = loop.run_turn(
+                    effective_prompt,
+                    max_steps=max_steps,
+                    extra_slices=2,
+                    pre_slice_guard=lambda: bool(self.governor.snapshot().get("estop_active")),
+                    history=loop.select_history(prompt, iter(recent_verbatim_newest)),
+                    mailbox=active_mailbox,
+                )
+            finally:
+                _ACTIVE_TURN_CONTEXT.reset(turn_token)
             # Cloud provider refusal recovery: treat a provider refusal as a provider decision,
             # NOT a final verdict on a legitimate owner goal — continue locally via Gateway workflow!
             recovered = self.authorized_tasks.recover_from_provider_refusal(
@@ -4694,6 +4777,7 @@ class ModularGatewayRuntime:
                 dry_run=bool(body.get("dry_run", False)),
                 delay_s=float(body.get("delay_s") or 1.2),
             ),
+            on_approval_resolved=self._notify_approval_resolved,
         )
 
     def close(self) -> None:
