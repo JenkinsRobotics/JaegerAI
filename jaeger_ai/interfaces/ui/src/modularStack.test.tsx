@@ -182,6 +182,12 @@ describe("100% Modular @jaeger/ui-* Frontend Stack", () => {
     await vi.waitFor(() => {
       expect(calls.some((c) => c.url.includes("/v1/execution-mode") && c.method === "PUT" && c.body?.includes("full_access"))).toBe(true);
     });
+    // Clicking "+ New Topic" starts a fresh non-destructive context on the continuous thread
+    fireEvent.click(screen.getByRole("button", { name: /New Topic/i }));
+    await vi.waitFor(() => {
+      expect(calls.some((c) => c.url.includes("/reset") && c.method === "POST")).toBe(true);
+    });
+    expect(await screen.findByText(/Fresh topic started/i)).toBeTruthy();
     vi.unstubAllGlobals();
   });
 

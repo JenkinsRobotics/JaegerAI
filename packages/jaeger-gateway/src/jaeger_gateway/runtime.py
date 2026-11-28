@@ -1196,6 +1196,37 @@ class ModularGatewayRuntime:
             "message": f"Pre-flight passed and SQLite WAL checkpointed; restarting Gateway ({restart_mode}) in {clamped_delay:.1f}s.",
         }
 
+    def _live_runtime_signature(self) -> dict[str, Any]:
+        """Compact fingerprint of live capabilities used to auto-refresh single-thread context."""
+        visible_tools = list(self.tools.list_tools())
+        return {
+            "autonomy_mode": self._autonomy_mode.value,
+            "sandbox": self.sandbox.name,
+            "boot_commit": self._boot_git_commit or "",
+            "tools_visible_count": len(visible_tools),
+        }
+
+    def _live_runtime_truth_block(self) -> str:
+        """Authoritative live runtime snapshot that always supersedes stale chat history."""
+        all_tools = list(self.tools.list_tools(limit=sys.maxsize))
+        visible_tools = list(self.tools.list_tools())
+        visible_names = {str(t.get("name") or "") for t in visible_tools}
+        estop = bool(self.governor.snapshot().get("estop_active"))
+        commit_short = (self._boot_git_commit or "unknown")[:9]
+        return (
+            "\nLive runtime truth (authoritative — ALWAYS overrides any earlier errors, sandbox denials, "
+            "missing-tool reports, or temporary turn constraints mentioned in older chat messages):\n"
+            f"- Execution mode: {self._autonomy_mode.value} (elevated={str(self._elevated_mode).lower()}, "
+            f"sandbox={self.sandbox.name}, estop={str(estop).lower()})\n"
+            f"- Live callable tools: {len(visible_tools)}/{len(all_tools)} visible "
+            f"(shell={'available' if 'shell' in visible_names else 'unavailable'}, "
+            f"remote_exec={'available' if 'remote_exec' in visible_names else 'unavailable'}, "
+            f"gateway_restart={'available' if 'gateway_restart' in visible_names else 'unavailable'}, "
+            f"self_health={'available' if 'self_health' in visible_names else 'unavailable'})\n"
+            f"- Running Gateway build: commit {commit_short} (pid {os.getpid()})\n"
+            "- Single-thread continuity: Older archived topics remain searchable via `session_search` and `memory_recall`."
+        )
+
     def _reset_session_context(
         self,
         session_id: str | None = None,
@@ -1204,7 +1235,11 @@ class ModularGatewayRuntime:
     ) -> dict[str, Any]:
         """Non-destructively start a fresh conversation context while preserving searchable history and memory."""
         sid = (session_id or "").strip() or MAIN_CHAT_SESSION_ID
-        res = self.store.reset_session_context(sid, reason=reason)
+        res = self.store.reset_session_context(
+            sid,
+            reason=reason,
+            runtime_signature=self._live_runtime_signature(),
+        )
         self.global_bus.publish(
             "session.context_reset",
             {
@@ -3472,6 +3507,59 @@ class ModularGatewayRuntime:
                 )
                 if not acquired:
                     raise RuntimeError(f"Local chat model slot unavailable: {reason}.")
+            # Auto-manage continuous single-thread continuity (Muse / Grok Bot style):
+            # automatically roll stale verbatim history into a compact topic digest on
+            # approval-mode switches, Gateway build upgrades, or long idle gaps.
+            idle_gap_s = float(os.environ.get("JAEGER_THREAD_IDLE_GAP_S") or "14400")
+            verbatim_cap = max(4, min(int(os.environ.get("JAEGER_VERBATIM_WINDOW_MESSAGES") or "16"), 64))
+            epoch = self.store.sync_single_thread_context(
+                session_id,
+                runtime_signature=self._live_runtime_signature(),
+                idle_gap_s=idle_gap_s,
+                current_prompt=prompt,
+            )
+            reset_after_id = int(epoch.get("reset_after_id") or 0)
+            rolling_digest = list(epoch.get("rolling_digest") or [])
+
+            # Collect active-epoch verbatim messages (capped to sliding working window)
+            # and roll any overflow user intents from the current epoch into the digest.
+            active_rows_newest: list[dict[str, Any]] = []
+            before_id = None
+            first = True
+            stop_scan = False
+            while not stop_scan and len(active_rows_newest) < (verbatim_cap + 24):
+                page = self.store.list_messages(session_id, latest=True, before_id=before_id, limit=64)
+                if not page:
+                    break
+                before_id = page[0]["id"]
+                for row in reversed(page):
+                    if reset_after_id and int(row["id"]) <= reset_after_id:
+                        stop_scan = True
+                        break
+                    current = first and row["role"] == "user" and row["content"] == prompt
+                    first = False
+                    if not current and row["role"] in ("user", "assistant") and row["content"]:
+                        active_rows_newest.append({"role": row["role"], "content": row["content"]})
+                if len(page) < 64:
+                    break
+
+            recent_verbatim_newest = active_rows_newest[:verbatim_cap]
+            overflow_rows = active_rows_newest[verbatim_cap:]
+            overflow_topics: list[str] = []
+            for row in reversed(overflow_rows):
+                if row["role"] == "user":
+                    snip = " ".join(str(row["content"]).split()).strip()
+                    if snip and not snip.startswith(("/reset", "/health")):
+                        overflow_topics.append(snip[:140] + ("…" if len(snip) > 140 else ""))
+            combined_digest = self.store._merge_rolling_digest(rolling_digest, overflow_topics, cap=8)  # noqa: SLF001
+            digest_prompt_note = ""
+            if combined_digest:
+                bullets = "\n".join(f"- {item}" for item in combined_digest)
+                digest_prompt_note = (
+                    "\nEarlier topics in this continuous thread (rolled out of raw verbatim history; "
+                    "call `session_search` if exact quotes are needed):\n" + bullets
+                )
+
             loop = AgentLoop(
                 model=self.model,
                 tools=self.tools,
@@ -3487,6 +3575,8 @@ class ModularGatewayRuntime:
                 ],
                 session_id=session_id,
                 system_prompt=self.identity.compile_system_prompt() + "\n" + self._awareness_brief() + (
+                    self._live_runtime_truth_block()
+                ) + digest_prompt_note + (
                     ("\n" + PLAN_MODE_SYSTEM_NOTE) if self._agent_mode == AgentMode.PLAN else ""
                 ) + (
                     "\nConversation & tone: Talk naturally and directly like a trusted partner—match the user's length and register. "
@@ -3555,33 +3645,13 @@ class ModularGatewayRuntime:
                 )
                 return res_direct
 
-            reset_after_id = self.store.get_context_reset_after_id(session_id)
-
-            def previous_messages():
-                before_id = None
-                first = True
-                while True:
-                    page = self.store.list_messages(session_id, latest=True, before_id=before_id, limit=64)
-                    if not page:
-                        return
-                    before_id = page[0]["id"]
-                    for row in reversed(page):
-                        if reset_after_id and int(row["id"]) <= reset_after_id:
-                            return
-                        current = first and row["role"] == "user" and row["content"] == prompt
-                        first = False
-                        if not current and row["role"] in ("user", "assistant") and row["content"]:
-                            yield {"role": row["role"], "content": row["content"]}
-                    if len(page) < 64:
-                        return
-
             max_steps = max(8, min(int(os.environ.get("JAEGER_MAX_STEPS") or "32"), 64))
             result = loop.run_turn(
                 prompt,
                 max_steps=max_steps,
                 extra_slices=2,
                 pre_slice_guard=lambda: bool(self.governor.snapshot().get("estop_active")),
-                history=loop.select_history(prompt, previous_messages()),
+                history=loop.select_history(prompt, iter(recent_verbatim_newest)),
             )
             # Cloud provider refusal recovery: treat a provider refusal as a provider decision,
             # NOT a final verdict on a legitimate owner goal — continue locally via Gateway workflow!

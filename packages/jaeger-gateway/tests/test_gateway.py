@@ -1203,3 +1203,81 @@ async def test_all_tools_visible_self_health_and_non_destructive_reset(
             assert rst["ok"] is True and rst["preflight_ok"] is True and rst["restarting"] is False
     finally:
         rt.close()
+
+
+def test_single_thread_auto_rollover_live_truth_and_sliding_window(tmp_path: Path) -> None:
+    """Muse/Grok-Bot-style continuous single thread:
+    - Auto-rolls stale raw history into a user-topic rolling digest on mode switch,
+      Gateway commit upgrade, or long idle gap (never needs manual /reset).
+    - Keeps a compact sliding verbatim window and injects authoritative Live Runtime Truth.
+    """
+    from jaeger_gateway import ModularGatewayRuntime
+    from jaeger_gateway.store import MAIN_CHAT_SESSION_ID
+
+    rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path / "ws")
+    try:
+        sid = rt.store.main_chat_session()["session_id"]
+        assert sid == MAIN_CHAT_SESSION_ID
+
+        # Capture the exact messages passed to the model on each turn
+        captured_calls: list[list[dict[str, object]]] = []
+
+        class _CaptureModel:
+            name = "capture"
+            model_id = "capture:test"
+
+            def complete(self, messages, *, tools=None, **_kwargs):
+                captured_calls.append(list(messages))
+                return {"content": "ok", "tool_calls": []}
+
+        rt.model = _CaptureModel()  # type: ignore[assignment]
+
+        # Seed an old turn under workspace_sandbox with an old Seatbelt refusal in assistant prose
+        rt.store.append_message(sid, "user", "Set up Minecraft server on RackPC001")
+        rt.store.append_message(sid, "assistant", "Shell is blocked by Seatbelt sandbox in this session.")
+        sig_before = rt._live_runtime_signature()
+        sync0 = rt.store.sync_single_thread_context(sid, runtime_signature=sig_before, idle_gap_s=14400.0)
+        assert sync0["auto_rolled"] is False
+
+        # Owner switches approval mode -> full_access (unconfined): next turn MUST auto-roll!
+        rt._set_execution_mode("full_access")
+        sig_after = rt._live_runtime_signature()
+        assert sig_after["autonomy_mode"] == "full_access"
+        assert sig_after["sandbox"] == "unconfined"
+
+        _, fut = rt.coordinator.submit(sid, "Close all open apps besides Jaeger")
+        res = fut.result(timeout=15.0)
+        assert res["verdict"] == "complete"
+        assert len(captured_calls) == 1
+
+        sent = captured_calls[0]
+        sys_prompt = str(sent[0]["content"])
+        # 1. Authoritative Live Runtime Truth injected with full_access + unconfined + shell=available
+        assert "Live runtime truth" in sys_prompt
+        assert "Execution mode: full_access" in sys_prompt
+        assert "sandbox=unconfined" in sys_prompt
+        assert "shell=available" in sys_prompt
+        assert "remote_exec=available" in sys_prompt
+        # 2. Old user intent preserved in compact rolling digest, while stale Seatbelt refusal is NOT replayed verbatim
+        assert "Set up Minecraft server on RackPC001" in sys_prompt
+        non_system_text = "\n".join(str(m.get("content") or "") for m in sent[1:])
+        assert "Seatbelt sandbox" not in non_system_text
+        # 3. Searchable history still preserves the original message in SQLite
+        assert len(rt.store.search_messages("Seatbelt", session_id=sid)) == 1
+
+        # 4. Auto-rollover on idle gap (> 4 hours)
+        rt.store.append_message(sid, "user", "Earlier topic before long break")
+        rt.store.append_message(sid, "assistant", "Earlier reply before long break")
+        # Backdate the latest message by 5 hours
+        with rt.store._connect() as conn:  # noqa: SLF001
+            conn.execute("UPDATE messages SET created_at = created_at - 18000 WHERE session_id = ?", (sid,))
+        idle_sync = rt.store.sync_single_thread_context(
+            sid,
+            runtime_signature=rt._live_runtime_signature(),
+            idle_gap_s=14400.0,
+        )
+        assert idle_sync["auto_rolled"] is True
+        assert idle_sync["reason"] == "auto_idle_gap"
+        assert any("Earlier topic before long break" in item for item in idle_sync["rolling_digest"])
+    finally:
+        rt.close()

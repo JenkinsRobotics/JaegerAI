@@ -360,6 +360,8 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
   const [mcpAetherToken, setMcpAetherToken] = useState("");
   const [mcpPresetBusy, setMcpPresetBusy] = useState("");
   const [mcpNotice, setMcpNotice] = useState("");
+  const [topicNotice, setTopicNotice] = useState("");
+  const [topicBusy, setTopicBusy] = useState(false);
   const [mediaArchive, setMediaArchive] = useState<Array<{ asset_id: string; kind: string; scene_description: string; source_path: string; is_reconstructed: boolean }>>([]);
 
   const transportRef = useRef<HttpSseTransport | null>(null);
@@ -931,6 +933,7 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
       }
       if (!voiceText) setPrompt("");
       setHistoryError("");
+      setTopicNotice("");
       await store.sendPrompt(text);
       void refreshSystem();
       return true;
@@ -1041,6 +1044,32 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
     }
   };
 
+  const startFreshTopic = async () => {
+    setDest("chat");
+    jumpToLatest();
+    composerRef.current?.focus();
+    const sid = activeSessionId || "sess_jaeger_chat";
+    if (topicBusy) return;
+    setTopicBusy(true);
+    setTopicNotice("");
+    try {
+      const resp = await fetch(`${baseUrl}/v1/sessions/${encodeURIComponent(sid)}/reset`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: "ui_new_topic" }),
+      });
+      if (resp.ok) {
+        setTopicNotice("Fresh topic started — full timeline & memory preserved.");
+      } else {
+        setTopicNotice("Could not start a fresh topic right now.");
+      }
+    } catch {
+      setTopicNotice("Could not reach Jaeger Gateway to start a fresh topic.");
+    } finally {
+      setTopicBusy(false);
+    }
+  };
+
   const toggleEstop = async () => {
     const next = !resources.estop_active;
     const res = await fetch(`${baseUrl}/v1/system/estop`, {
@@ -1147,6 +1176,7 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
         group: "Navigate",
         onSelect: () => setDest(d.id),
       })),
+      { id: "act:new-topic", label: "Start Fresh Topic Context", group: "Chat", onSelect: () => void startFreshTopic() },
       { id: "act:left-sidebar", label: leftSidebarOpen ? "Hide Left Sidebar" : "Show Left Sidebar", group: "View", onSelect: () => setLeftSidebarOpen((v) => !v) },
       { id: "act:right-sidebar", label: rightSidebarOpen ? "Hide Right Sidebar" : "Show Right Sidebar", group: "View", onSelect: () => setRightSidebarOpen((v) => !v) },
       {
@@ -1392,14 +1422,12 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
           <button
             type="button"
             className="jg-ushell__new-btn"
-            onClick={() => {
-              setDest("chat");
-              jumpToLatest();
-              composerRef.current?.focus();
-            }}
+            disabled={topicBusy}
+            title="Start a fresh topic context in this continuous thread (preserves full timeline and memory)"
+            onClick={() => void startFreshTopic()}
           >
             <span aria-hidden="true">+</span>
-            <span>Focus Chat</span>
+            <span>{topicBusy ? "Starting…" : "New Topic"}</span>
           </button>
           <div className="jg-tabs-inline" role="tablist" aria-label="Left sidebar mode">
             <button
@@ -1811,6 +1839,7 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
               <div className="jg-live-details" role="group" aria-label="Live stream details">
                 <label><input type="checkbox" checked={liveReasoning} onChange={(event) => setLiveReasoning(event.target.checked)} /> Live reasoning</label>
                 <label><input type="checkbox" checked={liveTools} onChange={(event) => setLiveTools(event.target.checked)} /> Live tool details</label>
+                {topicNotice && <span role="status" className="jg-muted">{topicNotice}</span>}
               </div>
               {contextUsage === "on" && <ContextXrayBar
                 usedTokens={estTokens}
