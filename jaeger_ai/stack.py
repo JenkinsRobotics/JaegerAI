@@ -528,9 +528,27 @@ def _bootstrap_and_kickstart(
     loaded = chk.returncode == 0
 
     if loaded and force_reload:
+        parsed_old = _parse_launchctl_print(chk.stdout)
+        old_pid = parsed_old.get("pid") if isinstance(parsed_old.get("pid"), int) and parsed_old["pid"] > 1 else None
         _launchctl(["bootout", target])
-        # Wait until launchd confirms the job is unloaded before bootstrapping again.
+        # Wait until launchd confirms the job is unloaded AND the previous PID has exited
+        # before bootstrapping again (prevents launchd kickstart race + port collision).
         unloaded = _wait_until_unloaded(target)
+        if old_pid is not None and old_pid != os.getpid():
+            pid_deadline = time.monotonic() + BOOTOUT_WAIT_SECONDS
+            while _pid_alive(old_pid) and time.monotonic() < pid_deadline:
+                if LAUNCHCTL_POLL_INTERVAL > 0.0:
+                    time.sleep(LAUNCHCTL_POLL_INTERVAL)
+            if _pid_alive(old_pid):
+                _signal_pid(old_pid, signal.SIGTERM)
+                grace_deadline = time.monotonic() + 2.0
+                while _pid_alive(old_pid) and time.monotonic() < grace_deadline:
+                    if LAUNCHCTL_POLL_INTERVAL > 0.0:
+                        time.sleep(LAUNCHCTL_POLL_INTERVAL)
+                if _pid_alive(old_pid):
+                    _signal_pid(old_pid, signal.SIGKILL)
+                    if LAUNCHCTL_POLL_INTERVAL > 0.0:
+                        time.sleep(LAUNCHCTL_POLL_INTERVAL)
         loaded = not unloaded
 
     if not loaded:
