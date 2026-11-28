@@ -339,6 +339,9 @@ def create_gateway_app(
             return web.json_response({"ok": False, "error": "prompt is required"}, status=400)
         req_id = body.get("request_id")
         strategy = str(body.get("multitask_strategy") or "enqueue")
+        if strategy.strip().lower() == "steer":
+            steer_res = coordinator.steer(sid, prompt)
+            return web.json_response(steer_res, status=202)
         try:
             rid, fut = coordinator.submit(
                 sid, prompt, request_id=req_id, multitask_strategy=strategy,
@@ -349,7 +352,82 @@ def create_gateway_app(
         if body.get("wait"):
             res = await asyncio.to_thread(fut.result, 180.0)
             return web.json_response({"ok": True, "request_id": rid, "result": res})
-        return web.json_response({"ok": True, "request_id": rid, "status": "queued"}, status=202)
+        q_state = coordinator.queue_state(sid)
+        return web.json_response(
+            {"ok": True, "request_id": rid, "status": "queued", "queue": q_state["queue"]},
+            status=202,
+        )
+
+    async def get_session_queue(request: web.Request) -> web.Response:
+        sid = request.match_info["session_id"]
+        guard = _external_session_guard(request, sid)
+        if guard is not None:
+            return guard
+        if store.get_session(sid) is None:
+            return web.json_response({"ok": False, "error": "session not found"}, status=404)
+        return web.json_response({"ok": True, **coordinator.queue_state(sid)})
+
+    async def steer_session(request: web.Request) -> web.Response:
+        if not _is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Steering requires owner access."}, status=403)
+        sid = request.match_info["session_id"]
+        guard = _external_session_guard(request, sid)
+        if guard is not None:
+            return guard
+        if store.get_session(sid) is None:
+            return web.json_response({"ok": False, "error": "session not found"}, status=404)
+        body = await _strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        prompt = str(body.get("prompt") or "").strip()
+        if not prompt:
+            return web.json_response({"ok": False, "error": "prompt is required"}, status=400)
+        res = coordinator.steer(sid, prompt)
+        return web.json_response(res, status=202)
+
+    async def cancel_queued_run(request: web.Request) -> web.Response:
+        if not _is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Queue management requires owner access."}, status=403)
+        sid = request.match_info["session_id"]
+        guard = _external_session_guard(request, sid)
+        if guard is not None:
+            return guard
+        rid = request.match_info["request_id"]
+        removed = coordinator.cancel_queued(sid, rid)
+        if not removed:
+            return web.json_response({"ok": False, "error": "queued item not found"}, status=404)
+        return web.json_response({"ok": True, "cancelled": rid, **coordinator.queue_state(sid)})
+
+    async def promote_queued_run(request: web.Request) -> web.Response:
+        if not _is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Steering requires owner access."}, status=403)
+        sid = request.match_info["session_id"]
+        guard = _external_session_guard(request, sid)
+        if guard is not None:
+            return guard
+        rid = request.match_info["request_id"]
+        res = coordinator.promote_queued_to_steer(sid, rid)
+        if not res.get("ok"):
+            return web.json_response(res, status=404)
+        return web.json_response(res, status=202)
+
+    async def cancel_active_run(request: web.Request) -> web.Response:
+        if not _is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Cancel requires owner access."}, status=403)
+        sid = request.match_info["session_id"]
+        guard = _external_session_guard(request, sid)
+        if guard is not None:
+            return guard
+        body: dict[str, Any] = {}
+        if request.can_read_body:
+            try:
+                parsed = await request.json()
+                if isinstance(parsed, dict):
+                    body = parsed
+            except Exception:  # noqa: BLE001
+                body = {}
+        reason = str(body.get("reason") or "Stopped by owner")
+        return web.json_response(coordinator.cancel_active(sid, reason=reason))
 
     async def list_scheduled_jobs_route(request: web.Request) -> web.Response:
         if not _owner_local_only(request):
@@ -2333,6 +2411,11 @@ def create_gateway_app(
     app.router.add_post("/v1/sessions/{session_id}/reset", reset_session)
     app.router.add_get("/v1/sessions/{session_id}/messages", list_messages)
     app.router.add_post("/v1/sessions/{session_id}/runs", submit_run)
+    app.router.add_get("/v1/sessions/{session_id}/queue", get_session_queue)
+    app.router.add_delete("/v1/sessions/{session_id}/queue/{request_id}", cancel_queued_run)
+    app.router.add_post("/v1/sessions/{session_id}/queue/{request_id}/steer", promote_queued_run)
+    app.router.add_post("/v1/sessions/{session_id}/steer", steer_session)
+    app.router.add_post("/v1/sessions/{session_id}/cancel", cancel_active_run)
     app.router.add_post("/v1/sessions/{session_id}/browser/grant", grant_supervised_browser)
     app.router.add_post("/v1/sessions/{session_id}/browser/stop", stop_supervised_browser)
     app.router.add_get("/v1/sessions/{session_id}/jobs", list_scheduled_jobs_route)

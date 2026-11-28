@@ -3646,12 +3646,14 @@ class ModularGatewayRuntime:
                 return res_direct
 
             max_steps = max(8, min(int(os.environ.get("JAEGER_MAX_STEPS") or "32"), 64))
+            active_mailbox = self.coordinator.get_active_mailbox(session_id)
             result = loop.run_turn(
                 prompt,
                 max_steps=max_steps,
                 extra_slices=2,
                 pre_slice_guard=lambda: bool(self.governor.snapshot().get("estop_active")),
                 history=loop.select_history(prompt, iter(recent_verbatim_newest)),
+                mailbox=active_mailbox,
             )
             # Cloud provider refusal recovery: treat a provider refusal as a provider decision,
             # NOT a final verdict on a legitimate owner goal — continue locally via Gateway workflow!

@@ -1,7 +1,7 @@
 import { useActivityRecorder } from "./ActivityHistory";
 import { notifyRunEvent, useSetting } from "./userPreferences";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ApprovalPart, ChatMessage, MessagePart, SessionSummary } from "@jaeger/ui-protocol";
+import type { ApprovalPart, ChatMessage, MessagePart, QueuedPromptItem, SessionSummary } from "@jaeger/ui-protocol";
 import { HttpSseTransport, SessionStore } from "@jaeger/ui-sdk";
 import {
   ApprovalCard,
@@ -362,6 +362,8 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
   const [mcpNotice, setMcpNotice] = useState("");
   const [topicNotice, setTopicNotice] = useState("");
   const [topicBusy, setTopicBusy] = useState(false);
+  const [queuedPrompts, setQueuedPrompts] = useState<QueuedPromptItem[]>([]);
+  const [stopBusy, setStopBusy] = useState(false);
   const [mediaArchive, setMediaArchive] = useState<Array<{ asset_id: string; kind: string; scene_description: string; source_path: string; is_reconstructed: boolean }>>([]);
 
   const transportRef = useRef<HttpSseTransport | null>(null);
@@ -524,6 +526,7 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
     const unsub = store.subscribe((snapshot) => {
       setMessages(snapshot.messages);
       setRunStatus(snapshot.status);
+      if (snapshot.queuedPrompts) setQueuedPrompts(snapshot.queuedPrompts);
       if (snapshot.lastError) setHistoryError(snapshot.lastError);
     });
     const controller = new AbortController();
@@ -569,6 +572,11 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
         initial = false;
         setHistoryState("ready");
         setHistoryError("");
+        void fetchJson(`${baseUrl}/v1/sessions/${encodeURIComponent(activeSessionId)}/queue`).then((q) => {
+          if (signal.aborted) return;
+          if (Array.isArray(q.queue)) setQueuedPrompts(q.queue);
+          if (q.active) setRunStatus("running");
+        });
         await transport.subscribe(activeSessionId, page.after_seq, (event) => {
           const fresh = event.seq > store.getSnapshot().lastSeq;
           store.applyEvent(event);
@@ -919,21 +927,63 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
     document.addEventListener("visibilitychange",acquire);
     return () => {active=false;document.removeEventListener("visibilitychange",acquire);void lock?.release();};
   }, [sending,keepAwake]);
-  const sendPrompt = async (voiceText?: string) => {
+  const sendPrompt = async (voiceText?: string, mode: "auto" | "queue" | "steer" = "auto") => {
     const text = (voiceText ?? prompt).trim();
-    if (!text || sending || sendingRef.current || historyState !== "ready") {
-      if (voiceText) setPrompt((draft) => draft.trim() ? `${draft} ${text}` : text);
+    const isMidRunAction = sending || mode === "queue" || mode === "steer";
+    const readyToSubmit = isMidRunAction
+      ? historyState !== "loading" && Boolean(activeSessionId)
+      : historyState === "ready";
+    if (!text || sendingRef.current || !readyToSubmit) {
+      if (voiceText && text) setPrompt((draft) => draft.trim() ? `${draft} ${text}` : text);
+      return false;
+    }
+    const store = storeRef.current;
+    if (!store || !activeSessionId || store.getSnapshot().sessionId !== activeSessionId) {
+      setHistoryError("The conversation is still reconnecting.");
       return false;
     }
     sendingRef.current = true;
     try {
-      const store = storeRef.current;
-      if (!store || !activeSessionId || store.getSnapshot().sessionId !== activeSessionId) {
-        throw new Error("The conversation is still reconnecting.");
-      }
       if (!voiceText) setPrompt("");
       setHistoryError("");
       setTopicNotice("");
+
+      if (mode === "steer" && sending) {
+        const resp = await fetch(`${baseUrl}/v1/sessions/${encodeURIComponent(activeSessionId)}/steer`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ prompt: text }),
+        });
+        const data = (await resp.json().catch(() => ({}))) as Record<string, any>;
+        if (!resp.ok || data.ok === false) {
+          throw new Error(String(data.error || `Could not steer Jaeger (${resp.status}).`));
+        }
+        setTopicNotice(data.steered ? "Steered Jaeger live." : "Sent to Jaeger.");
+        return true;
+      }
+
+      if (sending || mode === "queue") {
+        const rid =
+          typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+            ? `req_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`
+            : `req_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        const resp = await fetch(`${baseUrl}/v1/sessions/${encodeURIComponent(activeSessionId)}/runs`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ prompt: text, request_id: rid, multitask_strategy: "enqueue" }),
+        });
+        const data = (await resp.json().catch(() => ({}))) as Record<string, any>;
+        if (!resp.ok || data.ok === false) {
+          throw new Error(String(data.error || `Could not queue message (${resp.status}).`));
+        }
+        if (Array.isArray(data.queue)) {
+          setQueuedPrompts(data.queue);
+        } else {
+          setQueuedPrompts((prev) => [...prev, { request_id: String(data.request_id || rid), prompt: text }]);
+        }
+        return true;
+      }
+
       await store.sendPrompt(text);
       void refreshSystem();
       return true;
@@ -943,6 +993,56 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
       return false;
     } finally {
       sendingRef.current = false;
+    }
+  };
+
+  const cancelQueuedPrompt = async (requestId: string) => {
+    if (!activeSessionId) return;
+    setQueuedPrompts((prev) => prev.filter((item) => item.request_id !== requestId));
+    try {
+      const resp = await fetch(
+        `${baseUrl}/v1/sessions/${encodeURIComponent(activeSessionId)}/queue/${encodeURIComponent(requestId)}`,
+        { method: "DELETE" },
+      );
+      if (resp.ok) {
+        const data = (await resp.json().catch(() => ({}))) as { queue?: QueuedPromptItem[] };
+        if (Array.isArray(data.queue)) setQueuedPrompts(data.queue);
+      }
+    } catch {
+      // SSE queue.updated will reconcile if reachable.
+    }
+  };
+
+  const promoteQueuedToSteer = async (requestId: string) => {
+    if (!activeSessionId) return;
+    setQueuedPrompts((prev) => prev.filter((item) => item.request_id !== requestId));
+    try {
+      const resp = await fetch(
+        `${baseUrl}/v1/sessions/${encodeURIComponent(activeSessionId)}/queue/${encodeURIComponent(requestId)}/steer`,
+        { method: "POST" },
+      );
+      if (resp.ok) {
+        setTopicNotice("Promoted queued message to steer Jaeger live.");
+      }
+    } catch {
+      setHistoryError("Could not steer Jaeger with the queued message.");
+    }
+  };
+
+  const stopActiveRun = async () => {
+    if (!activeSessionId || stopBusy) return;
+    setStopBusy(true);
+    try {
+      const resp = await fetch(`${baseUrl}/v1/sessions/${encodeURIComponent(activeSessionId)}/cancel`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: "Stopped by owner" }),
+      });
+      if (resp.ok) setTopicNotice("Stop requested — finishing current step cleanly.");
+    } catch {
+      setHistoryError("Could not send stop signal to Jaeger.");
+    } finally {
+      setStopBusy(false);
     }
   };
 
@@ -1849,18 +1949,59 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
                 activeModel={health.model || activeModel}
               />}
 
+              {queuedPrompts.length > 0 && (
+                <div className="jg-queue-tray" role="region" aria-label="Queued messages">
+                  <div className="jg-queue-head">
+                    <span>Queued ({queuedPrompts.length}) — sends automatically when current turn finishes</span>
+                  </div>
+                  <ul className="jg-queue-list">
+                    {queuedPrompts.map((item) => (
+                      <li key={item.request_id} className="jg-queue-item">
+                        <span className="jg-queue-text">{item.prompt}</span>
+                        <div className="jg-queue-actions">
+                          {sending && (
+                            <button
+                              type="button"
+                              className="jg-btn jg-queue-btn"
+                              onClick={() => void promoteQueuedToSteer(item.request_id)}
+                            >
+                              Steer now
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="jg-btn jg-queue-btn"
+                            aria-label={`Remove queued message ${item.prompt.slice(0, 32)}`}
+                            onClick={() => void cancelQueuedPrompt(item.request_id)}
+                          >
+                            ×
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
               <form
                 className="jg-composer"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  void sendPrompt();
+                  void sendPrompt(undefined, sending ? "queue" : "auto");
                 }}
               >
                 <textarea
                   rows={1}
                   aria-label="Message Jaeger"
                   onKeyDown={event => {
-                    if (event.nativeEvent.isComposing || event.key !== "Enter" || event.shiftKey || event.altKey) return;
+                    if (event.nativeEvent.isComposing || event.key !== "Enter" || event.shiftKey) return;
+                    if (event.altKey) {
+                      if (sending && prompt.trim()) {
+                        event.preventDefault();
+                        void sendPrompt(undefined, "steer");
+                      }
+                      return;
+                    }
                     if (sendShortcut !== "Enter" && !event.metaKey && !event.ctrlKey) return;
                     event.preventDefault();
                     event.currentTarget.form?.requestSubmit();
@@ -1868,12 +2009,49 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
                   className="jg-input"
                   value={prompt}
                   ref={composerRef}
-                  placeholder="Command Jaeger or your business team... (Cmd+K for quick actions)"
+                  placeholder={
+                    sending
+                      ? "Queue a follow-up (Enter) or steer Jaeger mid-run (Alt+Enter)..."
+                      : "Command Jaeger or your business team... (Cmd+K for quick actions)"
+                  }
                   onChange={(e) => setPrompt(e.target.value)}
                 />
-                <button type="submit" className="jg-btn jg-btn-primary" disabled={!prompt.trim() || sending || historyState !== "ready"}>
-                  {sending ? "Running..." : "Send"}
-                </button>
+                <div className="jg-composer-actions">
+                  {sending ? (
+                    <>
+                      <button
+                        type="button"
+                        className="jg-btn"
+                        disabled={!prompt.trim() || historyState === "loading"}
+                        title="Inject into Jaeger's active run immediately (Alt+Enter)"
+                        onClick={() => void sendPrompt(undefined, "steer")}
+                      >
+                        Steer
+                      </button>
+                      <button
+                        type="submit"
+                        className="jg-btn jg-btn-primary"
+                        disabled={!prompt.trim() || historyState === "loading"}
+                        title="Queue to run next after current turn completes (Enter)"
+                      >
+                        Queue
+                      </button>
+                      <button
+                        type="button"
+                        className="jg-btn jg-btn-danger"
+                        disabled={stopBusy}
+                        title="Stop current run cleanly"
+                        onClick={() => void stopActiveRun()}
+                      >
+                        {stopBusy ? "Stopping…" : "Stop"}
+                      </button>
+                    </>
+                  ) : (
+                    <button type="submit" className="jg-btn jg-btn-primary" disabled={!prompt.trim() || historyState !== "ready"}>
+                      Send
+                    </button>
+                  )}
+                </div>
               </form>
               <div className="jg-composer-meta">
                 <div className="jg-approval-picker" ref={approvalMenuRef}>

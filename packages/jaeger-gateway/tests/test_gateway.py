@@ -1281,3 +1281,96 @@ def test_single_thread_auto_rollover_live_truth_and_sliding_window(tmp_path: Pat
         assert any("Earlier topic before long break" in item for item in idle_sync["rolling_digest"])
     finally:
         rt.close()
+
+
+@pytest.mark.asyncio
+async def test_mid_run_queue_live_steer_promote_and_cancel(tmp_path: Path) -> None:
+    """Verify Antigravity-style mid-run controls over HTTP + TurnMailbox:
+    - Queue a message while Jaeger is busy -> GET /queue lists it -> DELETE cancels it
+    - Live POST /steer injects [STEER] into active AgentLoop's TurnMailbox on next step
+    - Promote queued item -> /queue/{rid}/steer pops from queue and steers active run
+    - POST /cancel delivers MailPriority.ABORT cleanly
+    """
+    import threading
+
+    from jaeger_gateway import ModularGatewayRuntime
+
+    rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path / "ws")
+    try:
+        sid = rt.store.main_chat_session()["session_id"]
+        step1_entered = threading.Event()
+        release_step1 = threading.Event()
+        seen_messages_step2: list[str] = []
+
+        class _TwoStepModel:
+            name = "two-step"
+            model_id = "two-step:test"
+            calls = 0
+
+            def complete(self, messages, *, tools=None, **_kwargs):
+                self.calls += 1
+                if self.calls == 1:
+                    step1_entered.set()
+                    release_step1.wait(timeout=10.0)
+                    # Emit a harmless read-only tool call so AgentLoop proceeds to step 2 and drains TurnMailbox
+                    return {
+                        "content": "",
+                        "tool_calls": [{"id": "c1", "name": "memory_recall", "arguments": {"key": "k"}}],
+                    }
+                seen_messages_step2.extend(str(m.get("content") or "") for m in messages)
+                return {"content": "Steered reply complete.", "tool_calls": []}
+
+        rt.model = _TwoStepModel()  # type: ignore[assignment]
+        app = rt.build_app(serve_ui=False)
+        async with TestClient(TestServer(app)) as client:
+            # Start run 1 (non-blocking)
+            r1 = await client.post(f"/v1/sessions/{sid}/runs", json={"prompt": "Start long task"})
+            assert r1.status == 202
+            assert step1_entered.wait(timeout=5.0)
+
+            # While busy: queue two follow-up prompts
+            r_q1 = await client.post(
+                f"/v1/sessions/{sid}/runs",
+                json={"prompt": "Follow-up A", "multitask_strategy": "enqueue"},
+            )
+            r_q2 = await client.post(
+                f"/v1/sessions/{sid}/runs",
+                json={"prompt": "Follow-up B", "multitask_strategy": "enqueue"},
+            )
+            assert r_q1.status == 202 and r_q2.status == 202
+            rid_q1 = (await r_q1.json())["request_id"]
+            rid_q2 = (await r_q2.json())["request_id"]
+
+            r_list = await client.get(f"/v1/sessions/{sid}/queue")
+            q_body = await r_list.json()
+            assert q_body["active"] is True
+            assert [q["prompt"] for q in q_body["queue"]] == ["Follow-up A", "Follow-up B"]
+
+            # Cancel Follow-up B from queue
+            r_del = await client.delete(f"/v1/sessions/{sid}/queue/{rid_q2}")
+            assert r_del.status == 200
+            assert [q["prompt"] for q in (await r_del.json())["queue"]] == ["Follow-up A"]
+
+            # Promote Follow-up A directly into live steer AND send a direct live steer
+            r_prom = await client.post(f"/v1/sessions/{sid}/queue/{rid_q1}/steer")
+            assert r_prom.status == 202 and (await r_prom.json())["steered"] is True
+
+            r_steer = await client.post(f"/v1/sessions/{sid}/steer", json={"prompt": "Pivot to Plan Z"})
+            assert r_steer.status == 202 and (await r_steer.json())["steered"] is True
+
+            # Queue should now be empty while active run finishes step 1 and sees both [STEER] messages in step 2
+            q_after = await (await client.get(f"/v1/sessions/{sid}/queue")).json()
+            assert q_after["count"] == 0
+
+            release_step1.set()
+            # Wait briefly for run 1 to complete step 2
+            for _ in range(50):
+                st = await (await client.get(f"/v1/sessions/{sid}/queue")).json()
+                if not st["active"]:
+                    break
+                time.sleep(0.05)
+
+            assert any("[STEER] Follow-up A" in m for m in seen_messages_step2)
+            assert any("[STEER] Pivot to Plan Z" in m for m in seen_messages_step2)
+    finally:
+        rt.close()

@@ -8,9 +8,22 @@ import {
   type ChatMessage,
   type GatewayEventEnvelope,
   type MessagePart,
+  type QueuedPromptItem,
   type SessionStreamState,
   type ToolCallPart,
 } from "./types";
+
+function parseQueueItems(raw: unknown): QueuedPromptItem[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return raw
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+    .map((item) => ({
+      request_id: String(item.request_id ?? ""),
+      prompt: String(item.prompt ?? ""),
+      enqueued_at: typeof item.enqueued_at === "number" ? item.enqueued_at : undefined,
+    }))
+    .filter((item) => item.request_id && item.prompt);
+}
 
 export function createInitialSessionState(sessionId: string): SessionStreamState {
   return {
@@ -20,6 +33,7 @@ export function createInitialSessionState(sessionId: string): SessionStreamState
     lastSeq: 0,
     messages: [],
     pendingApprovals: [],
+    queuedPrompts: [],
     lastError: null,
   };
 }
@@ -88,7 +102,41 @@ export function reduceSessionEvent(
         request_id: requestId,
         record_id: recordId,
       }];
-      return { ...state, status: "running", lastSeq: nextSeq, lastError: null, messages };
+      const nextQueue = parseQueueItems(p.queue)
+        ?? (state.queuedPrompts ?? []).filter((item) => item.request_id !== requestId);
+      return { ...state, status: "running", lastSeq: nextSeq, lastError: null, messages, queuedPrompts: nextQueue };
+    }
+
+    case "queue.updated": {
+      const nextQueue = parseQueueItems(p.queue) ?? [];
+      return {
+        ...state,
+        lastSeq: nextSeq,
+        queuedPrompts: nextQueue,
+      };
+    }
+
+    case "run.steered": {
+      const prompt = typeof p.prompt === "string" ? p.prompt : "";
+      const recordId = typeof p.message_id === "number" ? p.message_id : undefined;
+      if (!prompt) return { ...state, lastSeq: nextSeq };
+      const msgId = recordId !== undefined ? `steer_${recordId}` : `steer_${nextSeq}`;
+      const already = state.messages.some((m) => m.id === msgId || (recordId !== undefined && m.record_id === recordId));
+      const messages = already
+        ? state.messages
+        : [
+            ...state.messages,
+            {
+              id: msgId,
+              session_id: state.sessionId,
+              role: "user" as const,
+              content: prompt,
+              parts: [{ type: "text" as const, text: prompt }],
+              created_at: typeof p.created_at === "number" ? p.created_at : Date.now() / 1000,
+              record_id: recordId,
+            },
+          ];
+      return { ...state, lastSeq: nextSeq, messages };
     }
 
     case "text.delta": {
@@ -211,7 +259,15 @@ export function reduceSessionEvent(
         }
         messages[assistant.index] = { ...target, content: nextContent, parts };
       }
-      return { ...state, status: "completed", lastSeq: nextSeq, messages };
+      const nextQueue = parseQueueItems(p.queue) ?? state.queuedPrompts ?? [];
+      const queueRemaining = typeof p.queue_remaining === "number" ? p.queue_remaining : nextQueue.length;
+      return {
+        ...state,
+        status: queueRemaining > 0 ? "queued" : "completed",
+        lastSeq: nextSeq,
+        messages,
+        queuedPrompts: nextQueue,
+      };
     }
 
     case "run.failed": {
@@ -229,12 +285,15 @@ export function reduceSessionEvent(
         content: target.content ? `${target.content}\n\n${content}` : content,
         parts: [...parts, { type: "text", text: content }],
       };
+      const nextQueue = parseQueueItems(p.queue) ?? state.queuedPrompts ?? [];
+      const queueRemaining = typeof p.queue_remaining === "number" ? p.queue_remaining : nextQueue.length;
       return {
         ...state,
-        status: "failed",
+        status: queueRemaining > 0 ? "queued" : "failed",
         lastSeq: nextSeq,
         lastError: error,
         messages,
+        queuedPrompts: nextQueue,
       };
     }
 
