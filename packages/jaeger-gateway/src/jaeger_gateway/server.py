@@ -67,6 +67,9 @@ def create_gateway_app(
     model_selector: Callable[[str], dict[str, Any]] | None = None,
     cookbook_provider: Callable[..., dict[str, Any]] | None = None,
     roundtable_runner: Callable[..., dict[str, Any]] | None = None,
+    model_telemetry_provider: Callable[..., dict[str, Any]] | None = None,
+    model_risk_provider: Callable[..., dict[str, Any]] | None = None,
+    model_eval_runner: Callable[..., dict[str, Any]] | None = None,
     research_runner: Callable[..., dict[str, Any]] | None = None,
     research_lister: Callable[..., list[dict[str, Any]]] | None = None,
     mode_getter: Callable[[], dict[str, Any]] | None = None,
@@ -101,6 +104,7 @@ def create_gateway_app(
     channel_config: Any = None,
     channel_ingress: Any = None,
     remote_hosts: Any = None,
+    authorized_tasks: Any = None,
     minecraft_embodiment: Any = None,
     jp01_embodiment: Any = None,
     droid_embodiment: Any = None,
@@ -773,6 +777,41 @@ def create_gateway_app(
                 critique_round=bool(body.get("critique_round", False)),
                 consensus=bool(body.get("consensus", True)),
             )
+            return web.json_response(res)
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+    async def get_model_telemetry(request: web.Request) -> web.Response:
+        if model_telemetry_provider is None:
+            return web.json_response({"ok": False, "error": "model telemetry unavailable"}, status=501)
+        try:
+            window_days = float(request.query.get("window_days") or "7")
+        except ValueError:
+            return web.json_response({"ok": False, "error": "invalid window_days"}, status=400)
+        include_live = (request.query.get("live") or "true").strip().lower() not in ("0", "false", "no")
+        include_or = (request.query.get("openrouter_catalog") or "false").strip().lower() in ("1", "true", "yes")
+        payload = await asyncio.to_thread(
+            model_telemetry_provider,
+            window_days=window_days,
+            include_live_providers=include_live,
+            include_openrouter_catalog=include_or,
+        )
+        return web.json_response(payload)
+
+    async def get_model_risk_cards(request: web.Request) -> web.Response:
+        if model_risk_provider is None:
+            return web.json_response({"ok": False, "error": "model risk cards unavailable"}, status=501)
+        mid = (request.query.get("model") or "").strip() or None
+        payload = await asyncio.to_thread(model_risk_provider, model_id=mid)
+        return web.json_response(payload)
+
+    async def run_model_eval(request: web.Request) -> web.Response:
+        if model_eval_runner is None:
+            return web.json_response({"ok": False, "error": "model eval suite unavailable"}, status=501)
+        body = await request.json()
+        models = body.get("models") if isinstance(body.get("models"), list) else []
+        try:
+            res = await asyncio.to_thread(model_eval_runner, models=[str(m) for m in models])
             return web.json_response(res)
         except ValueError as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
@@ -1553,6 +1592,130 @@ def create_gateway_app(
             return web.json_response({"ok": True, "hosts": []})
         return web.json_response({"ok": True, "hosts": remote_hosts.list_public()})
 
+    async def discover_remote_routes_route(request: web.Request) -> web.Response:
+        if not _owner_local_only(request):
+            return web.json_response({"ok": False, "error": "Remote discovery is owner-local only."}, status=403)
+        if remote_hosts is None:
+            return web.json_response({"ok": False, "error": "remote hosts unavailable"}, status=501)
+        from jaeger_tools import discover_remote_routes
+        return web.json_response(await asyncio.to_thread(discover_remote_routes, remote_hosts))
+
+    async def connect_remote_host_route(request: web.Request) -> web.Response:
+        if not _owner_local_only(request):
+            return web.json_response({"ok": False, "error": "Remote connect is owner-local only."}, status=403)
+        if remote_hosts is None:
+            return web.json_response({"ok": False, "error": "remote hosts unavailable"}, status=501)
+        body = await _strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        target = str(body.get("target") or "").strip()
+        if not target:
+            return web.json_response({"ok": False, "error": "target is required"}, status=400)
+        from jaeger_tools import RemoteExecError, connect_remote_host
+        try:
+            res = await asyncio.to_thread(
+                connect_remote_host,
+                remote_hosts,
+                target,
+                alias=str(body.get("alias") or ""),
+                user=str(body.get("user") or ""),
+                probe=bool(body.get("probe", True)),
+            )
+            return web.json_response(res, status=200 if res.get("ok") else 404)
+        except RemoteExecError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+    async def authorized_run_route(request: web.Request) -> web.Response:
+        if not _owner_local_only(request):
+            return web.json_response({"ok": False, "error": "Authorized workflows are owner-local only."}, status=403)
+        if authorized_tasks is None:
+            return web.json_response({"ok": False, "error": "authorized task engine unavailable"}, status=501)
+        body = await _strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        workflow = str(body.get("workflow") or "").strip()
+        params = body.get("params") if isinstance(body.get("params"), Mapping) else {}
+        origin = str(body.get("origin") or "owner")
+        rec = await asyncio.to_thread(authorized_tasks.run_workflow, workflow, params, origin=origin)
+        payload = rec.to_dict()
+        status = 200 if rec.status in ("verified_success", "ambiguous_selection", "blocked_prerequisite") else (
+            403 if rec.status == "denied_grant" else 404
+        )
+        return web.json_response(payload, status=status)
+
+    async def authorized_grants_get(request: web.Request) -> web.Response:
+        if not _owner_local_only(request):
+            return web.json_response({"ok": False, "error": "Authorized grants are owner-local only."}, status=403)
+        if authorized_tasks is None:
+            return web.json_response({"ok": False, "error": "authorized task engine unavailable"}, status=501)
+        return web.json_response({
+            "ok": True,
+            "settings": authorized_tasks.grants.get_settings().to_dict(),
+            "folder_grants": [g.to_dict() for g in authorized_tasks.grants.list_folder_grants()],
+        })
+
+    async def authorized_grants_post(request: web.Request) -> web.Response:
+        if not _owner_local_only(request):
+            return web.json_response({"ok": False, "error": "Authorized grants are owner-local only."}, status=403)
+        if authorized_tasks is None:
+            return web.json_response({"ok": False, "error": "authorized task engine unavailable"}, status=501)
+        body = await _strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        root = str(body.get("root") or "").strip()
+        ops = body.get("operations") if isinstance(body.get("operations"), list) else ["find_metadata"]
+        origin = str(body.get("origin") or "owner")
+        try:
+            grant = await asyncio.to_thread(
+                authorized_tasks.grants.grant_folder,
+                root,
+                operations=[str(o) for o in ops],
+                origin=origin,
+            )
+            return web.json_response({"ok": True, "grant": grant.to_dict()})
+        except PermissionError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=403)
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+    async def authorized_grants_delete(request: web.Request) -> web.Response:
+        if not _owner_local_only(request):
+            return web.json_response({"ok": False, "error": "Authorized grants are owner-local only."}, status=403)
+        if authorized_tasks is None:
+            return web.json_response({"ok": False, "error": "authorized task engine unavailable"}, status=501)
+        body = await _strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        root = str(body.get("root") or "").strip()
+        removed = await asyncio.to_thread(authorized_tasks.grants.revoke_folder, root, origin=str(body.get("origin") or "owner"))
+        return web.json_response({"ok": removed, "root": root}, status=200 if removed else 404)
+
+    async def authorized_settings_get(request: web.Request) -> web.Response:
+        if not _owner_local_only(request):
+            return web.json_response({"ok": False, "error": "Authorized settings are owner-local only."}, status=403)
+        if authorized_tasks is None:
+            return web.json_response({"ok": False, "error": "authorized task engine unavailable"}, status=501)
+        return web.json_response({"ok": True, "settings": authorized_tasks.grants.get_settings().to_dict()})
+
+    async def authorized_settings_put(request: web.Request) -> web.Response:
+        if not _owner_local_only(request):
+            return web.json_response({"ok": False, "error": "Authorized settings are owner-local only."}, status=403)
+        if authorized_tasks is None:
+            return web.json_response({"ok": False, "error": "authorized task engine unavailable"}, status=501)
+        body = await _strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        try:
+            updated = await asyncio.to_thread(
+                authorized_tasks.grants.update_settings,
+                direct_chat=body.get("direct_chat") if "direct_chat" in body else None,
+                owner_autonomy=body.get("owner_autonomy") if "owner_autonomy" in body else None,
+                origin=str(body.get("origin") or "owner"),
+            )
+            return web.json_response({"ok": True, "settings": updated.to_dict()})
+        except PermissionError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=403)
+
     async def upsert_remote_host(request: web.Request) -> web.Response:
         if not _owner_local_only(request):
             return web.json_response({"ok": False, "error": "Remote hosts are owner-local only."}, status=403)
@@ -2091,6 +2254,9 @@ def create_gateway_app(
     app.router.add_post("/v1/models/select", select_model)
     app.router.add_get("/v1/models/cookbook", get_model_cookbook)
     app.router.add_post("/v1/models/roundtable", run_model_roundtable)
+    app.router.add_get("/v1/models/telemetry", get_model_telemetry)
+    app.router.add_get("/v1/models/risk-cards", get_model_risk_cards)
+    app.router.add_post("/v1/models/eval", run_model_eval)
     app.router.add_post("/v1/research/run", run_deep_research)
     app.router.add_get("/v1/research/reports", list_research_reports_route)
     app.router.add_get("/v1/system/mode", get_system_mode)
@@ -2164,6 +2330,14 @@ def create_gateway_app(
     app.router.add_post("/v1/channels/inbound", channels_inbound)
     app.router.add_post("/v1/sessions/{session_id}/channel-reply", channels_reply)
     app.router.add_get("/v1/remote/hosts", list_remote_hosts)
+    app.router.add_get("/v1/remote/discover", discover_remote_routes_route)
+    app.router.add_post("/v1/remote/connect", connect_remote_host_route)
+    app.router.add_post("/v1/authorized/run", authorized_run_route)
+    app.router.add_get("/v1/authorized/grants", authorized_grants_get)
+    app.router.add_post("/v1/authorized/grants", authorized_grants_post)
+    app.router.add_delete("/v1/authorized/grants", authorized_grants_delete)
+    app.router.add_get("/v1/authorized/settings", authorized_settings_get)
+    app.router.add_put("/v1/authorized/settings", authorized_settings_put)
     app.router.add_put("/v1/remote/hosts/{alias}", upsert_remote_host)
     app.router.add_delete("/v1/remote/hosts/{alias}", delete_remote_host)
     app.router.add_get("/v1/embodiment/status", embodiment_status)

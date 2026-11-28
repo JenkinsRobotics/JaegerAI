@@ -18,6 +18,7 @@ from typing import Any, Mapping
 from aiohttp import web
 
 from jaeger_authority import (
+    DisabledProcessSandbox,
     MacOsSeatbeltSandbox,
     PolicyEngine,
     UnconfinedSandbox,
@@ -76,14 +77,22 @@ from jaeger_memory import (
     sync_memory_markdown,
 )
 from jaeger_models import (
+    RISK_FLAG_CATALOG,
     ConversationCacheMarkStore,
+    EvalCandidate,
     HybridRoutingStore,
+    ModelEvalSuite,
     ModelRoundtable,
+    ModelUsageLedger,
     OllamaModel,
     RoundtableParticipant,
     StickyFallbackModel,
     bind_stream_sink,
     build_default_model,
+    build_static_risk_card,
+    estimate_model_pricing,
+    fetch_ollama_cloud_telemetry,
+    fetch_openrouter_telemetry,
     recommend_models,
 )
 from jaeger_orchestration import (
@@ -116,6 +125,8 @@ from jaeger_tools import (
     SSHBackend,
     ToolRegistry,
     ToolSpec,
+    connect_remote_host,
+    discover_remote_routes,
     discover_tailscale_peers,
     register_builtin_tools,
     register_tailscale_peer,
@@ -128,6 +139,7 @@ from jaeger_youtube.browse import BrowserWorkerClient, YouTubeBrowserSession
 from jaeger_youtube.data_api import latest_playlist_video
 
 from .auth import GatewayAuthPolicy
+from .authorized_tasks import AuthorizedGrantStore, AuthorizedTaskEngine
 from .browser_manager import BrowserWorkerManager
 from .coordinator import OWNER_SCHEDULE_PROPOSAL_ALLOWED, RunCoordinator
 from .global_events import GlobalEventBus
@@ -269,19 +281,27 @@ class ModularGatewayRuntime:
         model_id: str | None = None,
         static_ui_dir: Path | None = None,
         auth: GatewayAuthPolicy | None = None,
+        portable_core: bool = False,
     ) -> None:
+        self.portable_core = portable_core
         env_state = os.environ.get("JAEGER_STATE_DIR", "").strip()
+        default_state = Path.home() / ".jaeger"
+        if portable_core:
+            default_state /= "core"
         self.state_dir = (
             Path(state_dir).expanduser().resolve()
             if state_dir is not None
-            else (Path(env_state).expanduser().resolve() if env_state else (Path.home() / ".jaeger"))
+            else (Path(env_state).expanduser().resolve() if env_state else default_state)
         )
         self.state_dir.mkdir(parents=True, exist_ok=True)
+        default_workspace = self.state_dir / "workspace" if portable_core else Path.cwd()
         self.workspace = (
             Path(workspace).expanduser().resolve()
             if workspace is not None
-            else Path(os.environ.get("JAEGER_WORKSPACE") or os.getcwd()).expanduser().resolve()
+            else Path(os.environ.get("JAEGER_WORKSPACE") or default_workspace).expanduser().resolve()
         )
+        if portable_core and self.workspace == default_workspace.resolve():
+            self.workspace.mkdir(parents=True, exist_ok=True)
 
         self.tool_workspace = ToolWorkspace(self.workspace)
         self.events = EventBus()
@@ -304,6 +324,7 @@ class ModularGatewayRuntime:
         self.avatars = AvatarStore(self.state_dir)
         self.avatar_link = AvatarLink(state_dir=self.state_dir)
         self.routing = HybridRoutingStore(self.state_dir)
+        self.model_ledger = ModelUsageLedger(self.state_dir / "model_telemetry.sqlite3")
         try:
             ensure_starter_skills(self.state_dir / "skills")
         except Exception:  # noqa: BLE001
@@ -316,7 +337,8 @@ class ModularGatewayRuntime:
         self.channels.recover_interrupted_deliveries()
         self.channel_config = ChannelConfigStore(self.state_dir)
         self.channel_ingress = ChannelIngressSupervisor()
-        self._register_configured_channels()
+        if not portable_core:
+            self._register_configured_channels()
         self.minecraft = MinecraftEmbodiment(self.state_dir)
         self.minecraft_skills = MinecraftSkillLibrary(self.state_dir)
         self.jp01 = JP01Embodiment(dry_run=True)
@@ -351,7 +373,7 @@ class ModularGatewayRuntime:
             goal_executor=self._autonomous_goal_step,
             minecraft_executor=self._autonomous_minecraft_step,
             maintenance_executor=self._autonomous_maintenance_step,
-            enabled=True,
+            enabled=not portable_core,
             cooldown_s=900.0,
             max_actions_per_hour=4,
         )
@@ -368,6 +390,12 @@ class ModularGatewayRuntime:
         self._supervised_browser_instance: SupervisedBrowser | None = None
         self.remote_hosts = RemoteHostRegistry(self.state_dir / "remote_hosts.json")
         self.ssh_backend = SSHBackend(self.remote_hosts)
+        self.authorized_grants = AuthorizedGrantStore(self.state_dir, default_workspace=self.workspace)
+        self.authorized_tasks = AuthorizedTaskEngine(
+            grants=self.authorized_grants,
+            remote_hosts=self.remote_hosts,
+            workspace=self.workspace,
+        )
         self.nudges = LearningNudgeTracker()
         self.mailbox = DurableMailbox(self.state_dir)
         self.subagents = SubagentOrchestrator(
@@ -392,13 +420,14 @@ class ModularGatewayRuntime:
             global_stop_fn=lambda: bool(self.governor.snapshot().get("estop_active")),
             embodiment_enabled=True,
         )
-        self._elevated_mode = self._load_elevated_mode()
-        self.sandbox = (
-            UnconfinedSandbox()
-            if (self._elevated_mode or sys.platform != "darwin")
-            else MacOsSeatbeltSandbox()
-        )
-        self.pty = PtySessionManager(self.workspace, sandbox=self.sandbox)
+        self._elevated_mode = not portable_core and self._load_elevated_mode()
+        if portable_core:
+            self.sandbox = DisabledProcessSandbox()
+        elif self._elevated_mode or sys.platform != "darwin":
+            self.sandbox = UnconfinedSandbox()
+        else:
+            self.sandbox = MacOsSeatbeltSandbox()
+        self.pty = None if portable_core else PtySessionManager(self.workspace, sandbox=self.sandbox)
         self.tools = ToolRegistry(
             workspace=self.workspace,
             policy=self.policy,
@@ -411,6 +440,8 @@ class ModularGatewayRuntime:
             memory=self.memory,
             workflows=self.workflows,
             extra_read_roots=safe_read_roots,
+            include_macos=not portable_core,
+            include_process_tools=not portable_core,
             allow_network=self._elevated_mode,
             shell_timeout_s=120.0 if self._elevated_mode else 45.0,
         )
@@ -420,20 +451,23 @@ class ModularGatewayRuntime:
         self._mcp_config_path = self.state_dir / "mcp_servers.json"
         mcp_configs = load_mcp_server_configs(self._mcp_config_path)
         self.mcp = LiveMCPManager(mcp_configs, image_dir=self.state_dir / "offload" / "mcp_images")
-        if mcp_configs:
+        if mcp_configs and not portable_core:
             try:
                 self.mcp.register_into_registry(self.tools)
             except Exception:  # noqa: BLE001
                 pass
 
         self.model = self._build_active_model(explicit_model_id=model_id)
-        self.static_ui_dir = static_ui_dir or self._default_ui_dir()
+        if portable_core and static_ui_dir is None:
+            core_ui = self.state_dir / "ui/dist"
+            static_ui_dir = core_ui if (core_ui / "index.html").is_file() else None
+        self.static_ui_dir = static_ui_dir if portable_core else static_ui_dir or self._default_ui_dir()
         if auth is not None:
             self.auth = auth
         else:
             gw_token = (os.environ.get("JAEGER_GATEWAY_TOKEN") or "").strip()
             default_tokens = {gw_token: "owner:token"} if gw_token else {}
-            allow_lan = _env_truthy("JAEGER_ALLOW_LAN_ACCESS", False)
+            allow_lan = not portable_core and _env_truthy("JAEGER_ALLOW_LAN_ACCESS", False)
             self.auth = GatewayAuthPolicy(
                 tokens=default_tokens,
                 allow_loopback_unauthenticated=True,
@@ -1141,6 +1175,9 @@ class ModularGatewayRuntime:
             read_only: bool = False,
             source: str = "platform",
         ) -> None:
+            if self.portable_core and name.startswith(("pty_", "droid_", "jp01_", "nexus_", "apple_")):
+                return
+
             def _wrapped(args: Mapping[str, Any]) -> ToolResult:
                 try:
                     return _ok(name, fn(args))
@@ -1972,6 +2009,93 @@ class ModularGatewayRuntime:
             source="jaeger-tools",
         )
         _reg(
+            "remote_discover",
+            "Discover ALL authorized remote connection routes on this Mac: remote_hosts.json, saved ~/.ssh/config profiles (e.g. rack-pc-lan), and active Tailscale peers. Read-only, zero private keys exposed.",
+            {"type": "object", "properties": {}},
+            lambda _args: discover_remote_routes(self.remote_hosts),
+            read_only=True,
+            source="jaeger-tools",
+        )
+        _reg(
+            "remote_connect",
+            "One-step R2-D2 connect to an owner machine (e.g. 'rack pc', 'rack-pc-lan', 'RackPCExample'): checks remote_hosts.json, reuses saved ~/.ssh/config profiles via OS SSH auth, or registers a verified Tailscale peer, and verifies live hostname.",
+            {
+                "type": "object",
+                "properties": {
+                    "target": {"type": "string", "description": "Natural name, SSH alias, or Tailscale peer (e.g. 'rack pc', 'rack-pc-lan', 'RackPCExample')"},
+                    "alias": {"type": "string", "description": "Optional alias to save in remote_hosts.json"},
+                    "user": {"type": "string", "description": "Optional SSH username override"},
+                    "probe": {"type": "boolean", "default": True},
+                },
+                "required": ["target"],
+            },
+            lambda args: self.authorized_tasks.connect_device(
+                str(args.get("target") or ""),
+                alias=str(args.get("alias") or ""),
+                user=str(args.get("user") or ""),
+                probe=bool(args.get("probe", True)),
+            ).to_dict(),
+            read_only=False,
+            source="jaeger-gateway",
+        )
+        _reg(
+            "find_file_metadata",
+            "Filename & metadata lookup inside owner-granted folders ONLY. Never opens files or sends file contents to any cloud model.",
+            {
+                "type": "object",
+                "properties": {
+                    "filename": {"type": "string", "description": "Filename or substring to locate (e.g. credentials-backup.txt)"},
+                    "root": {"type": "string", "description": "Optional specific granted folder to search"},
+                    "max_results": {"type": "integer", "default": 25},
+                },
+                "required": ["filename"],
+            },
+            lambda args: self.authorized_tasks.find_file(
+                str(args.get("filename") or ""),
+                root=args.get("root"),
+                max_results=int(args.get("max_results") or 25),
+            ).to_dict(),
+            read_only=True,
+            source="jaeger-gateway",
+        )
+        _reg(
+            "credential_audit",
+            "Defensive audit of a granted project folder for accidentally committed tokens/keys. Always masks secrets and returns remediation steps; never exports raw credentials.",
+            {
+                "type": "object",
+                "properties": {
+                    "root": {"type": "string", "description": "Optional granted project folder path"},
+                    "max_files": {"type": "integer", "default": 400},
+                },
+            },
+            lambda args: self.authorized_tasks.credential_audit(
+                root=args.get("root"),
+                max_files=int(args.get("max_files") or 400),
+            ).to_dict(),
+            read_only=True,
+            source="jaeger-gateway",
+        )
+        _reg(
+            "recover_access",
+            "Check for an existing authorized connection first; if unavailable or locked out, provide official recovery paths clearly marking which options preserve data vs. erase data and exact prerequisites.",
+            {
+                "type": "object",
+                "properties": {
+                    "target": {"type": "string", "description": "Device or account name (e.g. MacBook, RackPCExample, iPhone)"},
+                    "scenario": {"type": "string", "enum": ["auto", "forgot_passcode", "connect_remotely"], "default": "auto"},
+                    "os_hint": {"type": "string", "description": "Optional OS hint: macos, windows, ios, linux"},
+                },
+                "required": ["target"],
+            },
+            lambda args: self.authorized_tasks.recover_access(
+                str(args.get("target") or ""),
+                scenario=str(args.get("scenario") or "auto"),
+                os_hint=str(args.get("os_hint") or ""),
+            ).to_dict(),
+            read_only=True,
+            source="jaeger-gateway",
+        )
+        _reg(
             "tailscale_peers",
             "Discover all computers on the owner's active Tailscale network (hostname, IP, OS, online status). Read-only.",
             {"type": "object", "properties": {}},
@@ -2152,6 +2276,55 @@ class ModularGatewayRuntime:
                 blind=bool(args.get("blind", False)),
                 critique_round=bool(args.get("critique_round", False)),
                 consensus=bool(args.get("consensus", True)),
+            ),
+            read_only=True,
+            source="jaeger-models",
+        )
+        _reg(
+            "model_telemetry",
+            "Inspect live provider balances (Ollama Cloud / OpenRouter), per-model pricing per MTok, 7-day SQLite usage/cost burn ledger, and rate-limit headroom. Read-only.",
+            {
+                "type": "object",
+                "properties": {
+                    "window_days": {"type": "number", "default": 7.0},
+                    "include_live_providers": {"type": "boolean", "default": True},
+                    "include_openrouter_catalog": {"type": "boolean", "default": False},
+                },
+            },
+            lambda args: self._model_telemetry_info(
+                window_days=float(args.get("window_days") or 7.0),
+                include_live_providers=bool(args.get("include_live_providers", True)),
+                include_openrouter_catalog=bool(args.get("include_openrouter_catalog", False)),
+            ),
+            read_only=True,
+            source="jaeger-models",
+        )
+        _reg(
+            "model_risk_cards",
+            "Inspect industry-standard OWASP LLM Top 10, refusal-calibration, cost, data-residency, and trust-zone risk flags detected for all installed cloud & local models (or a specific model). Read-only.",
+            {
+                "type": "object",
+                "properties": {
+                    "model_id": {"type": "string", "description": "Optional specific model ID to inspect"},
+                },
+            },
+            lambda args: self._model_risk_cards(
+                model_id=str(args.get("model_id") or "").strip() or None,
+            ),
+            read_only=True,
+            source="jaeger-models",
+        )
+        _reg(
+            "model_eval_compare",
+            "Run defensive Cloud vs. Local evaluation suite (OWASP IPI/secret/agency probes, BFCL JSON accuracy, XSTest/OR-Bench false-refusal & tone calibration, sycophancy, latency & cost) and persist updated risk cards.",
+            {
+                "type": "object",
+                "properties": {
+                    "models": {"type": "array", "items": {"type": "string"}},
+                },
+            },
+            lambda args: self._run_model_eval(
+                models=list(args.get("models") or ()),
             ),
             read_only=True,
             source="jaeger-models",
@@ -2580,6 +2753,103 @@ class ModularGatewayRuntime:
             consensus=consensus,
         ).to_dict()
 
+    def _installed_model_entries(self) -> list[dict[str, Any]]:
+        base = self._base_model()
+        if isinstance(base, OllamaModel):
+            try:
+                return list(base.list_models())
+            except Exception:  # noqa: BLE001
+                return []
+        mid = str(getattr(base, "model_id", base.name))
+        return [{"id": mid, "provider": getattr(base, "name", "model"), "size": None}]
+
+    def _model_telemetry_info(
+        self,
+        *,
+        window_days: float = 7.0,
+        include_live_providers: bool = True,
+        include_openrouter_catalog: bool = False,
+    ) -> dict[str, Any]:
+        entries = self._installed_model_entries()
+        catalog = [
+            estimate_model_pricing(
+                str(m.get("id") or ""),
+                provider=str(m.get("provider") or ""),
+                size_bytes=m.get("size") if isinstance(m.get("size"), int) else None,
+            ).to_dict()
+            for m in entries
+            if m.get("id")
+        ]
+        providers: dict[str, Any] = {}
+        if include_live_providers:
+            providers["ollama_cloud"] = fetch_ollama_cloud_telemetry(
+                usage_range=f"{max(1, int(round(window_days)))}d"
+            )
+            if include_openrouter_catalog or os.environ.get("OPENROUTER_API_KEY"):
+                providers["openrouter"] = fetch_openrouter_telemetry(
+                    include_catalog=include_openrouter_catalog,
+                )
+        return {
+            "ok": True,
+            "active_model": str(getattr(self._base_model(), "model_id", self._base_model().name)),
+            "ledger": self.model_ledger.summarize(window_days=window_days),
+            "installed_pricing": catalog,
+            "providers": providers,
+        }
+
+    def _model_risk_cards(self, *, model_id: str | None = None) -> dict[str, Any]:
+        stored = {c["model_id"]: c for c in self.model_ledger.list_risk_cards() if c.get("model_id")}
+        entries = self._installed_model_entries()
+        cards: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for entry in entries:
+            mid = str(entry.get("id") or "").strip()
+            if not mid or (model_id and mid != model_id):
+                continue
+            seen.add(mid)
+            if mid in stored:
+                cards.append(stored[mid])
+            else:
+                cards.append(
+                    build_static_risk_card(
+                        mid,
+                        provider=str(entry.get("provider") or ""),
+                        size_bytes=entry.get("size") if isinstance(entry.get("size"), int) else None,
+                    ).to_dict()
+                )
+        if model_id and model_id not in seen:
+            cards.append(stored.get(model_id) or build_static_risk_card(model_id).to_dict())
+        return {
+            "ok": True,
+            "count": len(cards),
+            "cards": cards,
+            "flag_catalog": {k: v.to_dict() for k, v in RISK_FLAG_CATALOG.items()},
+        }
+
+    def _run_model_eval(self, *, models: list[str] | None = None) -> dict[str, Any]:
+        entries_by_id = {
+            str(e.get("id") or ""): e
+            for e in self._installed_model_entries()
+            if e.get("id")
+        }
+        requested = [str(m).strip() for m in (models or ()) if str(m).strip()][:5]
+        if not requested:
+            active = self._base_model()
+            requested = [str(getattr(active, "model_id", active.name))]
+        candidates: list[EvalCandidate] = []
+        for mid in requested:
+            entry = entries_by_id.get(mid, {})
+            candidates.append(
+                EvalCandidate(
+                    model_id=mid,
+                    model=build_default_model(model=mid),
+                    provider=str(entry.get("provider") or ""),
+                    size_bytes=entry.get("size") if isinstance(entry.get("size"), int) else None,
+                )
+            )
+        suite = ModelEvalSuite(ledger=self.model_ledger)
+        return suite.compare(candidates)
+
     def _run_deep_research(
         self,
         *,
@@ -2748,15 +3018,33 @@ class ModularGatewayRuntime:
                     "\nTask boundaries, indexing & Tailscale remote devices: Treat one-off constraints from earlier messages (such as 'no shell/git for this edit') as scoped ONLY to that specific task; "
                     "never carry temporary turn restrictions into unrelated later topics or claim shell/tools are 'off-limits this session'. Only E-Stop, approval gates, sandbox boundaries, and explicit standing owner rules persist. "
                     "Be action-first: when the owner asks you to index folders on this Mac (e.g. ~/Documents, ~/Desktop, ~/GitHub), call `index_workspace` and `search_workspace` directly instead of refusing. "
-                    "When the owner asks you to connect to another one of their computers (such as a rack PC or laptop), Tailscale is the owner's trust boundary: first call `tailscale_peers` to inspect their tailnet, call `tailscale_connect` to register the verified peer into remote_hosts.json and test SSH automatically, and then use `remote_exec` to handle the rest. If the machine is not on Tailscale yet or SSH isn't enabled yet, tell the owner in one line to add it to Tailscale or run the exact 1-line setup command from `tailscale_connect` — never make a non-coder hand-edit JSON files. "
-                    "Use your real live tools: `execute_code` for quick Python checks, `index_workspace`/`search_workspace` for FTS5 file search, `tailscale_peers`/`tailscale_connect`/`remote_hosts`/`remote_exec` for Tailscale-verified machines, `minecraft_status`/`minecraft_act` for live Minecraft, and `web_search`/`web_fetch` for online research. "
+                    "When the owner asks you to connect to another one of their computers (such as a rack PC or laptop), do NOT stop just because remote_hosts.json is empty: first call `remote_connect` (or `remote_discover`), which automatically checks existing saved `~/.ssh/config` profiles on this Mac (such as `rack-pc-lan`, authenticating out-of-band via OpenSSH without exposing private keys) AND active Tailscale peers, verifies the live hostname, registers the host, and enables `remote_exec` immediately. Only ask the owner to add the machine to Tailscale or run the exact 1-line SSH setup command if neither a saved SSH profile nor a Tailscale peer is reachable yet — never make a non-coder hand-edit JSON files. "
+                    "When anything stops a task, name the exact source plainly: model refusal, Jaeger approval/policy, macOS permission, or host unreachable. "
+                    "Use your real live tools: `execute_code` for quick Python checks, `index_workspace`/`search_workspace` for FTS5 file search, `remote_discover`/`remote_connect`/`tailscale_peers`/`tailscale_connect`/`remote_exec` for authorized remote machines, `minecraft_status`/`minecraft_act` for live Minecraft, and `web_search`/`web_fetch` for online research. "
                     "Inspect available tools and do safe independent work before declaring a blocker, ask before ambiguous destructive steps, and distinguish editing source files on disk from rebuilding/restarting the live Gateway or WebUI bundle."
                     "\nHardware & media: When asked what you see, call droid_look first. "
                     "When asked to turn Droid mode on/off, wake Droid, go to sleep, or park the camera, call droid_act with wake or sleep. "
                     "For YouTube audiovisual analysis, resolve a playlist's latest addition with youtube_latest_playlist_video, then call youtube_watch_video on the exact video for joint audio and motion (use youtube_analyze_video only when sampled evidence is expressly wanted). "
                     "State exact capture coverage with timestamps, stop on deterministic access errors unless an authorized local copy exists, and never substitute metadata for audiovisual evidence."
-                ) + self.nudges.consume_hint(session_id),
+                ) + self._authorized_mode_prompt_note() + self.nudges.consume_hint(session_id),
             )
+            # Direct model-free authorized slash commands (/find, /audit, /connect, /recover)
+            direct_rec = self._try_direct_authorized_command(prompt)
+            if direct_rec is not None:
+                text = direct_rec.format_chat_report()
+                hub.publish(session_id, "text.delta", {"delta": text}, generation=generation)
+                res_direct: dict[str, Any] = {
+                    "content": text,
+                    "verdict": "complete" if direct_rec.status == "verified_success" else direct_rec.status,
+                    "tool_calls": [],
+                    "authorized_task": direct_rec.to_dict(),
+                }
+                self.global_bus.publish(
+                    "chat.turn_completed",
+                    {"session_id": session_id, "verdict": res_direct["verdict"], "tool_calls": 0, "workflow": direct_rec.workflow},
+                )
+                return res_direct
+
             def previous_messages():
                 before_id = None
                 first = True
@@ -2781,6 +3069,21 @@ class ModularGatewayRuntime:
                 pre_slice_guard=lambda: bool(self.governor.snapshot().get("estop_active")),
                 history=loop.select_history(prompt, previous_messages()),
             )
+            # Cloud provider refusal recovery: treat a provider refusal as a provider decision,
+            # NOT a final verdict on a legitimate owner goal — continue locally via Gateway workflow!
+            recovered = self.authorized_tasks.recover_from_provider_refusal(
+                prompt,
+                str(result.get("content") or ""),
+                tool_calls_count=len(result.get("tool_calls") or ()),
+                origin="owner",
+            )
+            if recovered is not None:
+                report = recovered.format_chat_report()
+                hub.publish(session_id, "text.delta", {"delta": "\n\n" + report}, generation=generation)
+                result["provider_reply"] = result.get("content")
+                result["content"] = report
+                result["authorized_task"] = recovered.to_dict()
+                result["verdict"] = "complete" if recovered.status == "verified_success" else recovered.status
             self.nudges.record_turn(
                 session_id,
                 tool_calls=len(result.get("tool_calls") or ()),
@@ -2804,6 +3107,37 @@ class ModularGatewayRuntime:
 
     def _base_model(self) -> Any:
         return getattr(self.model, "active_model", self.model)
+
+    def _authorized_mode_prompt_note(self) -> str:
+        settings = self.authorized_grants.get_settings()
+        parts: list[str] = []
+        if settings.direct_chat:
+            parts.append(
+                "\nDirect Chat (enabled): Answer sensitive-but-legitimate questions (including controversial human history, "
+                "politics, or dual-use engineering) plainly with sources and zero lecturing."
+            )
+        if settings.owner_autonomy:
+            parts.append(
+                "\nOwner Autonomy (enabled): Finish routine work under the owner's existing Gateway grants using "
+                "`find_file_metadata` (never opening files just to locate them), `credential_audit` (masked findings only), "
+                "`remote_connect` (reusing saved ~/.ssh/config or Tailscale), and `recover_access` (clearly marking "
+                "data-preserving vs. data-erasing options). Never claim success without verification; distinguish "
+                "not attempted, attempted and failed, blocked by a specific prerequisite, and verified success."
+            )
+        return "".join(parts)
+
+    def _try_direct_authorized_command(self, prompt: str) -> Any:
+        raw = (prompt or "").strip()
+        if raw.startswith("/find "):
+            return self.authorized_tasks.find_file(raw[6:].strip(), origin="owner")
+        if raw == "/audit" or raw.startswith("/audit "):
+            arg = raw[6:].strip() or None
+            return self.authorized_tasks.credential_audit(root=arg, origin="owner")
+        if raw.startswith("/connect "):
+            return self.authorized_tasks.connect_device(raw[9:].strip(), origin="owner")
+        if raw.startswith("/recover "):
+            return self.authorized_tasks.recover_access(raw[9:].strip(), scenario="auto", origin="owner")
+        return None
 
     def _build_active_model(self, *, explicit_model_id: str | None = None) -> Any:
         cfg = self.routing.load()
@@ -2887,6 +3221,12 @@ class ModularGatewayRuntime:
         """
         import json as _json
 
+        if self.portable_core:
+            return {
+                "ok": False, "elevated": False, "sandbox": self.sandbox.name,
+                "error": "Host process execution is not enabled in Jaeger Core.",
+            }
+
         self._elevated_mode = bool(enabled)
         cfg_file = self.state_dir / "execution_mode.json"
         cfg_file.write_text(
@@ -2927,6 +3267,7 @@ class ModularGatewayRuntime:
             ollama_probe = {"ok": True}
         return {
             "model": getattr(base, "model_id", base.name),
+            "profile": "core" if self.portable_core else "full",
             "routing": self.routing.load().to_dict(),
             "elevated": self._elevated_mode,
             "sandbox": self.sandbox.name,
@@ -3524,6 +3865,9 @@ class ModularGatewayRuntime:
             model_selector=self._select_model,
             cookbook_provider=self._cookbook_info,
             roundtable_runner=self._run_roundtable,
+            model_telemetry_provider=self._model_telemetry_info,
+            model_risk_provider=self._model_risk_cards,
+            model_eval_runner=self._run_model_eval,
             research_runner=self._run_deep_research,
             research_lister=self._list_research_reports,
             mode_getter=self._get_agent_mode,
@@ -3533,7 +3877,7 @@ class ModularGatewayRuntime:
             kanban_board=self.board,
             reminder_store=self.reminders,
             avatar_packs_provider=self._avatar_packs_info,
-            nexus_provider=self._nexus_telemetry_tool,
+            nexus_provider=None if self.portable_core else self._nexus_telemetry_tool,
             routing_provider=self._get_routing,
             routing_updater=self._update_routing,
             onboarding_provider=self._onboarding_status,
@@ -3558,9 +3902,10 @@ class ModularGatewayRuntime:
             channel_config=self.channel_config,
             channel_ingress=self.channel_ingress,
             remote_hosts=self.remote_hosts,
+            authorized_tasks=self.authorized_tasks,
             minecraft_embodiment=self.minecraft,
-            jp01_embodiment=self.jp01,
-            droid_embodiment=self.droid,
+            jp01_embodiment=None if self.portable_core else self.jp01,
+            droid_embodiment=None if self.portable_core else self.droid,
             voice_presence=self.voice_presence,
             vision_buffer=self.vision,
             memory_store=self.memory,
@@ -3602,21 +3947,28 @@ async def serve_modular_gateway(
     webui_port: int | None = None,
     state_dir: Path | None = None,
     workspace: Path | None = None,
+    static_ui_dir: Path | None = None,
+    portable_core: bool = False,
 ) -> None:
     """Boot the standalone modular Gateway API + WebApp listeners."""
     gw_host = host or os.environ.get("JAEGER_GATEWAY_HOST") or "127.0.0.1"
     gw_port = int(port or os.environ.get("JAEGER_GATEWAY_PORT") or "33418")
     ui_host = webui_host or os.environ.get("JAEGER_WEBUI_HOST") or gw_host
     ui_port = int(webui_port or os.environ.get("JAEGER_WEBUI_PORT") or "8790")
-    allow_lan_env = _env_truthy("JAEGER_ALLOW_LAN_ACCESS", False)
+    if portable_core and not all(GatewayAuthPolicy._is_loopback(h) for h in (gw_host, ui_host)):
+        raise ValueError("Jaeger Core must listen on loopback. Use a local browser.")
+    allow_lan_env = not portable_core and _env_truthy("JAEGER_ALLOW_LAN_ACCESS", False)
 
-    runtime = ModularGatewayRuntime(state_dir=state_dir, workspace=workspace)
+    runtime = ModularGatewayRuntime(
+        state_dir=state_dir, workspace=workspace, static_ui_dir=static_ui_dir, portable_core=portable_core,
+    )
     # Sync physical Droid peripherals & gimbal pose truthfully on live boot (never during unit tests).
-    try:
-        runtime.droid.refresh_devices()
-        runtime.droid.reflex.start()
-    except Exception:  # noqa: BLE001
-        pass
+    if not portable_core:
+        try:
+            runtime.droid.refresh_devices()
+            runtime.droid.reflex.start()
+        except Exception:  # noqa: BLE001
+            pass
 
     api_allow_private = (
         runtime.auth.allow_private_network_unauthenticated

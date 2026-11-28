@@ -157,5 +157,48 @@ class JaegerClient:
         qs = urllib.parse.urlencode({"station_url": station_url})
         return self._request("GET", f"/v1/hardware/nexus/snapshot?{qs}")
 
+    def model_telemetry(self, *, window_days: float = 7.0, live: bool = True) -> dict[str, Any]:
+        qs = urllib.parse.urlencode({"window_days": window_days, "live": str(live).lower()})
+        return self._request("GET", f"/v1/models/telemetry?{qs}")
+
+    def model_risk_cards(self, *, model: str | None = None) -> dict[str, Any]:
+        path = "/v1/models/risk-cards"
+        if model:
+            path += "?" + urllib.parse.urlencode({"model": model})
+        return self._request("GET", path)
+
+    def model_eval(self, models: list[str], *, timeout_s: float = 180.0) -> dict[str, Any]:
+        return self._request("POST", "/v1/models/eval", {"models": models}, timeout_s=timeout_s)
+
+    def remote_discover(self) -> dict[str, Any]:
+        return self._request("GET", "/v1/remote/discover")
+
+    def remote_connect(self, target: str, *, alias: str = "", user: str = "", probe: bool = True) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/v1/remote/connect",
+            {"target": target, "alias": alias, "user": user, "probe": probe},
+        )
+
+    def authorized_run(self, workflow: str, params: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        return self._request("POST", "/v1/authorized/run", {"workflow": workflow, "params": dict(params or {})})
+
+    def authorized_grants(self) -> dict[str, Any]:
+        return self._request("GET", "/v1/authorized/grants")
+
+    def authorized_grant_folder(self, root: str, operations: list[str] | None = None) -> dict[str, Any]:
+        return self._request("POST", "/v1/authorized/grants", {"root": root, "operations": operations or ["find_metadata"]})
+
+    def authorized_settings(self) -> dict[str, Any]:
+        return self._request("GET", "/v1/authorized/settings")
+
+    def set_authorized_settings(self, *, direct_chat: bool | None = None, owner_autonomy: bool | None = None) -> dict[str, Any]:
+        body: dict[str, Any] = {}
+        if direct_chat is not None:
+            body["direct_chat"] = direct_chat
+        if owner_autonomy is not None:
+            body["owner_autonomy"] = owner_autonomy
+        return self._request("PUT", "/v1/authorized/settings", body)
+
 
 __all__ = ["JaegerClient", "JaegerClientError"]
