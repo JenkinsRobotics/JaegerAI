@@ -240,6 +240,13 @@ def _interactive_chat() -> int:
             sid = sess["session_id"]
             print(f"{_DIM}Started fresh session: {sid}{_RESET}")
             continue
+        if user_text in ("/reset", "/reset chat"):
+            res = _api_json("POST", f"/v1/sessions/{sid}/reset", {"reason": "tui_reset"})
+            print(f"{_GREEN}Chat context reset{_RESET} ({res.get('archived_messages_preserved', 0)} messages preserved, memory intact)")
+            continue
+        if user_text in ("/health", "/health repair"):
+            _cmd_health(["--repair"] if user_text == "/health repair" else [])
+            continue
 
         print(f"{_CYAN}{ai_name}>{_RESET} ", end="", flush=True)
         _stream_turn(sid, user_text)
@@ -696,6 +703,74 @@ def _cmd_minecraft(args: list[str]) -> int:
     return 2
 
 
+def _cmd_health(args: list[str]) -> int:
+    repair = "--repair" in args or "repair" in args
+    restart_if_stale = "--restart" in args
+    as_json = "--json" in args
+    try:
+        if repair:
+            res = _api_json("POST", "/v1/system/self-heal", {"action": "repair", "restart_if_stale": restart_if_stale})
+            report = res.get("report") or res
+        else:
+            res = _api_json("GET", "/v1/system/health-audit")
+            report = res
+    except Exception as exc:  # noqa: BLE001
+        print(f"{_RED}Gateway unreachable at {_gateway_url()}{_RESET} ({exc})", file=sys.stderr)
+        return 1
+    if as_json:
+        print(json.dumps(res, indent=2))
+        return 0 if report.get("healthy", True) else 1
+    badge = f"{_GREEN}HEALTHY{_RESET}" if report.get("healthy") else f"{_YELLOW}NEEDS ATTENTION{_RESET}"
+    git_info = report.get("git") or {}
+    tools_info = report.get("tools") or {}
+    ctx_info = report.get("context") or {}
+    print(f"{_BOLD}Jaeger Self-Health:{_RESET} {badge} (pid={report.get('pid')} commit={(git_info.get('boot_commit') or '—')[:9]})")
+    print(f"  Tools:   {tools_info.get('model_visible_count')}/{tools_info.get('registered_count')} visible (remote_exec={tools_info.get('has_remote_exec')}, gateway_restart={tools_info.get('has_gateway_restart')})")
+    print(f"  Context: {ctx_info.get('active_context_messages', 0)} active / {ctx_info.get('total_messages', 0)} total messages")
+    if repair and res.get("actions_taken"):
+        print(f"  Repairs: {', '.join(res['actions_taken'])}")
+    for issue in report.get("issues") or []:
+        print(f"  [{issue.get('severity')}] {issue.get('summary')} -> {issue.get('recommended_action')}")
+    return 0 if report.get("healthy", True) else 1
+
+
+def _cmd_reset(args: list[str]) -> int:
+    as_json = "--json" in args
+    do_all = "--all" in args or "all" in args
+    do_gateway = do_all or "--gateway" in args or "gateway" in args
+    do_chat = do_all or "--chat" in args or "chat" in args or not do_gateway
+    out: dict[str, Any] = {"ok": True}
+    if do_chat:
+        try:
+            out["chat"] = _api_json("POST", "/v1/sessions/sess_jaeger_chat/reset", {"reason": "cli_reset"})
+        except Exception as exc:  # noqa: BLE001
+            out["chat"] = {"ok": False, "error": str(exc)}
+            out["ok"] = False
+    if do_gateway:
+        from .stack import stack_restart
+
+        gw_res = stack_restart(["gateway"])
+        out["gateway"] = gw_res
+        if not gw_res.get("ok"):
+            out["ok"] = False
+    if as_json:
+        print(json.dumps(out, indent=2))
+    else:
+        if do_chat:
+            c = out["chat"]
+            if c.get("ok"):
+                print(f"{_GREEN}Chat context reset{_RESET} ({c.get('archived_messages_preserved', 0)} messages preserved, durable memory intact)")
+            else:
+                print(f"{_RED}Chat reset failed:{_RESET} {c.get('error')}", file=sys.stderr)
+        if do_gateway:
+            g = out["gateway"]
+            if g.get("ok"):
+                print(f"{_GREEN}Gateway restarted cleanly{_RESET} (commit {(g.get('commit') or '—')[:9]})")
+            else:
+                print(f"{_RED}Gateway restart failed:{_RESET} {g.get('error')}", file=sys.stderr)
+    return 0 if out["ok"] else 1
+
+
 def _open_desktop_app() -> int:
     app_path = Path(os.environ.get("JAEGER_APP_PATH") or "/Applications/JaegerAI.app")
     if not app_path.exists():
@@ -722,6 +797,8 @@ Usage:
   jaeger core                       Start browser-first Jaeger Core on this computer
   ./jaeger stop [svc...] [--json]   Stop Gateway (or specified stack services) cleanly
   ./jaeger restart [svc...] [--json] Restart Gateway (or specified stack services) cleanly
+  ./jaeger reset [--chat|--gateway|--all] Reset chat context (memory preserved) and/or restart Gateway
+  ./jaeger health [--repair] [--restart] Inspect or self-heal Jaeger's live health
   ./jaeger stack <cmd> [args]       Manage launchd stack (status | up | down | restart) [--json]
   ./jaeger status                   Show live Gateway, 32 GB RAM, Mind Loop, Droid & Minecraft status
   ./jaeger config                   Inspect active paths, identity, model, channels & remote hosts
@@ -784,6 +861,10 @@ def main(argv: list[str] | None = None) -> int:
         from .stack import main as stack_main
 
         return stack_main(["restart", *rest])
+    if cmd == "reset":
+        return _cmd_reset(rest)
+    if cmd == "health":
+        return _cmd_health(rest)
     if cmd == "app":
         return _open_desktop_app()
     if cmd == "status":

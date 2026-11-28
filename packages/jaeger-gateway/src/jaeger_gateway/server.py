@@ -123,6 +123,10 @@ def create_gateway_app(
     static_ui_dir: Path | None = None,
     browser_grant: Callable[[str, str], dict[str, Any]] | None = None,
     browser_stop: Callable[[str], dict[str, Any]] | None = None,
+    session_resetter: Callable[..., dict[str, Any]] | None = None,
+    health_auditor: Callable[[], dict[str, Any]] | None = None,
+    self_healer: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    gateway_restarter: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
 ) -> web.Application:
     """Create the standalone aiohttp Gateway + optional static WebUI application."""
     policy = auth or GatewayAuthPolicy(allow_loopback_unauthenticated=True)
@@ -254,6 +258,31 @@ def create_gateway_app(
         if cur.rowcount == 0:
             return web.json_response({"ok": False, "error": "session not found"}, status=404)
         return web.json_response({"ok": True, "deleted": sid})
+
+    async def reset_session(request: web.Request) -> web.Response:
+        if not _is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Session reset requires owner access."}, status=403)
+        sid = request.match_info["session_id"]
+        guard = _external_session_guard(request, sid)
+        if guard is not None:
+            return guard
+        body: dict[str, Any] = {}
+        if request.can_read_body:
+            try:
+                parsed = await request.json()
+                if isinstance(parsed, dict):
+                    body = parsed
+            except Exception:  # noqa: BLE001
+                body = {}
+        reason = str(body.get("reason") or "owner_http_reset")
+        try:
+            if session_resetter is not None:
+                res = await asyncio.to_thread(session_resetter, sid, reason)
+            else:
+                res = store.reset_session_context(sid, reason=reason)
+        except KeyError:
+            return web.json_response({"ok": False, "error": "session not found"}, status=404)
+        return web.json_response(res)
 
     async def chat_topics(request: web.Request) -> web.Response:
         query = request.query.get("q", "").strip()
@@ -2246,6 +2275,53 @@ def create_gateway_app(
             **extra,
         })
 
+    async def system_health_audit(request: web.Request) -> web.Response:
+        if not _is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Health audit requires owner access."}, status=403)
+        if health_auditor is None:
+            return web.json_response({"ok": True, "healthy": True, "storage": {"gateway_db": store.health_check()}, "issues": []})
+        report = await asyncio.to_thread(health_auditor)
+        return web.json_response(report)
+
+    async def system_self_heal(request: web.Request) -> web.Response:
+        if not _is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Self-heal requires owner access."}, status=403)
+        if self_healer is None:
+            return web.json_response({"ok": False, "error": "self-heal unavailable"}, status=501)
+        body: dict[str, Any] = {}
+        if request.can_read_body:
+            try:
+                parsed = await request.json()
+                if isinstance(parsed, dict):
+                    body = parsed
+            except Exception:  # noqa: BLE001
+                body = {}
+        try:
+            res = await asyncio.to_thread(self_healer, body)
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(exc)}, status=409)
+        return web.json_response(res)
+
+    async def system_restart(request: web.Request) -> web.Response:
+        if not _is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Gateway restart requires owner access."}, status=403)
+        if gateway_restarter is None:
+            return web.json_response({"ok": False, "error": "gateway restart unavailable"}, status=501)
+        body: dict[str, Any] = {}
+        if request.can_read_body:
+            try:
+                parsed = await request.json()
+                if isinstance(parsed, dict):
+                    body = parsed
+            except Exception:  # noqa: BLE001
+                body = {}
+        try:
+            res = await asyncio.to_thread(gateway_restarter, body)
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(exc)}, status=409)
+        status = 200 if res.get("ok") else 400
+        return web.json_response(res, status=status)
+
     app.router.add_get("/health", health)
     app.router.add_get("/v1/chat/session", main_chat_session)
     app.router.add_post("/v1/chat/session", main_chat_session)
@@ -2254,6 +2330,7 @@ def create_gateway_app(
     app.router.add_get("/v1/sessions", list_sessions)
     app.router.add_post("/v1/sessions", create_session)
     app.router.add_delete("/v1/sessions/{session_id}", delete_session)
+    app.router.add_post("/v1/sessions/{session_id}/reset", reset_session)
     app.router.add_get("/v1/sessions/{session_id}/messages", list_messages)
     app.router.add_post("/v1/sessions/{session_id}/runs", submit_run)
     app.router.add_post("/v1/sessions/{session_id}/browser/grant", grant_supervised_browser)
@@ -2317,6 +2394,9 @@ def create_gateway_app(
     app.router.add_post("/v1/workflows/dry-run", dry_run_workflow)
     app.router.add_post("/v1/workflows/{run_id}/approve", approve_workflow_step)
     app.router.add_get("/v1/system/resources", system_resources)
+    app.router.add_get("/v1/system/health-audit", system_health_audit)
+    app.router.add_post("/v1/system/self-heal", system_self_heal)
+    app.router.add_post("/v1/system/restart", system_restart)
     app.router.add_post("/v1/system/idle-life", set_idle_life)
     app.router.add_post("/v1/system/estop", set_estop)
     app.router.add_get("/v1/cognition/state", get_cognition_state)

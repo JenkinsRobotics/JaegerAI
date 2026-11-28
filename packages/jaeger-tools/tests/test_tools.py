@@ -77,6 +77,20 @@ def test_tool_registry_progressive_discovery_and_policy_gating(tmp_path: Path) -
     assert [t["name"] for t in cad_matches] == ["cad_export"]
     assert all(t["name"] != "unavailable_tool" for t in reg.list_tools())
 
+    # Unfiltered list_tools() must never silently truncate past 64 registered tools
+    for idx in range(75):
+        reg.register(ToolSpec(
+            name=f"extra_tool_{idx}",
+            description=f"Extra tool {idx}",
+            schema={"type": "object", "properties": {}},
+            handler=lambda _a, i=idx: ToolResult(f"extra_tool_{i}", True, "ok"),
+            read_only=True,
+        ))
+    all_names = [t["name"] for t in reg.list_tools()]
+    assert "extra_tool_74" in all_names
+    assert len(all_names) >= 77
+    assert len(reg.list_tools(limit=10)) == 10
+
     # Safe workspace shell runs cleanly with ZERO prompts
     ok = reg.execute("shell", {"command": "echo JAEGER_OK"})
     assert ok.ok and ok.output == "JAEGER_OK"

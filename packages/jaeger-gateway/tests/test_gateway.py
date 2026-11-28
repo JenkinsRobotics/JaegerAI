@@ -1113,3 +1113,93 @@ async def test_execution_mode_3way_picker_remote_exec_aliases_and_safe_restart(t
         assert "gateway_restart" not in core_rt.tools._tools  # noqa: SLF001
     finally:
         core_rt.close()
+
+
+@pytest.mark.asyncio
+async def test_all_tools_visible_self_health_and_non_destructive_reset(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sys
+
+    from jaeger_gateway import ModularGatewayRuntime
+    from jaeger_gateway.store import MAIN_CHAT_SESSION_ID
+
+    rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path / "ws")
+    try:
+        # 1. Zero silent 64-tool truncation: default list_tools() matches full registered catalog
+        all_names = [t["name"] for t in rt.tools.list_tools(limit=sys.maxsize)]
+        visible_names = [t["name"] for t in rt.tools.list_tools()]
+        assert len(all_names) > 64
+        assert visible_names == all_names
+        for must_be_visible in ("shell", "remote_exec", "gateway_restart", "self_health", "session_reset", "nexus_control"):
+            assert must_be_visible in visible_names
+
+        # 2. _restart_argv reconstructs `-m jaeger_ai` instead of crashing on __main__.py relative import
+        monkeypatch.setattr(sys, "argv", ["/Users/example/JaegerAI/jaeger_ai/__main__.py", "start"])
+        assert rt._restart_argv() == [sys.executable, "-B", "-m", "jaeger_ai", "start"]
+
+        # 3. Non-destructive session reset preserves searchable transcript + durable memory
+        rt.memory.remember("owner_favorite", "robotics", subject="user")
+        sess = rt.store.main_chat_session()
+        sid = sess["session_id"]
+        assert sid == MAIN_CHAT_SESSION_ID
+        rt.store.append_message(sid, "user", "old message with no-shell constraint")
+        rt.store.append_message(sid, "assistant", "understood old constraint")
+        assert rt.store.count_messages_since_reset(sid)["active_context_messages"] == 2
+
+        app = rt.build_app(serve_ui=False)
+        async with TestClient(TestServer(app)) as client:
+            r_reset = await client.post(f"/v1/sessions/{sid}/reset", json={"reason": "test_reset"})
+            assert r_reset.status == 200
+            reset_body = await r_reset.json()
+            assert reset_body["ok"] is True
+            assert reset_body["archived_messages_preserved"] == 2
+            assert reset_body["context_reset_after_id"] > 0
+
+            # Active context is now 0, yet old message is still searchable and durable memory survives
+            assert rt.store.count_messages_since_reset(sid)["active_context_messages"] == 0
+            assert len(rt.store.search_messages("constraint", session_id=sid)) == 2
+            assert rt.memory.recall("owner_favorite", subject="user") == "robotics"
+
+            # Direct /health and /reset slash commands execute cleanly via /runs without calling an LLM
+            r_health_run = await client.post(
+                f"/v1/sessions/{sid}/runs",
+                json={"prompt": "/health", "wait": True},
+            )
+            assert r_health_run.status == 200
+            res_slash = (await r_health_run.json())["result"]
+            assert res_slash["verdict"] == "complete"
+            assert "Jaeger Self-Health" in res_slash["content"]
+
+            r_reset_run = await client.post(
+                f"/v1/sessions/{sid}/runs",
+                json={"prompt": "/reset", "wait": True},
+            )
+            assert r_reset_run.status == 200
+            assert "Chat context reset cleanly" in (await r_reset_run.json())["result"]["content"]
+
+            # 4. Self-health audit & repair reconciles stuck claimed jobs and validates tools/DBs
+            rt.store.create_scheduled_job(session_id=sid, prompt="stuck", due_at=1.0, job_id="job_stuck_1")
+            rt.store.claim_due_job(now=2.0)
+
+            r_audit = await client.get("/v1/system/health-audit")
+            assert r_audit.status == 200
+            audit = await r_audit.json()
+            assert audit["tools"]["hidden_count"] == 0
+            assert any(i["code"] == "stuck_claimed_jobs" for i in audit["issues"])
+
+            r_heal = await client.post("/v1/system/self-heal", json={"action": "repair"})
+            assert r_heal.status == 200
+            healed = await r_heal.json()
+            assert healed["ok"] is True
+            assert any(a.startswith("reconciled_claimed_jobs:1") for a in healed["actions_taken"])
+            assert not any(i["code"] == "stuck_claimed_jobs" for i in healed["after_issues"])
+
+            # 5. HTTP dry-run restart endpoint works for owner
+            r_restart = await client.post("/v1/system/restart", json={"dry_run": True, "reason": "api_test"})
+            assert r_restart.status == 200
+            rst = await r_restart.json()
+            assert rst["ok"] is True and rst["preflight_ok"] is True and rst["restarting"] is False
+    finally:
+        rt.close()

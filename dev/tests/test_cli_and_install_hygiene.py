@@ -45,6 +45,8 @@ def test_cli_help_and_entrypoint_work() -> None:
     assert "./jaeger stack" in proc.stdout
     assert "./jaeger stop" in proc.stdout
     assert "./jaeger restart" in proc.stdout
+    assert "./jaeger reset" in proc.stdout
+    assert "./jaeger health" in proc.stdout
     assert "./jaeger app" in proc.stdout
 
     stack_help = subprocess.run(
@@ -874,3 +876,68 @@ def test_install_droid_deck_keys_generates_all_six_applets_and_enforces_safety(
             server.server_close()
         if server_thread is not None:
             server_thread.join(timeout=2.0)
+
+
+def test_stack_restart_reclaims_unmanaged_gateway_pid_and_uses_live_git_commit(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from jaeger_ai import stack
+
+    launchd_dir = tmp_path / "state" / "launchd"
+    launchd_dir.mkdir(parents=True)
+    (launchd_dir / "com.jenkinsrobotics.jaeger-gateway.plist").write_text("<plist/>", encoding="utf-8")
+    monkeypatch.setenv("JAEGER_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setattr(stack, "_launch_agents_dir", lambda: tmp_path / "empty_agents")
+    monkeypatch.setattr(stack, "_current_git_commit", lambda: "newcommit1234567890")
+    monkeypatch.setattr(stack, "LAUNCHCTL_POLL_INTERVAL", 0.0)
+
+    state = {"unmanaged_alive": True, "managed_loaded": False, "signaled": []}
+
+    def fake_launchctl(args: list[str], *, timeout: float = 15.0) -> subprocess.CompletedProcess[str]:
+        cmd = args[0] if args else ""
+        if cmd == "print":
+            if state["managed_loaded"]:
+                return subprocess.CompletedProcess(
+                    args=["launchctl", *args],
+                    returncode=0,
+                    stdout="gui/501/com.jenkinsrobotics.jaeger-gateway = {\n\tstate = running\n\tpid = 8888\n\tJAEGER_GIT_COMMIT => oldplist000\n}\n",
+                    stderr="",
+                )
+            return subprocess.CompletedProcess(args=["launchctl", *args], returncode=113, stdout="", stderr="not found")
+        if cmd == "bootstrap":
+            state["managed_loaded"] = True
+            return subprocess.CompletedProcess(args=["launchctl", *args], returncode=0, stdout="", stderr="")
+        if cmd == "kickstart":
+            return subprocess.CompletedProcess(args=["launchctl", *args], returncode=0, stdout="", stderr="")
+        return subprocess.CompletedProcess(args=["launchctl", *args], returncode=0, stdout="", stderr="")
+
+    def fake_probe(url: str, *, timeout: float = 1.5, accept_4xx: bool = False) -> tuple[bool, dict[str, Any] | None]:
+        if state["managed_loaded"]:
+            return True, {"ok": True, "pid": 8888, "git_commit": "newcommit1234567890"}
+        if state["unmanaged_alive"]:
+            return True, {"ok": True, "pid": 7777, "git_commit": "oldcommit0000"}
+        return False, None
+
+    def fake_pid_alive(pid: int) -> bool:
+        return pid == 7777 and state["unmanaged_alive"]
+
+    def fake_signal_pid(pid: int, sig: int) -> bool:
+        state["signaled"].append((pid, sig))
+        if pid == 7777:
+            state["unmanaged_alive"] = False
+        return True
+
+    monkeypatch.setattr(stack, "_launchctl", fake_launchctl)
+    monkeypatch.setattr(stack, "_probe_http", fake_probe)
+    monkeypatch.setattr(stack, "_pid_alive", fake_pid_alive)
+    monkeypatch.setattr(stack, "_signal_pid", fake_signal_pid)
+
+    res = stack.stack_restart(["gateway"], wait_timeout=1.0)
+    assert res["ok"] is True
+    assert any(pid == 7777 for pid, _ in state["signaled"])
+    svc = res["services"][0]
+    assert svc["managed"] is True
+    assert svc["pid"] == 8888
+    assert svc["git_commit"] == "newcommit1234567890"
+    assert svc["stale"] is False

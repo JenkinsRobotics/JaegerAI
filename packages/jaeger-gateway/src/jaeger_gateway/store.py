@@ -1003,6 +1003,127 @@ class GatewayStore:
                 (status, time.time(), session_id),
             )
 
+    def reset_session_context(self, session_id: str, *, reason: str = "owner_requested") -> dict[str, Any]:
+        """Mark a non-destructive context boundary for ``session_id``.
+
+        Older messages remain stored and searchable in SQLite/FTS5, while new turns
+        start with a clean conversation context after ``context_reset_after_id``.
+        """
+        now = time.time()
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT metadata_json FROM sessions WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+            if row is None:
+                if session_id == MAIN_CHAT_SESSION_ID:
+                    conn.execute(
+                        """INSERT OR IGNORE INTO sessions(
+                            session_id, title, workspace, status, metadata_json, created_at, updated_at
+                        ) VALUES (?, 'Jaeger Chat', '', 'idle', '{}', ?, ?)""",
+                        (MAIN_CHAT_SESSION_ID, now, now),
+                    )
+                    meta: dict[str, Any] = {}
+                else:
+                    raise KeyError(f"session not found: {session_id}")
+            else:
+                meta = json.loads(row["metadata_json"] or "{}")
+            max_row = conn.execute(
+                "SELECT COALESCE(MAX(id), 0) AS max_id, COUNT(*) AS total FROM messages WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+            max_id = int(max_row["max_id"] or 0)
+            total_messages = int(max_row["total"] or 0)
+            prev_reset = int(meta.get("context_reset_after_id") or 0)
+            reset_count = int(meta.get("context_reset_count") or 0) + 1
+            meta["context_reset_after_id"] = max_id
+            meta["context_reset_at"] = now
+            meta["context_reset_reason"] = str(reason or "owner_requested")[:120]
+            meta["context_reset_count"] = reset_count
+            conn.execute(
+                "UPDATE sessions SET metadata_json = ?, status = 'idle', updated_at = ? WHERE session_id = ?",
+                (json.dumps(meta, default=str), now, session_id),
+            )
+        return {
+            "ok": True,
+            "session_id": session_id,
+            "context_reset_after_id": max_id,
+            "previous_reset_after_id": prev_reset,
+            "archived_messages_preserved": total_messages,
+            "context_reset_count": reset_count,
+            "reset_at": now,
+            "reason": meta["context_reset_reason"],
+        }
+
+    def get_context_reset_after_id(self, session_id: str) -> int:
+        sess = self.get_session(session_id)
+        if not sess:
+            return 0
+        meta = sess.get("metadata") or {}
+        try:
+            return max(0, int(meta.get("context_reset_after_id") or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    def count_messages_since_reset(self, session_id: str) -> dict[str, int]:
+        reset_after = self.get_context_reset_after_id(session_id)
+        with self._lock, self._connect() as conn:
+            total = int(
+                conn.execute("SELECT COUNT(*) FROM messages WHERE session_id = ?", (session_id,)).fetchone()[0]
+            )
+            active = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM messages WHERE session_id = ? AND id > ?",
+                    (session_id, reset_after),
+                ).fetchone()[0]
+            )
+        return {"total_messages": total, "active_context_messages": active, "reset_after_id": reset_after}
+
+    def reconcile_stale_requests(self, *, max_age_s: float = 600.0) -> list[str]:
+        """Mark abandoned 'running' requests older than ``max_age_s`` as interrupted."""
+        cutoff = time.time() - max(1.0, float(max_age_s))
+        now = time.time()
+        reconciled: list[str] = []
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT request_id FROM requests WHERE status = 'running' AND updated_at < ?",
+                (cutoff,),
+            ).fetchall()
+            for r in rows:
+                rid = str(r["request_id"])
+                conn.execute(
+                    "UPDATE requests SET status = 'interrupted', result_json = ?, updated_at = ? WHERE request_id = ?",
+                    (
+                        json.dumps({"ok": False, "verdict": "interrupted", "error": "Reconciled stale running request"}),
+                        now,
+                        rid,
+                    ),
+                )
+                reconciled.append(rid)
+        return reconciled
+
+    def health_check(self) -> dict[str, Any]:
+        """Verify SQLite integrity and report WAL / stuck-record counts."""
+        with self._lock, self._connect() as conn:
+            qc = conn.execute("PRAGMA quick_check").fetchone()
+            integrity = str(qc[0]) if qc else "unknown"
+            stuck_jobs = int(
+                conn.execute("SELECT COUNT(*) FROM scheduled_jobs WHERE status = 'claimed'").fetchone()[0]
+            )
+            running_reqs = int(
+                conn.execute("SELECT COUNT(*) FROM requests WHERE status = 'running'").fetchone()[0]
+            )
+        wal_path = Path(f"{self.db_path}-wal")
+        wal_bytes = wal_path.stat().st_size if wal_path.exists() else 0
+        return {
+            "ok": integrity == "ok",
+            "integrity": integrity,
+            "db_bytes": self.db_path.stat().st_size if self.db_path.exists() else 0,
+            "wal_bytes": wal_bytes,
+            "claimed_jobs": stuck_jobs,
+            "running_requests": running_reqs,
+        }
+
     def append_message(
         self,
         session_id: str,

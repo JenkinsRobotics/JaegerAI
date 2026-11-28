@@ -405,6 +405,8 @@ def inspect_service(
         webui_ok, _ = _probe_http(f"http://{host}:{webui_port}/health", accept_4xx=False)
         webui_ready = webui_ok
         http_ready = gw_ok and webui_ok
+        if isinstance((gw_payload or {}).get("git_commit"), str) and gw_payload["git_commit"].strip():
+            git_commit = gw_payload["git_commit"].strip()
         if not is_running and gw_ok:
             # Gateway is live on :33418 outside launchd (e.g., `./jaeger start`).
             if isinstance((gw_payload or {}).get("pid"), int):
@@ -435,7 +437,7 @@ def inspect_service(
     else:
         display_state = "Stopped"
 
-    is_stale = bool(is_running and git_commit and head and git_commit != head)
+    is_stale = bool((is_running or (service.id == "gateway" and http_ready)) and git_commit and head and git_commit != head)
 
     entry: dict[str, Any] = {
         "id": service.id,
@@ -699,16 +701,27 @@ def _stop_service(service: ServiceDef, *, wait_timeout: float = 5.0) -> tuple[bo
             tracked_pids.append(int(parsed["pid"]))
         _launchctl(["bootout", target])
         booted_out = True
-    elif service.id == "gateway":
+
+    if service.id == "gateway":
         pidfile = _gateway_pidfile()
         pid = _read_pidfile(pidfile)
-        if pid is not None and _pid_alive(pid):
+        if pid is not None and pid > 1 and pid not in tracked_pids and _pid_alive(pid):
             tracked_pids.append(pid)
             _signal_pid(pid, signal.SIGTERM)
-        try:
-            pidfile.unlink(missing_ok=True)
-        except OSError:
-            pass
+        # Also detect an unmanaged Gateway live on :33418 (e.g., started via `./jaeger start`).
+        gw_ok, gw_payload = _probe_http(
+            f"http://{_gateway_host()}:{_gateway_port()}/health",
+            accept_4xx=False,
+        )
+        live_pid = gw_payload.get("pid") if (gw_ok and isinstance(gw_payload, dict)) else None
+        if isinstance(live_pid, int) and live_pid > 1 and live_pid != os.getpid() and live_pid not in tracked_pids and _pid_alive(live_pid):
+            tracked_pids.append(live_pid)
+            _signal_pid(live_pid, signal.SIGTERM)
+        if not booted_out:
+            try:
+                pidfile.unlink(missing_ok=True)
+            except OSError:
+                pass
 
     if not tracked_pids:
         if booted_out:
@@ -799,6 +812,11 @@ def stack_restart(
         target = f"{domain}/{svc.label}"
 
         if plist_path is not None:
+            if svc.id == "gateway":
+                # Reclaim ports if an unmanaged Gateway process is holding :33418/:8790.
+                pre = inspect_service(svc, head_commit=head)
+                if not pre["managed"] and pre["pid"] is not None:
+                    _stop_service(svc, wait_timeout=5.0)
             ok_start, start_err = _bootstrap_and_kickstart(svc, plist_path, force_reload=True)
             if not ok_start:
                 if svc.core or not has_core:

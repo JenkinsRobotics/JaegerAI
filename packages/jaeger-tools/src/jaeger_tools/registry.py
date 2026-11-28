@@ -86,7 +86,7 @@ class ToolRegistry:
         spec = self._tools.get(tool_name)
         return bool(spec.read_only) if spec is not None else False
 
-    def list_tools(self, *, query: str | None = None, limit: int = 64) -> Sequence[Mapping[str, Any]]:
+    def list_tools(self, *, query: str | None = None, limit: int | None = None) -> Sequence[Mapping[str, Any]]:
         available = [t for t in self._tools.values() if t.is_available()]
         if query:
             q_tokens = set(re.findall(r"[a-z0-9_]+", query.lower()))
@@ -97,7 +97,10 @@ class ToolRegistry:
 
             scored = [(s, t) for t in available if (s := _score(t)) > 0]
             scored.sort(key=lambda pair: (-pair[0], pair[1].name))
-            available = [t for _, t in scored[:limit]]
+            cap = 20 if limit is None else max(0, int(limit))
+            available = [t for _, t in scored[:cap]]
+        elif limit is not None:
+            available = available[: max(0, int(limit))]
 
         return [
             {
@@ -108,7 +111,7 @@ class ToolRegistry:
                 "read_only": t.read_only,
                 "source": t.source,
             }
-            for t in available[:limit]
+            for t in available
         ]
 
     def execute(

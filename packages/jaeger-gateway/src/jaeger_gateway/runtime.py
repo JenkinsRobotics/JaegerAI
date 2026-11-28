@@ -304,6 +304,8 @@ class ModularGatewayRuntime:
             self.workspace.mkdir(parents=True, exist_ok=True)
 
         self.tool_workspace = ToolWorkspace(self.workspace)
+        self._started_at = time.time()
+        self._boot_git_commit = self._probe_git_commit()
         self.events = EventBus()
         self.global_bus = GlobalEventBus()
         self._last_mc_chat_reply_at = 0.0
@@ -1050,6 +1052,47 @@ class ModularGatewayRuntime:
             raise ValueError("command is required for remote_exec.")
         return self.ssh_backend.run(clean_cmd, host_alias=clean_host, timeout_s=timeout_s)
 
+    def _probe_git_commit(self) -> str | None:
+        """Return current HEAD commit SHA of self.workspace if it is a git repo."""
+        import subprocess as _sub
+
+        if not (self.workspace / ".git").exists():
+            return None
+        try:
+            proc = _sub.run(
+                ["git", "-C", str(self.workspace), "rev-parse", "HEAD"],
+                capture_output=True,
+                text=True,
+                timeout=3.0,
+                check=False,
+            )
+            if proc.returncode == 0:
+                sha = proc.stdout.strip()
+                return sha or None
+        except Exception:  # noqa: BLE001
+            pass
+        return None
+
+    @staticmethod
+    def _restart_argv() -> list[str]:
+        """Reconstruct a valid Python restart command even when launched via `-m jaeger_ai`."""
+        argv0 = str(sys.argv[0] or "") if sys.argv else ""
+        norm = argv0.replace("\\", "/")
+        if norm.endswith("/jaeger_ai/__main__.py") or norm == "jaeger_ai/__main__.py":
+            return [sys.executable, "-B", "-m", "jaeger_ai", *sys.argv[1:]]
+        if sys.argv:
+            return [sys.executable, "-B", *sys.argv]
+        return [sys.executable, "-B", "-m", "jaeger_ai", "start"]
+
+    def _launchd_gateway_plist(self) -> Path | None:
+        if sys.platform != "darwin" or self.portable_core:
+            return None
+        cand = self.state_dir / "launchd" / "com.jenkinsrobotics.jaeger-gateway.plist"
+        try:
+            return cand if cand.is_file() else None
+        except OSError:
+            return None
+
     def _gateway_restart(self, *, reason: str = "owner_requested", dry_run: bool = False, delay_s: float = 1.2) -> dict[str, Any]:
         """Safely restart the Gateway after verifying Python syntax/imports and checkpointing SQLite WAL."""
         if self.portable_core:
@@ -1064,7 +1107,7 @@ class ModularGatewayRuntime:
         import subprocess as _sub
 
         preflight = _sub.run(
-            [sys.executable, "-B", "-c", "import jaeger_gateway; print('ok')"],
+            [sys.executable, "-B", "-c", "import jaeger_gateway, jaeger_tools, jaeger_loop; print('ok')"],
             cwd=str(self.workspace) if self.workspace.is_dir() else None,
             env={**os.environ},
             capture_output=True,
@@ -1091,6 +1134,14 @@ class ModularGatewayRuntime:
                 except Exception:  # noqa: BLE001
                     pass
 
+        plist_path = self._launchd_gateway_plist()
+        restart_mode = "launchd_stack_restart" if plist_path is not None else "execv"
+        restart_argv = (
+            [sys.executable, "-B", "-m", "jaeger_ai", "stack", "restart", "gateway", "--json"]
+            if plist_path is not None
+            else self._restart_argv()
+        )
+
         if dry_run:
             return {
                 "ok": True,
@@ -1098,28 +1149,316 @@ class ModularGatewayRuntime:
                 "restarting": False,
                 "dry_run": True,
                 "reason": reason,
+                "mode": restart_mode,
                 "pid": os.getpid(),
-                "argv": [sys.executable, *sys.argv],
+                "argv": restart_argv,
             }
 
         clamped_delay = max(0.3, min(float(delay_s or 1.2), 10.0))
 
-        def _do_exec() -> None:
-            time.sleep(clamped_delay)
-            try:
-                os.execv(sys.executable, [sys.executable, *sys.argv])
-            except Exception:  # noqa: BLE001
-                os._exit(0)
+        if plist_path is not None:
+            helper_code = (
+                "import subprocess, sys, time; "
+                "time.sleep(float(sys.argv[1])); "
+                "subprocess.run([sys.executable, '-B', '-m', 'jaeger_ai', 'stack', 'restart', 'gateway'], check=False)"
+            )
+            env = dict(os.environ)
+            env["PYTHONDONTWRITEBYTECODE"] = "1"
+            env.setdefault("JAEGER_STATE_DIR", str(self.state_dir))
+            _sub.Popen(  # noqa: S603
+                [sys.executable, "-B", "-c", helper_code, str(clamped_delay)],
+                cwd=str(self.workspace) if self.workspace.is_dir() else None,
+                env=env,
+                stdin=_sub.DEVNULL,
+                stdout=_sub.DEVNULL,
+                stderr=_sub.DEVNULL,
+                start_new_session=True,
+                close_fds=True,
+            )
+        else:
+            def _do_exec() -> None:
+                time.sleep(clamped_delay)
+                try:
+                    os.execv(sys.executable, restart_argv)
+                except Exception:  # noqa: BLE001
+                    os._exit(0)
 
-        threading.Thread(target=_do_exec, name="jaeger-self-restart", daemon=True).start()
+            threading.Thread(target=_do_exec, name="jaeger-self-restart", daemon=True).start()
+
         return {
             "ok": True,
             "preflight_ok": True,
             "restarting": True,
+            "mode": restart_mode,
             "delay_s": clamped_delay,
             "reason": reason,
             "pid": os.getpid(),
-            "message": f"Pre-flight passed and SQLite WAL checkpointed; restarting Gateway in {clamped_delay:.1f}s.",
+            "message": f"Pre-flight passed and SQLite WAL checkpointed; restarting Gateway ({restart_mode}) in {clamped_delay:.1f}s.",
+        }
+
+    def _reset_session_context(
+        self,
+        session_id: str | None = None,
+        *,
+        reason: str = "owner_requested",
+    ) -> dict[str, Any]:
+        """Non-destructively start a fresh conversation context while preserving searchable history and memory."""
+        sid = (session_id or "").strip() or MAIN_CHAT_SESSION_ID
+        res = self.store.reset_session_context(sid, reason=reason)
+        self.global_bus.publish(
+            "session.context_reset",
+            {
+                "session_id": sid,
+                "context_reset_after_id": res["context_reset_after_id"],
+                "reason": res["reason"],
+            },
+        )
+        return res
+
+    def _self_health(
+        self,
+        *,
+        action: str = "diagnose",
+        restart_if_stale: bool = False,
+        reset_chat: bool = False,
+        session_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Inspect and optionally self-heal Jaeger's runtime, tool exposure, SQLite health, and launchd state."""
+        import subprocess as _sub
+
+        act = (action or "diagnose").strip().lower()
+        if act not in ("diagnose", "repair", "maintain", "restart"):
+            raise ValueError("action must be one of: diagnose, repair, maintain, restart")
+
+        def _audit() -> dict[str, Any]:
+            all_tools = list(self.tools.list_tools(limit=sys.maxsize))
+            visible_tools = list(self.tools.list_tools())
+            visible_names = {str(t.get("name") or "") for t in visible_tools}
+            hidden_count = max(0, len(all_tools) - len(visible_tools))
+
+            head_commit = self._probe_git_commit()
+            boot_commit = self._boot_git_commit
+            code_stale = bool(boot_commit and head_commit and boot_commit != head_commit)
+
+            store_health = self.store.health_check()
+            mem_ok = True
+            mem_integrity = "ok"
+            mem_wal_bytes = 0
+            try:
+                with self.memory._connect() as conn:  # noqa: SLF001
+                    qc = conn.execute("PRAGMA quick_check").fetchone()
+                    mem_integrity = str(qc[0]) if qc else "unknown"
+                    mem_ok = mem_integrity == "ok"
+                mem_db = getattr(self.memory, "db_path", None)
+                if mem_db is not None:
+                    wal_p = Path(f"{mem_db}-wal")
+                    mem_wal_bytes = wal_p.stat().st_size if wal_p.exists() else 0
+            except Exception as exc:  # noqa: BLE001
+                mem_ok = False
+                mem_integrity = f"error: {exc}"
+
+            ctx_stats = self.store.count_messages_since_reset(MAIN_CHAT_SESSION_ID)
+            gov = self.governor.snapshot()
+            rt = self._runtime_info()
+            ollama_ok = bool(((rt.get("checks") or {}).get("ollama") or {}).get("ok", True))
+
+            # Optional launchd check only when a gateway plist is configured in this state_dir.
+            launchd_info: dict[str, Any] = {"configured": False, "managed": None, "webui_host": os.environ.get("JAEGER_WEBUI_HOST") or ""}
+            plist_path = self._launchd_gateway_plist()
+            if plist_path is not None:
+                launchd_info["configured"] = True
+                try:
+                    domain = f"gui/{os.getuid()}"
+                    proc = _sub.run(
+                        ["/bin/launchctl", "print", f"{domain}/com.jenkinsrobotics.jaeger-gateway"],
+                        capture_output=True,
+                        text=True,
+                        timeout=3.0,
+                        check=False,
+                    )
+                    if proc.returncode == 0 and f"pid = {os.getpid()}" in proc.stdout:
+                        launchd_info["managed"] = True
+                    else:
+                        launchd_info["managed"] = False
+                except Exception:  # noqa: BLE001
+                    launchd_info["managed"] = None
+
+            issues: list[dict[str, str]] = []
+            if hidden_count > 0:
+                issues.append({
+                    "code": "tools_truncated",
+                    "severity": "error",
+                    "summary": f"{hidden_count} of {len(all_tools)} registered tools are hidden from the model.",
+                    "recommended_action": "Ensure ToolRegistry.list_tools() returns all available tools without truncating.",
+                })
+            if code_stale:
+                issues.append({
+                    "code": "gateway_code_stale",
+                    "severity": "warning",
+                    "summary": f"Running commit {(boot_commit or '')[:9]} differs from repo HEAD {(head_commit or '')[:9]}.",
+                    "recommended_action": "Call self_health(action='repair', restart_if_stale=True) or gateway_restart.",
+                })
+            if launchd_info.get("configured") and launchd_info.get("managed") is False:
+                issues.append({
+                    "code": "gateway_unmanaged",
+                    "severity": "warning",
+                    "summary": "Gateway is running outside launchd (unmanaged), so plist network/LAN settings may be missing.",
+                    "recommended_action": "Call gateway_restart or run `./jaeger stack restart gateway` to restore launchd management.",
+                })
+            if not store_health.get("ok"):
+                issues.append({
+                    "code": "gateway_db_integrity",
+                    "severity": "error",
+                    "summary": f"Gateway SQLite quick_check reported: {store_health.get('integrity')}",
+                    "recommended_action": "Run self_health(action='repair') to checkpoint WAL and inspect DB.",
+                })
+            if not mem_ok:
+                issues.append({
+                    "code": "memory_db_integrity",
+                    "severity": "error",
+                    "summary": f"Memory SQLite quick_check reported: {mem_integrity}",
+                    "recommended_action": "Run self_health(action='repair') to checkpoint WAL and inspect DB.",
+                })
+            if store_health.get("claimed_jobs", 0) > 0:
+                issues.append({
+                    "code": "stuck_claimed_jobs",
+                    "severity": "warning",
+                    "summary": f"{store_health['claimed_jobs']} scheduled job(s) are in 'claimed' state.",
+                    "recommended_action": "Run self_health(action='repair') to reconcile stuck jobs.",
+                })
+            if not ollama_ok:
+                issues.append({
+                    "code": "ollama_unreachable",
+                    "severity": "error",
+                    "summary": "Local Ollama daemon is unreachable on 127.0.0.1:11434.",
+                    "recommended_action": "Start Ollama or check model routing.",
+                })
+            if ctx_stats["active_context_messages"] >= 80:
+                issues.append({
+                    "code": "long_chat_context",
+                    "severity": "info",
+                    "summary": f"Main chat has {ctx_stats['active_context_messages']} active messages since last reset.",
+                    "recommended_action": "Run /reset or session_reset if old chat context is confusing replies (memory is preserved).",
+                })
+
+            healthy = not any(i["severity"] in ("error", "warning") for i in issues)
+            return {
+                "ok": True,
+                "healthy": healthy,
+                "pid": os.getpid(),
+                "uptime_s": round(time.time() - self._started_at, 1),
+                "git": {
+                    "boot_commit": boot_commit,
+                    "head_commit": head_commit,
+                    "code_stale": code_stale,
+                },
+                "tools": {
+                    "registered_count": len(all_tools),
+                    "model_visible_count": len(visible_tools),
+                    "hidden_count": hidden_count,
+                    "has_shell": "shell" in visible_names,
+                    "has_remote_exec": "remote_exec" in visible_names,
+                    "has_gateway_restart": "gateway_restart" in visible_names,
+                },
+                "execution": {
+                    "autonomy_mode": self._autonomy_mode.value,
+                    "elevated": self._elevated_mode,
+                    "sandbox": self.sandbox.name,
+                    "estop_active": bool(gov.get("estop_active")),
+                },
+                "storage": {
+                    "gateway_db": store_health,
+                    "memory_db": {"ok": mem_ok, "integrity": mem_integrity, "wal_bytes": mem_wal_bytes},
+                },
+                "context": ctx_stats,
+                "launchd": launchd_info,
+                "ollama_ok": ollama_ok,
+                "issues": issues,
+            }
+
+        before = _audit()
+        if act == "diagnose":
+            return before
+
+        if self.governor.snapshot().get("estop_active"):
+            raise RuntimeError("Self-health repair/restart is blocked while E-Stop is active.")
+
+        actions_taken: list[str] = []
+
+        # 1. Checkpoint SQLite WALs for Gateway and Memory stores.
+        for label, db in (("gateway_db", self.store), ("memory_db", self.memory)):
+            conn_fn = getattr(db, "_connect", None)
+            if callable(conn_fn):
+                try:
+                    with conn_fn() as conn:
+                        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                    actions_taken.append(f"wal_checkpoint:{label}")
+                except Exception as exc:  # noqa: BLE001
+                    actions_taken.append(f"wal_checkpoint_failed:{label}:{exc}")
+
+        # 2. Reconcile any stuck claimed jobs and stale abandoned running requests.
+        reconciled_jobs = self.store.reconcile_claimed_jobs()
+        if reconciled_jobs:
+            actions_taken.append(f"reconciled_claimed_jobs:{len(reconciled_jobs)}")
+        reconciled_reqs = self.store.reconcile_stale_requests(max_age_s=600.0)
+        if reconciled_reqs:
+            actions_taken.append(f"reconciled_stale_requests:{len(reconciled_reqs)}")
+
+        # 3. Refresh tool availability caches.
+        for spec in list(getattr(self.tools, "_tools", {}).values()):
+            try:
+                spec.is_available(refresh=True)
+            except Exception:  # noqa: BLE001
+                pass
+        actions_taken.append("refreshed_tool_availability")
+
+        # 4. Reload MCP servers only if any configured server is currently unhealthy.
+        try:
+            mcp_health = self.mcp.list_servers_health()
+            if any(not s.get("healthy", True) for s in mcp_health):
+                self._reload_mcp_servers()
+                actions_taken.append("reloaded_degraded_mcp_servers")
+        except Exception:  # noqa: BLE001
+            pass
+
+        # 5. Optional non-destructive chat context reset.
+        reset_result: dict[str, Any] | None = None
+        if reset_chat:
+            reset_result = self._reset_session_context(
+                session_id or MAIN_CHAT_SESSION_ID,
+                reason="self_health_repair",
+            )
+            actions_taken.append(f"reset_chat_context:{reset_result['session_id']}")
+
+        # 6. Optional safe restart if requested or if stale/unmanaged with restart_if_stale=True.
+        restart_result: dict[str, Any] | None = None
+        needs_restart = (
+            act == "restart"
+            or (
+                restart_if_stale
+                and (
+                    before["git"]["code_stale"]
+                    or (before["launchd"].get("configured") and before["launchd"].get("managed") is False)
+                )
+            )
+        )
+        if needs_restart:
+            restart_result = self._gateway_restart(reason="self_health_repair")
+            actions_taken.append(
+                "gateway_restart_scheduled" if restart_result.get("restarting") else "gateway_restart_blocked"
+            )
+
+        after = _audit()
+        return {
+            "ok": True,
+            "action": act,
+            "healthy": after["healthy"],
+            "actions_taken": actions_taken,
+            "before_issues": before["issues"],
+            "after_issues": after["issues"],
+            "reset": reset_result,
+            "restart": restart_result,
+            "report": after,
         }
 
     def _list_memory_facts(self, *, subject: str | None = None, query: str = "", limit: int = 50) -> dict[str, Any]:
@@ -2235,7 +2574,7 @@ class ModularGatewayRuntime:
         if not self.portable_core:
             _reg(
                 "gateway_restart",
-                "Safely restart the live JaegerAI Gateway to load updated code. Runs a Python import pre-flight check and flushes SQLite WAL first so broken code cannot brick the server; blocked while E-Stop is active.",
+                "Safely restart the live JaegerAI Gateway to load updated code or restore launchd management. Runs a Python import pre-flight check and flushes SQLite WAL first so broken code cannot brick the server; blocked while E-Stop is active.",
                 {
                     "type": "object",
                     "properties": {
@@ -2252,6 +2591,44 @@ class ModularGatewayRuntime:
                 read_only=False,
                 source="jaeger-gateway",
             )
+        _reg(
+            "self_health",
+            "Inspect and maintain JaegerAI's own live health: checks git commit staleness, launchd management, tool visibility parity, SQLite integrity/WAL, stuck jobs, Ollama connectivity, and chat context size. Use action='diagnose' to inspect, action='repair' to checkpoint DBs/reconcile stuck jobs/refresh tools (and optionally restart_if_stale=true or reset_chat=true), or action='restart' to safely reload Gateway.",
+            {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["diagnose", "repair", "maintain", "restart"], "default": "diagnose"},
+                    "restart_if_stale": {"type": "boolean", "default": False, "description": "During repair, restart Gateway if code is stale or unmanaged"},
+                    "reset_chat": {"type": "boolean", "default": False, "description": "During repair, non-destructively reset active chat context (memory preserved)"},
+                    "session_id": {"type": "string", "description": "Optional session ID for context reset (defaults to main chat)"},
+                },
+            },
+            lambda args: self._self_health(
+                action=str(args.get("action") or "diagnose"),
+                restart_if_stale=bool(args.get("restart_if_stale", False)),
+                reset_chat=bool(args.get("reset_chat", False)),
+                session_id=str(args.get("session_id") or "") or None,
+            ),
+            read_only=False,
+            source="jaeger-gateway",
+        )
+        _reg(
+            "session_reset",
+            "Non-destructively reset the active conversation context so old turns stop polluting replies, while keeping all past messages searchable and all durable SQLite memory intact.",
+            {
+                "type": "object",
+                "properties": {
+                    "session_id": {"type": "string", "description": "Session ID to reset (defaults to main Jaeger Chat)"},
+                    "reason": {"type": "string", "default": "owner_requested"},
+                },
+            },
+            lambda args: self._reset_session_context(
+                session_id=str(args.get("session_id") or "") or None,
+                reason=str(args.get("reason") or "owner_requested"),
+            ),
+            read_only=False,
+            source="jaeger-gateway",
+        )
         _reg(
             "channel_send",
             "Queue an outbound message (telegram, discord, slack, imessage, webhook, email, local_log); external channels require owner approval.",
@@ -3122,7 +3499,8 @@ class ModularGatewayRuntime:
                     "Be action-first: when the owner asks you to index folders on this Mac (e.g. ~/Documents, ~/Desktop, ~/GitHub), call `index_workspace` and `search_workspace` directly instead of refusing. "
                     "When the owner asks you to connect to another one of their computers (such as a rack PC or laptop), do NOT stop just because remote_hosts.json is empty: first call `remote_connect` (or `remote_discover`), which automatically checks existing saved `~/.ssh/config` profiles on this Mac (such as `rack-pc-lan`, authenticating out-of-band via OpenSSH without exposing private keys) AND active Tailscale peers, verifies the live hostname, registers the host, and enables `remote_exec` immediately. Only ask the owner to add the machine to Tailscale or run the exact 1-line SSH setup command if neither a saved SSH profile nor a Tailscale peer is reachable yet — never make a non-coder hand-edit JSON files. "
                     "When anything stops a task, name the exact source plainly: model refusal, Jaeger approval/policy, macOS permission, or host unreachable. "
-                    "Use your real live tools: `execute_code` for quick Python checks, `index_workspace`/`search_workspace` for FTS5 file search, `remote_discover`/`remote_connect`/`tailscale_peers`/`tailscale_connect`/`remote_exec` for authorized remote machines, `minecraft_status`/`minecraft_act` for live Minecraft, and `web_search`/`web_fetch` for online research. "
+                    "Use your real live tools: `execute_code` for quick Python checks, `index_workspace`/`search_workspace` for FTS5 file search, `remote_discover`/`remote_connect`/`tailscale_peers`/`tailscale_connect`/`remote_exec` for authorized remote machines, `minecraft_status`/`minecraft_act` for live Minecraft, `self_health`/`gateway_restart`/`session_reset` to diagnose, heal, restart, or cleanly reset your own runtime/context, and `web_search`/`web_fetch` for online research. "
+                    "Never guess whether your build is stale or a tool is missing—call `self_health(action='diagnose')` to verify live facts, and use `self_health(action='repair', restart_if_stale=True)` when needed. "
                     "Inspect available tools and do safe independent work before declaring a blocker, ask before ambiguous destructive steps, and distinguish editing source files on disk from rebuilding/restarting the live Gateway or WebUI bundle."
                     "\nHardware & media: When asked what you see, call droid_look first. "
                     "When asked to turn Droid mode on/off, wake Droid, go to sleep, or park the camera, call droid_act with wake or sleep. "
@@ -3130,6 +3508,36 @@ class ModularGatewayRuntime:
                     "State exact capture coverage with timestamps, stop on deterministic access errors unless an authorized local copy exists, and never substitute metadata for audiovisual evidence."
                 ) + self._authorized_mode_prompt_note() + self.nudges.consume_hint(session_id),
             )
+            # Direct model-free slash commands: /reset and /health
+            stripped_prompt = (prompt or "").strip()
+            if stripped_prompt in ("/reset", "/reset chat"):
+                reset_info = self._reset_session_context(session_id, reason="slash_reset")
+                text = (
+                    f"Chat context reset cleanly (`{session_id}`). "
+                    f"All {reset_info['archived_messages_preserved']} prior message(s) remain searchable and durable memory is intact."
+                )
+                hub.publish(session_id, "text.delta", {"delta": text}, generation=generation)
+                return {"content": text, "verdict": "complete", "tool_calls": [], "reset": reset_info}
+            if stripped_prompt in ("/health", "/health repair"):
+                health_action = "repair" if stripped_prompt == "/health repair" else "diagnose"
+                report = self._self_health(action=health_action, restart_if_stale=(health_action == "repair"))
+                r = report.get("report") if health_action == "repair" else report
+                issues = r.get("issues") or []
+                lines = [
+                    f"**Jaeger Self-Health:** {'Healthy' if r.get('healthy') else 'Needs attention'} "
+                    f"(pid `{r.get('pid')}`, uptime `{r.get('uptime_s')}s`, commit `{(r.get('git', {}).get('boot_commit') or 'unknown')[:9]}`)",
+                    f"- **Tools:** {r['tools']['model_visible_count']}/{r['tools']['registered_count']} visible to model (`shell`: {r['tools']['has_shell']}, `remote_exec`: {r['tools']['has_remote_exec']}, `gateway_restart`: {r['tools']['has_gateway_restart']})",
+                    f"- **Execution:** mode=`{r['execution']['autonomy_mode']}`, sandbox=`{r['execution']['sandbox']}`, estop=`{r['execution']['estop_active']}`",
+                    f"- **Storage:** gateway_db=`{r['storage']['gateway_db']['integrity']}`, memory_db=`{r['storage']['memory_db']['integrity']}` · **Context:** {r['context']['active_context_messages']} active msg(s)",
+                ]
+                if health_action == "repair" and report.get("actions_taken"):
+                    lines.append(f"- **Repairs run:** {', '.join(report['actions_taken'])}")
+                if issues:
+                    lines.append("- **Issues:** " + "; ".join(f"[{i['severity']}] {i['summary']}" for i in issues))
+                text = "\n".join(lines)
+                hub.publish(session_id, "text.delta", {"delta": text}, generation=generation)
+                return {"content": text, "verdict": "complete", "tool_calls": [], "self_health": report}
+
             # Direct model-free authorized slash commands (/find, /audit, /connect, /recover)
             direct_rec = self._try_direct_authorized_command(prompt)
             if direct_rec is not None:
@@ -3147,6 +3555,8 @@ class ModularGatewayRuntime:
                 )
                 return res_direct
 
+            reset_after_id = self.store.get_context_reset_after_id(session_id)
+
             def previous_messages():
                 before_id = None
                 first = True
@@ -3156,6 +3566,8 @@ class ModularGatewayRuntime:
                         return
                     before_id = page[0]["id"]
                     for row in reversed(page):
+                        if reset_after_id and int(row["id"]) <= reset_after_id:
+                            return
                         current = first and row["role"] == "user" and row["content"] == prompt
                         first = False
                         if not current and row["role"] in ("user", "assistant") and row["content"]:
@@ -3451,16 +3863,20 @@ class ModularGatewayRuntime:
                 self._ollama_probe_cache = (now, ollama_probe)
         else:
             ollama_probe = {"ok": True}
+        all_tools = list(self.tools.list_tools(limit=sys.maxsize))
+        visible_tools = list(self.tools.list_tools())
         return {
             "model": getattr(base, "model_id", base.name),
             "profile": "core" if self.portable_core else "full",
+            "git_commit": self._boot_git_commit,
             "routing": self.routing.load().to_dict(),
             "autonomy_mode": self._autonomy_mode.value,
             "elevated": self._elevated_mode,
             "sandbox": self.sandbox.name,
             "workspace": str(self.workspace),
             "state_dir": str(self.state_dir),
-            "tools_count": len(self.tools.list_tools(limit=200)),
+            "tools_count": len(all_tools),
+            "tools_visible_count": len(visible_tools),
             "cognition": self.cognition.state.to_dict(),
             "browser": self.browser_manager.status(),
             "checks": {
@@ -4108,6 +4524,19 @@ class ModularGatewayRuntime:
             static_ui_dir=self.static_ui_dir if serve_ui else None,
             browser_grant=self._grant_supervised_browser,
             browser_stop=self._stop_supervised_browser,
+            session_resetter=lambda sid, reason="owner_requested": self._reset_session_context(sid, reason=reason),
+            health_auditor=lambda: self._self_health(action="diagnose"),
+            self_healer=lambda body: self._self_health(
+                action=str(body.get("action") or "repair"),
+                restart_if_stale=bool(body.get("restart_if_stale", False)),
+                reset_chat=bool(body.get("reset_chat", False)),
+                session_id=str(body.get("session_id") or "") or None,
+            ),
+            gateway_restarter=lambda body: self._gateway_restart(
+                reason=str(body.get("reason") or "owner_http_restart"),
+                dry_run=bool(body.get("dry_run", False)),
+                delay_s=float(body.get("delay_s") or 1.2),
+            ),
         )
 
     def close(self) -> None:
