@@ -422,10 +422,12 @@ def _command_reason(tokens: list[str], depth: int) -> str | None:
 
     if name in {"rm", "rmdir", "unlink", "trash"}:
         ops = _operands(args)
-        if name == "rm" and ({"-r", "-R", "--recursive"} & _flags(args)):
-            return "rm -r recursively deletes files"
+        # Allow cleaning explicit non-wildcard subdirectories strictly inside /tmp scratch roots
+        # (e.g. `rm -rf /tmp/ares_frames`) so routine temp cleanup never stalls real tasks.
         if ops and all(_in_scratch(o) for o in ops) and not any(ch in o for o in ops for ch in "*?[{$~"):
             return None
+        if name == "rm" and ({"-r", "-R", "--recursive"} & _flags(args)):
+            return "rm -r recursively deletes files"
         return f"{name} deletes files outside scratch"
 
     if name == "find" and (
