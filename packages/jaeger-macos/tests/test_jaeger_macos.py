@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import multiprocessing
 import os
+import subprocess
 import time
 from pathlib import Path
 
@@ -104,6 +105,40 @@ def test_apple_calendar_reminders_notes_with_mock_runner(monkeypatch) -> None:
     assert rd["ok"] is True and "Servo x4" in rd["content"]
     cn = create_note(title="Spec", body="Line 1\nLine 2", runner=_fake("Notes\x1fn2"))
     assert cn["ok"] is True and cn["id"] == "n2"
+
+
+def test_reminders_timeout_explains_macos_automation_permission(monkeypatch) -> None:
+    from jaeger_macos import appleevents, run_applescript
+
+    monkeypatch.setattr(appleevents.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(appleevents.shutil, "which", lambda _x: "/usr/bin/osascript")
+
+    def _timeout(_cmd, **_kwargs):
+        raise subprocess.TimeoutExpired(_cmd, 15)
+
+    result = run_applescript("return 1", timeout_seconds=15, target="reminders", runner=_timeout)
+    assert result["ok"] is False
+    assert result["timed_out"] is True
+    assert "Privacy & Security > Automation" in result["error"]
+    assert "Reminders" in result["error"]
+
+
+def test_automation_permission_rejects_non_apple_bundle(monkeypatch) -> None:
+    from jaeger_macos import tcc
+
+    monkeypatch.setattr(tcc.sys, "platform", "darwin")
+    result = tcc.request_automation_permission("example.invalid")
+    assert result["ok"] is False
+    assert "Apple" in result["error"]
+
+
+def test_device_permission_rejects_unknown_kind(monkeypatch) -> None:
+    from jaeger_macos import tcc
+
+    monkeypatch.setattr(tcc.sys, "platform", "darwin")
+    result = tcc.request_device_permission("location")
+    assert result["ok"] is False
+    assert "Unsupported" in result["error"]
 
 
 def test_computer_use_guard_and_audit_record() -> None:

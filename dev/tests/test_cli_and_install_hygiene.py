@@ -301,6 +301,20 @@ def test_setup_dry_run_and_pyproject_workspace_sync() -> None:
     assert "jaeger-cognition = { workspace = true }" in pyproj
 
 
+def test_macos_builds_keep_one_name_and_stable_permission_identity() -> None:
+    launcher_build = (REPO / "scripts/build-jaeger-mac-app.py").read_text(encoding="utf-8")
+    shell_build = (REPO / "jaeger_ai/interfaces/macos-shell/Scripts/build-shell.sh").read_text(encoding="utf-8")
+    standalone_build = (REPO / "scripts/build-standalone-macos.py").read_text(encoding="utf-8")
+
+    requirement = '=designated => identifier "com.jenkinsrobotics.JaegerAI"'
+    assert requirement in launcher_build
+    assert requirement in shell_build
+    assert requirement in standalone_build
+    assert 'INSTALL_TARGET="/Applications/Jaeger AI.app"' in shell_build
+    assert 'INSTALL_TARGET="/Applications/JaegerAI.app"' not in shell_build
+    assert '"CFBundleShortVersionString": version' in launcher_build
+
+
 def test_portable_core_starts_without_process_tools_or_full_profile_state(tmp_path, monkeypatch) -> None:
     from jaeger_gateway import ModularGatewayRuntime
 

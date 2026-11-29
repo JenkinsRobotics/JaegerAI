@@ -4141,77 +4141,45 @@ class ModularGatewayRuntime:
         return {"ok": True, "mode": self._agent_mode.value}
 
     def _apple_calendar_tool(self, args: Mapping[str, Any]) -> dict[str, Any]:
-        from jaeger_macos import create_calendar_event, list_calendars, list_upcoming_events
-
-        act = str(args.get("action") or "").strip().lower()
-        if act == "list_calendars":
-            return list_calendars()
-        if act == "list_events":
-            return list_upcoming_events(
-                days=int(args.get("days") or 7),
-                calendar_name=str(args["calendar_name"]) if args.get("calendar_name") else None,
-            )
-        if act == "create_event":
-            return create_calendar_event(
-                summary=str(args.get("summary") or ""),
-                start_iso=str(args.get("start_iso") or ""),
-                end_iso=str(args["end_iso"]) if args.get("end_iso") else None,
-                duration_minutes=int(args.get("duration_minutes") or 60),
-                calendar_name=str(args["calendar_name"]) if args.get("calendar_name") else None,
-                location=str(args.get("location") or ""),
-                notes=str(args.get("notes") or ""),
-            )
-        raise ValueError(f"unsupported apple_calendar action: {act!r}")
+        return self._native_macos_tool("calendar", args)
 
     def _apple_reminders_tool(self, args: Mapping[str, Any]) -> dict[str, Any]:
-        from jaeger_macos import complete_reminder, create_reminder, list_reminder_lists, list_reminders
-
-        act = str(args.get("action") or "").strip().lower()
-        if act == "list_lists":
-            return list_reminder_lists()
-        if act == "list":
-            return list_reminders(
-                list_name=str(args["list_name"]) if args.get("list_name") else None,
-                include_completed=bool(args.get("include_completed", False)),
-            )
-        if act == "create":
-            return create_reminder(
-                title=str(args.get("title") or ""),
-                list_name=str(args["list_name"]) if args.get("list_name") else None,
-                due_iso=str(args["due_iso"]) if args.get("due_iso") else None,
-                notes=str(args.get("notes") or ""),
-            )
-        if act == "complete":
-            return complete_reminder(
-                title=str(args.get("title") or ""),
-                list_name=str(args["list_name"]) if args.get("list_name") else None,
-            )
-        raise ValueError(f"unsupported apple_reminders action: {act!r}")
+        return self._native_macos_tool("reminders", args)
 
     def _apple_notes_tool(self, args: Mapping[str, Any]) -> dict[str, Any]:
-        from jaeger_macos import create_note, list_note_folders, read_note, search_notes
+        return self._native_macos_tool("notes", args)
 
-        act = str(args.get("action") or "").strip().lower()
-        if act == "list_folders":
-            return list_note_folders()
-        if act == "search":
-            return search_notes(
-                query=str(args.get("query") or ""),
-                folder_name=str(args["folder_name"]) if args.get("folder_name") else None,
-                limit=int(args.get("limit") or 20),
-            )
-        if act == "read":
-            return read_note(
-                title=str(args.get("title") or ""),
-                folder_name=str(args["folder_name"]) if args.get("folder_name") else None,
-            )
-        if act == "create":
-            return create_note(
-                title=str(args.get("title") or ""),
-                body=str(args.get("body") or ""),
-                folder_name=str(args.get("folder_name") or "Notes"),
-            )
-        raise ValueError(f"unsupported apple_notes action: {act!r}")
+    def _native_macos_tool(self, family: str, args: Mapping[str, Any]) -> dict[str, Any]:
+        """Deliver an approved Apple-app call through the signed Jaeger Mac app."""
+        import json as _json
+        from urllib.error import HTTPError, URLError
+        from urllib.request import Request, urlopen
+
+        try:
+            token = (self.state_dir / "run/nexus-native.token").read_text(encoding="ascii").strip()
+        except OSError:
+            token = ""
+        if not token:
+            return {"ok": False, "error": "Jaeger Mac app native bridge is unavailable. Open Jaeger AI.app and try again."}
+        base = (os.environ.get("JAEGER_NEXUS_URL") or "http://127.0.0.1:8798").rstrip("/")
+        request = Request(
+            base + "/native/macos-tool",
+            data=_json.dumps({"family": family, "args": dict(args)}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "X-Jaeger-Native": token},
+            method="POST",
+        )
+        try:
+            with urlopen(request, timeout=45) as response:  # noqa: S310 - fixed loopback native bridge
+                result = _json.loads(response.read())
+        except HTTPError as exc:
+            try:
+                detail = _json.loads(exc.read() or b"{}").get("error")
+            except Exception:  # noqa: BLE001
+                detail = None
+            return {"ok": False, "error": detail or f"Jaeger Mac app bridge returned HTTP {exc.code}"}
+        except (OSError, URLError, ValueError) as exc:
+            return {"ok": False, "error": f"Jaeger Mac app native bridge failed: {exc}"}
+        return result if isinstance(result, dict) else {"ok": False, "error": "Invalid Jaeger Mac app response"}
 
     def _cookbook_info(
         self,

@@ -31,6 +31,17 @@ _THREAD_LOCKS: dict[str, threading.RLock] = {}
 _SAFE_TARGET = re.compile(r"[^a-z0-9_-]+")
 
 
+def _timeout_error(timeout_seconds: float, target: str) -> str:
+    base = f"AppleScript timed out after {timeout_seconds}s."
+    if (target or "").strip().lower() == "reminders":
+        return (
+            f"{base} macOS may be blocking Reminders automation. In System Settings > "
+            "Privacy & Security > Automation, allow the Jaeger/Python process to control "
+            "Reminders, then try once more."
+        )
+    return f"{base} Do not repeat without narrowing the query (smaller batch, named account)."
+
+
 def _lock_dir() -> Path:
     override = os.environ.get("JAEGER_APPLEEVENTS_LOCK_DIR", "").strip()
     if override:
@@ -137,10 +148,7 @@ def run_applescript(
             "timed_out": True,
             "raw_output": "",
             "moved_count": 0,
-            "error": (
-                f"AppleScript timed out after {timeout_seconds}s. Do not repeat "
-                "without narrowing the query (smaller batch, named account)."
-            ),
+            "error": _timeout_error(timeout_seconds, target),
         }
     except Exception as exc:  # noqa: BLE001
         return {

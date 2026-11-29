@@ -16,12 +16,15 @@ from __future__ import annotations
 
 import base64
 import http.client
+import hmac
 import io
 import json
 import os
 import queue
+import secrets
 import shutil
 import subprocess
+import sys
 import threading
 import urllib.error
 import urllib.request
@@ -36,6 +39,31 @@ SCREEN = Path(os.environ.get('JAEGER_NEXUS_SCREEN') or Path.home() / '.cache/jae
 KEEP = 15   # seconds between keep-alives on the event stream
 
 
+def _running_as_native_app() -> bool:
+    return '.app/Contents/MacOS/' in str(Path(sys.executable))
+
+
+def _native_token_path() -> Path:
+    state = Path(os.environ.get('JAEGER_STATE_DIR') or Path.home() / '.jaeger').expanduser()
+    return state / 'run/nexus-native.token'
+
+
+def _issue_native_token() -> str | None:
+    """Create a per-launch secret only when Nexus is hosted by Jaeger AI.app."""
+    if not _running_as_native_app():
+        return None
+    token = secrets.token_urlsafe(32)
+    path = _native_token_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, token.encode('ascii'))
+    finally:
+        os.close(fd)
+    os.chmod(path, 0o600)
+    return token
+
+
 def wav(pcm: bytes, rate: int = 16000) -> bytes:
     out = io.BytesIO()
     with wave.open(out, 'wb') as w:
@@ -46,6 +74,7 @@ def wav(pcm: bytes, rate: int = 16000) -> bytes:
 class Screen:
     def __init__(self, bridge, actions: shell.Actions, config: dict, port: int = 0):
         self.bridge, self.actions, self.config = bridge, actions, config
+        self.native_token = _issue_native_token()
         self.pending: dict | None = None   # NotificationDestination's one-slot mailbox
         self.http = ThreadingHTTPServer(('127.0.0.1', port), self._handler())
         self.http.daemon_threads = True
@@ -256,6 +285,25 @@ class Screen:
                 path = urlparse(self.path).path
                 if path.startswith(('/workspace-api/', '/v1/')):
                     return self.workspace_api()
+                if path == '/native/macos-tool':
+                    host = (self.headers.get('Host') or '').rsplit(':', 1)[0]
+                    supplied = self.headers.get('X-Jaeger-Native') or ''
+                    if (not screen.native_token or host not in ('127.0.0.1', 'localhost')
+                            or self.client_address[0] not in ('127.0.0.1', '::1')
+                            or not hmac.compare_digest(supplied, screen.native_token)):
+                        return self._json({'ok': False, 'error': 'Native Jaeger Mac app authorization required'}, 403)
+                    try:
+                        length = int(self.headers.get('Content-Length') or 0)
+                        if not 0 < length <= 64 * 1024:
+                            return self._json({'ok': False, 'error': 'Invalid native request size'}, 400)
+                        body = json.loads(self.rfile.read(length))
+                        from jaeger_macos import dispatch_apple_tool
+                        result = dispatch_apple_tool(str(body.get('family') or ''), body.get('args') or {})
+                        return self._json(result)
+                    except (TypeError, ValueError) as exc:
+                        return self._json({'ok': False, 'error': str(exc)}, 400)
+                    except Exception as exc:  # noqa: BLE001
+                        return self._json({'ok': False, 'error': f'{type(exc).__name__}: {exc}'}, 503)
                 host = (self.headers.get('Host') or '').rsplit(':', 1)[0]
                 if not self.headers.get('X-Jaeger') or host not in ('127.0.0.1', 'localhost'):
                     return self._json({'error': "Only this app's own screen can do that"}, 403)

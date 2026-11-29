@@ -14,6 +14,7 @@ from .computer_guard import (
     ComputerUseDecision,
     check_app_automation_allowed,
 )
+from .dispatch import dispatch_apple_tool
 from .imessage import SEND_IMESSAGE_SCRIPT, decode_attributed_body, send_imessage
 from .mail import ALIAS_GROUPS, MAIL_RESOLVER_AS, alias_candidates, resolve_mailbox_call
 from .notes import (
@@ -30,7 +31,12 @@ from .reminders import (
     list_reminder_lists,
     list_reminders,
 )
-from .tcc import probe_tcc_status, request_tcc_permissions
+from .tcc import (
+    probe_tcc_status,
+    request_automation_permission,
+    request_device_permission,
+    request_tcc_permissions,
+)
 
 __all__ = [
     "appleevents_lock",
@@ -59,9 +65,12 @@ __all__ = [
     "ComputerUseAuditRecord",
     "ComputerUseDecision",
     "check_app_automation_allowed",
+    "dispatch_apple_tool",
     "SEND_IMESSAGE_SCRIPT",
     "decode_attributed_body",
     "send_imessage",
     "probe_tcc_status",
+    "request_automation_permission",
+    "request_device_permission",
     "request_tcc_permissions",
 ]

@@ -7,7 +7,7 @@
 #   Bundle ID: com.jenkinsrobotics.JaegerAI             (asserted)
 #
 # Options:
-#   --install [path]  Also install the signed bundle to /Applications/JaegerAI.app (or [path]).
+#   --install [path]  Also install the signed bundle to /Applications/Jaeger AI.app (or [path]).
 #   JAEGER_MAC_CONFIGURATION=release|debug (default: release)
 #   JAEGER_LAUNCHER=<path>                 (default: <repo>/jaeger)
 set -euo pipefail
@@ -20,7 +20,7 @@ while [[ $# -gt 0 ]]; do
                 INSTALL_TARGET="$2"
                 shift 2
             else
-                INSTALL_TARGET="/Applications/JaegerAI.app"
+                INSTALL_TARGET="/Applications/Jaeger AI.app"
                 shift
             fi
             ;;
@@ -40,6 +40,7 @@ ROOT="$(bash "$PKG/Scripts/build-root.sh")"
 SCRATCH="${JAEGER_MAC_SCRATCH:-$HOME/.cache/jaeger/macos-shell-build}"
 APP="$ROOT/JaegerAI.app"
 WANT_ID="com.jenkinsrobotics.JaegerAI"
+REQUIREMENT='=designated => identifier "com.jenkinsrobotics.JaegerAI"'
 LAUNCHER="${JAEGER_LAUNCHER:-$REPO/jaeger}"
 mkdir -p "$ROOT" "$SCRATCH"
 
@@ -101,7 +102,7 @@ git -C "$REPO" rev-parse HEAD > "$STAGE/Contents/Resources/build-commit" 2>/dev/
     find Package.swift Resources Sources -type f ! -name '.DS_Store' | LC_ALL=C sort | xargs shasum -a 256 | shasum -a 256 | awk '{print $1}'
 ) > "$STAGE/Contents/Resources/build-source-hash"
 
-codesign --force --deep --sign - "$STAGE"
+codesign --force --deep --sign - --requirements "$REQUIREMENT" "$STAGE"
 codesign --verify --deep --strict "$STAGE"
 
 if [[ -e "$APP" ]]; then
@@ -120,7 +121,7 @@ if [[ -n "$INSTALL_TARGET" ]]; then
         mv "$INSTALL_TARGET" "$INSTALL_BACKUP/$(basename "$INSTALL_TARGET")"
     fi
     ditto "$APP" "$INSTALL_TARGET"
-    codesign --force --deep --sign - "$INSTALL_TARGET"
+    codesign --force --deep --sign - --requirements "$REQUIREMENT" "$INSTALL_TARGET"
     codesign --verify --deep --strict "$INSTALL_TARGET"
     plutil -lint "$INSTALL_TARGET/Contents/Info.plist" >/dev/null
     echo "$INSTALL_TARGET"

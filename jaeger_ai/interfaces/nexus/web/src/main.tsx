@@ -60,7 +60,6 @@ const SETTINGS_TABS: Destination[] = [
 ];
 const destinations: Destination[] = SECTIONS.flatMap(section => section.items);
 type TopicBoundary = {session: string; afterId: number; key: number; live?: {index: number; revision: number}};
-const topicStorageKey = (session: string) => 'nexus.chat.topic.' + session;
 
 function useAgent() {
   const [chat, setChat] = useState<ChatState>(empty);
@@ -223,14 +222,10 @@ function App() {
   const [topicPending, setTopicPending] = useState(false);
   const [topicError, setTopicError] = useState('');
   const changingTopic = useRef(false);
-  useEffect(() => {
-    if (!session || PILL) return;
-    try {
-      const saved = JSON.parse(localStorage.getItem(topicStorageKey(session)) ?? 'null');
-      setTopic(saved && Number.isSafeInteger(saved.afterId) && Number.isSafeInteger(saved.key)
-        ? {session, afterId: saved.afterId, key: saved.key} : null);
-    } catch { setTopic(null); }
-  }, [session]);
+  // A topic boundary is a transient view created only by an explicit click on
+  // New topic. Persisting it made a reload/reconnect (especially through the
+  // Tailscale browser route) reopen the new-topic view without another click.
+  useEffect(() => { setTopic(null); }, [session]);
 
   async function startTopic() {
     if (!session || changingTopic.current || a.chat.busy || a.mic || run.active || run.queue.length) return;
@@ -244,7 +239,6 @@ function App() {
       const afterId = a.chat.messages.reduce((latest, message) => Math.max(latest, message.id ?? 0), resetId);
       const key = Date.now();
       setTopic({session, afterId, key, live: {index, revision}});
-      try { localStorage.setItem(topicStorageKey(session), JSON.stringify({afterId, key})); } catch { /* Optional view preference. */ }
     } catch (error) {
       setTopicError((error as Error).message);
     } finally {

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -21,6 +22,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 APP_BUNDLE = Path.home() / "Applications" / "Jaeger AI.app"
 ICON_SRC = REPO_ROOT / "jaeger_ai" / "interfaces" / "macos-shell" / "Resources" / "AppIcon.icns"
+MACOS_DESIGNATED_REQUIREMENT = '=designated => identifier "com.jenkinsrobotics.JaegerAI"'
 
 LAUNCHER_C = r"""
 #include <dlfcn.h>
@@ -100,6 +102,14 @@ def main() -> int:
         print(f"Could not find libpython at {libpython}", file=sys.stderr)
         return 1
 
+    version_source = (REPO_ROOT / "jaeger_ai" / "__init__.py").read_text(encoding="utf-8")
+    version_match = re.search(r'^__version__ = "([^"]+)"$', version_source, re.MULTILINE)
+    if version_match is None:
+        print("Could not determine Jaeger AI version.", file=sys.stderr)
+        return 1
+    version = version_match.group(1)
+    build_version = "".join(re.findall(r"\d+", version)) or "1"
+
     contents = APP_BUNDLE / "Contents"
     macos_dir = contents / "MacOS"
     res_dir = contents / "Resources"
@@ -120,12 +130,13 @@ def main() -> int:
         "CFBundleInfoDictionaryVersion": "6.0",
         "CFBundleName": "Jaeger AI",
         "CFBundlePackageType": "APPL",
-        "CFBundleShortVersionString": "1.0.3",
-        "CFBundleVersion": "103",
+        "CFBundleShortVersionString": version,
+        "CFBundleVersion": build_version,
         "LSMinimumSystemVersion": "13.0",
         "NSHighResolutionCapable": True,
         "NSMicrophoneUsageDescription": "Jaeger AI uses the microphone when you press to speak.",
         "NSCameraUsageDescription": "Jaeger AI uses the camera when Droid Vision is enabled.",
+        "NSAppleEventsUsageDescription": "Jaeger AI uses approved automation tools to work with your Apple apps on this Mac.",
     }
     (contents / "Info.plist").write_bytes(plistlib.dumps(info_plist))
 
@@ -148,8 +159,22 @@ def main() -> int:
         ]
         subprocess.run(cmd, check=True)
 
-    # Ad-hoc codesign so macOS Gatekeeper / TCC treats Jaeger AI.app cleanly
-    subprocess.run(["codesign", "--force", "--deep", "--sign", "-", str(APP_BUNDLE)], check=False, capture_output=True)
+    # Keep a stable designated requirement across local ad-hoc rebuilds so TCC
+    # permissions follow Jaeger AI instead of being pinned to a changing cdhash.
+    subprocess.run(
+        [
+            "codesign",
+            "--force",
+            "--deep",
+            "--sign",
+            "-",
+            "--requirements",
+            MACOS_DESIGNATED_REQUIREMENT,
+            str(APP_BUNDLE),
+        ],
+        check=True,
+        capture_output=True,
+    )
     # Refresh LaunchServices icon cache for the bundle
     lsreg = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
     if Path(lsreg).is_file():
