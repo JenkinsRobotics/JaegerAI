@@ -74,12 +74,16 @@ function useAgent() {
   const [switchedCharacter, setSwitchedCharacter] = useState<string | null>(null);
   const [browserCommand, setBrowserCommand] = useState<{ id: number; url: string } | null>(null);
   const actionSeq = useRef(0);
+  const [historyReady, setHistoryReady] = useState(false);
   const [historyRevision, setHistoryRevision] = useState(0);
   const stopMic = useRef<(() => Promise<string>) | null>(null);
   useEffect(() => listen((e: AgentEvent & { pcm?: string; rate?: number; move?: string; gesture?: string; emotion?: string; characterId?: string; url?: string }) => {
     if (['user', 'done', 'reset'].includes(e.event ?? '')) clearStop();
     setChat(c => onEvent(c, e));
-    if (e.event === 'history') setHistoryRevision(revision => revision + 1);
+    if (e.event === 'history') {
+      setHistoryReady(true);
+      setHistoryRevision(revision => revision + 1);
+    }
     if (e.event === 'avatar') {
       const nextId = ++actionSeq.current;
       setAvatarAction({ id: nextId, move: e.move, gesture: e.gesture, emotion: e.emotion });
@@ -122,7 +126,7 @@ function useAgent() {
     hear(pcm).then(t => { if (!t) note('nothing was heard'); }, e => note(e.message));
   };
   return {
-    chat, seen, mic, mood, avatarAction, switchedCharacter, browserCommand, send, historyRevision, pendingPics, dropPic: (i: number) => setPendingPics(p => p.filter((_, k) => k !== i)),
+    chat, seen, mic, mood, avatarAction, switchedCharacter, browserCommand, send, historyReady, historyRevision, pendingPics, dropPic: (i: number) => setPendingPics(p => p.filter((_, k) => k !== i)),
     stopNotice,
     stop: async () => {
       speaker.stop();
@@ -335,6 +339,7 @@ function App() {
     await speaker.idle();
   };
   const chat = <Chat reference={reference} clearReference={setReference} name={face.name} chat={a.chat} suggestions={cfg.suggestions} mic={a.mic} compact={PILL}
+    historyReady={a.historyReady}
     topic={topicView} topicPending={topicPending} topicError={topicError} chatJump={chatJump} onChatJumpHandled={setChatJump}
     coachingDraft={coachingDraft} clearCoachingDraft={setCoachingDraft}
     run={run} stopNotice={a.stopNotice} pendingPics={a.pendingPics} onDropPic={a.dropPic}

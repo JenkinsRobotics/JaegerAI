@@ -153,9 +153,13 @@ class Bridge:
     def listen(self):
         q = queue.Queue()
         with self.lock:
-            # Snapshot and subscribe under the same lock. EventSource also uses this on reconnect.
-            q.put({'event': 'reset'})
-            for e in self.history:
+            # Snapshot and subscribe under the same lock. A browser reconnect is
+            # not a new conversation: replay must begin with one authoritative
+            # history replacement, never a transient reset that mobile Safari
+            # can display before it suspends the stream again.
+            replay = self.history if self.history[:1] and self.history[0].get('event') == 'history' \
+                else [{'event': 'history', 'messages': []}, *self.history]
+            for e in replay:
                 q.put(e)
             self.subs.add(q)
         return q
@@ -246,7 +250,6 @@ class Bridge:
         history, seq = self._history(sid)
         with self.lock:
             self.session, self.history, self.seq = sid, history, seq
-            self._broadcast_locked({'event': 'reset'})
             for e in history:
                 self._broadcast_locked(e)
 

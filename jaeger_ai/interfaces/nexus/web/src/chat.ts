@@ -52,7 +52,11 @@ export function onEvent(c: Chat, e: AgentEvent): Chat {
     case 'history':
       return { ...empty, messages: e.messages ?? [] };
     case 'reset':
-      return empty;
+      // Compatibility with older Nexus servers. They emitted reset whenever
+      // EventSource reconnected, including after a phone resumed from the
+      // background. A transport reconnect must never erase the visible log;
+      // the following history event replaces it authoritatively.
+      return c;
     case 'audio': {
       if (!text) return c;
       const [n, m] = reply(c);

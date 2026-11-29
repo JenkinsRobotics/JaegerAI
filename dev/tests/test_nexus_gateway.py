@@ -40,7 +40,7 @@ def test_stop_uses_gateway_without_emitting_premature_done(cancelled):
 
     bridge = Bridge(SimpleNamespace(call=call))
     events = bridge.listen()
-    assert events.get_nowait() == {'event': 'reset'}
+    assert events.get_nowait() == {'event': 'history', 'messages': []}
     bridge.ready, bridge.session = True, 'example'
     assert bridge.send({'op': 'interrupt'})['cancelled'] is cancelled
     assert events.empty()
@@ -66,9 +66,29 @@ def test_reconnect_replays_partial_reply_before_live_tail():
     bridge._record('chat', 4, translate('text.delta', {'delta': '!'}))
     bridge._record('chat', 5, translate('run.completed', {'content': 'Hello!'}))
     assert [events.get_nowait() for _ in range(events.qsize())] == [
-        {'event': 'reset'}, {'event': 'user', 'text': 'Hi'}, {'event': 'state', 'text': 'Thinking'},
+        {'event': 'history', 'messages': []}, {'event': 'user', 'text': 'Hi'}, {'event': 'state', 'text': 'Thinking'},
         {'event': 'delta', 'text': 'Hello'}, {'event': 'delta', 'text': '!'},
         {'event': 'assistant', 'text': 'Hello!'}, {'event': 'done'}]
+
+
+def test_open_replaces_reconnecting_clients_with_history_without_reset():
+    messages = [{'id': 7, 'role': 'user', 'content': 'Keep this conversation'}]
+
+    def call(method, path, body=None):
+        if path == '/v1/chat/session':
+            return 200, {'session': {'session_id': 'main'}}
+        if path == '/v1/sessions/main/messages?page=latest':
+            return 200, {'messages': messages, 'after_seq': 9, 'has_older': False}
+        raise AssertionError((method, path, body))
+
+    bridge = Bridge(SimpleNamespace(call=call))
+    events = bridge.listen()
+    assert events.get_nowait() == {'event': 'history', 'messages': []}
+    bridge._open(None)
+    assert events.get_nowait() == {'event': 'history', 'messages': [
+        {'id': 7, 'role': 'user', 'open': False, 'tools': [], 'text': 'Keep this conversation'},
+    ]}
+    assert events.empty()
 
 
 def test_file_change_receipt_reaches_nexus_live_and_on_reload(tmp_path):

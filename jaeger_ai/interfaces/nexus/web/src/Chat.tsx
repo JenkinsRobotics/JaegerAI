@@ -16,6 +16,7 @@ import { ReplyMarkdown } from './ReplyMarkdown.tsx';
 
 type Props = {
   clearReference?: (value:null) => void; reference?: {url:string;request:number} | null; name: string; chat: ChatState; suggestions: string[]; mic: boolean; compact?: boolean;
+  historyReady?: boolean;
   topic?: {key: number; start: number} | null; topicPending?: boolean; topicError?: string;
   chatJump?: {messageId: number; request: number} | null; onChatJumpHandled?: (value: null) => void;
   coachingDraft?: string | null; clearCoachingDraft?: (value: null) => void;
@@ -123,7 +124,7 @@ function ClipboardPreview({ onUse, onClose }: { onUse: (t: string) => void; onCl
   );
 }
 
-export function Chat({ reference, clearReference, name, chat, suggestions, mic, compact, run, topic, topicPending, topicError, chatJump, onChatJumpHandled, coachingDraft, clearCoachingDraft, stopNotice, pendingPics = [], onDropPic, onSend, onStop, onMic, onFile, onReadAloud, onStopRead }: Props) {
+export function Chat({ reference, clearReference, name, chat, suggestions, mic, compact, historyReady = true, run, topic, topicPending, topicError, chatJump, onChatJumpHandled, coachingDraft, clearCoachingDraft, stopNotice, pendingPics = [], onDropPic, onSend, onStop, onMic, onFile, onReadAloud, onStopRead }: Props) {
   const [draft, setDraft] = useState(''), [clip, setClip] = useState(false), [drop, setDrop] = useState(false);
   const pick = useRef<HTMLInputElement>(null), list = useRef<HTMLDivElement>(null), box = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
@@ -284,7 +285,12 @@ export function Chat({ reference, clearReference, name, chat, suggestions, mic, 
             : m.role === 'note' ? <div data-log-index={start+i} className="msg note">{m.text}</div>
             : <Reply index={start+i} m={m} onReadAloud={onReadAloud} onStopRead={onStopRead} />}
           </Fragment>)}
-          {topicEmpty && !compact && (
+          {!historyReady && !compact ? (
+            <div className="hello restoring" role="status">
+              <h2>Restoring conversation…</h2>
+              <p>Your continuous Jaeger log will appear here.</p>
+            </div>
+          ) : topicEmpty && !compact && (
             <div className="hello">
               <h2>Talk with {name}</h2>
               <p>Type below, or press Mic and speak.</p>
