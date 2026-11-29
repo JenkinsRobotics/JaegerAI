@@ -1286,7 +1286,7 @@ class ModularGatewayRuntime:
         def _wait_for_active_runs_then_restart() -> None:
             # Wait for any active chat turn to finish streaming & persist its final reply
             # before restarting so gateway_restart never clobbers the turn that called it.
-            deadline = time.monotonic() + 20.0
+            deadline = time.monotonic() + 45.0
             while time.monotonic() < deadline:
                 try:
                     busy = any(
@@ -2132,14 +2132,28 @@ class ModularGatewayRuntime:
         )
         _reg(
             "youtube_latest_playlist_video",
-            "Find the most recently added video in a configured YouTube playlist by name or ID. "
+            "Find the most recently added video in a configured YouTube playlist by name, ID, or URL. "
             "Uses official playlistItems.list addition timestamps across all pages.",
             {
                 "type": "object",
-                "properties": {"playlist": {"type": "string", "minLength": 1, "maxLength": 150}},
-                "required": ["playlist"],
+                "properties": {
+                    "playlist": {"type": "string", "minLength": 1, "maxLength": 200},
+                    "url": {"type": "string", "maxLength": 200},
+                    "playlist_id": {"type": "string", "maxLength": 150},
+                },
             },
-            lambda args: latest_playlist_video(self.state_dir, args["playlist"]),
+            lambda args: latest_playlist_video(
+                self.state_dir,
+                str(
+                    args.get("playlist")
+                    or args.get("playlist_url")
+                    or args.get("playlist_id")
+                    or args.get("url")
+                    or args.get("name")
+                    or ""
+                ).strip()
+                or (_ for _ in ()).throw(ValueError("playlist (name, ID, or YouTube playlist URL) is required")),
+            ),
             read_only=True,
             source="jaeger-youtube",
         )
@@ -4515,15 +4529,20 @@ class ModularGatewayRuntime:
         return found
 
     def _inspect_saved_image(self, *, path: str, prompt: str) -> dict[str, Any]:
-        """Inspect a saved image under workspace or state_dir/offload with the local vision model."""
+        """Inspect a saved image under workspace, state_dir/offload, or /tmp with the local vision model."""
         import base64
         import json
         from urllib.request import Request, urlopen
 
         target = Path(path).expanduser().resolve()
-        allowed_roots = (self.workspace.resolve(), (self.state_dir / "offload").resolve())
+        allowed_roots = (
+            self.workspace.resolve(),
+            (self.state_dir / "offload").resolve(),
+            Path("/tmp").resolve(),
+            Path("/private/tmp").resolve(),
+        )
         if not any(target == r or r in target.parents for r in allowed_roots):
-            raise PermissionError("Image path must live inside workspace or ~/.jaeger/offload/")
+            raise PermissionError("Image path must live inside workspace, ~/.jaeger/offload/, or /tmp/")
         if not target.is_file():
             raise FileNotFoundError(f"Image file not found: {target}")
         raw_bytes = target.read_bytes()
@@ -4542,6 +4561,9 @@ class ModularGatewayRuntime:
                     "model": model,
                     "prompt": prompt[:500],
                     "stream": False,
+                    "think": False,
+                    "keep_alive": "2m",
+                    "options": {"temperature": 0.1, "num_ctx": 4096, "num_predict": 320},
                     "images": [base64.b64encode(raw_bytes).decode("ascii")],
                 }
                 req = Request(
@@ -4549,7 +4571,7 @@ class ModularGatewayRuntime:
                     data=json.dumps(payload).encode(),
                     headers={"Content-Type": "application/json"},
                 )
-                with urlopen(req, timeout=60) as response:
+                with urlopen(req, timeout=120) as response:
                     answer = str(json.load(response).get("response") or "").strip()
                 if not answer:
                     raise RuntimeError("Local vision model returned no description.")

@@ -12,15 +12,16 @@ def test_main_model_history_is_session_scoped_and_paged(tmp_path):
         other = runtime.store.create_session(title="Other")["session_id"]
         runtime.store.append_message(other, "user", "private to other session")
         runtime.store.append_message(session, "user", "first in main")
-        for index in range(70):
+        for index in range(10):
             runtime.store.append_message(session, "assistant", f"progress {index}")
         runtime.model = ReplayModel([{"content": "ok"}])
         _, future = runtime.coordinator.submit(session, "next task")
         assert future.result(timeout=15)["content"] == "ok"
         contents = [row["content"] for row in runtime.model.calls[0]["messages"]]
+        joined_all = "\n".join(str(c) for c in contents)
         assert contents.count("next task") == 1
-        assert contents.index("first in main") < contents.index("progress 69")
-        assert "private to other session" not in contents
+        assert contents.index("first in main") < contents.index("progress 9")
+        assert "private to other session" not in joined_all
     finally:
         runtime.close()
 

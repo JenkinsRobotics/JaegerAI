@@ -366,3 +366,27 @@ def test_full_access_allows_host_repo_read_write_edit_and_aliases(tmp_path: Path
     assert "denied" in (denied.error or "").lower()
 
 
+def test_ssh_backend_resolves_hostname_and_remote_note_fail_closed(tmp_path: Path) -> None:
+    import pytest
+    from jaeger_tools.remote_exec import RemoteExecError, RemoteHostConfig, RemoteHostRegistry, SSHBackend
+
+    reg = RemoteHostRegistry(tmp_path / "remote_hosts.json")
+    reg.upsert(
+        RemoteHostConfig(
+            alias="rackpc-lan",
+            hostname="rackpc-lan",
+            notes="Imported from ~/.ssh/config (rackpc-lan -> 10.15.0.239), remote=RackPC001",
+            enabled=True,
+        )
+    )
+    backend = SSHBackend(reg)
+    hosts = reg.load()
+    assert backend._resolve_host(hosts, "rackpc-lan") is not None
+    assert backend._resolve_host(hosts, "RACKPC-LAN") is not None
+    assert backend._resolve_host(hosts, "RackPC001") is not None
+    assert backend._resolve_host(hosts, "unknown-box") is None
+    with pytest.raises(RemoteExecError) as exc_info:
+        backend.run("uptime", host_alias="unknown-box")
+    assert "rackpc-lan" in str(exc_info.value)
+
+

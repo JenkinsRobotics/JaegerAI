@@ -40,8 +40,10 @@ _JAEGER_DENIED_FILENAMES = frozenset({
     "agent-network.json", "droid.json", "mcp.json",
 })
 _PROTECTED_WORKSPACE_SEGMENTS = (".git/hooks", ".git/config", ".jaeger")
+_JAEGER_SAFE_SHELL_SUBDIRS = r"(?:venv|offload|minecraft-server|logs|avatars|runtimes|video-intake)"
 _SENSITIVE_SHELL_RE = re.compile(
-    r"(?:~|\$HOME|/Users/[^/\s]+|/home/[^/\s]+)/\.(?:ssh|aws|gnupg|kube|jaeger(?!/venv(?:/|\b)))\b"
+    rf"(?:~|\$HOME|/Users/[^/\s]+|/home/[^/\s]+)/\.(?:ssh|aws|gnupg|kube|jaeger(?!(?:/{_JAEGER_SAFE_SHELL_SUBDIRS}(?:/|\b))))\b"
+    r"|(?:~|\$HOME|/Users/[^/\s]+|/home/[^/\s]+)/\.jaeger/\S*\.\."
     r"|(?:/etc/(?:passwd|shadow|sudoers))"
     r"|(?:\.git/(?:hooks|config)\b)",
     re.IGNORECASE,

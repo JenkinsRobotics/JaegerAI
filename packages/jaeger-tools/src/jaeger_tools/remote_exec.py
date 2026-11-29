@@ -850,12 +850,42 @@ class SSHBackend:
         argv.extend(["--", target, clean_cmd])
         return argv
 
+    def _resolve_host(self, hosts: Mapping[str, RemoteHostConfig], host_alias: str) -> RemoteHostConfig | None:
+        raw = (host_alias or "").strip()
+        if not raw:
+            return None
+        if raw in hosts:
+            return hosts[raw]
+        low = raw.lower()
+        # Fail-closed resolution strictly across owner-allowlisted hosts:
+        # match case-insensitive alias, hostname, or recorded remote=<hostname> note.
+        matches: list[RemoteHostConfig] = []
+        for cfg in hosts.values():
+            if not cfg.enabled:
+                continue
+            remote_tag = ""
+            m = re.search(r"\bremote=([A-Za-z0-9._-]+)", cfg.notes or "", re.IGNORECASE)
+            if m:
+                remote_tag = m.group(1).lower()
+            if low in {cfg.alias.lower(), cfg.hostname.lower(), remote_tag} - {""}:
+                matches.append(cfg)
+        if len(matches) == 1:
+            return matches[0]
+        if len(matches) > 1:
+            # Prefer explicit LAN alias when multiple entries refer to the same remote machine.
+            lan = [c for c in matches if "lan" in c.alias.lower()]
+            if len(lan) == 1:
+                return lan[0]
+        return None
+
     def run(self, command: str, *, host_alias: str, timeout_s: float = 30.0) -> dict[str, Any]:
         hosts = self._registry.load()
-        cfg = hosts.get(host_alias)
+        cfg = self._resolve_host(hosts, host_alias)
         if cfg is None:
+            avail = sorted(k for k, v in hosts.items() if v.enabled)
+            hint = f" Available aliases: {', '.join(avail)}." if avail else ""
             raise RemoteExecError(
-                f"Remote host {host_alias!r} is not in owner allowlist ({self._registry.path})"
+                f"Remote host {host_alias!r} is not in owner allowlist ({self._registry.path}).{hint}"
             )
         argv = self.build_argv(cfg, command)
         proc = subprocess.run(
