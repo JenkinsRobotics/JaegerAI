@@ -9,6 +9,7 @@ This repository is a **100% modular, local-first cognitive AI platform** built o
 3. **Zero external infrastructure daemons:** Use embedded SQLite WAL and in-process `asyncio` — no Redis, Postgres, RabbitMQ, or Docker required.
 4. **32 GB Apple Silicon budget:** Respect `jaeger_orchestration.ResourceGovernor` (`OWNER_WORK > AWARENESS_SAFETY > IDLE_LIFE`), max 1 heavy model resident at a time, and hard-pruned camera frame buffers.
 5. **User-owned identity:** Never hardcode personal names, channels, or founder narratives into platform code; user identity lives in `~/.jaeger/identity.json`.
+   Keep saved character cards local. Write public examples from scratch under `examples/character-cards/`.
 6. **Fail-closed safety:** External side effects (publishing, spending, sending external messages, motor motion while E-Stop is latched) require explicit owner approval or operator E-Stop release.
 
 ## Daily Commands
@@ -20,6 +21,6 @@ This repository is a **100% modular, local-first cognitive AI platform** built o
 ./jaeger                        # Interactive streaming terminal chat (TUI)
 ./jaeger ask "<prompt>"         # Single-turn prompt against live Gateway
 ./jaeger start                  # Start Gateway (:33418) + 5-Tab Studio WebUI (:8790)
-./jaeger open                   # Open http://127.0.0.1:8790 in default browser
+./jaeger open                   # Open Nexus, the local WebUI, on http://127.0.0.1:8798
 ./jaeger verify                 # Run full backend + frontend + build verification
 ```
