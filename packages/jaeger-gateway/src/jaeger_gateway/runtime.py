@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 from contextvars import ContextVar
 from dataclasses import replace
 import math
