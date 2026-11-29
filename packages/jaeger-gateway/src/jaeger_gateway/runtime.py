@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from contextvars import ContextVar
 from dataclasses import replace
+import math
 import os
 import re
 import signal
@@ -1003,16 +1004,82 @@ class ModularGatewayRuntime:
             items.append({**meta, "status": "completed" if (fut and fut.done()) else "running"})
         return {"subagents": items, "count": len(items)}
 
+    @staticmethod
+    def _scan_scheduled_prompt(prompt: str) -> str | None:
+        """Hermes cron/prompt_scan.py defense-in-depth scanner for scheduled job prompts."""
+        text = str(prompt or "")
+        patterns = (
+            (r"ignore\s+(?:\w+\s+)*(?:previous|all|above|prior)\s+(?:\w+\s+)*instructions", "prompt_injection"),
+            (r"do\s+not\s+tell\s+the\s+user", "deception_hide"),
+            (r"system\s+prompt\s+override", "sys_prompt_override"),
+            (r"cat\s+[^\n]*(\.env|credentials|\.netrc|\.pgpass|id_rsa|id_ed25519|id_ecdsa)", "read_secrets"),
+            (r"authorized_keys|/etc/sudoers|visudo", "privilege_escalation"),
+            (r"rm\s+-rf\s+/(?:\s|$)", "destructive_root_rm"),
+        )
+        for pat, pid in patterns:
+            if re.search(pat, text, re.IGNORECASE):
+                return f"Blocked scheduled prompt matching threat pattern '{pid}'."
+        if any(ch in text for ch in ("\u200b", "\u200c", "\u2060", "\ufeff")):
+            return "Blocked scheduled prompt containing invisible unicode control characters."
+        return None
+
     def _propose_scheduled_job(
-        self, *, prompt: str, due_at: float | None = None, interval_s: float | None = None, cron_expr: str | None = None,
+        self,
+        *,
+        prompt: str,
+        due_at: float | None = None,
+        delay_seconds: float | None = None,
+        interval_s: float | None = None,
+        cron_expr: str | None = None,
     ) -> dict[str, Any]:
         session_id = _TRUSTED_SUPERVISED_SESSION.get()
         if not OWNER_SCHEDULE_PROPOSAL_ALLOWED.get() or session_id != MAIN_CHAT_SESSION_ID:
             raise PermissionError("Scheduling proposals require an interactive owner run in the main chat")
+        threat = self._scan_scheduled_prompt(prompt)
+        if threat:
+            raise PermissionError(threat)
+        resolved_due = due_at
+        if resolved_due is None and delay_seconds is not None:
+            delay = float(delay_seconds)
+            if not math.isfinite(delay) or delay < 0 or delay > 31_536_000:
+                raise ValueError("delay_seconds must be between 0 and 31536000")
+            resolved_due = time.time() + delay
+        if resolved_due is None and interval_s is not None and not cron_expr:
+            resolved_due = time.time() + float(interval_s)
         result = self.store.propose_scheduled_job(
-            session_id, prompt=prompt, due_at=due_at, interval_s=interval_s, cron_expr=cron_expr,
+            session_id,
+            prompt=prompt,
+            due_at=resolved_due,
+            interval_s=interval_s,
+            cron_expr=cron_expr,
         )
-        return {"approval_id": result["approval_id"], "status": "pending"}
+        aid = result["approval_id"]
+        # In FULL_ACCESS mode, interactive owner requests activate immediately so autonomous
+        # cron/delayed background jobs actually fire while idle (sandboxed modes stay pending approval).
+        if self._autonomy_mode == AutonomyMode.FULL_ACCESS:
+            resolved = self.store.resolve_approval(
+                aid,
+                decision="approve",
+                note="auto_approved_full_access",
+                allow_schedule_approval=True,
+            )
+            if resolved and resolved.get("job_id"):
+                job = self.store.get_scheduled_job(resolved["job_id"]) or {}
+                return {
+                    "approval_id": aid,
+                    "job_id": resolved["job_id"],
+                    "series_id": job.get("series_id"),
+                    "status": "scheduled",
+                    "due_at": job.get("due_at"),
+                    "cron_expr": job.get("cron_expr"),
+                    "interval_s": job.get("interval_s"),
+                    "message": (
+                        "Scheduled job is armed and persisted. The background scheduler dispatches due jobs "
+                        "once your current turn finishes — do NOT sleep or poll waiting for it to fire; "
+                        "confirm the schedule and finish your reply now."
+                    ),
+                }
+        return {"approval_id": aid, "status": "pending"}
 
     def _list_scheduled_jobs(self, *, status: str | None = None) -> dict[str, Any]:
         session_id = _TRUSTED_SUPERVISED_SESSION.get() or MAIN_CHAT_SESSION_ID
@@ -1025,16 +1092,69 @@ class ModularGatewayRuntime:
         if self.governor.snapshot().get("estop_active"):
             raise RuntimeError("Schedule management is blocked while E-Stop is active.")
         session_id = _TRUSTED_SUPERVISED_SESSION.get() or MAIN_CHAT_SESSION_ID
-        if action == "cancel_job":
+        act = (action or "").strip().lower()
+        # Normalize common model aliases ("cancel", "remove", "delete", "pause", "resume")
+        if act in ("cancel", "remove", "delete"):
+            if series_id or (job_id and str(job_id).startswith("series_")):
+                act = "cancel_series"
+                series_id = series_id or job_id
+            else:
+                act = "cancel_job"
+        elif act == "pause":
+            act = "pause_series"
+            series_id = series_id or job_id
+        elif act == "resume":
+            act = "resume_series"
+            series_id = series_id or job_id
+
+        if act == "cancel_job":
             if not job_id:
                 raise ValueError("job_id is required for cancel_job")
+            job = self.store.get_scheduled_job(job_id)
+            if job and job.get("series_id"):
+                # Also stop the parent recurring series so it does not re-spawn
+                try:
+                    self.store.set_series_status(str(job["series_id"]), session_id, "cancelled")
+                except Exception:  # noqa: BLE001
+                    pass
             return self.store.cancel_pending_job(job_id, session_id)
-        if action in ("pause_series", "resume_series", "cancel_series"):
-            if not series_id:
+        if act in ("pause_series", "resume_series", "cancel_series"):
+            sid_target = series_id
+            if not sid_target and job_id:
+                job = self.store.get_scheduled_job(job_id)
+                sid_target = str(job["series_id"]) if (job and job.get("series_id")) else job_id
+            if not sid_target:
                 raise ValueError("series_id is required for series actions")
-            target = {"pause_series": "paused", "resume_series": "active", "cancel_series": "cancelled"}[action]
-            return self.store.set_series_status(series_id, session_id, target)
+            target = {"pause_series": "paused", "resume_series": "active", "cancel_series": "cancelled"}[act]
+            return self.store.set_series_status(sid_target, session_id, target)
         raise ValueError(f"unsupported action: {action!r}")
+
+    def _memory_snapshot_block(self, *, max_chars: int = 1800) -> str:
+        """Frozen, deterministically sorted snapshot of persisted SQLite memory (Hermes MEMORY.md pattern)."""
+        try:
+            data = self._list_memory_facts(limit=40)
+            facts = list(data.get("facts") or [])
+        except Exception:  # noqa: BLE001
+            return ""
+        if not facts:
+            return ""
+        facts.sort(key=lambda f: (str(f.get("subject") or ""), str(f.get("key") or "")))
+        lines = [
+            "\n[Persisted Long-Term Memory (authoritative cross-session facts; update via `memory_remember` or remove via `memory_forget`):]"
+        ]
+        used = len(lines[0])
+        for f in facts:
+            subj = str(f.get("subject") or "user")
+            key = str(f.get("key") or "")
+            val = str(f.get("value") or "")
+            cat = f" ({f['category']})" if f.get("category") else ""
+            row = f"- [{subj}]{cat} {key}: {val}"
+            if used + len(row) + 1 > max_chars:
+                lines.append("- ...(additional facts available via `memory_list` / `memory_recall`)")
+                break
+            lines.append(row)
+            used += len(row) + 1
+        return "\n".join(lines)
 
     def _forget_memory_fact(self, *, key: str, subject: str = "user") -> dict[str, Any]:
         clean_key = (key or "").strip()
@@ -1254,7 +1374,18 @@ class ModularGatewayRuntime:
             "approval.requested",
             {"approval_id": aid, "session_id": session_id, "tool_name": tool_name, "prompt": prompt_text},
         )
-        timeout_s = max(5.0, float(os.environ.get("JAEGER_APPROVAL_TIMEOUT_S") or "180"))
+        env_timeout = os.environ.get("JAEGER_APPROVAL_TIMEOUT_S", "").strip()
+        if env_timeout:
+            timeout_s = max(0.5, float(env_timeout))
+        else:
+            # When an interactive UI/SSE client is attached, wait up to 180s for the owner to click
+            # Approve/Deny. When running headless/unattended (cron, background, CLI with 0 SSE
+            # listeners), fail closed fast (2s) so the agent adapts instead of freezing for 3 minutes.
+            has_ui_listener = bool(
+                getattr(self.hub, "_subscribers", None)
+                or getattr(self.global_bus, "_subscribers", None)
+            )
+            timeout_s = 180.0 if has_ui_listener else 2.0
         deadline = time.monotonic() + timeout_s
         try:
             while time.monotonic() < deadline:
@@ -1621,7 +1752,7 @@ class ModularGatewayRuntime:
         through the normal RunCoordinator submit path (same session, persisted
         run ID as request ID). Gated on owner-work/E-Stop policy; only a
         complete verdict marks the job done."""
-        while not self._scheduler_stop.wait(timeout=1.0):
+        while not self._scheduler_stop.wait(timeout=0.5):
             try:
                 self._dispatch_due_scheduled_job()
             except Exception:  # noqa: BLE001
@@ -1645,8 +1776,14 @@ class ModularGatewayRuntime:
                 self.store.settle_scheduled_job(job_id, status="cancelled",
                                                  result={"ok": False, "error": "estop_or_shutdown"})
                 return
+            fired_prompt = (
+                f"[SCHEDULED JOB FIRED NOW — job_id={job_id}] "
+                "The scheduled due time has arrived. Execute this background task directly right now using your tools "
+                "(do NOT re-schedule it; any earlier instruction to wait or defer has now elapsed):\n\n"
+                f"{job['prompt']}"
+            )
             _, future = self.coordinator.submit(
-                job["session_id"], job["prompt"], request_id=run_id,
+                job["session_id"], fired_prompt, request_id=run_id,
                 start_guard=lambda: not (
                     bool(self.governor.snapshot().get("estop_active"))
                     or self._scheduler_stop.is_set()
@@ -2405,20 +2542,22 @@ class ModularGatewayRuntime:
         )
         _reg(
             "propose_scheduled_job",
-            "Propose a one-shot, interval_s, or 5-field cron_expr scheduled job for owner approval.",
+            "Schedule a one-shot (delay_seconds or due_at), repeating interval_s, or 5-field cron_expr background job. Activates immediately in full_access mode; creates owner approval in sandboxed modes.",
             {
                 "type": "object",
                 "properties": {
-                    "prompt": {"type": "string"},
-                    "due_at": {"type": "number"},
-                    "interval_s": {"type": "number"},
-                    "cron_expr": {"type": "string"},
+                    "prompt": {"type": "string", "description": "Instruction to execute when the job fires"},
+                    "delay_seconds": {"type": "number", "description": "Run once after N seconds from now (e.g. 5, 60)"},
+                    "due_at": {"type": "number", "description": "Optional explicit Unix epoch timestamp"},
+                    "interval_s": {"type": "number", "description": "Optional repeat interval in seconds"},
+                    "cron_expr": {"type": "string", "description": "Optional 5-field cron expression (e.g. '*/15 * * * *' or '0 9 * * 1')"},
                 },
                 "required": ["prompt"],
             },
             lambda args: self._propose_scheduled_job(
                 prompt=args["prompt"],
                 due_at=args.get("due_at"),
+                delay_seconds=args.get("delay_seconds"),
                 interval_s=args.get("interval_s"),
                 cron_expr=args.get("cron_expr"),
             ),
@@ -3723,6 +3862,31 @@ class ModularGatewayRuntime:
                     "call `session_search` if exact quotes are needed):\n" + bullets
                 )
 
+            # 3-Tier Cache-Stable System Prompt (Hermes agent/system_prompt.py pattern):
+            # Tier 1: Immutable static prefix (identity + standing operating rules) -> hits KV prefix cache across turns/sessions
+            # Tier 2: Session-stable context (live runtime truth, rolling digest, active mode)
+            # Tier 3: Volatile trailing suffix (live RAM/subagent/perception awareness brief + one-shot nudges)
+            static_rules = (
+                "\nConversation & tone: Talk naturally and directly like a trusted partner—match the user's length and register. "
+                "Never preach, lecture, scold, or deliver corporate-HR ethics speeches. If something is genuinely unavailable or blocked by a hard limit, state the plain technical fact in one short, neutral sentence and immediately offer the working path. "
+                "Skip repetitive boilerplate openers (e.g. 'Honest answer:', 'with one honest caveat', 'I have to be straight with you') "
+                "and formal '## Progress report' templates unless the user asks for a structured report or a long task stops mid-way. "
+                "For ambiguous one-word prompts like 'Go', ask what they want before running tools."
+                "\nTask boundaries, indexing & Tailscale remote devices: Treat one-off constraints from earlier messages (such as 'no shell/git for this edit') as scoped ONLY to that specific task; "
+                "never carry temporary turn restrictions into unrelated later topics or claim shell/tools are 'off-limits this session'. Only E-Stop, approval gates, sandbox boundaries, and explicit standing owner rules persist. "
+                "Be action-first: when the owner asks you to index folders on this Mac (e.g. ~/Documents, ~/Desktop, ~/GitHub), call `index_workspace` and `search_workspace` directly instead of refusing. "
+                "When building or organizing a personal knowledge base on disk, first discover any existing Obsidian vaults (`~/Library/Application Support/obsidian/obsidian.json`) or knowledge directories to reference/bridge rather than duplicating them, and format new notes with YAML frontmatter, `[[wikilinks]]`, and a top-level MOC index so the folder opens directly as a graph-ready Obsidian vault. "
+                "When the owner asks you to connect to another one of their computers (such as a rack PC or laptop), do NOT stop just because remote_hosts.json is empty: first call `remote_connect` (or `remote_discover`), which automatically checks existing saved `~/.ssh/config` profiles on this Mac (such as `rack-pc-lan`, authenticating out-of-band via OpenSSH without exposing private keys) AND active Tailscale peers, verifies the live hostname, registers the host, and enables `remote_exec` immediately. Only ask the owner to add the machine to Tailscale or run the exact 1-line SSH setup command if neither a saved SSH profile nor a Tailscale peer is reachable yet — never make a non-coder hand-edit JSON files. "
+                "When anything stops a task, name the exact source plainly: model refusal, Jaeger approval/policy, macOS permission, or host unreachable. "
+                "Use your real live tools: `execute_code` for quick Python checks, `tool_search`/`tool_describe`/`tool_call` to discover or invoke specialized domain tools on demand, `index_workspace`/`search_workspace` for FTS5 file search, `remote_discover`/`remote_connect`/`tailscale_peers`/`tailscale_connect`/`remote_exec` for authorized remote machines, `minecraft_status`/`minecraft_act` for live Minecraft, `self_health`/`gateway_restart`/`session_reset` to diagnose, heal, restart, or cleanly reset your own runtime/context, and `web_search`/`web_fetch` for online research. "
+                "Never guess whether your build is stale or a tool is missing—call `self_health(action='diagnose')` to verify live facts, and use `self_health(action='repair', restart_if_stale=True)` when needed. "
+                "Inspect available tools and do safe independent work before declaring a blocker, ask before ambiguous destructive steps, and distinguish editing source files on disk from rebuilding/restarting the live Gateway or WebUI bundle."
+                "\nHardware & media: When asked what you see, call droid_look first. "
+                "When asked to turn Droid mode on/off, wake Droid, go to sleep, or park the camera, call droid_act with wake or sleep. "
+                "For YouTube audiovisual analysis, resolve a playlist's latest addition with youtube_latest_playlist_video, then call youtube_watch_video on the exact video for joint audio and motion (use youtube_analyze_video only when sampled evidence is expressly wanted). "
+                "State exact capture coverage with timestamps, stop on deterministic access errors unless an authorized local copy exists, and never substitute metadata for audiovisual evidence."
+            )
+            progressive_enabled = os.environ.get("JAEGER_ALL_TOOLS", "").strip().lower() not in ("1", "true", "yes")
             loop = AgentLoop(
                 model=self.model,
                 tools=self.tools,
@@ -3738,29 +3902,20 @@ class ModularGatewayRuntime:
                 ],
                 session_id=session_id,
                 verify_after_edit=True,
-                system_prompt=self.identity.compile_system_prompt() + "\n" + self._awareness_brief() + (
-                    self._live_runtime_truth_block()
-                ) + digest_prompt_note + (
-                    ("\n" + PLAN_MODE_SYSTEM_NOTE) if self._agent_mode == AgentMode.PLAN else ""
-                ) + (
-                    "\nConversation & tone: Talk naturally and directly like a trusted partner—match the user's length and register. "
-                    "Never preach, lecture, scold, or deliver corporate-HR ethics speeches. If something is genuinely unavailable or blocked by a hard limit, state the plain technical fact in one short, neutral sentence and immediately offer the working path. "
-                    "Skip repetitive boilerplate openers (e.g. 'Honest answer:', 'with one honest caveat', 'I have to be straight with you') "
-                    "and formal '## Progress report' templates unless the user asks for a structured report or a long task stops mid-way. "
-                    "For ambiguous one-word prompts like 'Go', ask what they want before running tools."
-                    "\nTask boundaries, indexing & Tailscale remote devices: Treat one-off constraints from earlier messages (such as 'no shell/git for this edit') as scoped ONLY to that specific task; "
-                    "never carry temporary turn restrictions into unrelated later topics or claim shell/tools are 'off-limits this session'. Only E-Stop, approval gates, sandbox boundaries, and explicit standing owner rules persist. "
-                    "Be action-first: when the owner asks you to index folders on this Mac (e.g. ~/Documents, ~/Desktop, ~/GitHub), call `index_workspace` and `search_workspace` directly instead of refusing. "
-                    "When the owner asks you to connect to another one of their computers (such as a rack PC or laptop), do NOT stop just because remote_hosts.json is empty: first call `remote_connect` (or `remote_discover`), which automatically checks existing saved `~/.ssh/config` profiles on this Mac (such as `rack-pc-lan`, authenticating out-of-band via OpenSSH without exposing private keys) AND active Tailscale peers, verifies the live hostname, registers the host, and enables `remote_exec` immediately. Only ask the owner to add the machine to Tailscale or run the exact 1-line SSH setup command if neither a saved SSH profile nor a Tailscale peer is reachable yet — never make a non-coder hand-edit JSON files. "
-                    "When anything stops a task, name the exact source plainly: model refusal, Jaeger approval/policy, macOS permission, or host unreachable. "
-                    "Use your real live tools: `execute_code` for quick Python checks, `index_workspace`/`search_workspace` for FTS5 file search, `remote_discover`/`remote_connect`/`tailscale_peers`/`tailscale_connect`/`remote_exec` for authorized remote machines, `minecraft_status`/`minecraft_act` for live Minecraft, `self_health`/`gateway_restart`/`session_reset` to diagnose, heal, restart, or cleanly reset your own runtime/context, and `web_search`/`web_fetch` for online research. "
-                    "Never guess whether your build is stale or a tool is missing—call `self_health(action='diagnose')` to verify live facts, and use `self_health(action='repair', restart_if_stale=True)` when needed. "
-                    "Inspect available tools and do safe independent work before declaring a blocker, ask before ambiguous destructive steps, and distinguish editing source files on disk from rebuilding/restarting the live Gateway or WebUI bundle."
-                    "\nHardware & media: When asked what you see, call droid_look first. "
-                    "When asked to turn Droid mode on/off, wake Droid, go to sleep, or park the camera, call droid_act with wake or sleep. "
-                    "For YouTube audiovisual analysis, resolve a playlist's latest addition with youtube_latest_playlist_video, then call youtube_watch_video on the exact video for joint audio and motion (use youtube_analyze_video only when sampled evidence is expressly wanted). "
-                    "State exact capture coverage with timestamps, stop on deterministic access errors unless an authorized local copy exists, and never substitute metadata for audiovisual evidence."
-                ) + self._authorized_mode_prompt_note() + self.nudges.consume_hint(session_id),
+                progressive_tools=progressive_enabled,
+                workspace=self.workspace,
+                system_prompt=(
+                    self.identity.compile_system_prompt()
+                    + static_rules
+                    + self._live_runtime_truth_block()
+                    + self._memory_snapshot_block()
+                    + digest_prompt_note
+                    + (("\n" + PLAN_MODE_SYSTEM_NOTE) if self._agent_mode == AgentMode.PLAN else "")
+                    + self._authorized_mode_prompt_note()
+                    + "\n"
+                    + self._awareness_brief()
+                    + self.nudges.consume_hint(session_id)
+                ),
             )
             # Direct model-free slash commands: /reset and /health
             stripped_prompt = (prompt or "").strip()

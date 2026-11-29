@@ -155,11 +155,14 @@ class OllamaModel:
         model: str = "mistral-large-4:cloud",
         *,
         base_url: str = "http://127.0.0.1:11434",
-        timeout_s: float = 180.0,
+        timeout_s: float | None = None,
     ) -> None:
         self._model = model
         self._base_url = base_url.rstrip("/")
-        self._timeout_s = timeout_s
+        if timeout_s is None:
+            env_t = os.environ.get("JAEGER_OLLAMA_TIMEOUT_S", "").strip()
+            timeout_s = float(env_t) if env_t else 60.0
+        self._timeout_s = max(10.0, float(timeout_s))
         self._cached_num_ctx: int | None = None
 
     def _resolve_local_num_ctx(self) -> int | None:
