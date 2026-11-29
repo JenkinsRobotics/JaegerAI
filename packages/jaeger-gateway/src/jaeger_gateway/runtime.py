@@ -392,8 +392,6 @@ class ModularGatewayRuntime:
             on_pressure=self._on_system_pressure,
             on_sample=self._on_system_sample,
         )
-        if not portable_core:
-            self.sysmon.start()
         self.world = WorldModelStore(self.state_dir)
         self.identity = IdentityStore(self.state_dir)
         self.characters = CharacterStore(
@@ -6181,6 +6179,8 @@ class ModularGatewayRuntime:
             self.pty.close_all()
         if getattr(self, "browser_manager", None) is not None:
             self.browser_manager.close()
+        if getattr(self, "sysmon", None) is not None:
+            self.sysmon.stop()
         if getattr(self, "droid", None) is not None and getattr(self.droid, "reflex", None) is not None:
             self.droid.reflex.stop()
         if getattr(self, "live_vision", None) is not None:
@@ -6218,6 +6218,10 @@ async def serve_modular_gateway(
     )
     # Sync physical Droid peripherals & gimbal pose truthfully on live boot (never during unit tests).
     if not portable_core:
+        try:
+            runtime.sysmon.start()
+        except Exception:  # noqa: BLE001
+            pass
         try:
             runtime.droid.refresh_devices()
             runtime.droid.reflex.start()
