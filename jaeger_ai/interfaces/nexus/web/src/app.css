@@ -429,15 +429,20 @@ button { font: inherit; color: inherit; cursor: pointer; }
   .avatar-chat[data-stage="beside"] .face-picker { flex-direction: column; max-width: 100%; }
 }
 @media (max-width: 680px) {
-  .nx-app[data-drawer] { grid-template-columns: minmax(0,1fr); }
+  .nx-app[data-drawer] { grid-template-columns: minmax(0,1fr); position: relative; isolation: isolate; }
   .nx-app .nx-main { grid-column: 1; min-width: 0; }
   .nx-app .nx-status { grid-column: 1; }
-  .nx-drawer-toggle { display: grid; place-items: center; position: absolute; top: 2px; left: 6px; z-index: 25;
-    height: 36px; width: 40px; border: 0; border-radius: 10px; background: var(--aether-color-bg-rail); }
+  /* The full-width workspace top bar is z-index 35. Keep the entire drawer
+     layer above it so its transparent left side cannot swallow phone taps. */
+  .nx-drawer-toggle { display: grid; place-items: center; position: absolute;
+    top: max(6px, env(safe-area-inset-top)); left: max(8px, env(safe-area-inset-left)); z-index: 45;
+    height: 44px; width: 44px; touch-action: manipulation; border: 0; border-radius: 12px;
+    background: var(--aether-color-bg-rail); color: var(--aether-color-text); }
   .nx-app .nx-sidebar { display: none; }
-  .nx-app[data-drawer="true"] .nx-sidebar { display: flex; position: absolute; inset: 0 auto 0 0; z-index: 24; padding-top: 8px; }
-  .nx-drawer-shade { display: block; position: absolute; inset: 0; z-index: 23; border: 0; background: var(--aether-color-scrim); }
-  .workspace-topbar { min-height: 42px; padding-inline-start: 50px; }
+  .nx-app[data-drawer="true"] .nx-sidebar { display: flex; position: absolute; inset: 0 auto 0 0; z-index: 44;
+    padding-top: max(12px, env(safe-area-inset-top)); padding-left: max(14px, env(safe-area-inset-left)); }
+  .nx-drawer-shade { display: block; position: absolute; inset: 0; z-index: 43; border: 0; background: var(--aether-color-scrim); }
+  .workspace-topbar { min-height: 54px; padding-inline-start: 60px; }
   .workspace-topbar .avatar-position { padding-inline: 0; }
   .workspace-topbar .avatar-position > span { display: none; }
   .workspace-new-chat { padding-inline: 7px; }
