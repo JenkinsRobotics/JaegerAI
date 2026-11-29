@@ -93,6 +93,67 @@ def test_agent_loop_halts_on_stuck_repetition(tmp_path: Path) -> None:
     assert out["steps"] == 3
 
 
+def test_agent_loop_forces_answer_after_read_only_stall(tmp_path: Path) -> None:
+    tools = ToolRegistry(workspace=tmp_path, policy=PolicyEngine(), sandbox=UnconfinedSandbox())
+    tools.register(ToolSpec(
+        name="session_search",
+        description="Search prior sessions.",
+        schema={"properties": {"query": {"type": "string"}}},
+        handler=lambda args: ToolResult("session_search", True, f"match:{args['query']}"),
+        tier="read_only",
+        read_only=True,
+    ))
+    searches = [
+        {
+            "content": "",
+            "tool_calls": [{
+                "id": f"s{i}",
+                "name": "session_search",
+                "arguments": {"query": f"different query {i}"},
+            }],
+        }
+        for i in range(16)
+    ]
+    model = ReplayModel([*searches, {"content": "Answer synthesized from existing matches."}])
+    loop = AgentLoop(model=model, tools=tools)
+
+    out = loop.run_turn("Find the answer", max_steps=30)
+
+    assert out["verdict"] == TurnVerdict.COMPLETE.value
+    assert out["steps"] == 16
+    assert out["content"] == "Answer synthesized from existing matches."
+    assert len([m for m in out["messages"] if m.get("role") == "tool"]) == 16
+
+
+def test_agent_loop_caps_multi_call_batches_at_global_tool_budget(tmp_path: Path) -> None:
+    tools = ToolRegistry(workspace=tmp_path, policy=PolicyEngine(), sandbox=UnconfinedSandbox())
+    calls: list[int] = []
+    tools.register(ToolSpec(
+        name="read_num",
+        description="Read a number.",
+        schema={"properties": {"n": {"type": "integer"}}},
+        handler=lambda args: (calls.append(args["n"]) or ToolResult("read_num", True, str(args["n"]))),
+        tier="read_only",
+        read_only=True,
+    ))
+    oversized_batch = {
+        "content": "",
+        "tool_calls": [
+            {"id": f"r{i}", "name": "read_num", "arguments": {"n": i}}
+            for i in range(50)
+        ],
+    }
+    model = ReplayModel([oversized_batch, {"content": "Budget reached; reporting verified results only."}])
+    loop = AgentLoop(model=model, tools=tools)
+
+    out = loop.run_turn("Read the values", max_steps=4)
+
+    assert out["verdict"] == TurnVerdict.BUDGET_EXHAUSTED.value
+    assert len(calls) == 40
+    assert sorted(calls) == list(range(40))
+    assert out["content"] == "Budget reached; reporting verified results only."
+
+
 def test_slice6_state_machine_capability_ordering_mailbox_two_tier_and_cancel_scope(tmp_path: Path) -> None:
     from jaeger_loop import (
         CancelScope,

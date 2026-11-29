@@ -35,6 +35,8 @@ from jaeger_memory.compactor import (
     should_compact,
 )
 
+from .backstop import MAX_TOOL_CALLS, WARN_TOOL_CALLS
+
 
 class TurnVerdict(str, Enum):
     COMPLETE = "complete"
@@ -261,6 +263,7 @@ class TaskConvergenceController:
         arguments: Mapping[str, Any] | None = None,
         *,
         ok: bool = True,
+        read_only: bool | None = None,
         has_edit_tool: bool = True,
         has_verify_tool: bool = True,
     ) -> str | None:
@@ -292,6 +295,8 @@ class TaskConvergenceController:
             self.edits_since_verify = 0
             self._edit_alarm_fired = False
             if ok:
+                self.read_calls_since_edit = 0
+                self._read_alarm_fired = False
                 self.shell_failures_in_row = 0
                 self._shell_alarm_fired = False
             else:
@@ -305,7 +310,7 @@ class TaskConvergenceController:
                     )
             return None
 
-        if name in _READ_TOOLS:
+        if read_only is True or (read_only is None and name in _READ_TOOLS):
             self.read_calls_since_edit += 1
             if (
                 not self._read_alarm_fired
@@ -323,6 +328,21 @@ class TaskConvergenceController:
                     f"STRATEGY SHIFT: You have made {self.read_calls_since_edit} read/search/fetch calls "
                     "in this turn. Stop exploring and synthesize a direct answer from the evidence already gathered."
                 )
+        elif ok:
+            # A successful action is progress even when it is not a source-code edit.
+            # Reset the exploration streak for personal-assistant and device tools.
+            self.read_calls_since_edit = 0
+            self._read_alarm_fired = False
+        return None
+
+    def force_synthesis_reason(self) -> str | None:
+        """Stop pure exploration after a warning was ignored for another full window."""
+        hard_read_limit = self._max_read_stall * 2
+        if self._read_alarm_fired and self.read_calls_since_edit >= hard_read_limit:
+            return (
+                f"made {self.read_calls_since_edit} consecutive read-only calls without taking an action "
+                "or answering after the convergence warning"
+            )
         return None
 
     def missing_artifacts(self, workspace: Path | str | None) -> list[str]:
@@ -711,6 +731,8 @@ class AgentLoop:
             has_edit_tool = bool(available_tool_names & _CODE_EDIT_TOOLS)
             has_verify_tool = bool(available_tool_names & _VERIFY_TOOLS)
             empty_recovery_used = False
+            tool_calls_made = 0
+            tool_budget_warned = False
             self._emit("turn.start", {"prompt": prompt, "max_steps": max_steps})
 
             slice_steps = max(1, max_steps)
@@ -766,6 +788,10 @@ class AgentLoop:
                         continue
                 content = str(resp.get("content") or "")
                 tool_calls = list(resp.get("tool_calls") or [])
+                remaining_tool_calls = max(0, MAX_TOOL_CALLS - tool_calls_made)
+                tool_calls_truncated = len(tool_calls) > remaining_tool_calls
+                if tool_calls_truncated:
+                    tool_calls = tool_calls[:remaining_tool_calls]
 
                 assistant_msg: dict[str, Any] = {"role": "assistant", "content": content}
                 if tool_calls:
@@ -823,6 +849,7 @@ class AgentLoop:
                     }
 
                 batch_results = self._execute_tool_batch(ctx, tool_calls)
+                tool_calls_made += len(batch_results)
                 strategy_hint: str | None = None
                 for tc, res in batch_results:
                     tc_id = str(tc.get("id") or f"call_{step}")
@@ -838,6 +865,7 @@ class AgentLoop:
                         t_name,
                         t_args if isinstance(t_args, Mapping) else None,
                         ok=res.ok,
+                        read_only=self._is_read_only(t_name),
                         has_edit_tool=has_edit_tool,
                         has_verify_tool=has_verify_tool,
                     )
@@ -875,6 +903,74 @@ class AgentLoop:
                         "tool_call_id": tc_id,
                         "content": raw_tool_text,
                     })
+
+                force_reason = (
+                    convergence.force_synthesis_reason()
+                    if tool_calls_made < MAX_TOOL_CALLS and not tool_calls_truncated
+                    else None
+                )
+                if force_reason:
+                    self._emit("turn.convergence_forced", {"step": step, "reason": force_reason})
+                    ctx.messages.append({
+                        "role": "user",
+                        "content": (
+                            f"Convergence guard: {force_reason}. Stop using tools and answer the current request now "
+                            "from the evidence already gathered. If a requested side effect was not completed, say so "
+                            "plainly; do not claim success."
+                        ),
+                    })
+                    try:
+                        final = self._invoke_model(ctx, allow_tools=False)
+                        final_content = str(final.get("content") or "").strip()
+                    except Exception as exc:  # noqa: BLE001
+                        self._emit("turn.summary_failed", {"error_type": type(exc).__name__})
+                        final_content = ""
+                    ctx.messages.pop()
+                    content = final_content or (
+                        "I stopped after repeated read-only searches without progress. "
+                        "The requested action may be incomplete."
+                    )
+                    ctx.messages.append({"role": "assistant", "content": content})
+                    self._emit("turn.complete", {"step": step, "verdict": TurnVerdict.COMPLETE.value})
+                    return {
+                        "verdict": TurnVerdict.COMPLETE.value,
+                        "content": content,
+                        "steps": step,
+                        "messages": ctx.messages,
+                    }
+
+                if not tool_budget_warned and tool_calls_made >= WARN_TOOL_CALLS:
+                    tool_budget_warned = True
+                    strategy_hint = (
+                        f"TOOL BUDGET: {MAX_TOOL_CALLS - tool_calls_made} calls remain this turn. "
+                        "Use the results already gathered and finish now unless one essential action remains."
+                    )
+
+                if tool_calls_made >= MAX_TOOL_CALLS or tool_calls_truncated:
+                    self._emit("turn.budget_exhausted", {"steps": step, "tool_calls": tool_calls_made})
+                    ctx.messages.append({
+                        "role": "user",
+                        "content": (
+                            f"The {MAX_TOOL_CALLS}-call turn budget is exhausted. Give a concise progress report for "
+                            f"the current request ({prompt[:300]}) using existing results only. State what was verified "
+                            "and anything incomplete; do not call tools or claim an unverified success."
+                        ),
+                    })
+                    try:
+                        final = self._invoke_model(ctx, allow_tools=False)
+                        final_content = str(final.get("content") or "").strip()
+                    except Exception as exc:  # noqa: BLE001
+                        self._emit("turn.summary_failed", {"error_type": type(exc).__name__})
+                        final_content = ""
+                    ctx.messages.pop()
+                    content = final_content or f"Stopped after the {MAX_TOOL_CALLS}-call turn budget was exhausted."
+                    ctx.messages.append({"role": "assistant", "content": content})
+                    return {
+                        "verdict": TurnVerdict.BUDGET_EXHAUSTED.value,
+                        "content": content,
+                        "steps": step,
+                        "messages": ctx.messages,
+                    }
 
                 if self._reliability is not None and self._reliability.check_loop(ctx.tool_history):
                     self._emit("turn.loop_halted", {"step": step})
