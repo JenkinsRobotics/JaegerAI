@@ -14,6 +14,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { VRMLoaderPlugin, VRMUtils, type VRM } from "@pixiv/three-vrm";
+import { loadVRMAnimation } from "./vrmAnimation";
 
 export interface VisemeFrame {
   t_ms: number;
@@ -26,10 +27,14 @@ export interface AvatarStageHandle {
   setEmotion(emotion: string, intensity?: number): void;
   setAmplitude(amplitude: number): void;
   playVisemes(frames: VisemeFrame[]): void;
+  playVrma(url: string, opts?: { loop?: boolean }): Promise<boolean>;
+  stopVrma(): void;
+  isVRSupported(): Promise<boolean>;
+  enterVR(): Promise<boolean>;
   setPointer(nx: number, ny: number): void;
   setOrbit(yaw: number, pitch: number, zoom: number): void;
   setPaused(paused: boolean): void;
-  stats(): { triangles: number; drawCalls: number; vrmVersion: string };
+  stats(): { triangles: number; drawCalls: number; vrmVersion: string; vrActive: boolean };
   dispose(): void;
 }
 
@@ -74,6 +79,7 @@ export async function mountStudioVrmStage(
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.08;
+  renderer.xr.enabled = true;
 
   const scene = new THREE.Scene();
 
@@ -119,7 +125,9 @@ export async function mountStudioVrmStage(
     : center;
   const baseDist = vrm ? Math.max(0.75, size.y * 0.44) : Math.max(size.x, size.y, size.z) * 1.55;
 
-  const mixer = gltf.animations.length ? new THREE.AnimationMixer(root) : null;
+  let mixer: THREE.AnimationMixer | null = gltf.animations.length ? new THREE.AnimationMixer(root) : null;
+  let activeVrmaAction: THREE.AnimationAction | null = null;
+  let vrSession: any = null;
   if (mixer && !opts.still) {
     mixer.clipAction(gltf.animations[0]).play();
   }
@@ -275,9 +283,9 @@ export async function mountStudioVrmStage(
     }
   };
 
-  const tick = (nowMs: number) => {
-    rafId = requestAnimationFrame(tick);
-    if (paused || document.hidden || nowMs - lastFrameMs < minDtMs) return;
+  const renderFrame = (nowMs: number) => {
+    const inXr = Boolean(renderer.xr.isPresenting);
+    if (!inXr && (paused || document.hidden || nowMs - lastFrameMs < minDtMs)) return;
     lastFrameMs = nowMs;
     const dt = Math.min(0.05, clock.getDelta());
     elapsed += dt;
@@ -300,6 +308,10 @@ export async function mountStudioVrmStage(
     }
     renderer.render(scene, camera);
   };
+  const tick = (nowMs: number) => {
+    rafId = requestAnimationFrame(tick);
+    if (!renderer.xr.isPresenting) renderFrame(nowMs);
+  };
   rafId = requestAnimationFrame(tick);
 
   return {
@@ -313,6 +325,61 @@ export async function mountStudioVrmStage(
     playVisemes(frames) {
       visemeTimeline = frames;
       visemeStartedAt = performance.now();
+    },
+    async playVrma(vrmaUrl, vrmaOpts = {}) {
+      if (!vrm) return false;
+      const anim = await loadVRMAnimation(vrmaUrl);
+      if (!anim) return false;
+      if (!mixer) mixer = new THREE.AnimationMixer(vrm.scene);
+      if (activeVrmaAction) {
+        activeVrmaAction.fadeOut(0.25);
+      }
+      const clip = anim.createAnimationClip(vrm);
+      const action = mixer.clipAction(clip);
+      action.reset();
+      action.setLoop(vrmaOpts.loop === false ? THREE.LoopOnce : THREE.LoopRepeat, vrmaOpts.loop === false ? 1 : Infinity);
+      action.clampWhenFinished = vrmaOpts.loop === false;
+      action.fadeIn(0.25).play();
+      activeVrmaAction = action;
+      return true;
+    },
+    stopVrma() {
+      if (activeVrmaAction) {
+        activeVrmaAction.stop();
+        activeVrmaAction = null;
+      }
+      if (!gltf.animations.length) {
+        mixer = null;
+      }
+    },
+    async isVRSupported() {
+      const xr = (navigator as any).xr;
+      if (!xr || typeof xr.isSessionSupported !== "function") return false;
+      try {
+        return Boolean(await xr.isSessionSupported("immersive-vr"));
+      } catch {
+        return false;
+      }
+    },
+    async enterVR() {
+      const xr = (navigator as any).xr;
+      if (!xr || typeof xr.requestSession !== "function") return false;
+      if (vrSession) {
+        await vrSession.end();
+        vrSession = null;
+        return false;
+      }
+      const session = await xr.requestSession("immersive-vr", {
+        optionalFeatures: ["local-floor", "bounded-floor", "hand-tracking"],
+      });
+      vrSession = session;
+      session.addEventListener("end", () => {
+        vrSession = null;
+        renderer.setAnimationLoop(null);
+      });
+      renderer.setAnimationLoop((t) => renderFrame(t));
+      await renderer.xr.setSession(session);
+      return true;
     },
     setPointer(nx, ny) {
       ptrX = Math.max(-1, Math.min(1, nx));
@@ -331,9 +398,15 @@ export async function mountStudioVrmStage(
       triangles: renderer.info.render.triangles,
       drawCalls: renderer.info.render.calls,
       vrmVersion,
+      vrActive: Boolean(renderer.xr.isPresenting),
     }),
     dispose() {
       cancelAnimationFrame(rafId);
+      renderer.setAnimationLoop(null);
+      if (vrSession) {
+        void vrSession.end().catch(() => {});
+        vrSession = null;
+      }
       ro.disconnect();
       if (vrm) VRMUtils.deepDispose(root);
       renderer.dispose();
