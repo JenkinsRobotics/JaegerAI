@@ -3,10 +3,11 @@
 // assistant (the whole reply), tool, state, status, done, reset (a new chat). Omni's audio/feeling still work.
 // Pure functions, so the screen and its tests share them.
 
-export type Tool = { name: string; detail?: string };
-export type Message = { role: 'user' | 'assistant' | 'note'; text: string; tools: Tool[]; open: boolean; whole?: boolean; pics?: string[] };   // pics: pictures the person sent (data URLs)
+type Phase = 'running' | 'completed' | 'failed' | 'unconfirmed';
+export type Tool = { name: string; detail?: string; callId?: string; phase?: Phase; result?: string; durationMs?: number; thinking?: boolean };
+export type Message = { id?: number; role: 'user' | 'assistant' | 'note'; text: string; tools: Tool[]; open: boolean; whole?: boolean; pics?: string[] };   // pics: pictures the person sent (data URLs)
 export type Chat = { messages: Message[]; busy: boolean; status: string };
-export type AgentEvent = { event?: string; text?: string; data?: unknown };
+export type AgentEvent = { messages?: Message[]; event?: string; text?: string; data?: unknown; callId?: string; phase?: Phase; durationMs?: number };
 
 export const empty: Chat = { messages: [], busy: false, status: 'Ready' };
 
@@ -43,8 +44,10 @@ export function onEvent(c: Chat, e: AgentEvent): Chat {
       const d = e.text ?? '';
       if (!d) return c;
       const [n, m] = reply(c);
-      return m.whole ? n : change(n, m, { text: m.text + d });
+      return m.whole ? n : change({ ...n, status: 'Responding' }, m, { text: m.text + d });
     }
+    case 'history':
+      return { ...empty, messages: e.messages ?? [] };
     case 'reset':
       return empty;
     case 'audio': {
@@ -58,10 +61,31 @@ export function onEvent(c: Chat, e: AgentEvent): Chat {
       const [n, m] = reply(c);
       return change(n, m, { text, whole: true });
     }
-    case 'tool':
+    case 'thinking': {
+      if (!e.text) return c;
+      const [n, m] = reply(c);
+      const tools = [...m.tools];
+      const previous = tools[tools.length - 1];
+      if (previous?.thinking && n.status === 'Thinking')
+        tools[tools.length - 1] = { ...previous, detail: (previous.detail ?? '') + e.text };
+      else tools.push({ name: 'Thinking', thinking: true, detail: e.text });
+      return change({ ...n, status: 'Thinking' }, m, { tools });
+    }
+    case 'tool': {
+      const [n, m] = reply(c);
+      const tools = [...m.tools];
+      const index = e.callId ? tools.findIndex(t => t.callId === e.callId) : -1;
+      const item: Tool = { ...(index >= 0 ? tools[index] : {}), name: text || 'tool',
+        callId: e.callId, phase: e.phase };
+      if (!e.phase || e.phase === 'running') item.detail = show(e.data);
+      else { item.result = show(e.data); item.durationMs = e.durationMs; }
+      if (index < 0) tools.push(item);
+      else tools[index] = item;
+      return change({ ...n, status: tools.some(t => t.phase === 'running') ? 'Using tools' : 'Working' }, m, { tools });
+    }
     case 'feeling': {
       const [n, m] = reply(c);
-      const tool = e.event === 'tool' ? { name: text || 'tool', detail: show(e.data) } : { name: 'feeling', detail: text };
+      const tool = { name: 'feeling', detail: text };
       return change(n, m, { tools: [...m.tools, tool] });
     }
     case 'state':
@@ -71,7 +95,8 @@ export function onEvent(c: Chat, e: AgentEvent): Chat {
     case 'done': {
       const messages = c.messages
         .filter(m => !(m.role === 'assistant' && m.open && !m.text && !m.tools.length))
-        .map(m => (m.open ? { ...m, open: false } : m));
+        .map(m => (m.open ? { ...m, open: false, tools: m.tools.map(t =>
+          t.phase === 'running' ? { ...t, phase: 'unconfirmed' as const } : t) } : m));
       return { messages, busy: false, status: 'Ready' };
     }
     default:

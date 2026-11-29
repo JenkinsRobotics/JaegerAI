@@ -1251,6 +1251,8 @@ def create_gateway_app(
         body = await _strict_json_object(request)
         if isinstance(body, web.Response):
             return body
+        if "reasoning_effort" in body and body["reasoning_effort"] not in ("low", "medium", "high"):
+            return web.json_response({"ok": False, "error": "Unsupported thinking effort"}, status=400)
         return web.json_response({"ok": True, **routing_updater(body)})
 
     async def get_onboarding_status(_request: web.Request) -> web.Response:

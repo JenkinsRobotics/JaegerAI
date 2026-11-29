@@ -133,7 +133,7 @@ from jaeger_tools import (
     register_tailscale_peer,
     web_search,
 )
-from jaeger_vision import RollingFrameBuffer
+from jaeger_vision import LiveVisionReasoner, RollingFrameBuffer
 from jaeger_youtube import MediaArchiveStore, YouTubeStudioStore, search_public_videos
 from jaeger_youtube.av_analysis import analyze_video, describe_sampled_frames, watch_recorded_video
 from jaeger_youtube.browse import BrowserWorkerClient, YouTubeBrowserSession
@@ -166,6 +166,10 @@ def _env_truthy(name: str, default: bool = False) -> bool:
     return raw.strip().lower() in ("1", "true", "yes")
 
 
+class _StoppedStream(asyncio.CancelledError):
+    """Unwind only the current provider stream, including its fallback wrappers."""
+
+
 class _SseLoopMiddleware:
     """Bridges AgentLoop model/tool events live into SessionEventHub & GlobalEventBus SSE frames."""
 
@@ -175,17 +179,21 @@ class _SseLoopMiddleware:
         generation: int,
         hub: SessionEventHub,
         global_bus: GlobalEventBus | None = None,
+        mailbox: Any = None,
     ) -> None:
         self._session_id = session_id
         self._generation = generation
         self._hub = hub
         self._global_bus = global_bus
+        self._mailbox = mailbox
 
     def on_model_call(self, ctx: TurnContext, call_next: Any) -> Mapping[str, Any]:
         streamed_any = False
 
         def _sink(kind: str, delta: str) -> None:
             nonlocal streamed_any
+            if self._mailbox is not None and self._mailbox.has_abort():
+                raise _StoppedStream()
             streamed_any = True
             ev_name = "thinking.delta" if kind == "thinking" else "text.delta"
             self._hub.publish(
@@ -196,8 +204,12 @@ class _SseLoopMiddleware:
             )
 
         with bind_stream_sink(_sink):
-            resp = call_next(ctx)
-
+            try:
+                resp = call_next(ctx)
+            except _StoppedStream:
+                return {}
+        if self._mailbox is not None and self._mailbox.has_abort():
+            return {}
         if not streamed_any and not resp.get("streamed"):
             thinking = str(resp.get("thinking") or "").strip()
             if thinking:
@@ -355,6 +367,11 @@ class ModularGatewayRuntime:
             world_model=self.world,
             probe_on_init=False,
             on_reflex_event=self._on_droid_reflex_event,
+        )
+        self.live_vision = LiveVisionReasoner(
+            buffer=self.vision,
+            publish=self.global_bus.publish,
+            estop_check=lambda: bool(self.governor.snapshot().get("estop_active")),
         )
         self.governor.register_idle_preempt_hook(lambda reason: self.minecraft.pause(reason=reason))
         self.cognition = CognitiveLifeLoop(
@@ -1387,17 +1404,24 @@ class ModularGatewayRuntime:
             )
             timeout_s = 180.0 if has_ui_listener else 2.0
         deadline = time.monotonic() + timeout_s
+        mailbox = self.coordinator.get_active_mailbox(session_id)
         try:
             while time.monotonic() < deadline:
+                if mailbox is not None and mailbox.has_abort():
+                    return False
                 if self.governor.snapshot().get("estop_active"):
                     return False
                 if ev.wait(timeout=0.5):
                     decision = holder[0] if holder else "denied"
-                    return decision in ("approve", "approved", "allow", "yes")
+                    return decision in ("approve", "approved", "allow", "yes") and not (
+                        mailbox is not None and mailbox.has_abort())
             return False
         finally:
             with self._approval_waiters_lock:
                 self._approval_waiters.pop(aid, None)
+            # Timeout and Stop invalidate an unanswered approval as well.
+            if self.store.resolve_approval(aid, decision="deny", note="Approval window closed"):
+                self._notify_approval_resolved(aid, "denied", session_id)
 
     def _notify_approval_resolved(self, approval_id: str, decision: str, session_id: str = "") -> None:
         """Wake any blocked tool call waiting on this approval and publish SSE approval.resolved."""
@@ -1973,6 +1997,44 @@ class ModularGatewayRuntime:
             source="jaeger-droid",
         )
         _reg(
+            "live_vision_start",
+            "Start the real-time live camera reasoning loop: continuously captures host camera frames, "
+            "detects scene changes, labels each change with the local vision model, and streams "
+            "vision.observation events over the global SSE event bus in real time. Idempotent.",
+            {
+                "type": "object",
+                "properties": {
+                    "device_index": {"type": "string", "default": "0"},
+                    "poll_interval_s": {"type": "number", "default": 1.0},
+                    "min_scene_gap_s": {"type": "number", "default": 2.0},
+                },
+            },
+            lambda args: self._live_vision_start(
+                device_index=str(args.get("device_index") or "0"),
+                poll_interval_s=float(args.get("poll_interval_s") or 1.0),
+                min_scene_gap_s=float(args.get("min_scene_gap_s") or 2.0),
+            ),
+            read_only=False,
+            source="jaeger-vision",
+        )
+        _reg(
+            "live_vision_stop",
+            "Stop the real-time live camera reasoning loop and report final stats.",
+            {"type": "object", "properties": {"reason": {"type": "string", "default": "owner_request"}}},
+            lambda args: self.live_vision.stop(reason=str(args.get("reason") or "owner_request")),
+            read_only=False,
+            source="jaeger-vision",
+        )
+        _reg(
+            "live_vision_status",
+            "Report live camera reasoning loop status: running state, frames seen, labels emitted, "
+            "errors, last label, and buffer stats.",
+            {"type": "object", "properties": {}},
+            lambda args: self.live_vision.status(),
+            read_only=True,
+            source="jaeger-vision",
+        )
+        _reg(
             "avatar_express",
             "Update Jaeger's live on-screen 2D/3D VR Avatar emotion and state.",
             {
@@ -2142,18 +2204,7 @@ class ModularGatewayRuntime:
                     "playlist_id": {"type": "string", "maxLength": 150},
                 },
             },
-            lambda args: latest_playlist_video(
-                self.state_dir,
-                str(
-                    args.get("playlist")
-                    or args.get("playlist_url")
-                    or args.get("playlist_id")
-                    or args.get("url")
-                    or args.get("name")
-                    or ""
-                ).strip()
-                or (_ for _ in ()).throw(ValueError("playlist (name, ID, or YouTube playlist URL) is required")),
-            ),
+            self._latest_playlist_video,
             read_only=True,
             source="jaeger-youtube",
         )
@@ -3656,6 +3707,22 @@ class ModularGatewayRuntime:
             return self.droid.wake(reason="agent_tool")
         return dict(self.droid.act(action, args))
 
+    def _live_vision_start(
+        self, *, device_index: str = "0", poll_interval_s: float = 1.0, min_scene_gap_s: float = 2.0
+    ) -> dict[str, Any]:
+        """(Re)configure and start the live camera reasoning loop; streams vision.* SSE events."""
+        if self.governor.snapshot().get("estop_active"):
+            return {"ok": False, "error": "estop_active", "status": self.live_vision.status()}
+        obs = self.droid.observe()
+        if obs.get("estop_latched"):
+            return {"ok": False, "error": "droid camera off (privacy shutter latched); use droid_act camera_on", "status": self.live_vision.status()}
+        if obs.get("sleeping"):
+            return {"ok": False, "error": "droid asleep; use droid_act wake first", "status": self.live_vision.status()}
+        self.live_vision._poll_interval_s = max(0.2, poll_interval_s)
+        self.live_vision._min_scene_gap_s = max(0.0, min_scene_gap_s)
+        result = self.live_vision.start(device_index=device_index)
+        return {"ok": True, "status": result}
+
     def _look_at_droid(self, question: str) -> dict[str, Any]:
         import base64
         import json
@@ -3740,6 +3807,19 @@ class ModularGatewayRuntime:
             finally:
                 self.governor.release_heavy_model(model_id)
 
+    def _latest_playlist_video(self, args: Mapping[str, Any]) -> dict[str, Any]:
+        playlist = str(
+            args.get("playlist")
+            or args.get("playlist_url")
+            or args.get("playlist_id")
+            or args.get("url")
+            or args.get("name")
+            or ""
+        ).strip()
+        if not playlist:
+            raise ValueError("playlist (name, ID, or YouTube playlist URL) is required")
+        return latest_playlist_video(self.state_dir, playlist)
+
     def _describe_images(
         self,
         images: list[str],
@@ -3751,6 +3831,7 @@ class ModularGatewayRuntime:
 
         Each image is described independently; a failure on one becomes a plain note, never a failed run.
         """
+        import json
         from urllib.request import Request, urlopen
 
         model = self.routing.load().vision or "qwen3-vl:8b-instruct"
@@ -3766,7 +3847,7 @@ class ModularGatewayRuntime:
             try:
                 for i, b64 in enumerate(images):
                     payload = {
-                        "model": model, "stream": False, "keep_alive": 0, "think": False,
+                        "model": model, "stream": False, "keep_alive": "2m", "think": False,
                         "options": {"temperature": 0, "num_ctx": 4096, "num_predict": 220},
                         "prompt": "Describe only what is visible in this image (objects, text on screen, layout, "
                                   "colors, any UI elements). State uncertainty. Do not identify people by name "
@@ -3912,7 +3993,8 @@ class ModularGatewayRuntime:
                         is_read_only=self.tools.is_read_only,
                         mode_getter=lambda: self._agent_mode,
                     ),
-                    _SseLoopMiddleware(session_id, generation, hub, global_bus=self.global_bus),
+                    _SseLoopMiddleware(session_id, generation, hub, global_bus=self.global_bus,
+                                       mailbox=self.coordinator.get_active_mailbox(session_id)),
                 ],
                 session_id=session_id,
                 verify_after_edit=True,
@@ -3920,6 +4002,9 @@ class ModularGatewayRuntime:
                 workspace=self.workspace,
                 system_prompt=(
                     self.identity.compile_system_prompt()
+                    + {"low": "\nReasoning effort: low. Use a direct approach to the task.",
+                       "medium": "",
+                       "high": "\nReasoning effort: high. Examine alternatives and verify important assumptions before answering."}[self.routing.load().reasoning_effort]
                     + static_rules
                     + self._live_runtime_truth_block()
                     + self._memory_snapshot_block()
@@ -4066,6 +4151,8 @@ class ModularGatewayRuntime:
         cfg = self.routing.load()
         primary_id = (explicit_model_id or cfg.primary or "").strip() or None
         primary = build_default_model(model=primary_id)
+        if isinstance(primary, OllamaModel):
+            primary.reasoning_effort = cfg.reasoning_effort
         fallback_id = (cfg.fallback or "").strip()
         primary_resolved = getattr(primary, "model_id", primary.name)
         if fallback_id and fallback_id != primary_resolved:
@@ -4318,12 +4405,13 @@ class ModularGatewayRuntime:
 
     def _update_routing(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         cfg = self.routing.update(
+            reasoning_effort=payload.get("reasoning_effort"),
             primary=payload["primary"] if "primary" in payload else None,
             background=payload["background"] if "background" in payload else None,
             vision=payload["vision"] if "vision" in payload else None,
             fallback=payload["fallback"] if "fallback" in payload else None,
         )
-        if "primary" in payload or "fallback" in payload:
+        if {"primary", "fallback", "reasoning_effort"}.intersection(payload):
             self.model = self._build_active_model()
         base = self._base_model()
         return {
@@ -4967,6 +5055,8 @@ class ModularGatewayRuntime:
             self.browser_manager.close()
         if getattr(self, "droid", None) is not None and getattr(self.droid, "reflex", None) is not None:
             self.droid.reflex.stop()
+        if getattr(self, "live_vision", None) is not None:
+            self.live_vision.stop(reason="gateway_shutdown")
         if getattr(self, "minecraft", None) is not None:
             self.minecraft.close()
         if getattr(self, "subagents", None) is not None:

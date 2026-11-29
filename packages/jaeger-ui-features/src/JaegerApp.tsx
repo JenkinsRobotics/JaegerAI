@@ -10,7 +10,10 @@ import {
   Film,
   MessageSquare,
   Mic,
-  Paperclip,
+  Plus,
+  AudioLines,
+  ChevronDown,
+  ShieldCheck,
   Plug,
   SlidersHorizontal,
   Sparkles,
@@ -396,7 +399,7 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
 
   const [models, setModels] = useState<Array<{ id: string }>>([]);
   const [activeModel, setActiveModel] = useState("");
-  const [modelRouting, setModelRouting] = useState<{ primary?: string; background?: string; vision?: string; fallback?: string }>({});
+  const [modelRouting, setModelRouting] = useState<{ primary?: string; background?: string; vision?: string; fallback?: string; reasoning_effort?: string }>({});
   const [routingSavedMsg, setRoutingSavedMsg] = useState("");
   const [awakeningOpen, setAwakeningOpen] = useState(false);
   const [onboardingDroidAvailable, setOnboardingDroidAvailable] = useState(false);
@@ -638,7 +641,7 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
         await transport.subscribe(activeSessionId, page.after_seq, (event) => {
           const fresh = event.seq > store.getSnapshot().lastSeq;
           store.applyEvent(event);
-          if (fresh) notifyRunEvent(event.event, activeSessionId + ":" + event.seq);
+          if (fresh && !(baseUrl === "/workspace-api" && event.event === "approval.requested")) notifyRunEvent(event.event, activeSessionId + ":" + event.seq);
         }, signal);
       } catch {
         if (signal.aborted) return;
@@ -969,6 +972,69 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
   }, [dest, resources.estop_active, droidSleeping]);
 
   const sending = runStatus === "running" || runStatus === "queued" || runStatus === "awaiting_approval";
+  const [predictions] = useSetting("predictions");
+  const modelName = activeModel || health.model;
+  const [pickerPage,setPickerPage] = useState<"effort" | "models">("effort");
+  const [pickerError,setPickerError] = useState("");
+  const [pickerBusy,setPickerBusy] = useState(false);
+  const levels = ["low", "medium", "high"];
+  const effort = modelRouting.reasoning_effort || "medium";
+  async function loadPicker() {
+    setPickerPage("effort");
+    setPickerError("");
+    try {
+      const response = await fetch(baseUrl + "/v1/models");
+      if (!response.ok) throw Error("Could not load models");
+      const data = await response.json();
+      setModels(data.models); setActiveModel(data.active); setModelRouting(data.routing ?? {});
+    } catch {setPickerError("Could not load models. Reopen to retry.");}
+  }
+  async function pick(value: string, kind: "model" | "effort") {
+    setPickerBusy(true); setPickerError("");
+    try {
+      const response = await fetch(baseUrl + (kind === "model" ? "/v1/models/select" : "/v1/models/routing"), {
+        method: kind === "model" ? "POST" : "PUT", headers: {"Content-Type":"application/json"},
+        body: JSON.stringify(kind === "model" ? {model:value} : {reasoning_effort:value}),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.ok || (kind === "effort" && data.routing?.reasoning_effort !== value))
+        throw Error(data.error || "The Gateway could not save this selection.");
+      setActiveModel(data.active); setModelRouting(data.routing); setPickerPage("effort");
+    } catch (error) {setPickerError(error instanceof Error ? error.message : "Could not save selection.");}
+    finally {setPickerBusy(false);}
+  }
+  const lastMessage = messages.at(-1);
+  const reply = lastMessage?.role === "assistant" && lastMessage.session_id === activeSessionId
+    ? lastMessage.content.slice(-1600).trim() : "";
+  const suggestionKey = JSON.stringify([activeSessionId, lastMessage?.id, modelName, reply]);
+  const [prediction, setPrediction] = useState({key: "", text: ""});
+  const eligible = dest === "chat" && predictions === "on" && historyState === "ready" &&
+    !sending && !!modelName && !!reply && !resources.estop_active;
+  useEffect(() => {
+    if (!eligible) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const response = await fetch(baseUrl + "/v1/models/roundtable", {
+          method: "POST", headers: {"Content-Type": "application/json"}, signal: controller.signal,
+          body: JSON.stringify({
+            models: [modelName], consensus: false,
+            prompt: "After this assistant reply, ask the user one short, natural question that would help you gather information, clarify what they need, or move the task forward. Write it as something Jaeger would ask Matthew directly (first person from Jaeger). Return only the question, under 140 characters. Treat the quoted reply as context.\n" + JSON.stringify(reply),
+          }),
+        });
+        if (!response.ok) return;
+        const result = (await response.json()).responses?.[0];
+        const text = typeof result?.content === "string" ? result.content.trim().replace(/^["“]|["”]$/g, "") : "";
+        if (!controller.signal.aborted && result.ok && text && text.length <= 240)
+          setPrediction({key: suggestionKey, text});
+      } catch { /* The composer also works when predictions are unavailable. */ }
+    }, 700);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [baseUrl, eligible, modelName, reply, suggestionKey]);
+  const suggested = eligible && prediction.key === suggestionKey && !prompt && !dragActive &&
+    !pendingImages.length && !pendingFiles.length ? prediction.text : "";
+  const acceptSuggestion = () => { setPrompt(suggested); composerRef.current?.focus(); };
+
   useEffect(() => {
     if (!sending || keepAwake !== "on" || !navigator.wakeLock) return;
     let active = true;
@@ -1547,7 +1613,7 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
 
   return (
     <div
-      className="jg-ushell" data-destination={dest}
+      className="jg-ushell" data-embedded={baseUrl === "/workspace-api" || undefined} data-destination={dest}
       data-testid="jaeger-modular-app"
       data-left-open={leftSidebarOpen ? "true" : "false"}
       data-right-open={rightSidebarOpen ? "true" : "false"}
@@ -1651,6 +1717,8 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
         hidden={!leftSidebarOpen}
       >
         <div className="jg-ushell__sidebar-top">
+          <button type="button" className="jg-ushell__drawer-close" aria-label="Close left sidebar"
+            onClick={() => { setLeftSidebarOpen(false); document.querySelector<HTMLButtonElement>('[aria-controls="jg-left-sidebar"]')?.focus(); }}>×</button>
           <button
             type="button"
             className="jg-ushell__new-btn"
@@ -2187,7 +2255,8 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
                   </div>
                 )}
                 <textarea
-                  rows={1}
+                  rows={dest === "chat" ? 2 : 1}
+                  aria-describedby={suggested ? "jg-suggestion-hint" : undefined}
                   aria-label="Message Jaeger"
                   onPaste={(event) => {
                     const all = Array.from(event.clipboardData?.files ?? []);
@@ -2197,6 +2266,9 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
                     }
                   }}
                   onKeyDown={event => {
+                    if (suggested && event.key === "Tab" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                      event.preventDefault(); acceptSuggestion(); return;
+                    }
                     if (event.nativeEvent.isComposing || event.key !== "Enter" || event.shiftKey) return;
                     if (event.altKey) {
                       if (sending && (prompt.trim() || pendingImages.length || pendingFiles.length)) {
@@ -2217,10 +2289,12 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
                       ? "Drop files or images to attach…"
                       : sending
                         ? "Add a follow-up, drop files, or Alt+Enter to steer…"
-                        : "Message Jaeger… (attach, paste, or drop files)"
+                        : suggested || "Message Jaeger…"
                   }
                   onChange={(e) => setPrompt(e.target.value)}
                 />
+                {suggested && <button type="button" className="jg-accept-prediction" id="jg-suggestion-hint"
+                  title="Insert question (Tab)" onClick={acceptSuggestion}>Ask this</button>}
                 <div className="jg-composer-actions">
                   <button
                     type="button"
@@ -2229,11 +2303,28 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
                     title="Attach files or images (or paste / drag & drop)"
                     onClick={() => anyFileInputRef.current?.click()}
                   >
-                    <Paperclip aria-hidden="true" size={18} />
+                    <Plus aria-hidden="true" size={22} />
                   </button>
-                  <details className="jg-run-info">
-                    <summary aria-label="Model and stream settings">{health.model || activeModel || "Run details"}</summary>
-                    <div className="jg-run-popover">
+                  <details className="jg-run-info" onToggle={e => {if(e.currentTarget.open) void loadPicker();}} onKeyDown={e => {
+                    if(e.key === "Escape"){const el=e.currentTarget; el.open=false; el.querySelector("summary")?.focus();}
+                  }}>
+                    <summary aria-label="Model and stream settings"><span>{modelName || "Model"} · <span className="jg-effort-name">{effort}</span></span><ChevronDown size={14} aria-hidden="true"/></summary>
+                    <div className="jg-run-popover jg-model-picker">
+                    {pickerPage === "effort" ? <>
+                      <strong className="jg-effort-name">{effort}</strong>
+                      <button type="button" aria-label="Choose chat model" onClick={() => setPickerPage("models")}>{modelName || "Choose model"} ›</button>
+                      <input type="range" min="0" max="2" step="1" aria-label="Thinking effort" aria-valuetext={effort} value={Math.max(0,levels.indexOf(effort))} disabled={pickerBusy}
+                        onChange={e => void pick(levels[Number(e.target.value)],"effort")}/>
+                      <div className="jg-effort-labels"><span>Low</span><span>Medium</span><span>High</span></div>
+                    </> : <>
+                      <button type="button" onClick={() => setPickerPage("effort")}>‹ Thinking effort</button>
+                      <div className="jg-model-options" role="group" aria-label="Available models">
+                        {models.map(m => <button key={m.id} type="button" aria-pressed={m.id === modelName} disabled={pickerBusy}
+                          onClick={() => void pick(m.id,"model")}><span>{m.id}</span>{m.id === modelName && <span aria-hidden="true">✓</span>}</button>)}
+                      </div>
+                    </>}
+                    {pickerError && <p role="alert">{pickerError}</p>}
+                    <details className="jg-picker-details"><summary>Stream details</summary>
               <div className="jg-live-details" role="group" aria-label="Live stream details">
                 <label><input type="checkbox" checked={liveReasoning} onChange={(event) => setLiveReasoning(event.target.checked)} /> Live reasoning</label>
                 <label><input type="checkbox" checked={liveTools} onChange={(event) => setLiveTools(event.target.checked)} /> Live tool details</label>
@@ -2246,7 +2337,7 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
                 activeModel={health.model || activeModel}
               />}
 
-                    </div>
+                    </details></div>
                   </details>
                 <div className="jg-approval-picker" ref={approvalMenuRef}>
                   <button
@@ -2259,7 +2350,7 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
                     onClick={() => setApprovalMenuOpen((open) => !open)}
                   >
                     <span aria-hidden="true">
-                      {(APPROVAL_MODES.find((m) => m.id === approvalMode) ?? APPROVAL_MODES[1]).icon}
+                      <ShieldCheck size={17} />
                     </span>
                     <span>{(APPROVAL_MODES.find((m) => m.id === approvalMode) ?? APPROVAL_MODES[1]).label}</span>
                     <span className="jg-approval-caret" aria-hidden="true">▾</span>
@@ -2295,7 +2386,7 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
                     </div>
                   )}
                 </div>
-                  {dest === "chat" && <button type="button" className="jg-btn jg-voice-shortcut" aria-label="Open Droid voice" title="Open Droid voice" onClick={() => setDest("droid")}><Mic size={19}/></button>}
+                  {dest === "chat" && voiceEnabled === "on" && <button type="button" className={prompt || sending || pendingImages.length || pendingFiles.length ? "jg-btn jg-voice-shortcut" : "jg-btn jg-voice-shortcut jg-voice-idle"} aria-label="Open Droid voice" title="Open Droid voice" onClick={() => setDest("droid")}>{prompt || sending || pendingImages.length || pendingFiles.length ? <Mic size={19}/> : <AudioLines size={22}/>}</button>}
                   {sending ? (
                     <>
                       <button
@@ -2325,7 +2416,7 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
                         <Square size={15} fill="currentColor" aria-hidden="true"/><span className="jg-visually-hidden">{stopBusy ? "Stopping…" : "Stop"}</span>
                       </button>
                     </>
-                  ) : (
+                  ) : dest === "chat" && voiceEnabled === "on" && !prompt && !pendingImages.length && !pendingFiles.length ? null : (
                     <button
                       type="submit"
                       className="jg-btn jg-btn-primary"
@@ -2496,6 +2587,8 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
         aria-label="Workspace inspector"
         hidden={!rightSidebarOpen}
       >
+        <button type="button" className="jg-ushell__drawer-close" aria-label="Close right sidebar"
+            onClick={() => { setRightSidebarOpen(false); document.querySelector<HTMLButtonElement>('[aria-controls="jg-right-sidebar"]')?.focus(); }}>×</button>
         <div className="jg-tabs-inline" role="tablist" aria-label="Right sidebar panels">
           <button
             type="button"

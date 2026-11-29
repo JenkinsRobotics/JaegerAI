@@ -28,6 +28,7 @@ export function GeneralSettings({children}: {children: ReactNode}) {
   const [context,setContext]=useSetting("contextUsage"), [shortcut,setShortcut]=useSetting("sendShortcut"), [awake,setAwake]=useSetting("keepAwake");
   const [completion,setCompletion]=useSetting("completionAlerts"), [approval,setApproval]=useSetting("approvalAlerts"), [sound,setSound]=useSetting("sound");
   const [permission,setPermission]=useState(() => typeof Notification === "undefined" ? "unavailable" : Notification.permission);
+  const [predictions, setPredictions] = useSetting("predictions");
   const levels = ["Low","Medium","High","Extra high","Maximum"];
   const [efforts,setEfforts] = useState(levels);
   const [effortsOpen,setEffortsOpen] = useState(false);
@@ -56,7 +57,7 @@ export function GeneralSettings({children}: {children: ReactNode}) {
       <Toggle title="Plugins" initial description="Allow Jaeger to use installed plugins"/>
     </Card>
     <Card title="Composer">
-      <Toggle title="Show predictions" initial description="Predict your next message based on the conversation"/>
+      <Row title="Show predictions" description="Ask a follow-up question to gather more info from you after each reply"><Switch name="Show predictions" value={predictions === "on"} onChange={() => setPredictions(predictions === "on" ? "off" : "on")}/></Row>
       <Toggle title="Plain text composer" description="Keep code, Markdown, and links as literal text while writing messages"/>
       <Row title="Show context window usage" description="Display estimated usage above the chat composer"><Switch name="Show context window usage" value={context==="on"} onChange={()=>setContext(context==="on"?"off":"on")}/></Row>
       <Row title="Send shortcut" description="Shift+Enter always inserts a new line"><select aria-label="Send shortcut" value={shortcut} onChange={e=>setShortcut(e.target.value)}><option>Enter</option><option>⌘ / Ctrl + Enter</option></select></Row>

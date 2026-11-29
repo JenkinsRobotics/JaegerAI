@@ -23,6 +23,7 @@ class HybridRoutingConfig:
     primary: str = ""
     background: str = ""
     vision: str = "qwen3-vl:8b-instruct"
+    reasoning_effort: str = "medium"
     fallback: str = ""
 
     def to_dict(self) -> dict[str, str]:
@@ -49,6 +50,7 @@ class HybridRoutingStore:
             except (OSError, json.JSONDecodeError):
                 raw = {}
         return HybridRoutingConfig(
+            reasoning_effort=raw.get("reasoning_effort") if raw.get("reasoning_effort") in ("low","medium","high") else "medium",
             primary=str(raw.get("primary") or os.environ.get("JAEGER_MODEL") or "").strip(),
             background=str(raw.get("background") or os.environ.get("JAEGER_BACKGROUND_MODEL") or "").strip(),
             vision=str(raw.get("vision") or os.environ.get("JAEGER_VISION_MODEL") or "qwen3-vl:8b-instruct").strip(),
@@ -58,6 +60,7 @@ class HybridRoutingStore:
     def update(
         self,
         *,
+        reasoning_effort: str | None = None,
         primary: str | None = None,
         background: str | None = None,
         vision: str | None = None,
@@ -65,6 +68,7 @@ class HybridRoutingStore:
     ) -> HybridRoutingConfig:
         cur = self.load()
         nxt = HybridRoutingConfig(
+            reasoning_effort=cur.reasoning_effort if reasoning_effort is None else reasoning_effort,
             primary=cur.primary if primary is None else str(primary).strip(),
             background=cur.background if background is None else str(background).strip(),
             vision=cur.vision if vision is None else (str(vision).strip() or "qwen3-vl:8b-instruct"),

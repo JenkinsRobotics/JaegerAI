@@ -749,6 +749,18 @@ class AgentLoop:
                     self._emit("turn.continued", {"step": step, "slice_steps": slice_steps})
                 self._emit("step.model_start", {"step": step})
                 resp = self._invoke_model(ctx)
+                # A stop or steer can arrive while the provider is producing this reply.
+                # Check before accepting its final answer or dispatching its proposed tools.
+                if mailbox is not None:
+                    incoming = mailbox.drain()
+                    for message in incoming:
+                        if message.priority == MailPriority.ABORT:
+                            self._emit("turn.aborted", {"step": step, "reason": message.content})
+                            return {"verdict": TurnVerdict.LOOP_HALTED.value, "content": f"Aborted: {message.content}",
+                                    "steps": step, "messages": ctx.messages}
+                        ctx.messages.append({"role": "user", "content": f"[STEER] {message.content}"})
+                    if incoming and step < total_steps:
+                        continue
                 content = str(resp.get("content") or "")
                 tool_calls = list(resp.get("tool_calls") or [])
 

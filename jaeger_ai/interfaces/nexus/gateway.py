@@ -13,7 +13,6 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from pathlib import Path
 
 DEFAULT = 'http://127.0.0.1:33418'
 
@@ -24,15 +23,10 @@ def gateway_url() -> str:
 
 
 def caller_token() -> str:
-    """Swift's ShellEnvironment.callerToken(): env JAEGER_CALLER_TOKEN, else <state>/caller_tokens/menubar.token."""
-    tok = (os.environ.get('JAEGER_CALLER_TOKEN') or '').strip()
-    if tok:
-        return tok
-    state = Path(os.environ.get('JAEGER_STATE_DIR') or Path.home() / '.jaeger').expanduser()
-    try:
-        return (state / 'caller_tokens' / 'menubar.token').read_text().strip()
-    except OSError:
-        return ''
+    """Use explicit credentials only. The modular Gateway owns its loopback policy."""
+    # A token left by the legacy menu-bar client is not a modular Gateway credential.
+    # Sending it causes the Gateway to reject an otherwise valid local request.
+    return (os.environ.get('JAEGER_CALLER_TOKEN') or '').strip()
 
 
 class Gateway:
@@ -105,15 +99,17 @@ def translate(ev: str, p: dict) -> list[dict]:
     if ev == 'text.delta':
         return [{'event': 'delta', 'text': p.get('delta', '')}]
     if ev == 'thinking.delta':
-        return [{'event': 'state', 'text': 'Thinking'}]
-    if ev == 'tool.started':
-        return [{'event': 'tool', 'text': p.get('tool', 'tool'), 'data': p.get('arguments')},
-                {'event': 'state', 'text': f"Using {p.get('tool', 'a tool')}"}]
-    if ev == 'tool.failed':
-        return [{'event': 'tool', 'text': f"{p.get('tool', 'tool')} failed", 'data': p.get('error')}]
+        return [{'event': 'thinking', 'text': p.get('delta') or ''}]
+    if ev in ('tool.started', 'tool.completed', 'tool.failed'):
+        phase = 'running' if ev == 'tool.started' else ev.split('.')[1]
+        return [{'event': 'tool', 'text': p.get('tool') or 'tool', 'callId': p.get('call_id'),
+                 'phase': phase, 'durationMs': p.get('duration_ms'),
+                 'data': p.get('arguments') if phase == 'running' else p.get('error') or p.get('output')}]
     if ev == 'run.completed':
         text = p.get('content') or p.get('final_text') or ''
         return ([{'event': 'assistant', 'text': text}] if text else []) + [{'event': 'done'}]
+    if ev == 'run.cancelled':
+        return [{'event': 'done'}]
     if ev == 'run.failed':
         return [{'event': 'status', 'text': f"error: {p.get('error') or 'the run failed'}"}, {'event': 'done'}]
     return []
@@ -142,57 +138,109 @@ class Bridge:
     def listen(self):
         q = queue.Queue()
         with self.lock:
-            self.subs.add(q)
-        if self.session:   # a screen that opens now starts from the session's history as it is now
-            for e in self._history(self.session)[0]:
+            # Snapshot and subscribe under the same lock. EventSource also uses this on reconnect.
+            q.put({'event': 'reset'})
+            for e in self.history:
                 q.put(e)
+            self.subs.add(q)
         return q
 
     def unlisten(self, q):
         with self.lock:
             self.subs.discard(q)
 
+    def _broadcast_locked(self, e):
+        for q in self.subs:
+            q.put(e)
+
     def _emit(self, e):
         with self.lock:
-            for q in list(self.subs):
-                q.put(e)
+            self._broadcast_locked(e)
+
+    def _record(self, sid, seq, events):
+        with self.lock:
+            if sid != self.session or (seq and seq <= self.seq):
+                return False
+            for e in events:
+                last = self.history[-1] if self.history else {}
+                if e['event'] in ('delta', 'thinking') and e['event'] == last.get('event'):
+                    self.history[-1] = {**e, 'text': last['text'] + e['text']}
+                elif e != last or e['event'] != 'state':
+                    self.history.append(e)
+                self._broadcast_locked(e)
+            self.seq = max(self.seq, seq or 0)
+            return True
 
     def _history(self, sid: str) -> tuple[list[dict], int]:
-        """The session's latest messages as chat events, and the event cursor they reach."""
-        st, j = self.gw.call('GET', f'/v1/sessions/{sid}/messages?page=latest')
-        hist = []
-        for m in j.get('messages', []) if st == 200 else []:
-            role, text = m.get('role'), m.get('content') or m.get('text') or ''
-            if role == 'user' and text:
-                hist.append({'event': 'user', 'text': unwrap(text)})
-            elif role == 'assistant' and text:
-                hist += [{'event': 'assistant', 'text': text}, {'event': 'done'}]
-        return hist, int(j.get('after_seq') or 0)
+        """Read the WebUI log backwards, retaining the newest page's live-stream cursor."""
+        route = f'/v1/sessions/{sid}/messages?page=latest'
+        pages = []
+        before = None
+        while True:
+            path = route if before is None else f'{route}&before_id={before}'
+            status, page = self.gw.call('GET', path)
+            if status != 200:
+                raise OSError(f'Gateway history unavailable ({status})')
+            if before is None:
+                seq = int(page.get('after_seq') or 0)
+            rows = page['messages']
+            if before is not None and any(row['id'] >= before for row in rows):
+                raise ValueError('Gateway returned overlapping history pages')
+            pages.append(rows)
+            if not page.get('has_older'):
+                break
+            if not rows:
+                raise ValueError('Gateway returned no history cursor')
+            before = rows[0]['id']
+
+        messages = []
+        for rows in reversed(pages):
+            for row in rows:
+                role = row.get('role')
+                if role not in ('user', 'assistant'):
+                    continue
+                text = row.get('content') or row.get('text') or ''
+                tools = []
+                for part in (row.get('metadata') or {}).get('presentation') or []:
+                    if not isinstance(part, dict):
+                        continue
+                    if part.get('type') == 'thinking' and part.get('text'):
+                        tools.append({'name': 'Thinking', 'thinking': True, 'detail': part['text']})
+                    elif part.get('type') == 'tool':
+                        tools.append({'name': part.get('toolName') or 'tool', 'callId': part.get('callId'),
+                                      'phase': part.get('status'), 'durationMs': part.get('durationMs'),
+                                      'result': part.get('error') or part.get('output')})
+                messages.append({'id': row['id'], 'role': role, 'open': False, 'tools': tools,
+                                 'text': unwrap(text) if role == 'user' else text})
+        return [{'event': 'history', 'messages': messages}], seq
 
     def _open(self, sid: str | None):
         """Point at a session (None: the main chat)."""
         if sid is None:
             st, j = self.gw.call('GET', '/v1/chat/session')
+            if st in (401, 403):
+                raise PermissionError('Gateway rejected Nexus credentials')
             sid = (j.get('session') or {}).get('session_id') if st == 200 else None
         if not sid:
             raise OSError('no chat session')
-        self.session, (self.history, self.seq) = sid, self._history(sid)
+        history, seq = self._history(sid)
+        with self.lock:
+            self.session, self.history, self.seq = sid, history, seq
+            self._broadcast_locked({'event': 'reset'})
+            for e in history:
+                self._broadcast_locked(e)
 
     def new_session(self):
         st, j = self.gw.call('POST', '/v1/sessions', {'title': 'NexusUI chat'})
         if st not in (200, 201):
             raise RuntimeError('the Gateway did not open a new chat')
         self._open((j.get('session') or {}).get('session_id'))
-        self._emit({'event': 'reset'})
 
     def _follow(self):
         while not self._stop.is_set():
             try:
                 if self.session is None:
                     self._open(None)
-                    self._emit({'event': 'reset'})
-                    for e in self.history:
-                        self._emit(e)
                 st, h = self.gw.call('GET', '/health')
                 self.report = {'agent': {'model': h.get('model') or h.get('active_model')}}
                 self.ready, self.why = True, ''
@@ -200,13 +248,19 @@ class Bridge:
                 for seq, ev, p in self.gw.events(sid, self.seq):
                     if self._stop.is_set() or sid != self.session:
                         break
-                    self.seq = max(self.seq, seq or 0)
-                    for e in translate(ev, p if isinstance(p, dict) else {}):
-                        self._emit(e)
+                    events = translate(ev, p if isinstance(p, dict) else {})
+                    if not self._record(sid, seq, events):
+                        continue
+                    for e in events:
                         if e['event'] == 'assistant' and self.voice is not None:
                             threading.Thread(target=self._speak, args=(e['text'],), daemon=True).start()
             except (OSError, ValueError) as exc:
-                self.ready, self.why = False, f'Gateway not reachable at {self.gw.url} ({type(exc).__name__})'
+                denied = isinstance(exc, PermissionError) or (
+                    isinstance(exc, urllib.error.HTTPError) and exc.code in (401, 403)
+                )
+                self.ready = False
+                self.why = ('Gateway rejected Nexus credentials' if denied
+                            else f'Gateway session unavailable at {self.gw.url} ({type(exc).__name__})')
                 self.session = None   # reopen (and reload history) once it is back
                 self._stop.wait(2.0)
 
@@ -225,14 +279,26 @@ class Bridge:
             raise RuntimeError(self.why or 'the Gateway is not ready yet')
         op = msg.get('op')
         if op == 'text':
-            # interrupt: a new message replaces a running one, as the WebUI does when you send while it works
-            st, j = self.gw.call('POST', f'/v1/sessions/{self.session}/runs',
-                                 {'prompt': wrap(msg['text'], self.persona), 'multitask_strategy': 'interrupt'})
+            body: dict = {'prompt': wrap(msg['text'], self.persona), 'multitask_strategy': 'enqueue'}
+            images = [str(i) for i in (msg.get('images') or []) if isinstance(i, str)][:6]
+            if images:
+                # data URLs -> bare base64 for the Gateway's vision step
+                body['images'] = [i.split(',', 1)[1] if i.startswith('data:') and ',' in i else i for i in images]
+            st, j = self.gw.call('POST', f'/v1/sessions/{self.session}/runs', body)
             if st not in (200, 202):
                 raise RuntimeError(j.get('error') or f'Gateway refused the message ({st})')
+            return j
+        elif op == 'steer':
+            st, result = self.gw.call('POST', f'/v1/sessions/{self.session}/steer', {'prompt': msg['text']})
+            if st not in (200, 202) or not result.get('ok'):
+                raise RuntimeError(result.get('error') or 'Could not steer this run')
+            return result
         elif op == 'interrupt':
-            # ponytail: the Gateway has no cancel route; Stop ends the wait on this screen only
-            self._emit({'event': 'done'})
+            st, result = self.gw.call('POST', f'/v1/sessions/{self.session}/cancel',
+                                      {'reason': 'Stopped by owner'})
+            if st != 200 or result.get('ok') is not True:
+                raise RuntimeError(result.get('error') or f'Gateway refused to stop the run ({st})')
+            return result
         elif op == 'new':
             self.new_session()
         else:

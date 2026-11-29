@@ -11,6 +11,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 import webbrowser
@@ -37,9 +38,46 @@ def _gateway_url() -> str:
 
 
 def _webui_url() -> str:
+    if (REPO_ROOT / "jaeger_ai/interfaces/nexus/web/package.json").is_file():
+        return f"http://127.0.0.1:{int(os.environ.get('JAEGER_NEXUS_PORT') or 8798)}"
     host = os.environ.get("JAEGER_GATEWAY_HOST") or "127.0.0.1"
     port = os.environ.get("JAEGER_WEBUI_PORT") or "8790"
     return f"http://{host}:{port}"
+
+
+def _open_webui() -> int:
+    url = _webui_url()
+    if (REPO_ROOT / "jaeger_ai/interfaces/nexus/web/package.json").is_file():
+        def ready() -> bool:
+            try:
+                with urllib.request.urlopen(url + "/ui/config", timeout=1) as response:
+                    return isinstance(json.load(response).get("faces"), list)
+            except (OSError, ValueError, AttributeError):
+                return False
+
+        if not ready():
+            log = Path.home() / ".cache/jaeger/nexus-ui/launcher.log"
+            log.parent.mkdir(parents=True, exist_ok=True)
+            with log.open("ab") as output:
+                proc = subprocess.Popen(
+                    [sys.executable, "-B", "-m", "jaeger_ai.interfaces.nexus", "--browser",
+                     "--gateway", _gateway_url(), "--port", url.rsplit(":", 1)[1]],
+                    cwd=REPO_ROOT, stdin=subprocess.DEVNULL, stdout=output, stderr=output,
+                    start_new_session=True,
+                )
+            for _ in range(600):
+                if ready():
+                    break
+                if proc.poll() is not None:
+                    print(f"Nexus could not start. See {log}", file=sys.stderr)
+                    return 1
+                time.sleep(.5)
+            else:
+                print(f"Nexus is still starting. See {log}", file=sys.stderr)
+                return 1
+    webbrowser.open(url)
+    print(f"Opened {url}")
+    return 0
 
 
 def _api_json(method: str, path: str, body: dict[str, Any] | None = None, *, timeout: float = 10.0) -> dict[str, Any]:
@@ -233,7 +271,7 @@ def _interactive_chat() -> int:
                 print(f"  [{g['domain']}] P{g['priority']} {g['title']} ({g['status']})")
             continue
         if user_text == "/open":
-            webbrowser.open(_webui_url())
+            _open_webui()
             continue
         if user_text == "/clear":
             sess = _api_json("POST", "/v1/sessions", {"title": "Terminal Chat"})["session"]
@@ -816,7 +854,7 @@ Usage:
   ./jaeger doctor [--json]          Verify all modular packages, binaries, WebUI & Gateway
   ./jaeger setup [flags]            Run one-command reproducible setup (scripts/setup.sh)
   ./jaeger verify [target]          Run full verification suite (scripts/verify.sh)
-  ./jaeger open                     Open 5-Tab Studio WebUI in default browser ({_webui_url()})
+  ./jaeger open                     Open the Jaeger WebUI in the default browser ({_webui_url()})
   ./jaeger app                      Open the JaegerAI macOS desktop & menubar app (/Applications/JaegerAI.app)
 """
     )
@@ -900,9 +938,7 @@ def main(argv: list[str] | None = None) -> int:
     if cmd == "verify":
         return subprocess.call(["bash", str(REPO_ROOT / "scripts/verify.sh"), *(rest or ["all"])])
     if cmd == "open":
-        webbrowser.open(_webui_url())
-        print(f"Opened {_webui_url()}")
-        return 0
+        return _open_webui()
 
     print(f"Unknown command: {cmd!r}", file=sys.stderr)
     _print_help()

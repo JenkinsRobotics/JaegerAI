@@ -82,7 +82,7 @@ cd JaegerAI
 ./jaeger ask "status?"    # Single-turn prompt
 ```
 
-Open **http://127.0.0.1:8790** for the 5-Tab Studio UI (`Command`, `Work & Studio`, `Team & Tools`, `Memory & Life`, `Control & Body`) with the live dockable **VR Avatar & Mind Drawer**.
+The source install opens Nexus with `./jaeger open` (default **http://127.0.0.1:8798**). Choose **Above chat**, **Beside chat**, or **Hidden** from the Avatar control. Workspace pages and Settings share the existing UI components. Portable Core continues to serve its bundled interface on port 8790.
 
 ---
 

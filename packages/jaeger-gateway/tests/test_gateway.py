@@ -1528,3 +1528,49 @@ def test_ollama_model_preserves_tool_name_parses_json_args_and_sends_local_num_c
     assert payload["messages"][1]["tool_calls"][0]["id"] == "c1"
     assert payload["messages"][2]["tool_name"] == "read_file"
     assert payload["messages"][2]["tool_call_id"] == "c1"
+
+@pytest.mark.asyncio
+async def test_stop_during_provider_stream_preserves_next_queued_turn(tmp_path: Path) -> None:
+    import asyncio
+    import threading
+
+    from jaeger_gateway import ModularGatewayRuntime
+    from jaeger_models.providers import _emit_delta
+
+    runtime = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path / "ws")
+    started, release = threading.Event(), threading.Event()
+
+    class Model:
+        name = model_id = "controlled"
+
+        def complete(self, messages, **kwargs):
+            if messages[-1]["content"] == "First":
+                started.set()
+                assert release.wait(5)
+                _emit_delta("text", "Discard this token")
+                pytest.fail("Stop should unwind the provider stream")
+            return {"content": "Queued reply"}
+
+    runtime.model = Model()
+    try:
+        async with TestClient(TestServer(runtime.build_app(serve_ui=False))) as client:
+            sid = runtime.store.main_chat_session()["session_id"]
+            base = f"/v1/sessions/{sid}"
+            assert (await client.post(base + "/runs", json={"prompt": "First"})).status == 202
+            assert await asyncio.to_thread(started.wait, 5)
+            assert (await client.post(base + "/runs", json={"prompt": "Next", "multitask_strategy": "enqueue"})).status == 202
+            result = await (await client.post(base + "/cancel", json={})).json()
+            assert result["cancelled"]
+            release.set()
+            for _ in range(100):
+                state = await (await client.get(base + "/queue")).json()
+                if not state["active"] and not state["count"]:
+                    break
+                await asyncio.sleep(.05)
+            rows = (await (await client.get(base + "/messages?page=latest")).json())["messages"]
+            assert [r["content"] for r in rows if r["role"] == "assistant"] == [
+                "Aborted: Stopped by owner", "Queued reply",
+            ]
+    finally:
+        release.set()
+        runtime.close()

@@ -348,6 +348,8 @@ class OllamaModel:
             "stream": streaming,
             "options": options,
         }
+        if self._model.split(":")[0].split("/")[-1].startswith("gpt-oss") and getattr(self, "reasoning_effort", None):
+            payload["think"] = self.reasoning_effort
         if tools:
             payload["tools"] = _to_openai_tools(tools)
 
