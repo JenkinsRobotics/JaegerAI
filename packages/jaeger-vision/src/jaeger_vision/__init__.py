@@ -1,5 +1,22 @@
-"""jaeger-vision: 24/7 camera awareness with hard rolling-frame RAM pruning."""
+"""jaeger-vision: Rolling frame buffer + continuous live-camera vision reasoning."""
 
 from .camera import CameraFrame, RollingFrameBuffer
+from .live import (
+    DEFAULT_PROMPT,
+    DEFAULT_VISION_MODEL,
+    CameraStream,
+    LiveVisionReasoner,
+    default_capture_frame,
+    ollama_describe_frame,
+)
 
-__all__ = ["CameraFrame", "RollingFrameBuffer"]
+__all__ = [
+    "DEFAULT_PROMPT",
+    "DEFAULT_VISION_MODEL",
+    "CameraFrame",
+    "CameraStream",
+    "LiveVisionReasoner",
+    "RollingFrameBuffer",
+    "default_capture_frame",
+    "ollama_describe_frame",
+]

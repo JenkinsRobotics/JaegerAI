@@ -155,11 +155,43 @@ class OllamaModel:
         model: str = "mistral-large-4:cloud",
         *,
         base_url: str = "http://127.0.0.1:11434",
-        timeout_s: float = 180.0,
+        timeout_s: float | None = None,
     ) -> None:
         self._model = model
         self._base_url = base_url.rstrip("/")
-        self._timeout_s = timeout_s
+        if timeout_s is None:
+            env_t = os.environ.get("JAEGER_OLLAMA_TIMEOUT_S", "").strip()
+            timeout_s = float(env_t) if env_t else 60.0
+        self._timeout_s = max(10.0, float(timeout_s))
+        self._cached_num_ctx: int | None = None
+
+    def _resolve_local_num_ctx(self) -> int | None:
+        """Detect Ollama context window once for local models (hermes-agent agent_init_ollama pattern).
+
+        Ollama defaults num_ctx to 2048/4096 if omitted, which silently truncates tool schemas
+        and system prompts. Cloud-routed models (`:cloud`) manage their own large window.
+        """
+        if self._model.endswith((":cloud", "-cloud")):
+            return None
+        if self._cached_num_ctx is not None:
+            return self._cached_num_ctx or None
+        env_ctx = os.environ.get("JAEGER_OLLAMA_NUM_CTX", "").strip()
+        if env_ctx:
+            try:
+                parsed = int(env_ctx)
+                if parsed > 0:
+                    self._cached_num_ctx = parsed
+                    return parsed
+            except ValueError:
+                pass
+        detected = int(self.profile(self._model).context_window or 0)
+        if detected > 0:
+            # Cap at 32768 by default so 32 GB Apple Silicon hosts don't OOM KV cache on 256k GGUFs.
+            capped = max(8192, min(detected, 32768))
+            self._cached_num_ctx = capped
+            return capped
+        self._cached_num_ctx = 0
+        return None
 
     @property
     def name(self) -> str:
@@ -272,31 +304,52 @@ class OllamaModel:
                 "role": role,
                 "content": "" if m.get("content") is None else str(m.get("content")),
             }
+            if role == "tool":
+                if m.get("name"):
+                    entry["tool_name"] = str(m["name"])
+                if m.get("tool_call_id"):
+                    entry["tool_call_id"] = str(m["tool_call_id"])
             if role == "assistant" and m.get("tool_calls"):
-                entry["tool_calls"] = [
-                    {
+                formatted_calls: list[dict[str, Any]] = []
+                for tc in m["tool_calls"]:
+                    raw_args = tc.get("arguments")
+                    if isinstance(raw_args, dict):
+                        parsed_args = raw_args
+                    elif isinstance(raw_args, str) and raw_args.strip():
+                        try:
+                            loaded = json.loads(raw_args)
+                            parsed_args = loaded if isinstance(loaded, dict) else {}
+                        except Exception:  # noqa: BLE001
+                            parsed_args = {}
+                    else:
+                        parsed_args = {}
+                    call_obj: dict[str, Any] = {
                         "function": {
                             "name": str(tc.get("name") or ""),
-                            "arguments": (
-                                tc.get("arguments")
-                                if isinstance(tc.get("arguments"), dict)
-                                else {}
-                            ),
+                            "arguments": parsed_args,
                         }
                     }
-                    for tc in m["tool_calls"]
-                ]
+                    if tc.get("id"):
+                        call_obj["id"] = str(tc["id"])
+                    formatted_calls.append(call_obj)
+                entry["tool_calls"] = formatted_calls
             ollama_msgs.append(entry)
 
         streaming = _stream_sink_var.get() is not None
+        options: dict[str, Any] = {"temperature": temperature}
+        local_num_ctx = self._resolve_local_num_ctx()
+        if local_num_ctx is not None:
+            options["num_ctx"] = local_num_ctx
+        if max_tokens is not None:
+            options["num_predict"] = int(max_tokens)
         payload: dict[str, Any] = {
             "model": self._model,
             "messages": ollama_msgs,
             "stream": streaming,
-            "options": {"temperature": temperature},
+            "options": options,
         }
-        if max_tokens is not None:
-            payload["options"]["num_predict"] = int(max_tokens)
+        if self._model.split(":")[0].split("/")[-1].startswith("gpt-oss") and getattr(self, "reasoning_effort", None):
+            payload["think"] = self.reasoning_effort
         if tools:
             payload["tools"] = _to_openai_tools(tools)
 

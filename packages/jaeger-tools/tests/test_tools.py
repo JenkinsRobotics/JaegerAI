@@ -77,6 +77,20 @@ def test_tool_registry_progressive_discovery_and_policy_gating(tmp_path: Path) -
     assert [t["name"] for t in cad_matches] == ["cad_export"]
     assert all(t["name"] != "unavailable_tool" for t in reg.list_tools())
 
+    # Unfiltered list_tools() must never silently truncate past 64 registered tools
+    for idx in range(75):
+        reg.register(ToolSpec(
+            name=f"extra_tool_{idx}",
+            description=f"Extra tool {idx}",
+            schema={"type": "object", "properties": {}},
+            handler=lambda _a, i=idx: ToolResult(f"extra_tool_{i}", True, "ok"),
+            read_only=True,
+        ))
+    all_names = [t["name"] for t in reg.list_tools()]
+    assert "extra_tool_74" in all_names
+    assert len(all_names) >= 77
+    assert len(reg.list_tools(limit=10)) == 10
+
     # Safe workspace shell runs cleanly with ZERO prompts
     ok = reg.execute("shell", {"command": "echo JAEGER_OK"})
     assert ok.ok and ok.output == "JAEGER_OK"
@@ -312,4 +326,67 @@ def test_remote_connect_reuses_ssh_config_profile_when_allowlist_starts_empty(tm
     assert saved[0]["hostname"] == "rack-pc-lan"
     assert saved[0]["identity_file"] == ""
     assert any("ClearAllForwardings=yes" in a for a in seen_argvs[0])
+
+
+def test_full_access_allows_host_repo_read_write_edit_and_aliases(tmp_path: Path) -> None:
+    from jaeger_authority import PolicyEngine, UnconfinedSandbox
+    from jaeger_contracts import AutonomyMode
+    from jaeger_tools import ToolRegistry, register_builtin_tools
+
+    ws = tmp_path / "jaeger_ws"
+    other_repo = tmp_path / "sibling_repo"
+    ws.mkdir()
+    other_repo.mkdir()
+    target_file = other_repo / "app.py"
+
+    reg = ToolRegistry(
+        workspace=ws,
+        policy=PolicyEngine(),
+        sandbox=UnconfinedSandbox(),
+        autonomy_mode=AutonomyMode.FULL_ACCESS,
+    )
+    register_builtin_tools(reg, workspace=ws, include_macos=False)
+
+    # Writing outside workspace works in FULL_ACCESS for authenticated owner
+    w = reg.execute("write_file", {"file_path": str(target_file), "content": "x = 1\n"})
+    assert w.ok, w.error
+
+    # Reading outside workspace works in FULL_ACCESS
+    r = reg.execute("read_file", {"file_path": str(target_file)})
+    assert r.ok and "x = 1" in r.output
+
+    # Editing via old_string/new_string aliases works cleanly
+    e = reg.execute("edit_file", {"file_path": str(target_file), "old_string": "x = 1", "new_string": "x = 42"})
+    assert e.ok, e.error
+    assert target_file.read_text(encoding="utf-8") == "x = 42\n"
+
+    # Secret stores (~/.ssh) remain strictly denied even in FULL_ACCESS
+    denied = reg.execute("read_file", {"path": str(Path.home() / ".ssh" / "id_ed25519")})
+    assert not denied.ok
+    assert "denied" in (denied.error or "").lower()
+
+
+def test_ssh_backend_resolves_hostname_and_remote_note_fail_closed(tmp_path: Path) -> None:
+    import pytest
+    from jaeger_tools.remote_exec import RemoteExecError, RemoteHostConfig, RemoteHostRegistry, SSHBackend
+
+    reg = RemoteHostRegistry(tmp_path / "remote_hosts.json")
+    reg.upsert(
+        RemoteHostConfig(
+            alias="rackpc-lan",
+            hostname="rackpc-lan",
+            notes="Imported from ~/.ssh/config (rackpc-lan -> 10.15.0.239), remote=RackPC001",
+            enabled=True,
+        )
+    )
+    backend = SSHBackend(reg)
+    hosts = reg.load()
+    assert backend._resolve_host(hosts, "rackpc-lan") is not None
+    assert backend._resolve_host(hosts, "RACKPC-LAN") is not None
+    assert backend._resolve_host(hosts, "RackPC001") is not None
+    assert backend._resolve_host(hosts, "unknown-box") is None
+    with pytest.raises(RemoteExecError) as exc_info:
+        backend.run("uptime", host_alias="unknown-box")
+    assert "rackpc-lan" in str(exc_info.value)
+
 

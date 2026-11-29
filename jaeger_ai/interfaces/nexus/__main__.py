@@ -1,6 +1,6 @@
 """Jaeger AI in its own NexusUI window: `python -m jaeger_ai.interfaces.nexus` (`--browser` serves the same screen).
 
-Beside the Swift Mac app and the WebUI (:8790), not instead of them. It talks to the running Gateway (:33418);
+The default local WebUI and native screen. It talks to the running Gateway (:33418);
 start that first (`./jaeger start`, or Start Jaeger stack… in the menu). The screen is built from web/ into
 ~/.cache/jaeger/nexus-ui/dist (outside the repo) on first run or with --build.
 """
@@ -31,10 +31,20 @@ def build():
     subprocess.run([npm, 'run', 'build', '--', '--outDir', str(serve.SCREEN), '--emptyOutDir'], cwd=WEB, check=True)
 
 
+def build_workspace():
+    ui = WEB.parents[1] / 'ui'
+    npm = shutil.which('npm') or sys.exit('Building workspace pages needs Node (npm).')
+    if not (ui / 'node_modules').is_dir():
+        subprocess.run([npm, 'ci', '--no-audit', '--no-fund'], cwd=ui, check=True)
+    subprocess.run([npm, 'exec', '--', 'vite', 'build', '--configLoader', 'runner',
+                    '--base', '/workspace-bundle/', '--outDir', str(serve.SCREEN / 'workspace-bundle'),
+                    '--emptyOutDir'], cwd=ui, check=True)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument('--browser', action='store_true', help='serve the screen for a browser instead of opening a window')
-    p.add_argument('--port', type=int, default=None, help='screen port (default 8795 with --browser, any free port otherwise)')
+    p.add_argument('--port', type=int, default=None, help='screen port (default 8798 with --browser, any free port otherwise)')
     p.add_argument('--gateway', help='Gateway URL (default http://127.0.0.1:33418)')
     p.add_argument('--open', metavar='LINK', help='open a jaeger:// deep link (jaeger://conversation/<id>, jaeger://notifications)')
     p.add_argument('--build', action='store_true', help='rebuild the screen first')
@@ -42,6 +52,8 @@ def main(argv=None):
     a = p.parse_args(argv)
     if a.build or not (serve.SCREEN / 'index.html').is_file():
         build()
+    if a.build or not (serve.SCREEN / "workspace-bundle/index.html").is_file():
+        build_workspace()
 
     gw = Gateway(a.gateway)
     bridge = Bridge(gw)
@@ -51,12 +63,14 @@ def main(argv=None):
     bridge.start()
     mon = shell.Monitors(gw)
     actions = shell.Actions(gw, mon, bridge)
-    port = a.port if a.port is not None else (8795 if a.browser else 0)
+    port = a.port if a.port is not None else (int(os.environ.get('JAEGER_NEXUS_PORT') or 8798) if a.browser else 0)
     screen = serve.Screen(bridge, actions, {'name': 'Jaeger', 'title': 'Jaeger AI', 'suggestions': SUGGEST,
                                             'gateway': gw.url, 'webui': shell.WEBUI, 'faces': faces.faces(),
                                             'company': os.environ.get('JAEGER_COMPANY', '')}, port).start()
     try: screen.wear(shell.load().get('face') or 'jaeger')
     except ValueError: screen.wear('jaeger')   # the saved face's pack is gone
+    mon.webui_url = screen.url.rstrip('/')
+    screen.config['webui'] = mon.webui_url
     mon.start()
     if a.open:
         screen.open_link(a.open)

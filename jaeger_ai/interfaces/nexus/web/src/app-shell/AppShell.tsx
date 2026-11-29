@@ -67,23 +67,30 @@ export function AppShell({ id, brand, sections, current, onSelect, tools, settin
 }) {
   const [rail, setRail] = useState(() => remembered(`nx-shell-${id}-rail`, false));
   const toggle = () => { setRail(!rail); remember(`nx-shell-${id}-rail`, !rail); };
-  const mark = typeof brand.mark === 'string' ? <img src={brand.mark} alt="" /> : brand.mark;
+  const [drawer, setDrawer] = useState(false);
+  const select = (item: string) => { setDrawer(false); onSelect?.(item); };
   const avatar = typeof profile?.avatar === 'string' ? <img src={profile.avatar} alt="" /> : profile?.avatar ?? profile?.name.slice(0, 1);
   return (
-    <div className="nx-app">
-      <aside className={`nx-sidebar${rail ? ' nx-collapsed' : ''}`} aria-label={`${brand.name}${brand.suffix ? ` ${brand.suffix}` : ''} sidebar`}>
-        <button type="button" className="nx-brand" aria-expanded={!rail} title={rail ? 'Expand sidebar' : 'Collapse sidebar'} onClick={toggle}>
-          {mark ? <span className="nx-mark" aria-hidden="true">{mark}</span> : null}
-          <span className="nx-wordmark"><b>{brand.name}</b>{brand.suffix ? <i>{brand.suffix}</i> : null}</span>
+    <div className="nx-app" data-drawer={drawer} data-sidebar-closed={rail}>
+      {!drawer && <button className="nx-drawer-toggle" aria-label="Open navigation" aria-controls="nexus-navigation"
+        aria-expanded={drawer} onClick={() => setDrawer(true)}><Icon name="sidebar" /></button>}
+      {drawer && <button className="nx-drawer-shade" aria-label="Dismiss navigation" onClick={()=>setDrawer(false)} />}
+      <aside id="nexus-navigation" className="nx-sidebar" aria-label={`${brand.name}${brand.suffix ? ` ${brand.suffix}` : ''} sidebar`}>
+        <button type="button" className="nx-nav-switch inside" aria-label="Close navigation" title="Close navigation"
+          aria-controls="nexus-navigation" aria-expanded={true} onClick={() => {
+            if (window.matchMedia('(max-width: 680px)').matches) setDrawer(false);
+            else toggle();
+          }}>
+          <b>{brand.name}</b><Icon name="sidebar" />
         </button>
         <div className="nx-sidebar-body">
-          <div className="nx-sections">{sections.map(s => <Section key={s.id} id={id} section={s} current={current} onSelect={onSelect} />)}</div>
+          <div className="nx-sections">{sections.map(s => <Section key={s.id} id={id} section={s} current={current} onSelect={select} />)}</div>
         </div>
         <div className="nx-sidebar-footer">
-          {tools?.length ? <div className="nx-tools">{tools.map(t => <Row key={t.id} item={t} current={t.id === current} onSelect={onSelect} />)}</div> : null}
+          {tools?.length ? <div className="nx-tools">{tools.map(t => <Row key={t.id} item={t} current={t.id === current} onSelect={select} />)}</div> : null}
           {settings || apps ? <div className="nx-settings">
-            {settings ? <Row item={settings} current={settings.id === current} onSelect={onSelect} /> : null}
-            {apps ? <Row item={apps} current={apps.id === current} onSelect={onSelect} /> : null}
+            {settings ? <Row item={settings} current={settings.id === current} onSelect={select} /> : null}
+            {apps ? <Row item={apps} current={apps.id === current} onSelect={select} /> : null}
           </div> : null}
           {profile ? <div className="nx-profile" title={`${profile.name}${profile.detail ? ` · ${profile.detail}` : ''}`}>
             <span className="nx-avatar" aria-hidden="true">{avatar}</span>
@@ -91,7 +98,13 @@ export function AppShell({ id, brand, sections, current, onSelect, tools, settin
           </div> : null}
         </div>
       </aside>
-      <main className="nx-main">{children}</main>
+      <main className="nx-main">
+        {rail && <button type="button" className="nx-nav-switch outside" aria-label="Open navigation"
+          aria-expanded={!rail} aria-controls="nexus-navigation" onClick={toggle}>
+          <b>{brand.name}</b><Icon name="sidebar" />
+        </button>}
+        {children}
+      </main>
       {status ? <footer className="nx-status" role="status">
         <i className="nx-dot" data-connection={status.connection ?? 'local'} /><span className="nx-status-name">{status.name}</span>
         <span className="nx-status-message">{status.message ?? ''}</span>

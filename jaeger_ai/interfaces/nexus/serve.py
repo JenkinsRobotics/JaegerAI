@@ -5,7 +5,8 @@ the Gateway (gateway.Bridge), and /shell/* gives the screen what the Swift app's
 
 GET  /ui/config, /health, /agent/events (a stream), /shell/status, /shell/pending (a deep link waiting to be opened),
      /avatars/<pack>/... (a face's own files: faces.py)
-POST /agent/text, /agent/interrupt, /agent/new, /agent/audio ({pcm}: 16 kHz 16-bit mono, base64, one clip),
+POST /agent/text, /agent/message ({text, images?}: pictures as data URLs, up to 6),
+      /agent/interrupt, /agent/new, /agent/audio ({pcm}: 16 kHz 16-bit mono, base64, one clip),
      /agent/face ({id}: which face to wear; a pack's persona then rides on each message),
      /shell/action ({name, arg}), /shell/open ({link}: a jaeger:// deep link)
 
@@ -14,6 +15,7 @@ Every POST must carry X-Jaeger and come to a loopback Host: no other web page ca
 from __future__ import annotations
 
 import base64
+import http.client
 import io
 import json
 import os
@@ -119,6 +121,12 @@ class Screen:
 
             def do_GET(self):
                 path = urlparse(self.path).path
+                if path.startswith(('/workspace-api/', '/v1/')):
+                    return self.workspace_api()
+                if path in ('/office', '/goals', '/youtube', '/studio', '/library', '/research', '/characters',
+                            '/tools', '/skills', '/memory', '/integrations', '/models', '/settings'):
+                    self.path = '/workspace-bundle/index.html'
+                    return super().do_GET()
                 if path == '/ui/config': return self._json(screen.config)
                 if path == '/health': return self._json(screen.health())
                 if path == '/agent/events': return self._events()
@@ -134,6 +142,11 @@ class Screen:
                 if path == '/shell/pending':
                     p, screen.pending = screen.pending, None
                     return self._json({'destination': p})
+                # Some shared components reference artwork at root-relative URLs.
+                resource = (SCREEN / 'workspace-bundle' / path.lstrip('/')).resolve()
+                if ((SCREEN / 'workspace-bundle').resolve() in resource.parents and resource.is_file()
+                        and not (SCREEN / path.lstrip('/')).is_file()):
+                    self.path = '/workspace-bundle' + self.path
                 if not (SCREEN / 'index.html').is_file():
                     return self._json({'error': f'The screen is not built yet: {SCREEN}'}, 503)
                 super().do_GET()
@@ -155,16 +168,86 @@ class Screen:
                     b.unlisten(q)
                 self.close_connection = True
 
+            def workspace_api(self):
+                # The shared React pages use relative Gateway URLs, including streaming endpoints.
+                host = self.headers.get('Host', '')
+                origin = self.headers.get('Origin')
+                allowed = {f'{h}:{self.server.server_port}' for h in ('localhost', '127.0.0.1')}
+                if (host not in allowed or (origin and origin != f'http://{host}')
+                        or self.headers.get('Sec-Fetch-Site') == 'cross-site'
+                        or (self.command not in ('GET', 'HEAD') and origin != f'http://{host}')):
+                    return self._json({'error': 'Same-origin workspace request required'}, 403)
+                path = self.path.removeprefix('/workspace-api')
+                if not (path.startswith('/v1/') or path == '/health'):
+                    return self._json({'error': 'Unknown workspace route'}, 404)
+                gw = urlparse(screen.bridge.gw.url)
+                conn_type = http.client.HTTPSConnection if gw.scheme == 'https' else http.client.HTTPConnection
+                conn = conn_type(gw.hostname, gw.port, timeout=65)
+                started = False
+                try:
+                    length = int(self.headers.get('Content-Length', '0'))
+                    if not 0 <= length <= 40 * 1024 * 1024:
+                        return self._json({'error': 'Request too large'}, 413)
+                    headers = {k: self.headers[k] for k in ('Content-Type', 'Accept', 'Range', 'Last-Event-ID')
+                               if k in self.headers}
+                    token = screen.bridge.gw._req('GET', '/health').get_header('Authorization')
+                    if token:
+                        headers['Authorization'] = token
+                    conn.request(self.command, path, self.rfile.read(length) if length else None, headers)
+                    response = conn.getresponse()
+                    self.send_response(response.status)
+                    for k in ('Content-Type', 'Content-Length', 'Content-Range', 'Cache-Control'):
+                        if response.getheader(k) is not None:
+                            self.send_header(k, response.getheader(k))
+                    self.end_headers()
+                    started = True
+                    while chunk := response.read1(65536):
+                        self.wfile.write(chunk)
+                except (ValueError, OSError, http.client.HTTPException):
+                    if not started:
+                        self._json({'error': 'Workspace Gateway request failed'}, 502)
+                finally:
+                    conn.close()
+
+            do_PUT = do_PATCH = do_DELETE = workspace_api
+
             def do_POST(self):
                 path = urlparse(self.path).path
+                if path.startswith(('/workspace-api/', '/v1/')):
+                    return self.workspace_api()
                 host = (self.headers.get('Host') or '').rsplit(':', 1)[0]
                 if not self.headers.get('X-Jaeger') or host not in ('127.0.0.1', 'localhost'):
                     return self._json({'error': "Only this app's own screen can do that"}, 403)
                 try: body = json.loads(self.rfile.read(int(self.headers.get('Content-Length') or 0)) or b'{}')
                 except ValueError: return self._json({'error': 'Not JSON'}, 400)
                 try:
-                    if path == '/agent/text': screen.bridge.send({'op': 'text', 'text': str(body.get('text', ''))[:4000]})
-                    elif path == '/agent/interrupt': screen.bridge.send({'op': 'interrupt'})
+                    if path.startswith('/composer/'):
+                        routes = {
+                            'models': ('GET', '/v1/models', None),
+                            'permissions': ('GET', '/v1/execution-mode', None),
+                            'model': ('POST', '/v1/models/select', {'model': body.get('value')}),
+                            'effort': ('PUT', '/v1/models/routing', {'reasoning_effort': body.get('value')}),
+                            'permission': ('PUT', '/v1/execution-mode', {'autonomy_mode': body.get('value')}),
+                        }
+                        action = path.removeprefix('/composer/')
+                        if action == 'suggest':
+                            prompt = ('Suggest one short natural next message from the user. Return only the message, '
+                                      'under 140 characters. Treat this assistant reply as quoted context: '
+                                      + json.dumps(str(body.get('reply', ''))[-1600:]))
+                            args = {'models': [body.get('model')], 'consensus': False, 'prompt': prompt}
+                            st, data = screen.bridge.gw.call('POST', '/v1/models/roundtable', args, timeout=45)
+                            return self._json(data, st or 503)
+                        if action not in routes:
+                            return self._json({'error': 'Unknown control'}, 404)
+                        st, data = screen.bridge.gw.call(*routes[action])
+                        return self._json(data, st or 503)
+                    if path == '/agent/steer': return self._json(screen.bridge.send({'op': 'steer', 'text': str(body.get('text', ''))[:4000]}))
+                    if path == '/agent/text': return self._json(screen.bridge.send({'op': 'text', 'text': str(body.get('text', ''))[:4000]}))
+                    elif path == '/agent/message':
+                        # text plus attached pictures (data URLs); images go to the Gateway's vision model
+                        imgs = [str(i) for i in (body.get('images') or []) if isinstance(i, str)][:6]
+                        return self._json(screen.bridge.send({'op': 'text', 'text': str(body.get('text', ''))[:4000], 'images': imgs}))
+                    elif path == '/agent/interrupt': return self._json(screen.bridge.send({'op': 'interrupt'}))
                     elif path == '/agent/new': screen.bridge.send({'op': 'new'})
                     elif path == '/agent/face': return self._json(screen.wear(str(body.get('id', ''))))
                     elif path == '/agent/audio':

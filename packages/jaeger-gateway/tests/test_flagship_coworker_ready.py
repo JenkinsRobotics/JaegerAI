@@ -177,8 +177,8 @@ async def test_gateway_hybrid_routing_onboarding_and_briefing(tmp_path: Path) ->
             assert el_data["execution_mode"]["elevated"] is True
             assert el_data["execution_mode"]["autonomy_mode"] == "full_access"
             assert el_data["execution_mode"]["sandbox"] == "unconfined"
-            # Destructive safety still blocks rm -rf even in elevated mode
-            blocked = rt.tools.execute("shell", {"command": "rm -rf /tmp/definitely_not_real"})
+            # Destructive safety still blocks non-scratch rm -rf even in elevated mode
+            blocked = rt.tools.execute("shell", {"command": "rm -rf /Users/definitely_not_real/workspace_data"})
             assert not blocked.ok
             el_off = await client.post("/v1/cognition/autonomy", json={"elevated": False})
             assert (await el_off.json())["execution_mode"]["elevated"] is False

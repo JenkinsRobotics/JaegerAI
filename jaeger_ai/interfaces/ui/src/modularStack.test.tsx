@@ -147,6 +147,125 @@ describe("100% Modular @jaeger/ui-* Frontend Stack", () => {
     render(<JaegerApp />);
     expect(screen.getByTestId("jaeger-modular-app")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Chat" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Approval mode" })).toBeTruthy();
+    vi.unstubAllGlobals();
+  });
+
+  it("@jaeger/ui-features: switches approval mode via composer popover and PUT /v1/execution-mode", async () => {
+    window.localStorage.clear();
+    const calls: Array<{ url: string; method: string; body?: string }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method || "GET";
+        calls.push({ url, method, body: typeof init?.body === "string" ? init.body : undefined });
+        if (url.includes("/v1/execution-mode") && method === "PUT") {
+          const parsed = JSON.parse(String(init?.body || "{}"));
+          return {
+            ok: true,
+            json: async () => ({ ok: true, autonomy_mode: parsed.autonomy_mode, elevated: parsed.autonomy_mode === "full_access" }),
+          };
+        }
+        return {
+          ok: true,
+          json: async () => ({ sessions: [], tools: [], workflows: [], facts: [], models: [], all_green: true, autonomy_mode: "workspace_sandbox" }),
+        };
+      }),
+    );
+    render(<JaegerApp />);
+    fireEvent.click(screen.getByRole("button", { name: "Approval mode" }));
+    expect(screen.getByText("How should Jaeger actions be approved?")).toBeTruthy();
+    expect(screen.getByText("Ask for approval")).toBeTruthy();
+    expect(screen.getByText("Full access")).toBeTruthy();
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Full access/i }));
+    await vi.waitFor(() => {
+      expect(calls.some((c) => c.url.includes("/v1/execution-mode") && c.method === "PUT" && c.body?.includes("full_access"))).toBe(true);
+    });
+    // Clicking "+ New Topic" starts a fresh non-destructive context on the continuous thread
+    fireEvent.click(screen.getByRole("button", { name: /New Topic/i }));
+    await vi.waitFor(() => {
+      expect(calls.some((c) => c.url.includes("/reset") && c.method === "POST")).toBe(true);
+    });
+    expect(await screen.findByText(/Fresh topic started/i)).toBeTruthy();
+    vi.unstubAllGlobals();
+  });
+
+  it("@jaeger/ui-features: queues, steers, and stops while Jaeger is actively running", async () => {
+    window.localStorage.clear();
+    const calls: Array<{ url: string; method: string; body?: string }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method || "GET";
+        calls.push({ url, method, body: typeof init?.body === "string" ? init.body : undefined });
+        if (url.includes("/v1/chat/session")) {
+          return { ok: true, json: async () => ({ session: { session_id: "sess-busy" } }) };
+        }
+        if (url.includes("/messages")) {
+          return { ok: true, json: async () => ({ messages: [], has_older: false, after_seq: 0 }) };
+        }
+        if (url.includes("/v1/sessions/sess-busy/events")) {
+          return await new Promise<Response>((_, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+          });
+        }
+        if (url.includes("/v1/sessions/sess-busy/queue") && method === "GET") {
+          return { ok: true, json: async () => ({ ok: true, active: true, queue: [] }) };
+        }
+        if (url.includes("/v1/sessions/sess-busy/runs") && method === "POST") {
+          const parsed = JSON.parse(String(init?.body || "{}"));
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              request_id: parsed.request_id || "req_q1",
+              status: "queued",
+              queue: [{ request_id: parsed.request_id || "req_q1", prompt: parsed.prompt }],
+            }),
+          };
+        }
+        if (url.includes("/v1/sessions/sess-busy/steer") && method === "POST") {
+          return { ok: true, json: async () => ({ ok: true, steered: true }) };
+        }
+        if (url.includes("/v1/sessions/sess-busy/cancel") && method === "POST") {
+          return { ok: true, json: async () => ({ ok: true, cancelled: true }) };
+        }
+        return { ok: true, json: async () => ({ sessions: [], tools: [], workflows: [], facts: [], models: [], all_green: true }) };
+      }),
+    );
+
+    render(<JaegerApp />);
+    // Wait until session is ready and active run is detected from /queue
+    const queueBtn = await screen.findByRole("button", { name: "Queue" });
+    const steerBtn = screen.getByRole("button", { name: "Steer" });
+    const stopBtn = screen.getByRole("button", { name: "Stop" });
+    expect(queueBtn).toBeTruthy();
+    expect(steerBtn).toBeTruthy();
+    expect(stopBtn).toBeTruthy();
+
+    // Composer stays unlocked while running: queue a follow-up message
+    const box = screen.getByLabelText("Message Jaeger");
+    fireEvent.change(box, { target: { value: "Check RackPC next" } });
+    fireEvent.click(queueBtn);
+    await vi.waitFor(() => {
+      expect(calls.some((c) => c.url.includes("/runs") && c.body?.includes("Check RackPC next"))).toBe(true);
+    });
+    expect(await screen.findByText("Check RackPC next")).toBeTruthy();
+
+    // Send a live steer mid-run
+    fireEvent.change(box, { target: { value: "Use port 8790 instead" } });
+    fireEvent.click(steerBtn);
+    await vi.waitFor(() => {
+      expect(calls.some((c) => c.url.includes("/steer") && c.body?.includes("Use port 8790 instead"))).toBe(true);
+    });
+
+    // Click Stop to cancel active run cleanly
+    fireEvent.click(stopBtn);
+    await vi.waitFor(() => {
+      expect(calls.some((c) => c.url.includes("/cancel") && c.method === "POST")).toBe(true);
+    });
     vi.unstubAllGlobals();
   });
 
@@ -257,5 +376,71 @@ describe("100% Modular @jaeger/ui-* Frontend Stack", () => {
     expect(screen.getByText("Open Studio")).toBeTruthy();
     fireEvent.click(screen.getByText("Safe Dry-Run"));
     expect(onDryRun).toHaveBeenCalled();
+  });
+
+  it("@jaeger/ui-features: attaches non-image files, enables attachment-only send, and renders modular workspace pages", async () => {
+    window.localStorage.clear();
+    window.history.pushState(null, "", "/");
+    const calls: Array<{ url: string; method: string; body?: string }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method || "GET";
+        calls.push({ url, method, body: typeof init?.body === "string" ? init.body : undefined });
+        if (url.includes("/v1/chat/session")) {
+          return { ok: true, json: async () => ({ session: { session_id: "sess-attach" } }) };
+        }
+        if (url.includes("/messages")) {
+          return { ok: true, json: async () => ({ messages: [], has_older: false, after_seq: 0 }) };
+        }
+        if (url.includes("/v1/sessions/sess-attach/events")) {
+          return await new Promise<Response>((_, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+          });
+        }
+        if (url.includes("/v1/sessions/sess-attach/queue")) {
+          return { ok: true, json: async () => ({ ok: true, active: false, queue: [] }) };
+        }
+        if (url.includes("/v1/sessions/sess-attach/runs") && method === "POST") {
+          return { ok: true, json: async () => ({ ok: true, request_id: "req_att1", status: "queued" }) };
+        }
+        if (url.includes("/v1/mcp/servers")) {
+          return { ok: true, json: async () => ({ servers: [{ name: "aether_studio", transport: "streamable_http", connected: true, tools_count: 17 }] }) };
+        }
+        return { ok: true, json: async () => ({ sessions: [], tools: [], workflows: [], facts: [], models: [], all_green: true }) };
+      }),
+    );
+
+    render(<JaegerApp />);
+    const fileInput = await screen.findByLabelText("Choose files or images to attach");
+    const sampleFile = new File(["print('hello jaeger')\n"], "servo_controller.py", { type: "text/x-python" });
+    fireEvent.change(fileInput, { target: { files: [sampleFile] } });
+
+    expect(await screen.findByText("servo_controller.py")).toBeTruthy();
+
+    // Send button is enabled even with empty prompt when a file is attached
+    const sendBtn = screen.getByRole("button", { name: "Send" });
+    expect((sendBtn as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(sendBtn);
+
+    await vi.waitFor(() => {
+      expect(
+        calls.some(
+          (c) =>
+            c.url.includes("/v1/sessions/sess-attach/runs") &&
+            c.method === "POST" &&
+            c.body?.includes("servo_controller.py"),
+        ),
+      ).toBe(true);
+    });
+
+    // Navigate to modular Integrations page and verify Jenkins Robotics preset + live server render
+    fireEvent.click(screen.getByRole("link", { name: "Integrations" }));
+    expect(await screen.findByText("Integrations & MCP Servers")).toBeTruthy();
+    expect(await screen.findByText("Aether Studio & Aether-CAD")).toBeTruthy();
+    expect(await screen.findByText("Connected (17)")).toBeTruthy();
+
+    vi.unstubAllGlobals();
   });
 });

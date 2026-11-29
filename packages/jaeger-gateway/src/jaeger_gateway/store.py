@@ -1003,6 +1003,330 @@ class GatewayStore:
                 (status, time.time(), session_id),
             )
 
+    @staticmethod
+    def _extract_topic_bullets(
+        conn: sqlite3.Connection,
+        session_id: str,
+        *,
+        after_id: int,
+        upto_id: int,
+        max_items: int = 6,
+    ) -> list[str]:
+        """Extract concise user-intent topic snippets (never old assistant refusal walls)."""
+        if upto_id <= after_id:
+            return []
+        rows = conn.execute(
+            """SELECT content FROM messages
+               WHERE session_id = ? AND role = 'user' AND id > ? AND id <= ?
+               ORDER BY id DESC LIMIT ?""",
+            (session_id, after_id, upto_id, max_items * 3),
+        ).fetchall()
+        topics: list[str] = []
+        seen: set[str] = set()
+        for r in reversed(rows):
+            raw = " ".join(str(r["content"] or "").split()).strip()
+            if not raw or raw.startswith(("/reset", "/health")):
+                continue
+            snippet = raw[:140] + ("…" if len(raw) > 140 else "")
+            key = snippet.lower()
+            if key not in seen:
+                seen.add(key)
+                topics.append(snippet)
+        return topics[-max_items:]
+
+    @staticmethod
+    def _merge_rolling_digest(existing: Any, additions: Sequence[str], *, cap: int = 8) -> list[str]:
+        merged: list[str] = []
+        seen: set[str] = set()
+        prior = existing if isinstance(existing, list) else []
+        for item in [*prior, *additions]:
+            text = " ".join(str(item or "").split()).strip()
+            if not text:
+                continue
+            key = text.lower()
+            if key not in seen:
+                seen.add(key)
+                merged.append(text[:160])
+        return merged[-cap:]
+
+    def reset_session_context(
+        self,
+        session_id: str,
+        *,
+        reason: str = "owner_requested",
+        runtime_signature: Mapping[str, Any] | None = None,
+        upto_id: int | None = None,
+    ) -> dict[str, Any]:
+        """Mark a non-destructive context boundary for ``session_id``.
+
+        Older messages remain stored and searchable in SQLite/FTS5, while new turns
+        start with a clean conversation context after ``context_reset_after_id`` plus
+        a compact user-topic rolling digest for continuity.
+        """
+        now = time.time()
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT metadata_json FROM sessions WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+            if row is None:
+                if session_id == MAIN_CHAT_SESSION_ID:
+                    conn.execute(
+                        """INSERT OR IGNORE INTO sessions(
+                            session_id, title, workspace, status, metadata_json, created_at, updated_at
+                        ) VALUES (?, 'Jaeger Chat', '', 'idle', '{}', ?, ?)""",
+                        (MAIN_CHAT_SESSION_ID, now, now),
+                    )
+                    meta: dict[str, Any] = {}
+                else:
+                    raise KeyError(f"session not found: {session_id}")
+            else:
+                meta = json.loads(row["metadata_json"] or "{}")
+            max_row = conn.execute(
+                "SELECT COALESCE(MAX(id), 0) AS max_id, COUNT(*) AS total FROM messages WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+            max_id = int(max_row["max_id"] or 0)
+            target_id = min(max_id, int(upto_id)) if upto_id is not None else max_id
+            total_messages = int(max_row["total"] or 0)
+            prev_reset = int(meta.get("context_reset_after_id") or 0)
+            reset_count = int(meta.get("context_reset_count") or 0) + 1
+            new_topics = self._extract_topic_bullets(conn, session_id, after_id=prev_reset, upto_id=target_id)
+            meta["rolling_digest"] = self._merge_rolling_digest(meta.get("rolling_digest"), new_topics)
+            meta["context_reset_after_id"] = target_id
+            meta["context_reset_at"] = now
+            meta["context_reset_reason"] = str(reason or "owner_requested")[:120]
+            meta["context_reset_count"] = reset_count
+            if runtime_signature is not None:
+                meta["last_runtime_signature"] = dict(runtime_signature)
+            conn.execute(
+                "UPDATE sessions SET metadata_json = ?, status = 'idle', updated_at = ? WHERE session_id = ?",
+                (json.dumps(meta, default=str), now, session_id),
+            )
+        return {
+            "ok": True,
+            "session_id": session_id,
+            "context_reset_after_id": target_id,
+            "previous_reset_after_id": prev_reset,
+            "archived_messages_preserved": total_messages,
+            "context_reset_count": reset_count,
+            "rolling_digest": list(meta["rolling_digest"]),
+            "reset_at": now,
+            "reason": meta["context_reset_reason"],
+        }
+
+    def sync_single_thread_context(
+        self,
+        session_id: str,
+        *,
+        runtime_signature: Mapping[str, Any],
+        idle_gap_s: float = 14400.0,
+        current_prompt: str | None = None,
+        legacy_rollover_threshold: int = 24,
+    ) -> dict[str, Any]:
+        """Automatically keep a single continuous chat thread fresh without manual `/reset`.
+
+        Advances the verbatim context boundary (promoting user topics into ``rolling_digest``
+        while preserving full searchable scrollback) whenever:
+        - Execution/approval mode or sandbox changes (e.g., sandbox -> full_access)
+        - Gateway upgrades to a new commit or tool visibility count changes
+        - User returns after a long idle gap (default 4 hours)
+        - A pre-upgrade thread has accumulated a large legacy backlog with no recorded signature
+        """
+        now = time.time()
+        sig = dict(runtime_signature)
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT metadata_json FROM sessions WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+            if row is None:
+                return {
+                    "reset_after_id": 0,
+                    "rolling_digest": [],
+                    "auto_rolled": False,
+                    "reason": None,
+                }
+            meta = json.loads(row["metadata_json"] or "{}")
+            reset_after = max(0, int(meta.get("context_reset_after_id") or 0))
+            last_sig = meta.get("last_runtime_signature")
+            digest = list(meta.get("rolling_digest") or []) if isinstance(meta.get("rolling_digest"), list) else []
+
+            # Find latest prior message BEFORE the current user prompt just persisted for this turn.
+            recent_rows = conn.execute(
+                """SELECT id, role, content, created_at FROM messages
+                   WHERE session_id = ? AND id > ?
+                   ORDER BY id DESC LIMIT 3""",
+                (session_id, reset_after),
+            ).fetchall()
+            prior_row = None
+            skipped_current = False
+            for r in recent_rows:
+                if (
+                    not skipped_current
+                    and current_prompt is not None
+                    and r["role"] == "user"
+                    and r["content"] == current_prompt
+                ):
+                    skipped_current = True
+                    continue
+                prior_row = r
+                break
+
+            if prior_row is None:
+                if last_sig != sig:
+                    meta["last_runtime_signature"] = sig
+                    conn.execute(
+                        "UPDATE sessions SET metadata_json = ? WHERE session_id = ?",
+                        (json.dumps(meta, default=str), session_id),
+                    )
+                return {
+                    "reset_after_id": reset_after,
+                    "rolling_digest": digest,
+                    "auto_rolled": False,
+                    "reason": None,
+                }
+
+            prior_id = int(prior_row["id"])
+            prior_ts = float(prior_row["created_at"] or 0.0)
+            active_prior_count = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM messages WHERE session_id = ? AND id > ? AND id <= ?",
+                    (session_id, reset_after, prior_id),
+                ).fetchone()[0]
+            )
+
+            roll_reason: str | None = None
+            if isinstance(last_sig, dict) and last_sig:
+                if (
+                    last_sig.get("autonomy_mode") != sig.get("autonomy_mode")
+                    or last_sig.get("sandbox") != sig.get("sandbox")
+                ):
+                    roll_reason = "auto_mode_change"
+                elif (
+                    (last_sig.get("boot_commit") and sig.get("boot_commit") and last_sig.get("boot_commit") != sig.get("boot_commit"))
+                    or (
+                        last_sig.get("tools_visible_count") is not None
+                        and sig.get("tools_visible_count") is not None
+                        and int(last_sig["tools_visible_count"]) != int(sig["tools_visible_count"])
+                    )
+                ):
+                    roll_reason = "auto_runtime_upgrade"
+                elif idle_gap_s > 0 and prior_ts > 0 and (now - prior_ts) >= float(idle_gap_s):
+                    roll_reason = "auto_idle_gap"
+            elif active_prior_count >= max(1, int(legacy_rollover_threshold)):
+                roll_reason = "auto_legacy_rollover"
+
+            if roll_reason is not None:
+                new_topics = self._extract_topic_bullets(conn, session_id, after_id=reset_after, upto_id=prior_id)
+                digest = self._merge_rolling_digest(digest, new_topics)
+                meta["rolling_digest"] = digest
+                meta["context_reset_after_id"] = prior_id
+                meta["context_reset_at"] = now
+                meta["context_reset_reason"] = roll_reason
+                meta["context_reset_count"] = int(meta.get("context_reset_count") or 0) + 1
+                meta["last_runtime_signature"] = sig
+                conn.execute(
+                    "UPDATE sessions SET metadata_json = ?, updated_at = ? WHERE session_id = ?",
+                    (json.dumps(meta, default=str), now, session_id),
+                )
+                return {
+                    "reset_after_id": prior_id,
+                    "rolling_digest": digest,
+                    "auto_rolled": True,
+                    "reason": roll_reason,
+                }
+
+            if last_sig != sig:
+                meta["last_runtime_signature"] = sig
+                conn.execute(
+                    "UPDATE sessions SET metadata_json = ? WHERE session_id = ?",
+                    (json.dumps(meta, default=str), session_id),
+                )
+            return {
+                "reset_after_id": reset_after,
+                "rolling_digest": digest,
+                "auto_rolled": False,
+                "reason": None,
+            }
+
+    def get_rolling_digest(self, session_id: str) -> list[str]:
+        sess = self.get_session(session_id)
+        if not sess:
+            return []
+        meta = sess.get("metadata") or {}
+        raw = meta.get("rolling_digest")
+        return [str(x) for x in raw] if isinstance(raw, list) else []
+
+    def get_context_reset_after_id(self, session_id: str) -> int:
+        sess = self.get_session(session_id)
+        if not sess:
+            return 0
+        meta = sess.get("metadata") or {}
+        try:
+            return max(0, int(meta.get("context_reset_after_id") or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    def count_messages_since_reset(self, session_id: str) -> dict[str, int]:
+        reset_after = self.get_context_reset_after_id(session_id)
+        with self._lock, self._connect() as conn:
+            total = int(
+                conn.execute("SELECT COUNT(*) FROM messages WHERE session_id = ?", (session_id,)).fetchone()[0]
+            )
+            active = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM messages WHERE session_id = ? AND id > ?",
+                    (session_id, reset_after),
+                ).fetchone()[0]
+            )
+        return {"total_messages": total, "active_context_messages": active, "reset_after_id": reset_after}
+
+    def reconcile_stale_requests(self, *, max_age_s: float = 600.0) -> list[str]:
+        """Mark abandoned 'running' requests older than ``max_age_s`` as interrupted."""
+        cutoff = time.time() - max(1.0, float(max_age_s))
+        now = time.time()
+        reconciled: list[str] = []
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT request_id FROM requests WHERE status = 'running' AND updated_at < ?",
+                (cutoff,),
+            ).fetchall()
+            for r in rows:
+                rid = str(r["request_id"])
+                conn.execute(
+                    "UPDATE requests SET status = 'interrupted', result_json = ?, updated_at = ? WHERE request_id = ?",
+                    (
+                        json.dumps({"ok": False, "verdict": "interrupted", "error": "Reconciled stale running request"}),
+                        now,
+                        rid,
+                    ),
+                )
+                reconciled.append(rid)
+        return reconciled
+
+    def health_check(self) -> dict[str, Any]:
+        """Verify SQLite integrity and report WAL / stuck-record counts."""
+        with self._lock, self._connect() as conn:
+            qc = conn.execute("PRAGMA quick_check").fetchone()
+            integrity = str(qc[0]) if qc else "unknown"
+            stuck_jobs = int(
+                conn.execute("SELECT COUNT(*) FROM scheduled_jobs WHERE status = 'claimed'").fetchone()[0]
+            )
+            running_reqs = int(
+                conn.execute("SELECT COUNT(*) FROM requests WHERE status = 'running'").fetchone()[0]
+            )
+        wal_path = Path(f"{self.db_path}-wal")
+        wal_bytes = wal_path.stat().st_size if wal_path.exists() else 0
+        return {
+            "ok": integrity == "ok",
+            "integrity": integrity,
+            "db_bytes": self.db_path.stat().st_size if self.db_path.exists() else 0,
+            "wal_bytes": wal_bytes,
+            "claimed_jobs": stuck_jobs,
+            "running_requests": running_reqs,
+        }
+
     def append_message(
         self,
         session_id: str,

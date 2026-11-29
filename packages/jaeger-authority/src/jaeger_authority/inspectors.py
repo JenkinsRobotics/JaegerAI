@@ -40,8 +40,10 @@ _JAEGER_DENIED_FILENAMES = frozenset({
     "agent-network.json", "droid.json", "mcp.json",
 })
 _PROTECTED_WORKSPACE_SEGMENTS = (".git/hooks", ".git/config", ".jaeger")
+_JAEGER_SAFE_SHELL_SUBDIRS = r"(?:venv|offload|minecraft-server|logs|avatars|runtimes|video-intake)"
 _SENSITIVE_SHELL_RE = re.compile(
-    r"(?:~|\$HOME|/Users/[^/\s]+|/home/[^/\s]+)/\.(?:ssh|aws|gnupg|kube|jaeger(?!/venv(?:/|\b)))\b"
+    rf"(?:~|\$HOME|/Users/[^/\s]+|/home/[^/\s]+)/\.(?:ssh|aws|gnupg|kube|jaeger(?!(?:/{_JAEGER_SAFE_SHELL_SUBDIRS}(?:/|\b))))\b"
+    r"|(?:~|\$HOME|/Users/[^/\s]+|/home/[^/\s]+)/\.jaeger/\S*\.\."
     r"|(?:/etc/(?:passwd|shadow|sudoers))"
     r"|(?:\.git/(?:hooks|config)\b)",
     re.IGNORECASE,
@@ -258,7 +260,11 @@ class BoundaryAndSecretsInspector:
                     resolved == root or root in resolved.parents
                     for root in self._allowed_roots
                 )
-                if not in_ws and not in_tmp and not in_allowed:
+                owner_full_access = (
+                    proposal.autonomy_mode == AutonomyMode.FULL_ACCESS
+                    and is_owner_actor(proposal.actor)
+                )
+                if not in_ws and not in_tmp and not in_allowed and not owner_full_access:
                     return PolicyVerdict(
                         DecisionKind.REQUIRE_APPROVAL,
                         f"Write target {resolved} escapes workspace {ws}.",

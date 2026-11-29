@@ -3,7 +3,7 @@ import { useSyncExternalStore } from "react";
 const defaults = {
   completionAlerts: "Only when unfocused", approvalAlerts: "on", sound: "Default",
   mode: "System", background: "", foreground: "", accent: "Theme default", font: "System",
-  sendShortcut: "Enter", contextUsage: "on", voiceEnabled: "on",
+  predictions: "on", sendShortcut: "Enter", contextUsage: "on", voiceEnabled: "on",
   keepAwake: "off", microphone: "", speechVoice: "", speechLanguage: "",
 };
 type Key = keyof typeof defaults;
@@ -28,18 +28,4 @@ export function useSetting(key: Key): [string, (value: string) => void] {
   }];
 }
 
-export function notifyRunEvent(event: string, tag: string) {
-  if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
-  let title: string;
-  if (event === "approval.requested") {
-    if (readSetting("approvalAlerts") !== "on") return;
-    title = "Jaeger needs your approval";
-  } else if (event === "run.completed") {
-    const when = readSetting("completionAlerts");
-    if (when === "Never" || (when === "Only when unfocused" && document.hasFocus())) return;
-    title = "Jaeger finished your task";
-  } else return;
-  try {
-    new Notification(title, {tag, silent: readSetting("sound") === "Silent"});
-  } catch { /* Some hosts expose Notification but require a service worker. */ }
-}
+export { notifyRunEvent } from "./runNotifications";

@@ -16,7 +16,13 @@ export interface SubmitRunResponse {
 export interface GatewayTransport {
   readonly kind: "http-sse" | "wkwebview" | "vscode";
   listSessions(): Promise<SessionSummary[]>;
-  submitRun(sessionId: string, prompt: string, requestId: string): Promise<SubmitRunResponse>;
+  submitRun(
+    sessionId: string,
+    prompt: string,
+    requestId: string,
+    images?: string[],
+    files?: { name: string; size: number; data: string }[],
+  ): Promise<SubmitRunResponse>;
   resolveApproval(approvalId: string, decision: "approve" | "deny", note?: string): Promise<void>;
   subscribe(
     sessionId: string,
@@ -43,11 +49,22 @@ export class HttpSseTransport implements GatewayTransport {
     return body.sessions ?? [];
   }
 
-  async submitRun(sessionId: string, prompt: string, requestId: string): Promise<SubmitRunResponse> {
+  async submitRun(
+    sessionId: string,
+    prompt: string,
+    requestId: string,
+    images?: string[],
+    files?: { name: string; size: number; data: string }[],
+  ): Promise<SubmitRunResponse> {
     const res = await fetch(`${this.baseUrl}/v1/sessions/${encodeURIComponent(sessionId)}/runs`, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...this.headers },
-      body: JSON.stringify({ prompt, request_id: requestId }),
+      body: JSON.stringify({
+        prompt,
+        request_id: requestId,
+        ...(images?.length ? { images } : {}),
+        ...(files?.length ? { files } : {}),
+      }),
     });
     if (!res.ok) throw new Error(`submitRun failed (${res.status})`);
     return (await res.json()) as SubmitRunResponse;

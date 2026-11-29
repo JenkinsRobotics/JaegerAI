@@ -297,6 +297,36 @@ def _git_reason(args: list[str]) -> str | None:
     return None
 
 
+def _python_reads_stdin_as_data(args: list[str]) -> bool:
+    """Return True only when python3 is invoked to parse stdin as data (-m json.tool or safe -c)."""
+    if not args or "-" in args:
+        return False
+    for idx, tok in enumerate(args):
+        if tok == "-m" and idx + 1 < len(args):
+            return args[idx + 1] in {"json.tool", "json"}
+        if tok == "-c" and idx + 1 < len(args):
+            code = args[idx + 1]
+            if _python_code_evasion(code):
+                return False
+            try:
+                tree = ast.parse(code)
+            except SyntaxError:
+                return False
+            blocked_calls = {
+                "exec", "eval", "compile", "__import__", "system", "popen",
+                "Popen", "run", "call", "check_call", "check_output",
+                "execv", "execve", "execvp", "execvpe", "spawnv", "spawnvp",
+            }
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Call):
+                    fn = node.func
+                    name = fn.id if isinstance(fn, ast.Name) else (fn.attr if isinstance(fn, ast.Attribute) else "")
+                    if name in blocked_calls:
+                        return False
+            return True
+    return False
+
+
 def evasion_reason(command: str, depth: int = 0) -> str | None:
     """Parsed token/pipeline check for remote pipe-to-shell, encoded exec, and Python RCE.
 
@@ -333,8 +363,10 @@ def evasion_reason(command: str, depth: int = 0) -> str | None:
             # Check adjacent pipeline stages (downloader|interpreter or decoder|interpreter)
             for idx in range(len(progs) - 1):
                 left_prog = progs[idx][0]
-                right_prog = progs[idx + 1][0]
+                right_prog, right_args = progs[idx + 1]
                 if left_prog in _DOWNLOADERS and right_prog in _INTERPRETERS:
+                    if right_prog in {"python", "python3"} and _python_reads_stdin_as_data(right_args):
+                        continue
                     return f"pipe-to-shell remote code execution ({left_prog} | {right_prog}) is blocked"
                 if left_prog in _DECODERS and right_prog in _INTERPRETERS:
                     return f"encoded payload piped into interpreter ({left_prog} | {right_prog}) is blocked"
@@ -422,10 +454,12 @@ def _command_reason(tokens: list[str], depth: int) -> str | None:
 
     if name in {"rm", "rmdir", "unlink", "trash"}:
         ops = _operands(args)
-        if name == "rm" and ({"-r", "-R", "--recursive"} & _flags(args)):
-            return "rm -r recursively deletes files"
+        # Allow cleaning explicit non-wildcard subdirectories strictly inside /tmp scratch roots
+        # (e.g. `rm -rf /tmp/ares_frames`) so routine temp cleanup never stalls real tasks.
         if ops and all(_in_scratch(o) for o in ops) and not any(ch in o for o in ops for ch in "*?[{$~"):
             return None
+        if name == "rm" and ({"-r", "-R", "--recursive"} & _flags(args)):
+            return "rm -r recursively deletes files"
         return f"{name} deletes files outside scratch"
 
     if name == "find" and (

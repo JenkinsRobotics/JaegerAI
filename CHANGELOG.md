@@ -3,6 +3,12 @@
 JaegerAI follows pragmatic semver — major.minor.patch — with the
 understanding that pre-1.0 minor bumps may carry breaking changes.
 
+## 1.0.2 — 2026-11-29 — Nexus WebUI and avatar placement
+
+- The source install opens Nexus with `./jaeger open`. Set the avatar above the conversation, beside it, or hidden. The browser remembers the selection.
+- Chat shows streamed replies, collapsible activity, topic navigation, and a browser panel. Workspace pages and Settings reuse the shared UI bundle. Portable Core retains its bundled interface.
+- A neutral Vita character card is available in `examples/character-cards/`. Saved personal cards are excluded from Git by default.
+
 ## 1.0.1 — 2026-11-27 — Cross-Platform Jaeger Core, Public Privacy Hardening & Authorized Task Handling
 
 - **Cross-Platform Jaeger Core Release Installer (`scripts/build-core.py`, `scripts/install-core.py`):** Browser-first portable distribution (`jaeger-core-1.0.1.zip`) verified across **macOS (Apple Silicon & Intel)**, **Linux**, and **Windows x64** on Python 3.11–3.12 with zero Node.js, MLX, or native macOS requirements on the target machine. Starts with a neutral owner profile, isolated `~/.jaeger/core` state, and bundled production WebUI.

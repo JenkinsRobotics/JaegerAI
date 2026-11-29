@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -25,3 +26,12 @@ def test_repo_root_has_zero_runtime_junk() -> None:
 
 def test_no_in_repo_ui_dist() -> None:
     assert not (REPO_ROOT / "jaeger_ai/interfaces/ui/dist").exists()
+
+
+def test_saved_character_cards_stay_out_of_git() -> None:
+    tracked = subprocess.check_output(
+        ["git", "ls-files", "-z", "--", "data/character_cards/", "*.character-card.json"],
+        cwd=REPO_ROOT,
+    ).decode().split("\0")
+    private = [name for name in tracked if name and Path(name).parent != Path("examples/character-cards")]
+    assert not private, f"Keep personal cards local. Publish neutral examples only: {private}"

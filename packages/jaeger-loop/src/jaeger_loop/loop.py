@@ -106,17 +106,32 @@ _CODE_EXTENSIONS = frozenset({
 })
 
 
+def _has_git_repo(workspace: Path | None) -> bool:
+    if workspace is None:
+        return True  # preserve legacy default when workspace is unspecified
+    try:
+        cur = workspace.expanduser().resolve()
+    except Exception:  # noqa: BLE001
+        return False
+    for parent in (cur, *cur.parents):
+        if (parent / ".git").exists():
+            return True
+    return False
+
+
 class PostEditVerificationGuard:
     """Single-shot verification guard ensuring code edits are tested before concluding.
 
     Tracks code-file mutations across a turn and clears the dirty flag whenever
     a verification/shell tool runs. If the model attempts to finish with
     unverified code edits (and a verification tool is available), returns a
-    one-shot verification nudge asking for `git diff` + targeted edge-case tests.
+    one-shot verification nudge asking for targeted edge-case tests (and
+    `git diff` only when inside a git repository).
     """
 
-    def __init__(self, *, max_nudges: int = 1) -> None:
+    def __init__(self, *, max_nudges: int = 1, workspace: Path | None = None) -> None:
         self._max_nudges = max(0, int(max_nudges))
+        self._workspace = workspace
         self.reset()
 
     def reset(self) -> None:
@@ -156,9 +171,15 @@ class PostEditVerificationGuard:
             return None
         self.nudges_used += 1
         files = ", ".join(self.mutated_files[-5:]) or "code files"
+        if _has_git_repo(self._workspace):
+            return (
+                f"You modified code ({files}) since your last test/command run. "
+                "Before giving your final answer, inspect `git diff` and run targeted tests "
+                "(including edge cases) to verify your change works with zero regressions."
+            )
         return (
             f"You modified code ({files}) since your last test/command run. "
-            "Before giving your final answer, inspect `git diff` and run targeted tests "
+            "Before giving your final answer, run targeted tests "
             "(including edge cases) to verify your change works with zero regressions."
         )
 
@@ -347,6 +368,55 @@ class TaskConvergenceController:
         return None
 
 
+_CORE_DIRECT_TOOLS = frozenset({
+    "shell",
+    "read_file",
+    "write_file",
+    "edit_file",
+    "apply_patch",
+    "search_files",
+    "glob",
+    "execute_code",
+    "memory_remember",
+    "memory_recall",
+    "memory_list",
+    "memory_forget",
+    "session_search",
+    "propose_scheduled_job",
+    "list_scheduled_jobs",
+    "manage_scheduled_job",
+    "delegate_task",
+    "web_search",
+    "web_fetch",
+    "self_health",
+    "tool_search",
+    "tool_describe",
+    "tool_call",
+})
+
+_PROGRESSIVE_THRESHOLD = 24
+
+
+def _format_deferred_catalog(deferred_tools: Sequence[Mapping[str, Any]]) -> str:
+    """Compact deterministic listing of deferred tools (Hermes tool_search catalog pattern)."""
+    if not deferred_tools:
+        return ""
+    grouped: dict[str, list[str]] = {}
+    for td in deferred_tools:
+        name = str(td.get("name") or "").strip()
+        if not name:
+            continue
+        prefix = name.split("_", 1)[0] if "_" in name else "other"
+        grouped.setdefault(prefix, []).append(name)
+    lines = [
+        "\nAdditional specialized tools (schemas deferred to save context; use `tool_search`, `tool_describe`, or `tool_call` — or call directly if you know the schema):"
+    ]
+    for grp in sorted(grouped):
+        names = ", ".join(sorted(grouped[grp]))
+        lines.append(f"- {grp}: {names}")
+    return "\n".join(lines)
+
+
 class AgentLoop:
     """Clean, standalone, middleware-composable ExecutionLoopPort."""
 
@@ -365,6 +435,9 @@ class AgentLoop:
         session_id: str = "default",
         name: str = "jaeger_loop",
         verify_after_edit: bool = False,
+        progressive_tools: bool = False,
+        core_tools: Sequence[str] | None = None,
+        workspace: Path | None = None,
     ) -> None:
         self._name = name
         self._model = model
@@ -379,6 +452,65 @@ class AgentLoop:
         self._window = self._resolve_window()
         self._session_id = session_id
         self._verify_after_edit = bool(verify_after_edit)
+        self._progressive_tools = bool(progressive_tools)
+        self._core_tools = frozenset(core_tools) if core_tools is not None else _CORE_DIRECT_TOOLS
+        self._workspace = workspace
+        self._active_tool_order: list[str] = []
+        self._active_tool_set: set[str] = set()
+        self._deferred_catalog_block: str = ""
+        self._init_progressive_tools()
+
+    def _init_progressive_tools(self) -> None:
+        """Partition large tool catalogs into a cache-stable core prefix + append-only tail."""
+        self._active_tool_order = []
+        self._active_tool_set = set()
+        self._deferred_catalog_block = ""
+        if not self._progressive_tools:
+            return
+        all_tools = [t for t in (self._tools.list_tools() or ()) if isinstance(t, Mapping) and t.get("name")]
+        if len(all_tools) <= _PROGRESSIVE_THRESHOLD:
+            return
+        # Ensure bridge tools exist before deferring; if absent, keep all tools direct.
+        all_names = {str(t["name"]) for t in all_tools}
+        if not ({"tool_search", "tool_call"} <= all_names):
+            return
+        core = [t for t in all_tools if str(t["name"]) in self._core_tools]
+        deferred = [t for t in all_tools if str(t["name"]) not in self._core_tools]
+        if not core or not deferred:
+            return
+        for td in sorted(core, key=lambda x: str(x["name"])):
+            nm = str(td["name"])
+            self._active_tool_order.append(nm)
+            self._active_tool_set.add(nm)
+        self._deferred_catalog_block = _format_deferred_catalog(deferred)
+
+    def _model_tool_schemas(self) -> list[Mapping[str, Any]]:
+        """Return model-visible tool schemas (append-only prefix order when progressive is active)."""
+        all_tools = [t for t in (self._tools.list_tools() or ()) if isinstance(t, Mapping) and t.get("name")]
+        if not self._active_tool_order:
+            return all_tools
+        by_name = {str(t["name"]): t for t in all_tools}
+        return [by_name[nm] for nm in self._active_tool_order if nm in by_name]
+
+    def _promote_tools(self, names: Sequence[str], *, max_total: int = 44) -> list[str]:
+        """Append-only promote deferred tools to the tail (preserves LLM prompt KV-cache prefix)."""
+        if not self._active_tool_order:
+            return []
+        added: list[str] = []
+        for nm in names:
+            if len(self._active_tool_order) >= max_total:
+                break
+            clean = str(nm or "").strip()
+            if clean and clean not in self._active_tool_set:
+                self._active_tool_order.append(clean)
+                self._active_tool_set.add(clean)
+                added.append(clean)
+        return added
+
+    def _effective_system_prompt(self) -> str:
+        if self._deferred_catalog_block:
+            return self._system_prompt + self._deferred_catalog_block
+        return self._system_prompt
 
     @property
     def name(self) -> str:
@@ -411,11 +543,11 @@ class AgentLoop:
                 "description": t.get("description", ""),
                 "schema": t.get("schema", {}),
             }
-            for t in self._tools.list_tools()
+            for t in self._model_tool_schemas()
         ]
         schemas = json.dumps(llm_tools, ensure_ascii=False, separators=(",", ":"), default=str)
         used = estimate_compactor_tokens([{"content": prompt}, {"content": schemas}],
-                                         system_prompt=self._system_prompt)
+                                         system_prompt=self._effective_system_prompt())
         min_history_floor = min(int(self._window * 0.20), 2048)
         remaining = max(int(self._window * 0.75) - used, min_history_floor)
         history = []
@@ -464,7 +596,7 @@ class AgentLoop:
 
     def _invoke_model(self, ctx: TurnContext, *, allow_tools: bool = True) -> Mapping[str, Any]:
         def base(c: TurnContext) -> Mapping[str, Any]:
-            tool_schemas = list(self._tools.list_tools()) if allow_tools else []
+            tool_schemas = self._model_tool_schemas() if allow_tools else []
             return self._model.complete(c.messages, tools=tool_schemas)
 
         chain = base
@@ -557,12 +689,16 @@ class AgentLoop:
         self._middlewares = instantiate_middlewares_for_run(saved_middlewares, self._session_id)
         try:
             messages: list[dict[str, Any]] = [
-                {"role": "system", "content": self._system_prompt},
+                {"role": "system", "content": self._effective_system_prompt()},
                 *(dict(message) for message in history),
                 {"role": "user", "content": prompt},
             ]
             ctx = TurnContext(session_id=self._session_id, messages=messages)
-            verify_guard = PostEditVerificationGuard(max_nudges=1) if self._verify_after_edit else None
+            verify_guard = (
+                PostEditVerificationGuard(max_nudges=1, workspace=self._workspace)
+                if self._verify_after_edit
+                else None
+            )
             convergence = TaskConvergenceController(prompt)
             available_tool_names = {
                 str(t.get("name") or "").strip().lower()
@@ -613,6 +749,18 @@ class AgentLoop:
                     self._emit("turn.continued", {"step": step, "slice_steps": slice_steps})
                 self._emit("step.model_start", {"step": step})
                 resp = self._invoke_model(ctx)
+                # A stop or steer can arrive while the provider is producing this reply.
+                # Check before accepting its final answer or dispatching its proposed tools.
+                if mailbox is not None:
+                    incoming = mailbox.drain()
+                    for message in incoming:
+                        if message.priority == MailPriority.ABORT:
+                            self._emit("turn.aborted", {"step": step, "reason": message.content})
+                            return {"verdict": TurnVerdict.LOOP_HALTED.value, "content": f"Aborted: {message.content}",
+                                    "steps": step, "messages": ctx.messages}
+                        ctx.messages.append({"role": "user", "content": f"[STEER] {message.content}"})
+                    if incoming and step < total_steps:
+                        continue
                 content = str(resp.get("content") or "")
                 tool_calls = list(resp.get("tool_calls") or [])
 
@@ -692,13 +840,37 @@ class AgentLoop:
                     )
                     if hint:
                         strategy_hint = hint
+                    if res.ok and t_name in ("tool_search", "tool_describe"):
+                        matched = (res.metadata or {}).get("matched_tools") if isinstance(res.metadata, Mapping) else None
+                        if isinstance(matched, Sequence) and not isinstance(matched, (str, bytes)):
+                            promoted = self._promote_tools(matched)
+                            if promoted:
+                                self._emit("tools.promoted", {"step": step, "tools": promoted})
                     ctx.tool_history.append({"tool": t_name, "arguments": t_args, "ok": res.ok})
                     self._emit("tool.result", {"step": step, "tool": t_name, "ok": res.ok})
+                    raw_tool_text = res.output if res.ok else f"ERROR: {res.error}"
+                    if len(raw_tool_text) > 12_000:
+                        offloader = getattr(self._memory, "offloader", None) if self._memory is not None else None
+                        if offloader is not None and hasattr(offloader, "maybe_offload"):
+                            try:
+                                raw_tool_text, _ = offloader.maybe_offload(t_name, raw_tool_text)
+                            except Exception:  # noqa: BLE001
+                                raw_tool_text = (
+                                    raw_tool_text[:6000]
+                                    + f"\n... [truncated {len(raw_tool_text) - 9000} chars] ...\n"
+                                    + raw_tool_text[-3000:]
+                                )
+                        else:
+                            raw_tool_text = (
+                                raw_tool_text[:6000]
+                                + f"\n... [truncated {len(raw_tool_text) - 9000} chars] ...\n"
+                                + raw_tool_text[-3000:]
+                            )
                     ctx.messages.append({
                         "role": "tool",
                         "name": t_name,
                         "tool_call_id": tc_id,
-                        "content": res.output if res.ok else f"ERROR: {res.error}",
+                        "content": raw_tool_text,
                     })
 
                 if self._reliability is not None and self._reliability.check_loop(ctx.tool_history):

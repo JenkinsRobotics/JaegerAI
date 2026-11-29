@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import binascii
 import json
 import math
 import os
+import re
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -91,6 +94,8 @@ def create_gateway_app(
     cognition_loop: Any = None,
     initiative_engine: Any = None,
     elevated_toggler: Callable[[bool], dict[str, Any]] | None = None,
+    execution_mode_getter: Callable[[], dict[str, Any]] | None = None,
+    execution_mode_setter: Callable[..., dict[str, Any]] | None = None,
     world_model: Any = None,
     identity_store: Any = None,
     avatar_store: Any = None,
@@ -121,6 +126,11 @@ def create_gateway_app(
     static_ui_dir: Path | None = None,
     browser_grant: Callable[[str, str], dict[str, Any]] | None = None,
     browser_stop: Callable[[str], dict[str, Any]] | None = None,
+    session_resetter: Callable[..., dict[str, Any]] | None = None,
+    health_auditor: Callable[[], dict[str, Any]] | None = None,
+    self_healer: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    gateway_restarter: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    on_approval_resolved: Callable[[str, str, str], None] | None = None,
 ) -> web.Application:
     """Create the standalone aiohttp Gateway + optional static WebUI application."""
     policy = auth or GatewayAuthPolicy(allow_loopback_unauthenticated=True)
@@ -176,7 +186,7 @@ def create_gateway_app(
         request[ACTOR_KEY] = decision.actor
         return await handler(request)
 
-    app = web.Application(middlewares=[auth_middleware])
+    app = web.Application(middlewares=[auth_middleware], client_max_size=40 * 1024 * 1024)
 
     async def health(_request: web.Request) -> web.Response:
         extra = await asyncio.to_thread(runtime_info) if runtime_info is not None else {}
@@ -253,6 +263,31 @@ def create_gateway_app(
             return web.json_response({"ok": False, "error": "session not found"}, status=404)
         return web.json_response({"ok": True, "deleted": sid})
 
+    async def reset_session(request: web.Request) -> web.Response:
+        if not _is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Session reset requires owner access."}, status=403)
+        sid = request.match_info["session_id"]
+        guard = _external_session_guard(request, sid)
+        if guard is not None:
+            return guard
+        body: dict[str, Any] = {}
+        if request.can_read_body:
+            try:
+                parsed = await request.json()
+                if isinstance(parsed, dict):
+                    body = parsed
+            except Exception:  # noqa: BLE001
+                body = {}
+        reason = str(body.get("reason") or "owner_http_reset")
+        try:
+            if session_resetter is not None:
+                res = await asyncio.to_thread(session_resetter, sid, reason)
+            else:
+                res = store.reset_session_context(sid, reason=reason)
+        except KeyError:
+            return web.json_response({"ok": False, "error": "session not found"}, status=404)
+        return web.json_response(res)
+
     async def chat_topics(request: web.Request) -> web.Response:
         query = request.query.get("q", "").strip()
         if len(query) > 200:
@@ -295,6 +330,99 @@ def create_gateway_app(
         rows = store.list_messages(scope, limit=61, latest=True, before_id=before, include_presentation=True)
         return web.json_response({"ok": True, "messages": rows[-60:], "has_older": len(rows) > 60, "after_seq": cursor})
 
+    MAX_RUN_IMAGES = 6
+    MAX_RUN_IMAGE_BYTES = 4 * 1024 * 1024   # per image, after base64 decode
+    MAX_RUN_FILES = 6
+    MAX_RUN_FILE_BYTES = 25 * 1024 * 1024   # per file, after base64 decode
+    MAX_INLINE_TEXT_BYTES = 256 * 1024
+    MAX_INLINE_TEXT_CHARS = 6000
+    _TEXT_FILE_EXTS = frozenset({
+        ".txt", ".md", ".markdown", ".json", ".yaml", ".yml", ".toml", ".ini", ".cfg",
+        ".csv", ".tsv", ".log", ".xml", ".html", ".htm", ".css", ".js", ".jsx", ".ts", ".tsx",
+        ".py", ".rs", ".go", ".c", ".cc", ".cpp", ".h", ".hpp", ".ino", ".java", ".kt", ".swift",
+        ".sh", ".zsh", ".bash", ".sql", ".env", ".gitignore", ".dockerfile", ".gcode", ".scad",
+    })
+
+    def _uploads_root() -> Path:
+        raw_db = getattr(store, "_db_path", None)
+        if raw_db and str(raw_db) != ":memory:":
+            base = Path(str(raw_db)).expanduser().resolve().parent / "uploads"
+        else:
+            base = Path(tempfile.gettempdir()) / "jaeger_uploads"
+        base.mkdir(parents=True, exist_ok=True)
+        return base
+
+    def _save_run_files(sid: str, raw: Any) -> list[dict[str, Any]]:
+        """Persist owner-attached chat files safely under uploads/<sid>/ and extract bounded text previews."""
+        if not isinstance(raw, list):
+            return []
+        safe_sid = re.sub(r"[^A-Za-z0-9._-]+", "_", sid or "session")[:80] or "session"
+        session_dir = _uploads_root() / safe_sid
+        session_dir.mkdir(parents=True, exist_ok=True)
+        saved: list[dict[str, Any]] = []
+        stamp = int(time.time() * 1000)
+        for idx, item in enumerate(raw[:MAX_RUN_FILES]):
+            if not isinstance(item, dict):
+                continue
+            orig_name = Path(str(item.get("name") or f"attachment_{idx + 1}")).name
+            safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", orig_name).strip("._") or f"attachment_{idx + 1}"
+            raw_data = str(item.get("data") or item.get("dataUrl") or "").strip()
+            if not raw_data:
+                continue
+            b64_payload = raw_data.split(",", 1)[1] if raw_data.startswith("data:") and "," in raw_data else raw_data
+            b64_payload = b64_payload.strip()
+            if not b64_payload:
+                continue
+            try:
+                file_bytes = base64.b64decode(b64_payload, validate=True)
+            except (ValueError, binascii.Error):
+                continue
+            if not file_bytes or len(file_bytes) > MAX_RUN_FILE_BYTES:
+                continue
+            dest = session_dir / f"{stamp}_{idx}_{safe_name[:120]}"
+            dest.write_bytes(file_bytes)
+            excerpt = ""
+            ext = Path(safe_name).suffix.lower()
+            if len(file_bytes) <= MAX_INLINE_TEXT_BYTES and (ext in _TEXT_FILE_EXTS or b"\x00" not in file_bytes[:4096]):
+                try:
+                    decoded = file_bytes.decode("utf-8")
+                    if decoded.strip():
+                        excerpt = decoded[:MAX_INLINE_TEXT_CHARS]
+                        if len(decoded) > MAX_INLINE_TEXT_CHARS:
+                            excerpt += "\n... [truncated; full file saved on disk]"
+                except UnicodeDecodeError:
+                    excerpt = ""
+            saved.append({
+                "name": orig_name,
+                "size": len(file_bytes),
+                "path": str(dest),
+                "excerpt": excerpt,
+            })
+        return saved
+
+    def _clean_image_list(raw: Any) -> list[str]:
+        """Owner-supplied images for one run: base64 JPEG/PNG payloads, capped in count and size."""
+        if not isinstance(raw, list):
+            return []
+        out: list[str] = []
+        for item in raw[:MAX_RUN_IMAGES]:
+            if not isinstance(item, str):
+                continue
+            data = item.split(",", 1)[1] if item.startswith("data:") and "," in item else item
+            data = data.strip()
+            if not data:
+                continue
+            try:
+                raw_bytes = base64.b64decode(data, validate=True)
+            except (ValueError, binascii.Error):
+                continue
+            if not raw_bytes or len(raw_bytes) > MAX_RUN_IMAGE_BYTES:
+                continue
+            if not (raw_bytes[:3] == b"\xff\xd8\xff" or raw_bytes[:8] == b"\x89PNG\r\n\x1a\n"):
+                continue   # only real JPEG/PNG bytes go to the vision model
+            out.append(base64.b64encode(raw_bytes).decode("ascii"))
+        return out
+
     async def submit_run(request: web.Request) -> web.Response:
         sid = request.match_info["session_id"]
         guard = _external_session_guard(request, sid)
@@ -304,21 +432,125 @@ def create_gateway_app(
             return web.json_response({"ok": False, "error": "session not found"}, status=404)
         body = await request.json()
         prompt = str(body.get("prompt") or "").strip()
-        if not prompt:
+        images = _clean_image_list(body.get("images"))
+        saved_files = _save_run_files(sid, body.get("files"))
+        if not prompt and not images and not saved_files:
             return web.json_response({"ok": False, "error": "prompt is required"}, status=400)
+        if not prompt:
+            if saved_files and images:
+                prompt = "Please inspect the attached images and files."
+            elif saved_files:
+                prompt = "Please inspect the attached file(s)."
+            else:
+                prompt = "Please inspect the attached image(s)."
+        if saved_files:
+            attachment_blocks: list[str] = []
+            for f in saved_files:
+                kb = max(1, round(f["size"] / 1024))
+                header = f"[Attached file: {f['name']} ({kb} KB) — saved at {f['path']}]"
+                if f["excerpt"]:
+                    attachment_blocks.append(f"{header}\n```\n{f['excerpt']}\n```")
+                else:
+                    attachment_blocks.append(header)
+            prompt = f"{prompt}\n\n" + "\n\n".join(attachment_blocks)
         req_id = body.get("request_id")
         strategy = str(body.get("multitask_strategy") or "enqueue")
+        if strategy.strip().lower() == "steer":
+            steer_res = coordinator.steer(sid, prompt)
+            return web.json_response(steer_res, status=202)
         try:
             rid, fut = coordinator.submit(
                 sid, prompt, request_id=req_id, multitask_strategy=strategy,
                 owner_schedule_proposal_allowed=_owner_local_only(request),
+                images=images,
             )
         except (RequestConflictError, RuntimeError) as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=409)
         if body.get("wait"):
             res = await asyncio.to_thread(fut.result, 180.0)
             return web.json_response({"ok": True, "request_id": rid, "result": res})
-        return web.json_response({"ok": True, "request_id": rid, "status": "queued"}, status=202)
+        q_state = coordinator.queue_state(sid)
+        return web.json_response(
+            {
+                "ok": True,
+                "request_id": rid,
+                "status": "queued",
+                "queue": q_state["queue"],
+                "attachments": [{"name": f["name"], "size": f["size"], "path": f["path"]} for f in saved_files],
+            },
+            status=202,
+        )
+
+    async def get_session_queue(request: web.Request) -> web.Response:
+        sid = request.match_info["session_id"]
+        guard = _external_session_guard(request, sid)
+        if guard is not None:
+            return guard
+        if store.get_session(sid) is None:
+            return web.json_response({"ok": False, "error": "session not found"}, status=404)
+        return web.json_response({"ok": True, **coordinator.queue_state(sid)})
+
+    async def steer_session(request: web.Request) -> web.Response:
+        if not _is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Steering requires owner access."}, status=403)
+        sid = request.match_info["session_id"]
+        guard = _external_session_guard(request, sid)
+        if guard is not None:
+            return guard
+        if store.get_session(sid) is None:
+            return web.json_response({"ok": False, "error": "session not found"}, status=404)
+        body = await _strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        prompt = str(body.get("prompt") or "").strip()
+        if not prompt:
+            return web.json_response({"ok": False, "error": "prompt is required"}, status=400)
+        res = coordinator.steer(sid, prompt)
+        return web.json_response(res, status=202)
+
+    async def cancel_queued_run(request: web.Request) -> web.Response:
+        if not _is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Queue management requires owner access."}, status=403)
+        sid = request.match_info["session_id"]
+        guard = _external_session_guard(request, sid)
+        if guard is not None:
+            return guard
+        rid = request.match_info["request_id"]
+        removed = coordinator.cancel_queued(sid, rid)
+        if not removed:
+            return web.json_response({"ok": False, "error": "queued item not found"}, status=404)
+        return web.json_response({"ok": True, "cancelled": rid, **coordinator.queue_state(sid)})
+
+    async def promote_queued_run(request: web.Request) -> web.Response:
+        if not _is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Steering requires owner access."}, status=403)
+        sid = request.match_info["session_id"]
+        guard = _external_session_guard(request, sid)
+        if guard is not None:
+            return guard
+        rid = request.match_info["request_id"]
+        res = coordinator.promote_queued_to_steer(sid, rid)
+        if not res.get("ok"):
+            return web.json_response(res, status=404)
+        return web.json_response(res, status=202)
+
+    async def cancel_active_run(request: web.Request) -> web.Response:
+        if not _is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Cancel requires owner access."}, status=403)
+        sid = request.match_info["session_id"]
+        guard = _external_session_guard(request, sid)
+        if guard is not None:
+            return guard
+        body: dict[str, Any] = {}
+        if request.can_read_body:
+            try:
+                parsed = await request.json()
+                if isinstance(parsed, dict):
+                    body = parsed
+            except Exception:  # noqa: BLE001
+                body = {}
+        reason = str(body.get("reason") or "Stopped by owner")
+        return web.json_response(coordinator.cancel_active(sid, reason=reason))
 
     async def list_scheduled_jobs_route(request: web.Request) -> web.Response:
         if not _owner_local_only(request):
@@ -585,6 +817,11 @@ def create_gateway_app(
         row = store.resolve_approval(aid, decision=decision, note=note, allow_schedule_approval=owner_local)
         if row is None:
             return web.json_response({"ok": False, "error": "approval not found or already resolved"}, status=404)
+        if on_approval_resolved is not None:
+            try:
+                on_approval_resolved(aid, str(row.get("status") or decision), str(row.get("session_id") or ""))
+            except Exception:  # noqa: BLE001
+                pass
         return web.json_response({"ok": True, "approval": row})
 
     async def list_tools(_request: web.Request) -> web.Response:
@@ -1014,6 +1251,8 @@ def create_gateway_app(
         body = await _strict_json_object(request)
         if isinstance(body, web.Response):
             return body
+        if "reasoning_effort" in body and body["reasoning_effort"] not in ("low", "medium", "high"):
+            return web.json_response({"ok": False, "error": "Unsupported thinking effort"}, status=400)
         return web.json_response({"ok": True, **routing_updater(body)})
 
     async def get_onboarding_status(_request: web.Request) -> web.Response:
@@ -1152,8 +1391,8 @@ def create_gateway_app(
         body = await _strict_json_object(request)
         if isinstance(body, web.Response):
             return body
-        if "elevated" in body and not _owner_local_only(request):
-            return web.json_response({"ok": False, "error": "Elevated mode toggle is owner-local only."}, status=403)
+        if ("elevated" in body or "autonomy_mode" in body) and not _owner_local_only(request):
+            return web.json_response({"ok": False, "error": "Execution mode toggle is owner-local only."}, status=403)
         updated = False
         kwargs: dict[str, Any] = {}
         for k in ("enabled", "cooldown_s", "max_actions_per_hour", "active_start_hour", "active_end_hour"):
@@ -1163,7 +1402,9 @@ def create_gateway_app(
         if updated:
             initiative_engine.update_config(**kwargs)
         elevated_res: dict[str, Any] | None = None
-        if "elevated" in body and elevated_toggler is not None:
+        if "autonomy_mode" in body and execution_mode_setter is not None:
+            elevated_res = execution_mode_setter(mode=str(body["autonomy_mode"]))
+        elif "elevated" in body and elevated_toggler is not None:
             elevated_res = elevated_toggler(bool(body["elevated"]))
         triggered: dict[str, Any] | None = None
         if body.get("trigger_now"):
@@ -1181,6 +1422,25 @@ def create_gateway_app(
             **({"execution_mode": elevated_res} if elevated_res is not None else {}),
             **({"triggered": triggered} if triggered is not None else {}),
         })
+
+    async def get_execution_mode(_request: web.Request) -> web.Response:
+        if execution_mode_getter is None:
+            return web.json_response({"ok": False, "error": "execution mode unavailable"}, status=501)
+        return web.json_response(execution_mode_getter())
+
+    async def put_execution_mode(request: web.Request) -> web.Response:
+        if not _owner_local_only(request):
+            return web.json_response({"ok": False, "error": "Execution mode change requires owner-local access."}, status=403)
+        if execution_mode_setter is None:
+            return web.json_response({"ok": False, "error": "execution mode unavailable"}, status=501)
+        body = await _strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        mode_arg = str(body["autonomy_mode"]) if "autonomy_mode" in body else None
+        elev_arg = bool(body["elevated"]) if "elevated" in body else None
+        res = execution_mode_setter(mode=mode_arg, elevated=elev_arg)
+        status = 200 if res.get("ok", True) else 400
+        return web.json_response(res, status=status)
 
     async def post_perception(request: web.Request) -> web.Response:
         if cognition_loop is None:
@@ -2223,6 +2483,53 @@ def create_gateway_app(
             **extra,
         })
 
+    async def system_health_audit(request: web.Request) -> web.Response:
+        if not _is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Health audit requires owner access."}, status=403)
+        if health_auditor is None:
+            return web.json_response({"ok": True, "healthy": True, "storage": {"gateway_db": store.health_check()}, "issues": []})
+        report = await asyncio.to_thread(health_auditor)
+        return web.json_response(report)
+
+    async def system_self_heal(request: web.Request) -> web.Response:
+        if not _is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Self-heal requires owner access."}, status=403)
+        if self_healer is None:
+            return web.json_response({"ok": False, "error": "self-heal unavailable"}, status=501)
+        body: dict[str, Any] = {}
+        if request.can_read_body:
+            try:
+                parsed = await request.json()
+                if isinstance(parsed, dict):
+                    body = parsed
+            except Exception:  # noqa: BLE001
+                body = {}
+        try:
+            res = await asyncio.to_thread(self_healer, body)
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(exc)}, status=409)
+        return web.json_response(res)
+
+    async def system_restart(request: web.Request) -> web.Response:
+        if not _is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Gateway restart requires owner access."}, status=403)
+        if gateway_restarter is None:
+            return web.json_response({"ok": False, "error": "gateway restart unavailable"}, status=501)
+        body: dict[str, Any] = {}
+        if request.can_read_body:
+            try:
+                parsed = await request.json()
+                if isinstance(parsed, dict):
+                    body = parsed
+            except Exception:  # noqa: BLE001
+                body = {}
+        try:
+            res = await asyncio.to_thread(gateway_restarter, body)
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(exc)}, status=409)
+        status = 200 if res.get("ok") else 400
+        return web.json_response(res, status=status)
+
     app.router.add_get("/health", health)
     app.router.add_get("/v1/chat/session", main_chat_session)
     app.router.add_post("/v1/chat/session", main_chat_session)
@@ -2231,8 +2538,14 @@ def create_gateway_app(
     app.router.add_get("/v1/sessions", list_sessions)
     app.router.add_post("/v1/sessions", create_session)
     app.router.add_delete("/v1/sessions/{session_id}", delete_session)
+    app.router.add_post("/v1/sessions/{session_id}/reset", reset_session)
     app.router.add_get("/v1/sessions/{session_id}/messages", list_messages)
     app.router.add_post("/v1/sessions/{session_id}/runs", submit_run)
+    app.router.add_get("/v1/sessions/{session_id}/queue", get_session_queue)
+    app.router.add_delete("/v1/sessions/{session_id}/queue/{request_id}", cancel_queued_run)
+    app.router.add_post("/v1/sessions/{session_id}/queue/{request_id}/steer", promote_queued_run)
+    app.router.add_post("/v1/sessions/{session_id}/steer", steer_session)
+    app.router.add_post("/v1/sessions/{session_id}/cancel", cancel_active_run)
     app.router.add_post("/v1/sessions/{session_id}/browser/grant", grant_supervised_browser)
     app.router.add_post("/v1/sessions/{session_id}/browser/stop", stop_supervised_browser)
     app.router.add_get("/v1/sessions/{session_id}/jobs", list_scheduled_jobs_route)
@@ -2294,6 +2607,9 @@ def create_gateway_app(
     app.router.add_post("/v1/workflows/dry-run", dry_run_workflow)
     app.router.add_post("/v1/workflows/{run_id}/approve", approve_workflow_step)
     app.router.add_get("/v1/system/resources", system_resources)
+    app.router.add_get("/v1/system/health-audit", system_health_audit)
+    app.router.add_post("/v1/system/self-heal", system_self_heal)
+    app.router.add_post("/v1/system/restart", system_restart)
     app.router.add_post("/v1/system/idle-life", set_idle_life)
     app.router.add_post("/v1/system/estop", set_estop)
     app.router.add_get("/v1/cognition/state", get_cognition_state)
@@ -2383,6 +2699,8 @@ def create_gateway_app(
     app.router.add_post("/v1/memory/goals", upsert_goal)
     app.router.add_get("/v1/memory/wiki", list_wiki_pages)
     app.router.add_post("/v1/memory/wiki", write_wiki_page)
+    app.router.add_get("/v1/execution-mode", get_execution_mode)
+    app.router.add_put("/v1/execution-mode", put_execution_mode)
     app.router.add_get("/v1/diagnostics", diagnostics)
 
     # Optional static WebUI bundle serving (SPA fallback to index.html)
@@ -2392,15 +2710,22 @@ def create_gateway_app(
         if assets_dir.is_dir():
             app.router.add_static("/assets", assets_dir, follow_symlinks=False)
 
+        _NO_CACHE_HEADERS = {
+            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+            "Pragma": "no-cache",
+            "Expires": "0",
+        }
+
         async def serve_spa(request: web.Request) -> web.StreamResponse:
             rel = request.match_info.get("tail", "").lstrip("/")
             if rel:
                 cand = (ui_root / rel).resolve()
                 if ui_root in cand.parents and cand.is_file():
-                    return web.FileResponse(cand)
+                    headers = _NO_CACHE_HEADERS if rel in ("index.html", "sw.js", "manifest.webmanifest") else None
+                    return web.FileResponse(cand, headers=headers)
             index = ui_root / "index.html"
             if index.is_file():
-                return web.FileResponse(index)
+                return web.FileResponse(index, headers=_NO_CACHE_HEADERS)
             return web.Response(text="Jaeger UI bundle not built", status=503)
 
         app.router.add_get("/", serve_spa)

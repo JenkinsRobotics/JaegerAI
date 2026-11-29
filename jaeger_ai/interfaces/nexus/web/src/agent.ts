@@ -36,8 +36,12 @@ async function ok(r: Response) {
   return j;
 }
 
+export const composerRequest = (action: string, body: object = {}) => post('composer/' + action, body).then(ok);
 export const say = (text: string) => post('agent/text', { text }).then(ok);
-export const interrupt = () => post('agent/interrupt', {}).catch(() => undefined);
+/** Text plus attached pictures (data URLs); the server sends them to the Gateway's vision model. */
+export const sayWithImages = (text: string, images: string[]) => post('agent/message', { text, images }).then(ok);
+export const steer = (text: string) => post('agent/steer', {text}).then(ok);
+export const interrupt = () => post('agent/interrupt', {}).then(ok);
 export const newChat = () => post('agent/new', {}).then(ok);
 /** Wear another face: a pack's persona then rides on each message. */
 export const wear = (id: string) => post('agent/face', { id }).then(ok);

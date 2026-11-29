@@ -1,49 +1,91 @@
-/* Jaeger Modular Design Tokens (DESIGN.md: plain --jg-* CSS custom properties, zero frameworks) */
+/* Jenkins Robotics Unified Design Tokens × iOS 27 Liquid Glass
+ * Harmonizes JaegerAI, AetherStudio, NexusUI, and JaegerOS through --jg-* CSS custom properties. */
 
 :root {
-  --jg-bg: #f5f5f7;
+  --jg-bg: #eef0f4;
   --jg-surface: #ffffff;
-  --jg-surface-elevated: #fbfbfd;
-  --jg-surface-subtle: #efeff4;
-  --jg-border-subtle: rgba(15, 23, 42, 0.1);
-  --jg-border-strong: rgba(15, 23, 42, 0.22);
+  --jg-surface-elevated: #f8f9fc;
+  --jg-surface-subtle: #e7ebf2;
+  --jg-border-subtle: rgba(15, 23, 42, 0.09);
+  --jg-border-strong: rgba(15, 23, 42, 0.19);
   --jg-text-primary: #111827;
   --jg-text: #111827;
-  --jg-text-secondary: #4b5563;
-  --jg-text-muted: #6b7280;
+  --jg-text-secondary: #475569;
+  --jg-text-muted: #64748b;
   --jg-accent: #0071e3;
   --jg-accent-hover: #005bb5;
   --jg-accent-soft: rgba(0, 113, 227, 0.12);
+  --jg-accent-secondary: #0d9488;
+  --jg-accent-secondary-soft: rgba(13, 148, 136, 0.12);
   --jg-on-accent: #ffffff;
   --jg-status-success: #15803d;
+  --jg-status-success-soft: rgba(21, 128, 61, 0.12);
   --jg-status-warning: #b45309;
-  --jg-status-danger: #b91c1c;
-  --jg-radius-sm: 6px;
-  --jg-radius-md: 10px;
-  --jg-radius-lg: 14px;
-  --jg-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
-  --jg-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
-  --jg-font-mono: ui-monospace, "SF Mono", Menlo, Monaco, monospace;
+  --jg-status-warning-soft: rgba(180, 83, 9, 0.12);
+  --jg-status-danger: #dc2626;
+  --jg-status-danger-soft: rgba(220, 38, 38, 0.12);
+
+  /* iOS 27 Liquid Glass & AetherStudio Surface Materials */
+  --jg-glass-bg: rgba(255, 255, 255, 0.74);
+  --jg-glass-bg-strong: rgba(255, 255, 255, 0.88);
+  --jg-glass-sidebar: linear-gradient(170deg, rgba(235, 241, 250, 0.82) 0%, rgba(246, 247, 250, 0.88) 52%, rgba(237, 242, 249, 0.9) 100%);
+  --jg-glass-card: linear-gradient(180deg, rgba(255, 255, 255, 0.94) 0%, rgba(248, 250, 253, 0.88) 100%);
+  --jg-glass-border: rgba(15, 23, 42, 0.09);
+  --jg-glass-border-hi: rgba(15, 23, 42, 0.18);
+  --jg-glass-specular: inset 0 1px 0 rgba(255, 255, 255, 0.86), inset 0 0 0 1px rgba(255, 255, 255, 0.45);
+  --jg-glass-blur: blur(24px) saturate(1.45);
+  --jg-glass-blur-sm: blur(14px) saturate(1.3);
+  --jg-ambient-glow: radial-gradient(920px 420px at 18% -10%, rgba(0, 113, 227, 0.07), transparent 62%), radial-gradient(760px 360px at 88% -4%, rgba(13, 148, 136, 0.05), transparent 60%);
+
+  --jg-radius-sm: 10px;
+  --jg-radius-md: 16px;
+  --jg-radius-lg: 22px;
+  --jg-radius-pill: 999px;
+  --jg-shadow-sm: 0 2px 10px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.78);
+  --jg-shadow-md: 0 10px 28px rgba(15, 23, 42, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.86);
+  --jg-shadow-glass: 0 18px 42px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  --jg-ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --jg-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif;
+  --jg-font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Monaco, monospace;
 }
 
 :root[data-theme="dark"] {
-  --jg-bg: #0f1115;
-  --jg-surface: #171a21;
-  --jg-surface-elevated: #1e222b;
-  --jg-surface-subtle: #252a36;
+  --jg-bg: #0b0e14;
+  --jg-surface: #131720;
+  --jg-surface-elevated: #1a202c;
+  --jg-surface-subtle: #212836;
   --jg-border-subtle: rgba(255, 255, 255, 0.09);
-  --jg-border-strong: rgba(255, 255, 255, 0.2);
-  --jg-text-primary: #f3f4f6;
-  --jg-text: #f3f4f6;
-  --jg-text-secondary: #a1a9b8;
-  --jg-text-muted: #7b8496;
-  --jg-accent: #3b9eff;
-  --jg-accent-hover: #60b3ff;
-  --jg-accent-soft: rgba(59, 158, 255, 0.16);
-  --jg-on-accent: #08101c;
-  --jg-status-success: #4ade80;
-  --jg-status-warning: #fbbf24;
-  --jg-status-danger: #f87171;
+  --jg-border-strong: rgba(255, 255, 255, 0.19);
+  --jg-text-primary: #eef2f8;
+  --jg-text: #eef2f8;
+  --jg-text-secondary: #a4b0c2;
+  --jg-text-muted: #768296;
+  --jg-accent: #4c9dff;
+  --jg-accent-hover: #6db2ff;
+  --jg-accent-soft: rgba(76, 157, 255, 0.16);
+  --jg-accent-secondary: #5fe0d0;
+  --jg-accent-secondary-soft: rgba(95, 224, 208, 0.14);
+  --jg-on-accent: #071120;
+  --jg-status-success: #32cf84;
+  --jg-status-success-soft: rgba(50, 207, 132, 0.15);
+  --jg-status-warning: #f5a623;
+  --jg-status-warning-soft: rgba(245, 166, 35, 0.16);
+  --jg-status-danger: #ff5a62;
+  --jg-status-danger-soft: rgba(255, 90, 98, 0.16);
+
+  /* iOS 27 Liquid Glass × AetherStudio/NexusUI Obsidian Materials */
+  --jg-glass-bg: rgba(19, 23, 32, 0.72);
+  --jg-glass-bg-strong: rgba(24, 29, 40, 0.85);
+  --jg-glass-sidebar: linear-gradient(170deg, rgba(31, 41, 57, 0.78) 0%, rgba(20, 24, 33, 0.86) 50%, rgba(17, 21, 30, 0.9) 100%);
+  --jg-glass-card: linear-gradient(180deg, rgba(28, 34, 47, 0.84) 0%, rgba(19, 23, 32, 0.92) 100%);
+  --jg-glass-border: rgba(255, 255, 255, 0.11);
+  --jg-glass-border-hi: rgba(255, 255, 255, 0.22);
+  --jg-glass-specular: inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+  --jg-ambient-glow: radial-gradient(920px 420px at 18% -10%, rgba(76, 157, 255, 0.11), transparent 62%), radial-gradient(760px 360px at 88% -4%, rgba(95, 224, 208, 0.07), transparent 60%);
+
+  --jg-shadow-sm: 0 2px 10px rgba(4, 6, 10, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --jg-shadow-md: 0 10px 30px rgba(4, 6, 10, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  --jg-shadow-glass: 0 18px 46px rgba(4, 6, 10, 0.54), inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
 
 * {

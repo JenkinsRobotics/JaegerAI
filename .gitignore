@@ -167,3 +167,8 @@ packages/jaeger-agent/.build/
 /skills/
 /*.png
 .venv-research/
+
+# Saved character cards can contain owner identity and chat history.
+/data/character_cards/
+*.character-card.json
+!/examples/character-cards/*.character-card.json

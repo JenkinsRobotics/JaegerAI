@@ -182,6 +182,34 @@ def _search_duckduckgo(query: str, limit: int, timeout_s: float) -> dict[str, An
     return {"provider": "duckduckgo", "query": query, "results": _parse_ddg_html(raw, limit)}
 
 
+def _search_ddgs(query: str, limit: int, timeout_s: float) -> dict[str, Any] | None:
+    """Optional high-relevance zero-config backend using ddgs/duckduckgo_search (Hermes pattern)."""
+    ddgs_cls = None
+    try:
+        from ddgs import DDGS as ddgs_cls  # type: ignore[import-not-found]
+    except Exception:  # noqa: BLE001
+        try:
+            from duckduckgo_search import DDGS as ddgs_cls  # type: ignore[import-not-found]
+        except Exception:  # noqa: BLE001
+            return None
+    if ddgs_cls is None:
+        return None
+    try:
+        rows = list(ddgs_cls(timeout=int(max(3, min(timeout_s, 20)))).text(query, max_results=limit) or [])
+    except Exception:  # noqa: BLE001
+        return None
+    results = [
+        {
+            "title": str(r.get("title") or "")[:200],
+            "url": str(r.get("href") or r.get("url") or "")[:500],
+            "snippet": str(r.get("body") or r.get("snippet") or "")[:400],
+        }
+        for r in rows[:limit]
+        if isinstance(r, dict) and (r.get("href") or r.get("url"))
+    ]
+    return {"provider": "ddgs", "query": query, "results": results} if results else None
+
+
 def web_search(
     query: str,
     *,
@@ -189,7 +217,7 @@ def web_search(
     provider: str = "auto",
     timeout_s: float = 12.0,
 ) -> dict[str, Any]:
-    """Run a bounded web search using configured API provider or zero-config Bing RSS / DuckDuckGo."""
+    """Run a bounded web search using configured API provider or zero-config DDGS / Bing RSS / DuckDuckGo."""
     cleaned = (query or "").strip()
     if not cleaned or len(cleaned) > 400:
         raise ValueError("query must be 1-400 characters")
@@ -214,11 +242,19 @@ def web_search(
             if not searx_url:
                 raise ValueError("SEARXNG_URL is not configured")
             return _search_searxng(cleaned, cap, searx_url, timeout)
+        if pref == "ddgs":
+            res = _search_ddgs(cleaned, cap, timeout)
+            if res is not None:
+                return res
+            return _search_duckduckgo(cleaned, cap, timeout)
         if pref == "duckduckgo":
             return _search_duckduckgo(cleaned, cap, timeout)
         if pref in ("bing", "bing_rss"):
             return _search_bing_rss(cleaned, cap, timeout)
-        # Auto zero-config: prefer Bing RSS (reliable structured XML), fall back to DuckDuckGo HTML.
+        # Auto zero-config: prefer ddgs (highest relevance when installed), then Bing RSS, then DDG HTML.
+        ddgs_res = _search_ddgs(cleaned, cap, timeout)
+        if ddgs_res is not None:
+            return ddgs_res
         try:
             bing_res = _search_bing_rss(cleaned, cap, timeout)
             if bing_res.get("results"):

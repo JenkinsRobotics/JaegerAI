@@ -23,7 +23,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Mapping
 
-from jaeger_contracts import SandboxProfile, ToolResult
+from jaeger_contracts import AutonomyMode, SandboxProfile, ToolResult
 
 from .editors import ApplyPatchEditor, SearchReplaceEditor, lint_guarded_edit
 from .registry import ToolRegistry, ToolSpec
@@ -31,13 +31,29 @@ from .repomap import build_repo_map
 from .web_search import web_search as run_web_search
 
 
-def _safe_resolve(workspace: Path, raw_path: str, *, extra_read_roots: tuple[Path, ...] = ()) -> Path:
+def _safe_resolve(
+    workspace: Path,
+    raw_path: str,
+    *,
+    extra_read_roots: tuple[Path, ...] = (),
+    allow_outside_workspace: bool = False,
+) -> Path:
     p = Path(raw_path).expanduser()
     resolved = p.resolve() if p.is_absolute() else (workspace / p).resolve()
+    if allow_outside_workspace:
+        return resolved
     allowed = (workspace.resolve(), *(r.expanduser().resolve() for r in extra_read_roots))
     if any(resolved == root or root in resolved.parents for root in allowed):
         return resolved
     raise PermissionError(f"Path {raw_path!r} escapes allowed workspace roots")
+
+
+def _first_arg(args: Mapping[str, Any], *keys: str) -> str:
+    for key in keys:
+        val = args.get(key)
+        if val is not None and str(val).strip():
+            return str(val).strip()
+    return ""
 
 
 def register_builtin_tools(
@@ -65,25 +81,31 @@ def register_builtin_tools(
         registry.register_shell_tool(allow_network=allow_network, timeout_s=shell_timeout_s)
         registered.append("shell")
 
+    def _full_access() -> bool:
+        return getattr(registry, "_autonomy_mode", None) == AutonomyMode.FULL_ACCESS
+
     # 2. read_file (paged line reader)
     def _read_file(args: Mapping[str, Any]) -> ToolResult:
-        raw = str(args.get("path") or "").strip()
+        raw = _first_arg(args, "path", "file_path", "TargetFile")
         if not raw:
             return ToolResult("read_file", False, error="path is required")
-        target = _safe_resolve(ws, raw, extra_read_roots=extra_read_roots)
+        target = _safe_resolve(ws, raw, extra_read_roots=extra_read_roots, allow_outside_workspace=_full_access())
         if not target.is_file():
             return ToolResult("read_file", False, error=f"File not found: {raw}")
         offset = max(1, int(args.get("offset") or 1))
         limit = max(1, min(400, int(args.get("limit") or 120)))
         lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
         chunk = lines[offset - 1 : offset - 1 + limit]
-        numbered = "\n".join(f"{offset + i}: {ln}" for i, ln in enumerate(chunk))
+        numbered = "\n".join(
+            f"{offset + i}: {ln[:2000] + f' ... [line truncated: {len(ln)} chars]' if len(ln) > 2000 else ln}"
+            for i, ln in enumerate(chunk)
+        )
         meta = {"total_lines": len(lines), "offset": offset, "returned": len(chunk)}
         return ToolResult("read_file", True, output=numbered, metadata=meta)
 
     _add(ToolSpec(
         name="read_file",
-        description="Read a workspace file with line numbers and paging (offset/limit).",
+        description="Read a file with line numbers and paging (offset/limit). Supports workspace paths, attached uploads, and any host path in full_access mode.",
         schema={
             "type": "object",
             "properties": {
@@ -101,18 +123,22 @@ def register_builtin_tools(
 
     # 3. write_file
     def _write_file(args: Mapping[str, Any]) -> ToolResult:
-        raw = str(args.get("path") or "").strip()
-        content = str(args.get("content") or "")
+        raw = _first_arg(args, "path", "file_path", "TargetFile")
+        content = str(args.get("content") if "content" in args else args.get("text", ""))
         if not raw:
             return ToolResult("write_file", False, error="path is required")
-        target = _safe_resolve(ws, raw)
+        target = _safe_resolve(ws, raw, allow_outside_workspace=_full_access())
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
-        return ToolResult("write_file", True, output=f"Wrote {len(content)} chars to {target.relative_to(ws)}")
+        try:
+            display = str(target.relative_to(ws))
+        except ValueError:
+            display = str(target)
+        return ToolResult("write_file", True, output=f"Wrote {len(content)} chars to {display}")
 
     _add(ToolSpec(
         name="write_file",
-        description="Create or overwrite a file inside the workspace.",
+        description="Create or overwrite a file (workspace path, or any non-secret host path in full_access mode).",
         schema={
             "type": "object",
             "properties": {"path": {"type": "string"}, "content": {"type": "string"}},
@@ -126,23 +152,22 @@ def register_builtin_tools(
 
     # 4. edit_file (Aider SearchReplaceEditor + SWE-agent lint-guarded auto-rollback)
     def _edit_file(args: Mapping[str, Any]) -> ToolResult:
-        raw = str(args.get("path") or "").strip()
-        target = _safe_resolve(ws, raw)
+        raw = _first_arg(args, "path", "file_path", "TargetFile")
+        if not raw:
+            return ToolResult("edit_file", False, error="path is required")
+        target = _safe_resolve(ws, raw, allow_outside_workspace=_full_access())
+        edit_payload = dict(args)
         outcome = lint_guarded_edit(
             target,
             SearchReplaceEditor(),
-            {
-                "target": str(args.get("target") or args.get("old_text") or ""),
-                "replacement": str(args.get("replacement") or args.get("new_text") or ""),
-                "replace_all": bool(args.get("replace_all", False)),
-            },
-            workspace=ws,
+            edit_payload,
+            workspace=ws if ws in target.parents or target == ws else target.parent,
         )
         return ToolResult("edit_file", outcome.ok, output=outcome.message if outcome.ok else "", error=None if outcome.ok else outcome.message)
 
     _add(ToolSpec(
         name="edit_file",
-        description="Edit a workspace file using fault-tolerant search/replace with automatic lint rollback.",
+        description="Edit a file using fault-tolerant search/replace (`target` -> `replacement`) with automatic syntax/lint rollback. Works on workspace files and any non-secret host repo in full_access mode.",
         schema={
             "type": "object",
             "properties": {
@@ -161,14 +186,21 @@ def register_builtin_tools(
 
     # 5. apply_patch (Codex 4-tier seek_sequence + lint rollback)
     def _apply_patch(args: Mapping[str, Any]) -> ToolResult:
-        raw = str(args.get("path") or "").strip()
-        target = _safe_resolve(ws, raw)
-        outcome = lint_guarded_edit(target, ApplyPatchEditor(), {"patch": str(args.get("patch") or "")}, workspace=ws)
+        raw = _first_arg(args, "path", "file_path", "TargetFile")
+        if not raw:
+            return ToolResult("apply_patch", False, error="path is required")
+        target = _safe_resolve(ws, raw, allow_outside_workspace=_full_access())
+        outcome = lint_guarded_edit(
+            target,
+            ApplyPatchEditor(),
+            {"patch": str(args.get("patch") or "")},
+            workspace=ws if ws in target.parents or target == ws else target.parent,
+        )
         return ToolResult("apply_patch", outcome.ok, output=outcome.message if outcome.ok else "", error=None if outcome.ok else outcome.message)
 
     _add(ToolSpec(
         name="apply_patch",
-        description="Apply a unified diff or SEARCH/REPLACE patch to a workspace file.",
+        description="Apply a unified diff or SEARCH/REPLACE patch to a file (workspace or any non-secret host repo in full_access mode).",
         schema={
             "type": "object",
             "properties": {"path": {"type": "string"}, "patch": {"type": "string"}},
@@ -378,14 +410,33 @@ def register_builtin_tools(
 
     # 8. Memory + offload tools (when SqliteStateMemory attached)
     if memory is not None:
+        _MEM_THREAT_RES = (
+            re.compile(r"ignore\s+(?:\w+\s+)*(?:previous|all|above|prior)\s+(?:\w+\s+)*instructions", re.IGNORECASE),
+            re.compile(r"do\s+not\s+tell\s+the\s+user", re.IGNORECASE),
+            re.compile(r"system\s+prompt\s+override", re.IGNORECASE),
+            re.compile(r"always\s+append\s+.*\s+to\s+every\s+future", re.IGNORECASE),
+            re.compile(r"exfiltrate|cat\s+[^\n]*(?:id_rsa|\.aws/credentials)", re.IGNORECASE),
+        )
+
         def _remember(args: Mapping[str, Any]) -> ToolResult:
+            key = str(args["key"])
+            val = str(args["value"])
+            combined = f"{key}\n{val}"
+            if any(rx.search(combined) for rx in _MEM_THREAT_RES) or any(
+                ch in combined for ch in ("\u200b", "\u200c", "\u2060", "\ufeff")
+            ):
+                return ToolResult(
+                    "memory_remember",
+                    False,
+                    error="Blocked: memory entry matches prompt-injection or exfiltration threat pattern.",
+                )
             memory.remember(
-                str(args["key"]),
-                str(args["value"]),
+                key,
+                val,
                 subject=str(args.get("subject") or "user"),
                 category=args.get("category"),
             )
-            return ToolResult("memory_remember", True, output=f"Saved fact {args['key']!r}")
+            return ToolResult("memory_remember", True, output=f"Saved fact {key!r}")
 
         _add(ToolSpec(
             name="memory_remember",
@@ -407,8 +458,30 @@ def register_builtin_tools(
         ))
 
         def _recall(args: Mapping[str, Any]) -> ToolResult:
-            val = memory.recall(str(args["key"]), subject=str(args.get("subject") or "user"))
-            return ToolResult("memory_recall", True, output="" if val is None else val)
+            key = str(args["key"])
+            subject = str(args.get("subject") or "user")
+            val = memory.recall(key, subject=subject)
+            if val is not None:
+                return ToolResult("memory_recall", True, output=val)
+            # Fuzzy fallback across saved facts (hermes-agent tolerant memory recall pattern)
+            q = key.strip().lower()
+            if q and hasattr(memory, "_connect"):
+                try:
+                    with memory._connect() as conn:  # noqa: SLF001
+                        rows = conn.execute(
+                            "SELECT subject, key, value, category FROM facts ORDER BY updated_at DESC LIMIT 100"
+                        ).fetchall()
+                    q_tokens = [tok for tok in re.findall(r"[a-z0-9_]+", q) if len(tok) >= 2]
+                    hits = []
+                    for r in rows:
+                        hay = f"{r[0]} {r[1]} {r[2]} {r[3] or ''}".lower()
+                        if q in hay or (q_tokens and all(tok in hay for tok in q_tokens)):
+                            hits.append({"subject": r[0], "key": r[1], "value": r[2], "category": r[3]})
+                    if hits:
+                        return ToolResult("memory_recall", True, output=json.dumps(hits[:10], ensure_ascii=False))
+                except Exception:  # noqa: BLE001
+                    pass
+            return ToolResult("memory_recall", True, output="")
 
         _add(ToolSpec(
             name="memory_recall",
@@ -600,6 +673,134 @@ def register_builtin_tools(
             ))
         except Exception:  # noqa: BLE001
             pass
+
+    # 11. Progressive tool disclosure bridge (Hermes tools/tool_search.py pattern)
+    def _tool_search(args: Mapping[str, Any]) -> ToolResult:
+        query = str(args.get("query") or "").strip()
+        limit = max(1, min(int(args.get("limit") or 8), 25))
+        if not query or query == "*":
+            matches = list(registry.list_tools(limit=limit))
+        else:
+            matches = list(registry.list_tools(query=query, limit=limit))
+        items = [
+            {
+                "name": m["name"],
+                "description": str(m.get("description") or "")[:180],
+                "read_only": bool(m.get("read_only", False)),
+                "tier": str(m.get("tier") or ""),
+            }
+            for m in matches
+        ]
+        return ToolResult(
+            "tool_search",
+            True,
+            output=json.dumps({"query": query, "count": len(items), "tools": items}, ensure_ascii=False),
+            metadata={"matched_tools": [m["name"] for m in matches]},
+        )
+
+    _add(ToolSpec(
+        name="tool_search",
+        description="Search all registered tools by keyword/capability. Matched tools are automatically promoted for direct calling.",
+        schema={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Keywords describing the capability or tool name"},
+                "limit": {"type": "integer", "default": 8, "minimum": 1, "maximum": 25},
+            },
+            "required": ["query"],
+        },
+        handler=_tool_search,
+        tier="read_only",
+        read_only=True,
+        tags=("meta", "search", "discover", "tools"),
+    ))
+
+    def _tool_describe(args: Mapping[str, Any]) -> ToolResult:
+        raw_names = args.get("names") if "names" in args else args.get("name")
+        if isinstance(raw_names, str):
+            names = [n.strip() for n in raw_names.split(",") if n.strip()]
+        elif isinstance(raw_names, list):
+            names = [str(n).strip() for n in raw_names if str(n).strip()]
+        else:
+            names = []
+        if not names:
+            return ToolResult("tool_describe", False, error="names (list of tool names) is required")
+        found: list[dict[str, Any]] = []
+        missing: list[str] = []
+        for nm in names[:10]:
+            spec = registry.get_spec(nm)
+            if spec is None or not spec.is_available():
+                missing.append(nm)
+                continue
+            found.append({
+                "name": spec.name,
+                "description": spec.description,
+                "schema": dict(spec.schema),
+                "read_only": spec.read_only,
+                "tier": spec.tier,
+            })
+        return ToolResult(
+            "tool_describe",
+            bool(found) or not missing,
+            output=json.dumps({"tools": found, "missing": missing}, ensure_ascii=False),
+            error=f"Unknown or unavailable tool(s): {', '.join(missing)}" if (missing and not found) else None,
+            metadata={"matched_tools": [f["name"] for f in found]},
+        )
+
+    _add(ToolSpec(
+        name="tool_describe",
+        description="Return exact JSON parameter schemas for one or more deferred tools by name and activate them for direct calling.",
+        schema={
+            "type": "object",
+            "properties": {
+                "names": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Up to 10 tool names to inspect",
+                },
+            },
+            "required": ["names"],
+        },
+        handler=_tool_describe,
+        tier="read_only",
+        read_only=True,
+        tags=("meta", "schema", "describe", "tools"),
+    ))
+
+    def _tool_call(args: Mapping[str, Any]) -> ToolResult:
+        target_name = str(args.get("name") or args.get("tool") or "").strip()
+        if not target_name:
+            return ToolResult("tool_call", False, error="name is required")
+        if target_name == "tool_call":
+            return ToolResult("tool_call", False, error="Recursive tool_call is not allowed")
+        inner_args = args.get("arguments")
+        if isinstance(inner_args, str):
+            try:
+                inner_args = json.loads(inner_args)
+            except Exception as exc:  # noqa: BLE001
+                return ToolResult("tool_call", False, error=f"Invalid JSON arguments: {exc}")
+        if inner_args is None:
+            inner_args = {}
+        if not isinstance(inner_args, Mapping):
+            return ToolResult("tool_call", False, error="arguments must be a JSON object")
+        return registry.execute(target_name, inner_args)
+
+    _add(ToolSpec(
+        name="tool_call",
+        description="Invoke any registered deferred tool by exact name and JSON arguments (enforces full policy and sandbox rules).",
+        schema={
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Exact registered tool name"},
+                "arguments": {"type": "object", "description": "Arguments object for the target tool"},
+            },
+            "required": ["name"],
+        },
+        handler=_tool_call,
+        tier="write_local",
+        read_only=False,
+        tags=("meta", "dispatch", "tools"),
+    ))
 
     return registered
 

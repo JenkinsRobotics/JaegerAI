@@ -5,6 +5,6 @@ import { JaegerApp } from "@jaeger/ui-features";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <JaegerApp />
+    <JaegerApp baseUrl={new URLSearchParams(location.search).has("nexus") ? "/workspace-api" : ""} />
   </StrictMode>,
 );

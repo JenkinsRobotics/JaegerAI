@@ -77,9 +77,9 @@ def deep_link(url: str) -> dict | None:
 
 # ── probes and monitors ───────────────────────────────────────────────────────
 
-def webui_up() -> bool:
+def webui_up(url: str) -> bool:
     try:
-        with urllib.request.urlopen(WEBUI + '/', timeout=2) as r:  # noqa: S310 (loopback)
+        with urllib.request.urlopen(url + '/', timeout=2) as r:  # noqa: S310 (loopback)
             return r.status < 400
     except OSError:
         return False
@@ -91,6 +91,7 @@ class Monitors:
     def __init__(self, gw: Gateway, on_change=None):
         self.gw, self.on_change = gw, on_change or (lambda: None)
         self.health: dict = {}
+        self.webui_url = WEBUI
         self.webui = False
         self.tasks: dict = {'state': 'unknown', 'running': [], 'recent': []}
         self.droid: dict = {}
@@ -105,7 +106,7 @@ class Monitors:
         while True:
             st, h = self.gw.call('GET', '/health', timeout=3)
             self.health = h if st == 200 else {}
-            self.webui = webui_up()
+            self.webui = webui_up(self.webui_url)
             if self.health:
                 st, d = self.gw.call('GET', '/v1/droid/status', timeout=2.5)
                 self.droid = d if st == 200 else {'error': d.get('error') or f'HTTP {st}'}
@@ -298,7 +299,7 @@ class Actions:
             'shell.pause': lambda: self._pause(not load()['paused']),
             'stack.start': lambda: stack('up'), 'stack.restart': lambda: stack('restart'), 'stack.stop': lambda: stack('down'),
             'login.toggle': lambda: login_item(not login_item()),
-            'open.browser': lambda: webbrowser.open(WEBUI + '/'),
+            'open.browser': lambda: webbrowser.open(self.mon.webui_url + '/'),
             'open.droid': lambda: webbrowser.open(WEBUI + '/droid'),
             'droid.wake': lambda: self._droid('POST', '/v1/droid/wake', {'reason': 'nexusui_menubar'}),
             'droid.sleep': lambda: self._droid('POST', '/v1/droid/sleep', {'reason': 'nexusui_menubar'}),
@@ -327,7 +328,7 @@ class Actions:
         """Everything the status-item menu shows, for the screen's Shell tab."""
         s = load()
         return {'gateway': self.mon.gateway_text(), 'gateway_up': bool(self.mon.health),
-                'webui': f"Main screen: {'running' if self.mon.webui else 'not running'} ({WEBUI.split('//')[1]})",
+                'webui': f"Main screen: {'running' if self.mon.webui else 'not running'} ({self.mon.webui_url.split('//')[1]})",
                 'shell': 'Shell: paused (hotkey off)' if s['paused'] else 'Shell: active',
                 'paused': s['paused'], 'hotkey': s['hotkey'], 'history_app_names': s['history_app_names'],
                 'login': login_item(), 'tasks': self.mon.tasks, 'droid': self.mon.droid_lines(),

@@ -1045,3 +1045,532 @@ async def test_cookbook_roundtable_research_and_apple_tools_gateway(tmp_path: Pa
             assert r_imp.status == 200 and (await r_imp.json())["ok"] is True
     finally:
         rt.close()
+
+
+@pytest.mark.asyncio
+async def test_execution_mode_3way_picker_remote_exec_aliases_and_safe_restart(tmp_path: Path) -> None:
+    from jaeger_gateway import ModularGatewayRuntime
+
+    rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path / "ws")
+    try:
+        # 1. remote_exec accepts host, alias, or target (no raw KeyError: 'host')
+        called: list[tuple[str, str]] = []
+        rt.ssh_backend.run = lambda cmd, *, host_alias, timeout_s=30.0: (  # type: ignore[method-assign]
+            called.append((host_alias, cmd)) or {"ok": True, "stdout": "ok\n"}
+        )
+        r1 = rt._remote_exec(host="rack-pc-lan", command="hostname")
+        assert r1["ok"] is True
+        tool_spec = rt.tools._tools["remote_exec"]  # noqa: SLF001
+        r2 = tool_spec.handler({"alias": "rack-pc-lan", "command": "uptime"})
+        r3 = tool_spec.handler({"target": "rack-pc-overlay", "cmd": "whoami"})
+        assert r2.ok is True and r3.ok is True
+        assert called == [
+            ("rack-pc-lan", "hostname"),
+            ("rack-pc-lan", "uptime"),
+            ("rack-pc-overlay", "whoami"),
+        ]
+
+        # 2. gateway_restart runs import pre-flight check safely in dry_run and blocks during E-Stop
+        dry = rt._gateway_restart(reason="unit_test", dry_run=True)
+        assert dry["ok"] is True and dry["preflight_ok"] is True and dry["restarting"] is False
+        rt.governor.trigger_estop("test")
+        with pytest.raises(RuntimeError, match="E-Stop"):
+            rt._gateway_restart(reason="unit_test", dry_run=True)
+        rt.governor.release_estop()
+
+        # 3. GET/PUT /v1/execution-mode switches cleanly across all 3 modes & persists
+        app = rt.build_app(serve_ui=False)
+        async with TestClient(TestServer(app)) as client:
+            r_get = await client.get("/v1/execution-mode")
+            assert r_get.status == 200
+            assert (await r_get.json())["autonomy_mode"] == "workspace_sandbox"
+
+            for mode_id, expected_elev in (
+                ("ask_on_write", False),
+                ("full_access", True),
+                ("workspace_sandbox", False),
+            ):
+                r_put = await client.put("/v1/execution-mode", json={"autonomy_mode": mode_id})
+                assert r_put.status == 200
+                body = await r_put.json()
+                assert body["ok"] is True
+                assert body["autonomy_mode"] == mode_id
+                assert body["elevated"] is expected_elev
+
+        # Persisted to execution_mode.json
+        rt._set_execution_mode("ask_on_write")
+        assert rt._load_autonomy_mode().value == "ask_on_write"
+    finally:
+        rt.close()
+
+    # 4. Portable Core allows ask_on_write / workspace_sandbox but blocks full_access
+    core_rt = ModularGatewayRuntime(state_dir=tmp_path / "core_state", workspace=tmp_path / "ws", portable_core=True)
+    try:
+        ok_ask = core_rt._set_execution_mode("ask_on_write")
+        assert ok_ask["ok"] is True and ok_ask["autonomy_mode"] == "ask_on_write"
+        blocked = core_rt._set_execution_mode("full_access")
+        assert blocked["ok"] is False and blocked["elevated"] is False
+        assert "gateway_restart" not in core_rt.tools._tools  # noqa: SLF001
+    finally:
+        core_rt.close()
+
+
+@pytest.mark.asyncio
+async def test_all_tools_visible_self_health_and_non_destructive_reset(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sys
+
+    from jaeger_gateway import ModularGatewayRuntime
+    from jaeger_gateway.store import MAIN_CHAT_SESSION_ID
+
+    rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path / "ws")
+    try:
+        # 1. Zero silent 64-tool truncation: default list_tools() matches full registered catalog
+        all_names = [t["name"] for t in rt.tools.list_tools(limit=sys.maxsize)]
+        visible_names = [t["name"] for t in rt.tools.list_tools()]
+        assert len(all_names) > 64
+        assert visible_names == all_names
+        for must_be_visible in ("shell", "remote_exec", "gateway_restart", "self_health", "session_reset", "nexus_control"):
+            assert must_be_visible in visible_names
+
+        # 2. _restart_argv reconstructs `-m jaeger_ai` instead of crashing on __main__.py relative import
+        monkeypatch.setattr(sys, "argv", ["/Users/example/JaegerAI/jaeger_ai/__main__.py", "start"])
+        assert rt._restart_argv() == [sys.executable, "-B", "-m", "jaeger_ai", "start"]
+
+        # 3. Non-destructive session reset preserves searchable transcript + durable memory
+        rt.memory.remember("owner_favorite", "robotics", subject="user")
+        sess = rt.store.main_chat_session()
+        sid = sess["session_id"]
+        assert sid == MAIN_CHAT_SESSION_ID
+        rt.store.append_message(sid, "user", "old message with no-shell constraint")
+        rt.store.append_message(sid, "assistant", "understood old constraint")
+        assert rt.store.count_messages_since_reset(sid)["active_context_messages"] == 2
+
+        app = rt.build_app(serve_ui=False)
+        async with TestClient(TestServer(app)) as client:
+            r_reset = await client.post(f"/v1/sessions/{sid}/reset", json={"reason": "test_reset"})
+            assert r_reset.status == 200
+            reset_body = await r_reset.json()
+            assert reset_body["ok"] is True
+            assert reset_body["archived_messages_preserved"] == 2
+            assert reset_body["context_reset_after_id"] > 0
+
+            # Active context is now 0, yet old message is still searchable and durable memory survives
+            assert rt.store.count_messages_since_reset(sid)["active_context_messages"] == 0
+            assert len(rt.store.search_messages("constraint", session_id=sid)) == 2
+            assert rt.memory.recall("owner_favorite", subject="user") == "robotics"
+
+            # Direct /health and /reset slash commands execute cleanly via /runs without calling an LLM
+            r_health_run = await client.post(
+                f"/v1/sessions/{sid}/runs",
+                json={"prompt": "/health", "wait": True},
+            )
+            assert r_health_run.status == 200
+            res_slash = (await r_health_run.json())["result"]
+            assert res_slash["verdict"] == "complete"
+            assert "Jaeger Self-Health" in res_slash["content"]
+
+            r_reset_run = await client.post(
+                f"/v1/sessions/{sid}/runs",
+                json={"prompt": "/reset", "wait": True},
+            )
+            assert r_reset_run.status == 200
+            assert "Chat context reset cleanly" in (await r_reset_run.json())["result"]["content"]
+
+            # 4. Self-health audit & repair reconciles stuck claimed jobs and validates tools/DBs
+            rt.store.create_scheduled_job(session_id=sid, prompt="stuck", due_at=1.0, job_id="job_stuck_1")
+            rt.store.claim_due_job(now=2.0)
+
+            r_audit = await client.get("/v1/system/health-audit")
+            assert r_audit.status == 200
+            audit = await r_audit.json()
+            assert audit["tools"]["hidden_count"] == 0
+            assert any(i["code"] == "stuck_claimed_jobs" for i in audit["issues"])
+
+            r_heal = await client.post("/v1/system/self-heal", json={"action": "repair"})
+            assert r_heal.status == 200
+            healed = await r_heal.json()
+            assert healed["ok"] is True
+            assert any(a.startswith("reconciled_claimed_jobs:1") for a in healed["actions_taken"])
+            assert not any(i["code"] == "stuck_claimed_jobs" for i in healed["after_issues"])
+
+            # 5. HTTP dry-run restart endpoint works for owner
+            r_restart = await client.post("/v1/system/restart", json={"dry_run": True, "reason": "api_test"})
+            assert r_restart.status == 200
+            rst = await r_restart.json()
+            assert rst["ok"] is True and rst["preflight_ok"] is True and rst["restarting"] is False
+    finally:
+        rt.close()
+
+
+def test_single_thread_auto_rollover_live_truth_and_sliding_window(tmp_path: Path) -> None:
+    """Muse/Grok-Bot-style continuous single thread:
+    - Auto-rolls stale raw history into a user-topic rolling digest on mode switch,
+      Gateway commit upgrade, or long idle gap (never needs manual /reset).
+    - Keeps a compact sliding verbatim window and injects authoritative Live Runtime Truth.
+    """
+    from jaeger_gateway import ModularGatewayRuntime
+    from jaeger_gateway.store import MAIN_CHAT_SESSION_ID
+
+    rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path / "ws")
+    try:
+        sid = rt.store.main_chat_session()["session_id"]
+        assert sid == MAIN_CHAT_SESSION_ID
+
+        # Capture the exact messages passed to the model on each turn
+        captured_calls: list[list[dict[str, object]]] = []
+
+        class _CaptureModel:
+            name = "capture"
+            model_id = "capture:test"
+
+            def complete(self, messages, *, tools=None, **_kwargs):
+                captured_calls.append(list(messages))
+                return {"content": "ok", "tool_calls": []}
+
+        rt.model = _CaptureModel()  # type: ignore[assignment]
+
+        # Seed an old turn under workspace_sandbox with an old Seatbelt refusal in assistant prose
+        rt.store.append_message(sid, "user", "Set up Minecraft server on RackPC001")
+        rt.store.append_message(sid, "assistant", "Shell is blocked by Seatbelt sandbox in this session.")
+        sig_before = rt._live_runtime_signature()
+        sync0 = rt.store.sync_single_thread_context(sid, runtime_signature=sig_before, idle_gap_s=14400.0)
+        assert sync0["auto_rolled"] is False
+
+        # Owner switches approval mode -> full_access (unconfined): next turn MUST auto-roll!
+        rt._set_execution_mode("full_access")
+        sig_after = rt._live_runtime_signature()
+        assert sig_after["autonomy_mode"] == "full_access"
+        assert sig_after["sandbox"] == "unconfined"
+
+        _, fut = rt.coordinator.submit(sid, "Close all open apps besides Jaeger")
+        res = fut.result(timeout=15.0)
+        assert res["verdict"] == "complete"
+        assert len(captured_calls) == 1
+
+        sent = captured_calls[0]
+        sys_prompt = str(sent[0]["content"])
+        # 1. Authoritative Live Runtime Truth injected with full_access + unconfined + shell=available
+        assert "Live runtime truth" in sys_prompt
+        assert "Execution mode: full_access" in sys_prompt
+        assert "sandbox=unconfined" in sys_prompt
+        assert "shell=available" in sys_prompt
+        assert "remote_exec=available" in sys_prompt
+        # 2. Old user intent preserved in compact rolling digest, while stale Seatbelt refusal is NOT replayed verbatim
+        assert "Set up Minecraft server on RackPC001" in sys_prompt
+        non_system_text = "\n".join(str(m.get("content") or "") for m in sent[1:])
+        assert "Seatbelt sandbox" not in non_system_text
+        # 3. Searchable history still preserves the original message in SQLite
+        assert len(rt.store.search_messages("Seatbelt", session_id=sid)) == 1
+
+        # 4. Auto-rollover on idle gap (> 4 hours)
+        rt.store.append_message(sid, "user", "Earlier topic before long break")
+        rt.store.append_message(sid, "assistant", "Earlier reply before long break")
+        # Backdate the latest message by 5 hours
+        with rt.store._connect() as conn:  # noqa: SLF001
+            conn.execute("UPDATE messages SET created_at = created_at - 18000 WHERE session_id = ?", (sid,))
+        idle_sync = rt.store.sync_single_thread_context(
+            sid,
+            runtime_signature=rt._live_runtime_signature(),
+            idle_gap_s=14400.0,
+        )
+        assert idle_sync["auto_rolled"] is True
+        assert idle_sync["reason"] == "auto_idle_gap"
+        assert any("Earlier topic before long break" in item for item in idle_sync["rolling_digest"])
+    finally:
+        rt.close()
+
+
+@pytest.mark.asyncio
+async def test_mid_run_queue_live_steer_promote_and_cancel(tmp_path: Path) -> None:
+    """Verify Antigravity-style mid-run controls over HTTP + TurnMailbox:
+    - Queue a message while Jaeger is busy -> GET /queue lists it -> DELETE cancels it
+    - Live POST /steer injects [STEER] into active AgentLoop's TurnMailbox on next step
+    - Promote queued item -> /queue/{rid}/steer pops from queue and steers active run
+    - POST /cancel delivers MailPriority.ABORT cleanly
+    """
+    import threading
+
+    from jaeger_gateway import ModularGatewayRuntime
+
+    rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path / "ws")
+    try:
+        sid = rt.store.main_chat_session()["session_id"]
+        step1_entered = threading.Event()
+        release_step1 = threading.Event()
+        seen_messages_step2: list[str] = []
+
+        class _TwoStepModel:
+            name = "two-step"
+            model_id = "two-step:test"
+            calls = 0
+
+            def complete(self, messages, *, tools=None, **_kwargs):
+                self.calls += 1
+                if self.calls == 1:
+                    step1_entered.set()
+                    release_step1.wait(timeout=10.0)
+                    # Emit a harmless read-only tool call so AgentLoop proceeds to step 2 and drains TurnMailbox
+                    return {
+                        "content": "",
+                        "tool_calls": [{"id": "c1", "name": "memory_recall", "arguments": {"key": "k"}}],
+                    }
+                seen_messages_step2.extend(str(m.get("content") or "") for m in messages)
+                return {"content": "Steered reply complete.", "tool_calls": []}
+
+        rt.model = _TwoStepModel()  # type: ignore[assignment]
+        app = rt.build_app(serve_ui=False)
+        async with TestClient(TestServer(app)) as client:
+            # Start run 1 (non-blocking)
+            r1 = await client.post(f"/v1/sessions/{sid}/runs", json={"prompt": "Start long task"})
+            assert r1.status == 202
+            assert step1_entered.wait(timeout=5.0)
+
+            # While busy: queue two follow-up prompts
+            r_q1 = await client.post(
+                f"/v1/sessions/{sid}/runs",
+                json={"prompt": "Follow-up A", "multitask_strategy": "enqueue"},
+            )
+            r_q2 = await client.post(
+                f"/v1/sessions/{sid}/runs",
+                json={"prompt": "Follow-up B", "multitask_strategy": "enqueue"},
+            )
+            assert r_q1.status == 202 and r_q2.status == 202
+            rid_q1 = (await r_q1.json())["request_id"]
+            rid_q2 = (await r_q2.json())["request_id"]
+
+            r_list = await client.get(f"/v1/sessions/{sid}/queue")
+            q_body = await r_list.json()
+            assert q_body["active"] is True
+            assert [q["prompt"] for q in q_body["queue"]] == ["Follow-up A", "Follow-up B"]
+
+            # Cancel Follow-up B from queue
+            r_del = await client.delete(f"/v1/sessions/{sid}/queue/{rid_q2}")
+            assert r_del.status == 200
+            assert [q["prompt"] for q in (await r_del.json())["queue"]] == ["Follow-up A"]
+
+            # Promote Follow-up A directly into live steer AND send a direct live steer
+            r_prom = await client.post(f"/v1/sessions/{sid}/queue/{rid_q1}/steer")
+            assert r_prom.status == 202 and (await r_prom.json())["steered"] is True
+
+            r_steer = await client.post(f"/v1/sessions/{sid}/steer", json={"prompt": "Pivot to Plan Z"})
+            assert r_steer.status == 202 and (await r_steer.json())["steered"] is True
+
+            # Queue should now be empty while active run finishes step 1 and sees both [STEER] messages in step 2
+            q_after = await (await client.get(f"/v1/sessions/{sid}/queue")).json()
+            assert q_after["count"] == 0
+
+            release_step1.set()
+            # Wait briefly for run 1 to complete step 2
+            for _ in range(50):
+                st = await (await client.get(f"/v1/sessions/{sid}/queue")).json()
+                if not st["active"]:
+                    break
+                time.sleep(0.05)
+
+            assert any("[STEER] Follow-up A" in m for m in seen_messages_step2)
+            assert any("[STEER] Pivot to Plan Z" in m for m in seen_messages_step2)
+    finally:
+        rt.close()
+
+
+@pytest.mark.asyncio
+async def test_chat_file_attachments_persist_and_inject_preview(tmp_path: Path) -> None:
+    import base64
+
+    from aiohttp.test_utils import TestClient, TestServer
+    from jaeger_gateway import GatewayAuthPolicy, GatewayStore, RunCoordinator, SessionEventHub, create_gateway_app
+
+    store = GatewayStore(tmp_path / "gw.sqlite3")
+    hub = SessionEventHub()
+    seen_prompts: list[str] = []
+
+    def executor(sid: str, prompt: str, gen: int, _hub: SessionEventHub, images: list[str] | None = None):
+        seen_prompts.append(prompt)
+        return {"text": "Got file", "ok": True}
+
+    coord = RunCoordinator(store=store, hub=hub, executor=executor)
+    app = create_gateway_app(
+        store=store,
+        coordinator=coord,
+        hub=hub,
+        auth=GatewayAuthPolicy(allow_loopback_unauthenticated=True),
+    )
+    try:
+        sid = store.create_session(title="Attach Test")["session_id"]
+        sample_src = b"def torque_nm(v):\n    return v * 1.4\n"
+        data_url = "data:text/x-python;base64," + base64.b64encode(sample_src).decode("ascii")
+
+        async with TestClient(TestServer(app)) as client:
+            # Attachment-only submit (empty prompt) succeeds and saves file on disk
+            resp = await client.post(
+                f"/v1/sessions/{sid}/runs",
+                json={
+                    "prompt": "",
+                    "files": [{"name": "motor_calc.py", "size": len(sample_src), "data": data_url}],
+                    "wait": False,
+                },
+            )
+            assert resp.status == 202
+            payload = await resp.json()
+            assert payload["ok"] is True
+            assert len(payload["attachments"]) == 1
+            saved_path = Path(payload["attachments"][0]["path"])
+            assert saved_path.is_file()
+            assert saved_path.read_bytes() == sample_src
+
+            # Wait briefly for executor to run and verify inline preview + saved path reached model
+            for _ in range(40):
+                if seen_prompts:
+                    break
+                time.sleep(0.05)
+            assert seen_prompts
+            assert "motor_calc.py" in seen_prompts[0]
+            assert "torque_nm" in seen_prompts[0]
+            assert str(saved_path) in seen_prompts[0]
+    finally:
+        coord.close()
+
+
+@pytest.mark.asyncio
+async def test_blocking_interactive_approval_wait_executes_tool_on_approve(tmp_path: Path) -> None:
+    import asyncio
+    from aiohttp.test_utils import TestClient, TestServer
+    from jaeger_contracts import AutonomyMode
+    from jaeger_gateway.runtime import ModularGatewayRuntime
+
+    rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path)
+    try:
+        rt._set_execution_mode(AutonomyMode.ASK_ON_WRITE.value)  # noqa: SLF001
+        sid = rt.store.main_chat_session()["session_id"]
+
+        class _WriteOnceModel:
+            name = "test:write-once"
+            model_id = "test:write-once"
+            calls = 0
+
+            def profile(self, _mid: str):
+                from jaeger_contracts import ModelProfile
+                return ModelProfile(model_id=self.model_id, provider="test", context_window=32000)
+
+            def complete(self, messages, *, tools=None, **_kw):
+                self.calls += 1
+                if self.calls == 1:
+                    return {
+                        "content": "",
+                        "tool_calls": [{
+                            "id": "call_w1",
+                            "name": "write_file",
+                            "arguments": {"path": "approved_note.txt", "content": "approved-by-owner"},
+                        }],
+                    }
+                return {"content": "Created approved_note.txt after approval.", "tool_calls": []}
+
+        rt.model = _WriteOnceModel()  # type: ignore[assignment]
+        app = rt.build_app(serve_ui=False)
+        async with TestClient(TestServer(app)) as client:
+            r_sub = await client.post(f"/v1/sessions/{sid}/runs", json={"prompt": "Write approved_note.txt"})
+            assert r_sub.status == 202
+
+            # Wait for the live blocking approval row to appear
+            pending: list[dict] = []
+            for _ in range(60):
+                r_ap = await client.get(f"/v1/approvals?session_id={sid}")
+                pending = (await r_ap.json()).get("approvals", [])
+                if pending:
+                    break
+                await asyncio.sleep(0.05)
+            assert pending, "Expected blocking approval.requested row in ASK_ON_WRITE mode"
+            aid = pending[0]["approval_id"]
+            assert pending[0]["tool_name"] == "write_file"
+
+            # Owner clicks Approve -> blocked tool wakes up and writes the file on the same turn
+            r_res = await client.post(f"/v1/approvals/{aid}/resolve", json={"decision": "approve"})
+            assert r_res.status == 200
+
+            for _ in range(60):
+                if (tmp_path / "approved_note.txt").is_file():
+                    break
+                await asyncio.sleep(0.05)
+            assert (tmp_path / "approved_note.txt").read_text(encoding="utf-8") == "approved-by-owner"
+    finally:
+        rt.close()
+
+
+def test_ollama_model_preserves_tool_name_parses_json_args_and_sends_local_num_ctx(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from jaeger_contracts import ModelProfile
+    from jaeger_models import providers as mod_providers
+
+    captured: dict[str, object] = {}
+
+    def fake_post_json(url: str, payload, **_kw):
+        captured["url"] = url
+        captured["payload"] = payload
+        return {"message": {"content": "done", "tool_calls": []}, "prompt_eval_count": 10, "eval_count": 5}
+
+    monkeypatch.setattr(mod_providers, "_post_json", fake_post_json)
+    m = mod_providers.OllamaModel(model="qwen3:8b")
+    monkeypatch.setattr(m, "profile", lambda _mid: ModelProfile(model_id="qwen3:8b", provider="ollama", context_window=65536))
+
+    out = m.complete([
+        {"role": "user", "content": "hi"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "name": "read_file", "arguments": '{"path": "a.py"}'}]},
+        {"role": "tool", "name": "read_file", "tool_call_id": "c1", "content": "1: print(1)"},
+    ])
+    assert out["content"] == "done"
+    payload = captured["payload"]
+    assert payload["options"]["num_ctx"] == 32768
+    assert payload["messages"][1]["tool_calls"][0]["function"]["arguments"] == {"path": "a.py"}
+    assert payload["messages"][1]["tool_calls"][0]["id"] == "c1"
+    assert payload["messages"][2]["tool_name"] == "read_file"
+    assert payload["messages"][2]["tool_call_id"] == "c1"
+
+@pytest.mark.asyncio
+async def test_stop_during_provider_stream_preserves_next_queued_turn(tmp_path: Path) -> None:
+    import asyncio
+    import threading
+
+    from jaeger_gateway import ModularGatewayRuntime
+    from jaeger_models.providers import _emit_delta
+
+    runtime = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path / "ws")
+    started, release = threading.Event(), threading.Event()
+
+    class Model:
+        name = model_id = "controlled"
+
+        def complete(self, messages, **kwargs):
+            if messages[-1]["content"] == "First":
+                started.set()
+                assert release.wait(5)
+                _emit_delta("text", "Discard this token")
+                pytest.fail("Stop should unwind the provider stream")
+            return {"content": "Queued reply"}
+
+    runtime.model = Model()
+    try:
+        async with TestClient(TestServer(runtime.build_app(serve_ui=False))) as client:
+            sid = runtime.store.main_chat_session()["session_id"]
+            base = f"/v1/sessions/{sid}"
+            assert (await client.post(base + "/runs", json={"prompt": "First"})).status == 202
+            assert await asyncio.to_thread(started.wait, 5)
+            assert (await client.post(base + "/runs", json={"prompt": "Next", "multitask_strategy": "enqueue"})).status == 202
+            result = await (await client.post(base + "/cancel", json={})).json()
+            assert result["cancelled"]
+            release.set()
+            for _ in range(100):
+                state = await (await client.get(base + "/queue")).json()
+                if not state["active"] and not state["count"]:
+                    break
+                await asyncio.sleep(.05)
+            rows = (await (await client.get(base + "/messages?page=latest")).json())["messages"]
+            assert [r["content"] for r in rows if r["role"] == "assistant"] == [
+                "Aborted: Stopped by owner", "Queued reply",
+            ]
+    finally:
+        release.set()
+        runtime.close()

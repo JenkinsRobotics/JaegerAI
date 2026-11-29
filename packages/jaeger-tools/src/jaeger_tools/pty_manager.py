@@ -77,11 +77,18 @@ class PtySessionManager:
             return self._workspace
         raw = Path(str(cwd)).expanduser()
         target = raw.resolve() if raw.is_absolute() else (self._workspace / raw).resolve()
-        if target == self._workspace or self._workspace in target.parents:
+        home_jaeger = (Path.home() / ".jaeger").resolve()
+        safe_roots = (
+            self._workspace,
+            Path("/tmp").resolve(),
+            Path("/private/tmp").resolve(),
+            *(home_jaeger / sub for sub in ("minecraft-server", "offload", "logs", "avatars", "runtimes", "video-intake")),
+        )
+        if any(target == root or root in target.parents for root in safe_roots):
             if not target.is_dir():
                 raise PtySessionError(f"Working directory does not exist: {cwd!r}")
             return target
-        raise PtySessionError(f"Working directory {cwd!r} escapes workspace {self._workspace}")
+        raise PtySessionError(f"Working directory {cwd!r} escapes allowed roots ({self._workspace}, /tmp)")
 
     def _reap_idle_locked(self) -> None:
         now = time.time()

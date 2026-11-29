@@ -11,6 +11,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 import webbrowser
@@ -37,9 +38,46 @@ def _gateway_url() -> str:
 
 
 def _webui_url() -> str:
+    if (REPO_ROOT / "jaeger_ai/interfaces/nexus/web/package.json").is_file():
+        return f"http://127.0.0.1:{int(os.environ.get('JAEGER_NEXUS_PORT') or 8798)}"
     host = os.environ.get("JAEGER_GATEWAY_HOST") or "127.0.0.1"
     port = os.environ.get("JAEGER_WEBUI_PORT") or "8790"
     return f"http://{host}:{port}"
+
+
+def _open_webui() -> int:
+    url = _webui_url()
+    if (REPO_ROOT / "jaeger_ai/interfaces/nexus/web/package.json").is_file():
+        def ready() -> bool:
+            try:
+                with urllib.request.urlopen(url + "/ui/config", timeout=1) as response:
+                    return isinstance(json.load(response).get("faces"), list)
+            except (OSError, ValueError, AttributeError):
+                return False
+
+        if not ready():
+            log = Path.home() / ".cache/jaeger/nexus-ui/launcher.log"
+            log.parent.mkdir(parents=True, exist_ok=True)
+            with log.open("ab") as output:
+                proc = subprocess.Popen(
+                    [sys.executable, "-B", "-m", "jaeger_ai.interfaces.nexus", "--browser",
+                     "--gateway", _gateway_url(), "--port", url.rsplit(":", 1)[1]],
+                    cwd=REPO_ROOT, stdin=subprocess.DEVNULL, stdout=output, stderr=output,
+                    start_new_session=True,
+                )
+            for _ in range(600):
+                if ready():
+                    break
+                if proc.poll() is not None:
+                    print(f"Nexus could not start. See {log}", file=sys.stderr)
+                    return 1
+                time.sleep(.5)
+            else:
+                print(f"Nexus is still starting. See {log}", file=sys.stderr)
+                return 1
+    webbrowser.open(url)
+    print(f"Opened {url}")
+    return 0
 
 
 def _api_json(method: str, path: str, body: dict[str, Any] | None = None, *, timeout: float = 10.0) -> dict[str, Any]:
@@ -233,12 +271,19 @@ def _interactive_chat() -> int:
                 print(f"  [{g['domain']}] P{g['priority']} {g['title']} ({g['status']})")
             continue
         if user_text == "/open":
-            webbrowser.open(_webui_url())
+            _open_webui()
             continue
         if user_text == "/clear":
             sess = _api_json("POST", "/v1/sessions", {"title": "Terminal Chat"})["session"]
             sid = sess["session_id"]
             print(f"{_DIM}Started fresh session: {sid}{_RESET}")
+            continue
+        if user_text in ("/reset", "/reset chat"):
+            res = _api_json("POST", f"/v1/sessions/{sid}/reset", {"reason": "tui_reset"})
+            print(f"{_GREEN}Chat context reset{_RESET} ({res.get('archived_messages_preserved', 0)} messages preserved, memory intact)")
+            continue
+        if user_text in ("/health", "/health repair"):
+            _cmd_health(["--repair"] if user_text == "/health repair" else [])
             continue
 
         print(f"{_CYAN}{ai_name}>{_RESET} ", end="", flush=True)
@@ -696,6 +741,74 @@ def _cmd_minecraft(args: list[str]) -> int:
     return 2
 
 
+def _cmd_health(args: list[str]) -> int:
+    repair = "--repair" in args or "repair" in args
+    restart_if_stale = "--restart" in args
+    as_json = "--json" in args
+    try:
+        if repair:
+            res = _api_json("POST", "/v1/system/self-heal", {"action": "repair", "restart_if_stale": restart_if_stale})
+            report = res.get("report") or res
+        else:
+            res = _api_json("GET", "/v1/system/health-audit")
+            report = res
+    except Exception as exc:  # noqa: BLE001
+        print(f"{_RED}Gateway unreachable at {_gateway_url()}{_RESET} ({exc})", file=sys.stderr)
+        return 1
+    if as_json:
+        print(json.dumps(res, indent=2))
+        return 0 if report.get("healthy", True) else 1
+    badge = f"{_GREEN}HEALTHY{_RESET}" if report.get("healthy") else f"{_YELLOW}NEEDS ATTENTION{_RESET}"
+    git_info = report.get("git") or {}
+    tools_info = report.get("tools") or {}
+    ctx_info = report.get("context") or {}
+    print(f"{_BOLD}Jaeger Self-Health:{_RESET} {badge} (pid={report.get('pid')} commit={(git_info.get('boot_commit') or '—')[:9]})")
+    print(f"  Tools:   {tools_info.get('model_visible_count')}/{tools_info.get('registered_count')} visible (remote_exec={tools_info.get('has_remote_exec')}, gateway_restart={tools_info.get('has_gateway_restart')})")
+    print(f"  Context: {ctx_info.get('active_context_messages', 0)} active / {ctx_info.get('total_messages', 0)} total messages")
+    if repair and res.get("actions_taken"):
+        print(f"  Repairs: {', '.join(res['actions_taken'])}")
+    for issue in report.get("issues") or []:
+        print(f"  [{issue.get('severity')}] {issue.get('summary')} -> {issue.get('recommended_action')}")
+    return 0 if report.get("healthy", True) else 1
+
+
+def _cmd_reset(args: list[str]) -> int:
+    as_json = "--json" in args
+    do_all = "--all" in args or "all" in args
+    do_gateway = do_all or "--gateway" in args or "gateway" in args
+    do_chat = do_all or "--chat" in args or "chat" in args or not do_gateway
+    out: dict[str, Any] = {"ok": True}
+    if do_chat:
+        try:
+            out["chat"] = _api_json("POST", "/v1/sessions/sess_jaeger_chat/reset", {"reason": "cli_reset"})
+        except Exception as exc:  # noqa: BLE001
+            out["chat"] = {"ok": False, "error": str(exc)}
+            out["ok"] = False
+    if do_gateway:
+        from .stack import stack_restart
+
+        gw_res = stack_restart(["gateway"])
+        out["gateway"] = gw_res
+        if not gw_res.get("ok"):
+            out["ok"] = False
+    if as_json:
+        print(json.dumps(out, indent=2))
+    else:
+        if do_chat:
+            c = out["chat"]
+            if c.get("ok"):
+                print(f"{_GREEN}Chat context reset{_RESET} ({c.get('archived_messages_preserved', 0)} messages preserved, durable memory intact)")
+            else:
+                print(f"{_RED}Chat reset failed:{_RESET} {c.get('error')}", file=sys.stderr)
+        if do_gateway:
+            g = out["gateway"]
+            if g.get("ok"):
+                print(f"{_GREEN}Gateway restarted cleanly{_RESET} (commit {(g.get('commit') or '—')[:9]})")
+            else:
+                print(f"{_RED}Gateway restart failed:{_RESET} {g.get('error')}", file=sys.stderr)
+    return 0 if out["ok"] else 1
+
+
 def _open_desktop_app() -> int:
     app_path = Path(os.environ.get("JAEGER_APP_PATH") or "/Applications/JaegerAI.app")
     if not app_path.exists():
@@ -722,6 +835,8 @@ Usage:
   jaeger core                       Start browser-first Jaeger Core on this computer
   ./jaeger stop [svc...] [--json]   Stop Gateway (or specified stack services) cleanly
   ./jaeger restart [svc...] [--json] Restart Gateway (or specified stack services) cleanly
+  ./jaeger reset [--chat|--gateway|--all] Reset chat context (memory preserved) and/or restart Gateway
+  ./jaeger health [--repair] [--restart] Inspect or self-heal Jaeger's live health
   ./jaeger stack <cmd> [args]       Manage launchd stack (status | up | down | restart) [--json]
   ./jaeger status                   Show live Gateway, 32 GB RAM, Mind Loop, Droid & Minecraft status
   ./jaeger config                   Inspect active paths, identity, model, channels & remote hosts
@@ -739,7 +854,7 @@ Usage:
   ./jaeger doctor [--json]          Verify all modular packages, binaries, WebUI & Gateway
   ./jaeger setup [flags]            Run one-command reproducible setup (scripts/setup.sh)
   ./jaeger verify [target]          Run full verification suite (scripts/verify.sh)
-  ./jaeger open                     Open 5-Tab Studio WebUI in default browser ({_webui_url()})
+  ./jaeger open                     Open the Jaeger WebUI in the default browser ({_webui_url()})
   ./jaeger app                      Open the JaegerAI macOS desktop & menubar app (/Applications/JaegerAI.app)
 """
     )
@@ -784,6 +899,10 @@ def main(argv: list[str] | None = None) -> int:
         from .stack import main as stack_main
 
         return stack_main(["restart", *rest])
+    if cmd == "reset":
+        return _cmd_reset(rest)
+    if cmd == "health":
+        return _cmd_health(rest)
     if cmd == "app":
         return _open_desktop_app()
     if cmd == "status":
@@ -819,9 +938,7 @@ def main(argv: list[str] | None = None) -> int:
     if cmd == "verify":
         return subprocess.call(["bash", str(REPO_ROOT / "scripts/verify.sh"), *(rest or ["all"])])
     if cmd == "open":
-        webbrowser.open(_webui_url())
-        print(f"Opened {_webui_url()}")
-        return 0
+        return _open_webui()
 
     print(f"Unknown command: {cmd!r}", file=sys.stderr)
     _print_help()

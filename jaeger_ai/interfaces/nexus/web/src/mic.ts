@@ -4,7 +4,8 @@ import { pcm16k } from './attach.ts';
 
 /** Starts recording; the returned function stops it and resolves to the clip (base64 PCM). */
 export async function recordClip(): Promise<() => Promise<string>> {
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  const device = localStorage.getItem('jaeger.webui.microphone');
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { ...(device ? {deviceId: {ideal: device}} : {}), echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
   const ctx = new AudioContext();
   if (ctx.state === 'suspended') await ctx.resume();   // WebKit starts it paused
   const src = ctx.createMediaStreamSource(stream), node = ctx.createScriptProcessor(4096, 1, 1);   // ponytail: an AudioWorklet if this ever stutters

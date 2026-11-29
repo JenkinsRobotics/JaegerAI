@@ -4,5 +4,5 @@ from __future__ import annotations
 
 from jaeger_gateway import ModularGatewayRuntime, serve_modular_gateway
 
-__version__ = "1.0.1"
+__version__ = "1.0.2"
 __all__ = ["ModularGatewayRuntime", "serve_modular_gateway", "__version__"]

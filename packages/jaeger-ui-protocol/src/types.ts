@@ -72,6 +72,12 @@ export interface GatewayEventEnvelope {
   timestamp?: number;
 }
 
+export interface QueuedPromptItem {
+  request_id: string;
+  prompt: string;
+  enqueued_at?: number;
+}
+
 export interface SessionStreamState {
   protocolVersion: typeof PROTOCOL_VERSION;
   sessionId: string;
@@ -79,5 +85,6 @@ export interface SessionStreamState {
   lastSeq: number;
   messages: ChatMessage[];
   pendingApprovals: ApprovalPart[];
+  queuedPrompts?: QueuedPromptItem[];
   lastError: string | null;
 }

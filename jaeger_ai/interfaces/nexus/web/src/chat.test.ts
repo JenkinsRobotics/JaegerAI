@@ -66,3 +66,17 @@ test('the Gateway\'s streamed deltas build the reply, and its whole reply replac
   assert.deepEqual(d.messages.map(m => [m.role, m.text, m.open]), [['user', 'Hi', false], ['assistant', 'Hello, there.', false]]);
   assert.equal(play(d, { event: 'reset' }).messages.length, 0);
 });
+
+test('thinking and concurrent calls stay separate from the streamed reply', () => {
+  const c = play(sent(empty, 'Go'), {event:'thinking', text:'Checking'}, {event:'thinking', text:' files'},
+    {event:'tool', text:'read', callId:'a', phase:'running', data:'first'},
+    {event:'tool', text:'read', callId:'b', phase:'running'},
+    {event:'tool', text:'read', callId:'b', phase:'failed', data:'missing'},
+    {event:'delta', text:'Hello'}, {event:'tool', text:'read', callId:'a', phase:'completed', durationMs:0, data:'found'},
+    {event:'delta', text:' world'}, {event:'done'});
+  const reply = c.messages[1];
+  assert.equal(reply.text, 'Hello world');
+  assert.deepEqual(reply.tools.map(t => [t.detail, t.phase, t.result]), [
+    ['Checking files', undefined, undefined], ['first', 'completed', 'found'], [undefined, 'failed', 'missing']]);
+  assert.equal(reply.tools[1].durationMs, 0);
+});

@@ -51,8 +51,17 @@ class SearchReplaceEditor:
         return "aider_search_replace"
 
     def apply(self, path: Path, payload: dict) -> EditOutcome:
-        target = str(payload.get("target", ""))
-        replacement = str(payload.get("replacement", ""))
+        target = ""
+        for key in ("target", "old_string", "old_text", "search", "old"):
+            val = payload.get(key)
+            if val is not None and str(val) != "":
+                target = str(val)
+                break
+        replacement = ""
+        for key in ("replacement", "new_string", "new_text", "replace", "new"):
+            if key in payload and payload.get(key) is not None:
+                replacement = str(payload.get(key))
+                break
         replace_all = bool(payload.get("replace_all", False))
         if not target:
             return EditOutcome(False, self.name, str(path), "Empty search target.")
@@ -256,7 +265,9 @@ def lint_guarded_edit(
 
     before_text = target.read_text(encoding="utf-8")
     before_report = diagnose_file(target, workspace=workspace)
-    before_errors = len([d for d in before_report.diagnostics if d.severity == "error"])
+    before_err_list = [d for d in before_report.diagnostics if d.severity == "error"]
+    before_errors = len(before_err_list)
+    before_sigs = {(d.message, d.code) for d in before_err_list}
 
     outcome = editor.apply(target, payload)
     if not outcome.ok:
@@ -266,8 +277,9 @@ def lint_guarded_edit(
     after_errors = [d for d in after_report.diagnostics if d.severity == "error"]
     if len(after_errors) > before_errors:
         target.write_text(before_text, encoding="utf-8")
+        new_errors = [d for d in after_errors if (d.message, d.code) not in before_sigs] or after_errors
         details = "; ".join(
-            f"L{d.line}: {d.message}" for d in after_errors[:5]
+            f"L{d.line}: {d.message}" for d in new_errors[:5]
         )
         return EditOutcome(
             ok=False,

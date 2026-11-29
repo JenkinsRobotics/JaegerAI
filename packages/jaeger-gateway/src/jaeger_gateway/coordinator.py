@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import threading
 import time
 from collections import deque
@@ -11,11 +12,12 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping
 
 from jaeger_authority import redact_text
+from jaeger_loop.primitives import MailPriority, TurnMailbox
 
 from .store import GatewayStore
 from .stream import SessionEventHub
 
-RunExecutor = Callable[[str, str, int, SessionEventHub], Mapping[str, Any]]
+RunExecutor = Callable[[str, str, int, SessionEventHub, list[str]], Mapping[str, Any]]
 OWNER_SCHEDULE_PROPOSAL_ALLOWED: ContextVar[bool] = ContextVar("owner_schedule_proposal_allowed", default=False)
 
 
@@ -28,6 +30,7 @@ class _QueuedRun:
     enqueued_at: float = field(default_factory=time.time)
     start_guard: Callable[[], bool] | None = None
     owner_schedule_proposal_allowed: bool = False
+    images: list[str] = field(default_factory=list)   # base64 JPEG/PNG for the vision model
 
 
 class RunCoordinator:
@@ -49,14 +52,184 @@ class RunCoordinator:
         self._store = store
         self._hub = hub
         self._executor = executor
+        # Image-aware executors accept the run's images as a 5th positional arg; older ones take 4.
+        try:
+            self._executor_takes_images = len(inspect.signature(executor).parameters) >= 5
+        except (TypeError, ValueError):
+            self._executor_takes_images = True
         self._lock = threading.Lock()
         self._doorbell = threading.Condition(self._lock)
         self._queues: dict[str, deque[_QueuedRun]] = {}
         self._active_sessions: set[str] = set()
+        self._active_requests: dict[str, str] = {}
+        self._active_generations: dict[str, int] = {}
+        self._mailboxes: dict[str, TurnMailbox] = {}
         self._closed = False
         self._store.recover_interrupted_runs()
         self._fiber = threading.Thread(target=self._loop, name="jaeger-run-coordinator", daemon=True)
         self._fiber.start()
+
+    def get_active_mailbox(self, session_id: str) -> TurnMailbox | None:
+        """Return the live TurnMailbox for an active session run (or None if idle)."""
+        with self._doorbell:
+            return self._mailboxes.get(session_id)
+
+    def _queue_snapshot_locked(self, session_id: str) -> list[dict[str, Any]]:
+        pending = self._queues.get(session_id)
+        if not pending:
+            return []
+        return [
+            {
+                "request_id": item.request_id,
+                "prompt": item.prompt,
+                "enqueued_at": item.enqueued_at,
+            }
+            for item in pending
+        ]
+
+    def queue_state(self, session_id: str) -> dict[str, Any]:
+        """Return active run ID and ordered queued prompts for ``session_id``."""
+        with self._doorbell:
+            active_rid = self._active_requests.get(session_id)
+            queue = self._queue_snapshot_locked(session_id)
+            return {
+                "session_id": session_id,
+                "active": session_id in self._active_sessions,
+                "active_request_id": active_rid,
+                "queue": queue,
+                "count": len(queue),
+            }
+
+    def _publish_queue_state(self, session_id: str) -> None:
+        snap = self.queue_state(session_id)
+        with self._doorbell:
+            gen = self._active_generations.get(session_id, 0)
+        try:
+            self._hub.publish(session_id, "queue.updated", snap, generation=gen)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def steer(self, session_id: str, prompt: str) -> dict[str, Any]:
+        """Inject a live STEER message into the running turn's TurnMailbox.
+
+        If no run is currently active for ``session_id``, seamlessly submits a
+        normal turn so the message is never lost.
+        """
+        cleaned = (prompt or "").strip()
+        if not cleaned:
+            raise ValueError("prompt is required")
+        with self._doorbell:
+            mailbox = self._mailboxes.get(session_id)
+            active_rid = self._active_requests.get(session_id)
+            active_gen = self._active_generations.get(session_id, 0)
+            is_active = session_id in self._active_sessions and mailbox is not None
+        if not is_active or mailbox is None:
+            rid, _fut = self.submit(session_id, cleaned, multitask_strategy="enqueue")
+            return {
+                "ok": True,
+                "mode": "submitted",
+                "steered": False,
+                "request_id": rid,
+                "session_id": session_id,
+            }
+        mailbox.steer(cleaned, sender="owner")
+        msg_id = self._store.append_message(
+            session_id,
+            "user",
+            cleaned,
+            metadata={"steered": True, "parent_request_id": active_rid},
+        )
+        try:
+            self._hub.publish(
+                session_id,
+                "run.steered",
+                {
+                    "request_id": active_rid,
+                    "prompt": cleaned,
+                    "message_id": msg_id,
+                    "created_at": time.time(),
+                },
+                generation=active_gen,
+            )
+        except Exception:  # noqa: BLE001
+            pass
+        return {
+            "ok": True,
+            "mode": "steered",
+            "steered": True,
+            "active_request_id": active_rid,
+            "message_id": msg_id,
+            "session_id": session_id,
+        }
+
+    def cancel_queued(self, session_id: str, request_id: str) -> bool:
+        """Remove a pending queued run before it starts."""
+        removed: _QueuedRun | None = None
+        with self._doorbell:
+            pending = self._queues.get(session_id)
+            if pending:
+                kept: deque[_QueuedRun] = deque()
+                while pending:
+                    item = pending.popleft()
+                    if removed is None and item.request_id == request_id:
+                        removed = item
+                    else:
+                        kept.append(item)
+                self._queues[session_id] = kept
+        if removed is None:
+            return False
+        self._store.settle_request(
+            removed.request_id,
+            "cancelled",
+            {"ok": False, "verdict": "cancelled", "content": ""},
+        )
+        if not removed.future.done():
+            removed.future.set_result({"ok": False, "verdict": "cancelled", "content": ""})
+        self._publish_queue_state(session_id)
+        return True
+
+    def promote_queued_to_steer(self, session_id: str, request_id: str) -> dict[str, Any]:
+        """Pop a queued prompt and immediately inject it as a live STEER message."""
+        removed: _QueuedRun | None = None
+        with self._doorbell:
+            pending = self._queues.get(session_id)
+            if pending:
+                kept: deque[_QueuedRun] = deque()
+                while pending:
+                    item = pending.popleft()
+                    if removed is None and item.request_id == request_id:
+                        removed = item
+                    else:
+                        kept.append(item)
+                self._queues[session_id] = kept
+        if removed is None:
+            return {"ok": False, "error": "queued item not found"}
+        self._store.settle_request(
+            removed.request_id,
+            "steered",
+            {"ok": True, "verdict": "steered", "content": ""},
+        )
+        if not removed.future.done():
+            removed.future.set_result({"ok": True, "verdict": "steered", "content": ""})
+        self._publish_queue_state(session_id)
+        return self.steer(session_id, removed.prompt)
+
+    def cancel_active(self, session_id: str, *, reason: str = "Stopped by owner") -> dict[str, Any]:
+        """Request graceful abort of the currently running turn via TurnMailbox ABORT."""
+        with self._doorbell:
+            mailbox = self._mailboxes.get(session_id)
+            active_rid = self._active_requests.get(session_id)
+            is_active = session_id in self._active_sessions and mailbox is not None
+        if not is_active or mailbox is None:
+            return {"ok": True, "cancelled": False, "session_id": session_id, "message": "No active run."}
+        mailbox.abort(reason)
+        return {
+            "ok": True,
+            "cancelled": True,
+            "session_id": session_id,
+            "active_request_id": active_rid,
+            "reason": reason,
+        }
 
     def submit(
         self,
@@ -67,6 +240,7 @@ class RunCoordinator:
         multitask_strategy: str = "enqueue",
         start_guard: Callable[[], bool] | None = None,
         owner_schedule_proposal_allowed: bool = False,
+        images: list[str] | None = None,
     ) -> tuple[str, Future[Mapping[str, Any]]]:
         """Admit a request idempotently with LangGraph-style multitask strategy (enqueue|reject|interrupt)."""
         strat = (multitask_strategy or "enqueue").strip().lower()
@@ -98,10 +272,14 @@ class RunCoordinator:
             future=fut,
             start_guard=start_guard,
             owner_schedule_proposal_allowed=owner_schedule_proposal_allowed,
+            images=list(images or []),
         )
         with self._doorbell:
             self._queues.setdefault(session_id, deque()).append(item)
+            queued_behind = session_id in self._active_sessions
             self._doorbell.notify_all()
+        if queued_behind:
+            self._publish_queue_state(session_id)
         return rid, fut
 
     def _pop_next_ready(self) -> _QueuedRun | None:
@@ -113,6 +291,12 @@ class RunCoordinator:
 
     def _run_item(self, item: _QueuedRun) -> None:
         gen = self._hub.open_generation(item.session_id, request_id=item.request_id)
+        mailbox = TurnMailbox()
+        with self._doorbell:
+            self._active_requests[item.session_id] = item.request_id
+            self._active_generations[item.session_id] = gen
+            self._mailboxes[item.session_id] = mailbox
+            remaining_q = self._queue_snapshot_locked(item.session_id)
         try:
             self._store.settle_request(item.request_id, "running", {})
             self._store.set_session_status(item.session_id, "running")
@@ -123,7 +307,7 @@ class RunCoordinator:
                 item.session_id,
                 "run.started",
                 {"request_id": item.request_id, "generation": gen, "prompt": item.prompt,
-                 "created_at": time.time(), "message_id": message_id},
+                 "created_at": time.time(), "message_id": message_id, "queue": remaining_q},
                 generation=gen,
             )
             # Start guard is evaluated immediately before execution: if it
@@ -135,7 +319,10 @@ class RunCoordinator:
             else:
                 token = OWNER_SCHEDULE_PROPOSAL_ALLOWED.set(item.owner_schedule_proposal_allowed)
                 try:
-                    result = dict(self._executor(item.session_id, item.prompt, gen, self._hub))
+                    if self._executor_takes_images:
+                        result = dict(self._executor(item.session_id, item.prompt, gen, self._hub, item.images))
+                    else:
+                        result = dict(self._executor(item.session_id, item.prompt, gen, self._hub))
                 finally:
                     OWNER_SCHEDULE_PROPOSAL_ALLOWED.reset(token)
             content = str(result.get("content") or "")
@@ -150,15 +337,25 @@ class RunCoordinator:
                 },
             )
             self._store.settle_request(item.request_id, "completed", result)
-            self._store.set_session_status(item.session_id, "idle")
+            with self._doorbell:
+                next_q = self._queue_snapshot_locked(item.session_id)
+            self._store.set_session_status(item.session_id, "queued" if next_q else "idle")
             self._hub.publish(
                 item.session_id,
                 "run.completed",
-                {"request_id": item.request_id, "verdict": result.get("verdict", "complete"), "content": content},
+                {
+                    "request_id": item.request_id,
+                    "verdict": result.get("verdict", "complete"),
+                    "content": content,
+                    "queue_remaining": len(next_q),
+                    "queue": next_q,
+                },
                 generation=gen,
             )
             with self._doorbell:
                 self._active_sessions.discard(item.session_id)
+                self._active_requests.pop(item.session_id, None)
+                self._mailboxes.pop(item.session_id, None)
                 self._doorbell.notify_all()
             item.future.set_result(result)
         except Exception as exc:  # noqa: BLE001
@@ -174,18 +371,28 @@ class RunCoordinator:
             )
             err_payload = {"ok": False, "error": error, "presentation": parts}
             self._store.settle_request(item.request_id, "failed", err_payload)
-            self._store.set_session_status(item.session_id, "idle")
+            with self._doorbell:
+                next_q = self._queue_snapshot_locked(item.session_id)
+            self._store.set_session_status(item.session_id, "queued" if next_q else "idle")
             try:
                 self._hub.publish(
                     item.session_id,
                     "run.failed",
-                    {"request_id": item.request_id, "error": error, "content": content},
+                    {
+                        "request_id": item.request_id,
+                        "error": error,
+                        "content": content,
+                        "queue_remaining": len(next_q),
+                        "queue": next_q,
+                    },
                     generation=gen,
                 )
             except Exception:  # noqa: BLE001
                 pass
             with self._doorbell:
                 self._active_sessions.discard(item.session_id)
+                self._active_requests.pop(item.session_id, None)
+                self._mailboxes.pop(item.session_id, None)
                 self._doorbell.notify_all()
             item.future.set_exception(exc)
 
