@@ -3,6 +3,15 @@
 JaegerAI follows pragmatic semver — major.minor.patch — with the
 understanding that pre-1.0 minor bumps may carry breaking changes.
 
+## 1.0.3 — 2026-11-29 — 6-Tab Nexus Hub, iStat System Monitor, Kokoro 24 kHz Voice & Sandbox Escalation
+
+- **6-Tab Workspace & Unified Settings Hub:** Consolidated navigation into 6 focused tabs (`Chat`, `Work`, `Office` [Live Office + Characters], `Feed`, `Creator`, `This Mac` [Monitor + Droid + Activity & Stack]) with a unified Settings Hub (`General`, `Mac App`, `Models`, `Integrations`, `Memory`, `Tools`, `Skills`).
+- **Modular Zero-Sudo iStat System Monitor (`jaeger-orchestration`):** Live Apple Silicon Metal GPU, CPU, Unified RAM, Swap, Thermal state, and watched-process pressure telemetry with automatic WindowServer pressure guard and 1-click **Free Memory Now** relief.
+- **Native macOS Dock & Menu Bar Polish:** Single-instance app handoff, native `JaegerAppDelegate` reopen/terminate handling, main-thread `NSWindow` show/hide, and live Menu Bar telemetry.
+- **High-Res 2x Retina VRM + Universal 2D Portrait Avatars & Kokoro 24 kHz Voice:** Fixed VRM resolution scaling, added 2D portrait & 3D `.vrm` attachment per character card, replaced robotic browser speech with persistent neural Kokoro 24 kHz Read Aloud with live lip-sync, and added visible Lucide icon message actions.
+- **Calm Personal Feed & Creator Pipeline (`jaeger-youtube`):** Local SQLite WAL BYOS feed (YouTube RSS with Shorts filter, Substack, Reddit, RSS/Atom) with sidebar playback, plus multi-platform Creator pipeline with `.otio` handoff and fail-closed publish approval.
+- **Direct Browser Control & Codex-Style Sandbox Escalation (`jaeger-tools`, `jaeger-gateway`):** Added `open_in_browser` (`sidebar` / `safari` / `system`) and per-command `shell(unsandboxed=True, reason=...)` gated through fail-closed owner approval.
+
 ## 1.0.2 — 2026-11-29 — Nexus WebUI and avatar placement
 
 - The source install opens Nexus with `./jaeger open`. Set the avatar above the conversation, beside it, or hidden. The browser remembers the selection.

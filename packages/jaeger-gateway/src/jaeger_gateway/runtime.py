@@ -369,6 +369,7 @@ class ModularGatewayRuntime:
         self.tool_workspace = ToolWorkspace(self.workspace)
         self._started_at = time.time()
         self._boot_git_commit = self._probe_git_commit()
+        self._boot_app_version = self._probe_app_version()
         self.events = EventBus()
         self.global_bus = GlobalEventBus()
         self._last_mc_chat_reply_at = 0.0
@@ -1280,6 +1281,36 @@ class ModularGatewayRuntime:
             pass
         return None
 
+    def _probe_app_version(self) -> str | None:
+        """Return the booted JaegerAI release version from jaeger.toml or git tags."""
+        import subprocess as _sub
+        import tomllib as _tomllib
+
+        manifest = self.workspace / "jaeger.toml"
+        if manifest.is_file():
+            try:
+                data = _tomllib.loads(manifest.read_text(encoding="utf-8"))
+                ver = str((data.get("app") or {}).get("version") or "").strip()
+                if ver:
+                    return ver
+            except Exception:  # noqa: BLE001
+                pass
+        if (self.workspace / ".git").exists():
+            try:
+                proc = _sub.run(
+                    ["git", "-C", str(self.workspace), "describe", "--tags", "--always"],
+                    capture_output=True,
+                    text=True,
+                    timeout=3.0,
+                    check=False,
+                )
+                if proc.returncode == 0:
+                    tag = proc.stdout.strip().lstrip("v")
+                    return tag or None
+            except Exception:  # noqa: BLE001
+                pass
+        return None
+
     @staticmethod
     def _restart_argv() -> list[str]:
         """Reconstruct a valid Python restart command even when launched via `-m jaeger_ai`."""
@@ -1515,6 +1546,7 @@ class ModularGatewayRuntime:
         return {
             "autonomy_mode": self._autonomy_mode.value,
             "sandbox": self.sandbox.name,
+            "version": self._boot_app_version or "",
             "boot_commit": self._boot_git_commit or "",
             "tools_visible_count": len(visible_tools),
         }
@@ -1526,6 +1558,7 @@ class ModularGatewayRuntime:
         visible_names = {str(t.get("name") or "") for t in visible_tools}
         estop = bool(self.governor.snapshot().get("estop_active"))
         commit_short = (self._boot_git_commit or "unknown")[:9]
+        version_label = f"v{self._boot_app_version} · " if self._boot_app_version else ""
         return (
             "\nLive runtime truth (authoritative — ALWAYS overrides any earlier errors, sandbox denials, "
             "missing-tool reports, or temporary turn constraints mentioned in older chat messages):\n"
@@ -1538,7 +1571,7 @@ class ModularGatewayRuntime:
             f"remote_exec={'available' if 'remote_exec' in visible_names else 'unavailable'}, "
             f"gateway_restart={'available' if 'gateway_restart' in visible_names else 'unavailable'}, "
             f"self_health={'available' if 'self_health' in visible_names else 'unavailable'})\n"
-            f"- Running Gateway build: commit {commit_short} (pid {os.getpid()})\n"
+            f"- Running Gateway build: {version_label}commit {commit_short} (pid {os.getpid()})\n"
             "- Direct execution rule: NEVER claim 'I can't modify the UI/code/files myself' when your tools are available — inspect the files and perform the requested engineering, file, git, or remote work directly. "
             "For Jaeger WebUI edits, rebuild with `bash jaeger_ai/interfaces/macos-shell/Scripts/build-main-screen.sh` (never leave `jaeger_ai/interfaces/ui/dist`), then call `gateway_restart` last (it waits for your reply to finish before restarting).\n"
             "- Single-thread continuity: Older archived topics remain searchable via `session_search` and `memory_recall`."
@@ -5204,6 +5237,7 @@ class ModularGatewayRuntime:
         return {
             "model": getattr(base, "model_id", base.name),
             "profile": "core" if self.portable_core else "full",
+            "version": self._boot_app_version,
             "git_commit": self._boot_git_commit,
             "routing": self.routing.load().to_dict(),
             "autonomy_mode": self._autonomy_mode.value,
