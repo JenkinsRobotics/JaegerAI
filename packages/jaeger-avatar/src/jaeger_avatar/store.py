@@ -30,11 +30,11 @@ EMOTIONS = ("neutral", "calm", "happy", "warm", "focused", "curious", "concerned
 VISEME_PROFILES = frozenset({"vrm5", "oculus15", "arkit52", "rive", "2d"})
 MB = 1024 * 1024
 BUDGETS = {
-    "desktop": (25 * MB, 2 * MB, 200_000),
-    "ipad": (14 * MB, 1 * MB, 75_000),
+    "desktop": (32 * MB, 2 * MB, 200_000),
+    "ipad": (16 * MB, 1 * MB, 75_000),
     "iphone": (10 * MB, 1 * MB, 40_000),
 }
-MAX_UPLOAD = 24 * MB
+MAX_UPLOAD = 32 * MB
 _AGENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 _SHA_RE = re.compile(r"^[a-f0-9]{64}$")
 
