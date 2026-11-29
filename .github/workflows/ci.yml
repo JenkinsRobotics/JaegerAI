@@ -102,6 +102,13 @@ jobs:
             python3 jaeger_ai/interfaces/ui/scripts/build-external.py
           test ! -d jaeger_ai/interfaces/ui/dist
 
+      - name: Test and build Nexus WebUI
+        working-directory: jaeger_ai/interfaces/nexus/web
+        run: |
+          npm ci
+          npm test
+          npm run build -- --outDir "$RUNNER_TEMP/nexus-webui"
+
   macos-shell:
     name: Native macOS Shell
     runs-on: macos-15

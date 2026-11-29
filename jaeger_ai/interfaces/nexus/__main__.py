@@ -69,6 +69,8 @@ def main(argv=None):
                                             'company': os.environ.get('JAEGER_COMPANY', '')}, port).start()
     try: screen.wear(shell.load().get('face') or 'jaeger')
     except ValueError: screen.wear('jaeger')   # the saved face's pack is gone
+    mon.webui_url = screen.url.rstrip('/')
+    screen.config['webui'] = mon.webui_url
     mon.start()
     if a.open:
         screen.open_link(a.open)
