@@ -62,6 +62,7 @@ export function ComposerControls({attach, clipboard, modelChanged}: {
     <button className="compose-icon" aria-label="Add attachment" aria-expanded={menu === 'add'} onClick={() => toggle('add')}>＋</button>
     <button className="compose-icon approval" data-mode={mode} title={selected?.label || "Approval settings"} aria-label={selected ? "Approval settings: " + selected.label : "Approval settings"} aria-expanded={menu === 'permissions'} onClick={() => toggle('permissions')}>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="M12 3 4 6v6c0 5 4 8 8 10 4-2 8-5 8-10V6z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>
+      {selected && <span className="compose-approval-label" aria-hidden="true">{selected.label}</span>}
     </button>
     <button className="compose-model" aria-label="Model and thinking effort" aria-expanded={menu === 'effort' || menu === 'models'} onClick={() => toggle(menu === 'models' ? 'models' : 'effort')}>
       <span title={models.active}>{modelLabel(models.active || 'Choose model')}</span>{models.routing?.reasoning_effort && <em> · {models.routing.reasoning_effort}</em>}

@@ -121,10 +121,10 @@ class IdentityStore:
             self._save_locked(p)
             return p
 
-    def set_active_character(self, character_id: str | None) -> IdentityProfile:
+    def set_active_character(self, character_id: str | None, *, allow_external: bool = False) -> IdentityProfile:
         with self._lock:
             p = self._load_locked()
-            if character_id and character_id not in p.characters:
+            if character_id and not allow_external and character_id not in p.characters:
                 raise KeyError(f"Unknown character: {character_id}")
             p.active_character_id = character_id or None
             self._save_locked(p)

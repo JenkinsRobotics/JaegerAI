@@ -21,6 +21,9 @@ class TeamRole:
     allowed_tools: list[str]
     requires_owner_approval_for: list[str]
     status: str = "ready"
+    office_zone: str = "research"
+    character_id: str = ""
+    enabled: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -34,6 +37,7 @@ DEFAULT_TEAM_ROLES: tuple[TeamRole, ...] = (
         default_model="gemma4:12b",
         allowed_tools=["plan_project", "assign_role", "check_budget", "request_approval"],
         requires_owner_approval_for=["budget_increase", "public_launch", "contract"],
+        office_zone="studio",
     ),
     TeamRole(
         role_id="researcher",
@@ -42,6 +46,7 @@ DEFAULT_TEAM_ROLES: tuple[TeamRole, ...] = (
         default_model="gemma4:12b",
         allowed_tools=["youtube_research", "web_search", "memory_recall", "write_brief"],
         requires_owner_approval_for=[],
+        office_zone="research",
     ),
     TeamRole(
         role_id="scriptwriter",
@@ -50,6 +55,7 @@ DEFAULT_TEAM_ROLES: tuple[TeamRole, ...] = (
         default_model="gemma4:12b",
         allowed_tools=["read_brief", "write_script", "ab_title_variants"],
         requires_owner_approval_for=[],
+        office_zone="studio",
     ),
     TeamRole(
         role_id="designer",
@@ -58,6 +64,7 @@ DEFAULT_TEAM_ROLES: tuple[TeamRole, ...] = (
         default_model="qwen3-vl:8b",
         allowed_tools=["generate_storyboard", "inspect_frames", "thumbnail_brief"],
         requires_owner_approval_for=["paid_asset_purchase"],
+        office_zone="studio",
     ),
     TeamRole(
         role_id="editor",
@@ -66,6 +73,7 @@ DEFAULT_TEAM_ROLES: tuple[TeamRole, ...] = (
         default_model="gemma4:12b",
         allowed_tools=["build_timeline", "ffmpeg_render", "kokoro_tts", "loudness_check"],
         requires_owner_approval_for=[],
+        office_zone="studio",
     ),
     TeamRole(
         role_id="publisher",
@@ -74,6 +82,7 @@ DEFAULT_TEAM_ROLES: tuple[TeamRole, ...] = (
         default_model="gemma4:12b",
         allowed_tools=["prepare_upload_pack", "schedule_release", "analytics_pull"],
         requires_owner_approval_for=["youtube_publish", "social_post", "send_newsletter"],
+        office_zone="research",
     ),
     TeamRole(
         role_id="ops",
@@ -82,6 +91,7 @@ DEFAULT_TEAM_ROLES: tuple[TeamRole, ...] = (
         default_model="gemma4:12b",
         allowed_tools=["draft_reply", "log_expense", "channel_notify"],
         requires_owner_approval_for=["send_email", "send_dm", "spend_money"],
+        office_zone="research",
     ),
     TeamRole(
         role_id="engineer",
@@ -90,6 +100,7 @@ DEFAULT_TEAM_ROLES: tuple[TeamRole, ...] = (
         default_model="gemma4:12b",
         allowed_tools=["read_file", "write_file", "run_tests", "git_status"],
         requires_owner_approval_for=["deploy_prod", "git_push"],
+        office_zone="engineering",
     ),
 )
 
@@ -162,12 +173,160 @@ class BusinessStore:
                 )
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS team_roles (
+                    role_id TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    mission TEXT NOT NULL,
+                    default_model TEXT NOT NULL,
+                    allowed_tools_json TEXT NOT NULL,
+                    approval_json TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    office_zone TEXT NOT NULL,
+                    character_id TEXT NOT NULL,
+                    enabled INTEGER NOT NULL,
+                    updated_at REAL NOT NULL
+                )
+                """
+            )
+            rows = conn.execute(
+                "SELECT role_id, title, mission, default_model, allowed_tools_json, approval_json, status, office_zone, character_id, enabled FROM team_roles"
+            ).fetchall()
+            if not rows:
+                now = time.time()
+                for r in DEFAULT_TEAM_ROLES:
+                    conn.execute(
+                        """
+                        INSERT INTO team_roles (role_id, title, mission, default_model, allowed_tools_json, approval_json, status, office_zone, character_id, enabled, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            r.role_id,
+                            r.title,
+                            r.mission,
+                            r.default_model,
+                            json.dumps(r.allowed_tools),
+                            json.dumps(r.requires_owner_approval_for),
+                            r.status,
+                            r.office_zone,
+                            r.character_id,
+                            1 if r.enabled else 0,
+                            now,
+                        ),
+                    )
+            else:
+                loaded: dict[str, TeamRole] = {}
+                for row in rows:
+                    loaded[row[0]] = TeamRole(
+                        role_id=row[0],
+                        title=row[1],
+                        mission=row[2],
+                        default_model=row[3],
+                        allowed_tools=list(json.loads(row[4] or "[]")),
+                        requires_owner_approval_for=list(json.loads(row[5] or "[]")),
+                        status=row[6] or "ready",
+                        office_zone=row[7] or "research",
+                        character_id=row[8] or "",
+                        enabled=bool(row[9]),
+                    )
+                self._roles = loaded
 
-    def list_team(self) -> list[dict[str, Any]]:
-        return [r.to_dict() for r in self._roles.values()]
+    def list_team(self, *, include_disabled: bool = False) -> list[dict[str, Any]]:
+        with self._lock:
+            return [
+                r.to_dict()
+                for r in self._roles.values()
+                if include_disabled or r.enabled
+            ]
 
     def get_role(self, role_id: str) -> TeamRole | None:
-        return self._roles.get(role_id)
+        with self._lock:
+            return self._roles.get(role_id)
+
+    def upsert_role(self, payload: dict[str, Any]) -> TeamRole:
+        import re
+
+        raw_id = str(payload.get("role_id") or payload.get("agent_id") or payload.get("title") or "").strip().lower()
+        role_id = re.sub(r"[^a-z0-9_-]+", "_", raw_id).strip("_-")[:40]
+        if not role_id:
+            raise ValueError("role_id or title is required")
+        title = str(payload.get("title") or payload.get("name") or role_id.replace("_", " ").title()).strip()
+        mission = str(payload.get("mission") or payload.get("description") or "").strip()
+        zone = str(payload.get("office_zone") or "engineering").strip().lower()
+        if zone not in ("command", "engineering", "studio", "research", "lounge"):
+            zone = "engineering"
+        with self._lock:
+            prev = self._roles.get(role_id)
+            tools_raw = payload.get("allowed_tools")
+            if tools_raw is None:
+                tools = list(prev.allowed_tools) if prev else ["read_file", "memory_recall"]
+            elif isinstance(tools_raw, str):
+                tools = [s.strip() for s in tools_raw.split(",") if s.strip()]
+            else:
+                tools = [str(s).strip() for s in tools_raw if str(s).strip()]
+
+            appr_raw = payload.get("requires_owner_approval_for")
+            if appr_raw is None:
+                approvals = list(prev.requires_owner_approval_for) if prev else []
+            elif isinstance(appr_raw, str):
+                approvals = [s.strip() for s in appr_raw.split(",") if s.strip()]
+            else:
+                approvals = [str(s).strip() for s in appr_raw if str(s).strip()]
+
+            role = TeamRole(
+                role_id=role_id,
+                title=title,
+                mission=mission or (prev.mission if prev else f"Handles {title} tasks in the digital office."),
+                default_model=str(payload.get("default_model") if payload.get("default_model") is not None else (prev.default_model if prev else "")).strip(),
+                allowed_tools=tools[:20],
+                requires_owner_approval_for=approvals[:20],
+                status=str(payload.get("status") or (prev.status if prev else "ready")).strip() or "ready",
+                office_zone=zone,
+                character_id=str(payload.get("character_id") if payload.get("character_id") is not None else (prev.character_id if prev else "")).strip(),
+                enabled=bool(payload.get("enabled", prev.enabled if prev else True)),
+            )
+            self._roles[role_id] = role
+            with self._connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO team_roles (role_id, title, mission, default_model, allowed_tools_json, approval_json, status, office_zone, character_id, enabled, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(role_id) DO UPDATE SET
+                        title=excluded.title,
+                        mission=excluded.mission,
+                        default_model=excluded.default_model,
+                        allowed_tools_json=excluded.allowed_tools_json,
+                        approval_json=excluded.approval_json,
+                        status=excluded.status,
+                        office_zone=excluded.office_zone,
+                        character_id=excluded.character_id,
+                        enabled=excluded.enabled,
+                        updated_at=excluded.updated_at
+                    """,
+                    (
+                        role.role_id,
+                        role.title,
+                        role.mission,
+                        role.default_model,
+                        json.dumps(role.allowed_tools),
+                        json.dumps(role.requires_owner_approval_for),
+                        role.status,
+                        role.office_zone,
+                        role.character_id,
+                        1 if role.enabled else 0,
+                        time.time(),
+                    ),
+                )
+            return role
+
+    def delete_role(self, role_id: str) -> bool:
+        with self._lock:
+            existed = role_id in self._roles
+            self._roles.pop(role_id, None)
+            with self._connect() as conn:
+                conn.execute("DELETE FROM team_roles WHERE role_id = ?", (role_id,))
+            return existed
 
     def check_action_requires_approval(self, role_id: str, action: str) -> bool:
         role = self._roles.get(role_id)

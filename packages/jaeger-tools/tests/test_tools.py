@@ -390,3 +390,62 @@ def test_ssh_backend_resolves_hostname_and_remote_note_fail_closed(tmp_path: Pat
     assert "rackpc-lan" in str(exc_info.value)
 
 
+def test_shell_unsandboxed_escalation_requires_approval_in_workspace_sandbox(tmp_path: Path) -> None:
+    from jaeger_authority import PolicyEngine
+    from jaeger_contracts import AutonomyMode, SandboxSpec
+
+    class RecordingSandbox:
+        name = "recording_sandbox"
+
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def prepare(self, command, profile):
+            self.calls += 1
+            return SandboxSpec(
+                argv=tuple(command),
+                backend=self.name,
+                read_only_default=True,
+                protects_workspace_boundary=True,
+                protects_git_metadata=True,
+                protects_secret_stores=True,
+            )
+
+    sandbox = RecordingSandbox()
+    approvals: list[str] = []
+    allow_next = {"value": False}
+
+    def approve_cb(proposal, verdict):
+        approvals.append(f"{proposal.tool_name}:{proposal.tier}:{proposal.sandboxed}")
+        return allow_next["value"]
+
+    reg = ToolRegistry(
+        workspace=tmp_path,
+        policy=PolicyEngine(),
+        sandbox=sandbox,
+        autonomy_mode=AutonomyMode.WORKSPACE_SANDBOX,
+        approval_handler=approve_cb,
+    )
+    reg.register_shell_tool()
+
+    # Normal sandboxed shell runs inside sandbox without approval prompt
+    r1 = reg.execute("shell", {"command": "echo sandboxed"})
+    assert r1.ok and r1.output == "sandboxed"
+    assert sandbox.calls == 1
+    assert approvals == []
+
+    # Unsandboxed shell fails closed when owner denies approval
+    r2 = reg.execute("shell", {"command": "echo host", "unsandboxed": True, "reason": "need host"})
+    assert not r2.ok
+    assert "denied" in (r2.error or "").lower()
+    assert approvals == ["shell:write_local:False"]
+
+    # Unsandboxed shell bypasses sandbox ONLY when owner approves
+    allow_next["value"] = True
+    r3 = reg.execute("shell", {"command": "echo approved_host", "unsandboxed": True, "reason": "need host"})
+    assert r3.ok and r3.output == "approved_host"
+    assert r3.metadata.get("unsandboxed") is True
+    assert sandbox.calls == 1
+
+
+

@@ -11,6 +11,7 @@ import {
   MessageSquare,
   Mic,
   Plus,
+  Rss,
   AudioLines,
   ChevronDown,
   ShieldCheck,
@@ -24,7 +25,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { useActivityRecorder } from "./ActivityHistory";
-import { notifyRunEvent, useSetting } from "./userPreferences";
+import { notifyRunEvent, resolveSafeThemeColors, useSetting } from "./userPreferences";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ApprovalPart, ChatMessage, MessagePart, QueuedPromptItem, SessionSummary } from "@jaeger/ui-protocol";
 import { HttpSseTransport, SessionStore } from "@jaeger/ui-sdk";
@@ -59,6 +60,10 @@ import { IntegrationsPage } from "./pages/IntegrationsPage";
 import { SkillsPage } from "./pages/SkillsPage";
 import { GoalsPage } from "./pages/GoalsPage";
 import { MemoryPage } from "./pages/MemoryPage";
+import { ModelsPage, type ModelCatalogEntry, type ModelRoutingState } from "./pages/ModelsPage";
+import { CharactersPage } from "./pages/CharactersPage";
+import { FeedPage } from "./pages/FeedPage";
+import { CreatorPage } from "./pages/CreatorPage";
 
 interface GatewayRuntimeSnapshot {
   model?: string;
@@ -187,10 +192,12 @@ const workspaceNavigation = [
   { id: "office", label: "Office", path: "/office", aliases: ["/agents/team"], group: "Workspace" },
   { id: "tasks", label: "Tasks", path: "/tasks", aliases: ["/work", "/work/tasks"], group: "Workspace" },
   { id: "goals", label: "Goals", path: "/goals", group: "Workspace" },
-  { id: "youtube", label: "YouTube", path: "/youtube", aliases: ["/work/youtube"], group: "Studio" },
-  { id: "studio", label: "Media Studio", path: "/studio", aliases: ["/work/studio"], group: "Studio" },
-  { id: "media", label: "Media & Outputs", path: "/library", group: "Studio" },
-  { id: "research", label: "Research", path: "/research", group: "Studio" },
+  { id: "feed", label: "Feed", path: "/feed", aliases: ["/research"], group: "Studio" },
+  { id: "creator", label: "Creator", path: "/creator", aliases: ["/youtube", "/work/youtube", "/studio", "/work/studio", "/library"], group: "Studio" },
+  { id: "youtube", label: "YouTube", path: "/youtube-legacy", group: "Studio" },
+  { id: "studio", label: "Media Studio", path: "/studio-legacy", group: "Studio" },
+  { id: "media", label: "Media & Outputs", path: "/library-legacy", group: "Studio" },
+  { id: "research", label: "Research", path: "/research-legacy", group: "Studio" },
   { id: "characters", label: "Characters", path: "/characters", aliases: ["/agents/characters"], group: "System" },
   { id: "tools", label: "Tools", path: "/tools", aliases: ["/agents"], group: "System" },
   { id: "skills", label: "Skills", path: "/skills", group: "System" },
@@ -210,6 +217,8 @@ function navIconFor(id: WorkspaceView): ReactNode {
     case "office": return <Building2 {...props} />;
     case "tasks": return <Workflow {...props} />;
     case "goals": return <Target {...props} />;
+    case "feed": return <Rss {...props} />;
+    case "creator": return <Clapperboard {...props} />;
     case "youtube": return <Clapperboard {...props} />;
     case "studio": return <SlidersHorizontal {...props} />;
     case "media": return <Film {...props} />;
@@ -397,10 +406,9 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
   const [goals, setGoals] = useState<GoalRow[]>([]);
   const [facts, setFacts] = useState<FactRow[]>([]);
 
-  const [models, setModels] = useState<Array<{ id: string }>>([]);
+  const [models, setModels] = useState<ModelCatalogEntry[]>([]);
   const [activeModel, setActiveModel] = useState("");
-  const [modelRouting, setModelRouting] = useState<{ primary?: string; background?: string; vision?: string; fallback?: string; reasoning_effort?: string }>({});
-  const [routingSavedMsg, setRoutingSavedMsg] = useState("");
+  const [modelRouting, setModelRouting] = useState<ModelRoutingState>({});
   const [awakeningOpen, setAwakeningOpen] = useState(false);
   const [onboardingDroidAvailable, setOnboardingDroidAvailable] = useState(false);
   const [avatarUploadMsg, setAvatarUploadMsg] = useState("");
@@ -435,11 +443,13 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     const style = document.documentElement.style;
-    style.setProperty("--jg-bg",background);
-    style.setProperty("--jg-text-primary",foreground);
-    style.setProperty("--jg-accent",({White:"white",Blue:"royalblue",Green:"seagreen"} as Record<string,string>)[accent] ?? "");
-    style.setProperty("--jg-font-sans",font === "System" ? "" : font.toLowerCase());
-  }, [theme,background,foreground,accent,font]);
+    const safe = resolveSafeThemeColors(theme, background, foreground);
+    style.setProperty("--jg-bg", safe.bg);
+    style.setProperty("--jg-text-primary", safe.fg);
+    style.setProperty("--jg-text", safe.fg);
+    style.setProperty("--jg-accent", ({ White: "white", Blue: "royalblue", Green: "seagreen" } as Record<string, string>)[accent] ?? "");
+    style.setProperty("--jg-font-sans", font === "System" ? "" : font.toLowerCase());
+  }, [theme, background, foreground, accent, font]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -785,8 +795,9 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
       void fetchJson(`${baseUrl}/v1/mcp/servers`).then((d) => setMcpServers(d.servers ?? []));
     } else if (dest === "tasks") {
       void fetchJson(`${baseUrl}/v1/workflows`).then((d) => setWorkflows(d.workflows ?? []));
-    } else if (dest === "youtube" || dest === "studio") {
+    } else if (dest === "creator" || dest === "youtube" || dest === "studio") {
       void fetchJson(`${baseUrl}/v1/youtube/episodes`).then((d) => setEpisodes(d.episodes ?? []));
+      void fetchJson(`${baseUrl}/v1/media/archive`).then((d) => setMediaArchive(d.items ?? []));
     } else if (dest === "media") {
       void fetchJson(`${baseUrl}/v1/media/archive`).then((d) => setMediaArchive(d.items ?? []));
     } else if (dest === "memory") {
@@ -1535,80 +1546,21 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
     : recentToolTasks;
   const backgroundTaskCount = (sending ? 1 : 0) + filteredWorkflows.length + filteredToolTasks.length;
 
-  const saveRoutingTier = async (tier: "primary" | "background" | "vision" | "fallback", value: string) => {
-    setModelRouting((prev) => ({ ...prev, [tier]: value }));
-    setRoutingSavedMsg("");
-    const res = await fetch(`${baseUrl}/v1/models/routing`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ [tier]: value }),
-    });
-    if (res.ok) {
-      const d = await res.json();
-      if (d.routing) setModelRouting(d.routing);
-      if (d.active) setActiveModel(d.active);
-      setRoutingSavedMsg(`Saved ${tier} tier.`);
-    }
-  };
-
   const modelPanel = (
-            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-              <div className="jg-card">
-                <h3 style={{ marginTop: 0 }}>Active Model (Hybrid Cloud + Local)</h3>
-                <select
-                  className="jg-input"
-                  value={activeModel}
-                  onChange={async (e) => {
-                    const next = e.target.value;
-                    setActiveModel(next);
-                    const r = await fetch(`${baseUrl}/v1/models/select`, {
-                      method: "POST",
-                      headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({ model: next }),
-                    });
-                    if (r.ok) {
-                      const d = await r.json();
-                      if (d.routing) setModelRouting(d.routing);
-                    }
-                  }}
-                >
-                  {models.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.id}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="jg-card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <h4 style={{ margin: 0 }}>Hybrid Tier Routing</h4>
-                  {routingSavedMsg && <span className="jg-muted">{routingSavedMsg}</span>}
-                </div>
-                <p className="jg-muted" style={{ margin: 0, fontSize: 12.5 }}>
-                  Use flagship cloud or local models for chat, a fast/efficient model for background self-actions, and a local model for private vision and offline fallback.
-                </p>
-                {([
-                  { key: "background", label: "Background & Autonomy Tier", emptyLabel: "Same as primary" },
-                  { key: "vision", label: "Droid Vision Model", emptyLabel: "Default (qwen3-vl:8b-instruct)" },
-                  { key: "fallback", label: "Offline Local Fallback", emptyLabel: "None" },
-                ] as const).map((tier) => (
-                  <label key={tier.key} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                    <span style={{ fontSize: 12.5 }}>{tier.label}</span>
-                    <select
-                      className="jg-input"
-                      aria-label={tier.label}
-                      value={modelRouting[tier.key] ?? ""}
-                      onChange={(e) => void saveRoutingTier(tier.key, e.target.value)}
-                    >
-                      <option value="">{tier.emptyLabel}</option>
-                      {models.map((m) => (
-                        <option key={m.id} value={m.id}>{m.id}</option>
-                      ))}
-                    </select>
-                  </label>
-                ))}
-              </div>
-            </div>
+    <ModelsPage
+      baseUrl={baseUrl}
+      models={models}
+      activeModel={activeModel}
+      modelRouting={modelRouting}
+      onModelsUpdated={(nextModels, nextActive) => {
+        setModels(nextModels);
+        if (nextActive) setActiveModel(nextActive);
+      }}
+      onRoutingUpdated={(nextRouting, nextActive) => {
+        setModelRouting(nextRouting);
+        if (nextActive) setActiveModel(nextActive);
+      }}
+    />
   );
 
   return (
@@ -1824,29 +1776,15 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
 
       <main className="jg-main jg-ushell__main">
         {dest === "characters" && (
-          <div className="jg-content jg-ushell__characters">
-            <h1>Characters</h1>
-            <div className="jg-ushell__character-actions">
-              <p>Choose a character for Jaeger’s chats.</p>
-              <button type="button" className="jg-btn" disabled={!identityLoaded || characterPending || !characterId} onClick={() => void selectCharacter("")}>
-                Use default identity
-              </button>
-            </div>
-            {characterError && <p role="alert">{characterError}</p>}
-            <ul className="jg-ushell__character-grid">
-              {characters.map((character) => {
-                const portrait = characterLibrary.find((preset) => preset.character_id === character.character_id)?.portrait;
-                return (
-                  <li key={character.character_id}>
-                    <button type="button" className="jg-ushell__character-card" aria-pressed={characterId === character.character_id}
-                      disabled={!identityLoaded || characterPending} onClick={() => void selectCharacter(character.character_id)}>
-                      {portrait ? <img src={portrait} alt="" loading="lazy" /> : <span aria-hidden="true">{character.name.slice(0, 1)}</span>}
-                      <strong>{characterLabel(character)}</strong>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+          <div className="jg-content">
+            <CharactersPage
+              baseUrl={baseUrl}
+              models={models}
+              onOpenOffice={() => setDest("office")}
+              onActiveCharacterChanged={(nextId) => {
+                setIdentity((prev) => ({ ...prev, active_character_id: nextId }));
+              }}
+            />
           </div>
         )}
 
@@ -2432,6 +2370,24 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
             </div>
           </div>
 
+        {dest === "feed" && (
+          <FeedPage
+            baseUrl={baseUrl}
+            onPromotedToCreator={() => {
+              void fetchJson(`${baseUrl}/v1/youtube/episodes`).then((d) => setEpisodes(d.episodes ?? []));
+            }}
+          />
+        )}
+
+        {dest === "creator" && (
+          <CreatorPage
+            baseUrl={baseUrl}
+            episodes={episodes}
+            mediaArchive={mediaArchive}
+            onEpisodesChange={(next) => setEpisodes(next as typeof episodes)}
+          />
+        )}
+
         {dest === "research" && <ResearchPage baseUrl={baseUrl} />}
 
         {dest === "tasks" && (
@@ -2573,11 +2529,7 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
           }} />
         )}
 
-        {dest === "models" && (
-          <div className="jg-content jg-workspace-page">
-            {modelPanel}
-          </div>
-        )}
+        {dest === "models" && modelPanel}
 
       </main>
 

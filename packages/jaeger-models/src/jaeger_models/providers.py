@@ -232,7 +232,7 @@ class OllamaModel:
             return [
                 {
                     "id": str(m.get("name") or ""),
-                    "provider": "ollama",
+                    "provider": "ollama_cloud" if is_cloud_model_id(str(m.get("name") or ""), size_bytes=m.get("size") if isinstance(m.get("size"), int) else None) else "ollama",
                     "size": m.get("size"),
                     "modified_at": m.get("modified_at"),
                 }
@@ -241,6 +241,53 @@ class OllamaModel:
             ]
         except Exception:  # noqa: BLE001
             return []
+
+    def list_running(self) -> list[dict[str, Any]]:
+        """Query Ollama `/api/ps` for currently resident models and their VRAM/RAM usage."""
+        try:
+            data = _get_json(f"{self._base_url}/api/ps", timeout_s=2.5)
+            rows: list[dict[str, Any]] = []
+            for m in data.get("models") or []:
+                name = str(m.get("name") or m.get("model") or "").strip()
+                if not name:
+                    continue
+                size_b = int(m.get("size") or 0)
+                vram_b = int(m.get("size_vram") or 0)
+                rows.append(
+                    {
+                        "id": name,
+                        "size_bytes": size_b,
+                        "size_gb": round(size_b / (1024**3), 2) if size_b else 0.0,
+                        "vram_bytes": vram_b,
+                        "vram_gb": round(vram_b / (1024**3), 2) if vram_b else 0.0,
+                        "context_length": int(m.get("context_length") or 0) or None,
+                        "expires_at": str(m.get("expires_at") or ""),
+                    }
+                )
+            return rows
+        except Exception:  # noqa: BLE001
+            return []
+
+    def pull_model(self, model_name: str, *, timeout_s: float = 600.0) -> dict[str, Any]:
+        """Pull a local or Ollama Cloud model tag via `/api/pull`."""
+        target = (model_name or "").strip()
+        if target.startswith("ollama:"):
+            target = target.split(":", 1)[1].strip()
+        if not target:
+            raise ValueError("model name is required")
+        t0 = time.monotonic()
+        res = _post_json(
+            f"{self._base_url}/api/pull",
+            {"name": target, "stream": False},
+            timeout_s=timeout_s,
+        )
+        return {
+            "ok": True,
+            "model": target,
+            "provider": "ollama_cloud" if is_cloud_model_id(target) else "ollama",
+            "status": str(res.get("status") or "success"),
+            "elapsed_s": round(time.monotonic() - t0, 2),
+        }
 
     def probe(self) -> dict[str, Any]:
         try:
@@ -770,20 +817,58 @@ class AnthropicModel:
         }
 
 
+def is_cloud_model_id(model_id: str, *, size_bytes: int | None = None) -> bool:
+    """Return True if a model identifier targets a cloud provider or Ollama Cloud stub."""
+    low = (model_id or "").strip().lower()
+    if not low:
+        return False
+    if low.startswith(("anthropic:", "openai:", "openrouter:", "gemini:", "google:")):
+        return True
+    if low.endswith((":cloud", "-cloud")) or ":cloud" in low or "-cloud" in low:
+        return True
+    if size_bytes is not None and 0 < size_bytes < 50_000:
+        return True
+    return False
+
+
 def build_default_model(
     *,
     model: str | None = None,
     ollama_url: str | None = None,
-) -> OllamaModel | OpenAICompatModel | AnthropicModel:
+) -> Any:
     """Resolve the active model provider from env or explicit override."""
     chosen = (model or os.environ.get("JAEGER_GATEWAY_OLLAMA_MODEL") or "mistral-large-4:cloud").strip()
+    if chosen.startswith("mlx:"):
+        from .local_engine import MlxLocalModel
+
+        return MlxLocalModel(chosen)
+    if chosen.startswith("gguf:"):
+        from .local_engine import LlamaCppChatModel
+
+        return LlamaCppChatModel(chosen)
     if chosen.startswith("anthropic:"):
-        return AnthropicModel(chosen.split(":", 1)[1])
+        return AnthropicModel(
+            chosen.split(":", 1)[1],
+            api_key=os.environ.get("ANTHROPIC_API_KEY", ""),
+            base_url=os.environ.get("ANTHROPIC_BASE_URL", "https://api.anthropic.com"),
+        )
     if chosen.startswith("openai:"):
         return OpenAICompatModel(
             chosen.split(":", 1)[1],
             api_key=os.environ.get("OPENAI_API_KEY", ""),
             base_url=os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1"),
+        )
+    if chosen.startswith("openrouter:"):
+        return OpenAICompatModel(
+            chosen.split(":", 1)[1],
+            api_key=os.environ.get("OPENROUTER_API_KEY", ""),
+            base_url=os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
+        )
+    if chosen.startswith("gemini:"):
+        return OpenAICompatModel(
+            chosen.split(":", 1)[1],
+            api_key=os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY", ""),
+            base_url=os.environ.get("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai"),
         )
     if chosen.startswith("ollama:"):
         chosen = chosen.split(":", 1)[1]
@@ -800,4 +885,5 @@ __all__ = [
     "StreamSink",
     "bind_stream_sink",
     "build_default_model",
+    "is_cloud_model_id",
 ]

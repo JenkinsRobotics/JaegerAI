@@ -18,6 +18,7 @@ from typing import Any, Callable, Mapping, Sequence
 from jaeger_contracts import ModelPort, ModelProfile
 
 from .catalog import ModelCatalog
+from .decide import DecisionRouter, RouteDecision
 
 
 class ReplayModel:
@@ -253,3 +254,98 @@ class ModelRouter:
         sensitive = bool(kwargs.pop("sensitive", False))
         target = self.select(task_kind=task_kind, sensitive=sensitive)
         return target.complete(messages, **kwargs)
+
+
+class JevRoutedModel:
+    """ModelPort that dynamically routes each turn between local and cloud models
+    using a JEV :class:`DecisionRouter`, with fail-closed privacy protection and
+    automatic execution failover."""
+
+    def __init__(
+        self,
+        *,
+        local_model: ModelPort,
+        cloud_model: ModelPort,
+        router: DecisionRouter,
+        default_target: str = "local",
+    ) -> None:
+        self.local_model = local_model
+        self.cloud_model = cloud_model
+        self.router = router
+        self._default_target = "cloud" if default_target == "cloud" else "local"
+        self.last_decision: RouteDecision | None = None
+        self.last_attempts: list[ModelRequestAttempt] = []
+
+    @property
+    def active_model(self) -> ModelPort:
+        if self.last_decision is not None:
+            return self.local_model if self.last_decision.target == "local" else self.cloud_model
+        return self.local_model if self._default_target == "local" else self.cloud_model
+
+    @property
+    def name(self) -> str:
+        return f"jev_routed({self.local_model.name}|{self.cloud_model.name})"
+
+    def profile(self, model_id: str | None = None) -> ModelProfile:
+        active = self.active_model
+        resolved_id = model_id or getattr(active, "model_id", active.name)
+        return active.profile(resolved_id)
+
+    @staticmethod
+    def _extract_last_user_prompt(messages: Sequence[Mapping[str, Any]]) -> str:
+        for msg in reversed(messages):
+            if str(msg.get("role") or "") == "user":
+                content = msg.get("content")
+                if isinstance(content, str):
+                    return content
+                if isinstance(content, Sequence):
+                    parts = [str(p.get("text") or "") for p in content if isinstance(p, Mapping) and p.get("text")]
+                    if parts:
+                        return "\n".join(parts)
+        return ""
+
+    def complete(self, messages: Sequence[Mapping[str, Any]], **kwargs: Any) -> Mapping[str, Any]:
+        task_kind = str(kwargs.pop("task_kind", "chat"))
+        sensitive = bool(kwargs.pop("sensitive", False))
+        force_cloud = bool(kwargs.pop("force_cloud", False))
+        force_local = bool(kwargs.pop("force_local", False))
+        complexity = str(kwargs.pop("complexity", "auto"))
+
+        prompt_text = self._extract_last_user_prompt(messages)
+        decision = self.router.route(
+            sensitive=sensitive,
+            task_kind=task_kind,
+            complexity=complexity,
+            force_cloud=force_cloud,
+            force_local=force_local,
+            prompt=prompt_text,
+            history_turns=len(messages),
+        )
+        self.last_decision = decision
+        self.last_attempts = []
+
+        chosen = self.local_model if decision.target == "local" else self.cloud_model
+        backup = self.cloud_model if chosen is self.local_model else self.local_model
+        allow_backup = backup is not chosen and not (
+            sensitive and self.router.local_only_when_sensitive and backup is self.cloud_model
+        )
+
+        candidates = [chosen, backup] if allow_backup else [chosen]
+        last_exc: Exception | None = None
+        for model in candidates:
+            try:
+                res = model.complete(messages, **kwargs)
+                self.last_attempts.append(ModelRequestAttempt(model_name=model.name, ok=True))
+                return res
+            except Exception as exc:  # noqa: BLE001
+                last_exc = exc
+                self.last_attempts.append(
+                    ModelRequestAttempt(
+                        model_name=model.name,
+                        ok=False,
+                        error_type=type(exc).__name__,
+                        error=str(exc)[:240],
+                    )
+                )
+        assert last_exc is not None
+        raise last_exc

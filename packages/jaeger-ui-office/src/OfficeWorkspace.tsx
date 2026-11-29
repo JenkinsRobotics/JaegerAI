@@ -113,6 +113,7 @@ export function OfficeWorkspace({
           "global.connected",
           "office.tool_started",
           "office.tool_finished",
+          "office.team_updated",
           "subagent.spawned",
           "droid.changed",
           "droid.auto_parked",

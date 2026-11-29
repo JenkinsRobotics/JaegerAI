@@ -9,7 +9,7 @@
 //     status={{ name: 'Jaeger AI', connection: 'connected', message: '', company: 'Jenkins Robotics' }}>
 //     {the app's page, unchanged}
 //   </AppShell>
-import { useState, type ReactNode } from 'react';
+import { useState, useSyncExternalStore, type ReactNode } from 'react';
 import { ICONS } from './icons.js';
 import './app-shell.css';
 
@@ -22,6 +22,11 @@ export type Status = { name: string; connection?: Connection; message?: string; 
 
 const remembered = (key: string, fallback: boolean) => { try { const v = localStorage.getItem(key); return v ? v === '1' : fallback; } catch { return fallback; } };
 const remember = (key: string, on: boolean) => { try { localStorage.setItem(key, on ? '1' : '0'); } catch { /* a device preference only */ } };
+const mobileNavigation = window.matchMedia('(max-width: 680px)');
+function subscribeToNavigationWidth(listener: () => void) {
+  mobileNavigation.addEventListener('change', listener);
+  return () => mobileNavigation.removeEventListener('change', listener);
+}
 
 export function Icon({ name }: { name: string | ReactNode }) {
   if (typeof name !== 'string') return <span className="nx-icon" aria-hidden="true">{name}</span>;
@@ -68,17 +73,19 @@ export function AppShell({ id, brand, sections, current, onSelect, tools, settin
   const [rail, setRail] = useState(() => remembered(`nx-shell-${id}-rail`, false));
   const toggle = () => { setRail(!rail); remember(`nx-shell-${id}-rail`, !rail); };
   const [drawer, setDrawer] = useState(false);
+  const mobile = useSyncExternalStore(subscribeToNavigationWidth, () => mobileNavigation.matches);
+  const drawerOpen = mobile && drawer;
   const select = (item: string) => { setDrawer(false); onSelect?.(item); };
   const avatar = typeof profile?.avatar === 'string' ? <img src={profile.avatar} alt="" /> : profile?.avatar ?? profile?.name.slice(0, 1);
   return (
-    <div className="nx-app" data-drawer={drawer} data-sidebar-closed={rail}>
-      {!drawer && <button className="nx-drawer-toggle" aria-label="Open navigation" aria-controls="nexus-navigation"
-        aria-expanded={drawer} onClick={() => setDrawer(true)}><Icon name="sidebar" /></button>}
-      {drawer && <button className="nx-drawer-shade" aria-label="Dismiss navigation" onClick={()=>setDrawer(false)} />}
+    <div className="nx-app" data-drawer={drawerOpen} data-sidebar-closed={mobile ? !drawerOpen : rail}>
+      {!drawerOpen && <button className="nx-drawer-toggle" aria-label="Open navigation" aria-controls="nexus-navigation"
+        aria-expanded={drawerOpen} onClick={() => setDrawer(true)}><Icon name="sidebar" /></button>}
+      {drawerOpen && <button className="nx-drawer-shade" aria-label="Dismiss navigation" onClick={()=>setDrawer(false)} />}
       <aside id="nexus-navigation" className="nx-sidebar" aria-label={`${brand.name}${brand.suffix ? ` ${brand.suffix}` : ''} sidebar`}>
         <button type="button" className="nx-nav-switch inside" aria-label="Close navigation" title="Close navigation"
           aria-controls="nexus-navigation" aria-expanded={true} onClick={() => {
-            if (window.matchMedia('(max-width: 680px)').matches) setDrawer(false);
+            if (mobile) setDrawer(false);
             else toggle();
           }}>
           <b>{brand.name}</b><Icon name="sidebar" />

@@ -13,6 +13,7 @@ All tools respect PolicyPort + SandboxPort gating and zero upward dependencies:
 from __future__ import annotations
 
 import json
+from difflib import unified_diff
 import os
 import platform
 import re
@@ -23,6 +24,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Mapping
 
+from jaeger_authority import redact_text
 from jaeger_contracts import AutonomyMode, SandboxProfile, ToolResult
 
 from .editors import ApplyPatchEditor, SearchReplaceEditor, lint_guarded_edit
@@ -54,6 +56,51 @@ def _first_arg(args: Mapping[str, Any], *keys: str) -> str:
         if val is not None and str(val).strip():
             return str(val).strip()
     return ""
+
+
+def _change_snapshot(path: Path, workspace: Path) -> tuple[bool, str] | None:
+    """Best-effort bounded capture for local workspace text edits."""
+    if not path.is_relative_to(workspace):
+        return None
+    try:
+        if not path.exists():
+            return False, ""
+        if not path.is_file():
+            return None
+        with path.open("rb") as stream:
+            raw = stream.read(65_537)
+        if len(raw) <= 65_536 and b"\0" not in raw:
+            return True, raw.decode("utf-8")
+    except (OSError, UnicodeError):
+        pass
+    return None
+
+
+def _file_change(path: Path, workspace: Path, baseline: tuple[bool, str] | None) -> dict[str, Any]:
+    if baseline is None:
+        return {}
+    current = _change_snapshot(path, workspace)
+    if current is None or baseline == current:
+        return {}
+    existed, before = baseline
+    exists, after = current
+    name = path.relative_to(workspace).as_posix()
+    lines = list(unified_diff(
+        before.splitlines(keepends=True), after.splitlines(keepends=True),
+        fromfile=f"a/{name}" if existed else "/dev/null",
+        tofile=f"b/{name}" if exists else "/dev/null", n=0,
+    ))
+    diff = "".join(line if line.endswith("\n") else line + "\n" for line in lines)
+    # A partial hunk cannot safely show a line removed from a private key block.
+    sensitive = any("PRIVATE KEY-----" in text or redact_text(text) != text for text in (before, after))
+    limit = 12_000
+    return {"file_change": {
+        "path": name,
+        "added": sum(line.startswith("+") for line in lines[2:]),
+        "removed": sum(line.startswith("-") for line in lines[2:]),
+        "diff": "" if sensitive else diff[:limit],
+        "truncated": not sensitive and len(diff) > limit,
+    }}
 
 
 def register_builtin_tools(
@@ -128,13 +175,15 @@ def register_builtin_tools(
         if not raw:
             return ToolResult("write_file", False, error="path is required")
         target = _safe_resolve(ws, raw, allow_outside_workspace=_full_access())
+        before = _change_snapshot(target, ws)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
         try:
             display = str(target.relative_to(ws))
         except ValueError:
             display = str(target)
-        return ToolResult("write_file", True, output=f"Wrote {len(content)} chars to {display}")
+        return ToolResult("write_file", True, output=f"Wrote {len(content)} chars to {display}",
+                          metadata=_file_change(target, ws, before))
 
     _add(ToolSpec(
         name="write_file",
@@ -156,6 +205,7 @@ def register_builtin_tools(
         if not raw:
             return ToolResult("edit_file", False, error="path is required")
         target = _safe_resolve(ws, raw, allow_outside_workspace=_full_access())
+        before = _change_snapshot(target, ws)
         edit_payload = dict(args)
         outcome = lint_guarded_edit(
             target,
@@ -163,7 +213,9 @@ def register_builtin_tools(
             edit_payload,
             workspace=ws if ws in target.parents or target == ws else target.parent,
         )
-        return ToolResult("edit_file", outcome.ok, output=outcome.message if outcome.ok else "", error=None if outcome.ok else outcome.message)
+        return ToolResult("edit_file", outcome.ok, output=outcome.message if outcome.ok else "",
+                          error=None if outcome.ok else outcome.message,
+                          metadata=_file_change(target, ws, before) if outcome.ok else {})
 
     _add(ToolSpec(
         name="edit_file",
@@ -190,13 +242,16 @@ def register_builtin_tools(
         if not raw:
             return ToolResult("apply_patch", False, error="path is required")
         target = _safe_resolve(ws, raw, allow_outside_workspace=_full_access())
+        before = _change_snapshot(target, ws)
         outcome = lint_guarded_edit(
             target,
             ApplyPatchEditor(),
             {"patch": str(args.get("patch") or "")},
             workspace=ws if ws in target.parents or target == ws else target.parent,
         )
-        return ToolResult("apply_patch", outcome.ok, output=outcome.message if outcome.ok else "", error=None if outcome.ok else outcome.message)
+        return ToolResult("apply_patch", outcome.ok, output=outcome.message if outcome.ok else "",
+                          error=None if outcome.ok else outcome.message,
+                          metadata=_file_change(target, ws, before) if outcome.ok else {})
 
     _add(ToolSpec(
         name="apply_patch",
@@ -535,7 +590,7 @@ def register_builtin_tools(
 
         _add(ToolSpec(
             name="workflow_create",
-            description="Create a durable SQLite-checkpointed multi-step workflow.",
+            description="Create a durable SQLite-checkpointed multi-step workflow. If it advances a saved Work goal, put its goal ID in context.goal_id.",
             schema={
                 "type": "object",
                 "properties": {

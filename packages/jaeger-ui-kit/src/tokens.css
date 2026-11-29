@@ -2,6 +2,7 @@
  * Harmonizes JaegerAI, AetherStudio, NexusUI, and JaegerOS through --jg-* CSS custom properties. */
 
 :root {
+  color-scheme: light;
   --jg-bg: #eef0f4;
   --jg-surface: #ffffff;
   --jg-surface-elevated: #f8f9fc;
@@ -50,6 +51,7 @@
 }
 
 :root[data-theme="dark"] {
+  color-scheme: dark;
   --jg-bg: #0b0e14;
   --jg-surface: #131720;
   --jg-surface-elevated: #1a202c;

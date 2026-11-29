@@ -95,16 +95,29 @@ def unwrap(text: str) -> str:
 def translate(ev: str, p: dict) -> list[dict]:
     """One Gateway SSE event -> the screen's chat events (web/src/chat.ts)."""
     if ev == 'run.started':
-        return [{'event': 'user', 'text': unwrap(p.get('prompt', ''))}, {'event': 'state', 'text': 'Thinking'}]
+        user = {'event': 'user', 'text': unwrap(p.get('prompt', ''))}
+        if isinstance(p.get('message_id'), int):
+            user['messageId'] = p['message_id']
+        return [user, {'event': 'state', 'text': 'Thinking'}]
     if ev == 'text.delta':
         return [{'event': 'delta', 'text': p.get('delta', '')}]
     if ev == 'thinking.delta':
         return [{'event': 'thinking', 'text': p.get('delta') or ''}]
+    if ev == 'avatar.action':
+        return [{'event': 'avatar', 'move': p.get('move'), 'gesture': p.get('gesture'),
+                 'emotion': p.get('emotion'), 'ts': p.get('ts')}]
+    if ev == 'character.changed':
+        return [{'event': 'character', 'characterId': p.get('character_id') or 'jaeger'}]
+    if ev == 'browser.open':
+        return [{'event': 'browser', 'url': p.get('url') or '', 'title': p.get('title') or '',
+                 'autoplay': bool(p.get('autoplay', True)), 'ts': p.get('ts')}]
     if ev in ('tool.started', 'tool.completed', 'tool.failed'):
         phase = 'running' if ev == 'tool.started' else ev.split('.')[1]
+        change = {'fileChange': p['file_change']} if phase == 'completed' and isinstance(p.get('file_change'), dict) else {}
         return [{'event': 'tool', 'text': p.get('tool') or 'tool', 'callId': p.get('call_id'),
                  'phase': phase, 'durationMs': p.get('duration_ms'),
-                 'data': p.get('arguments') if phase == 'running' else p.get('error') or p.get('output')}]
+                 'data': p.get('arguments') if phase == 'running' else p.get('error') or p.get('output'),
+                 **change}]
     if ev == 'run.completed':
         text = p.get('content') or p.get('final_text') or ''
         return ([{'event': 'assistant', 'text': text}] if text else []) + [{'event': 'done'}]
@@ -124,7 +137,9 @@ class Bridge:
         self.history: list[dict] = []
         self.report = {'agent': {'model': None}}
         self.voice = None   # voice.Voice: each finished reply is spoken (the avatar's mouth follows the sound)
-        self.persona = None   # the worn face's character sheet (faces.py), or None for Jaeger's own
+        self.persona = None   # legacy fallback only; active character now rides cleanly in system prompt via character_id
+        self.character_id: str | None = None
+        self.embodiment: str | None = None
         self._stop = threading.Event()
 
     def start(self):
@@ -162,6 +177,10 @@ class Bridge:
             if sid != self.session or (seq and seq <= self.seq):
                 return False
             for e in events:
+                if e['event'] in ('browser', 'avatar'):
+                    # Live UI commands fire in real time and should not replay on page reload.
+                    self._broadcast_locked(e)
+                    continue
                 last = self.history[-1] if self.history else {}
                 if e['event'] in ('delta', 'thinking') and e['event'] == last.get('event'):
                     self.history[-1] = {**e, 'text': last['text'] + e['text']}
@@ -207,9 +226,10 @@ class Bridge:
                     if part.get('type') == 'thinking' and part.get('text'):
                         tools.append({'name': 'Thinking', 'thinking': True, 'detail': part['text']})
                     elif part.get('type') == 'tool':
+                        change = {'fileChange': part['fileChange']} if isinstance(part.get('fileChange'), dict) else {}
                         tools.append({'name': part.get('toolName') or 'tool', 'callId': part.get('callId'),
                                       'phase': part.get('status'), 'durationMs': part.get('durationMs'),
-                                      'result': part.get('error') or part.get('output')})
+                                      'result': part.get('error') or part.get('output'), **change})
                 messages.append({'id': row['id'], 'role': role, 'open': False, 'tools': tools,
                                  'text': unwrap(text) if role == 'user' else text})
         return [{'event': 'history', 'messages': messages}], seq
@@ -252,7 +272,7 @@ class Bridge:
                     if not self._record(sid, seq, events):
                         continue
                     for e in events:
-                        if e['event'] == 'assistant' and self.voice is not None:
+                        if e['event'] == 'assistant' and self.voice is not None and os.environ.get('JAEGER_AUTO_SPEAK') == '1':
                             threading.Thread(target=self._speak, args=(e['text'],), daemon=True).start()
             except (OSError, ValueError) as exc:
                 denied = isinstance(exc, PermissionError) or (
@@ -279,7 +299,11 @@ class Bridge:
             raise RuntimeError(self.why or 'the Gateway is not ready yet')
         op = msg.get('op')
         if op == 'text':
-            body: dict = {'prompt': wrap(msg['text'], self.persona), 'multitask_strategy': 'enqueue'}
+            body: dict = {'prompt': msg['text'], 'multitask_strategy': 'enqueue'}
+            if self.character_id is not None:
+                body['character_id'] = self.character_id
+            if self.embodiment:
+                body['embodiment'] = self.embodiment
             images = [str(i) for i in (msg.get('images') or []) if isinstance(i, str)][:6]
             if images:
                 # data URLs -> bare base64 for the Gateway's vision step

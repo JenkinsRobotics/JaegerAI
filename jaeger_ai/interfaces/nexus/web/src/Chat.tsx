@@ -1,7 +1,8 @@
 // The chat, copied from Omni's screen (replies on the left, the person's in a soft block on the right,
 // tool calls folded under a reply, one composer at the bottom) and fitted to the Gateway, which takes text only.
 // Swift counterparts here: files.pick (＋), clipboard.read with ClipboardPreview, mic.start/stop, tts.speak (Read aloud).
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Check, Copy, Loader2, Square, Volume2 } from 'lucide-react';
 import type { Chat as ChatState, Message } from './chat.ts';
 import { useMemo } from 'react';
 import { TopicRail } from './TopicRail.tsx';
@@ -9,13 +10,18 @@ import { topicStretches } from './topics.ts';
 import { ComposerControls } from './ComposerControls.tsx';
 import { RunControls, useRunState } from "./RunControls";
 import { steer, act, composerRequest, type Clip } from './agent.ts';
+import { FileChanges } from './FileChanges.tsx';
 import { ICONS } from './app-shell/icons.js';
 import { ReplyMarkdown } from './ReplyMarkdown.tsx';
 
 type Props = {
   clearReference?: (value:null) => void; reference?: {url:string;request:number} | null; name: string; chat: ChatState; suggestions: string[]; mic: boolean; compact?: boolean;
+  topic?: {key: number; start: number} | null; topicPending?: boolean; topicError?: string;
+  chatJump?: {messageId: number; request: number} | null; onChatJumpHandled?: (value: null) => void;
+  coachingDraft?: string | null; clearCoachingDraft?: (value: null) => void;
   run: ReturnType<typeof useRunState>; stopNotice?: string; pendingPics?: string[]; onDropPic?: (i: number) => void;
-  onSend: (text: string, pics?: string[]) => Promise<unknown>; onStop: () => void; onNew: () => void; onMic: () => void; onFile: (f: File) => void;
+  onSend: (text: string, pics?: string[]) => Promise<unknown>; onStop: () => void; onMic: () => void; onFile: (f: File) => void;
+  onReadAloud?: (text: string) => Promise<void>; onStopRead?: () => void;
 };
 
 function Tools({ m }: { m: Message }) {
@@ -48,13 +54,30 @@ function Tools({ m }: { m: Message }) {
 // Voice tags ([laugh], [sigh]…) are for her voice (Kokoro 0.14.0 plays a recorded laugh); the chat shows the words only.
 const shown = (t: string) => t.replace(/\s*\[(laugh|laughs|chuckle|giggle|sigh|gasp)\]\s*/gi, ' ').trim();
 
-function Reply({ m, index }: { m: Message; index: number }) {
-  const [copied, setCopied] = useState(false), [speaking, setSpeaking] = useState(false);
+function Reply({ m, index, onReadAloud, onStopRead }: { m: Message; index: number; onReadAloud?: (text: string) => Promise<void>; onStopRead?: () => void }) {
+  const [copied, setCopied] = useState(false);
+  const [readState, setReadState] = useState<'idle' | 'loading' | 'playing'>('idle');
+  const [readErr, setReadErr] = useState('');
   const copy = () => act('clipboard.write', m.text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1200); });
-  const speak = () => {   // the Swift app's tts.speak is Apple speech; WebKit's speechSynthesis is the same engine
-    if (speaking) { speechSynthesis.cancel(); return setSpeaking(false); }
-    const u = new SpeechSynthesisUtterance(shown(m.text)); u.onend = u.onerror = () => setSpeaking(false);
-    setSpeaking(true); speechSynthesis.speak(u);
+  const speak = async () => {
+    if (readState !== 'idle') {
+      onStopRead?.();
+      setReadState('idle');
+      return;
+    }
+    if (!onReadAloud) return;
+    setReadErr('');
+    setReadState('loading');
+    try {
+      const playing = onReadAloud(shown(m.text));
+      setReadState('playing');
+      await playing;
+    } catch (err) {
+      setReadErr((err as Error).message || 'Neural voice unavailable');
+      setTimeout(() => setReadErr(''), 5000);
+    } finally {
+      setReadState('idle');
+    }
   };
   return (
     <div className="msg agent" data-log-index={index}>
@@ -63,9 +86,21 @@ function Reply({ m, index }: { m: Message; index: number }) {
         <ReplyMarkdown text={shown(m.text)} streaming={m.open} />
         {m.open ? <span className="caret" aria-hidden="true" /> : null}
       </div> : null}
+      {!m.open && <FileChanges tools={m.tools} />}
       {!m.open && m.text ? <div className="reply-row">
-        <button className="copy" onClick={copy}>{copied ? 'Copied' : 'Copy'}</button>
-        <button className="copy" onClick={speak}>{speaking ? 'Stop reading' : 'Read aloud'}</button>
+        <button type="button" className="copy" title="Copy reply" onClick={copy}>
+          {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+          <span>{copied ? 'Copied' : 'Copy'}</span>
+        </button>
+        {onReadAloud ? <button type="button" className={`copy${readState !== 'idle' ? ' active' : ''}`} title="Read aloud with Kokoro neural voice" onClick={() => void speak()}>
+          {readState === 'loading'
+            ? <Loader2 size={14} className="spin" aria-hidden="true" />
+            : readState === 'playing'
+              ? <Square size={12} aria-hidden="true" />
+              : <Volume2 size={14} aria-hidden="true" />}
+          <span>{readState === 'loading' ? 'Generating…' : readState === 'playing' ? 'Stop' : 'Read'}</span>
+        </button> : null}
+        {readErr ? <small className="dim">{readErr}</small> : null}
       </div> : null}
     </div>
   );
@@ -88,21 +123,40 @@ function ClipboardPreview({ onUse, onClose }: { onUse: (t: string) => void; onCl
   );
 }
 
-export function Chat({ reference, clearReference, name, chat, suggestions, mic, compact, run, stopNotice, pendingPics = [], onDropPic, onSend, onStop, onNew, onMic, onFile }: Props) {
+export function Chat({ reference, clearReference, name, chat, suggestions, mic, compact, run, topic, topicPending, topicError, chatJump, onChatJumpHandled, coachingDraft, clearCoachingDraft, stopNotice, pendingPics = [], onDropPic, onSend, onStop, onMic, onFile, onReadAloud, onStopRead }: Props) {
   const [draft, setDraft] = useState(''), [clip, setClip] = useState(false), [drop, setDrop] = useState(false);
   const pick = useRef<HTMLInputElement>(null), list = useRef<HTMLDivElement>(null), box = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     if (reference) { setDraft(d => (d ? d + ' ' : '') + reference.url); clearReference?.(null); box.current?.focus(); }
   }, [reference, clearReference]);
+  useEffect(() => {
+    if (!coachingDraft) return;
+    setDraft(current => current ? current + '\n\n' + coachingDraft : coachingDraft);
+    clearCoachingDraft?.(null);
+    box.current?.focus();
+  }, [coachingDraft, clearCoachingDraft]);
   const follow = useRef(true);
   const [olderCount, setOlderCount] = useState(0);
+  const [revealedKey, setRevealedKey] = useState<number>();
+  const topicStart = topic?.start ?? 0;
+  const earlierHidden = Boolean(topic && topicStart > 0 && revealedKey !== topic.key);
+  const topicEmpty = chat.messages.length === topicStart;
   const restoreAnchor = useRef<{index:number; top:number} | null>(null);
   const jumpPending = useRef<number | null>(null);
   const historyCount = useMemo(() => {
     const liveStart = chat.messages.findIndex(m => m.id === undefined);
     return liveStart < 0 ? chat.messages.length : liveStart;
   }, [chat.messages.length, chat.messages[0]]);
-  const start = compact ? Math.max(0, chat.messages.length - 2) : Math.max(0, historyCount - 60 - olderCount);
+  const pagedStart = Math.max(0, historyCount - 60 - olderCount);
+  const start = compact ? Math.max(0, chat.messages.length - 2)
+    : earlierHidden ? Math.max(topicStart, pagedStart) : pagedStart;
+  useLayoutEffect(() => {
+    follow.current = true;
+    restoreAnchor.current = null;
+    jumpPending.current = null;
+    setOlderCount(0);
+    if (list.current) list.current.scrollTop = list.current.scrollHeight;
+  }, [topic?.key]);
   useLayoutEffect(() => {
     const viewport = list.current;
     if (!viewport) return;
@@ -116,7 +170,7 @@ export function Chat({ reference, clearReference, name, chat, suggestions, mic, 
   }, [start]);
   const [model, setModel] = useState(''), [suggestion, setSuggestion] = useState('');
   const last = chat.messages.at(-1);
-  const reply = !chat.busy && last?.role === 'assistant' ? last.text.slice(-1600) : '';
+  const reply = !topicEmpty && !chat.busy && last?.role === 'assistant' ? last.text.slice(-1600) : '';
   useEffect(() => {
     setSuggestion('');
     if (!reply || !model || localStorage.getItem('jaeger.webui.predictions') === 'off') return;
@@ -130,7 +184,7 @@ export function Chat({ reference, clearReference, name, chat, suggestions, mic, 
     }, 700);
     return () => { current = false; clearTimeout(timer); };
   }, [reply, model]);
-  const hint = !draft && !pendingPics.length && !mic && !chat.busy ? suggestion : '';
+  const hint = !topicEmpty && !draft && !pendingPics.length && !mic && !chat.busy ? suggestion : '';
   const accept = () => { setDraft(hint); box.current?.focus(); };
   useLayoutEffect(() => {
     if (!chat.messages.length) follow.current = true;
@@ -151,13 +205,13 @@ export function Chat({ reference, clearReference, name, chat, suggestions, mic, 
   useEffect(() => { if (!working) setReceipt(''); }, [working]);
   const submitting = useRef(false);
   const send = async (text = draft, redirect = false) => {
-    if (!text.trim()) return;
+    if (!text.trim() || topicPending) return;
     follow.current = true;
     if (submitting.current) return;
     submitting.current = true;
     setSendError('');
     try {
-      if (redirect) {
+      if (redirect && !/^\/goal(?:\s|$)/i.test(text.trim())) {
         const result = await steer(text.trim());
         setSendError('');
         setReceipt(result.steered ? 'Direction sent to the current run' : 'Sent as a new turn');
@@ -169,9 +223,16 @@ export function Chat({ reference, clearReference, name, chat, suggestions, mic, 
   };
   // User prompts are immutable during a reply; streaming tokens should not rebuild the timeline.
   const topics = useMemo(() => topicStretches(chat.messages), [chat.messages.length, chat.messages[0]]);
+  function revealEarlier() {
+    if (!topic) return;
+    follow.current = false;
+    setOlderCount(count => Math.max(count, historyCount - topicStart + 1));
+    setRevealedKey(topic.key);
+  }
   function jumpToTurn(index: number) {
     const viewport = list.current;
     if (index < start) {
+      if (earlierHidden && index < topicStart) revealEarlier();
       jumpPending.current = index;
       follow.current = false;
       setOlderCount(historyCount - index);
@@ -182,20 +243,28 @@ export function Chat({ reference, clearReference, name, chat, suggestions, mic, 
     follow.current = false;
     viewport.scrollTop += anchor.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 12;
   }
+  const handledJump = useRef<number>();
+  useEffect(() => {
+    if (!chatJump || handledJump.current === chatJump.request) return;
+    const index = chat.messages.findIndex(message => message.id === chatJump.messageId && message.role === 'user');
+    if (index < 0) return;
+    handledJump.current = chatJump.request;
+    jumpToTurn(index);
+    onChatJumpHandled?.(null);
+  }, [chatJump, chat.messages]);
   const waiting = chat.busy && !chat.messages.some(m => m.role === 'assistant' && m.open && (m.text || m.tools.length));
   const shown = chat.messages.slice(start);
 
   return (
     <div className={`chat ${compact ? 'compact' : ''}`}>
-      {compact ? null : <div className="chat-head">
-        <div><b>{name}</b><span className={`dot ${chat.busy ? 'busy' : ''}`} />{chat.status}</div>
-        <button className="ghost" onClick={onNew}>New chat</button>
-      </div>}
       <div className="log-viewport">
       {!compact && <TopicRail topics={topics} list={list} jump={jumpToTurn} />}
-      <div className="messages" ref={list} onScroll={({ currentTarget: el }) => {
+      <div className="messages" ref={list} onWheel={event => {
+        if (earlierHidden && start === topicStart && event.deltaY < 0 && event.currentTarget.scrollTop <= 1) revealEarlier();
+      }} onScroll={({ currentTarget: el }) => {
         follow.current = el.scrollHeight - el.clientHeight - el.scrollTop <= 48;
-        if (!compact && start > 0 && el.scrollTop <= 32 && !restoreAnchor.current && jumpPending.current === null) {
+        if (!compact && start > (earlierHidden ? topicStart : 0) && el.scrollTop <= 32 &&
+            !restoreAnchor.current && jumpPending.current === null) {
           const first = el.querySelector<HTMLElement>('[data-log-index]');
           if (first) {
             restoreAnchor.current = {index:start, top:first.getBoundingClientRect().top};
@@ -204,19 +273,24 @@ export function Chat({ reference, clearReference, name, chat, suggestions, mic, 
         }
       }}>
         <div className="column">
-          {shown.length === 0 && !compact ? (
+          {earlierHidden && <button type="button" className="ghost show-earlier" onClick={revealEarlier}>↑ Show earlier messages</button>}
+          {shown.map((m, i) => <Fragment key={start+i}>
+            {topic && !earlierHidden && start+i === topicStart && topicStart > 0 &&
+              <div className="topic-divider">New topic</div>}
+            {m.role === 'user' ? <div data-log-index={start+i} data-turn={start+i} className="msg user">
+              {m.pics?.length ? <div className="pics">{m.pics.map((p, k) => <img key={k} src={p} alt="attached" />)}</div> : null}
+              <div className="text">{m.text}</div>
+            </div>
+            : m.role === 'note' ? <div data-log-index={start+i} className="msg note">{m.text}</div>
+            : <Reply index={start+i} m={m} onReadAloud={onReadAloud} onStopRead={onStopRead} />}
+          </Fragment>)}
+          {topicEmpty && !compact && (
             <div className="hello">
               <h2>Talk with {name}</h2>
               <p>Type below, or press Mic and speak.</p>
               <div className="chips">{suggestions.map(s => <button key={s} onClick={() => send(s)}>{s}</button>)}</div>
             </div>
-          ) : shown.map((m, i) =>
-            m.role === 'user' ? <div key={start+i} data-log-index={start+i} data-turn={start+i} className="msg user">
-              {m.pics?.length ? <div className="pics">{m.pics.map((p, k) => <img key={k} src={p} alt="attached" />)}</div> : null}
-              <div className="text">{m.text}</div>
-            </div>
-            : m.role === 'note' ? <div key={start+i} data-log-index={start+i} className="msg note">{m.text}</div>
-            : <Reply key={start+i} index={start+i} m={m} />)}
+          )}
           {waiting ? <div className="msg agent thinking">{chat.status}</div> : null}
         </div>
       </div>
@@ -225,6 +299,7 @@ export function Chat({ reference, clearReference, name, chat, suggestions, mic, 
         <RunControls run={run} />
         {receipt && <small role="status">{receipt}</small>}
         {sendError && <div role="alert">{sendError}</div>}
+        {topicError && <div role="alert">{topicError}</div>}
         {stopNotice ? <div role="status">{stopNotice}</div> : null}
         {clip ? <ClipboardPreview onUse={t => { setDraft(d => d + t); setClip(false); }} onClose={() => setClip(false)} /> : null}
         {pendingPics.length ? <div className="pics pending">
@@ -259,8 +334,8 @@ export function Chat({ reference, clearReference, name, chat, suggestions, mic, 
               {!pendingPics.length && <button onClick={() => send(draft, true)}>Steer</button>}</div>}
             {mic ? <button className="send voice recording" aria-label="Finish recording and send" onClick={onMic}>■</button>
               : working ? <button className="send stop" aria-label="Stop response" onClick={onStop}>■</button>
-              : draft.trim() ? <button className="send" aria-label="Send message" onClick={() => send()}>↑</button>
-              : <button className="send voice" aria-label="Record voice message" title="Record voice message" onClick={onMic}>
+              : draft.trim() ? <button className="send" aria-label="Send message" disabled={topicPending} onClick={() => send()}>↑</button>
+              : <button className="send voice" aria-label="Record voice message" title="Record voice message" disabled={topicPending} onClick={onMic}>
                   <span aria-hidden="true" dangerouslySetInnerHTML={{__html: ICONS.waveform}}/>
                 </button>}
           </div>

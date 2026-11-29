@@ -16,17 +16,28 @@ from pathlib import Path
 WORKER = Path(__file__).with_name('voice_worker.py')
 
 
+def _default_voice_python() -> str:
+    env_py = (os.environ.get('JAEGER_VOICE_PYTHON') or '').strip()
+    if env_py:
+        return env_py
+    venv = Path(os.environ.get('JAEGER_VENV') or Path.home() / '.jaeger/venv').expanduser()
+    cand = venv / 'bin/python'
+    if cand.is_file():
+        return str(cand)
+    return sys.executable
+
+
 class Voice:
     def __init__(self, python: str | None = None, log: Path | None = None):
-        self.python = python or os.environ.get('JAEGER_VOICE_PYTHON') or ''
+        self.python = _default_voice_python() if python is None else python
         self.log = log
-        self.ready, self.why, self.report = False, 'starting', {}
+        self.ready, self.why, self.report = False, 'warming up Kokoro neural voice…', {}
         self._ids, self._lock, self._waiting = itertools.count(1), threading.Lock(), {}
         self.proc = None
 
     def start(self):
         if not self.python:
-            self.why = 'no voice: set JAEGER_VOICE_PYTHON to a Python with Jaeger Agent 1.2.0 and its voice modules'
+            self.why = 'no voice: set JAEGER_VOICE_PYTHON to a Python with jaeger-kokoro-tts'
             return self
         threading.Thread(target=self._run, daemon=True).start()
         return self
@@ -65,9 +76,12 @@ class Voice:
             raise RuntimeError(out.get('error') or 'the voice did not answer')
         return out
 
-    def say(self, text: str) -> dict:
-        """{rate, pcm (b64 int16), marks, ms} for one reply."""
-        return self._ask({'op': 'say', 'text': text})
+    def say(self, text: str, *, voice: str | None = None) -> dict:
+        """{rate, pcm (b64 int16), marks, ms} synthesized via high-quality Kokoro 24 kHz neural TTS."""
+        payload = {'op': 'say', 'text': text}
+        if voice:
+            payload['voice'] = voice
+        return self._ask(payload)
 
     def hear(self, pcm_b64: str) -> str:
         return str(self._ask({'op': 'hear', 'pcm': pcm_b64}).get('text') or '')

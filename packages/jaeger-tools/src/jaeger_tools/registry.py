@@ -135,6 +135,15 @@ class ToolRegistry:
             return ToolResult(tool_name=tool_name, ok=False, error=f"Unknown or unavailable tool: {tool_name!r}")
 
         args = dict(arguments)
+        wants_unsandboxed = spec.name == "shell" and bool(args.get("unsandboxed"))
+        effective_sandboxed = self._sandbox is not None and not wants_unsandboxed
+        if wants_unsandboxed and self._policy is None and self._autonomy_mode != AutonomyMode.FULL_ACCESS:
+            return ToolResult(
+                tool_name=tool_name,
+                ok=False,
+                error="[denied] Unsandboxed shell execution requires policy approval or full_access mode.",
+                metadata={"decision": "deny"},
+            )
         if self._policy is not None:
             proposal = ActionProposal(
                 tool_name=spec.name,
@@ -145,7 +154,7 @@ class ToolRegistry:
                 tier=spec.tier,
                 autonomy_mode=self._autonomy_mode,
                 tool_source=spec.source,
-                sandboxed=self._sandbox is not None,
+                sandboxed=effective_sandboxed,
             )
             verdict = self._policy.evaluate(proposal)
             if verdict.decision == DecisionKind.REQUIRE_APPROVAL and self._approval_handler is not None:
@@ -186,18 +195,20 @@ class ToolRegistry:
         def _run_shell(args: Mapping[str, Any]) -> ToolResult:
             cmd = str(args.get("command") or args.get("cmd") or "")
             raw_cwd = str(args.get("cwd") or "").strip()
+            unsandboxed = bool(args.get("unsandboxed"))
             run_cwd = self._workspace
             if raw_cwd:
                 cand = Path(raw_cwd).expanduser()
                 cand = cand.resolve() if cand.is_absolute() else (self._workspace / cand).resolve()
                 if cand.is_dir() and (
                     self._autonomy_mode == AutonomyMode.FULL_ACCESS
+                    or unsandboxed
                     or cand == self._workspace
                     or self._workspace in cand.parents
                 ):
                     run_cwd = cand
             argv: list[str] = ["/bin/sh", "-c", cmd]
-            if self._sandbox is not None:
+            if self._sandbox is not None and not unsandboxed:
                 profile = SandboxProfile(workspace=run_cwd, allow_network=allow_network)
                 spec = self._sandbox.prepare(argv, profile)
                 argv = list(spec.argv)
@@ -214,15 +225,24 @@ class ToolRegistry:
                 ok=proc.returncode == 0,
                 output=out.strip(),
                 error=None if proc.returncode == 0 else f"exit code {proc.returncode}",
-                metadata={"returncode": proc.returncode},
+                metadata={"returncode": proc.returncode, "unsandboxed": unsandboxed},
             )
 
         self.register(ToolSpec(
             name="shell",
-            description="Execute a shell command (full host access in full_access mode; workspace-scoped otherwise). Accepts optional `cwd`.",
+            description=(
+                "Execute a shell command (sandboxed inside workspace by default; full host access in full_access mode). "
+                "Set `unsandboxed: true` with a short `reason` ONLY when a command genuinely needs host network, GUI apps, "
+                "brew/git push, or host paths outside workspace — triggers a 1-click owner approval card in sandboxed modes."
+            ),
             schema={
                 "type": "object",
-                "properties": {"command": {"type": "string"}, "cwd": {"type": "string"}},
+                "properties": {
+                    "command": {"type": "string"},
+                    "cwd": {"type": "string"},
+                    "unsandboxed": {"type": "boolean"},
+                    "reason": {"type": "string"},
+                },
                 "required": ["command"],
             },
             handler=_run_shell,

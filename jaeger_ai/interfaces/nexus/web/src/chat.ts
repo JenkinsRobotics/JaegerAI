@@ -4,10 +4,11 @@
 // Pure functions, so the screen and its tests share them.
 
 type Phase = 'running' | 'completed' | 'failed' | 'unconfirmed';
-export type Tool = { name: string; detail?: string; callId?: string; phase?: Phase; result?: string; durationMs?: number; thinking?: boolean };
+export type FileChange = { path: string; added: number; removed: number; diff: string; truncated: boolean };
+export type Tool = { name: string; detail?: string; callId?: string; phase?: Phase; result?: string; durationMs?: number; thinking?: boolean; fileChange?: FileChange };
 export type Message = { id?: number; role: 'user' | 'assistant' | 'note'; text: string; tools: Tool[]; open: boolean; whole?: boolean; pics?: string[] };   // pics: pictures the person sent (data URLs)
 export type Chat = { messages: Message[]; busy: boolean; status: string };
-export type AgentEvent = { messages?: Message[]; event?: string; text?: string; data?: unknown; callId?: string; phase?: Phase; durationMs?: number };
+export type AgentEvent = { messages?: Message[]; event?: string; text?: string; data?: unknown; callId?: string; phase?: Phase; durationMs?: number; fileChange?: FileChange; messageId?: number };
 
 export const empty: Chat = { messages: [], busy: false, status: 'Ready' };
 
@@ -37,8 +38,10 @@ export function onEvent(c: Chat, e: AgentEvent): Chat {
   switch (e.event) {
     case 'user': {   // the microphone heard them; a typed line comes back as the same words, already shown
       const m = last(c);
-      if (m?.role === 'user' && m.text === text) return { ...c, busy: true };
-      return { ...sent(c, text), status: c.status };
+      if (m?.role === 'user' && m.text === text && (!m.id || !e.messageId || m.id === e.messageId))
+        return e.messageId ? change({ ...c, busy: true }, m, {id: e.messageId}) : { ...c, busy: true };
+      const next = { ...sent(c, text), status: c.status };
+      return e.messageId ? change(next, last(next), {id: e.messageId}) : next;
     }
     case 'delta': {   // raw streamed text: appended exactly as it comes
       const d = e.text ?? '';
@@ -79,6 +82,7 @@ export function onEvent(c: Chat, e: AgentEvent): Chat {
         callId: e.callId, phase: e.phase };
       if (!e.phase || e.phase === 'running') item.detail = show(e.data);
       else { item.result = show(e.data); item.durationMs = e.durationMs; }
+      if (e.phase === 'completed' && e.fileChange) item.fileChange = e.fileChange;
       if (index < 0) tools.push(item);
       else tools[index] = item;
       return change({ ...n, status: tools.some(t => t.phase === 'running') ? 'Using tools' : 'Working' }, m, { tools });

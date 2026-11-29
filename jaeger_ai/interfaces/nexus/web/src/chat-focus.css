@@ -1,0 +1,61 @@
+.compose-approval-label { display: none; }
+
+/* Keep the focused conversation in the same frame as its composer and controls. */
+.nx-app[data-sidebar-closed="true"]:not([data-drawer="true"]):has(.avatar-chat[data-stage="hidden"]) {
+  --chat-width: 760px;
+  --chat-focus-gutter: clamp(14px, 4vw, 38px);
+
+  .nx-workspace > .avatar-chat { padding: 0 10px 6px; }
+  .avatar-chat[data-stage="hidden"] > .pane {
+    border: 1px solid var(--aether-color-border-subtle);
+    border-radius: 16px;
+  }
+
+  .chat { background: var(--aether-color-bg-panel); }
+  .messages { padding: 24px var(--chat-focus-gutter) 16px; scrollbar-color: var(--aether-color-border-control) transparent; scrollbar-gutter: stable both-edges; }
+  .column { gap: clamp(22px, 3.4vh, 34px); }
+  .msg.user .text {
+    background: color-mix(in srgb, var(--aether-color-text) 92%, var(--aether-color-accent));
+    color: var(--aether-color-bg-panel);
+    border-radius: 16px 16px 5px 16px;
+  }
+  .topic-gutter {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 14px;
+    opacity: .28;
+    z-index: 1;
+  }
+  .topic-gutter:hover, .topic-gutter:focus-within { opacity: 1; }
+  .topic-rail > span { width: 4px; margin-inline-start: 3px; }
+  .topic-rail > .selected { width: 8px; }
+
+  .composer-wrap {
+    width: min(100%, calc(var(--chat-width) + 2 * var(--chat-focus-gutter)));
+    margin-inline: auto;
+    padding: 8px var(--chat-focus-gutter) 14px;
+  }
+  .composer {
+    background: var(--aether-color-bg-panel);
+    border-color: var(--aether-color-border-subtle);
+    box-shadow: 0 3px 14px color-mix(in srgb, var(--aether-color-bg-app) 72%, #0003);
+  }
+  .composer:focus-within { border-color: var(--aether-color-border-control-hover); }
+  .composer.drop { border-color: var(--aether-color-accent); }
+  .composer textarea { font-size: 15px; }
+  .composer:has(.use-hint) textarea { min-height: 3.5em; }
+  .composer .compose-icon.approval { border-color: transparent; }
+  .nx-status { height: 20px; background: transparent; border-top: 0; }
+  .nx-status-message { text-align: end; }
+
+  @media (min-width: 560px) {
+    .compose-icon.approval {
+      width: auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding-inline: 6px;
+    }
+    .compose-approval-label { display: inline; white-space: nowrap; font-size: 12px; }
+  }
+}

@@ -19,6 +19,7 @@ from .stream import SessionEventHub
 
 RunExecutor = Callable[[str, str, int, SessionEventHub, list[str]], Mapping[str, Any]]
 OWNER_SCHEDULE_PROPOSAL_ALLOWED: ContextVar[bool] = ContextVar("owner_schedule_proposal_allowed", default=False)
+ACTIVE_RUN_CONTEXT: ContextVar[dict[str, Any]] = ContextVar("active_run_context", default={})
 
 
 @dataclass
@@ -31,6 +32,9 @@ class _QueuedRun:
     start_guard: Callable[[], bool] | None = None
     owner_schedule_proposal_allowed: bool = False
     images: list[str] = field(default_factory=list)   # base64 JPEG/PNG for the vision model
+    character_id: str | None = None
+    agent_id: str | None = None
+    embodiment: str | None = None
 
 
 class RunCoordinator:
@@ -241,6 +245,9 @@ class RunCoordinator:
         start_guard: Callable[[], bool] | None = None,
         owner_schedule_proposal_allowed: bool = False,
         images: list[str] | None = None,
+        character_id: str | None = None,
+        agent_id: str | None = None,
+        embodiment: str | None = None,
     ) -> tuple[str, Future[Mapping[str, Any]]]:
         """Admit a request idempotently with LangGraph-style multitask strategy (enqueue|reject|interrupt)."""
         strat = (multitask_strategy or "enqueue").strip().lower()
@@ -273,6 +280,9 @@ class RunCoordinator:
             start_guard=start_guard,
             owner_schedule_proposal_allowed=owner_schedule_proposal_allowed,
             images=list(images or []),
+            character_id=character_id,
+            agent_id=agent_id,
+            embodiment=embodiment,
         )
         with self._doorbell:
             self._queues.setdefault(session_id, deque()).append(item)
@@ -318,12 +328,22 @@ class RunCoordinator:
                           "content": "Halted by start guard before execution."}
             else:
                 token = OWNER_SCHEDULE_PROPOSAL_ALLOWED.set(item.owner_schedule_proposal_allowed)
+                ctx_token = ACTIVE_RUN_CONTEXT.set({
+                    "session_id": item.session_id,
+                    "request_id": item.request_id,
+                    "generation": gen,
+                    "hub": self._hub,
+                    "character_id": item.character_id,
+                    "agent_id": item.agent_id,
+                    "embodiment": item.embodiment,
+                })
                 try:
                     if self._executor_takes_images:
                         result = dict(self._executor(item.session_id, item.prompt, gen, self._hub, item.images))
                     else:
                         result = dict(self._executor(item.session_id, item.prompt, gen, self._hub))
                 finally:
+                    ACTIVE_RUN_CONTEXT.reset(ctx_token)
                     OWNER_SCHEDULE_PROPOSAL_ALLOWED.reset(token)
             content = str(result.get("content") or "")
             self._store.append_message(

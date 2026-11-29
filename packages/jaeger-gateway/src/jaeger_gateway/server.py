@@ -27,6 +27,7 @@ from .droid_voice import detect_voice_intent, transcribe_clip
 from .store import MAIN_CHAT_SESSION_ID, GatewayStore, RequestConflictError
 from .stream import SessionEventHub, format_sse
 from .tool_workspace import SourceConflict, ToolWorkspace
+from . import work_review
 
 ACTOR_KEY: web.RequestKey[str] = web.RequestKey("actor", str)
 SUPPORTED_EXTERNAL_CHANNELS = frozenset({"telegram", "discord", "slack", "imessage", "webhook"})
@@ -73,6 +74,13 @@ def create_gateway_app(
     model_telemetry_provider: Callable[..., dict[str, Any]] | None = None,
     model_risk_provider: Callable[..., dict[str, Any]] | None = None,
     model_eval_runner: Callable[..., dict[str, Any]] | None = None,
+    model_providers_getter: Callable[[], dict[str, Any]] | None = None,
+    model_provider_updater: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
+    model_puller: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    model_jev_tester: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    model_jev_status: Callable[[], dict[str, Any]] | None = None,
+    model_jev_installer: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    model_jev_upstream: Callable[[], dict[str, Any]] | None = None,
     research_runner: Callable[..., dict[str, Any]] | None = None,
     research_lister: Callable[..., list[dict[str, Any]]] | None = None,
     mode_getter: Callable[[], dict[str, Any]] | None = None,
@@ -82,6 +90,20 @@ def create_gateway_app(
     kanban_board: Any = None,
     reminder_store: Any = None,
     avatar_packs_provider: Callable[[], dict[str, Any]] | None = None,
+    characters_getter: Callable[[], dict[str, Any]] | None = None,
+    character_upserter: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    character_deleter: Callable[[str], dict[str, Any]] | None = None,
+    character_importer: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    character_exporter: Callable[[str], dict[str, Any]] | None = None,
+    character_activator: Callable[[str | None], dict[str, Any]] | None = None,
+    character_vrm_attacher: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
+    character_portrait_attacher: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
+    avatar_performer: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    specialist_agents_getter: Callable[[], dict[str, Any]] | None = None,
+    office_agent_upserter: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    office_agent_deleter: Callable[[str], dict[str, Any]] | None = None,
+    system_monitor_getter: Callable[[], dict[str, Any]] | None = None,
+    system_pressure_reliever: Callable[[], dict[str, Any]] | None = None,
     nexus_provider: Callable[[Mapping[str, Any]], dict[str, Any]] | None = None,
     routing_provider: Callable[[], dict[str, Any]] | None = None,
     routing_updater: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
@@ -104,6 +126,7 @@ def create_gateway_app(
     global_bus: Any = None,
     awareness_provider: Callable[[], dict[str, Any]] | None = None,
     youtube_store: Any = None,
+    feed_store: Any = None,
     media_archive: Any = None,
     channel_hub: Any = None,
     channel_config: Any = None,
@@ -117,6 +140,7 @@ def create_gateway_app(
     vision_buffer: Any = None,
     memory_store: Any = None,
     learning_store: Any = None,
+    work_reminders_reader: Callable[[Mapping[str, Any]], dict[str, Any]] | None = None,
     wiki_store: Any = None,
     skills_provider: Callable[[], list[dict[str, Any]]] | None = None,
     mcp_provider: Callable[[], list[dict[str, Any]]] | None = None,
@@ -458,11 +482,17 @@ def create_gateway_app(
         if strategy.strip().lower() == "steer":
             steer_res = coordinator.steer(sid, prompt)
             return web.json_response(steer_res, status=202)
+        character_id = str(body["character_id"]).strip() if "character_id" in body and body["character_id"] is not None else None
+        agent_id = str(body["agent_id"]).strip() if "agent_id" in body and body["agent_id"] is not None else None
+        embodiment = str(body["embodiment"]).strip() if "embodiment" in body and body["embodiment"] is not None else None
         try:
             rid, fut = coordinator.submit(
                 sid, prompt, request_id=req_id, multitask_strategy=strategy,
                 owner_schedule_proposal_allowed=_owner_local_only(request),
                 images=images,
+                character_id=character_id,
+                agent_id=agent_id,
+                embodiment=embodiment,
             )
         except (RequestConflictError, RuntimeError) as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=409)
@@ -489,6 +519,28 @@ def create_gateway_app(
         if store.get_session(sid) is None:
             return web.json_response({"ok": False, "error": "session not found"}, status=404)
         return web.json_response({"ok": True, **coordinator.queue_state(sid)})
+
+    async def list_live_tasks(request: web.Request) -> web.Response:
+        if not _is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Work history requires owner access."}, status=403)
+        sid = request.query.get("session_id") or MAIN_CHAT_SESSION_ID
+        guard = _external_session_guard(request, sid)
+        if guard is not None:
+            return guard
+        queue = {item["request_id"]: item for item in coordinator.queue_state(sid)["queue"]}
+        running, recent = [], []
+        for item in store.list_chat_work(sid):
+            queued = queue.get(item["request_id"])
+            if queued:
+                prompt = queued.get("prompt") or ""
+                if prompt.startswith("[In character: ") and "]\n\n" in prompt:
+                    prompt = prompt.split("]\n\n", 1)[1]
+                item["title"] = " ".join(prompt.split())[:160] or item["title"]
+            if item["status"] in ("running", "queued"):
+                running.append(item)
+            else:
+                recent.append(item)
+        return web.json_response({"ok": True, "running": running, "recent": recent})
 
     async def steer_session(request: web.Request) -> web.Response:
         if not _is_owner_actor(request):
@@ -1053,6 +1105,89 @@ def create_gateway_app(
         except ValueError as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
+    async def get_model_providers(_request: web.Request) -> web.Response:
+        if model_providers_getter is None:
+            return web.json_response({"ok": True, "providers": [], "cloud_catalog": []})
+        payload = await asyncio.to_thread(model_providers_getter)
+        return web.json_response(payload)
+
+    async def put_model_provider(request: web.Request) -> web.Response:
+        if not _is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Provider setup requires owner access."}, status=403)
+        if model_provider_updater is None:
+            return web.json_response({"ok": False, "error": "provider setup unavailable"}, status=501)
+        provider_id = request.match_info["provider_id"]
+        body = await _strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        try:
+            res = await asyncio.to_thread(model_provider_updater, provider_id, body)
+            return web.json_response(res)
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+    async def post_model_pull(request: web.Request) -> web.Response:
+        if not _is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Model pull requires owner access."}, status=403)
+        if model_puller is None:
+            return web.json_response({"ok": False, "error": "model pull unavailable"}, status=501)
+        body = await _strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        try:
+            res = await asyncio.to_thread(model_puller, body)
+            return web.json_response(res)
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(exc)}, status=502)
+
+    async def post_model_decide(request: web.Request) -> web.Response:
+        if model_jev_tester is None:
+            return web.json_response({"ok": False, "error": "JEV router tester unavailable"}, status=501)
+        body = await _strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        try:
+            res = await asyncio.to_thread(model_jev_tester, body)
+            return web.json_response(res)
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(exc)}, status=502)
+
+    async def get_model_jev_status(_request: web.Request) -> web.Response:
+        if model_jev_status is None:
+            return web.json_response({"ok": False, "error": "JEV engine status unavailable"}, status=501)
+        try:
+            res = await asyncio.to_thread(model_jev_status)
+            return web.json_response(res)
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(exc)}, status=502)
+
+    async def post_model_jev_install(request: web.Request) -> web.Response:
+        if model_jev_installer is None:
+            return web.json_response({"ok": False, "error": "JEV engine installer unavailable"}, status=501)
+        body = await _strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        try:
+            res = await asyncio.to_thread(model_jev_installer, body)
+            return web.json_response(res)
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(exc)}, status=502)
+
+    async def get_model_jev_upstream(_request: web.Request) -> web.Response:
+        if model_jev_upstream is None:
+            return web.json_response({"ok": False, "error": "Upstream release check unavailable"}, status=501)
+        try:
+            res = await asyncio.to_thread(model_jev_upstream)
+            return web.json_response(res)
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(exc)}, status=502)
+
     async def run_deep_research(request: web.Request) -> web.Response:
         if research_runner is None:
             return web.json_response({"ok": False, "error": "deep research unavailable"}, status=501)
@@ -1137,6 +1272,125 @@ def create_gateway_app(
         if avatar_packs_provider is None:
             return web.json_response({"ok": True, "packs": [], "count": 0})
         return web.json_response(await asyncio.to_thread(avatar_packs_provider))
+
+    async def get_characters(_request: web.Request) -> web.Response:
+        if characters_getter is None:
+            return web.json_response({"ok": False, "error": "characters unavailable"}, status=501)
+        return web.json_response(await asyncio.to_thread(characters_getter))
+
+    async def post_character(request: web.Request) -> web.Response:
+        if character_upserter is None:
+            return web.json_response({"ok": False, "error": "character creation unavailable"}, status=501)
+        body = await _strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        try:
+            return web.json_response(await asyncio.to_thread(character_upserter, body))
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+    async def delete_character(request: web.Request) -> web.Response:
+        if character_deleter is None:
+            return web.json_response({"ok": False, "error": "character deletion unavailable"}, status=501)
+        cid = request.match_info["character_id"]
+        return web.json_response(await asyncio.to_thread(character_deleter, cid))
+
+    async def post_character_import(request: web.Request) -> web.Response:
+        if character_importer is None:
+            return web.json_response({"ok": False, "error": "character import unavailable"}, status=501)
+        body = await _strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        try:
+            return web.json_response(await asyncio.to_thread(character_importer, body))
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+    async def get_character_export(request: web.Request) -> web.Response:
+        if character_exporter is None:
+            return web.json_response({"ok": False, "error": "character export unavailable"}, status=501)
+        cid = request.match_info["character_id"]
+        try:
+            return web.json_response(await asyncio.to_thread(character_exporter, cid))
+        except KeyError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=404)
+
+    async def post_character_activate(request: web.Request) -> web.Response:
+        if character_activator is None:
+            return web.json_response({"ok": False, "error": "character activation unavailable"}, status=501)
+        cid = request.match_info["character_id"]
+        try:
+            return web.json_response(await asyncio.to_thread(character_activator, cid))
+        except KeyError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=404)
+
+    async def post_avatar_perform(request: web.Request) -> web.Response:
+        if avatar_performer is None:
+            return web.json_response({"ok": False, "error": "avatar perform unavailable"}, status=501)
+        body = await _strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        return web.json_response(await asyncio.to_thread(avatar_performer, body))
+
+    async def get_specialist_agents(_request: web.Request) -> web.Response:
+        if specialist_agents_getter is None:
+            return web.json_response({"ok": False, "error": "specialist agents unavailable"}, status=501)
+        return web.json_response(await asyncio.to_thread(specialist_agents_getter))
+
+    async def get_system_monitor(_request: web.Request) -> web.Response:
+        if system_monitor_getter is None:
+            return web.json_response({"ok": False, "error": "system monitor unavailable"}, status=501)
+        return web.json_response(await asyncio.to_thread(system_monitor_getter))
+
+    async def post_system_monitor_relieve(_request: web.Request) -> web.Response:
+        if system_pressure_reliever is None:
+            return web.json_response({"ok": False, "error": "pressure relief unavailable"}, status=501)
+        return web.json_response(await asyncio.to_thread(system_pressure_reliever))
+
+    async def post_office_agent(request: web.Request) -> web.Response:
+        if office_agent_upserter is None:
+            return web.json_response({"ok": False, "error": "team editing unavailable"}, status=501)
+        body = await _strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        try:
+            return web.json_response(await asyncio.to_thread(office_agent_upserter, body))
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+    async def delete_office_agent(request: web.Request) -> web.Response:
+        if office_agent_deleter is None:
+            return web.json_response({"ok": False, "error": "team deletion unavailable"}, status=501)
+        rid = request.match_info["role_id"]
+        return web.json_response(await asyncio.to_thread(office_agent_deleter, rid))
+
+    async def post_character_vrm(request: web.Request) -> web.Response:
+        if character_vrm_attacher is None:
+            return web.json_response({"ok": False, "error": "VRM attachment unavailable"}, status=501)
+        cid = request.match_info["character_id"]
+        body = await _strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        try:
+            return web.json_response(await asyncio.to_thread(character_vrm_attacher, cid, body))
+        except KeyError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=404)
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+    async def post_character_portrait(request: web.Request) -> web.Response:
+        if character_portrait_attacher is None:
+            return web.json_response({"ok": False, "error": "Portrait attachment unavailable"}, status=501)
+        cid = request.match_info["character_id"]
+        body = await _strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        try:
+            return web.json_response(await asyncio.to_thread(character_portrait_attacher, cid, body))
+        except KeyError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=404)
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
     async def get_nexus_jp01_channels(_request: web.Request) -> web.Response:
         if nexus_provider is None:
@@ -1253,7 +1507,12 @@ def create_gateway_app(
             return body
         if "reasoning_effort" in body and body["reasoning_effort"] not in ("low", "medium", "high"):
             return web.json_response({"ok": False, "error": "Unsupported thinking effort"}, status=400)
-        return web.json_response({"ok": True, **routing_updater(body)})
+        if "routing_mode" in body and str(body["routing_mode"]).strip().lower() not in ("primary_fallback", "jev"):
+            return web.json_response({"ok": False, "error": "Unsupported routing_mode"}, status=400)
+        try:
+            return web.json_response({"ok": True, **routing_updater(body)})
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
     async def get_onboarding_status(_request: web.Request) -> web.Response:
         if onboarding_provider is None:
@@ -1717,6 +1976,93 @@ def create_gateway_app(
             vlm_model=str(body.get("vlm_model") or "qwen3-vl:8b"),
         )
         return web.json_response({"ok": True, "plan": plan})
+
+    async def feed_get(request: web.Request) -> web.Response:
+        if feed_store is None:
+            return web.json_response({"ok": True, "sources": [], "items": [], "unread_count": 0, "saved_count": 0})
+        view = str(request.query.get("view") or "all").strip().lower()
+        try:
+            limit = int(request.query.get("limit") or 80)
+        except ValueError:
+            limit = 80
+        snap = await asyncio.to_thread(feed_store.snapshot, view=view, limit=limit)
+        return web.json_response(snap)
+
+    async def feed_add_source(request: web.Request) -> web.Response:
+        if feed_store is None:
+            return web.json_response({"ok": False, "error": "feed store unavailable"}, status=501)
+        body = await request.json()
+        raw_url = str(body.get("url") or body.get("handle") or "").strip()
+        try:
+            res = await asyncio.to_thread(
+                feed_store.add_source,
+                raw_url,
+                title=str(body.get("title") or ""),
+                kind=str(body.get("kind") or ""),
+                filter_shorts=bool(body.get("filter_shorts", True)),
+                fetch_now=bool(body.get("fetch_now", True)),
+            )
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        return web.json_response(res, status=201)
+
+    async def feed_delete_source(request: web.Request) -> web.Response:
+        if feed_store is None:
+            return web.json_response({"ok": False, "error": "feed store unavailable"}, status=501)
+        sid = request.match_info["source_id"]
+        removed = await asyncio.to_thread(feed_store.remove_source, sid)
+        return web.json_response({"ok": removed, "source_id": sid}, status=200 if removed else 404)
+
+    async def feed_refresh(request: web.Request) -> web.Response:
+        if feed_store is None:
+            return web.json_response({"ok": False, "error": "feed store unavailable"}, status=501)
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        sid = str(body.get("source_id") or "").strip()
+        if sid:
+            res = await asyncio.to_thread(feed_store.refresh_source, sid)
+        else:
+            res = await asyncio.to_thread(feed_store.refresh_all)
+        return web.json_response(res)
+
+    async def feed_update_item(request: web.Request) -> web.Response:
+        if feed_store is None:
+            return web.json_response({"ok": False, "error": "feed store unavailable"}, status=501)
+        iid = request.match_info["item_id"]
+        body = await request.json()
+        item = await asyncio.to_thread(
+            feed_store.update_item,
+            iid,
+            seen=body.get("seen") if "seen" in body else None,
+            saved=body.get("saved") if "saved" in body else None,
+            ai_digest=body.get("ai_digest") if "ai_digest" in body else None,
+        )
+        if item is None:
+            return web.json_response({"ok": False, "error": "item not found"}, status=404)
+        return web.json_response({"ok": True, "item": item.to_dict()})
+
+    async def feed_caught_up(_request: web.Request) -> web.Response:
+        if feed_store is None:
+            return web.json_response({"ok": True, "marked": 0})
+        count = await asyncio.to_thread(feed_store.mark_all_caught_up)
+        return web.json_response({"ok": True, "marked": count})
+
+    async def feed_promote_item(request: web.Request) -> web.Response:
+        if feed_store is None or youtube_store is None:
+            return web.json_response({"ok": False, "error": "feed or creator store unavailable"}, status=501)
+        iid = request.match_info["item_id"]
+        item = await asyncio.to_thread(feed_store.update_item, iid, saved=True)
+        if item is None:
+            return web.json_response({"ok": False, "error": "item not found"}, status=404)
+        ep = youtube_store.create_episode(
+            title=item.title,
+            topic=f"Inspired by {item.source_title}: {item.url}",
+            hook=item.summary[:220] if item.summary else "",
+            script_md=f"# Reference\n- Source: {item.source_title}\n- URL: {item.url}\n\n{item.summary}\n",
+        )
+        return web.json_response({"ok": True, "episode": ep.to_dict(), "item": item.to_dict()}, status=201)
 
     async def channels_status(request: web.Request) -> web.Response:
         if not _owner_local_only(request):
@@ -2408,6 +2754,33 @@ def create_gateway_app(
         except Exception as exc:  # noqa: BLE001
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
+    async def review_work(request: web.Request) -> web.Response:
+        if not _owner_local_only(request):
+            return web.json_response({"ok": False, "error": "Personal Work review requires local owner access."}, status=403)
+        if request.method == "GET":
+            result = await asyncio.to_thread(work_review.snapshot, store)
+        else:
+            body = await _strict_json_object(request)
+            if isinstance(body, web.Response):
+                return body
+            try:
+                result = await asyncio.to_thread(work_review.change, store, body)
+            except ValueError as exc:
+                return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        return web.json_response({"ok": True, **result}, headers={"Cache-Control": "no-store"})
+
+    async def work_reminders(request: web.Request) -> web.Response:
+        if not _owner_local_only(request):
+            return web.json_response({"ok": False, "error": "Apple Reminders requires local owner access."}, status=403)
+        if work_reminders_reader is None:
+            return web.json_response({"ok": False, "error": "Apple Reminders is unavailable on this Gateway."}, status=501)
+        name = request.query.get("list", "").strip()
+        if len(name) > 200:
+            return web.json_response({"ok": False, "error": "Invalid reminder list name."}, status=400)
+        args = {"action": "list", "list_name": name} if name else {"action": "list_lists"}
+        result = await asyncio.to_thread(work_reminders_reader, args)
+        return web.json_response(result, status=200 if result.get("ok") else 503, headers={"Cache-Control": "no-store"})
+
     async def list_goals(request: web.Request) -> web.Response:
         if learning_store is None:
             return web.json_response({"ok": True, "goals": []})
@@ -2542,6 +2915,7 @@ def create_gateway_app(
     app.router.add_get("/v1/sessions/{session_id}/messages", list_messages)
     app.router.add_post("/v1/sessions/{session_id}/runs", submit_run)
     app.router.add_get("/v1/sessions/{session_id}/queue", get_session_queue)
+    app.router.add_get("/v1/live/tasks", list_live_tasks)
     app.router.add_delete("/v1/sessions/{session_id}/queue/{request_id}", cancel_queued_run)
     app.router.add_post("/v1/sessions/{session_id}/queue/{request_id}/steer", promote_queued_run)
     app.router.add_post("/v1/sessions/{session_id}/steer", steer_session)
@@ -2570,15 +2944,36 @@ def create_gateway_app(
     app.router.add_get("/v1/models/telemetry", get_model_telemetry)
     app.router.add_get("/v1/models/risk-cards", get_model_risk_cards)
     app.router.add_post("/v1/models/eval", run_model_eval)
+    app.router.add_get("/v1/models/providers", get_model_providers)
+    app.router.add_put("/v1/models/providers/{provider_id}", put_model_provider)
+    app.router.add_post("/v1/models/pull", post_model_pull)
+    app.router.add_post("/v1/models/decide", post_model_decide)
+    app.router.add_get("/v1/models/jev/status", get_model_jev_status)
+    app.router.add_post("/v1/models/jev/install", post_model_jev_install)
+    app.router.add_get("/v1/models/jev/upstream", get_model_jev_upstream)
     app.router.add_post("/v1/research/run", run_deep_research)
     app.router.add_get("/v1/research/reports", list_research_reports_route)
     app.router.add_get("/v1/system/mode", get_system_mode)
     app.router.add_post("/v1/system/mode", set_system_mode)
+    app.router.add_get("/v1/system/monitor", get_system_monitor)
+    app.router.add_post("/v1/system/monitor/relieve", post_system_monitor_relieve)
     app.router.add_get("/v1/evidence", list_evidence_route)
     app.router.add_get("/v1/evidence/{evidence_id}", inspect_evidence_route)
     app.router.add_get("/v1/skills/importers", list_importers_route)
     app.router.add_post("/v1/skills/import", run_importer_route)
     app.router.add_get("/v1/avatars/packs", get_avatar_packs)
+    app.router.add_post("/v1/avatar/perform", post_avatar_perform)
+    app.router.add_get("/v1/characters", get_characters)
+    app.router.add_post("/v1/characters", post_character)
+    app.router.add_post("/v1/characters/import", post_character_import)
+    app.router.add_delete("/v1/characters/{character_id}", delete_character)
+    app.router.add_get("/v1/characters/{character_id}/export", get_character_export)
+    app.router.add_post("/v1/characters/{character_id}/activate", post_character_activate)
+    app.router.add_post("/v1/characters/{character_id}/vrm", post_character_vrm)
+    app.router.add_post("/v1/characters/{character_id}/portrait", post_character_portrait)
+    app.router.add_get("/v1/agents", get_specialist_agents)
+    app.router.add_post("/v1/agents", post_office_agent)
+    app.router.add_delete("/v1/agents/{role_id}", delete_office_agent)
     app.router.add_get("/v1/hardware/nexus/jp01-channels", get_nexus_jp01_channels)
     app.router.add_get("/v1/hardware/nexus/info", get_nexus_info)
     app.router.add_get("/v1/hardware/nexus/snapshot", get_nexus_snapshot)
@@ -2637,6 +3032,13 @@ def create_gateway_app(
     app.router.add_post("/v1/youtube/episodes/{episode_id}/advance", youtube_advance_episode)
     app.router.add_get("/v1/youtube/episodes/{episode_id}/otio", youtube_export_otio)
     app.router.add_post("/v1/youtube/research/plan", youtube_plan_research)
+    app.router.add_get("/v1/feed", feed_get)
+    app.router.add_post("/v1/feed/sources", feed_add_source)
+    app.router.add_delete("/v1/feed/sources/{source_id}", feed_delete_source)
+    app.router.add_post("/v1/feed/refresh", feed_refresh)
+    app.router.add_post("/v1/feed/caught-up", feed_caught_up)
+    app.router.add_post("/v1/feed/items/{item_id}", feed_update_item)
+    app.router.add_post("/v1/feed/items/{item_id}/promote", feed_promote_item)
     app.router.add_get("/v1/media/archive", list_media_archive)
     app.router.add_post("/v1/media/archive", add_media_archive)
     app.router.add_get("/v1/channels/status", channels_status)
@@ -2696,6 +3098,9 @@ def create_gateway_app(
     app.router.add_post("/v1/memory/learning", add_learning)
     app.router.add_delete("/v1/memory/learning/{entry_id}", forget_learning)
     app.router.add_get("/v1/memory/goals", list_goals)
+    app.router.add_get("/v1/work/review", review_work)
+    app.router.add_post("/v1/work/review", review_work)
+    app.router.add_get("/v1/work/apple-reminders", work_reminders)
     app.router.add_post("/v1/memory/goals", upsert_goal)
     app.router.add_get("/v1/memory/wiki", list_wiki_pages)
     app.router.add_post("/v1/memory/wiki", write_wiki_page)

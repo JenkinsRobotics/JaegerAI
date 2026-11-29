@@ -69,3 +69,90 @@ def test_reconnect_replays_partial_reply_before_live_tail():
         {'event': 'reset'}, {'event': 'user', 'text': 'Hi'}, {'event': 'state', 'text': 'Thinking'},
         {'event': 'delta', 'text': 'Hello'}, {'event': 'delta', 'text': '!'},
         {'event': 'assistant', 'text': 'Hello!'}, {'event': 'done'}]
+
+
+def test_file_change_receipt_reaches_nexus_live_and_on_reload(tmp_path):
+    from jaeger_gateway.runtime import _SseLoopMiddleware
+    from jaeger_gateway.store import GatewayStore
+    from jaeger_gateway.stream import SessionEventHub
+    from jaeger_tools import ToolRegistry, register_builtin_tools
+
+    path = tmp_path / 'example.txt'
+    path.write_text('unchanged\nold line\n')
+    registry = ToolRegistry(workspace=tmp_path)
+    register_builtin_tools(registry, workspace=tmp_path, include_macos=False, include_process_tools=False)
+    store = GatewayStore(tmp_path / 'gateway.sqlite3')
+    sid = store.create_session(title='Changes', workspace=str(tmp_path))['session_id']
+    store.admit_request(sid, 'Edit the example', request_id='turn')
+    store.settle_request('turn', 'running', {})
+    hub = SessionEventHub(save_tool_receipt=store.save_tool_receipt)
+    generation = hub.open_generation(sid, request_id='turn')
+    middleware = _SseLoopMiddleware(sid, generation, hub)
+    ctx = SimpleNamespace(step=1)
+
+    middleware.on_tool_call(ctx, 'edit_file', {
+        'path': 'example.txt', 'target': 'old line', 'replacement': 'new line',
+    }, registry.execute)
+    middleware.on_tool_call(ctx, 'write_file', {
+        'path': 'example.txt', 'content': 'unchanged\nnew line\n',
+    }, registry.execute)
+    middleware.on_tool_call(ctx, 'edit_file', {
+        'path': 'example.txt', 'target': 'missing line', 'replacement': 'another line',
+    }, registry.execute)
+
+    started, edited, _, noop, _, failed = hub.replay_after(sid)
+    assert 'file_change' not in started['payload']
+    assert 'file_change' not in noop['payload']
+    assert failed['event'] == 'tool.failed' and 'file_change' not in failed['payload']
+    assert path.read_text() == 'unchanged\nnew line\n'
+    live = translate(edited['event'], edited['payload'])[0]
+    change = live.pop('fileChange')
+    assert live['event'] == 'tool' and live['data'] == 'Applied exact replacement.'
+    assert (change['path'], change['added'], change['removed']) == ('example.txt', 1, 1)
+    assert '-old line\n+new line\n' in change['diff']
+
+    parts = hub.transcript_parts(sid, 'turn', 'Done')
+    store.append_message(sid, 'assistant', 'Done', metadata={'presentation': parts})
+    store.recover_interrupted_runs()
+    gateway = SimpleNamespace(call=lambda *_: (200, {
+        'messages': store.list_messages(sid, include_presentation=True), 'after_seq': failed['seq'],
+    }))
+    events, _ = Bridge(gateway)._history(sid)
+    finished, recovered = events[0]['messages']
+    for message in (finished, recovered):
+        assert [tool.get('fileChange') for tool in message['tools']] == [change, None, None]
+
+
+def test_goal_command_saves_one_goal_and_preserves_the_chat_anchor(tmp_path):
+    from jaeger_gateway.coordinator import RunCoordinator
+    from jaeger_gateway.runtime import ModularGatewayRuntime
+    from jaeger_gateway.store import GatewayStore
+    from jaeger_gateway.stream import SessionEventHub
+    from jaeger_memory import PersistentLearningStore
+
+    runtime = ModularGatewayRuntime.__new__(ModularGatewayRuntime)
+    runtime.store = GatewayStore(tmp_path / 'gateway.sqlite3')
+    runtime.learning = PersistentLearningStore(tmp_path / 'goals.sqlite3')
+    sid = runtime.store.main_chat_session()['session_id']
+    hub = SessionEventHub()
+    coordinator = RunCoordinator(store=runtime.store, hub=hub, executor=runtime._execute_turn)
+    command = '[In character: A helpful assistant.]\n\n/goal Finish the report with all checks green'
+    try:
+        _, denied = coordinator.submit(sid, command, request_id='unauthorized')
+        assert denied.result(timeout=4)['verdict'] == 'denied'
+        assert runtime.learning.list_goals() == []
+        _, future = coordinator.submit(sid, command, request_id='owner-goal', owner_schedule_proposal_allowed=True)
+        result = future.result(timeout=4)
+        _, replay = coordinator.submit(sid, command, request_id='owner-goal', owner_schedule_proposal_allowed=True)
+        assert replay.result(timeout=4)['goal'] == result['goal']
+        [goal] = PersistentLearningStore(tmp_path / 'goals.sqlite3').list_goals()
+        assert goal.title == 'Finish the report with all checks green'
+        assert goal.goal_id == result['goal']['goal_id']
+        [work, _] = runtime.store.list_chat_work(sid)
+        assert work['message_id'] == goal.checkpoint['message_id']
+        assert work['goal_id'] == goal.goal_id and work['title'].startswith('/goal ')
+        assert goal.checkpoint['session_id'] == sid
+        [started] = [e for e in hub.replay_after(sid) if e['event'] == 'run.started' and e['payload']['request_id'] == 'owner-goal']
+        assert translate('run.started', started['payload'])[0]['messageId'] == work['message_id']
+    finally:
+        coordinator.close()

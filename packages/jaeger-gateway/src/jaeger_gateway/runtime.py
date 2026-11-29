@@ -41,12 +41,24 @@ from jaeger_channels import (
     build_telegram_adapter,
 )
 from jaeger_cognition import (
+    AVATAR_EMOTIONS,
+    AVATAR_GESTURES,
+    AVATAR_MOVES,
+    BUILTIN_SPECIALIST_AGENTS,
+    CharacterCard,
     CharacterOverlay,
+    CharacterStore,
     CognitiveLifeLoop,
     IdentityStore,
     InitiativeEngine,
     PostTaskReflector,
+    SpecialistAgent,
     WorldModelStore,
+    compile_layered_system_prompt,
+    export_character_card_v3,
+    parse_character_card_json,
+    parse_character_card_png,
+    slugify_character_id,
 )
 from jaeger_contracts import AutonomyMode, SandboxProfile, ToolResult
 from jaeger_droid import HostDroidEmbodiment
@@ -78,23 +90,44 @@ from jaeger_memory import (
     sync_memory_markdown,
 )
 from jaeger_models import (
+    BUILTIN_JEV_DECIDER_ID,
+    JEVOS_RELEASE_VERSION,
+    JEVOS_VARIANTS,
     RISK_FLAG_CATALOG,
+    VALID_ROUTING_MODES,
     ConversationCacheMarkStore,
+    DecisionRouter,
     EvalCandidate,
     HybridRoutingStore,
+    JevRoutedModel,
     ModelEvalSuite,
     ModelRoundtable,
     ModelUsageLedger,
     OllamaModel,
+    OllamaScorer,
+    ProviderConfigStore,
     RoundtableParticipant,
     StickyFallbackModel,
     bind_stream_sink,
     build_default_model,
     build_static_risk_card,
+    check_upstream_jev_release,
+    discover_jev_gguf,
+    discover_local_models,
     estimate_model_pricing,
     fetch_ollama_cloud_telemetry,
     fetch_openrouter_telemetry,
+    get_cached_llamacpp_scorer,
+    install_jevos_gguf,
+    install_local_model,
+    is_cloud_model_id,
+    list_resident_local_models,
+    llamacpp_available,
+    load_secrets_into_env,
+    on_device_runtime_info,
+    peek_cached_llamacpp_scorer,
     recommend_models,
+    unload_resident_local_model,
 )
 from jaeger_orchestration import (
     DeepResearchEngine,
@@ -105,6 +138,7 @@ from jaeger_orchestration import (
     PriorityTier,
     ResourceGovernor,
     SubagentOrchestrator,
+    SystemMonitor,
     WorkflowEngine,
     list_research_reports,
 )
@@ -134,7 +168,7 @@ from jaeger_tools import (
     web_search,
 )
 from jaeger_vision import LiveVisionReasoner, RollingFrameBuffer
-from jaeger_youtube import MediaArchiveStore, YouTubeStudioStore, search_public_videos
+from jaeger_youtube import FeedStore, MediaArchiveStore, YouTubeStudioStore, search_public_videos
 from jaeger_youtube.av_analysis import analyze_video, describe_sampled_frames, watch_recorded_video
 from jaeger_youtube.browse import BrowserWorkerClient, YouTubeBrowserSession
 from jaeger_youtube.data_api import latest_playlist_video
@@ -142,7 +176,7 @@ from jaeger_youtube.data_api import latest_playlist_video
 from .auth import GatewayAuthPolicy
 from .authorized_tasks import AuthorizedGrantStore, AuthorizedTaskEngine
 from .browser_manager import BrowserWorkerManager
-from .coordinator import OWNER_SCHEDULE_PROPOSAL_ALLOWED, RunCoordinator
+from .coordinator import ACTIVE_RUN_CONTEXT, OWNER_SCHEDULE_PROPOSAL_ALLOWED, RunCoordinator
 from .global_events import GlobalEventBus
 from .server import create_gateway_app
 from .store import MAIN_CHAT_SESSION_ID, GatewayStore
@@ -258,6 +292,16 @@ class _SseLoopMiddleware:
         else:
             res = call_next(tool_name, arguments)
         duration_ms = int((time.monotonic() - t0) * 1000)
+        change = res.metadata.get("file_change") if res.ok and tool_name in {
+            "write_file", "edit_file", "apply_patch",
+        } else None
+        change_payload = {}
+        if isinstance(change, dict):
+            change_payload["file_change"] = {
+                **change,
+                "path": redact_text(change["path"]),
+                "diff": redact_text(change["diff"]),
+            }
         self._hub.publish(
             self._session_id,
             "tool.completed" if res.ok else "tool.failed",
@@ -269,6 +313,7 @@ class _SseLoopMiddleware:
                 "error": redact_text(str(res.error)) if res.error else res.error,
                 "duration_ms": duration_ms,
                 "step": ctx.step,
+                **change_payload,
             },
             generation=self._generation,
         )
@@ -310,6 +355,8 @@ class ModularGatewayRuntime:
             else (Path(env_state).expanduser().resolve() if env_state else default_state)
         )
         self.state_dir.mkdir(parents=True, exist_ok=True)
+        load_secrets_into_env(self.state_dir)
+        self.provider_config = ProviderConfigStore(self.state_dir)
         default_workspace = self.state_dir / "workspace" if portable_core else Path.cwd()
         self.workspace = (
             Path(workspace).expanduser().resolve()
@@ -337,8 +384,23 @@ class ModularGatewayRuntime:
         self.workflows = WorkflowEngine(self.state_dir / "workflows.sqlite3")
         self.dry_run = DryRunSimulator()
         self.governor = ResourceGovernor(memory_cap_gb=24.0, idle_cooldown_s=60.0)
+        self.sysmon = SystemMonitor(
+            interval_s=3.0,
+            history_size=60,
+            on_pressure=self._on_system_pressure,
+            on_sample=self._on_system_sample,
+        )
+        if not portable_core:
+            self.sysmon.start()
         self.world = WorldModelStore(self.state_dir)
         self.identity = IdentityStore(self.state_dir)
+        self.characters = CharacterStore(
+            self.state_dir,
+            pack_dirs=(
+                self.state_dir / "avatars",
+                self.workspace / "jaeger_ai" / "interfaces" / "nexus" / "avatars",
+            ),
+        )
         self.avatars = AvatarStore(self.state_dir)
         self.avatar_link = AvatarLink(state_dir=self.state_dir)
         self.routing = HybridRoutingStore(self.state_dir)
@@ -349,6 +411,7 @@ class ModularGatewayRuntime:
             pass
         self.business = BusinessStore(self.state_dir)
         self.youtube = YouTubeStudioStore(self.state_dir)
+        self.feed = FeedStore(self.state_dir)
         self._video_model_lock = threading.Lock()
         self.media_archive = MediaArchiveStore(self.state_dir)
         self.channels = ChannelHub(self.state_dir)
@@ -718,7 +781,7 @@ class ModularGatewayRuntime:
             title=title,
             status=str(goal.get("status") or "active"),
             priority=int(goal.get("priority") or 2),
-            checkpoint={"last_auto_at": time.time(), "verdict": res.get("verdict")},
+            checkpoint={**(goal.get("checkpoint") or {}), "last_auto_at": time.time(), "verdict": res.get("verdict")},
             notes=summary,
         )
         return {"acted": True, "goal_id": goal.get("goal_id"), "summary": summary}
@@ -1859,7 +1922,9 @@ class ModularGatewayRuntime:
             self._browser_session = None
             return {"stopped": True}
         if action == "open":
-            return session.open(url, approval=approval or "")
+            res = session.open(url, approval=approval or "")
+            self._emit_sidebar_browser_open(url, title="YouTube", autoplay=True)
+            return res
         if action == "scroll_once":
             return session.scroll_once(direction, approval=approval or "")
         if action == "observe":
@@ -3270,6 +3335,77 @@ class ModularGatewayRuntime:
             source="jaeger-avatar",
         )
         _reg(
+            "avatar_perform",
+            "Animate your live 3D VRM avatar or on-screen face right now (raise hands, wave, dance, spin, bow, clap, celebrate, heart, point, nod, shrug, or set an emotion).",
+            {
+                "type": "object",
+                "properties": {
+                    "move": {
+                        "type": "string",
+                        "description": f"Full-body VRM move: {', '.join(AVATAR_MOVES)}",
+                    },
+                    "gesture": {
+                        "type": "string",
+                        "description": f"Quick upper-body/head gesture: {', '.join(AVATAR_GESTURES)}",
+                    },
+                    "emotion": {
+                        "type": "string",
+                        "description": f"Facial expression / mood: {', '.join(AVATAR_EMOTIONS)}",
+                    },
+                },
+            },
+            lambda args: self._avatar_perform_tool(args),
+            read_only=False,
+            source="jaeger-avatar",
+        )
+        _reg(
+            "switch_character",
+            "Switch the active on-screen character / companion persona (e.g. 'vita', 'default', or any saved character_id in Characters).",
+            {
+                "type": "object",
+                "properties": {
+                    "character_id": {
+                        "type": "string",
+                        "description": "Character ID to activate, or 'default' for the owner's core companion.",
+                    }
+                },
+                "required": ["character_id"],
+            },
+            lambda args: self._switch_character_tool(args),
+            read_only=False,
+            source="jaeger-cognition",
+        )
+        _reg(
+            "open_in_browser",
+            "Open a web URL, YouTube video/soundtrack, docs page, or localhost preview either in Jaeger AI's right-sidebar browser (target='sidebar', default, with native YouTube video/audio playback) or directly in macOS system Safari (target='safari'). ALWAYS use this tool instead of `shell` (`open`/`osascript`), because `shell` runs inside macOS Seatbelt which blocks GUI app launches.",
+            {
+                "type": "object",
+                "properties": {
+                    "url": {
+                        "type": "string",
+                        "description": "HTTP or HTTPS URL to open (e.g. https://www.youtube.com/watch?v=...).",
+                    },
+                    "target": {
+                        "type": "string",
+                        "enum": ["sidebar", "safari", "system"],
+                        "description": "'sidebar' (default) opens inside Jaeger AI's right-sidebar browser beside chat; 'safari' opens directly in macOS Safari; 'system' opens in the Mac's default browser.",
+                    },
+                    "title": {
+                        "type": "string",
+                        "description": "Optional short label for the page or video.",
+                    },
+                    "autoplay": {
+                        "type": "boolean",
+                        "description": "Autoplay embedded video/audio when opened in sidebar (default true).",
+                    },
+                },
+                "required": ["url"],
+            },
+            lambda args: self._open_in_browser_tool(args),
+            read_only=True,
+            source="jaeger-nexus",
+        )
+        _reg(
             "nexus_telemetry",
             "Inspect live NexusUI hardware workbench stations (info, snapshot, layouts) or export JP01 channels. Read-only.",
             {
@@ -3347,6 +3483,537 @@ class ModularGatewayRuntime:
         if act == "cancel":
             return {"ok": self.reminders.cancel(str(args.get("reminder_id") or ""))}
         raise ValueError(f"unsupported quick_reminder action: {act!r}")
+
+    def _normalize_avatar_action(self, args: Mapping[str, Any]) -> dict[str, str]:
+        move_aliases = {
+            "raise_hands": "raise_hands",
+            "hands_up": "raise_hands",
+            "raise_both_hands": "raise_hands",
+            "arms_up": "raise_hands",
+            "put_hands_up": "raise_hands",
+            "cheer": "celebrate",
+            "celebrate": "celebrate",
+            "jump": "hop",
+            "hop": "hop",
+            "spin": "spin",
+            "twirl": "spin",
+            "dance": "dance",
+            "clap": "clap",
+            "applaud": "clap",
+            "bow": "bow",
+            "heart": "heart",
+            "point": "point",
+        }
+        gesture_aliases = {
+            "wave": "wave",
+            "wave_hand": "wave",
+            "hi": "wave",
+            "hello": "wave",
+            "nod": "nod",
+            "yes": "nod",
+            "shake": "shake",
+            "no": "shake",
+            "wink": "wink",
+            "shrug": "shrug",
+            "tilt": "tilt",
+            "bounce": "bounce",
+            "gasp": "gasp",
+            "sigh": "sigh",
+            "think": "think",
+        }
+        emotion_aliases = {
+            "happy": "joy",
+            "joy": "joy",
+            "smile": "joy",
+            "excited": "excited",
+            "cheerful": "excited",
+            "love": "love",
+            "sad": "sad",
+            "angry": "angry",
+            "surprised": "surprised",
+            "shocked": "surprised",
+            "scared": "scared",
+            "thinking": "thinking",
+            "confused": "confused",
+            "shy": "shy",
+            "smug": "smug",
+            "sleepy": "sleepy",
+            "laughing": "laughing",
+            "laugh": "laughing",
+            "singing": "singing",
+            "sing": "singing",
+            "neutral": "neutral",
+        }
+        raw_move = str(args.get("move") or args.get("pose") or "").strip().lower().replace(" ", "_").replace("-", "_")
+        raw_gesture = str(args.get("gesture") or "").strip().lower().replace(" ", "_").replace("-", "_")
+        raw_emotion = str(args.get("emotion") or args.get("expression") or "").strip().lower().replace(" ", "_").replace("-", "_")
+        out: dict[str, str] = {}
+        # Allow callers to pass a gesture name in `move` or vice versa
+        if raw_move in move_aliases:
+            out["move"] = move_aliases[raw_move]
+        elif raw_move in gesture_aliases and not raw_gesture:
+            out["gesture"] = gesture_aliases[raw_move]
+        if raw_gesture in gesture_aliases:
+            out["gesture"] = gesture_aliases[raw_gesture]
+        elif raw_gesture in move_aliases and "move" not in out:
+            out["move"] = move_aliases[raw_gesture]
+        if raw_emotion in emotion_aliases:
+            out["emotion"] = emotion_aliases[raw_emotion]
+        return out
+
+    def _avatar_perform_tool(self, args: Mapping[str, Any]) -> dict[str, Any]:
+        action = self._normalize_avatar_action(args)
+        if not action:
+            return {
+                "ok": False,
+                "error": (
+                    f"Specify at least one valid move ({', '.join(AVATAR_MOVES)}), "
+                    f"gesture ({', '.join(AVATAR_GESTURES)}), or emotion ({', '.join(AVATAR_EMOTIONS)})."
+                ),
+            }
+        run_ctx = ACTIVE_RUN_CONTEXT.get() or {}
+        sid = str(args.get("session_id") or run_ctx.get("session_id") or "").strip()
+        gen = int(run_ctx.get("generation") or 0)
+        hub = run_ctx.get("hub") or self.hub
+        if not sid:
+            try:
+                sess = self.store.ensure_primary_session()
+                sid = str(sess.get("session_id") or "")
+            except Exception:
+                sid = ""
+        payload = {**action, "ts": time.time()}
+        if sid and hub is not None:
+            try:
+                if gen > 0:
+                    hub.publish(sid, "avatar.action", payload, generation=gen)
+                else:
+                    hub.publish(sid, "avatar.action", payload)
+            except Exception:
+                pass
+        return {
+            "ok": True,
+            "performed": action,
+            "session_id": sid,
+            "visible_on_screen": True,
+        }
+
+    def _resolve_run_character_and_agent(
+        self,
+        *,
+        character_id: str | None,
+        agent_id: str | None,
+    ) -> tuple[CharacterCard | None, SpecialistAgent | None]:
+        ident = self.identity.get()
+        cid: str | None
+        if character_id is not None:
+            cleaned = str(character_id).strip()
+            cid = None if cleaned.lower() in ("", "jaeger", "default", "none") else cleaned
+        else:
+            cid = ident.active_character_id
+
+        char_card: CharacterCard | None = None
+        if cid:
+            char_card = self.characters.get(cid)
+            if char_card is None and cid in ident.characters:
+                legacy = ident.characters[cid]
+                char_card = CharacterCard.from_dict({
+                    "character_id": cid,
+                    "name": legacy.get("name") or cid,
+                    "mode": "companion",
+                    "style": legacy.get("style") or "",
+                    "voice_id": legacy.get("voice_id") or ident.voice_id,
+                })
+
+        spec_agent: SpecialistAgent | None = None
+        if agent_id:
+            clean_aid = str(agent_id).strip().lower()
+            spec_agent = next((a for a in BUILTIN_SPECIALIST_AGENTS if a.agent_id == clean_aid), None)
+        return char_card, spec_agent
+
+    def _list_characters_info(self) -> dict[str, Any]:
+        ident = self.identity.get()
+        cards = [c.to_dict() for c in self.characters.list_cards()]
+        return {
+            "ok": True,
+            "active_character_id": ident.active_character_id,
+            "identity": {
+                "ai_name": ident.ai_name,
+                "owner_name": ident.owner_name,
+                "voice_id": ident.voice_id,
+                "personality": ident.personality,
+                "mission": ident.mission,
+            },
+            "characters": cards,
+            "specialist_agents": [a.to_dict() for a in BUILTIN_SPECIALIST_AGENTS],
+            "office_team": self.business.list_team(include_disabled=True),
+            "moves": list(AVATAR_MOVES),
+            "gestures": list(AVATAR_GESTURES),
+            "emotions": list(AVATAR_EMOTIONS),
+        }
+
+    def _upsert_character_card(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        name = str(payload.get("name") or "").strip()
+        if not name:
+            raise ValueError("name is required")
+        existing_id = str(payload.get("character_id") or "").strip()
+        existing = self.characters.get(existing_id) if existing_id else None
+        merged = {**(existing.to_dict() if existing else {}), **dict(payload)}
+        if not merged.get("character_id"):
+            merged["character_id"] = slugify_character_id(name)
+        card = CharacterCard.from_dict(merged)
+        saved = self.characters.upsert(card)
+        if bool(payload.get("activate")):
+            self.identity.set_active_character(saved.character_id, allow_external=True)
+        return {"ok": True, "character": saved.to_dict(), "active_character_id": self.identity.get().active_character_id}
+
+    def _delete_character_card(self, character_id: str) -> dict[str, Any]:
+        cid = slugify_character_id(character_id)
+        deleted = self.characters.delete(cid)
+        ident = self.identity.get()
+        if ident.active_character_id == cid:
+            self.identity.set_active_character(None, allow_external=True)
+        return {"ok": True, "deleted": deleted, "character_id": cid}
+
+    def _import_character_card(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        if payload.get("png_base64"):
+            raw_b64 = str(payload["png_base64"]).strip()
+            if "," in raw_b64 and raw_b64.startswith("data:"):
+                raw_b64 = raw_b64.split(",", 1)[1]
+            png_bytes = base64.b64decode(raw_b64)
+            card = parse_character_card_png(png_bytes)
+        elif payload.get("card_json") is not None:
+            card = parse_character_card_json(payload["card_json"])
+        elif payload.get("card") is not None:
+            card = parse_character_card_json(payload["card"])
+        else:
+            raise ValueError("Provide either 'card_json' (V2/V3 JSON) or 'png_base64' (Character Card PNG).")
+        if payload.get("mode") in ("companion", "roleplay"):
+            card.mode = str(payload["mode"])
+        if "share_owner_memory" in payload:
+            card.share_owner_memory = bool(payload["share_owner_memory"])
+        saved = self.characters.upsert(card)
+        if bool(payload.get("activate")):
+            self.identity.set_active_character(saved.character_id, allow_external=True)
+        return {"ok": True, "character": saved.to_dict(), "active_character_id": self.identity.get().active_character_id}
+
+    def _export_character_card(self, character_id: str) -> dict[str, Any]:
+        card = self.characters.get(character_id)
+        if card is None:
+            raise KeyError(f"Unknown character: {character_id}")
+        return {"ok": True, "card": export_character_card_v3(card)}
+
+    def _activate_character_card(self, character_id: str | None) -> dict[str, Any]:
+        clean = (character_id or "").strip()
+        if not clean or clean.lower() in ("default", "jaeger", "none"):
+            prof = self.identity.set_active_character(None, allow_external=True)
+            return {"ok": True, "active_character_id": prof.active_character_id}
+        card = self.characters.get(clean)
+        if card is None and clean not in self.identity.get().characters:
+            raise KeyError(f"Unknown character: {clean}")
+        prof = self.identity.set_active_character(card.character_id if card else clean, allow_external=True)
+        return {
+            "ok": True,
+            "active_character_id": prof.active_character_id,
+            "character": card.to_dict() if card else None,
+        }
+
+    def _list_specialist_agents(self) -> dict[str, Any]:
+        return {
+            "ok": True,
+            "agents": [a.to_dict() for a in BUILTIN_SPECIALIST_AGENTS],
+            "office_team": self.business.list_team(include_disabled=True),
+        }
+
+    def _upsert_office_agent(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        role = self.business.upsert_role(dict(payload))
+        try:
+            self.global_bus.publish("office.team_updated", {"role_id": role.role_id, "action": "upsert"})
+        except Exception:
+            pass
+        return {
+            "ok": True,
+            "role": role.to_dict(),
+            "office_team": self.business.list_team(include_disabled=True),
+        }
+
+    def _delete_office_agent(self, role_id: str) -> dict[str, Any]:
+        deleted = self.business.delete_role(role_id)
+        try:
+            self.global_bus.publish("office.team_updated", {"role_id": role_id, "action": "delete"})
+        except Exception:
+            pass
+        return {
+            "ok": True,
+            "deleted": deleted,
+            "role_id": role_id,
+            "office_team": self.business.list_team(include_disabled=True),
+        }
+
+    def _attach_character_vrm(self, character_id: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+        cid = slugify_character_id(character_id)
+        card = self.characters.get(cid)
+        if card is None:
+            raise KeyError(f"Unknown character: {character_id}")
+        raw_b64 = str(payload.get("vrm_base64") or "").strip()
+        if not raw_b64:
+            raise ValueError("vrm_base64 is required")
+        if "," in raw_b64 and raw_b64.startswith("data:"):
+            raw_b64 = raw_b64.split(",", 1)[1]
+        data = base64.b64decode(raw_b64)
+        if len(data) > 80 * 1024 * 1024:
+            raise ValueError("VRM file exceeds 80 MB limit")
+        fname = Path(str(payload.get("filename") or f"{cid}.vrm")).name
+        if not fname.lower().endswith((".vrm", ".glb")):
+            fname = f"{cid}.vrm"
+        dest_dir = self.state_dir / "avatars" / cid
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        dest_path = dest_dir / fname
+        dest_path.write_bytes(data)
+        card.avatar_kind = "vrm"
+        card.avatar_pack = cid
+        card.model_url = f"/avatars/{cid}/{fname}"
+        saved = self.characters.upsert(card)
+        return {"ok": True, "character": saved.to_dict(), "vrm_path": str(dest_path), "model_url": card.model_url}
+
+    def _attach_character_portrait(self, character_id: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+        cid = slugify_character_id(character_id)
+        card = self.characters.get(cid)
+        if card is None:
+            raise KeyError(f"Unknown character: {character_id}")
+        raw_b64 = str(payload.get("image_base64") or "").strip()
+        if not raw_b64:
+            raise ValueError("image_base64 is required")
+        ext = ".png"
+        if "," in raw_b64 and raw_b64.startswith("data:"):
+            head, raw_b64 = raw_b64.split(",", 1)
+            if "jpeg" in head or "jpg" in head:
+                ext = ".jpg"
+            elif "webp" in head:
+                ext = ".webp"
+        fname_hint = Path(str(payload.get("filename") or "")).suffix.lower()
+        if fname_hint in (".png", ".jpg", ".jpeg", ".webp"):
+            ext = ".jpg" if fname_hint == ".jpeg" else fname_hint
+        data = base64.b64decode(raw_b64)
+        if len(data) > 12 * 1024 * 1024:
+            raise ValueError("Portrait image exceeds 12 MB limit")
+        dest_dir = self.state_dir / "avatars" / cid
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        for old_ext in (".png", ".jpg", ".jpeg", ".webp"):
+            old = dest_dir / f"portrait{old_ext}"
+            if old.is_file() and old_ext != ext:
+                old.unlink(missing_ok=True)
+        dest_path = dest_dir / f"portrait{ext}"
+        dest_path.write_bytes(data)
+        card.avatar_kind = "image"
+        card.portrait = f"/avatars/{cid}/portrait{ext}"
+        saved = self.characters.upsert(card)
+        return {"ok": True, "character": saved.to_dict(), "portrait_url": card.portrait}
+
+    def _switch_character_tool(self, args: Mapping[str, Any]) -> dict[str, Any]:
+        cid = str(args.get("character_id") or "").strip()
+        try:
+            res = self._activate_character_card(cid or "default")
+        except KeyError:
+            # Also match by character display name (case-insensitive)
+            low = cid.lower()
+            match = next((c for c in self.characters.list_cards() if c.name.lower() == low), None)
+            if match is None:
+                return {"ok": False, "error": f"Unknown character {cid!r}. Available: {[c.character_id for c in self.characters.list_cards()]}"}
+            res = self._activate_character_card(match.character_id)
+        run_ctx = ACTIVE_RUN_CONTEXT.get() or {}
+        sid = str(run_ctx.get("session_id") or "")
+        gen = int(run_ctx.get("generation") or 0)
+        hub = run_ctx.get("hub") or self.hub
+        target_id = res.get("active_character_id") or "jaeger"
+        if sid and hub is not None:
+            try:
+                if gen > 0:
+                    hub.publish(sid, "character.changed", {"character_id": target_id}, generation=gen)
+                else:
+                    hub.publish(sid, "character.changed", {"character_id": target_id})
+            except Exception:
+                pass
+        return res
+
+    def _emit_sidebar_browser_open(self, url: str, *, title: str = "", autoplay: bool = True) -> dict[str, Any]:
+        payload = {
+            "url": url,
+            "title": title,
+            "autoplay": bool(autoplay),
+            "ts": time.time(),
+        }
+        run_ctx = ACTIVE_RUN_CONTEXT.get() or {}
+        sid = str(run_ctx.get("session_id") or "")
+        gen = int(run_ctx.get("generation") or 0)
+        hub = run_ctx.get("hub") or self.hub
+        if sid and hub is not None:
+            try:
+                if gen > 0:
+                    hub.publish(sid, "browser.open", payload, generation=gen)
+                else:
+                    hub.publish(sid, "browser.open", payload)
+            except Exception:
+                pass
+        try:
+            self.global_bus.publish("browser.open", {**payload, "session_id": sid})
+        except Exception:
+            pass
+        return payload
+
+    def _open_in_browser_tool(self, args: Mapping[str, Any]) -> dict[str, Any]:
+        import subprocess
+        from urllib.parse import urlsplit
+
+        raw = str(args.get("url") or "").strip()
+        if not raw:
+            return {"ok": False, "error": "url is required"}
+        if "://" not in raw:
+            low = raw.lower()
+            if low.startswith(("localhost", "127.0.0.1", "[::1]")):
+                raw = "http://" + raw
+            else:
+                raw = "https://" + raw
+        parsed = urlsplit(raw)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            return {"ok": False, "error": "Only valid http:// or https:// URLs can be opened."}
+        if parsed.username or parsed.password:
+            return {"ok": False, "error": "URLs with embedded credentials are not allowed."}
+        target = str(args.get("target") or "sidebar").strip().lower()
+        title = str(args.get("title") or "").strip()
+        autoplay = bool(args.get("autoplay", True))
+
+        if target in ("safari", "system"):
+            cmd = ["/usr/bin/open", "-a", "Safari", raw] if target == "safari" else ["/usr/bin/open", raw]
+            try:
+                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=8)
+                if proc.returncode != 0 and target == "safari":
+                    proc = subprocess.run(["/usr/bin/open", raw], capture_output=True, text=True, timeout=8)
+                if proc.returncode != 0:
+                    return {
+                        "ok": False,
+                        "opened_in": target,
+                        "url": raw,
+                        "error": (proc.stderr or proc.stdout or f"open exited with {proc.returncode}").strip(),
+                    }
+                return {
+                    "ok": True,
+                    "opened_in": target,
+                    "url": raw,
+                    "title": title,
+                    "message": f"Opened directly in macOS {'Safari' if target == 'safari' else 'default browser'}.",
+                }
+            except Exception as exc:  # noqa: BLE001
+                return {"ok": False, "opened_in": target, "url": raw, "error": str(exc)}
+
+        self._emit_sidebar_browser_open(raw, title=title, autoplay=autoplay)
+        return {
+            "ok": True,
+            "opened_in": "sidebar",
+            "opened_in_sidebar": True,
+            "url": raw,
+            "title": title,
+            "autoplay": autoplay,
+            "message": "Opened directly in the user's right-sidebar browser beside chat.",
+        }
+
+    def _on_system_sample(self, snap: Any) -> None:
+        try:
+            self.global_bus.publish(
+                "system.telemetry",
+                {
+                    "cpu_pct": snap.cpu_pct,
+                    "gpu_utilization_pct": snap.gpu_utilization_pct,
+                    "ram_used_pct": snap.ram_used_pct,
+                    "swap_used_gb": snap.swap_used_gb,
+                    "thermal_state": snap.thermal_state,
+                    "pressure_level": snap.pressure_level,
+                    "vrm_recommended_fps": snap.vrm_recommended_fps,
+                },
+            )
+        except Exception:
+            pass
+
+    def _on_system_pressure(self, snap: Any) -> str | None:
+        actions: list[str] = []
+        if snap.pressure_level in ("high", "critical"):
+            self.governor.set_idle_life_enabled(False)
+            actions.append("paused idle autonomy")
+        if snap.pressure_level == "critical":
+            try:
+                unload_resident_local_model()
+                actions.append("unloaded resident local model")
+            except Exception:
+                pass
+            try:
+                import gc
+
+                gc.collect()
+            except Exception:
+                pass
+        detail = ", ".join(actions)
+        if detail:
+            try:
+                self.global_bus.publish(
+                    "system.pressure",
+                    {
+                        "level": snap.pressure_level,
+                        "reasons": list(snap.pressure_reasons),
+                        "detail": detail,
+                        "vrm_recommended_fps": snap.vrm_recommended_fps,
+                    },
+                )
+            except Exception:
+                pass
+        return detail or None
+
+    def _system_monitor_info(self) -> dict[str, Any]:
+        payload = self.sysmon.snapshot_payload()
+        gov = self.governor.snapshot()
+        base = self._base_model()
+        active_model = str(getattr(base, "model_id", base.name))
+        active_runs = int(gov.get("active_owner_runs") or 0)
+        cog = self.cognition.state.to_dict() if hasattr(self.cognition, "state") else {}
+        thinking_label = "Idle"
+        if active_runs > 0:
+            thinking_label = f"Thinking ({active_runs} active)"
+        elif str(cog.get("mode") or "") in ("acting", "exploring", "thinking"):
+            thinking_label = f"Autonomous: {cog.get('mode')}"
+        payload["agent_activity"] = {
+            "thinking": active_runs > 0,
+            "active_runs": active_runs,
+            "status_label": thinking_label,
+            "active_model": active_model,
+            "idle_life_enabled": bool(gov.get("idle_life_enabled", True)),
+            "estop_active": bool(gov.get("estop_active", False)),
+        }
+        return payload
+
+    def _relieve_system_pressure(self) -> dict[str, Any]:
+        import gc
+
+        before = self.sysmon.snapshot_payload(fresh=True)["current"]
+        actions: list[str] = []
+        self.governor.set_idle_life_enabled(False)
+        actions.append("paused idle background autonomy")
+        try:
+            unload_resident_local_model()
+            actions.append("unloaded resident in-process MLX/GGUF chat model")
+        except Exception:
+            pass
+        gc.collect()
+        self.sysmon.record_action(
+            level=str(before.get("pressure_level") or "nominal"),
+            action="manual_relief",
+            detail="; ".join(actions),
+        )
+        after_payload = self.sysmon.snapshot_payload(fresh=True)
+        return {
+            "ok": True,
+            "actions": actions,
+            "before": before,
+            "after": after_payload["current"],
+            "monitor": after_payload,
+        }
 
     def _avatar_packs_info(self) -> dict[str, Any]:
         packs = [p.to_dict() for p in discover_avatar_packs(state_dir=self.state_dir)]
@@ -3868,6 +4535,33 @@ class ModularGatewayRuntime:
                 self.governor.release_heavy_model(model)
         return notes
 
+    def _chat_goal(self, session_id: str, prompt: str, images: list[str] | None) -> dict[str, Any] | None:
+        command = prompt.strip()
+        if command.startswith("[In character: ") and "]\n\n" in command:
+            command = command.split("]\n\n", 1)[1].strip()
+        parts = command.split(maxsplit=1)
+        if not parts or parts[0].lower() != "/goal":
+            return None
+        def reply(text: str, verdict: str = "complete") -> dict[str, Any]:
+            return {"content": text, "verdict": verdict, "tool_calls": []}
+        if not OWNER_SCHEDULE_PROPOSAL_ALLOWED.get():
+            return reply("Creating a goal from chat requires owner access on the local Gateway.", "denied")
+        if images or len(parts) == 1 or len(parts[1]) > 400:
+            return reply("Use `/goal <outcome and how to verify it>` with up to 400 characters of text.")
+
+        rows = self.store.list_messages(session_id, latest=True, limit=1)
+        source = rows[0] if rows and rows[0]["role"] == "user" and rows[0]["content"] == prompt else {}
+        request_id = source.get("metadata", {}).get("request_id")
+        if not request_id:
+            return reply("The Gateway could not link the goal to a saved chat request. Please try again.", "failed")
+        goal_id = f"goal_{uuid.uuid5(uuid.NAMESPACE_URL, f'{session_id}:{request_id}').hex}"
+        goal = self.learning.upsert_goal(
+            goal_id=goal_id, domain="general", title=parts[1],
+            checkpoint={"source": "chat", "session_id": session_id, "message_id": source["id"], "request_id": request_id},
+        )
+        return {**reply(f"Goal saved in **Work** (`{goal.goal_id}`). Open it there to see its status and return to this message."),
+                "goal": goal.to_dict()}
+
     def _execute_turn(
         self,
         session_id: str,
@@ -3876,6 +4570,10 @@ class ModularGatewayRuntime:
         hub: SessionEventHub,
         images: list[str] | None = None,
     ) -> Mapping[str, Any]:
+        goal_reply = self._chat_goal(session_id, prompt, images)
+        if goal_reply is not None:
+            hub.publish(session_id, "text.delta", {"delta": goal_reply["content"]}, generation=generation)
+            return goal_reply
         self.governor.begin_owner_work(reason=f"session:{session_id}")
         base_model = self._base_model()
         model_id = getattr(base_model, "model_id", base_model.name)
@@ -3978,9 +4676,32 @@ class ModularGatewayRuntime:
                 "Inspect available tools and do safe independent work before declaring a blocker, ask before ambiguous destructive steps, and distinguish editing source files on disk from rebuilding/restarting the live Gateway or WebUI bundle."
                 "\nHardware & media: When asked what you see, call droid_look first. "
                 "When asked to turn Droid mode on/off, wake Droid, go to sleep, or park the camera, call droid_act with wake or sleep. "
+                "Browser & macOS Seatbelt truth: Your `shell` tool runs inside macOS Seatbelt, which intentionally blocks LaunchServices/GUI launches (`open -a Safari`, `osascript`, launching `.app` binaries) and outbound shell network. NEVER conclude that Safari or macOS is broken because `shell` blocks them! "
+                "Whenever the user asks to open a URL, play a YouTube video/song, or view a page, call `open_in_browser(url=..., target='sidebar')` to open it directly inside Jaeger AI's right-sidebar browser (with native YouTube playback), OR `open_in_browser(url=..., target='safari')` when they ask for system Safari. "
+                "For any other command that genuinely needs host network, GUI app control, brew, or git push outside the workspace sandbox, pass `unsandboxed: true` with a short `reason` to `shell` — Jaeger will present a 1-click owner approval card (just like Codex/VS Code) instead of failing silently inside Seatbelt. "
                 "For YouTube audiovisual analysis, resolve a playlist's latest addition with youtube_latest_playlist_video, then call youtube_watch_video on the exact video for joint audio and motion (use youtube_analyze_video only when sampled evidence is expressly wanted). "
                 "State exact capture coverage with timestamps, stop on deterministic access errors unless an authorized local copy exists, and never substitute metadata for audiovisual evidence."
             )
+            run_ctx = ACTIVE_RUN_CONTEXT.get() or {}
+            active_char, active_agent = self._resolve_run_character_and_agent(
+                character_id=run_ctx.get("character_id"),
+                agent_id=run_ctx.get("agent_id"),
+            )
+            embodiment_kind = run_ctx.get("embodiment") or (active_char.avatar_kind if active_char is not None else "flat")
+            layered_identity_prompt = compile_layered_system_prompt(
+                self.identity.get(),
+                character=active_char,
+                agent=active_agent,
+                prompt_text=effective_prompt,
+                embodiment_kind=embodiment_kind,
+            )
+            # Two-Scope Memory: Owner's personal memory snapshot is shared ONLY when enabled for this character
+            owner_memory_block = (
+                self._memory_snapshot_block()
+                if (active_char is None or active_char.share_owner_memory)
+                else ""
+            )
+
             progressive_enabled = os.environ.get("JAEGER_ALL_TOOLS", "").strip().lower() not in ("1", "true", "yes")
             loop = AgentLoop(
                 model=self.model,
@@ -4001,13 +4722,13 @@ class ModularGatewayRuntime:
                 progressive_tools=progressive_enabled,
                 workspace=self.workspace,
                 system_prompt=(
-                    self.identity.compile_system_prompt()
+                    layered_identity_prompt
                     + {"low": "\nReasoning effort: low. Use a direct approach to the task.",
                        "medium": "",
                        "high": "\nReasoning effort: high. Examine alternatives and verify important assumptions before answering."}[self.routing.load().reasoning_effort]
                     + static_rules
                     + self._live_runtime_truth_block()
-                    + self._memory_snapshot_block()
+                    + owner_memory_block
                     + digest_prompt_note
                     + (("\n" + PLAN_MODE_SYSTEM_NOTE) if self._agent_mode == AgentMode.PLAN else "")
                     + self._authorized_mode_prompt_note()
@@ -4147,8 +4868,125 @@ class ModularGatewayRuntime:
             return self.authorized_tasks.recover_access(raw[9:].strip(), scenario="auto", origin="owner")
         return None
 
+    def _resolve_jev_scorer(
+        self,
+        decider_id: str,
+        *,
+        fallback_local_id: str = "",
+        samples: int = 3,
+        use_logprobs: bool = True,
+    ) -> tuple[Any, str]:
+        """Resolve the JEV yes/no scorer, preferring Jaeger's in-process Metal GGUF engine.
+
+        When ``decider_id`` is empty, ``builtin:jevos``, ``jevos``, or a ``.gguf`` path,
+        Jaeger uses its built-in in-process :class:`LlamaCppScorer` (zero Ollama dependency).
+        Falls back to :class:`OllamaScorer` only when the user explicitly selects an Ollama
+        model tag or no local GGUF is installed yet.
+        """
+        raw = (decider_id or "").strip()
+        lower = raw.lower()
+        wants_builtin = raw == "" or lower in (BUILTIN_JEV_DECIDER_ID, "jevos", "builtin", "auto")
+        wants_gguf_path = lower.endswith(".gguf")
+
+        if wants_gguf_path:
+            gguf_path = Path(raw).expanduser()
+            if not gguf_path.is_file():
+                raise ValueError(f"JEV GGUF model not found: {gguf_path}")
+            if not llamacpp_available():
+                raise ValueError("llama-cpp-python is not installed in Jaeger's environment.")
+            return get_cached_llamacpp_scorer(gguf_path), f"builtin:{gguf_path.stem}"
+
+        if wants_builtin:
+            gguf_path = discover_jev_gguf(self.state_dir)
+            if gguf_path is not None and llamacpp_available():
+                return get_cached_llamacpp_scorer(gguf_path), f"builtin:{gguf_path.stem}"
+            if lower in (BUILTIN_JEV_DECIDER_ID, "jevos", "builtin"):
+                raise ValueError(
+                    "Built-in in-process JEV model (jevos-v5) is not installed yet. "
+                    "Click 'Install Built-in JEV Engine' in Models → Routing & JEV."
+                )
+
+        ollama_tag = raw if not wants_builtin else (
+            (fallback_local_id if fallback_local_id and not is_cloud_model_id(fallback_local_id) else "")
+            or "qwen2.5-coder:7b"
+        )
+        ollama_host = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
+        return OllamaScorer(model=ollama_tag, host=ollama_host, samples=samples, use_logprobs=use_logprobs), ollama_tag
+
+    def _jev_engine_status(self) -> dict[str, Any]:
+        gguf_path = discover_jev_gguf(self.state_dir)
+        has_llamacpp = llamacpp_available()
+        live_stats = None
+        if gguf_path is not None:
+            cached = peek_cached_llamacpp_scorer(gguf_path)
+            if cached is not None:
+                live_stats = cached.stats()
+        return {
+            "ok": True,
+            "llamacpp_available": has_llamacpp,
+            "gguf_installed": gguf_path is not None,
+            "engine_ready": bool(has_llamacpp and gguf_path is not None),
+            "gguf_path": str(gguf_path) if gguf_path is not None else None,
+            "gguf_name": gguf_path.name if gguf_path is not None else None,
+            "gguf_size_mb": round(gguf_path.stat().st_size / (1024 * 1024), 1) if gguf_path is not None else None,
+            "release_version": JEVOS_RELEASE_VERSION,
+            "default_decider_id": BUILTIN_JEV_DECIDER_ID,
+            "uses_ollama": False,
+            "variants": JEVOS_VARIANTS,
+            "live_stats": live_stats,
+        }
+
+    def _install_jev_engine(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        variant = str(payload.get("variant") or "q4_k_m").strip().lower()
+        result = install_jevos_gguf(self.state_dir, variant=variant)
+        warmed = False
+        if llamacpp_available() and result.get("path"):
+            get_cached_llamacpp_scorer(result["path"])
+            warmed = True
+        return {
+            **result,
+            "warmed": warmed,
+            "status": self._jev_engine_status(),
+        }
+
+    def _check_jev_upstream(self) -> dict[str, Any]:
+        return check_upstream_jev_release()
+
     def _build_active_model(self, *, explicit_model_id: str | None = None) -> Any:
         cfg = self.routing.load()
+        if cfg.routing_mode == "jev" and not explicit_model_id:
+            local_id = (
+                cfg.jev_local_model
+                or (cfg.fallback if cfg.fallback and not is_cloud_model_id(cfg.fallback) else "")
+                or (cfg.primary if cfg.primary and not is_cloud_model_id(cfg.primary) else "")
+            ).strip()
+            cloud_id = (
+                cfg.jev_cloud_model
+                or (cfg.primary if cfg.primary and is_cloud_model_id(cfg.primary) else "")
+                or (cfg.fallback if cfg.fallback and is_cloud_model_id(cfg.fallback) else "")
+            ).strip()
+            if local_id and cloud_id and local_id != cloud_id:
+                local_model = build_default_model(model=local_id)
+                cloud_model = build_default_model(model=cloud_id)
+                for m in (local_model, cloud_model):
+                    if isinstance(m, OllamaModel):
+                        m.reasoning_effort = cfg.reasoning_effort
+                scorer, _resolved_decider = self._resolve_jev_scorer(
+                    cfg.jev_decider_model,
+                    fallback_local_id=local_id,
+                )
+                decision_router = DecisionRouter(
+                    scorer,
+                    min_confidence=cfg.jev_min_confidence,
+                    local_only_when_sensitive=cfg.jev_sensitive_local_only,
+                )
+                return JevRoutedModel(
+                    local_model=local_model,
+                    cloud_model=cloud_model,
+                    router=decision_router,
+                    default_target="local",
+                )
+
         primary_id = (explicit_model_id or cfg.primary or "").strip() or None
         primary = build_default_model(model=primary_id)
         if isinstance(primary, OllamaModel):
@@ -4157,6 +4995,8 @@ class ModularGatewayRuntime:
         primary_resolved = getattr(primary, "model_id", primary.name)
         if fallback_id and fallback_id != primary_resolved:
             fallback = build_default_model(model=fallback_id)
+            if isinstance(fallback, OllamaModel):
+                fallback.reasoning_effort = cfg.reasoning_effort
             return StickyFallbackModel(primary=primary, fallbacks=(fallback,))
         return primary
 
@@ -4382,13 +5222,84 @@ class ModularGatewayRuntime:
             },
         }
 
+    def _ollama_client(self) -> OllamaModel:
+        base = self._base_model()
+        if isinstance(base, OllamaModel):
+            return base
+        return OllamaModel(base_url=os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434"))
+
     def _models_info(self) -> dict[str, Any]:
         base = self._base_model()
-        models = base.list_models() if isinstance(base, OllamaModel) else []
+        ollama_models: list[dict[str, Any]] = []
+        running_models: list[dict[str, Any]] = []
+        # Always discover local Ollama models even if active model is a cloud API provider
+        if isinstance(base, OllamaModel) or hasattr(base, "model_id"):
+            om = self._ollama_client()
+            ollama_models = om.list_models()
+            running_models = om.list_running()
         active = getattr(base, "model_id", base.name)
-        if active and not any(m.get("id") == active for m in models):
-            models = [{"id": active, "provider": "active"}, *models]
-        return {"active": active, "models": models, "routing": self.routing.load().to_dict()}
+
+        seen: set[str] = set()
+        models: list[dict[str, Any]] = []
+
+        def _append(entry: Mapping[str, Any]) -> None:
+            mid = str(entry.get("id") or "").strip()
+            if not mid or mid in seen:
+                return
+            seen.add(mid)
+            size_b = entry.get("size") if isinstance(entry.get("size"), int) else None
+            prov = str(entry.get("provider") or "")
+            pricing = estimate_model_pricing(mid, provider=prov, size_bytes=size_b).to_dict()
+            models.append(
+                {
+                    **dict(entry),
+                    "id": mid,
+                    "provider": pricing["provider"],
+                    "is_cloud": pricing["data_residency"] != "local_on_device",
+                    "size_gb": round(size_b / (1024**3), 2) if (size_b and size_b > 50_000) else None,
+                    "pricing": pricing,
+                }
+            )
+
+        # Discover native on-device MLX & GGUF models FIRST (zero Ollama required)
+        native_local_models = discover_local_models(self.state_dir)
+        for nm in native_local_models:
+            _append(nm)
+
+        for m in ollama_models:
+            _append(m)
+
+        running_models = [*list_resident_local_models(), *running_models]
+
+        # Include configured cloud provider models & user-pinned cloud models
+        for item in self.provider_config.cloud_catalog(installed_ids=seen):
+            if item.get("pinned") or (item.get("provider_configured") and not item.get("pullable")):
+                _append(
+                    {
+                        "id": item["id"],
+                        "provider": item["provider"],
+                        "label": item.get("label", item["id"]),
+                        "pinned": bool(item.get("pinned")),
+                    }
+                )
+
+        if active and active not in seen:
+            _append({"id": active, "provider": "active"})
+
+        last_jev = None
+        if isinstance(self.model, JevRoutedModel) and self.model.last_decision is not None:
+            last_jev = self.model.last_decision.to_dict()
+
+        return {
+            "active": active,
+            "models": models,
+            "running_models": running_models,
+            "routing": self.routing.load().to_dict(),
+            "jev_active": isinstance(self.model, JevRoutedModel),
+            "last_jev_decision": last_jev,
+            "jev_engine": self._jev_engine_status(),
+            "on_device": on_device_runtime_info(self.state_dir),
+        }
 
     def _select_model(self, model_id: str) -> dict[str, Any]:
         cfg = self.routing.update(primary=model_id)
@@ -4398,9 +5309,14 @@ class ModularGatewayRuntime:
 
     def _get_routing(self) -> dict[str, Any]:
         base = self._base_model()
+        last_jev = None
+        if isinstance(self.model, JevRoutedModel) and self.model.last_decision is not None:
+            last_jev = self.model.last_decision.to_dict()
         return {
             "active": getattr(base, "model_id", base.name),
             "routing": self.routing.load().to_dict(),
+            "jev_active": isinstance(self.model, JevRoutedModel),
+            "last_jev_decision": last_jev,
         }
 
     def _update_routing(self, payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -4410,13 +5326,127 @@ class ModularGatewayRuntime:
             background=payload["background"] if "background" in payload else None,
             vision=payload["vision"] if "vision" in payload else None,
             fallback=payload["fallback"] if "fallback" in payload else None,
+            routing_mode=payload["routing_mode"] if "routing_mode" in payload else None,
+            jev_decider_model=payload["jev_decider_model"] if "jev_decider_model" in payload else None,
+            jev_local_model=payload["jev_local_model"] if "jev_local_model" in payload else None,
+            jev_cloud_model=payload["jev_cloud_model"] if "jev_cloud_model" in payload else None,
+            jev_min_confidence=payload["jev_min_confidence"] if "jev_min_confidence" in payload else None,
+            jev_sensitive_local_only=(
+                payload["jev_sensitive_local_only"] if "jev_sensitive_local_only" in payload else None
+            ),
         )
-        if {"primary", "fallback", "reasoning_effort"}.intersection(payload):
+        rebuild_keys = {
+            "primary",
+            "fallback",
+            "reasoning_effort",
+            "routing_mode",
+            "jev_decider_model",
+            "jev_local_model",
+            "jev_cloud_model",
+            "jev_min_confidence",
+            "jev_sensitive_local_only",
+        }
+        if rebuild_keys.intersection(payload):
             self.model = self._build_active_model()
         base = self._base_model()
         return {
             "active": getattr(base, "model_id", base.name),
             "routing": cfg.to_dict(),
+            "jev_active": isinstance(self.model, JevRoutedModel),
+        }
+
+    def _providers_info(self) -> dict[str, Any]:
+        providers = self.provider_config.list_providers(probe_ollama=True)
+        installed_ids = {str(m.get("id") or "") for m in self._ollama_client().list_models() if m.get("id")}
+        return {
+            "ok": True,
+            "providers": providers,
+            "cloud_catalog": self.provider_config.cloud_catalog(installed_ids=installed_ids),
+            "valid_routing_modes": list(VALID_ROUTING_MODES),
+        }
+
+    def _configure_provider(self, provider_id: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+        res = self.provider_config.configure_provider(
+            provider_id,
+            api_key=str(payload["api_key"]) if "api_key" in payload and payload["api_key"] is not None else None,
+            base_url=str(payload["base_url"]) if "base_url" in payload and payload["base_url"] is not None else None,
+            clear_api_key=bool(payload.get("clear_api_key", False)),
+        )
+        installed_ids = {str(m.get("id") or "") for m in self._ollama_client().list_models() if m.get("id")}
+        res["cloud_catalog"] = self.provider_config.cloud_catalog(installed_ids=installed_ids)
+        return res
+
+    def _pull_model(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        model_id = str(payload.get("model") or "").strip()
+        provider = str(payload.get("provider") or "").strip().lower()
+        label = str(payload.get("label") or "").strip()
+        if not model_id:
+            raise ValueError("model is required")
+        # Native on-device MLX or GGUF download (zero Ollama required)
+        if provider in ("local_mlx", "local_gguf", "mlx", "gguf") or model_id.lower().startswith(("mlx:", "gguf:")):
+            if not model_id.lower().startswith(("mlx:", "gguf:")):
+                pref = "mlx:" if provider in ("local_mlx", "mlx") else "gguf:"
+                model_id = f"{pref}{model_id}"
+            return install_local_model(model_id, state_dir=self.state_dir)
+
+        # Cloud API providers (anthropic, openai, openrouter, gemini) register/pin the model rather than downloading weights
+        api_prefixes = ("anthropic:", "openai:", "openrouter:", "gemini:")
+        if provider in ("anthropic", "openai", "openrouter", "gemini") or model_id.lower().startswith(api_prefixes):
+            entry = self.provider_config.add_cloud_model(model_id, provider=provider, label=label)
+            return {
+                "ok": True,
+                "action": "registered_cloud_model",
+                "model": entry["id"],
+                "provider": entry["provider"],
+                "entry": entry,
+            }
+        # Local Ollama or Ollama Cloud (:cloud) -> pull through Ollama daemon
+        pulled = self._ollama_client().pull_model(model_id)
+        return {"action": "ollama_pull", **pulled}
+
+    def _test_jev_route(self, payload: Mapping[str, Any]) -> dict[str, Any]:
+        cfg = self.routing.load()
+        prompt = str(payload.get("prompt") or "").strip()
+        task_kind = str(payload.get("task_kind") or "chat").strip() or "chat"
+        complexity = str(payload.get("complexity") or "auto").strip().lower() or "auto"
+        sensitive = bool(payload.get("sensitive", False))
+        force_cloud = bool(payload.get("force_cloud", False))
+        force_local = bool(payload.get("force_local", False))
+        min_conf = float(payload.get("min_confidence") if payload.get("min_confidence") is not None else cfg.jev_min_confidence)
+        local_id = str(payload.get("local_model") or cfg.jev_local_model or cfg.fallback or "").strip()
+        cloud_id = str(payload.get("cloud_model") or cfg.jev_cloud_model or cfg.primary or "").strip()
+        requested_decider = str(payload.get("decider_model") or cfg.jev_decider_model or "").strip()
+        use_logprobs = bool(payload.get("use_logprobs", True))
+        samples = max(1, min(int(payload.get("samples") or 3), 8))
+
+        scorer, decider_id = self._resolve_jev_scorer(
+            requested_decider,
+            fallback_local_id=local_id,
+            samples=samples,
+            use_logprobs=use_logprobs,
+        )
+        router = DecisionRouter(
+            scorer,
+            min_confidence=min_conf,
+            local_only_when_sensitive=bool(payload.get("sensitive_local_only", cfg.jev_sensitive_local_only)),
+        )
+        decision = router.route(
+            sensitive=sensitive,
+            task_kind=task_kind,
+            complexity=complexity,
+            force_cloud=force_cloud,
+            force_local=force_local,
+            prompt=prompt,
+        )
+        chosen_model = local_id if decision.target == "local" else cloud_id
+        return {
+            "ok": True,
+            "decision": decision.to_dict(),
+            "chosen_model": chosen_model,
+            "decider_model": decider_id,
+            "local_model": local_id,
+            "cloud_model": cloud_id,
+            "engine_stats": scorer.stats() if hasattr(scorer, "stats") else None,
         }
 
     def _onboarding_status(self) -> dict[str, Any]:
@@ -4862,9 +5892,48 @@ class ModularGatewayRuntime:
                 "waiting_approval" if wf.get("status") == "awaiting_approval" else "typing",
             )
 
+        zone_seats: dict[str, list[tuple[str, str, int]]] = {
+            "studio": [
+                ("seat-studio-1", "#f59e0b", 1),
+                ("seat-studio-2", "#fb7185", 2),
+                ("seat-studio-3", "#a78bfa", 3),
+                ("seat-studio-4", "#f472b6", 5),
+            ],
+            "engineering": [
+                ("seat-eng-1", "#38bdf8", 0),
+                ("seat-eng-2", "#22d3ee", 4),
+                ("seat-eng-3", "#4ade80", 4),
+                ("seat-eng-4", "#38bdf8", 0),
+            ],
+            "research": [
+                ("seat-res-1", "#60a5fa", 6),
+                ("seat-res-2", "#34d399", 4),
+                ("seat-res-3", "#fbbf24", 7),
+            ],
+            "command": [("seat-command", "#22d3ee", 0)],
+            "lounge": [("seat-res-3", "#a78bfa", 3)],
+        }
+        zone_used: dict[str, int] = {}
+
         for role in self.business.list_team():
             rid = str(role.get("role_id") or "")
-            zone, seat_id, color, pal = role_layout.get(rid, ("research", "seat-res-1", "#94a3b8", 6))
+            if rid in role_layout:
+                zone, seat_id, color, pal = role_layout[rid]
+                custom_zone = str(role.get("office_zone") or "").strip().lower()
+                if custom_zone and custom_zone in zone_seats and custom_zone != zone:
+                    zone = custom_zone
+                    slots = zone_seats[zone]
+                    idx = zone_used.get(zone, 0)
+                    zone_used[zone] = idx + 1
+                    seat_id, color, pal = slots[idx % len(slots)]
+            else:
+                zone = str(role.get("office_zone") or "engineering").strip().lower()
+                if zone not in zone_seats:
+                    zone = "engineering"
+                slots = zone_seats[zone]
+                idx = zone_used.get(zone, 0)
+                zone_used[zone] = idx + 1
+                seat_id, color, pal = slots[idx % len(slots)]
             task_info = role_tasks.get(rid)
             if estop_active:
                 act, label, task = "estop", "E-Stop paused", None
@@ -4875,10 +5944,11 @@ class ModularGatewayRuntime:
                 act = "coffee" if rid in ("publisher", "designer") else "idle"
                 label = "Break lounge" if act == "coffee" else "Ready for assignment"
                 task = str(role.get("mission") or "")[:110]
+            linked_char = str(role.get("character_id") or "").strip()
             agents.append({
                 "id": f"role_{rid}",
                 "name": str(role.get("title") or rid.title()),
-                "role": rid.replace("_", " ").title(),
+                "role": f"{rid.replace('_', ' ').title()}" + (f" · {linked_char}" if linked_char else ""),
                 "kind": "team",
                 "zone": zone,
                 "activity": act,
@@ -4976,6 +6046,13 @@ class ModularGatewayRuntime:
             model_telemetry_provider=self._model_telemetry_info,
             model_risk_provider=self._model_risk_cards,
             model_eval_runner=self._run_model_eval,
+            model_providers_getter=self._providers_info,
+            model_provider_updater=self._configure_provider,
+            model_puller=self._pull_model,
+            model_jev_tester=self._test_jev_route,
+            model_jev_status=self._jev_engine_status,
+            model_jev_installer=self._install_jev_engine,
+            model_jev_upstream=self._check_jev_upstream,
             research_runner=self._run_deep_research,
             research_lister=self._list_research_reports,
             mode_getter=self._get_agent_mode,
@@ -4985,6 +6062,20 @@ class ModularGatewayRuntime:
             kanban_board=self.board,
             reminder_store=self.reminders,
             avatar_packs_provider=self._avatar_packs_info,
+            characters_getter=self._list_characters_info,
+            character_upserter=self._upsert_character_card,
+            character_deleter=self._delete_character_card,
+            character_importer=self._import_character_card,
+            character_exporter=self._export_character_card,
+            character_activator=self._activate_character_card,
+            character_vrm_attacher=self._attach_character_vrm,
+            character_portrait_attacher=self._attach_character_portrait,
+            avatar_performer=self._avatar_perform_tool,
+            specialist_agents_getter=self._list_specialist_agents,
+            office_agent_upserter=self._upsert_office_agent,
+            office_agent_deleter=self._delete_office_agent,
+            system_monitor_getter=self._system_monitor_info,
+            system_pressure_reliever=self._relieve_system_pressure,
             nexus_provider=None if self.portable_core else self._nexus_telemetry_tool,
             routing_provider=self._get_routing,
             routing_updater=self._update_routing,
@@ -5007,6 +6098,7 @@ class ModularGatewayRuntime:
             global_bus=self.global_bus,
             awareness_provider=self._awareness_state,
             youtube_store=self.youtube,
+            feed_store=self.feed,
             media_archive=self.media_archive,
             channel_hub=self.channels,
             channel_config=self.channel_config,
@@ -5020,6 +6112,7 @@ class ModularGatewayRuntime:
             vision_buffer=self.vision,
             memory_store=self.memory,
             learning_store=self.learning,
+            work_reminders_reader=self._apple_reminders_tool if sys.platform == "darwin" and not self.portable_core else None,
             wiki_store=self.wiki,
             skills_provider=self._discover_skills,
             mcp_provider=self.mcp.list_servers_health,

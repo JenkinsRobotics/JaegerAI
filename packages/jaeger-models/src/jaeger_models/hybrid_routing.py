@@ -5,6 +5,8 @@ Lets each user/coworker pick the best model per workload tier in `<state_dir>/mo
 - `background`: fast/efficient tier for autonomous self-actions, subagents & cron jobs
 - `vision`: local or cloud vision model for Droid camera frames
 - `fallback`: local fallback model when cloud is unreachable or offline
+- `routing_mode`: `"primary_fallback"` (default) or `"jev"` (fast local JEV decider routing between local & cloud)
+- `jev_decider_model` / `jev_local_model` / `jev_cloud_model` / `jev_min_confidence` / `jev_sensitive_local_only`
 """
 
 from __future__ import annotations
@@ -15,7 +17,17 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
-__all__ = ["HybridRoutingConfig", "HybridRoutingStore"]
+__all__ = ["HybridRoutingConfig", "HybridRoutingStore", "VALID_ROUTING_MODES"]
+
+VALID_ROUTING_MODES: tuple[str, ...] = ("primary_fallback", "jev")
+
+
+def _clamp_confidence(value: Any, default: float = 0.5) -> float:
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return default
+    return round(min(max(v, 0.0), 1.0), 3)
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,8 +37,14 @@ class HybridRoutingConfig:
     vision: str = "qwen3-vl:8b-instruct"
     reasoning_effort: str = "medium"
     fallback: str = ""
+    routing_mode: str = "primary_fallback"
+    jev_decider_model: str = ""
+    jev_local_model: str = ""
+    jev_cloud_model: str = ""
+    jev_min_confidence: float = 0.5
+    jev_sensitive_local_only: bool = True
 
-    def to_dict(self) -> dict[str, str]:
+    def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
 
@@ -49,12 +67,20 @@ class HybridRoutingStore:
                     raw = dict(parsed)
             except (OSError, json.JSONDecodeError):
                 raw = {}
+        raw_mode = str(raw.get("routing_mode") or os.environ.get("JAEGER_ROUTING_MODE") or "primary_fallback").strip().lower()
+        routing_mode = raw_mode if raw_mode in VALID_ROUTING_MODES else "primary_fallback"
         return HybridRoutingConfig(
-            reasoning_effort=raw.get("reasoning_effort") if raw.get("reasoning_effort") in ("low","medium","high") else "medium",
+            reasoning_effort=raw.get("reasoning_effort") if raw.get("reasoning_effort") in ("low", "medium", "high") else "medium",
             primary=str(raw.get("primary") or os.environ.get("JAEGER_MODEL") or "").strip(),
             background=str(raw.get("background") or os.environ.get("JAEGER_BACKGROUND_MODEL") or "").strip(),
             vision=str(raw.get("vision") or os.environ.get("JAEGER_VISION_MODEL") or "qwen3-vl:8b-instruct").strip(),
             fallback=str(raw.get("fallback") or os.environ.get("JAEGER_FALLBACK_MODEL") or "").strip(),
+            routing_mode=routing_mode,
+            jev_decider_model=str(raw.get("jev_decider_model") or os.environ.get("JAEGER_JEV_DECIDER_MODEL") or "").strip(),
+            jev_local_model=str(raw.get("jev_local_model") or os.environ.get("JAEGER_JEV_LOCAL_MODEL") or "").strip(),
+            jev_cloud_model=str(raw.get("jev_cloud_model") or os.environ.get("JAEGER_JEV_CLOUD_MODEL") or "").strip(),
+            jev_min_confidence=_clamp_confidence(raw.get("jev_min_confidence"), 0.5),
+            jev_sensitive_local_only=bool(raw.get("jev_sensitive_local_only", True)),
         )
 
     def update(
@@ -65,14 +91,32 @@ class HybridRoutingStore:
         background: str | None = None,
         vision: str | None = None,
         fallback: str | None = None,
+        routing_mode: str | None = None,
+        jev_decider_model: str | None = None,
+        jev_local_model: str | None = None,
+        jev_cloud_model: str | None = None,
+        jev_min_confidence: float | None = None,
+        jev_sensitive_local_only: bool | None = None,
     ) -> HybridRoutingConfig:
         cur = self.load()
+        next_mode = cur.routing_mode
+        if routing_mode is not None:
+            cand = str(routing_mode).strip().lower()
+            if cand not in VALID_ROUTING_MODES:
+                raise ValueError(f"Unsupported routing_mode {routing_mode!r}; expected one of {VALID_ROUTING_MODES}")
+            next_mode = cand
         nxt = HybridRoutingConfig(
             reasoning_effort=cur.reasoning_effort if reasoning_effort is None else reasoning_effort,
             primary=cur.primary if primary is None else str(primary).strip(),
             background=cur.background if background is None else str(background).strip(),
             vision=cur.vision if vision is None else (str(vision).strip() or "qwen3-vl:8b-instruct"),
             fallback=cur.fallback if fallback is None else str(fallback).strip(),
+            routing_mode=next_mode,
+            jev_decider_model=cur.jev_decider_model if jev_decider_model is None else str(jev_decider_model).strip(),
+            jev_local_model=cur.jev_local_model if jev_local_model is None else str(jev_local_model).strip(),
+            jev_cloud_model=cur.jev_cloud_model if jev_cloud_model is None else str(jev_cloud_model).strip(),
+            jev_min_confidence=cur.jev_min_confidence if jev_min_confidence is None else _clamp_confidence(jev_min_confidence, cur.jev_min_confidence),
+            jev_sensitive_local_only=cur.jev_sensitive_local_only if jev_sensitive_local_only is None else bool(jev_sensitive_local_only),
         )
         self._path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self._path.with_name(f".{self._path.name}.tmp.{os.getpid()}")

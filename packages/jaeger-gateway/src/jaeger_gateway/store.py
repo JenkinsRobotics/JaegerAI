@@ -19,6 +19,7 @@ from jaeger_authority import redact_object, redact_text
 from jaeger_orchestration import next_cron_time, validate_cron
 
 from .stream import restore_saved_presentation
+from .work_review import SCHEMA as WORK_REVIEW_SCHEMA
 
 MAIN_CHAT_SESSION_ID = "sess_jaeger_chat"
 
@@ -76,6 +77,7 @@ class GatewayStore:
 
     def _init_db(self) -> None:
         with self._lock, self._connect() as conn:
+            conn.executescript(WORK_REVIEW_SCHEMA)
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS sessions (
@@ -853,6 +855,38 @@ class GatewayStore:
                 conn.rollback()
                 raise
         return self.get_scheduled_job(job_id)
+
+    def list_chat_work(self, session_id: str, *, limit: int = 30) -> list[dict[str, Any]]:
+        """Read recent and active request receipts with their chat anchors."""
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT r.request_id, r.session_id, r.status, r.updated_at,
+                       json_extract(r.result_json, '$.verdict') AS verdict,
+                       json_extract(r.result_json, '$.goal.goal_id') AS goal_id,
+                       m.id AS message_id, m.content AS prompt
+                FROM requests r
+                LEFT JOIN messages m ON m.id = (
+                    SELECT id FROM messages
+                    WHERE session_id = r.session_id AND role = 'user'
+                      AND json_extract(metadata_json, '$.request_id') = r.request_id
+                    ORDER BY id DESC LIMIT 1
+                )
+                WHERE r.session_id = ?
+                ORDER BY (r.status IN ('running', 'queued')) DESC, r.updated_at DESC
+                LIMIT ?
+                """,
+                (session_id, limit),
+            ).fetchall()
+        items = []
+        for row in rows:
+            item = dict(row)
+            prompt = item.pop("prompt") or ""
+            if prompt.startswith("[In character: ") and "]\n\n" in prompt:
+                prompt = prompt.split("]\n\n", 1)[1]
+            item["title"] = " ".join(prompt.split())[:160] or "Chat request"
+            items.append(item)
+        return items
 
     def get_request(self, request_id: str) -> dict[str, Any] | None:
         """Read back a request row (status + result) by stable request ID."""
@@ -1693,7 +1727,7 @@ class GatewayStore:
                 parts = [
                     {"type": "tool", "callId": item.get("call_id", str(index)),
                      "toolName": item.get("tool", "tool"), "status": item["status"],
-                     **{key: item[key] for key in ("output", "error") if key in item}}
+                     **{key: item[key] for key in ("output", "error", "fileChange") if key in item}}
                     for index, item in enumerate(receipts)
                 ]
                 parts.append({"type": "text", "text": content})

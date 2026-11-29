@@ -143,7 +143,7 @@ export class VrmChar {
     this.room.className = 'bgl';
     canvas.parentNode.insertBefore(this.room, canvas);
     this.mood = new Mood(canvas);
-    const r = this.r = new THREE.WebGLRenderer({ canvas, alpha: true, premultipliedAlpha: true, antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: true });
+    const r = this.r = new THREE.WebGLRenderer({ canvas, alpha: true, premultipliedAlpha: true, antialias: false, powerPreference: 'default', preserveDrawingBuffer: false });
     this.gl = r.getContext();
     r.setClearColor(0, 0); r.autoClear = true;
     this.scene = new THREE.Scene();
@@ -554,9 +554,8 @@ export class VrmChar {
     if (TIMING.onTwos && !force && rig.t - (this.shownAt ?? -1) < 1 / 12 - 0.004) return;
     this.shownAt = rig.t;
 
-    if (dt > 1 / 45) this.slow++; else this.slow = Math.max(0, this.slow - 0.25);
-    if (this.slow > 20 && this.scale > 0.45) { this.scale *= 0.85; this.slow = 0; }
-    // Ink lines need more pixels than a 1x screen has. A 2x screen already has them.
+    const drawT0 = performance.now();
+    // Ink lines need more pixels than a 1x screen has. A 2x Retina screen already has crisp pixels.
     const ss = devicePixelRatio >= 1.5 ? 1 : 2;
     const w = Math.round(W * this.scale * ss), h = Math.round(H * this.scale * ss), r = this.r, m = this.m, U = this.U;
     if (this.c.width !== w || this.c.height !== h) { r.setSize(w, h, false); }
@@ -578,6 +577,14 @@ export class VrmChar {
     r.setRenderTarget(null);
     this.ink.uniforms.res.value.set(w, h); this.ink.uniforms.lineW.value = Math.max(1, Math.min(w, h) / 620);
     r.render(this.inkScene, this.inkCam);
+    // Only adjust render scale based on actual GPU draw duration (never intentional FPS capping).
+    const drawMs = performance.now() - drawT0;
+    if (drawMs > 28) this.slow++;
+    else {
+      this.slow = Math.max(0, this.slow - 0.5);
+      if (this.slow === 0 && this.scale < 1) this.scale = Math.min(1, this.scale + 0.02);
+    }
+    if (this.slow > 24 && this.scale > 0.75) { this.scale = Math.max(0.75, this.scale * 0.9); this.slow = 0; }
 
     const oc = this.oc;
     if (this.ov.width !== W || this.ov.height !== H) { this.ov.width = W; this.ov.height = H; }

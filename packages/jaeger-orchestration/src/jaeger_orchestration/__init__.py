@@ -49,6 +49,7 @@ from .pregel import (
     interrupt,
 )
 from .safe_expr import UnsafeExpressionError, evaluate_condition, validate_condition
+from .sysmon import PressureAction, SystemMonitor, SystemSnapshot, probe_system_snapshot
 from .workflow import (
     StepRecord,
     StepStatus,
@@ -76,6 +77,7 @@ __all__ = [
     "OneShotReminderStore",
     "PregelGraph",
     "PregelRunResult",
+    "PressureAction",
     "ResearchReport",
     "ResearchSource",
     "RunAuthorization",
@@ -85,6 +87,8 @@ __all__ = [
     "StepRecord",
     "StepStatus",
     "SubagentOrchestrator",
+    "SystemMonitor",
+    "SystemSnapshot",
     "VarScope",
     "WorkflowEngine",
     "WorkflowError",
@@ -97,6 +101,7 @@ __all__ = [
     "list_research_reports",
     "next_cron_time",
     "parse_cron",
+    "probe_system_snapshot",
     "safe_fetch_text",
     "validate_cron",
 ]
