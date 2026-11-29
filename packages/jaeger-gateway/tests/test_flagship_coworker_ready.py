@@ -273,3 +273,74 @@ async def test_gateway_hybrid_routing_onboarding_and_briefing(tmp_path: Path) ->
             assert priv.ok and "sensitive" in priv.output and "false" in priv.output.lower()
     finally:
         rt.close()
+
+
+@pytest.mark.asyncio
+async def test_gateway_jev_routing_providers_and_pull(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from jaeger_models import JevRoutedModel, OllamaScorer
+
+    monkeypatch.setattr(OllamaScorer, "p_yes", lambda self, prompt: 0.9 if "Candidate: local" in prompt else 0.1)
+
+    rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path)
+    app = rt.build_app()
+    try:
+        async with TestClient(TestServer(app)) as client:
+            # 1. Switch routing_mode to JEV -> rt.model becomes JevRoutedModel
+            r_put = await client.put(
+                "/v1/models/routing",
+                json={
+                    "routing_mode": "jev",
+                    "primary": "mistral-large-4:cloud",
+                    "fallback": "qwen3.5:9b",
+                    "jev_decider_model": "qwen2.5-coder:7b",
+                    "jev_local_model": "qwen3.5:9b",
+                    "jev_cloud_model": "mistral-large-4:cloud",
+                    "jev_min_confidence": 0.5,
+                },
+            )
+            assert r_put.status == 200
+            r_data = await r_put.json()
+            assert r_data["routing"]["routing_mode"] == "jev"
+            assert r_data["jev_active"] is True
+            assert isinstance(rt.model, JevRoutedModel)
+
+            # 2. Test JEV decision endpoint (both normal & sensitive fail-closed)
+            d1 = await client.post("/v1/models/decide", json={"prompt": "Say hello"})
+            assert d1.status == 200
+            d1_data = await d1.json()
+            assert d1_data["ok"] is True
+            assert d1_data["decision"]["target"] == "local"
+            assert d1_data["chosen_model"] == "qwen3.5:9b"
+
+            d2 = await client.post("/v1/models/decide", json={"prompt": "Audit secrets", "sensitive": True, "force_cloud": True})
+            assert d2.status == 200
+            d2_data = await d2.json()
+            assert d2_data["decision"]["target"] == "local"
+            assert d2_data["decision"]["scorer_mode"] == "rule"
+
+            # 3. Configure provider securely (masked response, saved in secrets.env)
+            p_put = await client.put(
+                "/v1/models/providers/openrouter",
+                json={"api_key": "sk-or-v1-secretkey9876"},
+            )
+            assert p_put.status == 200
+            p_data = await p_put.json()
+            assert p_data["ok"] is True
+            assert p_data["provider"]["configured"] is True
+            assert "secretkey9876" not in p_data["provider"]["api_key_masked"]
+            assert (tmp_path / "state" / "secrets.env").is_file()
+
+            # 4. Register/add cloud model via /v1/models/pull
+            pull_res = await client.post(
+                "/v1/models/pull",
+                json={"model": "google/gemini-2.5-pro", "provider": "openrouter"},
+            )
+            assert pull_res.status == 200
+            pull_data = await pull_res.json()
+            assert pull_data["ok"] is True
+            assert pull_data["model"] == "openrouter:google/gemini-2.5-pro"
+
+            # Clean up env key set during test
+            await client.put("/v1/models/providers/openrouter", json={"clear_api_key": True})
+    finally:
+        rt.close()

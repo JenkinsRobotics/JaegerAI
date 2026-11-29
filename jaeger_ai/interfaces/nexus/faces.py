@@ -9,10 +9,12 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 HERE = Path(__file__).parent
 AVATARS = HERE / 'avatars'
+USER_AVATARS = Path(os.environ.get('JAEGER_STATE_DIR') or Path.home() / '.jaeger').expanduser() / 'avatars'
 LOOK = HERE / 'look.json'
 
 
@@ -50,9 +52,19 @@ def faces() -> list[dict]:
 
 
 def file(path: str) -> Path | None:
-    """A pack file for GET /avatars/<pack>/...: only inside avatars/, never outside it."""
-    p = (HERE / path.lstrip('/')).resolve()
-    return p if p.is_file() and AVATARS.resolve() in p.parents else None
+    """A pack or user-uploaded avatar file for GET /avatars/<pack>/...: strictly inside user or bundled avatars/."""
+    rel = path.lstrip('/')
+    if not rel.startswith('avatars/'):
+        return None
+    sub = rel[len('avatars/'):]
+    for root in (USER_AVATARS, AVATARS):
+        try:
+            cand = (root / sub).resolve()
+            if cand.is_file() and root.resolve() in cand.parents:
+                return cand
+        except OSError:
+            continue
+    return None
 
 
 if __name__ == '__main__':

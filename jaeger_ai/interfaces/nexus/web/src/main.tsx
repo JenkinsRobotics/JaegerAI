@@ -1,4 +1,4 @@
-import { Bot, Brain, Building2, Clapperboard, Compass, Cpu, Film, MessageSquare, Plug, SlidersHorizontal, Sparkles, Target, Users, Workflow, Wrench } from 'lucide-react';
+import { Activity, Bot, Brain, Building2, Clapperboard, Cpu, Laptop, MessageSquare, Plug, Rss, Server, SlidersHorizontal, Sparkles, Users, Workflow, Wrench } from 'lucide-react';
 // Jaeger AI's NexusUI screen, copied from Omni's, in the NexusUI app shell (app-shell/: Aether Studio's sidebar, no header).
 // Chat: the avatar (the face it wears: Jaeger Avatar's flat face in Jaeger's own frozen look, or a pack's VRM such as
 // Vita, speaking with Jaeger Agent's Kokoro voice) beside the chat, which runs on the Gateway. The other pages are the Swift app's native surfaces (INVENTORY.md).
@@ -7,18 +7,20 @@ import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './aether-tokens.css';
 import './app.css';
-import { health, hear, interrupt, listen, loadConfig, newChat, pending, say, sayWithImages, wear, type Config, type Health } from './agent.ts';
+import { health, hear, interrupt, listen, loadConfig, newTopic, pending, say, sayWithImages, speakAloud, wear, type Config, type Health } from './agent.ts';
 import { attach } from './attach.ts';
 import { recordClip } from './mic.ts';
 import { empty, onEvent, sent, type AgentEvent, type Chat as ChatState } from './chat.ts';
 import { useRunState } from './RunControls';
 import { Chat } from './Chat.tsx';
 import { Settings, Shell } from './Shell.tsx';
-import { FacePicker, Stage } from './Stage.tsx';
+import { Work } from './Work.tsx';
+import { Stage } from './Stage.tsx';
 import { moodFor } from './mood.ts';
 import { voice } from './voice.ts';
 import { BesideChat, BrowserPane, type BrowserTarget } from './BrowserPane.tsx';
 import { AppShell, type ShellSection } from './app-shell/AppShell.tsx';
+import './chat-focus.css';
 
 const speaker = voice();   // her voice: each reply's sound, played here; the face's mouth follows its loudness
 type Seen = { at: string; kind: string; text: string };
@@ -27,32 +29,38 @@ type Destination = { id: string; label: string; icon: React.ReactNode; path?: st
 const SECTIONS: (Omit<ShellSection, 'items'> & { items: Destination[] })[] = [
   { id: 'workspace', title: 'Workspace', items: [
     { id: 'chat', label: 'Chat', icon: <MessageSquare strokeWidth={1.8} /> },
-    { id: 'office', label: 'Office', icon: <Building2 strokeWidth={1.8} />, path: '/office' },
-    { id: 'tasks', label: 'Tasks', icon: <Workflow strokeWidth={1.8} /> },
-    { id: 'goals', label: 'Goals', icon: <Target strokeWidth={1.8} />, path: '/goals' },
+    { id: 'work', label: 'Work', icon: <Workflow strokeWidth={1.8} /> },
+    { id: 'office', label: 'Office', icon: <Building2 strokeWidth={1.8} /> },
   ] },
-  { id: 'studio', title: 'Studio', items: [
-    { id: 'youtube', label: 'YouTube', icon: <Clapperboard strokeWidth={1.8} />, path: '/youtube' },
-    { id: 'studio', label: 'Media Studio', icon: <SlidersHorizontal strokeWidth={1.8} />, path: '/studio' },
-    { id: 'media', label: 'Media & Outputs', icon: <Film strokeWidth={1.8} />, path: '/library' },
-    { id: 'research', label: 'Research', icon: <Compass strokeWidth={1.8} />, path: '/research' },
+  { id: 'media', title: 'Media', items: [
+    { id: 'feed', label: 'Feed', icon: <Rss strokeWidth={1.8} />, path: '/feed' },
+    { id: 'creator', label: 'Creator', icon: <Clapperboard strokeWidth={1.8} />, path: '/creator' },
   ] },
-  { id: 'system', title: 'System', items: [
-    { id: 'characters', label: 'Characters', icon: <Users strokeWidth={1.8} />, path: '/characters' },
-    { id: 'tools', label: 'Tools', icon: <Wrench strokeWidth={1.8} />, path: '/tools' },
-    { id: 'skills', label: 'Skills', icon: <Sparkles strokeWidth={1.8} />, path: '/skills' },
-    { id: 'memory', label: 'Memory', icon: <Brain strokeWidth={1.8} />, path: '/memory' },
-    { id: 'integrations', label: 'Integrations', icon: <Plug strokeWidth={1.8} />, path: '/integrations' },
-    { id: 'models', label: 'Models', icon: <Cpu strokeWidth={1.8} />, path: '/models' },
-    { id: 'droid', label: 'Droid', icon: <Bot strokeWidth={1.8} /> },
-  ] },
-  { id: 'mac', title: 'Mac shell', items: [
-    { id: 'activity', label: 'Activity', icon: 'history' },
-    { id: 'status', label: 'Status & stack', icon: 'dashboard' },
-    { id: 'mac', label: 'Mac', icon: 'display' },
+  { id: 'device', title: 'Device', items: [
+    { id: 'mac', label: 'This Mac', icon: <Laptop strokeWidth={1.8} /> },
   ] },
 ];
+const OFFICE_TABS: Destination[] = [
+  { id: 'office', label: 'Live Office', icon: <Building2 size={14} strokeWidth={1.8} />, path: '/office' },
+  { id: 'characters', label: 'Characters & Team', icon: <Users size={14} strokeWidth={1.8} />, path: '/characters' },
+];
+const MAC_TABS: Destination[] = [
+  { id: 'monitor', label: 'Monitor & Controls', icon: <Activity size={14} strokeWidth={1.8} /> },
+  { id: 'droid', label: 'Droid', icon: <Bot size={14} strokeWidth={1.8} /> },
+  { id: 'stack', label: 'Activity & Stack', icon: <Server size={14} strokeWidth={1.8} /> },
+];
+const SETTINGS_TABS: Destination[] = [
+  { id: 'workspace', label: 'General', icon: <SlidersHorizontal size={14} strokeWidth={1.8} />, path: '/settings' },
+  { id: 'mac', label: 'Mac App', icon: <Laptop size={14} strokeWidth={1.8} /> },
+  { id: 'models', label: 'Models', icon: <Cpu size={14} strokeWidth={1.8} />, path: '/models' },
+  { id: 'integrations', label: 'Integrations', icon: <Plug size={14} strokeWidth={1.8} />, path: '/integrations' },
+  { id: 'memory', label: 'Memory', icon: <Brain size={14} strokeWidth={1.8} />, path: '/memory' },
+  { id: 'tools', label: 'Tools', icon: <Wrench size={14} strokeWidth={1.8} />, path: '/tools' },
+  { id: 'skills', label: 'Skills', icon: <Sparkles size={14} strokeWidth={1.8} />, path: '/skills' },
+];
 const destinations: Destination[] = SECTIONS.flatMap(section => section.items);
+type TopicBoundary = {session: string; afterId: number; key: number; live?: {index: number; revision: number}};
+const topicStorageKey = (session: string) => 'nexus.chat.topic.' + session;
 
 function useAgent() {
   const [chat, setChat] = useState<ChatState>(empty);
@@ -63,10 +71,28 @@ function useAgent() {
   const [mic, setMic] = useState(false);
   const [pendingPics, setPendingPics] = useState<string[]>([]);
   const [mood, setMood] = useState('neutral');
+  const [avatarAction, setAvatarAction] = useState<{ id: number; move?: string; gesture?: string; emotion?: string } | null>(null);
+  const [switchedCharacter, setSwitchedCharacter] = useState<string | null>(null);
+  const [browserCommand, setBrowserCommand] = useState<{ id: number; url: string } | null>(null);
+  const actionSeq = useRef(0);
+  const [historyRevision, setHistoryRevision] = useState(0);
   const stopMic = useRef<(() => Promise<string>) | null>(null);
-  useEffect(() => listen((e: AgentEvent & { pcm?: string; rate?: number }) => {
+  useEffect(() => listen((e: AgentEvent & { pcm?: string; rate?: number; move?: string; gesture?: string; emotion?: string; characterId?: string; url?: string }) => {
     if (['user', 'done', 'reset'].includes(e.event ?? '')) clearStop();
     setChat(c => onEvent(c, e));
+    if (e.event === 'history') setHistoryRevision(revision => revision + 1);
+    if (e.event === 'avatar') {
+      const nextId = ++actionSeq.current;
+      setAvatarAction({ id: nextId, move: e.move, gesture: e.gesture, emotion: e.emotion });
+      if (e.emotion) setMood(e.emotion);
+    }
+    if (e.event === 'character' && e.characterId) {
+      setSwitchedCharacter(e.characterId);
+    }
+    if (e.event === 'browser' && e.url) {
+      const nextId = ++actionSeq.current;
+      setBrowserCommand({ id: nextId, url: e.url });
+    }
     const m = moodFor({ ...e, text: e.text?.toLowerCase() }, 'neutral');
     if (m) setMood(m);
     if (e.event === 'voice' && e.pcm && e.rate) {   // her reply, spoken: the mouth moves while it plays, then she rests
@@ -97,7 +123,7 @@ function useAgent() {
     hear(pcm).then(t => { if (!t) note('nothing was heard'); }, e => note(e.message));
   };
   return {
-    chat, seen, mic, mood, send, pendingPics, dropPic: (i: number) => setPendingPics(p => p.filter((_, k) => k !== i)),
+    chat, seen, mic, mood, avatarAction, switchedCharacter, browserCommand, send, historyRevision, pendingPics, dropPic: (i: number) => setPendingPics(p => p.filter((_, k) => k !== i)),
     stopNotice,
     stop: async () => {
       speaker.stop();
@@ -114,7 +140,6 @@ function useAgent() {
         if (version === stopVersion.current) setStopNotice(`Could not stop: ${(error as Error).message}`);
       }
     },
-    fresh: () => newChat().catch(e => note(e.message)),
     file: async (f: File) => {
       const got = await attach(f).catch(() => []);
       const clip = got.find(a => a.kind === 'sound');
@@ -139,11 +164,26 @@ function applyAppearance() {
   const get = (key: string) => localStorage.getItem('jaeger.webui.' + key) || '';
   const root = document.documentElement;
   const mode = get('mode') || 'System';
-  root.dataset.light = String(mode === 'Light' || (mode === 'System' && matchMedia('(prefers-color-scheme: light)').matches));
+  const isLight = mode === 'Light' || (mode === 'System' && matchMedia('(prefers-color-scheme: light)').matches);
+  root.dataset.light = String(isLight);
   const accents: Record<string,string> = {White: '#dedee4', Blue: '#3589ff', Green: '#25855e'};
   root.style.setProperty('--aether-color-accent', accents[get('accent')] || '');
-  root.style.setProperty('--aether-color-bg-app', get('background'));
-  root.style.setProperty('--aether-color-text', get('foreground'));
+  const hexLum = (h: string) => {
+    const raw = h.trim().replace(/^#/, '');
+    const full = raw.length === 3 ? raw.split('').map(c => c + c).join('') : raw;
+    if (!/^[0-9a-fA-F]{6}$/.test(full)) return null;
+    const [r, g, b] = [0, 2, 4].map(i => { const s = parseInt(full.slice(i, i + 2), 16) / 255; return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4); });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  let bg = get('background').trim(), fg = get('foreground').trim();
+  if (bg || fg) {
+    const l1 = hexLum(bg || (isLight ? '#e9edf3' : '#111722')), l2 = hexLum(fg || (isLight ? '#17202d' : '#f1f5fa'));
+    if (l1 !== null && l2 !== null && ((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)) < 4.5) {
+      bg = ''; fg = '';
+    }
+  }
+  root.style.setProperty('--aether-color-bg-app', bg);
+  root.style.setProperty('--aether-color-text', fg);
   root.style.setProperty('--aether-font-family', ({Serif:'ui-serif, serif',Monospace:'ui-monospace, monospace'} as Record<string,string>)[get('font')] || '');
 }
 
@@ -163,27 +203,149 @@ function App() {
     return saved === 'above' || saved === 'beside' || saved === 'hidden' ? saved
       : matchMedia('(max-width: 960px)').matches ? 'hidden' : 'beside';
   });
-  const [deviceSettings, setDeviceSettings] = useState(false);
+  const [officeTab, setOfficeTab] = useState('office');
+  const [macTab, setMacTab] = useState('monitor');
+  const [settingsTab, setSettingsTab] = useState('workspace');
   const [browserOpen, setBrowserOpen] = useState(false);
   const [browserTarget, setBrowserTarget] = useState<BrowserTarget | null>(null);
   const [reference, setReference] = useState<BrowserTarget | null>(null);
+  const [chatJump, setChatJump] = useState<{messageId: number; request: number} | null>(null);
+  const [coachingDraft, setCoachingDraft] = useState<string | null>(null);
   const request = useRef(0);
   const openBeside = (url: string) => { setBrowserTarget({url, request:++request.current}); setBrowserOpen(true); };
   const [worn, setWorn] = useState('');
+  const [charChoices, setCharChoices] = useState<Array<{ id: string; name: string; kind: 'flat' | 'vrm' | 'image'; model?: string; card?: string }>>([]);
+  const [sysSummary, setSysSummary] = useState<{ cpu: number; gpu: number; ram: number; swap: number; pressure: string; vrmFps: number } | null>(null);
   const a = useAgent();
   const run = useRunState(h?.session);
+  const session = h?.session;
+  const [topic, setTopic] = useState<TopicBoundary | null>(null);
+  const [topicPending, setTopicPending] = useState(false);
+  const [topicError, setTopicError] = useState('');
+  const changingTopic = useRef(false);
+  useEffect(() => {
+    if (!session || PILL) return;
+    try {
+      const saved = JSON.parse(localStorage.getItem(topicStorageKey(session)) ?? 'null');
+      setTopic(saved && Number.isSafeInteger(saved.afterId) && Number.isSafeInteger(saved.key)
+        ? {session, afterId: saved.afterId, key: saved.key} : null);
+    } catch { setTopic(null); }
+  }, [session]);
+
+  async function startTopic() {
+    if (!session || changingTopic.current || a.chat.busy || a.mic || run.active || run.queue.length) return;
+    changingTopic.current = true;
+    setTopicPending(true);
+    setTopicError('');
+    const index = a.chat.messages.length;
+    const revision = a.historyRevision;
+    try {
+      const resetId = await newTopic(session);
+      const afterId = a.chat.messages.reduce((latest, message) => Math.max(latest, message.id ?? 0), resetId);
+      const key = Date.now();
+      setTopic({session, afterId, key, live: {index, revision}});
+      try { localStorage.setItem(topicStorageKey(session), JSON.stringify({afterId, key})); } catch { /* Optional view preference. */ }
+    } catch (error) {
+      setTopicError((error as Error).message);
+    } finally {
+      changingTopic.current = false;
+      setTopicPending(false);
+    }
+  }
   useEffect(() => { loadConfig().then(c => { setCfg(c); setWorn(c.worn); document.title = PILL ? 'Ask Jaeger' : c.title; }); }, []);
   useEffect(() => {
-    const tick = () => { health().then(setH); if (!PILL) pending().then(p => { if (p.destination) setPage(p.destination.target === 'notifications' ? 'tasks' : 'chat'); }); };
-    tick(); const t = setInterval(tick, 3000); return () => clearInterval(t);
+    if (a.switchedCharacter) setWorn(a.switchedCharacter);
+  }, [a.switchedCharacter]);
+  useEffect(() => {
+    if (a.browserCommand?.url) openBeside(a.browserCommand.url);
+  }, [a.browserCommand]);
+  useEffect(() => {
+    const onMessage = (ev: MessageEvent) => {
+      const data = ev.data;
+      if (data && typeof data === 'object' && data.type === 'jaeger.open_browser' && typeof data.url === 'string' && data.url.trim()) {
+        openBeside(data.url.trim());
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, []);
+  useEffect(() => {
+    const loadChars = () => {
+      fetch('/v1/characters').then(r => r.ok ? r.json() : null).then(d => {
+        if (!d) return;
+        const coreName = d.identity?.ai_name || 'Jaeger';
+        const list: Array<{ id: string; name: string; kind: 'flat' | 'vrm' | 'image'; model?: string; card?: string }> = [
+          { id: 'jaeger', name: `${coreName} (Default)`, kind: 'flat' },
+        ];
+        for (const c of (d.characters || [])) {
+          if (c.character_id && c.character_id !== 'jaeger') {
+            const rawKind = String(c.avatar_kind || 'flat');
+            const kind: 'flat' | 'vrm' | 'image' =
+              rawKind === 'vrm' && c.model_url ? 'vrm'
+              : (rawKind === 'image' || (!c.model_url && c.portrait)) && c.portrait ? 'image'
+              : 'flat';
+            list.push({
+              id: c.character_id,
+              name: c.name || c.character_id,
+              kind,
+              model: c.model_url || undefined,
+              card: c.portrait || undefined,
+            });
+          }
+        }
+        setCharChoices(list);
+      }).catch(() => undefined);
+    };
+    loadChars();
+  }, [page, worn]);
+  useEffect(() => {
+    const tick = () => {
+      health().then(setH);
+      fetch('/v1/system/monitor').then(r => r.ok ? r.json() : null).then(d => {
+        const cur = d?.current;
+        if (cur) setSysSummary({
+          cpu: Math.round(cur.cpu_pct ?? 0),
+          gpu: Math.round(cur.gpu_utilization_pct ?? 0),
+          ram: Math.round(cur.ram_used_pct ?? 0),
+          swap: Number(cur.swap_used_gb ?? 0),
+          pressure: String(cur.pressure_level || 'nominal'),
+          vrmFps: Number(cur.vrm_recommended_fps ?? 30),
+        });
+      }).catch(() => undefined);
+      if (!PILL) pending().then(p => { if (p.destination) setPage(p.destination.target === 'notifications' ? 'work' : 'chat'); });
+    };
+    tick(); const t = setInterval(tick, 4000); return () => clearInterval(t);
   }, []);
   if (!cfg) return <div className="loading">Loading…</div>;
-  const face = cfg.faces.find(f => f.id === worn) ?? cfg.faces[0];
+  const activeChoice = charChoices.find(c => c.id === worn);
+  const packFace = cfg.faces.find(f => f.id === worn);
+  const face = worn === 'jaeger' || !worn
+    ? cfg.faces[0]
+    : activeChoice?.kind === 'vrm' && (activeChoice.model || packFace?.model)
+      ? { id: activeChoice.id, name: activeChoice.name, kind: 'vrm' as const, model: activeChoice.model || packFace?.model, card: activeChoice.card || packFace?.card }
+      : activeChoice?.kind === 'image' && activeChoice.card
+        ? { id: activeChoice.id, name: activeChoice.name, kind: 'image' as const, card: activeChoice.card }
+        : packFace ?? (activeChoice ? { ...cfg.faces[0], id: activeChoice.id, name: activeChoice.name, kind: 'flat' as const } : cfg.faces[0]);
   const onWear = (id: string) => { wear(id).then(() => setWorn(id), () => undefined); };
+  const effectiveVrmFps = sysSummary ? sysSummary.vrmFps : 60;
 
+  const activeTopic = !PILL && topic?.session === session ? topic : null;
+  const topicIndex = activeTopic?.live?.revision === a.historyRevision ? activeTopic.live.index :
+    a.chat.messages.findIndex(message => message.id === undefined || message.id > (activeTopic?.afterId ?? 0));
+  const topicView = activeTopic ? {key: activeTopic.key, start: topicIndex < 0 ? a.chat.messages.length : Math.min(topicIndex, a.chat.messages.length)} : null;
+  const readAloud = async (text: string) => {
+    speaker.stop();
+    const res = await speakAloud(text);
+    if (!res.pcm) return;
+    speaker.play(res.pcm, res.rate || 24000);
+    await speaker.idle();
+  };
   const chat = <Chat reference={reference} clearReference={setReference} name={face.name} chat={a.chat} suggestions={cfg.suggestions} mic={a.mic} compact={PILL}
+    topic={topicView} topicPending={topicPending} topicError={topicError} chatJump={chatJump} onChatJumpHandled={setChatJump}
+    coachingDraft={coachingDraft} clearCoachingDraft={setCoachingDraft}
     run={run} stopNotice={a.stopNotice} pendingPics={a.pendingPics} onDropPic={a.dropPic}
-    onSend={a.send} onStop={a.stop} onNew={a.fresh} onMic={a.toggleMic} onFile={a.file} />;
+    onSend={a.send} onStop={a.stop} onMic={a.toggleMic} onFile={a.file}
+    onReadAloud={readAloud} onStopRead={() => speaker.stop()} />;
   if (PILL) return <div className="pill-app"><div className="pill-orb"><span className={`dot ${a.chat.busy ? 'busy' : h?.ready ? 'ok' : ''}`} /></div>{chat}</div>;
 
   const agent = (
@@ -201,41 +363,121 @@ function App() {
       <ol className="activity">{a.seen.length ? a.seen.map((s, i) => <li key={i}><time>{s.at}</time><b>{s.kind}</b> {s.text}</li>) : <li className="dim">Nothing yet.</li>}</ol>
     </div>
   );
-  const stage = <section className="pane stage avatar"><Stage look={face} mood={a.mood} level={speaker.level} playing={speaker.current} />
-    <FacePicker faces={cfg.faces} worn={face.id} onWear={onWear} />
-    <div className="voice-line"><span className={`dot ${h?.voice && !h.voice.startsWith('no voice') ? 'ok' : ''}`} />{h?.voice ?? 'Voice: —'}</div></section>;
+  // Unmount Stage completely when avatarPosition is 'hidden' so zero Metal/WebGL GPU resources are consumed!
+  const stage = avatarPosition !== 'hidden' ? (
+    <section className="pane stage avatar">
+      <Stage look={face} mood={a.mood} level={speaker.level} playing={speaker.current} action={a.avatarAction} maxFps={effectiveVrmFps} />
+      <div className="voice-line"><span className={`dot ${h?.voice && !h.voice.startsWith('no voice') ? 'ok' : ''}`} />{h?.voice ?? 'Voice: —'}</div>
+    </section>
+  ) : null;
   const destination = destinations.find(item => item.id === page);
+  const activeOfficeTab = OFFICE_TABS.find(t => t.id === officeTab) ?? OFFICE_TABS[0];
+  const activeMacTab = MAC_TABS.find(t => t.id === macTab) ?? MAC_TABS[0];
+  const activeSettingsTab = SETTINGS_TABS.find(t => t.id === settingsTab) ?? SETTINGS_TABS[0];
   const body = page === 'chat' ? <>{stage}<section className="pane">{chat}</section></>
+    : page === 'work' ? <section className="pane page"><Work session={session}
+        canJump={id => a.chat.messages.some(message => message.id === id && message.role === 'user')}
+        onCoachDraft={text => { setCoachingDraft(text); setPage('chat'); }}
+        onJump={messageId => { setChatJump({messageId, request: ++request.current}); setPage('chat'); }} />
+      </section>
+    : page === 'office' ? <section className="pane">
+        <div className="nx-workspace-settings">
+          <nav className="nx-settings-tabs" aria-label="Office sections">
+            {OFFICE_TABS.map(tab => (
+              <button key={tab.id} type="button" aria-pressed={activeOfficeTab.id === tab.id} onClick={() => setOfficeTab(tab.id)}>
+                {tab.icon}<span>{tab.label}</span>
+              </button>
+            ))}
+          </nav>
+          <iframe key={activeOfficeTab.id} className="tab-page" title={activeOfficeTab.label} src={activeOfficeTab.path + '?nexus=1'} />
+        </div>
+      </section>
+    : page === 'mac' ? <section className="pane">
+        <div className="nx-workspace-settings">
+          <nav className="nx-settings-tabs" aria-label="This Mac sections">
+            {MAC_TABS.map(tab => (
+              <button key={tab.id} type="button" aria-pressed={activeMacTab.id === tab.id} onClick={() => setMacTab(tab.id)}>
+                {tab.icon}<span>{tab.label}</span>
+              </button>
+            ))}
+          </nav>
+          <div className="nx-settings-scroll">
+            {activeMacTab.id === 'stack' ? (
+              <>
+                <Shell webui={location.origin} only="stack" />
+                {agent}
+              </>
+            ) : (
+              <Shell webui={location.origin} only={activeMacTab.id} />
+            )}
+          </div>
+        </div>
+      </section>
+    : page === 'settings' ? <section className="pane">
+        <div className="nx-workspace-settings">
+          <nav className="nx-settings-tabs" aria-label="Settings sections">
+            {SETTINGS_TABS.map(tab => (
+              <button key={tab.id} type="button" aria-pressed={activeSettingsTab.id === tab.id} onClick={() => setSettingsTab(tab.id)}>
+                {tab.icon}<span>{tab.label}</span>
+              </button>
+            ))}
+          </nav>
+          {activeSettingsTab.path
+            ? <iframe key={activeSettingsTab.id} className="tab-page" title={activeSettingsTab.label} src={activeSettingsTab.path + '?nexus=1'} />
+            : <div className="nx-settings-scroll"><Settings /></div>}
+        </div>
+      </section>
     : destination?.path ? <section className="pane">
         <iframe key={destination.id} className="tab-page" title={destination.label} src={destination.path + '?nexus=1'} />
       </section>
-    : <section className="pane page">{page === 'activity' ? agent : page === 'settings' ? <div className="nx-workspace-settings">
-        <div className="nx-settings-tabs"><button aria-pressed={!deviceSettings} onClick={()=>setDeviceSettings(false)}>Workspace</button>
-          <button aria-pressed={deviceSettings} onClick={()=>setDeviceSettings(true)}>This Mac</button></div>
-        {deviceSettings ? <Settings /> : <iframe className="tab-page" title="Workspace settings" src="/settings?nexus=1" />}</div> : <Shell webui={location.origin} only={page} />}</section>;
+    : <section className="pane page"><Shell webui={location.origin} only={page} /></section>;
 
   const up = h?.ready ? 'connected' as const : 'offline' as const;
   return (
     <AppShell id="jaeger-ai" brand={{ name: 'Jaeger', suffix: 'AI', mark: 'jaeger-mark.svg' }} sections={SECTIONS} current={page} onSelect={setPage}
       settings={{ id: 'settings', label: 'Settings', icon: 'settings' }}
       profile={{ name: face.name, detail: h?.brain ?? 'Connecting…', avatar: face.kind === 'vrm' && face.card ? face.card : 'jaeger-mark.svg', connection: up }}
-      status={{ name: cfg.title, connection: up, message: h?.voice ?? '', company: cfg.company }}>
+      status={{
+        name: cfg.title,
+        connection: up,
+        message: sysSummary
+          ? `CPU ${sysSummary.cpu}% · GPU ${sysSummary.gpu}% · RAM ${sysSummary.ram}%${sysSummary.swap >= 1 ? ` · Swap ${sysSummary.swap.toFixed(1)}G` : ''}${sysSummary.pressure !== 'nominal' ? ` (${sysSummary.pressure})` : ''}`
+          : (h?.voice ?? ''),
+        company: cfg.company,
+      }}>
       <BesideChat.Provider value={openBeside}>
         <div className="nx-workspace" data-browser={browserOpen}>
           <div className="workspace-topbar">
-            {page === 'chat' && <label className="avatar-position">Avatar
-              <select aria-label="Avatar position" value={avatarPosition} onChange={event => {
-                const position = event.target.value;
-                setAvatarPosition(position);
-                localStorage.setItem('nexus.avatar.position', position);
-              }}>
-                <option value="above">Above chat</option>
-                <option value="beside">Beside chat</option>
-                <option value="hidden">Hidden</option>
-              </select>
-            </label>}
+            {page === 'chat' && <>
+              <div className="workspace-chat-identity" title={`${face.name} · ${a.chat.status}`}>
+                <b>{face.name}</b>
+                <span className={`dot ${a.chat.busy ? 'busy' : ''}`} aria-hidden="true" />
+                <span>{a.chat.status}</span>
+              </div>
+              <button className="ghost workspace-new-chat" type="button" onClick={() => void startTopic()}
+                disabled={!session || topicPending || a.chat.busy || a.mic || run.active || run.queue.length > 0}>
+                {topicPending ? 'Starting…' : 'New topic'}
+              </button>
+              <div className="avatar-position" role="group" aria-label="Avatar controls">
+                <span>Avatar</span>
+                <select aria-label="Active character" value={worn || 'jaeger'} onChange={event => onWear(event.target.value)}>
+                  {(charChoices.length ? charChoices : cfg.faces.map(f => ({ id: f.id, name: f.name, kind: f.kind }))).map(c => (
+                    <option key={c.id} value={c.id}>{c.name}</option>
+                  ))}
+                </select>
+                <select aria-label="Avatar position" value={avatarPosition} onChange={event => {
+                  const position = event.target.value;
+                  setAvatarPosition(position);
+                  localStorage.setItem('nexus.avatar.position', position);
+                }}>
+                  <option value="beside">Beside</option>
+                  <option value="above">Above</option>
+                  <option value="hidden">Hidden</option>
+                </select>
+              </div>
+            </>}
             <button type="button" className="browser-toggle" aria-controls="nexus-browser-pane"
-              aria-expanded={browserOpen} aria-label="Toggle browser pane" title={browserOpen ? 'Hide browser pane' : 'Show browser pane'}
+              aria-expanded={browserOpen} aria-pressed={browserOpen} aria-label="Toggle browser pane" title={browserOpen ? 'Hide browser pane' : 'Show browser pane'}
               onClick={() => setBrowserOpen(open => !open)}>
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
                 <rect x="3" y="4" width="18" height="16" rx="3" /><path d="M15 4v16" />

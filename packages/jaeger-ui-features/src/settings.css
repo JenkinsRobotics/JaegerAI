@@ -52,9 +52,11 @@
 .jg-browser-settings small { display: block; margin: 8px 15px 0; }
 .jg-browser-settings > small { margin: 18px 0 0; }
 .jg-browser-row > button:not([role=switch]), .jg-browser-heading button, .jg-browser-settings select {
-  font: inherit; color: inherit; border-radius: 9px; border: 1px solid var(--jg-border-subtle);
+  font: inherit; color: var(--jg-text-primary); border-radius: 9px; border: 1px solid var(--jg-border-subtle);
   padding: 6px 10px; background: var(--jg-surface-subtle); cursor: pointer;
 }
+.jg-browser-settings option { background: var(--jg-surface-elevated); color: var(--jg-text-primary); }
+.jg-settings-detail, .jg-browser-card, .jg-settings-groups button { color: var(--jg-text-primary); }
 .jg-browser-heading button, .jg-risk { display: inline-flex; align-items: center; gap: 5px; }
 .jg-browser-switch { width: 34px; height: 21px; flex: none; border: 0; border-radius: 12px; padding: 2px; background: var(--jg-border-strong); cursor: pointer; }
 .jg-browser-switch span { display: block; width: 17px; height: 17px; border-radius: 50%; background: var(--jg-text-primary); }

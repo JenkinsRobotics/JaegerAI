@@ -11,10 +11,14 @@ import type { Playing } from './voice.ts';
 const LOOKAHEAD = 0.05;
 type Cues = { emph: { t: number; s: number }[]; pauses: number[] };   // what analyze() marks, beside the mouth shapes   // the mouth leads the sound a little, as in Jaeger Avatar
 
-export function Vrm({ face, mood, playing }: { face: Face; mood: string; playing: () => Playing | null }) {
-  const box = useRef<HTMLDivElement>(null), moodNow = useRef(mood);
+export type AvatarAction = { id: number; move?: string; gesture?: string; emotion?: string };
+
+export function Vrm({ face, mood, playing, action, maxFps = 30 }: { face: Face; mood: string; playing: () => Playing | null; action?: AvatarAction | null; maxFps?: number }) {
+  const box = useRef<HTMLDivElement>(null), moodNow = useRef(mood), actionNow = useRef<AvatarAction | null>(action ?? null), fpsNow = useRef(maxFps);
   const [note, setNote] = useState('Loading…');
   moodNow.current = mood;
+  actionNow.current = action ?? null;
+  fpsNow.current = maxFps;
   useEffect(() => {
     const el = box.current!, c = document.createElement('canvas'), ov = document.createElement('canvas');
     ov.style.cssText = c.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block';
@@ -22,11 +26,27 @@ export function Vrm({ face, mood, playing }: { face: Face; mood: string; playing
     const ch = new VrmChar(c, ov, face.model!) as VrmChar & { onProgress?: (p: number) => void }, rig = new Rig();
     ch.onProgress = (p: number) => setNote(`Loading ${Math.round(p * 100)}%`);
     ch.loaded.then(() => setNote(''), (e: Error) => setNote(`Could not load ${face.name}: ${e.message}`));
-    let raf = 0, last = -1, shown = '', said = { id: -1, iE: 0, iP: 0 };
+    let raf = 0, last = -1, lastDraw = 0, shown = '', seenActionId = 0, said = { id: -1, iE: 0, iP: 0 };
     const frame = (ms: number) => {
       raf = requestAnimationFrame(frame);
+      if (document.hidden) { last = -1; return; }   // zero GPU work while window/tab is hidden
+      const cap = fpsNow.current;
+      if (cap <= 0) return;                        // paused by System Pressure Guard to protect WindowServer
+      const minGap = 1000 / Math.max(10, Math.min(60, cap));
+      if (lastDraw && ms - lastDraw < minGap) return;
+      lastDraw = ms;
       const t = ms / 1000, dt = last < 0 ? 0 : Math.min(0.05, t - last); last = t;
-      const m = moodNow.current, p = playing();
+      const m = moodNow.current, p = playing(), act = actionNow.current;
+      if (act && act.id !== seenActionId) {
+        seenActionId = act.id;
+        if (act.emotion && act.emotion in EMOTIONS) {
+          shown = act.emotion;
+          rig.setEmotion(act.emotion);
+          rig.relaxIn(4.5);
+        }
+        if (act.move) rig.move(act.move);
+        if (act.gesture) rig.gesture(act.gesture);
+      }
       const emotion = m in EMOTIONS && m !== 'listening' ? m : 'neutral';
       if (emotion !== shown) { shown = emotion; rig.setEmotion(emotion); }
       if (m === 'listening') rig.listen();
@@ -43,7 +63,11 @@ export function Vrm({ face, mood, playing }: { face: Face; mood: string; playing
       if (W && H) ch.draw(rig, W, H, dt);
     };
     raf = requestAnimationFrame(frame);
-    return () => { cancelAnimationFrame(raf); ch.r.dispose(); el.replaceChildren(); };
+    return () => {
+      cancelAnimationFrame(raf);
+      try { ch.gbuf?.dispose(); ch.shadow?.dispose(); ch.r.dispose(); } catch { /* ignore */ }
+      el.replaceChildren();
+    };
   }, [face.model, face.name, playing]);
   return <div className="face vrm"><div className="vrm-box" ref={box} />{note ? <span className="vrm-note">{note}</span> : null}<span className="face-name">{face.name}</span></div>;
 }

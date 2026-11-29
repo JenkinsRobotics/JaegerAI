@@ -60,7 +60,7 @@ def _open_webui() -> int:
             log.parent.mkdir(parents=True, exist_ok=True)
             with log.open("ab") as output:
                 proc = subprocess.Popen(
-                    [sys.executable, "-B", "-m", "jaeger_ai.interfaces.nexus", "--browser",
+                    [sys.executable, "-B", "-m", "jaeger_ai.interfaces.nexus",
                      "--gateway", _gateway_url(), "--port", url.rsplit(":", 1)[1]],
                     cwd=REPO_ROOT, stdin=subprocess.DEVNULL, stdout=output, stderr=output,
                     start_new_session=True,
@@ -75,6 +75,8 @@ def _open_webui() -> int:
             else:
                 print(f"Nexus is still starting. See {log}", file=sys.stderr)
                 return 1
+            print(f"Started Jaeger Mac app ({url})")
+            return 0
     webbrowser.open(url)
     print(f"Opened {url}")
     return 0

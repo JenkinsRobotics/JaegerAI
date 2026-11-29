@@ -6,13 +6,41 @@ import { FACE_MOODS, FaceAnimator } from './face/eyes.js';
 import { fromPack, styledFace } from './face/styles.js';
 import type { Face as Look } from './agent.ts';
 import type { Playing } from './voice.ts';
+import type { AvatarAction } from './Vrm.tsx';
 const Vrm = lazy(() => import('./Vrm.tsx').then(m => ({ default: m.Vrm })));   // three.js loads only when a VRM face is worn
 
-export function Stage({ look, mood, level, playing }: { look: Look; mood: string; level: () => number; playing: () => Playing | null }) {
+export function Stage({ look, mood, level, playing, action, maxFps = 30 }: { look: Look; mood: string; level: () => number; playing: () => Playing | null; action?: AvatarAction | null; maxFps?: number }) {
   if (look.kind === 'vrm' && look.model)
-    return <Suspense fallback={<div className="face"><span className="face-name">{look.name}</span></div>}><Vrm face={look} mood={mood} playing={playing} /></Suspense>;
-  return look.style ? <Face look={look} mood={mood} level={level} />
-    : <div className="face"><img className="card" src={look.card} alt={look.name} /><span className="face-name">{look.name}</span></div>;
+    return <Suspense fallback={<div className="face"><span className="face-name">{look.name}</span></div>}><Vrm face={look} mood={mood} playing={playing} action={action} maxFps={maxFps} /></Suspense>;
+  if ((look.kind === 'image' || !look.style) && look.card)
+    return <PortraitFace look={look} mood={mood} level={level} />;
+  return <Face look={look} mood={mood} level={level} />;
+}
+
+/** 2D studio portrait avatar for character cards with a portrait image (reacts subtly to voice loudness & mood). */
+function PortraitFace({ look, mood, level }: { look: Look; mood: string; level: () => number }) {
+  const ring = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let raf = 0, smooth = 0;
+    const tick = () => {
+      raf = requestAnimationFrame(tick);
+      if (document.hidden) return;
+      smooth += (Math.min(1, level() * 5) - smooth) * 0.25;
+      if (ring.current) {
+        ring.current.style.setProperty('--speak', smooth.toFixed(3));
+      }
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [level]);
+  return (
+    <div className="face portrait" data-mood={mood || 'neutral'}>
+      <div className="portrait-frame" ref={ring}>
+        <img className="card" src={look.card} alt={look.name} />
+      </div>
+      <span className="face-name">{look.name}{mood && mood !== 'neutral' ? ` · ${mood}` : ''}</span>
+    </div>
+  );
 }
 
 /** Which face to wear: Jaeger's own or a pack's. */
@@ -29,6 +57,8 @@ function Face({ look, mood, level }: { look: Look; mood: string; level: () => nu
     const c = canvas.current!, ctx = c.getContext('2d')!, face = styledFace(fromPack(look.style, look.name)), anim = new FaceAnimator();
     let raf = 0, last = -1, shown = 'neutral', since = 0, jaw = 0;
     const draw = (ms: number) => {
+      raf = requestAnimationFrame(draw);
+      if (document.hidden) { last = -1; return; }
       const t = ms / 1000, dt = last < 0 ? 0 : Math.min(t - last, .05); last = t;
       const w = c.width, h = c.height;
       const m = FACE_MOODS.includes(moodNow.current) ? moodNow.current : 'neutral';
@@ -38,7 +68,6 @@ function Face({ look, mood, level }: { look: Look; mood: string; level: () => nu
         faceReaction: 0, faceProgress: 0, gazeX: 0, gazeY: 0 };
       ctx.fillStyle = '#000'; ctx.fillRect(0, 0, w, h);
       face.paint(ctx, anim.update(v, dt, t), jaw, { t, v });
-      raf = requestAnimationFrame(draw);
     };
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);

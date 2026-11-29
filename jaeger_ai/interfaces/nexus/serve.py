@@ -62,13 +62,19 @@ class Screen:
         self.http.shutdown(); self.http.server_close()
 
     def wear(self, face_id: str) -> dict:
-        f = next((f for f in self.config['faces'] if f['id'] == face_id), None)
-        if f is None:
-            raise ValueError(f'no face {face_id!r}')
-        self.bridge.persona = f.get('persona')
-        self.config['worn'] = face_id
-        shell.save(face=face_id)
-        return {'worn': face_id}
+        clean = (face_id or 'jaeger').strip() or 'jaeger'
+        f = next((f for f in self.config['faces'] if f['id'] == clean), None)
+        self.bridge.persona = None
+        self.bridge.character_id = clean
+        self.bridge.embodiment = (f.get('kind') if f is not None else 'flat') or 'flat'
+        self.config['worn'] = clean
+        shell.save(face=clean)
+        # Keep Gateway active character in sync when switching from Nexus Chat toolbar
+        try:
+            self.bridge.gw.call('POST', f'/v1/characters/{clean}/activate', timeout=2.0)
+        except Exception:
+            pass
+        return {'worn': clean}
 
     def open_link(self, link: str) -> dict:
         dest = shell.deep_link(link)
@@ -86,6 +92,34 @@ class Screen:
         return {'ready': bool(b.ready), 'brain': f"Jaeger Gateway{f' · {model}' if model else ''}" if b.ready else 'Connecting to the Gateway…',
                 'voice': part('voice') or (v.why if v else None), 'hearing': part('hearing') or 'Gateway /v1/droid/transcribe',
                 'why': b.why, 'session': b.session}
+
+    def active_voice_id(self) -> str:
+        cid = self.bridge.character_id or self.config.get('worn') or 'jaeger'
+        try:
+            st, d = self.bridge.gw.call('GET', '/v1/characters', timeout=2.0)
+            if st == 200 and isinstance(d, dict):
+                if cid == 'jaeger':
+                    v = (d.get('identity') or {}).get('voice_id')
+                    if v:
+                        return str(v)
+                else:
+                    for c in (d.get('characters') or []):
+                        if c.get('character_id') == cid and c.get('voice_id'):
+                            return str(c['voice_id'])
+        except Exception:  # noqa: BLE001
+            pass
+        f = next((f for f in self.config.get('faces', []) if f.get('id') == cid), None)
+        return str((f or {}).get('voice') or 'af_heart')
+
+    def speak(self, text: str, voice: str | None = None) -> dict:
+        v = self.bridge.voice
+        if v is None:
+            raise RuntimeError('Neural Kokoro voice worker is not enabled.')
+        if not v.ready:
+            raise RuntimeError(v.why or 'Kokoro neural voice is warming up — try again in a few seconds.')
+        chosen = (voice or '').strip() or self.active_voice_id()
+        res = v.say(text, voice=chosen)
+        return {'ok': True, 'rate': res['rate'], 'pcm': res['pcm'], 'voice': res.get('voice', chosen), 'ms': res.get('ms')}
 
     def transcribe(self, pcm_b64: str) -> str:
         """Hearing is never rebuilt here: Jaeger Agent's Whisper (voice worker) when it is up, else the Gateway's
@@ -111,20 +145,23 @@ class Screen:
             def log_message(self, *a): pass
 
             def end_headers(self):   # the page is always fetched fresh; its hashed assets may cache
-                if self.path.split('?')[0] in ('/', '/index.html'): self.send_header('Cache-Control', 'no-cache')
+                if self.path.split('?')[0] in ('/', '/index.html'): self.send_header('Cache-Control', 'no-store, no-cache, must-revalidate')
                 super().end_headers()
 
             def _json(self, data, code=200):
                 body = json.dumps(data).encode()
-                self.send_response(code); self.send_header('Content-Type', 'application/json')
-                self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
+                try:
+                    self.send_response(code); self.send_header('Content-Type', 'application/json')
+                    self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
 
             def do_GET(self):
                 path = urlparse(self.path).path
                 if path.startswith(('/workspace-api/', '/v1/')):
                     return self.workspace_api()
-                if path in ('/office', '/goals', '/youtube', '/studio', '/library', '/research', '/characters',
-                            '/tools', '/skills', '/memory', '/integrations', '/models', '/settings'):
+                if path in ('/office', '/goals', '/feed', '/creator', '/youtube', '/studio', '/library', '/research',
+                            '/characters', '/tools', '/skills', '/memory', '/integrations', '/models', '/settings'):
                     self.path = '/workspace-bundle/index.html'
                     return super().do_GET()
                 if path == '/ui/config': return self._json(screen.config)
@@ -135,7 +172,10 @@ class Screen:
                     f = faces.file(path)
                     if f is None: return self._json({'error': 'No such file'}, 404)
                     self.send_response(200)
-                    self.send_header('Content-Type', {'.png': 'image/png', '.vrm': 'model/gltf-binary'}.get(f.suffix, 'application/octet-stream'))
+                    self.send_header('Content-Type', {
+                        '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
+                        '.vrm': 'model/gltf-binary', '.glb': 'model/gltf-binary',
+                    }.get(f.suffix.lower(), 'application/octet-stream'))
                     self.send_header('Content-Length', str(f.stat().st_size)); self.send_header('Cache-Control', 'max-age=3600'); self.end_headers()
                     with f.open('rb') as fh: shutil.copyfileobj(fh, self.wfile)
                     return
@@ -182,7 +222,8 @@ class Screen:
                     return self._json({'error': 'Unknown workspace route'}, 404)
                 gw = urlparse(screen.bridge.gw.url)
                 conn_type = http.client.HTTPSConnection if gw.scheme == 'https' else http.client.HTTPConnection
-                conn = conn_type(gw.hostname, gw.port, timeout=65)
+                proxy_timeout = 600 if path in ('/v1/models/pull', '/v1/models/eval', '/v1/models/roundtable') else 65
+                conn = conn_type(gw.hostname, gw.port, timeout=proxy_timeout)
                 started = False
                 try:
                     length = int(self.headers.get('Content-Length', '0'))
@@ -250,6 +291,8 @@ class Screen:
                     elif path == '/agent/interrupt': return self._json(screen.bridge.send({'op': 'interrupt'}))
                     elif path == '/agent/new': screen.bridge.send({'op': 'new'})
                     elif path == '/agent/face': return self._json(screen.wear(str(body.get('id', ''))))
+                    elif path == '/agent/speak':
+                        return self._json(screen.speak(str(body.get('text', ''))[:4000], voice=body.get('voice')))
                     elif path == '/agent/audio':
                         heard = screen.transcribe(str(body.get('pcm', '')))
                         if heard: screen.bridge.send({'op': 'text', 'text': heard})

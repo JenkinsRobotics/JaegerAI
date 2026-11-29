@@ -1,12 +1,12 @@
 <h1 align="center">JaegerAI</h1>
 
 <p align="center">
-  <strong>A persistent, asynchronous, event-driven cognitive platform — cross-platform Jaeger Core &amp; full 32 GB Apple Silicon stack</strong><br>
-  <em>Conversation is an interface to the intelligence, not its execution loop.</em>
+  <strong>Your local-first AI companion and personal command center — private by default, built to actually get work done.</strong><br>
+  <em>Talk, organize your projects, follow a calm ad-free feed, and let specialized agents help across your computer — with you always in control.</em>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.0.2-0A84FF?style=for-the-badge" alt="Version 1.0.2">
+  <img src="https://img.shields.io/badge/version-1.0.3-0A84FF?style=for-the-badge" alt="Version 1.0.3">
   <img src="https://img.shields.io/badge/license-Apache--2.0-2EA44F?style=for-the-badge" alt="Apache-2.0">
   <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-5B8DEF?style=for-the-badge" alt="macOS | Linux | Windows">
   <img src="https://img.shields.io/badge/python-3.11--3.12-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.11-3.12">
@@ -15,53 +15,58 @@
 
 ---
 
-## Core Architecture
+## What is JaegerAI?
 
-JaegerAI is a **100% modular, one-command reproducible AI platform** built with **zero external infrastructure daemons** (no Redis, Postgres, RabbitMQ, Docker, or Electron — pure embedded **SQLite WAL + in-process `asyncio`** + static Vite React 19 UI).
+Most AI tools are just a blank chat box in a browser tab that forgets you the moment you close it. **JaegerAI** is a full desktop AI workspace that runs right on your own machine:
 
-Every capability lives in an independently testable standalone package under `packages/`:
-
-| Layer | Standalone Packages | Purpose |
-|---|---|---|
-| **Core Spine & Contracts** | `jaeger-contracts`, `jaeger-events`, `jaeger-reliability`, `jaeger-models` | Zero-dep `Protocol` ports (incl. `EmbodimentPort`), streaming Ollama/OpenAI/Anthropic providers, multi-modality Hardware-Fit Cookbook (`hwfit`), blind/consensus `ModelRoundtable`, prompt-cache collapse detection |
-| **Authority & Security** | `jaeger-authority`, `jaeger-skills`, `jaeger-mcp`, `jaeger-checkpoints` | Fail-closed policy engine, macOS Seatbelt `.sbpl`/`.sb` & `.toml` sandbox profiles, secret redaction (`redact_text`), Skills Guard AST auditor + external agent importer, live MCP 2.x client with 1-click presets (`aether_studio`, `jaeger_arena`, `rea`) |
-| **Cognition & Memory 2.0** | `jaeger-cognition`, `jaeger-memory`, `jaeger-loop`, `jaeger-orchestration` | 24/7 `CognitiveLifeLoop` + SQLite WAL `WorldModelStore`, dual `BUILD`/`PLAN` execution modes, durable `SqlitePregelCheckpointer`, `DeepResearchEngine` (cited Markdown + Visual HTML reports), SQLite WAL `KanbanBoard` & one-shot `OneShotReminderStore`, 32 GB `ResourceGovernor`, Memory 2.0 cascading forget & multi-day persistent goals |
-| **Autonomous Business & Studio** | `jaeger-business`, `jaeger-youtube`, `jaeger-channels` | 8-role autonomous business team with spend caps & mandatory owner approval gates; phased 32 GB YouTube Research + Episode Studio; Discord ambient room buffer, mention gating & bot-loop protection |
-| **24/7 Presence & Embodiment** | `jaeger-kokoro-tts`, `jaeger-whisper-stt`, `jaeger-realtime`, `jaeger-vision`, `jaeger-droid`, `jaeger-embodiment-minecraft`, `jaeger-hardware` | Apple Silicon MLX Kokoro TTS (`lip_marks()` visemes), Whisper STT, `<ignore>`/`<reply>` LLM ambient speech gate + self-speech echo filter + first-comma chunking + barge-in, rolling-pruned camera buffer, Droid Mode, headless Mineflayer Minecraft co-op, JP01 hardware (`EStopLatch` + bracket protocol), and fail-closed `NexusStationBridge` for NexusUI hardware workbenches |
-| **Avatar, Virtual Office & Studio UI** | `jaeger-avatar`, `@jaeger/ui-protocol`, `@jaeger/ui-sdk`, `@jaeger/ui-kit`, `@jaeger/ui-avatar`, `@jaeger/ui-office`, `@jaeger/ui-features` | Canonical `avatar/v1` pack discovery, 2D/3D VRM 0.x/1.0 avatar stage (3-point studio lighting, relaxed stance, AutoBlink, eye saccades, Kokoro viseme lip-sync), interactive 2D pixel Virtual Office + live Minecraft terrain peek, OpenCode Patchmark streaming Markdown, multi-track `StudioTimeline`, Context X-Ray, `Cmd+K` palette |
-| **Evals, macOS & Interop** | `jaeger-evals`, `jaeger-protocols`, `jaeger-tools`, `jaeger-browser`, `jaeger-lsp`, `jaeger-macos`, `jaeger-gateway` | `SpanTree` trajectory evals, retained evidence handle paging, domain-guarded browser vault & site gotchas, native Apple Mail / Calendar / Reminders / Notes + sensitive-app computer-use guard, standalone `aiohttp` Gateway with OpenAI-compatible `/v1/chat/completions`, SSE event spine, and zero-dep `JaegerClient` Python SDK |
+- **One place for your work, ideas, and tools:** Chat naturally, organize long-term projects and tasks, follow your favorite channels without algorithmic noise, and coordinate creative work from one clean 6-tab interface.
+- **A companion you can actually talk to:** Hear replies in a natural **24 kHz neural voice** (Kokoro) and pick the visual presence you prefer — a clean animated face, custom 2D portraits, or a crisp 3D VRM avatar — or hide the avatar whenever you want pure focus.
+- **Your data stays yours:** Everything runs locally on your Mac, Linux, or Windows computer with **no mandatory cloud account, no Docker, and no external database servers**. Use local models (Ollama, llama.cpp, MLX), cloud models, or mix both.
+- **Real action, safely gated:** Jaeger can read files, open websites in a built-in sidebar browser or Safari, run research, and help build software — while keeping risky or external actions locked behind **explicit your-eyes-first approval** and a one-click **E-Stop**.
 
 ---
 
-## Jaeger Core (macOS Apple Silicon & Intel, Linux, Windows x64)
+## Inside the 6-Tab Workspace
 
-Core runs the same Gateway, chat, memory, Authorized Task Handling, model telemetry/risk cards, and 5-Tab WebUI without the native Mac app, MLX, or Node.js on the target machine. Download the release ZIP from [GitHub Releases](https://github.com/JenkinsRobotics/JaegerAI/releases/latest) (requires Python 3.11 or 3.12 and network access for initial Python dependency installation).
+Everything in JaegerAI is organized into six focused spaces plus a unified **Settings** hub:
 
-| Platform | Install Command (after extracting `jaeger-core-1.0.2.zip`) |
+| Tab | What you do here |
+|---|---|
+| **Chat** | One continuous, searchable conversation with streamed replies, neural Read Aloud, live tool activity, and a built-in right-hand Browser pane. |
+| **Work** | Turn goals into structured action using PARA organization, a local Kanban board, multi-day goals, and automatic reminders. |
+| **Office** | See your AI team at work in a live 2D Virtual Office, and customize **Characters & Team** with custom personas, 2D portraits, or 3D `.vrm` avatars. |
+| **Feed** | Your calm, chronological, algorithm-free feed (YouTube channels without Shorts clutter, Substack, Reddit, RSS/Atom) with 1-click sidebar playback and Research Briefs. |
+| **Creator** | Plan and track multi-platform content projects linked to your Work goals, hand off timelines (`.otio`) to external editors, and keep publishing fail-closed behind your approval. |
+| **This Mac** | Live zero-sudo Apple Silicon system monitor (GPU, CPU, RAM, swap, thermals + 1-click memory relief), Droid / embodiment controls, and live Activity & Stack management. |
+
+---
+
+## Quick Start
+
+Choose the track that fits you best:
+
+### Option 1 — Try It Fast on macOS, Linux, or Windows (**Jaeger Core**)
+
+**Jaeger Core** is the lightweight, portable edition. It gives you the full Gateway, chat, memory, model manager, and WebUI with **no Node.js, MLX, or native Mac tooling required** (only Python 3.11 or 3.12).
+
+1. Download **`jaeger-core-1.0.3.zip`** from [GitHub Releases](https://github.com/JenkinsRobotics/JaegerAI/releases/latest) and extract it.
+2. Run the one-line installer for your system:
+
+| Platform | Install Command |
 |---|---|
 | **macOS (Apple Silicon & Intel)** | `python3 install-core.py` |
 | **Linux (x64 / arm64)** | `python3 install-core.py` |
 | **Windows (x64 PowerShell)** | `py -3.12 install-core.py` |
 
-1. Download and extract `jaeger-core-1.0.2.zip` from [GitHub Releases](https://github.com/JenkinsRobotics/JaegerAI/releases/latest).
-2. Run the platform installer command above.
-3. Run the exact launch command printed by the installer, then open **http://127.0.0.1:8790**. Configure an available local (Ollama / llama.cpp) or cloud model in the WebUI.
+3. Run the launch command printed at the end of installation, then open **http://127.0.0.1:8790** and select any local (Ollama / llama.cpp) or cloud model.
 
-Core binds to localhost and stores its data in `~/.jaeger/core` by default.
-Each fresh installation starts with a neutral owner profile and its own
-local chat and memory stores. Cloning this repo or installing Core does not
-copy another installation's state or credentials.
-Set `JAEGER_WORKSPACE` to an existing folder to use it as your working directory.
-Host shell, Python snippets, PTY, and native Apple/Droid hardware controls are
-not part of the portable profile. Use the full Mac setup below for those tools.
+> **Privacy by design:** Every Core install starts fresh with a neutral profile and isolated local storage in `~/.jaeger/core`. Set `JAEGER_WORKSPACE` to point Jaeger at any folder you want it to work in.
 
-For contributors, build the same ZIP from a Git checkout with
-`python scripts/build-core.py --output <directory>` (requires npm, setuptools, and wheel).
-The build stages only tracked product source and builds a fresh WebUI.
-To run Core directly from a POSIX checkout, use
-`./install.sh --profile core` followed by `./jaeger core`.
+---
 
-## Full macOS Setup
+### Option 2 — Full macOS Experience (**Apple Silicon Source Checkout**)
+
+Includes the native macOS desktop shell & Menu Bar app (**Nexus**), neural 24 kHz Kokoro voice, Whisper speech-to-text, 2x Retina 3D VRM avatars, Apple Mail / Calendar / Reminders / Notes integrations, Droid Mode, and the live System Monitor.
 
 ```bash
 git clone https://github.com/JenkinsRobotics/JaegerAI.git
@@ -73,39 +78,56 @@ cd JaegerAI
 # Verify packages, binaries, WebUI & live Gateway
 ./jaeger doctor
 
-# Launch standalone Gateway (:33418) + 5-Tab Studio WebUI (:8790)
+# Start the local Gateway (:33418) + WebUI (:8790) and open Nexus (:8798)
 ./jaeger start
 ./jaeger open
 
-# Or chat directly from the terminal
+# Or chat straight from your terminal
 ./jaeger                  # Interactive streaming TUI
 ./jaeger ask "status?"    # Single-turn prompt
 ```
 
-The source install opens Nexus with `./jaeger open` (default **http://127.0.0.1:8798**). Choose **Above chat**, **Beside chat**, or **Hidden** from the Avatar control. Workspace pages and Settings share the existing UI components. Portable Core continues to serve its bundled interface on port 8790.
+Need more detail? See [docs/getting-started.md](docs/getting-started.md).
 
 ---
 
-## 32 GB Unified Memory 24/7 Discipline
+## For Developers & Engineers
 
-JaegerAI enforces a hard 3-tier priority scheduler (`jaeger_orchestration.ResourceGovernor`) so a single 32 GB Apple Silicon machine can stay aware 24/7 while doing real work:
+Under the hood, JaegerAI is engineered as a **100% modular, zero-daemon cognitive platform**:
 
-1. **Tier 1 — `OWNER_WORK` (Highest):** Instant preemption of idle background tasks; reserves the single heavy model slot (LLM *or* VLM, never both simultaneously).
-2. **Tier 2 — `AWARENESS_SAFETY`:** Lightweight 24/7 Kokoro MLX TTS, Whisper STT, rolling-pruned camera frames (max 6 resident frames), and hardware/software E-Stop latch.
-3. **Tier 3 — `IDLE_LIFE`:** When the owner is away and RAM headroom is healthy, Jaeger autonomously pursues multi-day persistent goals (e.g., headless Mineflayer Minecraft at ~150 MB RAM / 0 GPU) and saves an instant SQLite WAL checkpoint the millisecond owner work arrives.
+- **Zero external infrastructure:** Pure embedded **SQLite WAL** + in-process **`asyncio`** + static **React 19 / Vite** bundles. No Redis, Postgres, RabbitMQ, Docker, or Electron required.
+- **30 standalone Python packages + 6 React 19 UI packages:** Every domain lives under `packages/jaeger-*` with strict AST-enforced layering (`dev/tests/test_package_layering.py`) so standalone packages never depend on the top-level product shell.
+- **Zero in-repo runtime clutter:** Virtualenvs live outside the repo (`~/.jaeger/venv`), UI builds output to `~/.cache/jaeger/`, and bytecode caching stays disabled (`PYTHONDONTWRITEBYTECODE=1`).
+- **Fail-closed safety & sandbox escalation:** Shell commands run inside a macOS Seatbelt sandbox by default (`workspace_sandbox`). Commands that legitimately need host access can request per-command `unsandboxed=True` escalation, which is gated through `PolicyEngine` owner approval — alongside immutable approval gates for publishing, spending, external messages, and hardware E-Stop.
+- **24/7 32 GB Apple Silicon memory discipline:** `jaeger_orchestration.ResourceGovernor` enforces a 3-tier priority scheduler (`OWNER_WORK` > `AWARENESS_SAFETY` > `IDLE_LIFE`) with at most one heavy model (LLM or VLM) resident at a time, hard-pruned camera frame buffers, and live `sysmon` WindowServer memory pressure relief.
 
----
+<details>
+<summary><strong>Explore the 36 Standalone Packages (Architecture Map)</strong></summary>
 
-## Verification
+| Layer | Standalone Packages | Purpose |
+|---|---|---|
+| **Core Spine & Models** | `jaeger-contracts`, `jaeger-events`, `jaeger-reliability`, `jaeger-models` | Zero-dep `Protocol` ports, streaming Ollama/OpenAI/Anthropic/OpenRouter providers, Hardware-Fit Cookbook (`hwfit`), blind/consensus `ModelRoundtable`, cost & rate-limit telemetry |
+| **Authority & Security** | `jaeger-authority`, `jaeger-skills`, `jaeger-mcp`, `jaeger-checkpoints` | Fail-closed policy engine, macOS Seatbelt sandbox profiles, secret redaction (`redact_text`), Skills Guard AST auditor, live MCP 2.x client |
+| **Cognition & Memory** | `jaeger-cognition`, `jaeger-memory`, `jaeger-loop`, `jaeger-orchestration` | 24/7 `CognitiveLifeLoop` + SQLite WAL `WorldModelStore`, dual `BUILD`/`PLAN` execution modes, durable `SqlitePregelCheckpointer`, `DeepResearchEngine`, Kanban & reminders, `ResourceGovernor`, zero-sudo `sysmon` |
+| **Feed, Creator & Channels** | `jaeger-business`, `jaeger-youtube`, `jaeger-channels` | Autonomous business team with spend caps & owner approval gates; calm local BYOS Feed + Creator pipeline; Discord, Slack, Telegram & iMessage adapters |
+| **Voice, Vision & Embodiment** | `jaeger-kokoro-tts`, `jaeger-whisper-stt`, `jaeger-realtime`, `jaeger-vision`, `jaeger-droid`, `jaeger-embodiment-minecraft`, `jaeger-hardware` | Apple Silicon MLX Kokoro 24 kHz TTS (with viseme lip-sync), Whisper STT, ambient speech gate & barge-in, rolling-pruned camera buffer, Droid Mode, Mineflayer co-op, hardware `EStopLatch` |
+| **Avatar, Office & UI** | `jaeger-avatar`, `@jaeger/ui-protocol`, `@jaeger/ui-sdk`, `@jaeger/ui-kit`, `@jaeger/ui-avatar`, `@jaeger/ui-office`, `@jaeger/ui-features` | Canonical `avatar/v1` pack discovery, 2D portrait & 2x Retina 3D VRM 0.x/1.0 stage, interactive 2D Virtual Office, streaming Markdown, Context X-Ray, `Cmd+K` palette |
+| **Tools, macOS & Gateway** | `jaeger-evals`, `jaeger-protocols`, `jaeger-tools`, `jaeger-browser`, `jaeger-lsp`, `jaeger-macos`, `jaeger-gateway` | Trajectory evals, retained evidence paging, domain-guarded browser & host/sidebar navigation, native Apple Mail / Calendar / Reminders / Notes, standalone `aiohttp` Gateway with OpenAI-compatible `/v1/chat/completions` & SSE event spine |
 
-Run the entire standalone backend + AST package layering + repo hygiene + frontend Vitest + theme-token + TypeScript + external Vite build suite with one command:
+</details>
+
+### Building & Verifying Locally
 
 ```bash
+# Run full backend + AST package layering + hygiene + frontend Vitest + TypeScript + Vite build verification
 ./jaeger verify
+
+# Build the portable Jaeger Core release ZIP from source
+python3 scripts/build-core.py --output dist-core
 ```
 
 ---
 
 ## License & Attributions
 
-JaegerAI is licensed under the **Apache License 2.0**. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for attributions to all permissively licensed MIT and Apache-2.0 open-source components incorporated into our modular packages.
+JaegerAI is open source under the **Apache License 2.0**. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for attributions to all permissively licensed open-source projects used across our packages.

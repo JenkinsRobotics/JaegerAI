@@ -88,6 +88,8 @@ class SessionEventHub:
                     value = payload.get(key)
                     if value is not None:
                         receipt[key] = redact_text(value)[:2_000] if isinstance(value, str) else value
+                if event == "tool.completed" and isinstance(payload.get("file_change"), dict):
+                    receipt["fileChange"] = payload["file_change"]
                 self._save_tool_receipt(request_id, receipt)
             cond.notify_all()
             return rec
@@ -151,6 +153,8 @@ class SessionEventHub:
                         value = payload.get(key)
                         if isinstance(value, str) and value:
                             card[key] = redact_text(value)[:2_000]
+                    if kind == "tool.completed" and isinstance(payload.get("file_change"), dict):
+                        card["fileChange"] = payload["file_change"]
         flush_text()
         if final_content and not "".join(
             part["text"] for part in parts if part["type"] == "text"

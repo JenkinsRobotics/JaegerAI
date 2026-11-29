@@ -1,6 +1,6 @@
 // Full-body moves, keyed by hand. Adapted from local-avatar-demo/public/js/motion.js; see the README's source record.
 // Authored poses in seconds. Feet are stage-space offsets; hands are shoulder-relative arm lengths.
-export const MOVES={spin:{label:'Spin',icon:'⟳',duration:3.6,wide:true},dance:{label:'Dance',icon:'♫',duration:6.8,wide:true},hop:{label:'Hop',icon:'↟',duration:2.4,wide:true},celebrate:{label:'Celebrate',icon:'✷',duration:4.2,wide:true},clap:{label:'Clap',icon:'✦',duration:3.8},bow:{label:'Bow',icon:'⌄',duration:3.2,wide:true},heart:{label:'Heart',icon:'♡',duration:3.6},point:{label:'Point',icon:'↗',duration:2.8}};
+export const MOVES={raise_hands:{label:'Raise Hands',icon:'🙌',duration:3.6,wide:true},spin:{label:'Spin',icon:'⟳',duration:3.6,wide:true},dance:{label:'Dance',icon:'♫',duration:6.8,wide:true},hop:{label:'Hop',icon:'↟',duration:2.4,wide:true},celebrate:{label:'Celebrate',icon:'✷',duration:4.2,wide:true},clap:{label:'Clap',icon:'✦',duration:3.8},bow:{label:'Bow',icon:'⌄',duration:3.2,wide:true},heart:{label:'Heart',icon:'♡',duration:3.6},point:{label:'Point',icon:'↗',duration:2.8}};
 export const sat=x=>Math.max(0,Math.min(1,x));
 export const smooth=x=>{x=sat(x);return x*x*(3-2*x);};
 export const STANCE={bodyX:0,bodyZ:0,bodyYaw:0,hipYaw:0,hipZ:0,spine:0,headX:0,headY:0,headZ:0,shoulders:0,
@@ -20,6 +20,14 @@ export function flightHeight(time,takeoff=.58,duration=.46){const t=time-takeoff
 const both=(x,y,z)=>({handLX:x,handLY:y,handLZ:z,handRX:x,handRY:y,handRZ:z});
 const pose=(time,values)=>({time,values});
 const clips={
+ raise_hands:[
+  pose(0,{}),
+  pose(.4,{crouch:.18,bodyX:.03,...both(.32,-.2,.28),palmL:.6,palmR:.6}),
+  pose(.85,{crouch:.05,bodyX:-.04,headX:-.08,shoulders:.06,...both(.44,.78,.14),palmL:.95,palmR:.95,curlL:.05,curlR:.05}),
+  pose(2.55,{crouch:.06,bodyX:-.03,headX:-.06,shoulders:.05,...both(.46,.76,.15),palmL:.95,palmR:.95,curlL:.05,curlR:.05}),
+  pose(3.1,{crouch:.12,...both(.26,-.45,.2),palmL:.3,palmR:.3}),
+  pose(3.6,{})
+ ],
  spin:[
   pose(0,{}),pose(.32,{crouch:.52,shiftX:.045,bodyYaw:-.28,hipYaw:-.13,headY:.12,...both(.3,-.54,-.15)}),
   pose(.65,{crouch:.19,shiftX:.075,bodyYaw:-.16,hipYaw:.03,headY:-.35,handLX:.75,handLY:.03,handLZ:.22,handRX:.55,handRY:-.18,handRZ:.3}),

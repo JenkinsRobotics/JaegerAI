@@ -157,9 +157,15 @@ _REFERENCE_PRICING: dict[str, tuple[float, float, int]] = {
     "claude-sonnet": (3.00, 15.00, 200000),
     "claude-haiku": (1.00, 5.00, 200000),
     "claude-opus": (15.00, 75.00, 200000),
+    "gpt-5-mini": (0.25, 2.00, 256000),
+    "gpt-5": (1.25, 10.00, 256000),
+    "gpt-4.1-mini": (0.40, 1.60, 1000000),
+    "gpt-4.1": (2.00, 8.00, 1000000),
+    "o4-mini": (1.10, 4.40, 200000),
     "gpt-4o": (2.50, 10.00, 128000),
     "gpt-4o-mini": (0.15, 0.60, 128000),
     "gemini-3-flash": (0.15, 0.60, 1000000),
+    "gemini-2.5-flash": (0.15, 0.60, 1000000),
     "gemini-2.5-pro": (1.25, 10.00, 1000000),
 }
 
@@ -177,17 +183,30 @@ def estimate_model_pricing(
     if live_openrouter_map and low in live_openrouter_map:
         return live_openrouter_map[low]
 
+    inferred_provider = provider
+    for pref, pname in (
+        ("mlx:", "local_mlx"),
+        ("gguf:", "local_gguf"),
+        ("anthropic:", "anthropic"),
+        ("openai:", "openai"),
+        ("openrouter:", "openrouter"),
+        ("gemini:", "gemini"),
+    ):
+        if low.startswith(pref):
+            inferred_provider = inferred_provider or pname
+            break
+
     is_cloud = (
         ":cloud" in low
         or "-cloud" in low
-        or provider.lower() in ("openai", "anthropic", "openrouter", "gemini", "google", "ollama_cloud")
+        or inferred_provider.lower() in ("openai", "anthropic", "openrouter", "gemini", "google", "ollama_cloud")
         or (size_bytes is not None and 0 < size_bytes < 50_000)  # Ollama cloud pointer stubs are ~300 bytes
-        or low.startswith(("gpt-", "claude-", "gemini-", "o1", "o3"))
+        or low.startswith(("gpt-", "claude-", "gemini-", "o1", "o3", "o4", "anthropic:", "openai:", "openrouter:", "gemini:"))
     )
     if not is_cloud:
         return ModelPricing(
             model_id=mid,
-            provider=provider or "ollama_local",
+            provider=inferred_provider or "ollama_local",
             input_per_mtok_usd=0.0,
             output_per_mtok_usd=0.0,
             cached_input_per_mtok_usd=0.0,
@@ -197,7 +216,7 @@ def estimate_model_pricing(
             pricing_source="local_free",
         )
 
-    prov = provider or ("ollama_cloud" if (":cloud" in low or "-cloud" in low) else "cloud")
+    prov = inferred_provider or ("ollama_cloud" if (":cloud" in low or "-cloud" in low) else "cloud")
     concurrency = 3 if prov == "ollama_cloud" else None
     for prefix, (inp, out, ctx) in _REFERENCE_PRICING.items():
         if prefix in low:

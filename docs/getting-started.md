@@ -14,7 +14,7 @@ JaegerAI supports two install tracks:
 - **Python 3.11 or 3.12** (with internet access for initial third-party Python wheel install)
 
 ### Install & Launch
-1. Download `jaeger-core-1.0.2.zip` from [GitHub Releases](https://github.com/JenkinsRobotics/JaegerAI/releases/latest) and extract it.
+1. Download `jaeger-core-1.0.3.zip` from [GitHub Releases](https://github.com/JenkinsRobotics/JaegerAI/releases/latest) and extract it.
 2. Run the installer in the extracted folder:
    - **macOS / Linux:** `python3 install-core.py`
    - **Windows (PowerShell):** `py -3.12 install-core.py`

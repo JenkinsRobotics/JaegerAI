@@ -1,9 +1,37 @@
 """jaeger-models: ModelCatalog, ModelRouter, StickyFallbackModel, Telemetry, Risk Cards & Evals."""
 
-from . import cache_health, overlay, reasoning_tags
+from . import cache_health, decide, overlay, reasoning_tags
 from .cache_health import CacheCollapseEvent, ConversationCacheMarkStore
 from .catalog import BUILTIN_PROFILES, ModelCatalog
-from .hybrid_routing import HybridRoutingConfig, HybridRoutingStore
+from .decide import (
+    BUILTIN_JEV_DECIDER_ID,
+    JEVOS_RELEASE_VERSION,
+    JEVOS_VARIANTS,
+    ChoiceAnswer,
+    DecisionRouter,
+    DecisionValidationError,
+    LlamaCppScorer,
+    OllamaScorer,
+    ReplayScorer,
+    RouteDecision,
+    ScoreAnswer,
+    YesNoScorer,
+    check_upstream_jev_release,
+    choose,
+    clear_llamacpp_scorer_cache,
+    decide,
+    discover_jev_gguf,
+    get_cached_llamacpp_scorer,
+    install_jevos_gguf,
+    llamacpp_available,
+    peek_cached_llamacpp_scorer,
+    plan_calls,
+    prompt_tree,
+    rate,
+    render_state,
+    validate_request,
+)
+from .hybrid_routing import VALID_ROUTING_MODES, HybridRoutingConfig, HybridRoutingStore
 from .hwfit import (
     BUILTIN_COOKBOOK,
     SUPPORTED_MODALITIES,
@@ -16,6 +44,20 @@ from .hwfit import (
     recommend_models,
 )
 from .local_budget import host_total_memory_gb, safe_local_context_window
+from .local_engine import (
+    BUILTIN_ON_DEVICE_CATALOG,
+    LlamaCppChatModel,
+    MlxLocalModel,
+    discover_local_models,
+    install_local_model,
+    is_apple_silicon,
+    list_resident_local_models,
+    mlx_available,
+    on_device_runtime_info,
+    resolve_gguf_path,
+    resolve_mlx_source,
+    unload_resident_local_model,
+)
 from .model_risk import (
     RISK_FLAG_CATALOG,
     DetectedFlag,
@@ -26,6 +68,14 @@ from .model_risk import (
     build_static_risk_card,
 )
 from .overlay import current_model_overlay, model_overlay, resolve_overlaid_model
+from .provider_config import (
+    BUILTIN_CLOUD_MODELS,
+    PROVIDER_SPECS,
+    ProviderConfigStore,
+    ProviderSpec,
+    load_secrets_into_env,
+    mask_secret,
+)
 from .provider_telemetry import (
     ModelPricing,
     ModelUsageLedger,
@@ -42,6 +92,7 @@ from .providers import (
     StreamSink,
     bind_stream_sink,
     build_default_model,
+    is_cloud_model_id,
 )
 from .reasoning_tags import remove_reasoning_content, replace_reasoning_tags
 from .roundtable import (
@@ -52,6 +103,7 @@ from .roundtable import (
 )
 from .router import (
     CallableModel,
+    JevRoutedModel,
     ModelRequestAttempt,
     ModelRouter,
     ReplayModel,
@@ -61,15 +113,27 @@ from .router import (
 
 __all__ = [
     "AnthropicModel",
+    "BUILTIN_CLOUD_MODELS",
     "BUILTIN_COOKBOOK",
+    "BUILTIN_JEV_DECIDER_ID",
+    "BUILTIN_ON_DEVICE_CATALOG",
     "BUILTIN_PROFILES",
     "CallableModel",
+    "ChoiceAnswer",
+    "DecisionRouter",
+    "DecisionValidationError",
     "DetectedFlag",
     "EvalCandidate",
     "FitEvaluation",
     "HardwareProfile",
     "HybridRoutingConfig",
     "HybridRoutingStore",
+    "JEVOS_RELEASE_VERSION",
+    "JEVOS_VARIANTS",
+    "JevRoutedModel",
+    "LlamaCppChatModel",
+    "LlamaCppScorer",
+    "MlxLocalModel",
     "ModelCatalog",
     "ModelEvalSuite",
     "ModelPricing",
@@ -80,27 +144,62 @@ __all__ = [
     "ModelRouter",
     "ModelUsageLedger",
     "OllamaModel",
+    "OllamaScorer",
     "OpenAICompatModel",
+    "PROVIDER_SPECS",
     "ParticipantResponse",
+    "ProviderConfigStore",
+    "ProviderSpec",
     "RISK_FLAG_CATALOG",
     "RateLimitSnapshot",
     "ReplayModel",
+    "ReplayScorer",
     "ResponseFold",
+    "RouteDecision",
+    "ScoreAnswer",
     "RiskFlagSpec",
     "RoundtableParticipant",
     "RoundtableReport",
     "SUPPORTED_MODALITIES",
     "StickyFallbackModel",
+    "VALID_ROUTING_MODES",
+    "YesNoScorer",
     "benchmark_model",
     "build_default_model",
     "build_static_risk_card",
+    "check_upstream_jev_release",
+    "choose",
+    "clear_llamacpp_scorer_cache",
+    "decide",
+    "discover_jev_gguf",
+    "discover_local_models",
     "estimate_model_pricing",
     "evaluate_recipe_fit",
     "fetch_ollama_cloud_telemetry",
     "fetch_openrouter_telemetry",
+    "get_cached_llamacpp_scorer",
     "host_total_memory_gb",
+    "install_jevos_gguf",
+    "install_local_model",
+    "is_apple_silicon",
+    "is_cloud_model_id",
+    "list_resident_local_models",
+    "llamacpp_available",
+    "load_secrets_into_env",
+    "mask_secret",
+    "mlx_available",
+    "on_device_runtime_info",
     "parse_rate_limit_headers",
+    "peek_cached_llamacpp_scorer",
+    "plan_calls",
     "probe_hardware",
+    "prompt_tree",
+    "rate",
     "recommend_models",
+    "render_state",
+    "resolve_gguf_path",
+    "resolve_mlx_source",
     "safe_local_context_window",
+    "unload_resident_local_model",
+    "validate_request",
 ]

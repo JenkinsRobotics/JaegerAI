@@ -20,10 +20,12 @@ from pathlib import Path
 
 from .gateway import Gateway
 
-WEBUI = (os.environ.get('JAEGER_SHELL_WEBUI_URL') or 'http://127.0.0.1:8790').rstrip('/')
+WEBUI = (os.environ.get('JAEGER_SHELL_WEBUI_URL') or 'http://127.0.0.1:8798').rstrip('/')
 STATE = Path(os.environ.get('JAEGER_STATE_DIR') or Path.home() / '.jaeger').expanduser()
-SETTINGS = STATE / 'nexus-ui.json'   # pause, hotkey, history consent (Swift keeps these in UserDefaults)
-LOGIN_PLIST = Path.home() / 'Library/LaunchAgents/com.jenkinsrobotics.JaegerAI.nexus.plist'
+SETTINGS = STATE / 'nexus-ui.json'   # pause, hotkey, history consent, headless (Swift keeps these in UserDefaults)
+LOGIN_PLIST = Path.home() / 'Library/LaunchAgents/com.jenkinsrobotics.nexus-webui.plist'
+APP_BUNDLE = Path.home() / 'Applications/Jaeger AI.app'
+APP_EXECUTABLE = APP_BUNDLE / 'Contents/MacOS/Jaeger AI'
 CLIP_MAX = 100_000   # ClipboardPreview.maxBytes
 PANES = {   # ComputerSettingsTarget + DroidMenuController's permission items
     'microphone': 'Privacy_Microphone', 'camera': 'Privacy_Camera',
@@ -34,7 +36,7 @@ PANES = {   # ComputerSettingsTarget + DroidMenuController's permission items
 # ── settings (Shell Pause, hotkey, history consent) ────────────────────────────
 
 def load() -> dict:
-    s = {'paused': False, 'hotkey': 'ctrl-opt-j', 'history_app_names': False}
+    s = {'paused': False, 'hotkey': 'ctrl-opt-j', 'history_app_names': False, 'headless': False}
     try:
         s.update(json.loads(SETTINGS.read_text()))
     except (OSError, ValueError):
@@ -95,11 +97,15 @@ class Monitors:
         self.webui = False
         self.tasks: dict = {'state': 'unknown', 'running': [], 'recent': []}
         self.droid: dict = {}
+        self.sysmon: dict = {}
         self._told: dict[str, float] = {}
+        self._last_pressure_notify: float = 0.0
+        self._last_pressure_level: str = 'nominal'
 
     def start(self):
         threading.Thread(target=self._health_loop, daemon=True).start()
         threading.Thread(target=self._task_loop, daemon=True).start()
+        threading.Thread(target=self._sysmon_loop, daemon=True).start()
         return self
 
     def _health_loop(self):
@@ -128,14 +134,43 @@ class Monitors:
                 self.on_change()
             time.sleep(1.5)
 
+    def _sysmon_loop(self):
+        while True:
+            st, j = self.gw.call('GET', '/v1/system/monitor', timeout=3)
+            if st == 200 and isinstance(j, dict) and j.get('current'):
+                self.sysmon = j
+                self._notify_pressure(j)
+                self.on_change()
+                time.sleep(3.0)
+            else:
+                if st in (404, 405, 501):
+                    time.sleep(15.0)
+                else:
+                    time.sleep(5.0)
+
+    def _notify_pressure(self, data: dict):
+        cur = data.get('current') or {}
+        level = str(cur.get('pressure_level') or 'nominal')
+        now = time.time()
+        escalated = level == 'critical' and self._last_pressure_level != 'critical'
+        if level in ('high', 'critical') and (escalated or (now - self._last_pressure_notify >= 90.0)):
+            self._last_pressure_notify = now
+            ram = float(cur.get('ram_used_pct') or 0)
+            swap = float(cur.get('swap_used_gb') or 0)
+            gpu = float(cur.get('gpu_utilization_pct') or 0)
+            title = 'Critical Mac Pressure — Auto-Protected' if level == 'critical' else 'High Mac Pressure — Throttled'
+            body = f'RAM {ram:.0f}% · Swap {swap:.1f} GB · GPU {gpu:.0f}%. Jaeger throttled VRM & background work to protect macOS.'
+            notify(title, body, sound=(level == 'critical'))
+        self._last_pressure_level = level
+
     def _notify(self, t: dict):
         now = time.time()
         for task in t['running']:
             rid = task.get('request_id', '')
-            if task.get('background') or (task.get('elapsed_s') or 0) < 8 or now - self._told.get(rid, 0) < 3:
+            if task.get('background') or (task.get('elapsed_s') or 0) < 6 or now - self._told.get(rid, 0) < 3:
                 continue
             self._told[rid] = now
-            notify(f"Working: {task.get('title', 'Jaeger task')}", task.get('step', ''))
+            notify(f"Thinking: {task.get('title', 'Jaeger task')}", task.get('step', ''))
         for task in t['recent']:
             rid = task.get('request_id', '')
             if rid in self._told and self._told[rid] > 0:
@@ -179,9 +214,15 @@ def open_pane(which: str):
     subprocess.run(['open', f'x-apple.systempreferences:com.apple.preference.security?{pane}'], check=False)
 
 
+def _venv_python() -> str:
+    venv = Path(os.environ.get('JAEGER_VENV') or Path.home() / '.jaeger/venv').expanduser()
+    cand = venv / 'bin/python'
+    return str(cand) if cand.is_file() else sys.executable
+
+
 def stack(verb: str) -> dict:
     """Start / Restart / Stop the Jaeger stack: the same `jaeger stack <up|restart|down> --json` the Swift app runs."""
-    r = subprocess.run([sys.executable, '-B', '-m', 'jaeger_ai', 'stack', verb, '--json'],
+    r = subprocess.run([_venv_python(), '-B', '-m', 'jaeger_ai', 'stack', verb, '--json'],
                        capture_output=True, text=True, timeout=90)
     try:
         return json.loads(r.stdout.strip().splitlines()[-1])
@@ -190,18 +231,39 @@ def stack(verb: str) -> dict:
 
 
 def login_item(on: bool | None = None) -> bool:
-    """Launch at Login, opt-in only: a LaunchAgent that opens this app (Swift uses SMAppService.mainApp)."""
+    """Launch at Login: a macOS LaunchAgent that starts the Jaeger AI Mac app (or headless WebUI if enabled)."""
     if on is None:
         return LOGIN_PLIST.exists()
     uid = os.getuid()
     if on:
+        s = load()
+        port = str(int(os.environ.get('JAEGER_NEXUS_PORT') or 8798))
+        if not s.get('headless') and APP_EXECUTABLE.is_file():
+            args = [str(APP_EXECUTABLE), '--port', port]
+        else:
+            args = [_venv_python(), '-B', '-u', '-m', 'jaeger_ai.interfaces.nexus', '--port', port]
+            if s.get('headless'):
+                args.append('--browser')
+        log_dir = Path.home() / '.cache/jaeger/nexus-ui'
+        log_dir.mkdir(parents=True, exist_ok=True)
         LOGIN_PLIST.parent.mkdir(parents=True, exist_ok=True)
-        LOGIN_PLIST.write_bytes(plistlib.dumps({
-            'Label': LOGIN_PLIST.stem, 'RunAtLoad': True,
-            'ProgramArguments': [sys.executable, '-B', '-m', 'jaeger_ai.interfaces.nexus'],
+        plist_data = {
+            'Label': LOGIN_PLIST.stem,
+            'RunAtLoad': True,
+            'KeepAlive': {'SuccessfulExit': False},
+            'ProgramArguments': args,
             'WorkingDirectory': str(Path(__file__).resolve().parents[3]),
-            'EnvironmentVariables': {k: v for k, v in os.environ.items() if k.startswith('JAEGER_')},
-        }))
+            'StandardOutPath': str(log_dir / 'nexus.log'),
+            'StandardErrorPath': str(log_dir / 'nexus-error.log'),
+            'EnvironmentVariables': {
+                'PYTHONDONTWRITEBYTECODE': '1',
+                **{k: v for k, v in os.environ.items() if k.startswith('JAEGER_')},
+            },
+        }
+        if not s.get('headless'):
+            plist_data['ProcessType'] = 'Interactive'
+            plist_data['LimitLoadToSessionType'] = 'Aqua'
+        LOGIN_PLIST.write_bytes(plistlib.dumps(plist_data))
     else:
         subprocess.run(['launchctl', 'bootout', f'gui/{uid}', str(LOGIN_PLIST)], check=False, capture_output=True)
         LOGIN_PLIST.unlink(missing_ok=True)
@@ -280,10 +342,112 @@ class Actions:
         self.gw, self.mon, self.bridge, self.window, self.shown = gw, mon, bridge, None, True
         self.on_pause = lambda paused: None
 
+    def _nswindow(self):
+        if not self.window:
+            return None
+        native_win = getattr(self.window, 'native', None)
+        if native_win is not None:
+            return native_win
+        try:
+            import webview.platforms.cocoa as cocoa
+            bv = cocoa.BrowserView.instances.get(getattr(self.window, 'uid', None))
+            return getattr(bv, 'window', None) if bv is not None else None
+        except Exception:  # noqa: BLE001
+            return None
+
+    def is_window_visible(self) -> bool:
+        if not self.window:
+            return False
+        nswin = self._nswindow()
+        if nswin is not None:
+            try:
+                return bool(nswin.isVisible()) and not bool(nswin.isMiniaturized())
+            except Exception:  # noqa: BLE001
+                pass
+        return bool(self.shown)
+
     def _show(self, on: bool):
-        if self.window:
-            self.window.show() if on else self.window.hide()
-            self.shown = on
+        if not self.window:
+            return
+        self.shown = bool(on)
+        try:
+            import AppKit
+            from PyObjCTools import AppHelper
+
+            def _apply():
+                nswin = self._nswindow()
+                if on:
+                    try:
+                        AppKit.NSApp.unhide_(None)
+                    except Exception:  # noqa: BLE001
+                        pass
+                    if nswin is not None:
+                        if nswin.isMiniaturized():
+                            nswin.deminiaturize_(None)
+                        nswin.makeKeyAndOrderFront_(None)
+                    else:
+                        self.window.show()
+                    AppKit.NSApp.activateIgnoringOtherApps_(True)
+                else:
+                    if nswin is not None:
+                        nswin.orderOut_(None)
+                    else:
+                        self.window.hide()
+
+            AppHelper.callAfter(_apply)
+            return
+        except Exception:  # noqa: BLE001
+            pass
+        if on:
+            self.window.show()
+        else:
+            self.window.hide()
+
+    def _toggle_window(self):
+        if not self.window:
+            return False
+        try:
+            import AppKit
+            from PyObjCTools import AppHelper
+
+            def _toggle():
+                nswin = self._nswindow()
+                visible = bool(nswin.isVisible()) and not bool(nswin.isMiniaturized()) if nswin is not None else bool(self.shown)
+                front = bool(AppKit.NSApp.isActive()) and not bool(AppKit.NSApp.isHidden())
+                if visible and front:
+                    self.shown = False
+                    if nswin is not None:
+                        nswin.orderOut_(None)
+                    else:
+                        self.window.hide()
+                else:
+                    self.shown = True
+                    try:
+                        AppKit.NSApp.unhide_(None)
+                    except Exception:  # noqa: BLE001
+                        pass
+                    if nswin is not None:
+                        if nswin.isMiniaturized():
+                            nswin.deminiaturize_(None)
+                        nswin.makeKeyAndOrderFront_(None)
+                    else:
+                        self.window.show()
+                    AppKit.NSApp.activateIgnoringOtherApps_(True)
+
+            AppHelper.callAfter(_toggle)
+            return True
+        except Exception:  # noqa: BLE001
+            pass
+        next_state = not bool(self.shown)
+        self._show(next_state)
+        return next_state
+
+    def _toggle_headless(self, on: bool | None = None):
+        next_val = (not bool(load().get('headless'))) if on is None else bool(on)
+        save(headless=next_val)
+        if login_item():
+            login_item(True)
+        return {'headless': next_val}
 
     def _droid(self, method, path, body=None):
         st, j = self.gw.call(method, path, body, timeout=10)
@@ -291,14 +455,24 @@ class Actions:
             raise RuntimeError(j.get('error') or f'Gateway said HTTP {st}')
         return j
 
+    def _system_relieve(self):
+        st, j = self.gw.call('POST', '/v1/system/monitor/relieve', {}, timeout=15)
+        if st not in (200, 202):
+            raise RuntimeError(j.get('error') or f'Gateway said HTTP {st}')
+        if isinstance(j, dict) and isinstance(j.get('monitor'), dict):
+            self.mon.sysmon = j['monitor']
+        return j
+
     def run(self, name: str, arg=None):
         a = {
-            'window.toggle': lambda: self._show(not self.shown),
+            'window.toggle': self._toggle_window,
             'window.show': lambda: self._show(True),
+            'window.hide': lambda: self._show(False),
             'window.pin': lambda: self.window and setattr(self.window, 'on_top', bool(arg)),
             'shell.pause': lambda: self._pause(not load()['paused']),
             'stack.start': lambda: stack('up'), 'stack.restart': lambda: stack('restart'), 'stack.stop': lambda: stack('down'),
             'login.toggle': lambda: login_item(not login_item()),
+            'headless.toggle': lambda: self._toggle_headless(None if arg is None else bool(arg)),
             'open.browser': lambda: webbrowser.open(self.mon.webui_url + '/'),
             'open.droid': lambda: webbrowser.open(WEBUI + '/droid'),
             'droid.wake': lambda: self._droid('POST', '/v1/droid/wake', {'reason': 'nexusui_menubar'}),
@@ -306,6 +480,7 @@ class Actions:
             'droid.park': lambda: self._droid('POST', '/v1/droid/sleep', {'reason': 'nexusui_menubar_park'}),
             'droid.center': lambda: self._droid('POST', '/v1/embodiment/droid/act', {'action': 'center'}),
             'droid.refresh': lambda: self._droid('GET', '/v1/droid/devices?refresh=1'),
+            'system.relieve': self._system_relieve,
             'mac.lock': lock_mac, 'mac.display_off': display_off, 'mac.status': mac_status,
             'settings.open': lambda: open_pane(str(arg)),
             'notify.test': lambda: notify('Test notification', 'Notifications from the NexusUI app work.'),
@@ -331,8 +506,9 @@ class Actions:
                 'webui': f"Main screen: {'running' if self.mon.webui else 'not running'} ({self.mon.webui_url.split('//')[1]})",
                 'shell': 'Shell: paused (hotkey off)' if s['paused'] else 'Shell: active',
                 'paused': s['paused'], 'hotkey': s['hotkey'], 'history_app_names': s['history_app_names'],
+                'headless': bool(s.get('headless', False)), 'window_mode': self.window is not None,
                 'login': login_item(), 'tasks': self.mon.tasks, 'droid': self.mon.droid_lines(),
-                'droid_raw': self.mon.droid, 'permissions': permissions()}
+                'droid_raw': self.mon.droid, 'permissions': permissions(), 'sysmon': self.mon.sysmon}
 
 
 if __name__ == '__main__':   # self-check: deep-link rules match JaegerDeepLinkTests' cases
