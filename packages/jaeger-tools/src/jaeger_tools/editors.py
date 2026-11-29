@@ -265,7 +265,9 @@ def lint_guarded_edit(
 
     before_text = target.read_text(encoding="utf-8")
     before_report = diagnose_file(target, workspace=workspace)
-    before_errors = len([d for d in before_report.diagnostics if d.severity == "error"])
+    before_err_list = [d for d in before_report.diagnostics if d.severity == "error"]
+    before_errors = len(before_err_list)
+    before_sigs = {(d.message, d.code) for d in before_err_list}
 
     outcome = editor.apply(target, payload)
     if not outcome.ok:
@@ -275,8 +277,9 @@ def lint_guarded_edit(
     after_errors = [d for d in after_report.diagnostics if d.severity == "error"]
     if len(after_errors) > before_errors:
         target.write_text(before_text, encoding="utf-8")
+        new_errors = [d for d in after_errors if (d.message, d.code) not in before_sigs] or after_errors
         details = "; ".join(
-            f"L{d.line}: {d.message}" for d in after_errors[:5]
+            f"L{d.line}: {d.message}" for d in new_errors[:5]
         )
         return EditOutcome(
             ok=False,
