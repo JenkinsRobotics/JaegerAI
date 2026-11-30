@@ -24,6 +24,8 @@ export interface ModelRoutingState {
   primary?: string;
   background?: string;
   vision?: string;
+  coding_model?: string;
+  research_model?: string;
   fallback?: string;
   reasoning_effort?: string;
   routing_mode?: "primary_fallback" | "jev" | string;
@@ -763,7 +765,7 @@ export function ModelsPage({
               type="button"
               className={`jg-mh-mode-card ${routingMode === "jev" ? "is-selected" : ""}`}
               onClick={() =>
-                void saveRouting({ routing_mode: "jev" }, "Switched to Smart Auto.")
+                void saveRouting({ routing_mode: "jev" }, "Switched to Adaptive Auto-Routing (Local ↔ Cloud).")
               }
             >
               <span className="jg-mh-mode-icon">
@@ -771,13 +773,13 @@ export function ModelsPage({
               </span>
               <div className="jg-mh-mode-copy">
                 <div className="jg-mh-mode-head">
-                  <strong>Smart Auto</strong>
+                  <strong>Adaptive Auto-Routing (Local ↔ Cloud)</strong>
                   <StatusBadge tone={routingMode === "jev" ? "accent" : "default"}>
-                    {routingMode === "jev" ? "Active" : "Recommended"}
+                    {routingMode === "jev" ? "Active" : "Privacy-First"}
                   </StatusBadge>
                 </div>
                 <p>
-                  Fast and private on this Mac for everyday chats. Uses cloud power only when you need deep thinking.
+                  Classifies each message on-device (~60 ms) to keep private or simple turns on your Mac and send heavy tasks to Cloud. Local turns use ~8–14 GB RAM; Cloud turns answer in ~1–2 s.
                 </p>
               </div>
             </button>
@@ -786,7 +788,7 @@ export function ModelsPage({
               type="button"
               className={`jg-mh-mode-card ${routingMode === "primary_fallback" ? "is-selected" : ""}`}
               onClick={() =>
-                void saveRouting({ routing_mode: "primary_fallback" }, "Switched to Single Model.")
+                void saveRouting({ routing_mode: "primary_fallback" }, "Switched to Primary + Offline Backup.")
               }
             >
               <span className="jg-mh-mode-icon">
@@ -794,11 +796,13 @@ export function ModelsPage({
               </span>
               <div className="jg-mh-mode-copy">
                 <div className="jg-mh-mode-head">
-                  <strong>Single Model</strong>
-                  {routingMode === "primary_fallback" && <StatusBadge tone="accent">Active</StatusBadge>}
+                  <strong>Primary + Offline Backup</strong>
+                  <StatusBadge tone={routingMode === "primary_fallback" ? "accent" : "default"}>
+                    {routingMode === "primary_fallback" ? "Active" : "Fastest"}
+                  </StatusBadge>
                 </div>
                 <p>
-                  Always use one model you choose, with an optional offline backup if you lose internet.
+                  Always runs your chosen Main Model (e.g. Cloud at ~1–2 s with 0 GB local VRAM for ComfyUI &amp; Voice), and fails over automatically to a local model if offline.
                 </p>
               </div>
             </button>
@@ -984,6 +988,116 @@ export function ModelsPage({
             </div>
           )}
 
+          {/* ── PER-TASK MODEL ROUTING (ALWAYS ACCESSIBLE) ── */}
+          <div className="jg-mh-panel">
+            <div className="jg-mh-grouped-row-main" style={{ marginBottom: 12 }}>
+              <div className="jg-mh-grouped-row-copy">
+                <strong>Per-Task Model Routing</strong>
+                <span>
+                  Assign specialized models for specific workloads while keeping your main chat fast. Leave any role on &ldquo;Same as Main&rdquo; to use your default router.
+                </span>
+              </div>
+            </div>
+            <div className="jg-mh-picker-grid">
+              <label className="jg-mh-field">
+                <span className="jg-mh-field-label">Coding &amp; Debugging</span>
+                <select
+                  className="jg-input"
+                  aria-label="Coding and Debugging Model"
+                  value={modelRouting.coding_model ?? ""}
+                  onChange={(e) =>
+                    void saveRouting(
+                      { coding_model: e.target.value },
+                      `Coding model set to ${e.target.value || "Same as Main"}.`
+                    )
+                  }
+                >
+                  <option value="">Same as Main Model</option>
+                  {models.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {friendlyModelName(m)} ({friendlyProviderTag(m.provider)})
+                    </option>
+                  ))}
+                </select>
+                <span className="jg-mh-field-hint">
+                  Used for code edits, debugging, git, scripts, and build fixes.
+                </span>
+              </label>
+
+              <label className="jg-mh-field">
+                <span className="jg-mh-field-label">Research &amp; Long Writing</span>
+                <select
+                  className="jg-input"
+                  aria-label="Research and Deep Analysis Model"
+                  value={modelRouting.research_model ?? ""}
+                  onChange={(e) =>
+                    void saveRouting(
+                      { research_model: e.target.value },
+                      `Research model set to ${e.target.value || "Same as Main"}.`
+                    )
+                  }
+                >
+                  <option value="">Same as Main Model</option>
+                  {models.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {friendlyModelName(m)} ({friendlyProviderTag(m.provider)})
+                    </option>
+                  ))}
+                </select>
+                <span className="jg-mh-field-hint">
+                  Used for deep research, audits, comparisons, and architecture plans.
+                </span>
+              </label>
+
+              <label className="jg-mh-field">
+                <span className="jg-mh-field-label">Background Jobs &amp; Automations</span>
+                <select
+                  className="jg-input"
+                  aria-label="Background and Automation Model"
+                  value={modelRouting.background ?? ""}
+                  onChange={(e) =>
+                    void saveRouting(
+                      { background: e.target.value },
+                      `Background model set to ${e.target.value || "Same as Main"}.`
+                    )
+                  }
+                >
+                  <option value="">Same as Main Model</option>
+                  {models.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {friendlyModelName(m)} ({friendlyProviderTag(m.provider)})
+                    </option>
+                  ))}
+                </select>
+                <span className="jg-mh-field-hint">
+                  Fast model for composer suggestions, scheduled jobs, and subagents.
+                </span>
+              </label>
+
+              <label className="jg-mh-field">
+                <span className="jg-mh-field-label">Vision &amp; Camera</span>
+                <select
+                  className="jg-input"
+                  aria-label="Vision and Camera Model"
+                  value={modelRouting.vision ?? ""}
+                  onChange={(e) =>
+                    void saveRouting({ vision: e.target.value }, `Vision model set to ${e.target.value || "Default"}.`)
+                  }
+                >
+                  <option value="">Default (qwen3-vl:8b-instruct)</option>
+                  {models.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {friendlyModelName(m)} ({friendlyProviderTag(m.provider)})
+                    </option>
+                  ))}
+                </select>
+                <span className="jg-mh-field-hint">
+                  Inspects chat screenshots, attached photos, and live Droid camera frames.
+                </span>
+              </label>
+            </div>
+          </div>
+
           {/* ── COMPACT FOOTER BAR + ADVANCED DISCLOSURE ── */}
           <div className="jg-mh-footer-bar">
             <div className="jg-mh-engine-dot-row">
@@ -991,12 +1105,12 @@ export function ModelsPage({
               <span>
                 {jevEngine?.engine_ready ? (
                   <>
-                    <strong>Built-in Router Ready</strong> · {jevEngine.release_version || "jevos-v5"} on Metal
+                    <strong>Built-in Adaptive Router Ready</strong> · on-device Metal classifier
                     {jevEngine.live_stats?.median_ms != null ? ` (${jevEngine.live_stats.median_ms} ms)` : ""} · No Ollama needed
                   </>
                 ) : (
                   <>
-                    <strong>Built-in Router Not Installed</strong> · 590 MB one-time download
+                    <strong>Built-in Adaptive Router Not Installed</strong> · 590 MB one-time download
                   </>
                 )}
               </span>
@@ -1031,19 +1145,19 @@ export function ModelsPage({
             <div className="jg-mh-advanced-drawer">
               <div className="jg-mh-picker-grid">
                 <label className="jg-mh-field">
-                  <span className="jg-mh-field-label">Smart Auto Decision Engine</span>
+                  <span className="jg-mh-field-label">Adaptive Router Classifier</span>
                   <select
                     className="jg-input"
-                    aria-label="JEV Decider Model"
+                    aria-label="Adaptive Router Classifier"
                     value={modelRouting.jev_decider_model ?? ""}
                     onChange={(e) =>
                       void saveRouting(
                         { jev_decider_model: e.target.value },
-                        `Decision engine set to ${e.target.value || "Built-in Metal (jevos-v5)"}.`
+                        `Adaptive classifier set to ${e.target.value || "Built-in Metal Classifier"}.`
                       )
                     }
                   >
-                    <option value="">Built-in Metal Engine (jevos-v5 · Recommended)</option>
+                    <option value="">Built-in Metal Classifier (Recommended)</option>
                     <option value="builtin:jevos">Strict Built-in Only (never call Ollama)</option>
                     {ollamaLocalModels.length > 0 && (
                       <optgroup label="Optional Ollama Fallback">
@@ -1125,12 +1239,12 @@ export function ModelsPage({
 
               <div className="jg-mh-grouped-row-main">
                 <div className="jg-mh-grouped-row-copy">
-                  <strong>Built-in Router Weights ({jevEngine?.gguf_name || "jevos-v5"})</strong>
+                  <strong>On-Device Classifier Weights</strong>
                   <span>
                     {upstreamInfo
                       ? upstreamInfo.update_available
                         ? `Update available: ${upstreamInfo.latest_version} (currently ${upstreamInfo.current_version})`
-                        : `Up to date with upstream ${upstreamInfo.latest_version}`
+                        : `Up to date (${upstreamInfo.latest_version})`
                       : lastJevDecision
                         ? `Last route: ${lastJevDecision.target.toUpperCase()} (${Math.round(lastJevDecision.confidence * 100)}% conf · ${lastJevDecision.latency_ms} ms)`
                         : "MIT open weights verified via SHA256 · runs in-process on Metal."}

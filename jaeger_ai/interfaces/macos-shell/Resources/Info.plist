@@ -49,6 +49,8 @@
   <string>Jaeger uses your microphone for voice mode and dictation when you start them.</string>
   <key>NSCameraUsageDescription</key>
   <string>Jaeger uses your camera only when you turn it on in voice mode. Frames stay on this Mac unless you allow cloud vision in Settings.</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>Jaeger uses approved automation tools to work with your Apple apps on this Mac.</string>
   <key>NSSpeechRecognitionUsageDescription</key>
   <string>Jaeger uses speech recognition (on-device when available) to turn your dictation into text.</string>
   <key>NSAppTransportSecurity</key>

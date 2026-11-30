@@ -6,15 +6,17 @@ recorded in the artifact; no operator state or credentials are copied.
 from __future__ import annotations
 
 import argparse
-import json
 import hashlib
-import re
+import json
 import os
-from pathlib import Path
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
+from pathlib import Path
+
+MACOS_DESIGNATED_REQUIREMENT = '=designated => identifier "com.jenkinsrobotics.JaegerAI"'
 
 
 def run(*args, **kwargs):
@@ -151,7 +153,15 @@ exec "$JAEGER_RUNTIME_PYTHON" -B -m jaeger_ai.cli.entry "$@"
     # Remove only Finder metadata; preserve quarantine and other security attributes.
     run('/usr/bin/xattr', '-dr', 'com.apple.FinderInfo', str(app))
     run('/usr/bin/xattr', '-dr', 'com.apple.ResourceFork', str(app))
-    run('/usr/bin/codesign', '--force', '--sign', '-', str(app))
+    run(
+        '/usr/bin/codesign',
+        '--force',
+        '--sign',
+        '-',
+        '--requirements',
+        MACOS_DESIGNATED_REQUIREMENT,
+        str(app),
+    )
     run('/usr/bin/codesign', '--verify', '--deep', '--strict', str(app))
     print(app)
 

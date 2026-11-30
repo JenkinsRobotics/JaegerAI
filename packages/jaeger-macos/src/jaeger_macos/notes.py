@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import json
 import re
 from typing import Any, Callable
 
@@ -14,10 +15,7 @@ _HTML_TAG_RE = re.compile(r"<[^>]+>")
 
 LIST_FOLDERS_SCRIPT = """
 tell application "Notes"
-    set outList to {}
-    repeat with f in folders
-        set end of outList to (name of f)
-    end repeat
+    set outList to (get name of every folder)
     set AppleScript's text item delimiters to linefeed
     return outList as text
 end tell
@@ -49,6 +47,46 @@ def list_note_folders(
     return {"ok": True, "folders": names, "count": len(names), "error": None}
 
 
+_NOTES_PAGE = """
+function run(argv) {
+    const app = Application("Notes");
+    const folder = argv[0];
+    const notes = folder ? app.folders.byName(folder).notes : app.notes;
+    const ids = notes.id();
+    const names = notes.name();
+    if (ids.length !== names.length) throw Error("Notes changed during listing. Retry.");
+    const query = argv[1].toLowerCase();
+    const hits = [];
+    for (let i = 0; i < ids.length; i++) {
+        if (names[i].toLowerCase().includes(query)) hits.push({id:ids[i],title:names[i]});
+    }
+    const offset = Number(argv[2]), limit = Number(argv[3]);
+    const page = hits.slice(offset, offset + limit);
+    for (const row of page) {
+        const note = app.notes.byId(row.id);
+        row.folder = folder || note.container().name();
+        row.modified = note.modificationDate().toISOString();
+        if (argv[4] === "body") {
+            row.locked = note.passwordProtected();
+            if (!row.locked) row.content = note.plaintext();
+        }
+    }
+    return JSON.stringify({notes:page,total:hits.length});
+}
+"""
+
+
+def notes_page(folder: str, query: str, offset: int, limit: int, *, content: bool = False,
+               timeout: float = 30.0) -> dict[str, Any]:
+    result = run_applescript(_NOTES_PAGE, target="notes", language="JavaScript",
+                             argv=[folder, query, str(max(0, offset)), str(limit), "body" if content else "title"],
+                             timeout_seconds=timeout)
+    if not result.get("ok"):
+        return {"ok": False, "error": result.get("error"), "notes": []}
+    page = json.loads(result["raw_output"])
+    return {"ok": True, "count": len(page["notes"]), **page}
+
+
 def search_notes(
     *,
     query: str = "",
@@ -60,6 +98,10 @@ def search_notes(
     """List or search Apple Notes by title substring (bounded by ``limit``)."""
     clamped_limit = max(1, min(int(limit or 20), 60))
     clean_q = (query or "").strip()
+    if runner is None:
+        page = notes_page((folder_name or "").strip(), clean_q, 0, clamped_limit, timeout=timeout_seconds)
+        if page["ok"]:
+            return {**page, "query": clean_q, "error": None}
     folder_filter = (
         f'set targetFolders to {{folder "{escape_applescript(folder_name.strip())}"}}'
         if folder_name and folder_name.strip()

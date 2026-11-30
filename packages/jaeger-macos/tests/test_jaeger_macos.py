@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import multiprocessing
 import os
+import subprocess
 import time
 from pathlib import Path
 
@@ -106,6 +107,40 @@ def test_apple_calendar_reminders_notes_with_mock_runner(monkeypatch) -> None:
     assert cn["ok"] is True and cn["id"] == "n2"
 
 
+def test_reminders_timeout_explains_macos_automation_permission(monkeypatch) -> None:
+    from jaeger_macos import appleevents, run_applescript
+
+    monkeypatch.setattr(appleevents.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(appleevents.shutil, "which", lambda _x: "/usr/bin/osascript")
+
+    def _timeout(_cmd, **_kwargs):
+        raise subprocess.TimeoutExpired(_cmd, 15)
+
+    result = run_applescript("return 1", timeout_seconds=15, target="reminders", runner=_timeout)
+    assert result["ok"] is False
+    assert result["timed_out"] is True
+    assert "Privacy & Security > Automation" in result["error"]
+    assert "Reminders" in result["error"]
+
+
+def test_automation_permission_rejects_non_apple_bundle(monkeypatch) -> None:
+    from jaeger_macos import tcc
+
+    monkeypatch.setattr(tcc.sys, "platform", "darwin")
+    result = tcc.request_automation_permission("example.invalid")
+    assert result["ok"] is False
+    assert "Apple" in result["error"]
+
+
+def test_device_permission_rejects_unknown_kind(monkeypatch) -> None:
+    from jaeger_macos import tcc
+
+    monkeypatch.setattr(tcc.sys, "platform", "darwin")
+    result = tcc.request_device_permission("location")
+    assert result["ok"] is False
+    assert "Unsupported" in result["error"]
+
+
 def test_computer_use_guard_and_audit_record() -> None:
     from jaeger_macos import ComputerUseAuditRecord, check_app_automation_allowed
 
@@ -127,3 +162,29 @@ def test_computer_use_guard_and_audit_record() -> None:
     assert rec.business_verification["status"] == "unverified"
     rec.mark_verified(evidence="button_state_active")
     assert rec.business_verification["status"] == "verified"
+
+
+def test_notes_content_page_skips_locked_bodies_and_passes_offset(monkeypatch):
+    import json
+    from jaeger_macos import notes
+    calls = []
+    def reader(script, **kwargs):
+        calls.append((script, kwargs))
+        return {"ok": True, "raw_output": json.dumps({
+            "notes": [{"id": "1", "locked": True}], "total": 8})}
+    monkeypatch.setattr(notes, "run_applescript", reader)
+    result = notes.notes_page("Project", "", 5, 1, content=True)
+    assert result == {"ok": True, "count": 1, "notes": [{"id": "1", "locked": True}], "total": 8}
+    script, kwargs = calls[0]
+    assert kwargs["argv"] == ["Project", "", "5", "1", "body"]
+    assert kwargs["language"] == "JavaScript"
+    assert "if (!row.locked)" in script
+
+
+def test_calendar_permission_failure_is_visible(monkeypatch):
+    from jaeger_macos import calendar
+    def denied():
+        raise PermissionError("Calendar read access required")
+    monkeypatch.setattr(calendar, "_native_calendar_store", denied)
+    assert calendar.list_upcoming_events()["error"] == "Calendar read access required"
+    assert calendar.list_calendars()["ok"] is False

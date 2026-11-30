@@ -284,9 +284,14 @@ class LiveVisionReasoner:
             self._running = True
             self._started_at = self._clock()
             if self._capture_fn is None:
-                stream = CameraStream(device_index=device_index)
-                if stream.start():
-                    self._stream = stream
+                # Only open a dedicated CameraStream when another live consumer (e.g. Droid MJPEG preview)
+                # is not already feeding fresh frames into the shared RollingFrameBuffer.
+                latest = self._buffer.latest_frame()
+                buffer_hot = latest is not None and (self._clock() - latest.captured_at) < 1.5
+                if not buffer_hot:
+                    stream = CameraStream(device_index=device_index)
+                    if stream.start():
+                        self._stream = stream
             self._thread = threading.Thread(
                 target=self._loop, name="live-vision-reasoner", args=(device_index,), daemon=True
             )
@@ -332,6 +337,9 @@ class LiveVisionReasoner:
     def _grab_frame(self, device_index: str) -> bytes | None:
         if self._capture_fn is not None:
             return self._capture_fn()
+        latest = self._buffer.latest_frame()
+        if latest is not None and latest.raw_bytes and (self._clock() - latest.captured_at) < 1.5 and latest.frame_id != self._last_frame_id:
+            return latest.raw_bytes
         stream = self._stream
         if stream is not None:
             frame = stream.latest(wait_s=1.5)

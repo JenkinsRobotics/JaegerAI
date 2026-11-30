@@ -6,13 +6,21 @@ screen's chat events: run.started -> user, text.delta -> delta, tool.* -> tool, 
 """
 from __future__ import annotations
 
+from datetime import datetime
 import json
 import os
 import queue
+import re
 import threading
 import time
 import urllib.error
 import urllib.request
+
+try:
+    from jaeger_cognition.affect import analyze_assistant_affect, analyze_user_affect
+except Exception:  # noqa: BLE001
+    analyze_user_affect = None
+    analyze_assistant_affect = None
 
 DEFAULT = 'http://127.0.0.1:33418'
 
@@ -55,7 +63,7 @@ class Gateway:
         except (OSError, ValueError):
             return 0, {}
 
-    def events(self, sid: str, after: int, timeout: float = 30.0):
+    def events(self, sid: str, after: int, timeout: float = 90.0):
         """Yield (seq, event, payload) from the session's SSE stream; returns when the stream ends."""
         with urllib.request.urlopen(self._req('GET', f'/v1/sessions/{sid}/events?after_seq={after}'), timeout=timeout) as r:  # noqa: S310
             seq, ev, data = None, 'message', []
@@ -92,20 +100,100 @@ def unwrap(text: str) -> str:
     return text
 
 
+_TIME_QUERY_RE = re.compile(
+    r"\b(?:what(?:'s|s|\s+is)?\s+(?:the\s+)?(?:current\s+)?time|check\s+(?:the\s+)?clock|"
+    r"tell\s+me\s+(?:the\s+)?time|current\s+time|what\s+time\s+is\s+it|time\s+right\s+now)\b",
+    re.IGNORECASE,
+)
+
+
+def _live_clock_hud_event(duration_ms: int = 5500) -> dict:
+    now = datetime.now().astimezone()
+    tz = now.tzname() or 'local'
+    return {
+        'event': 'avatar_hud',
+        'kind': 'clock',
+        'title': 'LOCAL TIME',
+        'value': now.strftime('%I:%M').lstrip('0') or '12:00',
+        'unit': now.strftime('%p'),
+        'detail': f"{now.strftime('%a, %b %d').replace(' 0', ' ')} · {tz}",
+        'durationMs': duration_ms,
+        'ts': time.time(),
+    }
+
+
 def translate(ev: str, p: dict) -> list[dict]:
     """One Gateway SSE event -> the screen's chat events (web/src/chat.ts)."""
     if ev == 'run.started':
-        user = {'event': 'user', 'text': unwrap(p.get('prompt', ''))}
+        prompt_text = unwrap(p.get('prompt', ''))
+        user: dict = {'event': 'user', 'text': prompt_text}
         if isinstance(p.get('message_id'), int):
             user['messageId'] = p['message_id']
-        return [user, {'event': 'state', 'text': 'Thinking'}]
+        pics = []
+        for img in p.get('images') or []:
+            if not isinstance(img, dict):
+                continue
+            img_sid = str(img.get('session_id') or '').strip()
+            img_name = str(img.get('name') or '').strip()
+            if img_sid and img_name:
+                pics.append(f'/agent/upload/{img_sid}/{img_name}')
+        if pics:
+            user['pics'] = pics
+        out = [user]
+        if analyze_user_affect is not None and prompt_text:
+            try:
+                out.append({'event': 'affect', **analyze_user_affect(prompt_text).to_dict()})
+            except Exception:  # noqa: BLE001
+                pass
+        if prompt_text and _TIME_QUERY_RE.search(prompt_text):
+            out.append(_live_clock_hud_event())
+        out.append({'event': 'state', 'text': 'Thinking'})
+        return out
     if ev == 'text.delta':
         return [{'event': 'delta', 'text': p.get('delta', '')}]
     if ev == 'thinking.delta':
         return [{'event': 'thinking', 'text': p.get('delta') or ''}]
+    if ev == 'route.selected':
+        target = str(p.get('target') or 'local')
+        model = str(p.get('model') or '').strip()
+        label = f"Using {target} · {model}" if model else f"Using {target} model"
+        return [{'event': 'state', 'text': label}]
+    if ev == 'step.thinking':
+        step = int(p.get('step') or 2)
+        return [{'event': 'state', 'text': f"Reviewing results (step {step})…"}]
     if ev == 'avatar.action':
         return [{'event': 'avatar', 'move': p.get('move'), 'gesture': p.get('gesture'),
                  'emotion': p.get('emotion'), 'ts': p.get('ts')}]
+    if ev == 'avatar.hud':
+        return [{'event': 'avatar_hud', 'kind': p.get('kind') or 'status',
+                 'title': p.get('title') or '', 'value': p.get('value') or '',
+                 'unit': p.get('unit') or '', 'detail': p.get('detail') or '',
+                 'durationMs': int(p.get('duration_ms') or 5200),
+                 'accent': p.get('accent'), 'ts': p.get('ts')}]
+    if ev == 'camera.state':
+        return [{'event': 'camera_state',
+                 'action': p.get('action') or '',
+                 'awake': bool(p.get('awake')),
+                 'sleeping': bool(p.get('sleeping')),
+                 'camera': p.get('camera') or 'parked',
+                 'estopLatched': bool(p.get('estop_latched')),
+                 'tracking': bool(p.get('tracking')),
+                 'scanning': bool(p.get('scanning')),
+                 'liveVision': bool(p.get('live_vision')),
+                 'pose': p.get('pose') if isinstance(p.get('pose'), dict) else {},
+                 'ts': p.get('ts')}]
+    if ev == 'vision.observation':
+        return [{'event': 'vision_obs',
+                 'label': str(p.get('label') or ''),
+                 'frameId': p.get('frame_id'),
+                 'question': str(p.get('question') or ''),
+                 'ts': p.get('ts')}]
+    if ev in ('vision.started', 'vision.stopped'):
+        return [{'event': 'camera_state',
+                 'action': ev,
+                 'awake': True if ev == 'vision.started' else None,
+                 'liveVision': ev == 'vision.started',
+                 'ts': p.get('ts')}]
     if ev == 'character.changed':
         return [{'event': 'character', 'characterId': p.get('character_id') or 'jaeger'}]
     if ev == 'browser.open':
@@ -120,7 +208,14 @@ def translate(ev: str, p: dict) -> list[dict]:
                  **change}]
     if ev == 'run.completed':
         text = p.get('content') or p.get('final_text') or ''
-        return ([{'event': 'assistant', 'text': text}] if text else []) + [{'event': 'done'}]
+        out = [{'event': 'assistant', 'text': text}] if text else []
+        if analyze_assistant_affect is not None and text:
+            try:
+                out.append({'event': 'affect', **analyze_assistant_affect(text).to_dict()})
+            except Exception:  # noqa: BLE001
+                pass
+        out.append({'event': 'done'})
+        return out
     if ev == 'run.cancelled':
         return [{'event': 'done'}]
     if ev == 'run.failed':
@@ -153,9 +248,13 @@ class Bridge:
     def listen(self):
         q = queue.Queue()
         with self.lock:
-            # Snapshot and subscribe under the same lock. EventSource also uses this on reconnect.
-            q.put({'event': 'reset'})
-            for e in self.history:
+            # Snapshot and subscribe under the same lock. A browser reconnect is
+            # not a new conversation: replay must begin with one authoritative
+            # history replacement, never a transient reset that mobile Safari
+            # can display before it suspends the stream again.
+            replay = self.history if self.history[:1] and self.history[0].get('event') == 'history' \
+                else [{'event': 'history', 'messages': []}, *self.history]
+            for e in replay:
                 q.put(e)
             self.subs.add(q)
         return q
@@ -177,24 +276,96 @@ class Bridge:
             if sid != self.session or (seq and seq <= self.seq):
                 return False
             for e in events:
-                if e['event'] in ('browser', 'avatar'):
-                    # Live UI commands fire in real time and should not replay on page reload.
+                if e['event'] in ('browser', 'avatar', 'affect', 'avatar_hud', 'camera_state', 'vision_obs'):
+                    # Live UI commands, HUD pulses, live camera state & affect cues fire in real time and should not replay on page reload.
                     self._broadcast_locked(e)
                     continue
+                stored = e
+                if e['event'] == 'tool' and isinstance(e.get('data'), str) and len(e['data']) > 1200:
+                    stored = {**e, 'data': e['data'][:1200] + '…'}
                 last = self.history[-1] if self.history else {}
-                if e['event'] in ('delta', 'thinking') and e['event'] == last.get('event'):
-                    self.history[-1] = {**e, 'text': last['text'] + e['text']}
-                elif e != last or e['event'] != 'state':
-                    self.history.append(e)
+                if stored['event'] in ('delta', 'thinking') and stored['event'] == last.get('event'):
+                    merged = last['text'] + stored['text']
+                    if stored['event'] == 'thinking' and len(merged) > 800:
+                        merged = merged[:800] + '…'
+                    self.history[-1] = {**stored, 'text': merged}
+                elif stored != last or stored['event'] != 'state':
+                    self.history.append(stored)
                 self._broadcast_locked(e)
             self.seq = max(self.seq, seq or 0)
             return True
 
-    def _history(self, sid: str) -> tuple[list[dict], int]:
-        """Read the WebUI log backwards, retaining the newest page's live-stream cursor."""
+    @staticmethod
+    def _compact_str(value: object, limit: int) -> object:
+        if isinstance(value, str) and len(value) > limit:
+            return value[:limit] + '…'
+        return value
+
+    @classmethod
+    def _format_rows(cls, rows: list[dict]) -> list[dict]:
+        messages = []
+        for row in rows:
+            role = row.get('role')
+            if role not in ('user', 'assistant'):
+                continue
+            text = row.get('content') or row.get('text') or ''
+            tools = []
+            for part in (row.get('metadata') or {}).get('presentation') or []:
+                if not isinstance(part, dict):
+                    continue
+                if part.get('type') == 'thinking' and part.get('text'):
+                    tools.append({'name': 'Thinking', 'thinking': True,
+                                  'detail': cls._compact_str(part['text'], 800)})
+                elif part.get('type') == 'tool':
+                    change = {'fileChange': part['fileChange']} if isinstance(part.get('fileChange'), dict) else {}
+                    raw_res = part.get('error') or part.get('output')
+                    tools.append({'name': part.get('toolName') or 'tool', 'callId': part.get('callId'),
+                                  'phase': part.get('status'), 'durationMs': part.get('durationMs'),
+                                  'result': cls._compact_str(raw_res, 1200), **change})
+            pics = []
+            for img in (row.get('metadata') or {}).get('images') or []:
+                if not isinstance(img, dict):
+                    continue
+                img_sid = str(img.get('session_id') or '').strip()
+                img_name = str(img.get('name') or '').strip()
+                if img_sid and img_name:
+                    pics.append(f'/agent/upload/{img_sid}/{img_name}')
+            entry: dict = {'id': row['id'], 'role': role, 'open': False, 'tools': tools,
+                           'text': unwrap(text) if role == 'user' else text}
+            if pics:
+                entry['pics'] = pics
+            messages.append(entry)
+        return messages
+
+    def history_page(self, before_id: int) -> dict:
+        """Fetch the next older page of the active session directly from Gateway SQLite."""
+        sid = self.session
+        if not sid:
+            raise RuntimeError('Chat session not ready yet')
+        status, page = self.gw.call('GET', f'/v1/sessions/{sid}/messages?page=latest&before_id={int(before_id)}')
+        if status != 200:
+            raise OSError(f'Gateway history unavailable ({status})')
+        msgs = self._format_rows(page.get('messages') or [])
+        return {
+            'ok': True,
+            'messages': msgs,
+            'hasOlder': bool(page.get('has_older')),
+            'oldestId': msgs[0]['id'] if msgs else None,
+        }
+
+    def _history(self, sid: str, *, max_messages: int = 80) -> tuple[list[dict], int]:
+        """Read the newest pages of the WebUI log backwards, retaining the live-stream cursor.
+
+        Caps the initial SSE snapshot to the most recent messages with bounded tool-output previews so
+        mobile/Tailscale reconnects stay under ~100 KB instead of shipping multi-megabyte archives.
+        Older pages are fetched on demand via /agent/history?before_id=<id>.
+        """
         route = f'/v1/sessions/{sid}/messages?page=latest'
         pages = []
+        collected = 0
         before = None
+        seq = 0
+        has_older = False
         while True:
             path = route if before is None else f'{route}&before_id={before}'
             status, page = self.gw.call('GET', path)
@@ -206,7 +377,9 @@ class Bridge:
             if before is not None and any(row['id'] >= before for row in rows):
                 raise ValueError('Gateway returned overlapping history pages')
             pages.append(rows)
-            if not page.get('has_older'):
+            collected += sum(1 for row in rows if row.get('role') in ('user', 'assistant'))
+            has_older = bool(page.get('has_older'))
+            if not has_older or collected >= max_messages:
                 break
             if not rows:
                 raise ValueError('Gateway returned no history cursor')
@@ -214,25 +387,11 @@ class Bridge:
 
         messages = []
         for rows in reversed(pages):
-            for row in rows:
-                role = row.get('role')
-                if role not in ('user', 'assistant'):
-                    continue
-                text = row.get('content') or row.get('text') or ''
-                tools = []
-                for part in (row.get('metadata') or {}).get('presentation') or []:
-                    if not isinstance(part, dict):
-                        continue
-                    if part.get('type') == 'thinking' and part.get('text'):
-                        tools.append({'name': 'Thinking', 'thinking': True, 'detail': part['text']})
-                    elif part.get('type') == 'tool':
-                        change = {'fileChange': part['fileChange']} if isinstance(part.get('fileChange'), dict) else {}
-                        tools.append({'name': part.get('toolName') or 'tool', 'callId': part.get('callId'),
-                                      'phase': part.get('status'), 'durationMs': part.get('durationMs'),
-                                      'result': part.get('error') or part.get('output'), **change})
-                messages.append({'id': row['id'], 'role': role, 'open': False, 'tools': tools,
-                                 'text': unwrap(text) if role == 'user' else text})
-        return [{'event': 'history', 'messages': messages}], seq
+            messages.extend(self._format_rows(rows))
+        if len(messages) > max_messages:
+            messages = messages[-max_messages:]
+            has_older = True
+        return [{'event': 'history', 'messages': messages, 'hasOlder': has_older}], seq
 
     def _open(self, sid: str | None):
         """Point at a session (None: the main chat)."""
@@ -246,15 +405,23 @@ class Bridge:
         history, seq = self._history(sid)
         with self.lock:
             self.session, self.history, self.seq = sid, history, seq
-            self._broadcast_locked({'event': 'reset'})
             for e in history:
                 self._broadcast_locked(e)
 
     def new_session(self):
-        st, j = self.gw.call('POST', '/v1/sessions', {'title': 'NexusUI chat'})
-        if st not in (200, 201):
-            raise RuntimeError('the Gateway did not open a new chat')
-        self._open((j.get('session') or {}).get('session_id'))
+        """Start a topic boundary without orphaning the owner's conversation log."""
+        st, j = self.gw.call('GET', '/v1/chat/session')
+        if st in (401, 403):
+            raise PermissionError('Gateway rejected Nexus credentials')
+        sid = (j.get('session') or {}).get('session_id') if st == 200 else None
+        if not sid:
+            raise RuntimeError('the Gateway did not return the master chat')
+        st, result = self.gw.call(
+            'POST', f'/v1/sessions/{sid}/reset', {'reason': 'user_new_topic'}
+        )
+        if st != 200 or result.get('ok') is not True:
+            raise RuntimeError(result.get('error') or 'the Gateway did not start a new topic')
+        self._open(sid)
 
     def _follow(self):
         while not self._stop.is_set():

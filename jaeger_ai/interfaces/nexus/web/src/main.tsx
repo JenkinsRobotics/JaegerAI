@@ -1,4 +1,4 @@
-import { Activity, Bot, Brain, Building2, Clapperboard, Cpu, Laptop, MessageSquare, Plug, Rss, Server, SlidersHorizontal, Sparkles, Users, Workflow, Wrench } from 'lucide-react';
+import { Activity, Bot, Brain, Building2, Clapperboard, Cpu, Laptop, MessageSquare, Plug, Rss, Server, SlidersHorizontal, Sparkles, Users, Video, Workflow, Wrench } from 'lucide-react';
 // Jaeger AI's NexusUI screen, copied from Omni's, in the NexusUI app shell (app-shell/: Aether Studio's sidebar, no header).
 // Chat: the avatar (the face it wears: Jaeger Avatar's flat face in Jaeger's own frozen look, or a pack's VRM such as
 // Vita, speaking with Jaeger Agent's Kokoro voice) beside the chat, which runs on the Gateway. The other pages are the Swift app's native surfaces (INVENTORY.md).
@@ -7,15 +7,18 @@ import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './aether-tokens.css';
 import './app.css';
-import { health, hear, interrupt, listen, loadConfig, newTopic, pending, say, sayWithImages, speakAloud, wear, type Config, type Health } from './agent.ts';
+import { health, hear, interrupt, listen, loadConfig, loadOlderHistory, newTopic, pending, say, sayWithImages, speakAloud, wear, type CameraStateEvent, type Config, type Health, type VisionObservation } from './agent.ts';
 import { attach } from './attach.ts';
 import { recordClip } from './mic.ts';
-import { empty, onEvent, sent, type AgentEvent, type Chat as ChatState } from './chat.ts';
+import { empty, onEvent, prependHistory, sent, type AgentEvent, type Chat as ChatState } from './chat.ts';
 import { useRunState } from './RunControls';
 import { Chat } from './Chat.tsx';
+import { LiveChatDock } from './LiveChatDock.tsx';
 import { Settings, Shell } from './Shell.tsx';
 import { Work } from './Work.tsx';
 import { Stage } from './Stage.tsx';
+import type { AvatarAffectEvent } from './avatarDriver.ts';
+import type { PillBotHudKind, PillBotHudOverlay } from './face/pillbot.ts';
 import { moodFor } from './mood.ts';
 import { voice } from './voice.ts';
 import { BesideChat, BrowserPane, type BrowserTarget } from './BrowserPane.tsx';
@@ -60,7 +63,6 @@ const SETTINGS_TABS: Destination[] = [
 ];
 const destinations: Destination[] = SECTIONS.flatMap(section => section.items);
 type TopicBoundary = {session: string; afterId: number; key: number; live?: {index: number; revision: number}};
-const topicStorageKey = (session: string) => 'nexus.chat.topic.' + session;
 
 function useAgent() {
   const [chat, setChat] = useState<ChatState>(empty);
@@ -71,20 +73,100 @@ function useAgent() {
   const [mic, setMic] = useState(false);
   const [pendingPics, setPendingPics] = useState<string[]>([]);
   const [mood, setMood] = useState('neutral');
-  const [avatarAction, setAvatarAction] = useState<{ id: number; move?: string; gesture?: string; emotion?: string } | null>(null);
+  const [avatarAction, setAvatarAction] = useState<{ id: number; move?: string; gesture?: string; emotion?: string; clip?: string } | null>(null);
+  const [avatarAffect, setAvatarAffect] = useState<AvatarAffectEvent | null>(null);
+  const [avatarHud, setAvatarHud] = useState<PillBotHudOverlay | null>(null);
+  const [cameraState, setCameraState] = useState<CameraStateEvent | null>(null);
+  const [visionObs, setVisionObs] = useState<VisionObservation | null>(null);
+  const [liveVoice, setLiveVoice] = useState(false);
+  const liveVoiceRef = useRef(false);
+  liveVoiceRef.current = liveVoice;
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const loadingOlderRef = useRef(false);
+  const chatRef = useRef(chat);
+  chatRef.current = chat;
   const [switchedCharacter, setSwitchedCharacter] = useState<string | null>(null);
   const [browserCommand, setBrowserCommand] = useState<{ id: number; url: string } | null>(null);
   const actionSeq = useRef(0);
+  const [historyReady, setHistoryReady] = useState(false);
   const [historyRevision, setHistoryRevision] = useState(0);
   const stopMic = useRef<(() => Promise<string>) | null>(null);
-  useEffect(() => listen((e: AgentEvent & { pcm?: string; rate?: number; move?: string; gesture?: string; emotion?: string; characterId?: string; url?: string }) => {
+  useEffect(() => listen((e: AgentEvent & { pcm?: string; rate?: number; move?: string; gesture?: string; emotion?: string; clip?: string; characterId?: string; url?: string; kind?: string; title?: string; value?: string; unit?: string; detail?: string; durationMs?: number; accent?: [number, number, number]; action?: string; awake?: boolean | null; sleeping?: boolean; camera?: string; estopLatched?: boolean; tracking?: boolean; scanning?: boolean; liveVision?: boolean; pose?: Record<string, unknown>; label?: string; frameId?: number; question?: string; ts?: number } & Partial<AvatarAffectEvent>) => {
     if (['user', 'done', 'reset'].includes(e.event ?? '')) clearStop();
     setChat(c => onEvent(c, e));
-    if (e.event === 'history') setHistoryRevision(revision => revision + 1);
+    if (e.event === 'history') {
+      setHistoryReady(true);
+      setHistoryRevision(revision => revision + 1);
+      setMood('neutral');
+    }
     if (e.event === 'avatar') {
       const nextId = ++actionSeq.current;
-      setAvatarAction({ id: nextId, move: e.move, gesture: e.gesture, emotion: e.emotion });
+      setAvatarAction({ id: nextId, move: e.move, gesture: e.gesture, emotion: e.emotion, clip: e.clip });
       if (e.emotion) setMood(e.emotion);
+    }
+    if (e.event === 'avatar_hud' && e.value) {
+      const nextId = ++actionSeq.current;
+      const rawKind = String(e.kind || 'status');
+      const kind: PillBotHudKind =
+        rawKind === 'clock' || rawKind === 'metric' || rawKind === 'timer' || rawKind === 'checkpoint'
+          ? rawKind : 'status';
+      setAvatarHud({
+        id: nextId,
+        kind,
+        title: e.title || '',
+        value: String(e.value),
+        unit: e.unit || '',
+        detail: e.detail || '',
+        accent: Array.isArray(e.accent) && e.accent.length >= 3 ? e.accent : undefined,
+        startedAt: performance.now(),
+        durationMs: Math.max(1500, Math.min(15000, Number(e.durationMs || 5200))),
+      });
+    }
+    if (e.event === 'affect') {
+      const nextId = ++actionSeq.current;
+      setAvatarAffect({
+        id: nextId,
+        valence: e.valence,
+        arousal: e.arousal,
+        certainty: e.certainty,
+        objective: e.objective,
+        emotion: e.emotion,
+        eyebrow_flash: e.eyebrow_flash,
+        micro_expression: e.micro_expression,
+        head_tilt: e.head_tilt,
+        nod: e.nod,
+        eye_contact_lock: e.eye_contact_lock,
+      });
+    }
+    if (e.event === 'camera_state') {
+      setCameraState({
+        action: e.action,
+        awake: e.awake,
+        sleeping: e.sleeping,
+        camera: e.camera,
+        estopLatched: e.estopLatched,
+        tracking: e.tracking,
+        scanning: e.scanning,
+        liveVision: e.liveVision,
+        pose: e.pose as CameraStateEvent['pose'],
+        ts: e.ts ?? Date.now() / 1000,
+      });
+    }
+    if (e.event === 'vision_obs' && e.label) {
+      setVisionObs({
+        label: e.label,
+        frameId: e.frameId,
+        question: e.question,
+        ts: e.ts ?? Date.now() / 1000,
+      });
+    }
+    if (e.event === 'assistant' && e.text && liveVoiceRef.current) {
+      const cleanReply = e.text.replace(/\s*\[(laugh|laughs|chuckle|giggle|sigh|gasp)\]\s*/gi, ' ').trim();
+      if (cleanReply) {
+        void speakAloud(cleanReply.slice(0, 1200)).then(res => {
+          if (res.pcm) speaker.play(res.pcm, res.rate || 24000);
+        }).catch(() => {});
+      }
     }
     if (e.event === 'character' && e.characterId) {
       setSwitchedCharacter(e.characterId);
@@ -100,7 +182,7 @@ function useAgent() {
       if (/\[(laugh|giggle)/i.test(e.text ?? '')) setMood('laughing');   // Kokoro plays a recorded laugh for these
       void speaker.idle().then(() => setMood('neutral'));
     }
-    if (e.event && !['history', 'thinking', 'delta', 'assistant', 'user', 'reset', 'voice'].includes(e.event))
+    if (e.event && !['history', 'thinking', 'delta', 'assistant', 'user', 'reset', 'voice', 'affect'].includes(e.event))
       setSeen(s => (s[0]?.kind === e.event && s[0]?.text === (e.text ?? '') ? s   // one line per stretch of thinking, not per token
         : [{ at: new Date().toLocaleTimeString(), kind: e.event!, text: e.text ?? '' }, ...s].slice(0, 80)));
   }), []);
@@ -108,9 +190,10 @@ function useAgent() {
   const send = (text: string, pics?: string[]) => {
     clearStop();
     const all = pics?.length ? pics : pendingPics;
-    if (!chat.busy) setChat(c => sent(c, text, all.length ? all : undefined));
+    const outgoing = text.trim() || (all.length ? 'Please inspect the attached image(s).' : '');
+    if (!chat.busy) setChat(c => sent(c, outgoing, all.length ? all : undefined));
 
-    return (all.length ? sayWithImages(text, all) : say(text)).then(result => {
+    return (all.length ? sayWithImages(outgoing, all) : say(outgoing)).then(result => {
       if (all.length) setPendingPics(current => current.filter(pic => !all.includes(pic)));
       return result;
     }).catch(e => {
@@ -122,11 +205,34 @@ function useAgent() {
     setChat(c => ({ ...c, busy: true, status: 'Hearing you' }));
     hear(pcm).then(t => { if (!t) note('nothing was heard'); }, e => note(e.message));
   };
+  const loadOlder = async (): Promise<boolean> => {
+    if (loadingOlderRef.current) return false;
+    const cur = chatRef.current;
+    if (!cur.hasOlder) return false;
+    const firstWithId = cur.messages.find(m => typeof m.id === 'number');
+    if (!firstWithId?.id) return false;
+    loadingOlderRef.current = true;
+    setLoadingOlder(true);
+    try {
+      const page = await loadOlderHistory(firstWithId.id);
+      if (page.ok && Array.isArray(page.messages)) {
+        setChat(c => prependHistory(c, page.messages, Boolean(page.hasOlder)));
+        return page.messages.length > 0;
+      }
+      return false;
+    } catch {
+      return false;
+    } finally {
+      loadingOlderRef.current = false;
+      setLoadingOlder(false);
+    }
+  };
   return {
-    chat, seen, mic, mood, avatarAction, switchedCharacter, browserCommand, send, historyRevision, pendingPics, dropPic: (i: number) => setPendingPics(p => p.filter((_, k) => k !== i)),
+    chat, seen, mic, mood, avatarAction, avatarAffect, avatarHud, cameraState, visionObs, liveVoice, setLiveVoice, loadingOlder, loadOlder, switchedCharacter, browserCommand, send, historyReady, historyRevision, pendingPics, dropPic: (i: number) => setPendingPics(p => p.filter((_, k) => k !== i)),
     stopNotice,
     stop: async () => {
       speaker.stop();
+      setMood('neutral');
       const version = ++stopVersion.current;
       setStopNotice('Requesting stop…');
       try {
@@ -141,7 +247,13 @@ function useAgent() {
       }
     },
     file: async (f: File) => {
-      const got = await attach(f).catch(() => []);
+      let got: Awaited<ReturnType<typeof attach>>;
+      try {
+        got = await attach(f);
+      } catch (err) {
+        note(`${f.name || 'photo'}: ${(err as Error).message || 'could not process attachment'}`);
+        return;
+      }
       const clip = got.find(a => a.kind === 'sound');
       if (clip) { heard(clip.data); return; }
       const pics = got.filter(a => a.kind === 'picture').map(a => a.data);
@@ -207,6 +319,7 @@ function App() {
   const [macTab, setMacTab] = useState('monitor');
   const [settingsTab, setSettingsTab] = useState('workspace');
   const [browserOpen, setBrowserOpen] = useState(false);
+  const [liveDockOpen, setLiveDockOpen] = useState(false);
   const [browserTarget, setBrowserTarget] = useState<BrowserTarget | null>(null);
   const [reference, setReference] = useState<BrowserTarget | null>(null);
   const [chatJump, setChatJump] = useState<{messageId: number; request: number} | null>(null);
@@ -223,14 +336,10 @@ function App() {
   const [topicPending, setTopicPending] = useState(false);
   const [topicError, setTopicError] = useState('');
   const changingTopic = useRef(false);
-  useEffect(() => {
-    if (!session || PILL) return;
-    try {
-      const saved = JSON.parse(localStorage.getItem(topicStorageKey(session)) ?? 'null');
-      setTopic(saved && Number.isSafeInteger(saved.afterId) && Number.isSafeInteger(saved.key)
-        ? {session, afterId: saved.afterId, key: saved.key} : null);
-    } catch { setTopic(null); }
-  }, [session]);
+  // A topic boundary is a transient view created only by an explicit click on
+  // New topic. Persisting it made a reload/reconnect (especially through the
+  // Tailscale browser route) reopen the new-topic view without another click.
+  useEffect(() => { setTopic(null); }, [session]);
 
   async function startTopic() {
     if (!session || changingTopic.current || a.chat.busy || a.mic || run.active || run.queue.length) return;
@@ -244,7 +353,6 @@ function App() {
       const afterId = a.chat.messages.reduce((latest, message) => Math.max(latest, message.id ?? 0), resetId);
       const key = Date.now();
       setTopic({session, afterId, key, live: {index, revision}});
-      try { localStorage.setItem(topicStorageKey(session), JSON.stringify({afterId, key})); } catch { /* Optional view preference. */ }
     } catch (error) {
       setTopicError((error as Error).message);
     } finally {
@@ -259,6 +367,12 @@ function App() {
   useEffect(() => {
     if (a.browserCommand?.url) openBeside(a.browserCommand.url);
   }, [a.browserCommand]);
+  useEffect(() => {
+    if (a.cameraState?.awake === true || a.cameraState?.liveVision === true) {
+      setLiveDockOpen(true);
+      setPage('chat');
+    }
+  }, [a.cameraState]);
   useEffect(() => {
     const onMessage = (ev: MessageEvent) => {
       const data = ev.data;
@@ -340,7 +454,21 @@ function App() {
     speaker.play(res.pcm, res.rate || 24000);
     await speaker.idle();
   };
-  const chat = <Chat reference={reference} clearReference={setReference} name={face.name} chat={a.chat} suggestions={cfg.suggestions} mic={a.mic} compact={PILL}
+  const livePanel = !PILL ? (
+    <LiveChatDock
+      open={liveDockOpen}
+      onClose={() => setLiveDockOpen(false)}
+      cameraEvent={a.cameraState}
+      observation={a.visionObs}
+      liveVoice={a.liveVoice}
+      onToggleLiveVoice={() => a.setLiveVoice(v => !v)}
+      mic={a.mic}
+      onMic={a.toggleMic}
+      busy={a.chat.busy}
+    />
+  ) : null;
+  const chat = <Chat reference={reference} clearReference={setReference} name={face.name} chat={a.chat} session={session} suggestions={cfg.suggestions} mic={a.mic} compact={PILL}
+    historyReady={a.historyReady} onLoadOlder={a.loadOlder} loadingOlder={a.loadingOlder} livePanel={livePanel}
     topic={topicView} topicPending={topicPending} topicError={topicError} chatJump={chatJump} onChatJumpHandled={setChatJump}
     coachingDraft={coachingDraft} clearCoachingDraft={setCoachingDraft}
     run={run} stopNotice={a.stopNotice} pendingPics={a.pendingPics} onDropPic={a.dropPic}
@@ -366,7 +494,7 @@ function App() {
   // Unmount Stage completely when avatarPosition is 'hidden' so zero Metal/WebGL GPU resources are consumed!
   const stage = avatarPosition !== 'hidden' ? (
     <section className="pane stage avatar">
-      <Stage look={face} mood={a.mood} level={speaker.level} playing={speaker.current} action={a.avatarAction} maxFps={effectiveVrmFps} />
+      <Stage look={face} mood={a.mood} level={speaker.level} vowels={speaker.vowels} playing={speaker.current} action={a.avatarAction} affect={a.avatarAffect} hud={a.avatarHud} maxFps={effectiveVrmFps} degraded={sysSummary?.pressure === 'high' || sysSummary?.pressure === 'critical'} offline={h !== null && !h.ready} />
       <div className="voice-line"><span className={`dot ${h?.voice && !h.voice.startsWith('no voice') ? 'ok' : ''}`} />{h?.voice ?? 'Voice: —'}</div>
     </section>
   ) : null;
@@ -458,12 +586,27 @@ function App() {
                 disabled={!session || topicPending || a.chat.busy || a.mic || run.active || run.queue.length > 0}>
                 {topicPending ? 'Starting…' : 'New topic'}
               </button>
+              <button
+                className={`ghost workspace-live-btn${liveDockOpen || a.cameraState?.awake || a.liveVoice ? ' active' : ''}`}
+                type="button"
+                aria-pressed={liveDockOpen}
+                title="Live camera stream, visual identification, gimbal follow & Live Voice chat"
+                onClick={() => setLiveDockOpen(o => !o)}
+              >
+                <Video size={14} aria-hidden="true" />
+                <span>Live</span>
+                {(a.cameraState?.awake || a.liveVoice) ? <span className="live-dot on" aria-hidden="true" /> : null}
+              </button>
               <div className="avatar-position" role="group" aria-label="Avatar controls">
                 <span>Avatar</span>
                 <select aria-label="Active character" value={worn || 'jaeger'} onChange={event => onWear(event.target.value)}>
-                  {(charChoices.length ? charChoices : cfg.faces.map(f => ({ id: f.id, name: f.name, kind: f.kind }))).map(c => (
-                    <option key={c.id} value={c.id}>{c.name}</option>
-                  ))}
+                  {(() => {
+                    const base = charChoices.length ? [...charChoices] : cfg.faces.map(f => ({ id: f.id, name: f.name, kind: f.kind }));
+                    for (const f of cfg.faces) {
+                      if (!base.some(c => c.id === f.id)) base.push({ id: f.id, name: f.name, kind: f.kind });
+                    }
+                    return base.map(c => <option key={c.id} value={c.id}>{c.name}</option>);
+                  })()}
                 </select>
                 <select aria-label="Avatar position" value={avatarPosition} onChange={event => {
                   const position = event.target.value;

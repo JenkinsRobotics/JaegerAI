@@ -1521,8 +1521,8 @@ class DecisionRouter:
                             "type": "choice",
                             "instructions": "Choose which model tier should handle this user request.",
                             "criteria": {
-                                "local": "Simple greeting, quick factual lookup, short summary, unit conversion, or routine local task",
-                                "cloud": "Complex architecture, deep technical analysis, formal proof, security audit, or multi-service debugging",
+                                "local": "Greeting, quick factual question, simple math, brainstorming or ideas, short list or summary, or routine personal Mac/Mail/Notes/Reminders task",
+                                "cloud": "Complex software architecture, multi-file refactoring, deep technical analysis, formal proof, security audit, or multi-service debugging",
                             },
                         }
                     },

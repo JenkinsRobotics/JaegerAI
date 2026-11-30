@@ -8,6 +8,7 @@ import { drawFx } from './rig.js';
 import { moveNow, MOVES, STANCE } from './motion.js';
 import { AnimeChar, TIMING } from './render-anime.js';
 import { faceShapes, humanBone, MORPHS, EXPRESSIONS, ACTING, CAMERA } from './model-map.js';
+import { loadRetargetedClip } from './vrma.js';
 import { Mood, drawMarks } from './anime-fx.js';
 
 const FLAT = 0.6, FOV = 14, LIGHT = new THREE.Vector3(-0.28, 0.5, 0.82).normalize();
@@ -174,7 +175,33 @@ export class VrmChar {
     this.wrist = [{ p: null, v: V() }, { p: null, v: V() }];
     this.hand = [{ f: [0, -1, 0], open: 0, fist: 0 }, { f: [0, -1, 0], open: 0, fist: 0 }];
     this.zoom = 1; this.zoomV = 0; this.shake = 0; this.seenEmotion = 'neutral'; this.full = 0; this.turn = 0; this.turnTo = 0; this.fullLock = false;
+    this.clipMixer = null; this.clipAction = null;
     this.loaded = this.load(url);
+  }
+
+  /** Play any universal .vrma or Mixamo .fbx motion clip retargeted onto this VRM, keeping facial rig & spring bones live. */
+  async playClip(url, { loop = true, fadeIn = 0.25 } = {}) {
+    await this.loaded;
+    if (!this.m?.vrm) return false;
+    const clip = await loadRetargetedClip(url, this.m.vrm);
+    if (!clip) return false;
+    this.clipMixer ??= new THREE.AnimationMixer(this.m.root);
+    const next = this.clipMixer.clipAction(clip);
+    next.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, loop ? Infinity : 1);
+    next.clampWhenFinished = !loop;
+    next.reset();
+    if (this.clipAction && this.clipAction !== next) this.clipAction.crossFadeTo(next, fadeIn, false);
+    else next.fadeIn(fadeIn);
+    next.play();
+    this.clipAction = next;
+    return true;
+  }
+
+  stopClip(fadeOut = 0.25) {
+    if (this.clipAction) {
+      this.clipAction.fadeOut(fadeOut);
+      this.clipAction = null;
+    }
   }
 
   // Resolves with the model's own name, author and licence, as data for the page to show.
@@ -258,12 +285,13 @@ export class VrmChar {
     if (!irisBox.n.isEmpty()) irisBox.n.getCenter(this.U.uIrisN.value);
     const eyeAt = b => b.isEmpty() ? null : root.localToWorld(b.getCenter(V())).sub(center);
     const eyes = [eyeAt(irisBox.p) ?? V(-size.x * 0.2, 0, size.x * 0.4), eyeAt(irisBox.n) ?? V(size.x * 0.2, 0, size.x * 0.4)];
-    // Bind face shapes to morph targets by name, with the VRM's standard expressions as a fallback.
+    // Bind face shapes to morph targets by name, with VRM 1.0 + legacy VRM 0.x standard expressions as fallbacks.
     const binds = {};
     for (const shape of Object.keys(MORPHS)) {
       const morphs = [];
       for (const mesh of meshes) if (mesh.morphTargetDictionary) for (const [name, i] of Object.entries(mesh.morphTargetDictionary)) if (MORPHS[shape].test(name)) morphs.push([mesh, i]);
-      const expr = !morphs.length && EXPRESSIONS[shape] && vrm?.expressionManager?.getExpression(EXPRESSIONS[shape]) ? EXPRESSIONS[shape] : null;
+      const aliases = Array.isArray(EXPRESSIONS[shape]) ? EXPRESSIONS[shape] : EXPRESSIONS[shape] ? [EXPRESSIONS[shape]] : [];
+      const expr = !morphs.length ? aliases.find(a => vrm?.expressionManager?.getExpression(a)) ?? null : null;
       if (morphs.length || expr) binds[shape] = { morphs, expr };
     }
 
@@ -525,6 +553,7 @@ export class VrmChar {
     this.turn += (this.turnTo - this.turn) * (1 - Math.exp(-dt * 8));   // the view buttons turn her, and a spin adds to that
     const Qt = new THREE.Quaternion().setFromAxisAngle(Y_AXIS, spin + this.turn);
     m.root.rotation.y = m.baseYaw + spin + this.turn; m.root.position.copy(shift);
+    if (this.clipMixer && this.clipAction) this.clipMixer.update(h);
     if (m.vrm) m.vrm.update(h); else m.hum.update();
     for (const b of Object.values(m.binds)) for (const [mesh, i] of b.morphs) mesh.morphTargetInfluences[i] = 0;
     for (const [k, b] of Object.entries(m.binds)) for (const [mesh, i] of b.morphs) mesh.morphTargetInfluences[i] += shapes[k];

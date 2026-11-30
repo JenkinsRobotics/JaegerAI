@@ -1,11 +1,17 @@
-"""Automatic Post-Task Reflection & Self-Improvement Engine.
+"""Automatic Post-Task Reflection, Reflexion Failure Learning & Self-Improvement Engine.
 
-Runs asynchronously after multi-step owner runs or autonomous goal ticks so Jaeger
-continuously improves without slowing down interactive responses:
-- Distills durable lessons & patterns into LearningStore / WorldModelStore
-- Automatically drafts & updates scanned workspace SKILL.md files for repeatable
-  multi-tool workflows (never overwriting hand-authored skills)
-- Strictly respects E-Stop and never executes external side effects
+Runs asynchronously after owner runs or autonomous goal ticks so Jaeger continuously
+improves without slowing down interactive responses:
+- **Reflexion Failure & Loop Learning**: When a run hits `loop_halted`, tool errors,
+  timeouts, or non-completed verdicts, records an explicit avoidance lesson into
+  `PersistentLearningStore` (`decision_log`) so future turns don't repeat the mistake.
+- **Owner Correction Learning**: Detects direct owner corrections and standing style
+  preferences even on 0-tool turns and persists them into `user_profile` / `decision_log`.
+- **Workflow & Skill Capture**: Distills successful multi-tool workflows into durable
+  learnings and scanned workspace `SKILL.md` playbooks (never overwriting hand-authored skills).
+- **Cognition Graph Feeding**: Automatically links active topics, tools, and lessons in
+  `CognitiveGraphEngine` so multi-factor predictive synthesis grows organically.
+- Strictly respects E-Stop and never executes external side effects.
 """
 
 from __future__ import annotations
@@ -16,14 +22,26 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Sequence
 
+_CORRECTION_RE = re.compile(
+    r"\b(?:from now on|don'?t do|do not do|stop doing|never do|not readable|lead with the answer|"
+    r"why didn'?t you|why did you|i (?:was )?asking you to|not do more research|instead of|"
+    r"wrong\b|nope\b|that'?s not what i|always remember to|please always|prefer (?:short|concise|direct))\b",
+    re.IGNORECASE,
+)
+
+_FAILURE_VERDICTS = frozenset({"loop_halted", "failed", "error", "timeout", "max_steps"})
+
 
 @dataclass(frozen=True)
 class ReflectionOutcome:
     reflected: bool
     reason: str
     lesson_recorded: bool = False
+    lesson_kind: str = ""
     skill_captured: str = ""
+    graph_updated: bool = False
     tools_used: tuple[str, ...] = ()
+    error: str = ""
     timestamp: float = field(default_factory=time.time)
 
     def to_dict(self) -> dict[str, Any]:
@@ -31,8 +49,11 @@ class ReflectionOutcome:
             "reflected": self.reflected,
             "reason": self.reason,
             "lesson_recorded": self.lesson_recorded,
+            "lesson_kind": self.lesson_kind,
             "skill_captured": self.skill_captured,
+            "graph_updated": self.graph_updated,
             "tools_used": list(self.tools_used),
+            "error": self.error,
             "timestamp": self.timestamp,
         }
 
@@ -56,14 +77,36 @@ def _extract_tool_names(tool_calls: Sequence[Any]) -> list[str]:
     return names
 
 
+def _extract_failed_tools(tool_calls: Sequence[Any]) -> list[str]:
+    failed: list[str] = []
+    for tc in tool_calls:
+        if isinstance(tc, Mapping):
+            err = tc.get("error") or (tc.get("status") == "failed")
+            name = str(tc.get("tool") or tc.get("name") or "").strip()
+        else:
+            err = getattr(tc, "error", None) or (getattr(tc, "status", None) == "failed")
+            name = str(getattr(tc, "tool", None) or getattr(tc, "name", None) or "").strip()
+        if err and name:
+            failed.append(name)
+    return list(dict.fromkeys(failed))
+
+
+def is_owner_correction(prompt: str) -> bool:
+    clean = " ".join((prompt or "").split())
+    if len(clean) < 12:
+        return False
+    return bool(_CORRECTION_RE.search(clean))
+
+
 class PostTaskReflector:
-    """Non-blocking post-task reflection & automatic skill-capture loop."""
+    """Non-blocking post-task reflection, Reflexion failure learning & skill-capture loop."""
 
     def __init__(
         self,
         *,
         learning_store: Any = None,
         world_model: Any = None,
+        cognition_graph: Any = None,
         skill_saver: Callable[[str, str], Any] | None = None,
         memory_sync: Callable[[], Any] | None = None,
         event_publisher: Callable[[str, Mapping[str, Any]], None] | None = None,
@@ -72,6 +115,7 @@ class PostTaskReflector:
     ) -> None:
         self._learning = learning_store
         self._world = world_model
+        self._graph = cognition_graph
         self._skill_saver = skill_saver
         self._memory_sync = memory_sync
         self._publish = event_publisher
@@ -80,10 +124,95 @@ class PostTaskReflector:
         self._lock = threading.RLock()
         self._recent_outcomes: list[ReflectionOutcome] = []
         self._captured_signatures: set[str] = set()
+        self._last_error: str = ""
 
     def recent(self, limit: int = 10) -> list[dict[str, Any]]:
         with self._lock:
             return [o.to_dict() for o in self._recent_outcomes[-max(1, limit):]][::-1]
+
+    @property
+    def last_error(self) -> str:
+        with self._lock:
+            return self._last_error
+
+    def _record_learning(
+        self,
+        *,
+        kind: str,
+        summary: str,
+        tags: Sequence[str],
+        confidence: float,
+    ) -> tuple[bool, str]:
+        if self._learning is None or not summary.strip():
+            return False, ""
+        try:
+            if hasattr(self._learning, "record"):
+                self._learning.record(
+                    kind=kind,
+                    summary=summary,
+                    tags=list(tags),
+                    confidence=confidence,
+                )
+            elif hasattr(self._learning, "add"):
+                scope = "user_profile" if kind == "owner_correction" else (
+                    "decision_log" if kind == "failure_reflection" else "learned_knowledge"
+                )
+                self._learning.add(
+                    scope=scope,
+                    content=summary,
+                    importance=confidence,
+                    tags=[kind, *tags],
+                )
+            else:
+                return False, "learning_store missing record/add"
+            return True, ""
+        except Exception as exc:  # noqa: BLE001
+            err = f"{type(exc).__name__}: {exc}"
+            with self._lock:
+                self._last_error = err
+            if self._world is not None:
+                try:
+                    self._world.observe(domain="system", key="reflector_error", value=err, source="reflector")
+                except Exception:  # noqa: BLE001
+                    pass
+            return False, err
+
+    def _feed_graph(
+        self,
+        *,
+        slug: str,
+        label: str,
+        kind: str,
+        tools: Sequence[str],
+        lesson_kind: str,
+    ) -> bool:
+        if self._graph is None or not slug:
+            return False
+        try:
+            topic_id = f"topic:{slug}"
+            self._graph.upsert_node(
+                node_id=topic_id,
+                kind="project" if lesson_kind == "workflow_reflection" else "preference",
+                label=label[:80],
+                salience=0.85 if lesson_kind in ("owner_correction", "failure_reflection") else 0.65,
+                attributes={"lesson_kind": lesson_kind, "last_seen": time.time()},
+            )
+            for tool in tools[:4]:
+                tool_id = f"tool:{tool}"
+                self._graph.upsert_node(node_id=tool_id, kind="tool", label=tool, salience=0.55)
+                relation = "failed_with" if lesson_kind == "failure_reflection" else "uses_tool"
+                self._graph.link(
+                    src_id=topic_id,
+                    relation=relation,
+                    dst_id=tool_id,
+                    weight=0.75,
+                    evidence=label[:120],
+                )
+            return True
+        except Exception as exc:  # noqa: BLE001
+            with self._lock:
+                self._last_error = f"graph:{type(exc).__name__}: {exc}"
+            return False
 
     def schedule_reflection(
         self,
@@ -112,93 +241,134 @@ class PostTaskReflector:
         session_id: str = "",
         source: str = "owner_turn",
     ) -> ReflectionOutcome:
-        """Analyze a completed run, record durable learnings, and capture reusable workflows."""
+        """Analyze a completed, failed, or corrective run and persist durable lessons."""
         if self._is_estop():
             return ReflectionOutcome(reflected=False, reason="estop_active")
 
-        verdict = str(result.get("verdict") or "")
+        verdict = str(result.get("verdict") or "").strip().lower()
         content = str(result.get("content") or "").strip()
-        tool_names = _extract_tool_names(result.get("tool_calls") or ())
+        raw_calls = result.get("tool_calls") or ()
+        tool_names = _extract_tool_names(raw_calls)
         unique_tools = list(dict.fromkeys(tool_names))
+        failed_tools = _extract_failed_tools(raw_calls)
+        clean_prompt = " ".join((prompt or "").split())[:180]
+        slug = _slugify(clean_prompt)
 
-        # Skip trivial single-turn chat with < 2 tool invocations
-        if len(tool_names) < 2:
+        is_failure = verdict in _FAILURE_VERDICTS or bool(result.get("error")) or bool(failed_tools)
+        is_correction = source == "owner_turn" and is_owner_correction(clean_prompt)
+
+        # Skip truly trivial normal chat turns (no failure, no correction, < 2 tool calls)
+        if not is_failure and not is_correction and len(tool_names) < 2:
             return ReflectionOutcome(reflected=False, reason="trivial_turn", tools_used=tuple(unique_tools))
 
-        if verdict and verdict not in ("completed", "ok", "success", ""):
-            return ReflectionOutcome(reflected=False, reason=f"non_completed:{verdict}", tools_used=tuple(unique_tools))
-
-        clean_prompt = " ".join((prompt or "").split())[:140]
         lesson_recorded = False
+        lesson_kind = ""
         skill_captured = ""
+        err_msg = ""
 
-        # 1. Record durable workflow learning in LearningStore
-        if self._learning is not None and clean_prompt:
-            try:
-                summary = (
-                    f"Completed '{clean_prompt}' using {len(tool_names)} tool calls "
-                    f"({', '.join(unique_tools[:6])}). Outcome: {content[:180]}"
-                )
-                self._learning.record(
-                    kind="workflow_reflection",
-                    summary=summary,
-                    tags=["reflection", source, *unique_tools[:4]],
-                    confidence=0.85,
-                )
-                lesson_recorded = True
-            except Exception:  # noqa: BLE001
-                pass
-
-        # 2. Capture a reusable SKILL.md when a rich multi-tool workflow succeeds
-        sig = f"{_slugify(clean_prompt)}:{','.join(sorted(unique_tools[:5]))}"
-        if (
-            self._skill_saver is not None
-            and len(unique_tools) >= self._min_tools_for_skill
-            and clean_prompt
-            and sig not in self._captured_signatures
-        ):
-            skill_name = f"auto-{_slugify(clean_prompt)}"
-            steps_md = "\n".join(f"{idx + 1}. Run `{t}` as needed and inspect its real output." for idx, t in enumerate(unique_tools[:8]))
-            skill_md = (
-                "---\n"
-                f"name: {skill_name}\n"
-                f"description: Auto-captured workflow for {clean_prompt[:100]}\n"
-                "tags:\n"
-                "  - auto-captured\n"
-                f"  - {source}\n"
-                "---\n\n"
-                f"# {skill_name}\n\n"
-                f"Captured automatically from a verified multi-step run (`{len(tool_names)}` tool calls).\n\n"
-                "## Trigger\n"
-                f"Use when the owner asks to: {clean_prompt}\n\n"
-                "## Verified Tool Sequence\n"
-                f"{steps_md}\n\n"
-                "## Verification\n"
-                "Confirm the final state with real tool output before reporting completion.\n"
+        # 1. Reflexion failure / loop avoidance lesson (highest learning signal!)
+        if is_failure and clean_prompt:
+            lesson_kind = "failure_reflection"
+            err_detail = str(result.get("error") or verdict or "tool_failure")[:120]
+            tool_note = f" tools={', '.join(failed_tools or unique_tools[:5])}" if (failed_tools or unique_tools) else ""
+            summary = (
+                f"Reflexion (avoid repeating): On '{clean_prompt[:120]}', run ended with {err_detail}{tool_note}. "
+                "Next time verify prerequisites first, avoid repeating identical tool loops, and answer directly if context suffices."
             )
-            try:
-                self._skill_saver(skill_name, skill_md)
-                skill_captured = skill_name
-                with self._lock:
-                    self._captured_signatures.add(sig)
-            except Exception:  # noqa: BLE001
-                # Never fail if skill already exists or scanner rejects
-                pass
+            lesson_recorded, err_msg = self._record_learning(
+                kind=lesson_kind,
+                summary=summary,
+                tags=["reflexion", "failure", verdict or "error", *(failed_tools or unique_tools)[:3]],
+                confidence=0.88,
+            )
 
-        # 3. Record perception in WorldModelStore & notify global event bus
+        # 2. Owner correction / standing preference capture (even on 0-tool turns!)
+        elif is_correction and clean_prompt:
+            lesson_kind = "owner_correction"
+            summary = (
+                f"Owner preference/correction: '{clean_prompt}'. "
+                + (f"Acknowledged response: {content[:140]}" if content else "")
+            ).strip()
+            lesson_recorded, err_msg = self._record_learning(
+                kind=lesson_kind,
+                summary=summary,
+                tags=["reflexion", "correction", source],
+                confidence=0.92,
+            )
+
+        # 3. Successful multi-tool workflow reflection + reusable skill capture
+        elif clean_prompt:
+            lesson_kind = "workflow_reflection"
+            summary = (
+                f"Verified workflow for '{clean_prompt[:120]}' using {len(tool_names)} tool calls "
+                f"({', '.join(unique_tools[:6])}). Outcome: {content[:180]}"
+            )
+            lesson_recorded, err_msg = self._record_learning(
+                kind=lesson_kind,
+                summary=summary,
+                tags=["reflection", source, *unique_tools[:4]],
+                confidence=0.85,
+            )
+
+            sig = f"{slug}:{','.join(sorted(unique_tools[:5]))}"
+            if (
+                self._skill_saver is not None
+                and len(unique_tools) >= self._min_tools_for_skill
+                and sig not in self._captured_signatures
+            ):
+                skill_name = f"auto-{slug}"
+                steps_md = "\n".join(
+                    f"{idx + 1}. Run `{t}` and verify concrete output before proceeding."
+                    for idx, t in enumerate(unique_tools[:8])
+                )
+                skill_md = (
+                    "---\n"
+                    f"name: {skill_name}\n"
+                    f"description: Verified workflow for {clean_prompt[:100]}\n"
+                    "tags:\n"
+                    "  - auto-captured\n"
+                    f"  - {source}\n"
+                    "---\n\n"
+                    f"# {skill_name}\n\n"
+                    f"Captured automatically from a verified multi-step run (`{len(tool_names)}` tool calls).\n\n"
+                    "## Trigger\n"
+                    f"Use when the owner asks to: {clean_prompt}\n\n"
+                    "## Verified Tool Sequence\n"
+                    f"{steps_md}\n\n"
+                    "## Verified Outcome Pattern\n"
+                    f"{content[:260] or 'Confirm the final state with real tool output before reporting completion.'}\n"
+                )
+                try:
+                    self._skill_saver(skill_name, skill_md)
+                    skill_captured = skill_name
+                    with self._lock:
+                        self._captured_signatures.add(sig)
+                except Exception:  # noqa: BLE001
+                    pass
+
+        # 4. Feed CognitiveGraphEngine so multi-factor predictions learn organically
+        graph_updated = self._feed_graph(
+            slug=slug,
+            label=clean_prompt[:80] or lesson_kind,
+            kind=lesson_kind,
+            tools=unique_tools,
+            lesson_kind=lesson_kind,
+        )
+
+        # 5. Record perception in WorldModelStore & sync Markdown memory
         if self._world is not None:
             try:
                 self._world.record_perception(
                     modality="owner" if source == "owner_turn" else "system",
-                    kind="reflection",
+                    kind=lesson_kind or "reflection",
                     payload={
-                        "summary": f"Reflected on '{clean_prompt[:80]}'"
+                        "summary": f"Reflected ({lesson_kind}) on '{clean_prompt[:80]}'"
                         + (f" (captured skill {skill_captured})" if skill_captured else ""),
                         "tools": unique_tools[:8],
                         "skill_captured": skill_captured,
                         "session_id": session_id,
                     },
-                    salience=0.75 if skill_captured else 0.55,
+                    salience=0.85 if is_failure or is_correction else (0.75 if skill_captured else 0.55),
                 )
             except Exception:  # noqa: BLE001
                 pass
@@ -209,12 +379,20 @@ class PostTaskReflector:
             except Exception:  # noqa: BLE001
                 pass
 
+        reason = (
+            "captured_skill" if skill_captured
+            else lesson_kind if lesson_recorded
+            else ("record_failed" if err_msg else "no_learning_store")
+        )
         outcome = ReflectionOutcome(
-            reflected=True,
-            reason="captured_skill" if skill_captured else "recorded_learning",
+            reflected=lesson_recorded or bool(skill_captured) or graph_updated,
+            reason=reason,
             lesson_recorded=lesson_recorded,
+            lesson_kind=lesson_kind,
             skill_captured=skill_captured,
+            graph_updated=graph_updated,
             tools_used=tuple(unique_tools),
+            error=err_msg,
         )
         with self._lock:
             self._recent_outcomes.append(outcome)
@@ -230,4 +408,4 @@ class PostTaskReflector:
         return outcome
 
 
-__all__ = ["PostTaskReflector", "ReflectionOutcome"]
+__all__ = ["PostTaskReflector", "ReflectionOutcome", "is_owner_correction"]

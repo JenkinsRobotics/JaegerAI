@@ -16,24 +16,59 @@ from __future__ import annotations
 
 import base64
 import http.client
+import hmac
 import io
 import json
 import os
 import queue
+import secrets
 import shutil
 import subprocess
+import sys
 import threading
 import urllib.error
 import urllib.request
 import wave
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
-from . import faces, shell
+from . import faces, shell, spellcheck
 
 SCREEN = Path(os.environ.get('JAEGER_NEXUS_SCREEN') or Path.home() / '.cache/jaeger/nexus-ui/dist')   # outside the repo (Golden Rule 1)
-KEEP = 15   # seconds between keep-alives on the event stream
+KEEP = 10   # seconds between JSON heartbeats on the event stream (keeps mobile/Tailscale SSE watchdog live)
+
+
+class _NexusHTTPServer(ThreadingHTTPServer):
+    """High-backlog threaded HTTP server so parallel Tailscale/HTTP2 asset bursts never TCP-reset."""
+    request_queue_size = 128
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+def _running_as_native_app() -> bool:
+    return '.app/Contents/MacOS/' in str(Path(sys.executable))
+
+
+def _native_token_path() -> Path:
+    state = Path(os.environ.get('JAEGER_STATE_DIR') or Path.home() / '.jaeger').expanduser()
+    return state / 'run/nexus-native.token'
+
+
+def _issue_native_token() -> str | None:
+    """Create a per-launch secret only when Nexus is hosted by Jaeger AI.app."""
+    if not _running_as_native_app():
+        return None
+    token = secrets.token_urlsafe(32)
+    path = _native_token_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, token.encode('ascii'))
+    finally:
+        os.close(fd)
+    os.chmod(path, 0o600)
+    return token
 
 
 def wav(pcm: bytes, rate: int = 16000) -> bytes:
@@ -46,9 +81,9 @@ def wav(pcm: bytes, rate: int = 16000) -> bytes:
 class Screen:
     def __init__(self, bridge, actions: shell.Actions, config: dict, port: int = 0):
         self.bridge, self.actions, self.config = bridge, actions, config
+        self.native_token = _issue_native_token()
         self.pending: dict | None = None   # NotificationDestination's one-slot mailbox
-        self.http = ThreadingHTTPServer(('127.0.0.1', port), self._handler())
-        self.http.daemon_threads = True
+        self.http = _NexusHTTPServer(('127.0.0.1', port), self._handler())
 
     @property
     def url(self):
@@ -167,6 +202,39 @@ class Screen:
                 if path == '/ui/config': return self._json(screen.config)
                 if path == '/health': return self._json(screen.health())
                 if path == '/agent/events': return self._events()
+                if path == '/agent/history':
+                    qs = parse_qs(urlparse(self.path).query)
+                    raw_before = (qs.get('before_id') or [''])[0].strip()
+                    try:
+                        before_id = int(raw_before)
+                    except ValueError:
+                        return self._json({'ok': False, 'error': 'before_id integer required'}, 400)
+                    try:
+                        return self._json(screen.bridge.history_page(before_id))
+                    except (RuntimeError, OSError, ValueError) as exc:
+                        return self._json({'ok': False, 'error': str(exc)}, 503)
+                if path.startswith('/agent/upload/'):
+                    rel = path.removeprefix('/agent/upload/').strip('/')
+                    parts = rel.split('/')
+                    if len(parts) != 2 or any(p in ('', '.', '..') or '/' in p or '\\' in p for p in parts):
+                        return self._json({'error': 'Invalid upload path'}, 400)
+                    uploads_root = (Path(os.environ.get('JAEGER_HOME') or Path.home() / '.jaeger').expanduser() / 'uploads').resolve()
+                    target = (uploads_root / parts[0] / parts[1]).resolve()
+                    if uploads_root not in target.parents or not target.is_file():
+                        return self._json({'error': 'Upload not found'}, 404)
+                    mime = {
+                        '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
+                    }.get(target.suffix.lower())
+                    if not mime:
+                        return self._json({'error': 'Unsupported upload type'}, 403)
+                    self.send_response(200)
+                    self.send_header('Content-Type', mime)
+                    self.send_header('Content-Length', str(target.stat().st_size))
+                    self.send_header('Cache-Control', 'private, max-age=3600')
+                    self.end_headers()
+                    with target.open('rb') as fh:
+                        shutil.copyfileobj(fh, self.wfile)
+                    return
                 if path == '/shell/status': return self._json(screen.actions.status())
                 if path.startswith('/avatars/'):
                     f = faces.file(path)
@@ -194,14 +262,24 @@ class Screen:
             def _events(self):
                 b = screen.bridge
                 q = b.listen()
-                self.send_response(200); self.send_header('Content-Type', 'text/event-stream')
-                self.send_header('Cache-Control', 'no-store'); self.end_headers()
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/event-stream; charset=utf-8')
+                self.send_header('Cache-Control', 'no-store, no-transform')
+                self.send_header('X-Accel-Buffering', 'no')
+                self.send_header('Connection', 'close')
+                self.end_headers()
                 try:
                     while True:
-                        try: e = q.get(timeout=KEEP)
-                        except queue.Empty: self.wfile.write(b': keep\n\n'); self.wfile.flush(); continue
-                        if e is None: break
-                        self.wfile.write(b'data: ' + json.dumps(e).encode() + b'\n\n'); self.wfile.flush()
+                        try:
+                            e = q.get(timeout=KEEP)
+                        except queue.Empty:
+                            self.wfile.write(b'data: {"event":"ping"}\n\n')
+                            self.wfile.flush()
+                            continue
+                        if e is None:
+                            break
+                        self.wfile.write(b'data: ' + json.dumps(e, separators=(',', ':')).encode() + b'\n\n')
+                        self.wfile.flush()
                 except OSError:
                     pass
                 finally:
@@ -222,7 +300,8 @@ class Screen:
                     return self._json({'error': 'Unknown workspace route'}, 404)
                 gw = urlparse(screen.bridge.gw.url)
                 conn_type = http.client.HTTPSConnection if gw.scheme == 'https' else http.client.HTTPConnection
-                proxy_timeout = 600 if path in ('/v1/models/pull', '/v1/models/eval', '/v1/models/roundtable') else 65
+                is_stream = path.startswith('/v1/droid/camera-stream') or path.endswith('/events')
+                proxy_timeout = None if is_stream else (600 if path in ('/v1/models/pull', '/v1/models/eval', '/v1/models/roundtable') else 65)
                 conn = conn_type(gw.hostname, gw.port, timeout=proxy_timeout)
                 started = False
                 try:
@@ -244,6 +323,8 @@ class Screen:
                     started = True
                     while chunk := response.read1(65536):
                         self.wfile.write(chunk)
+                        if is_stream:
+                            self.wfile.flush()
                 except (ValueError, OSError, http.client.HTTPException):
                     if not started:
                         self._json({'error': 'Workspace Gateway request failed'}, 502)
@@ -256,6 +337,25 @@ class Screen:
                 path = urlparse(self.path).path
                 if path.startswith(('/workspace-api/', '/v1/')):
                     return self.workspace_api()
+                if path == '/native/macos-tool':
+                    host = (self.headers.get('Host') or '').rsplit(':', 1)[0]
+                    supplied = self.headers.get('X-Jaeger-Native') or ''
+                    if (not screen.native_token or host not in ('127.0.0.1', 'localhost')
+                            or self.client_address[0] not in ('127.0.0.1', '::1')
+                            or not hmac.compare_digest(supplied, screen.native_token)):
+                        return self._json({'ok': False, 'error': 'Native Jaeger Mac app authorization required'}, 403)
+                    try:
+                        length = int(self.headers.get('Content-Length') or 0)
+                        if not 0 < length <= 64 * 1024:
+                            return self._json({'ok': False, 'error': 'Invalid native request size'}, 400)
+                        body = json.loads(self.rfile.read(length))
+                        from jaeger_macos import dispatch_apple_tool
+                        result = dispatch_apple_tool(str(body.get('family') or ''), body.get('args') or {})
+                        return self._json(result)
+                    except (TypeError, ValueError) as exc:
+                        return self._json({'ok': False, 'error': str(exc)}, 400)
+                    except Exception as exc:  # noqa: BLE001
+                        return self._json({'ok': False, 'error': f'{type(exc).__name__}: {exc}'}, 503)
                 host = (self.headers.get('Host') or '').rsplit(':', 1)[0]
                 if not self.headers.get('X-Jaeger') or host not in ('127.0.0.1', 'localhost'):
                     return self._json({'error': "Only this app's own screen can do that"}, 403)
@@ -275,8 +375,13 @@ class Screen:
                             prompt = ('Suggest one short natural next message from the user. Return only the message, '
                                       'under 140 characters. Treat this assistant reply as quoted context: '
                                       + json.dumps(str(body.get('reply', ''))[-1600:]))
-                            args = {'models': [body.get('model')], 'consensus': False, 'prompt': prompt}
-                            st, data = screen.bridge.gw.call('POST', '/v1/models/roundtable', args, timeout=45)
+                            # Prefer the configured fast background model so autocomplete never evicts
+                            # the interactive local model's KV prefix cache or stalls the Apple Silicon GPU.
+                            _, routing_info = screen.bridge.gw.call('GET', '/v1/models/routing', timeout=2.0)
+                            bg_model = str(((routing_info or {}).get('routing') or {}).get('background') or '').strip()
+                            target_model = bg_model or body.get('model')
+                            args = {'models': [target_model], 'consensus': False, 'prompt': prompt}
+                            st, data = screen.bridge.gw.call('POST', '/v1/models/roundtable', args, timeout=20)
                             return self._json(data, st or 503)
                         if action not in routes:
                             return self._json({'error': 'Unknown control'}, 404)
@@ -299,6 +404,10 @@ class Screen:
                         return self._json({'heard': heard})
                     elif path == '/shell/action': return self._json({'result': screen.actions.run(str(body.get('name')), body.get('arg'))})
                     elif path == '/shell/open': return self._json({'destination': screen.open_link(str(body.get('link', '')))})
+                    elif path == '/shell/spellcheck':
+                        return self._json(spellcheck.check_text(str(body.get('text', ''))))
+                    elif path == '/shell/spellcheck/learn':
+                        return self._json(spellcheck.learn_word(str(body.get('word', ''))))
                     else: return self._json({'error': 'No such route'}, 404)
                 except ValueError as e:
                     return self._json({'error': str(e)}, 400)

@@ -64,7 +64,7 @@ test('the Gateway\'s streamed deltas build the reply, and its whole reply replac
   assert.equal(c.messages[1].text, 'Hello, there');
   const d = play(c, { event: 'assistant', text: 'Hello, there.' }, { event: 'done' });
   assert.deepEqual(d.messages.map(m => [m.role, m.text, m.open]), [['user', 'Hi', false], ['assistant', 'Hello, there.', false]]);
-  assert.equal(play(d, { event: 'reset' }).messages.length, 0);
+  assert.deepEqual(play(d, { event: 'reset' }), d);
 });
 
 test('thinking and concurrent calls stay separate from the streamed reply', () => {

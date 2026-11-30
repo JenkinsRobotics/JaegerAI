@@ -136,6 +136,9 @@ def create_gateway_app(
     minecraft_embodiment: Any = None,
     jp01_embodiment: Any = None,
     droid_embodiment: Any = None,
+    droid_actor: Callable[[str, Mapping[str, Any]], dict[str, Any]] | None = None,
+    droid_looker: Callable[[str], dict[str, Any]] | None = None,
+    live_vision_controller: Mapping[str, Callable[..., Any]] | None = None,
     voice_presence: Any = None,
     vision_buffer: Any = None,
     memory_store: Any = None,
@@ -147,6 +150,11 @@ def create_gateway_app(
     mcp_upsert: Callable[..., list[dict[str, Any]]] | None = None,
     mcp_delete: Callable[[str], list[dict[str, Any]]] | None = None,
     mcp_reload: Callable[[], list[dict[str, Any]]] | None = None,
+    apple_home_status_getter: Callable[[], dict[str, Any]] | None = None,
+    apple_home_setup_runner: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    agent_bus_handler: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
+    cognition_predictions_getter: Callable[[], dict[str, Any]] | None = None,
+    autodream_handler: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
     static_ui_dir: Path | None = None,
     browser_grant: Callable[[str, str], dict[str, Any]] | None = None,
     browser_stop: Callable[[str], dict[str, Any]] | None = None,
@@ -347,12 +355,149 @@ def create_gateway_app(
         except ValueError:
             return web.json_response({"ok": False, "error": "Invalid message cursor."}, status=400)
         scope = None if sid == MAIN_CHAT_SESSION_ID else sid
+        exclude_internal = sid == MAIN_CHAT_SESSION_ID
         if after is not None:
-            rows = store.list_messages(scope, limit=60, after_id=after, include_presentation=True)
+            rows = store.list_messages(
+                scope, limit=60, after_id=after, include_presentation=True, exclude_internal=exclude_internal,
+            )
             return web.json_response({"ok": True, "messages": rows, "has_older": False, "after_seq": 0})
         cursor = hub.history_cursor(sid)
-        rows = store.list_messages(scope, limit=61, latest=True, before_id=before, include_presentation=True)
+        rows = store.list_messages(
+            scope, limit=61, latest=True, before_id=before, include_presentation=True, exclude_internal=exclude_internal,
+        )
         return web.json_response({"ok": True, "messages": rows[-60:], "has_older": len(rows) > 60, "after_seq": cursor})
+
+    async def get_checkpoints(request: web.Request) -> web.Response:
+        sid = request.match_info["session_id"]
+        guard = _external_session_guard(request, sid)
+        if guard is not None:
+            return guard
+        if store.get_session(sid) is None:
+            return web.json_response({"ok": False, "error": "session not found"}, status=404)
+        data = store.get_session_checkpoints(sid)
+        return web.json_response({"ok": True, **data})
+
+    async def sync_checkpoints(request: web.Request) -> web.Response:
+        from .checkpoints import build_heuristic_checkpoints, merge_ai_checkpoints
+
+        sid = request.match_info["session_id"]
+        guard = _external_session_guard(request, sid)
+        if guard is not None:
+            return guard
+        if store.get_session(sid) is None:
+            return web.json_response({"ok": False, "error": "session not found"}, status=404)
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        use_ai = bool(body.get("ai", True))
+        existing_data = store.get_session_checkpoints(sid)
+        existing_cps = list(existing_data.get("checkpoints") or [])
+        prev_project = str(existing_data.get("active_project") or "")
+        all_msgs = store.list_messages(sid)
+        heuristic = build_heuristic_checkpoints(all_msgs, existing=existing_cps)
+        result = heuristic
+        mode = "heuristic"
+
+        if use_ai and roundtable_runner is not None and len(all_msgs) >= 4:
+            # Build a compact transcript digest of user turns for the fast background model
+            user_turns = [
+                m for m in all_msgs
+                if m.get("role") == "user"
+                and not str(m.get("content") or "").startswith("[SCHEDULED JOB FIRED NOW")
+            ][-80:]
+            valid_ids = {int(m["id"]) for m in user_turns if m.get("id")}
+            lines = []
+            for m in user_turns:
+                txt = re.sub(r"\s+", " ", str(m.get("content") or "")).strip()[:140]
+                if txt:
+                    lines.append(f"[{m['id']}] {txt}")
+            bg_model = ""
+            if model_routing_getter is not None:
+                try:
+                    routing = (model_routing_getter() or {}).get("routing") or {}
+                    bg_model = str(routing.get("background") or "").strip()
+                except Exception:
+                    bg_model = ""
+            if lines and bg_model:
+                prompt = (
+                    "Analyze these chronological user messages from a continuous assistant chat and group them "
+                    "into 3 to 10 high-level PROJECT / MILESTONE CHECKPOINTS (do NOT create a checkpoint for every message; "
+                    "ignore quick follow-ups, clock checks, and noise). Return ONLY valid JSON with this exact shape:\n"
+                    '{"active_project":"<current active project name, 2-4 words>","checkpoints":[{"message_id":<int id from list>,"project":"<2-4 word project>","title":"<concise 3-7 word milestone title>","summary":"<1 short sentence>","turns":<int>}]}\n\n'
+                    + "\n".join(lines[-60:])
+                )
+                try:
+                    rt = await asyncio.wait_for(
+                        asyncio.to_thread(
+                            roundtable_runner,
+                            prompt=prompt,
+                            models=[bg_model],
+                            consensus=False,
+                        ),
+                        timeout=12.0,
+                    )
+                    first = ((rt or {}).get("responses") or [{}])[0]
+                    raw_content = str(first.get("content") or "") if first.get("ok") else ""
+                    if raw_content:
+                        result = merge_ai_checkpoints(
+                            raw_content,
+                            valid_message_ids=valid_ids,
+                            fallback=heuristic,
+                            existing_pinned=[c for c in existing_cps if c.get("pinned")],
+                        )
+                        mode = "ai"
+                except Exception:
+                    result = heuristic
+
+        saved = store.save_session_checkpoints(
+            sid,
+            checkpoints=result["checkpoints"],
+            active_project=result["active_project"],
+        )
+        # If the active project changed, gently flash a brief LED checkpoint banner on Pill-Bot!
+        new_proj = saved.get("active_project") or ""
+        if new_proj and prev_project and new_proj != prev_project:
+            try:
+                hub.publish(
+                    sid,
+                    "avatar.hud",
+                    {
+                        "kind": "checkpoint",
+                        "title": "ACTIVE PROJECT",
+                        "value": new_proj[:24],
+                        "detail": "Smart checkpoints updated",
+                        "duration_ms": 4200,
+                        "ts": time.time(),
+                    },
+                )
+            except Exception:
+                pass
+        return web.json_response({"ok": True, "mode": mode, "total_messages": len(all_msgs), **saved})
+
+    async def pin_checkpoint(request: web.Request) -> web.Response:
+        sid = request.match_info["session_id"]
+        guard = _external_session_guard(request, sid)
+        if guard is not None:
+            return guard
+        if store.get_session(sid) is None:
+            return web.json_response({"ok": False, "error": "session not found"}, status=404)
+        body = await request.json()
+        try:
+            mid = int(body.get("message_id") or 0)
+        except (TypeError, ValueError):
+            mid = 0
+        if mid <= 0:
+            return web.json_response({"ok": False, "error": "message_id is required"}, status=400)
+        saved = store.toggle_checkpoint_pin(
+            sid,
+            message_id=mid,
+            title=str(body.get("title") or ""),
+            project=str(body.get("project") or ""),
+            summary=str(body.get("summary") or ""),
+            pinned=body.get("pinned") if isinstance(body.get("pinned"), bool) else None,
+        )
+        return web.json_response({"ok": True, **saved})
 
     MAX_RUN_IMAGES = 6
     MAX_RUN_IMAGE_BYTES = 4 * 1024 * 1024   # per image, after base64 decode
@@ -368,7 +513,7 @@ def create_gateway_app(
     })
 
     def _uploads_root() -> Path:
-        raw_db = getattr(store, "_db_path", None)
+        raw_db = getattr(store, "db_path", None) or getattr(store, "_db_path", None)
         if raw_db and str(raw_db) != ":memory:":
             base = Path(str(raw_db)).expanduser().resolve().parent / "uploads"
         else:
@@ -447,6 +592,38 @@ def create_gateway_app(
             out.append(base64.b64encode(raw_bytes).decode("ascii"))
         return out
 
+    def _save_run_images(sid: str, images: list[str]) -> list[dict[str, Any]]:
+        """Persist validated base64 JPEG/PNG chat images under uploads/<sid>/ so they stay inspectable across turns."""
+        if not images:
+            return []
+        safe_sid = re.sub(r"[^A-Za-z0-9._-]+", "_", sid or "session")[:80] or "session"
+        session_dir = _uploads_root() / safe_sid
+        session_dir.mkdir(parents=True, exist_ok=True)
+        saved: list[dict[str, Any]] = []
+        stamp = int(time.time() * 1000)
+        for idx, b64 in enumerate(images[:MAX_RUN_IMAGES]):
+            try:
+                raw_bytes = base64.b64decode(b64, validate=True)
+            except (ValueError, binascii.Error):
+                continue
+            if not raw_bytes:
+                continue
+            is_png = raw_bytes[:8] == b"\x89PNG\r\n\x1a\n"
+            ext = "png" if is_png else "jpg"
+            mime = "image/png" if is_png else "image/jpeg"
+            fname = f"{stamp}_img_{idx + 1}.{ext}"
+            dest = session_dir / fname
+            dest.write_bytes(raw_bytes)
+            saved.append({
+                "index": idx + 1,
+                "name": fname,
+                "session_id": safe_sid,
+                "size": len(raw_bytes),
+                "mime": mime,
+                "path": str(dest),
+            })
+        return saved
+
     async def submit_run(request: web.Request) -> web.Response:
         sid = request.match_info["session_id"]
         guard = _external_session_guard(request, sid)
@@ -457,6 +634,7 @@ def create_gateway_app(
         body = await request.json()
         prompt = str(body.get("prompt") or "").strip()
         images = _clean_image_list(body.get("images"))
+        saved_images = _save_run_images(sid, images) if images else []
         saved_files = _save_run_files(sid, body.get("files"))
         if not prompt and not images and not saved_files:
             return web.json_response({"ok": False, "error": "prompt is required"}, status=400)
@@ -490,6 +668,7 @@ def create_gateway_app(
                 sid, prompt, request_id=req_id, multitask_strategy=strategy,
                 owner_schedule_proposal_allowed=_owner_local_only(request),
                 images=images,
+                image_attachments=saved_images,
                 character_id=character_id,
                 agent_id=agent_id,
                 embodiment=embodiment,
@@ -498,7 +677,7 @@ def create_gateway_app(
             return web.json_response({"ok": False, "error": str(exc)}, status=409)
         if body.get("wait"):
             res = await asyncio.to_thread(fut.result, 180.0)
-            return web.json_response({"ok": True, "request_id": rid, "result": res})
+            return web.json_response({"ok": True, "request_id": rid, "result": res, "images": saved_images})
         q_state = coordinator.queue_state(sid)
         return web.json_response(
             {
@@ -506,7 +685,14 @@ def create_gateway_app(
                 "request_id": rid,
                 "status": "queued",
                 "queue": q_state["queue"],
-                "attachments": [{"name": f["name"], "size": f["size"], "path": f["path"]} for f in saved_files],
+                "attachments": [
+                    {"name": f["name"], "size": f["size"], "path": f["path"]}
+                    for f in saved_files
+                ] + [
+                    {"name": img["name"], "size": img["size"], "path": img["path"], "kind": "image"}
+                    for img in saved_images
+                ],
+                "images": saved_images,
             },
             status=202,
         )
@@ -1546,6 +1732,128 @@ def create_gateway_app(
         presets = list_mcp_presets()
         return web.json_response({"ok": True, "presets": presets, "count": len(presets)})
 
+    async def get_apple_home_status(_request: web.Request) -> web.Response:
+        if apple_home_status_getter is None:
+            return web.json_response({"ok": False, "macos": False, "error": "Apple Home integration requires full macOS mode."})
+        try:
+            data = await asyncio.to_thread(apple_home_status_getter)
+            return web.json_response(data)
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(exc)}, status=500)
+
+    async def post_apple_home_setup(request: web.Request) -> web.Response:
+        if apple_home_setup_runner is None:
+            return web.json_response({"ok": False, "error": "Apple Home integration requires full macOS mode."}, status=501)
+        body = await request.json()
+        try:
+            data = await asyncio.to_thread(apple_home_setup_runner, dict(body or {}))
+            return web.json_response(data)
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(exc)}, status=500)
+
+    async def get_agent_messages(request: web.Request) -> web.Response:
+        if agent_bus_handler is None:
+            return web.json_response({"ok": False, "error": "Agent bus unavailable."}, status=501)
+        payload = {
+            "to": request.query.get("to") or "",
+            "from": request.query.get("from") or "",
+            "status": request.query.get("status") or "",
+            "kind": request.query.get("kind") or "",
+            "limit": int(request.query.get("limit") or "50"),
+        }
+        try:
+            return web.json_response(await asyncio.to_thread(agent_bus_handler, "list", payload))
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(exc)}, status=500)
+
+    async def post_agent_message(request: web.Request) -> web.Response:
+        if agent_bus_handler is None:
+            return web.json_response({"ok": False, "error": "Agent bus unavailable."}, status=501)
+        body = await request.json()
+        try:
+            return web.json_response(await asyncio.to_thread(agent_bus_handler, "send", dict(body or {})))
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(exc)}, status=500)
+
+    async def post_agent_message_ack(request: web.Request) -> web.Response:
+        if agent_bus_handler is None:
+            return web.json_response({"ok": False, "error": "Agent bus unavailable."}, status=501)
+        body: dict[str, Any] = {}
+        if request.can_read_body:
+            try:
+                parsed = await request.json()
+                if isinstance(parsed, dict):
+                    body = parsed
+            except Exception:  # noqa: BLE001
+                body = {}
+        body["message_id"] = request.match_info["message_id"]
+        try:
+            res = await asyncio.to_thread(agent_bus_handler, "ack", body)
+            return web.json_response(res, status=200 if res.get("ok") else 404)
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(exc)}, status=500)
+
+    async def get_agent_restart_status(_request: web.Request) -> web.Response:
+        if agent_bus_handler is None:
+            return web.json_response({"ok": False, "error": "Agent bus unavailable."}, status=501)
+        try:
+            return web.json_response(await asyncio.to_thread(agent_bus_handler, "restart_status", {}))
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(exc)}, status=500)
+
+    async def post_agent_restart_request(request: web.Request) -> web.Response:
+        if not _is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Restart coordination requires owner access."}, status=403)
+        if agent_bus_handler is None:
+            return web.json_response({"ok": False, "error": "Agent bus unavailable."}, status=501)
+        body: dict[str, Any] = {}
+        if request.can_read_body:
+            try:
+                parsed = await request.json()
+                if isinstance(parsed, dict):
+                    body = parsed
+            except Exception:  # noqa: BLE001
+                body = {}
+        try:
+            return web.json_response(await asyncio.to_thread(agent_bus_handler, "restart_request", body))
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(exc)}, status=500)
+
+    async def get_cognition_predictions(_request: web.Request) -> web.Response:
+        if cognition_predictions_getter is None:
+            return web.json_response({"ok": True, "predictions": []})
+        try:
+            return web.json_response(await asyncio.to_thread(cognition_predictions_getter))
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(exc)}, status=500)
+
+    async def get_autodream_status(_request: web.Request) -> web.Response:
+        if autodream_handler is None:
+            return web.json_response({"ok": False, "error": "autodream unavailable"}, status=501)
+        return web.json_response(await asyncio.to_thread(autodream_handler, "status", {}))
+
+    async def post_autodream_run(_request: web.Request) -> web.Response:
+        if autodream_handler is None:
+            return web.json_response({"ok": False, "error": "autodream unavailable"}, status=501)
+        res = await asyncio.to_thread(autodream_handler, "run", {})
+        return web.json_response(res, status=200 if res.get("ok") else 409)
+
+    async def post_autodream_proposal_decision(request: web.Request) -> web.Response:
+        if autodream_handler is None:
+            return web.json_response({"ok": False, "error": "autodream unavailable"}, status=501)
+        pid = request.match_info["proposal_id"]
+        decision = request.match_info["decision"]
+        if decision not in ("approve", "reject"):
+            return web.json_response({"ok": False, "error": "decision must be approve or reject"}, status=400)
+        res = await asyncio.to_thread(autodream_handler, decision, {"proposal_id": pid})
+        return web.json_response(res, status=200 if res.get("ok") else 404)
+
     async def list_workflows(request: web.Request) -> web.Response:
         if workflows_engine is None:
             return web.json_response({"ok": True, "workflows": []})
@@ -1654,7 +1962,17 @@ def create_gateway_app(
             return web.json_response({"ok": False, "error": "Execution mode toggle is owner-local only."}, status=403)
         updated = False
         kwargs: dict[str, Any] = {}
-        for k in ("enabled", "cooldown_s", "max_actions_per_hour", "active_start_hour", "active_end_hour"):
+        for k in (
+            "enabled",
+            "cooldown_s",
+            "max_actions_per_hour",
+            "active_start_hour",
+            "active_end_hour",
+            "auto_goal_mode",
+            "auto_goal_cooldown_s",
+            "max_active_goals",
+            "maintenance_interval_s",
+        ):
             if k in body:
                 kwargs[k] = body[k]
                 updated = True
@@ -2531,6 +2849,12 @@ def create_gateway_app(
         reason = str(body.get("reason") or "operator")
         res = await asyncio.to_thread(droid_embodiment.sleep, reason=reason)
         _emit_global("droid.changed", {"action": "sleep", "awake": False, "reason": reason})
+        if droid_actor is not None:
+            try:
+                sid = store.main_chat_session()["session_id"]
+                hub.publish(sid, "camera.state", {"action": "sleep", "awake": False, "sleeping": True, "camera": "parked", "tracking": False, "scanning": False, "live_vision": False, "pose": dict(res.get("pose") or {}), "ts": time.time()})
+            except Exception:
+                pass
         return web.json_response(dict(res), status=200)
 
     async def droid_wake(request: web.Request) -> web.Response:
@@ -2553,7 +2877,70 @@ def create_gateway_app(
         reason = str(body.get("reason") or "operator")
         res = await asyncio.to_thread(droid_embodiment.wake, reason=reason)
         _emit_global("droid.changed", {"action": "wake", "awake": bool(res.get("awake"))})
+        if res.get("ok"):
+            try:
+                sid = store.main_chat_session()["session_id"]
+                hub.publish(sid, "camera.state", {"action": "wake", "awake": True, "sleeping": False, "camera": "ready", "tracking": False, "scanning": False, "live_vision": False, "pose": dict(res.get("pose") or {}), "ts": time.time()})
+            except Exception:
+                pass
         return web.json_response(dict(res), status=200 if res.get("ok") else 409)
+
+    async def droid_act_route(request: web.Request) -> web.Response:
+        """Control host gimbal camera (wake, sleep, park, look_at, look_around, center, track_person, camera_on/off)."""
+        if droid_actor is None and droid_embodiment is None:
+            return web.json_response({"ok": False, "error": "droid embodiment unavailable"}, status=501)
+        body = await _optional_json_body(request)
+        action = str(body.get("action") or "").strip()
+        if not action:
+            return web.json_response({"ok": False, "error": "action is required"}, status=400)
+        if action not in ("sleep", "park", "camera_off") and _governor_estop_active():
+            return web.json_response({"ok": False, "error": "estop_active"}, status=409)
+        if droid_actor is not None:
+            res = await asyncio.to_thread(droid_actor, action, body)
+        else:
+            res = await asyncio.to_thread(droid_embodiment.act, action, body)
+        return web.json_response(dict(res), status=200 if res.get("ok") else 409)
+
+    async def droid_look_route(request: web.Request) -> web.Response:
+        """Run one-shot local visual identification on the live Droid camera frame."""
+        if droid_looker is None:
+            return web.json_response({"ok": False, "error": "droid vision unavailable"}, status=501)
+        body = await _optional_json_body(request)
+        question = str(body.get("question") or "Identify what is visible right now in one or two concise sentences.").strip()
+        try:
+            res = await asyncio.to_thread(droid_looker, question)
+            return web.json_response({"ok": True, **res})
+        except RuntimeError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=409)
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(exc)}, status=503)
+
+    async def droid_live_vision_status(_request: web.Request) -> web.Response:
+        if live_vision_controller is None:
+            return web.json_response({"ok": False, "error": "live vision unavailable"}, status=501)
+        return web.json_response({"ok": True, "status": live_vision_controller["status"]()})
+
+    async def droid_live_vision_start(request: web.Request) -> web.Response:
+        if live_vision_controller is None:
+            return web.json_response({"ok": False, "error": "live vision unavailable"}, status=501)
+        body = await _optional_json_body(request)
+        res = await asyncio.to_thread(
+            live_vision_controller["start"],
+            device_index=str(body.get("device_index") or "0"),
+            poll_interval_s=float(body.get("poll_interval_s") or 1.0),
+            min_scene_gap_s=float(body.get("min_scene_gap_s") or 2.5),
+        )
+        return web.json_response(dict(res), status=200 if res.get("ok") else 409)
+
+    async def droid_live_vision_stop(request: web.Request) -> web.Response:
+        if live_vision_controller is None:
+            return web.json_response({"ok": False, "error": "live vision unavailable"}, status=501)
+        body = await _optional_json_body(request)
+        res = await asyncio.to_thread(
+            live_vision_controller["stop"],
+            reason=str(body.get("reason") or "owner_request"),
+        )
+        return web.json_response(dict(res))
 
     async def droid_devices(request: web.Request) -> web.Response:
         if droid_embodiment is None:
@@ -2913,6 +3300,9 @@ def create_gateway_app(
     app.router.add_delete("/v1/sessions/{session_id}", delete_session)
     app.router.add_post("/v1/sessions/{session_id}/reset", reset_session)
     app.router.add_get("/v1/sessions/{session_id}/messages", list_messages)
+    app.router.add_get("/v1/sessions/{session_id}/checkpoints", get_checkpoints)
+    app.router.add_post("/v1/sessions/{session_id}/checkpoints/sync", sync_checkpoints)
+    app.router.add_post("/v1/sessions/{session_id}/checkpoints/pin", pin_checkpoint)
     app.router.add_post("/v1/sessions/{session_id}/runs", submit_run)
     app.router.add_get("/v1/sessions/{session_id}/queue", get_session_queue)
     app.router.add_get("/v1/live/tasks", list_live_tasks)
@@ -2994,6 +3384,13 @@ def create_gateway_app(
     app.router.add_post("/v1/mcp/servers", upsert_mcp_server)
     app.router.add_delete("/v1/mcp/servers/{name}", delete_mcp_server)
     app.router.add_post("/v1/mcp/reload", reload_mcp_servers)
+    app.router.add_get("/v1/integrations/apple-home/status", get_apple_home_status)
+    app.router.add_post("/v1/integrations/apple-home/setup", post_apple_home_setup)
+    app.router.add_get("/v1/agents/messages", get_agent_messages)
+    app.router.add_post("/v1/agents/messages", post_agent_message)
+    app.router.add_post("/v1/agents/messages/{message_id}/ack", post_agent_message_ack)
+    app.router.add_get("/v1/agents/restart-status", get_agent_restart_status)
+    app.router.add_post("/v1/agents/restart-request", post_agent_restart_request)
     app.router.add_get("/v1/identity", get_identity)
     app.router.add_put("/v1/identity", put_identity)
     app.router.add_post("/v1/identity/character", post_identity_character)
@@ -3010,6 +3407,10 @@ def create_gateway_app(
     app.router.add_get("/v1/cognition/state", get_cognition_state)
     app.router.add_get("/v1/cognition/actions", get_cognition_actions)
     app.router.add_get("/v1/cognition/briefing", get_cognition_briefing)
+    app.router.add_get("/v1/cognition/predictions", get_cognition_predictions)
+    app.router.add_get("/v1/cognition/autodream", get_autodream_status)
+    app.router.add_post("/v1/cognition/autodream/run", post_autodream_run)
+    app.router.add_post("/v1/cognition/autodream/proposals/{proposal_id}/{decision}", post_autodream_proposal_decision)
     app.router.add_post("/v1/cognition/autonomy", post_cognition_autonomy)
     app.router.add_post("/v1/cognition/perceive", post_perception)
     app.router.add_get("/v1/avatars/assets", list_avatar_assets)
@@ -3065,6 +3466,11 @@ def create_gateway_app(
     app.router.add_post("/v1/droid/reflex", post_droid_reflex)
     app.router.add_post("/v1/droid/sleep", droid_sleep)
     app.router.add_post("/v1/droid/wake", droid_wake)
+    app.router.add_post("/v1/droid/act", droid_act_route)
+    app.router.add_post("/v1/droid/look", droid_look_route)
+    app.router.add_get("/v1/droid/live-vision", droid_live_vision_status)
+    app.router.add_post("/v1/droid/live-vision/start", droid_live_vision_start)
+    app.router.add_post("/v1/droid/live-vision/stop", droid_live_vision_stop)
     app.router.add_get("/v1/droid/devices", droid_devices)
     app.router.add_post("/v1/droid/capture", droid_capture)
     app.router.add_post("/v1/droid/transcribe", droid_transcribe)

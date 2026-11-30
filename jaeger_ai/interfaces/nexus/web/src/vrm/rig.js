@@ -65,15 +65,34 @@ const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 export const SNAP = (x, steps) => steps.reduce((best, s) => (Math.abs(s - x) < Math.abs(best - x) ? s : best), steps[0]);
 const blinkCurve = t => t < 0.07 ? t / 0.07 : t < 0.09 ? 1 : t < 0.23 ? 1 - (t - 0.09) / 0.14 : 0;
 
+// Empirical human eye-saccade fixation interval distribution (adapted from AIRI eye-motions.ts).
+// Produces natural lingering fixations punctuated by occasional quick glances (0.8s–4.8s).
+const SACCADE_STEP_S = 0.4;
+const SACCADE_CDF = (() => {
+  const weights = [0.075, 0.11, 0.125, 0.14, 0.125, 0.05, 0.04, 0.03, 0.02, 0.285];
+  let acc = 0;
+  return weights.map((w, i) => {
+    acc += w;
+    return [acc, 0.8 + i * SACCADE_STEP_S];
+  });
+})();
+export function randomSaccadeSeconds() {
+  const r = Math.random();
+  for (const [p, base] of SACCADE_CDF) {
+    if (r <= p) return base + Math.random() * SACCADE_STEP_S;
+  }
+  return 0.8 + SACCADE_CDF.length * SACCADE_STEP_S;
+}
+
 export class Rig {
   constructor() {
     this.x = {}; this.v = {}; this.tgt = {}; this.out = {};
     for (const k of CHANNELS) { this.x[k] = CH[k][0]; this.v[k] = 0; this.out[k] = CH[k][0]; }
     this.t = 0;
     this.emotion = 'neutral'; this.intensity = 1; this.speed = 1;
-    this.voice = null; this.gestures = []; this.fx = [];
+    this.voice = null; this.rms = 0; this.liveVowels = null; this.affect = null; this.gestures = []; this.fx = [];
     this.fix = { x: 0, y: 0 }; this.micro = { x: 0, y: 0 }; this.nextFix = 1; this.nextMicro = 0.5;
-    this.blinkAt = -1; this.nextBlink = 2; this.attn = { x: 0, y: 0, at: -99 };
+    this.blinkAt = -1; this.nextBlink = 2; this.attn = { x: 0, y: 0, at: -99, smoothX: 0, smoothY: 0 };
     this.mode = 'idle'; this.relaxAt = Infinity; this.typingUntil = 0; this.hearingUntil = 0;
     this.sway = null; this.fxTimer = 0; this.sinceEmph = 9;
     this.energy = 1; this.emotionAt = -9; this.reaction = null; this.act = null; this.next = null; this.attentive = false; this.puppet = null;
@@ -83,7 +102,7 @@ export class Rig {
   setEmotion(name, intensity = 1) {
     if (!EMOTIONS[name]) return;
     const changed = name !== this.emotion;
-    this.emotion = name; this.intensity = intensity; this.speed = EMOTIONS[name].s ?? 1;
+    this.emotion = name; this.intensity = clamp(intensity, 0, 1); this.speed = EMOTIONS[name].s ?? 1;
     this.relaxAt = Infinity;
     if (!changed) return;
     this.emotionAt = this.t;
@@ -95,9 +114,16 @@ export class Rig {
   }
   relaxIn(sec) { this.relaxAt = this.t + (this.emotion === 'surprised' || this.emotion === 'scared' ? Math.min(sec, 1.2) : sec); }
   kick(k, vel) { this.v[k] += vel; }
-  gesture(name, dur) { const g = GESTURES[name]; if (g) this.gestures.push({ fn: g[1], t: 0, dur: dur ?? g[0] }); }
+  gesture(name, dur) {
+    const g = GESTURES[name];
+    if (!g) return;
+    // Preempt any active instance of the same gesture ("newest always wins", from jaeger-module-animation).
+    this.gestures = this.gestures.filter(item => item.name !== name);
+    this.gestures.push({ name, fn: g[1], t: 0, dur: dur ?? g[0] });
+  }
   blink() { if (this.t - this.blinkAt > 0.25) { this.blinkAt = this.t; this.nextBlink = rand(2.2, 5.5); } }
-  look(x, y) { this.attn = { x: clamp(x, -1, 1), y: clamp(y, -1, 1), at: this.t }; }
+  look(x, y) { this.attn.x = clamp(x, -1, 1); this.attn.y = clamp(y, -1, 1); this.attn.at = this.t; }
+  releaseLook() { this.attn.at = -99; }
   typing() {
     this.typingUntil = this.t + 1.6;
     if (this.mode === 'idle') this.kick('pitch', -0.25);
@@ -154,31 +180,50 @@ export class Rig {
     for (const k of CHANNELS) { const r = CH[k][0]; tg[k] = r + ((base[k] ?? r) - r) * I; }
     if (base.c) { [tg.tintR, tg.tintG, tg.tintB] = base.c; }
 
-    // gaze: fixations with micro-saccades; attention follows the person's pointer
+    // gaze: empirical human fixations (AIRI) + exponential cursor look-at smoothing (Amica)
+    const attnAge = t - this.attn.at;
+    const attnWeight = attnAge < 1.2 ? 1 : attnAge < 5.5 ? Math.max(0, 1 - (attnAge - 1.2) / 4.3) : 0;
+    const smoothK = 1 - Math.exp(-10 * dt);
+    this.attn.smoothX += ((attnWeight > 0 ? this.attn.x : 0) - this.attn.smoothX) * smoothK;
+    this.attn.smoothY += ((attnWeight > 0 ? this.attn.y : 0) - this.attn.smoothY) * smoothK;
     if ((this.nextFix -= dt) <= 0) {
       const m = this.mode;
-      const hasAttn = t - this.attn.at < 6;
-      let fx = hasAttn ? this.attn.x : 0, fy = hasAttn ? this.attn.y : 0;
-      if (m === 'thinking') { fx = rand(-0.5, 0.5); fy = rand(0.0, 0.5); this.nextFix = rand(0.45, 1.1); }
-      else if (m === 'speaking') { if (Math.random() < 0.28) { fx += rand(-0.35, 0.35); fy += rand(-0.1, 0.25); } this.nextFix = rand(0.9, 2.4); }
-      else { if (!listening && Math.random() < 0.4) { fx = rand(-0.55, 0.55); fy = rand(-0.3, 0.3); } this.nextFix = rand(1.2, 3.5); }
+      let fx = 0, fy = 0;
+      if (m === 'thinking') { fx = rand(-0.42, 0.42); fy = rand(0.05, 0.42); this.nextFix = rand(0.65, 1.6); }
+      else if (m === 'speaking') { if (Math.random() < 0.28) { fx = rand(-0.32, 0.32); fy = rand(-0.1, 0.22); } this.nextFix = randomSaccadeSeconds() * 0.75; }
+      else { if (!listening && Math.random() < 0.45) { fx = rand(-0.48, 0.48); fy = rand(-0.24, 0.24); } this.nextFix = randomSaccadeSeconds(); }
       if (Math.hypot(fx - this.fix.x, fy - this.fix.y) > 0.35 && Math.random() < 0.35) this.blink();
       this.fix = { x: fx, y: fy };
     }
     if ((this.nextMicro -= dt) <= 0) { this.micro = { x: rand(-0.035, 0.035), y: rand(-0.03, 0.03) }; this.nextMicro = rand(0.3, 0.9); }
-    if (t - this.attn.at < 1.2) this.fix = { x: this.attn.x, y: this.attn.y };
-    tg.gazeX += this.fix.x + this.micro.x;
-    tg.gazeY += this.fix.y + this.micro.y;
+    const gazeBaseX = this.fix.x * (1 - attnWeight) + this.attn.smoothX * attnWeight;
+    const gazeBaseY = this.fix.y * (1 - attnWeight) + this.attn.smoothY * attnWeight;
+    const af = this.affect;
+    tg.gazeX += gazeBaseX + this.micro.x + (af?.gazeBiasX || 0);
+    tg.gazeY += gazeBaseY + this.micro.y + (af?.gazeBiasY || 0);
 
-    // eyes lead, head follows; slow perlin-ish drift keeps her from freezing
-    tg.yaw += tg.gazeX * 0.42 + 0.05 * Math.sin(t * 0.37) + 0.03 * Math.sin(t * 0.91 + 1);
-    tg.pitch += tg.gazeY * 0.28 + 0.03 * Math.sin(t * 0.53 + 2);
-    tg.roll += 0.025 * Math.sin(t * 0.43 + 4);
-    tg.crouch += 0.012 * Math.sin(t * 1.7); tg.lift += 0.03 * Math.sin(t * 1.7 - 0.5);
+    // eyes lead, head follows; slow perlin-ish drift keeps her from freezing + FACS/PAD behavioral layer
+    tg.yaw += tg.gazeX * 0.42 + (af?.headYawBias || 0) + 0.05 * Math.sin(t * 0.37) + 0.03 * Math.sin(t * 0.91 + 1);
+    tg.pitch += tg.gazeY * 0.28 + (af?.headPitchBias || 0) + 0.03 * Math.sin(t * 0.53 + 2);
+    tg.roll += (af?.headRollBias || 0) + 0.025 * Math.sin(t * 0.43 + 4);
+    tg.lean += af?.leanBias || 0;
+    if (af) {
+      tg.browL += af.browLAdd || 0;
+      tg.browR += af.browRAdd || 0;
+      tg.tilt += af.browTiltAdd || 0;
+      tg.low += af.lowLidAdd || 0;
+      tg.smile += af.smileAdd || 0;
+      tg.mouthX += af.mouthXAdd || 0;
+      if (af.requestBlink) this.blink();
+      if (af.requestNod) this.gesture('nod', 0.55);
+    }
+    const breathW = af?.breathRate || 1.5;
+    tg.crouch += 0.012 * Math.sin(t * breathW); tg.lift += 0.03 * Math.sin(t * breathW - 0.5);
 
     if (listening && !hearing) tg.type = 1;
 
-    // speech layer
+    // speech layer (yields emotion-held mouth morphs so speech never fights expressions)
+    const rmsLevel = clamp(this.rms || 0, 0, 1);
     if (v) {
       // a held-open pose (surprise) must not fight the words coming out of it
       tg.jaw = tg.jaw * 0.25 + v.open * 1.3; tg.wide += v.wide; tg.round = tg.round * 0.25 + v.round; tg.teeth = v.teeth;
@@ -193,6 +238,9 @@ export class Rig {
       if (this.emotion === 'singing' && this.sinceEmph > 0.34 && v.energy > 0.45) {  // held note: eyes close, brows lift
         tg.lidL *= 0.55; tg.lidR *= 0.55; tg.tilt += 0.35; tg.browL += 0.2; tg.browR += 0.2;
       }
+    } else if (rmsLevel > 0.015) {
+      tg.jaw = tg.jaw * 0.25 + rmsLevel;
+      tg.glow += rmsLevel * 0.18;
     }
     if (this.sway) {
       const b = (t - this.sway.t0) / this.sway.beat * Math.PI / 2;
@@ -221,8 +269,11 @@ export class Rig {
       if (!v) { tg.jaw = P.jaw; tg.wide = P.wide; tg.round = P.round; }
     }
 
-    for(const key of ['aa','ee','ih','oh','ou'])tg['lip'+key.toUpperCase()]=v?.vowels?.[key]||0;
-    this.out.kinMouth=v?.vowels?1:0;
+    const lv = this.liveVowels;
+    for (const key of ['aa', 'ee', 'ih', 'oh', 'ou']) {
+      tg['lip' + key.toUpperCase()] = v?.vowels?.[key] ?? (lv ? lv[key] || 0 : key === 'aa' ? rmsLevel * 0.7 : 0);
+    }
+    this.out.kinMouth = v?.vowels || (lv && lv.energy > 0.03) || rmsLevel > 0.015 ? 1 : 0;
 
     // settle: two substeps keep the stiff mouth/gaze springs stable at low framerates
     const h = dt / 2;
@@ -236,8 +287,9 @@ export class Rig {
       this.x[k] += this.v[k] * h;
     }
 
-    // output: springs + the things that must stay crisp (blink curve, lid-follows-gaze)
-    if ((this.nextBlink -= dt) <= 0) { this.blinkAt = t; this.nextBlink = rand(2.2, 5.5) * (Math.random() < 0.2 ? 0.12 : 1); }
+    // output: springs + the things that must stay crisp (blink curve, blink suppression during focus, lid-follows-gaze)
+    const blinkStep = dt * (1 - clamp(this.affect?.blinkSuppression || 0, 0, 0.7));
+    if ((this.nextBlink -= blinkStep) <= 0) { this.blinkAt = t; this.nextBlink = rand(2.2, 5.5) * (Math.random() < 0.2 ? 0.12 : 1); }
     const b = blinkCurve(t - this.blinkAt);
     const o = this.out, x = this.x;
     for (const k of CHANNELS) o[k] = x[k];
@@ -266,7 +318,8 @@ export class Rig {
       return b_[0];
     };
     const voiced = v ? v.energy : 0;
-    o.breath = Math.sin(t * 1.5 + Math.sin(t * 0.37) * 0.8) * (1 - voiced * 0.6);
+    const breathOmega = this.affect?.breathRate || 1.5;
+    o.breath = Math.sin(t * breathOmega + Math.sin(t * 0.37) * 0.8) * (1 - voiced * 0.6);
     o.chestYaw = follow('chestYaw', x.yaw * 0.42, 34);
     o.chestPitch = follow('chestPitch', x.pitch * 0.26 - x.crouch * 0.75 + x.lean * 0.14, 40, 0.7);
     o.chestRoll = follow('chestRoll', x.roll * 0.4 + 0.012 * Math.sin(t * 0.41), 30);
@@ -276,6 +329,10 @@ export class Rig {
     o.shR = follow('shR', raise - x.roll * 0.35 + x.hand * 0.1, 90, 0.6);
     o.hipX = follow('hipX', 0.5 * Math.sin(t * 0.29) + x.yaw * 0.3, 8);
     o.crouch = x.crouch;
+    o.emotion = this.emotion;
+    o.moodAge = Math.max(0, t - this.emotionAt);
+    o.mode = this.mode;
+    o.reaction = this.reaction;
 
     this.fxTimer -= dt;
     if (this.fxTimer <= 0) {

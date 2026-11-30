@@ -236,13 +236,17 @@ class WorldModelStore:
         pending_approvals: int = 0,
         active_subagents: int = 0,
         max_chars: int = 950,
+        stable_ram: bool = False,
     ) -> str:
         """Synthesize a compact (~220-token) live self-awareness snapshot for prompt injection."""
         lines: list[str] = ["[Live Self-Awareness Snapshot]"]
         gov = dict(governor or {})
         if gov:
             avail = gov.get("host_available_gb")
-            ram_str = f"{avail:.1f}GB free" if isinstance(avail, (int, float)) else "ram=unknown"
+            if stable_ram and isinstance(avail, (int, float)):
+                ram_str = "ram=healthy" if avail >= 8.0 else ("ram=moderate" if avail >= 4.0 else "ram=low")
+            else:
+                ram_str = f"{avail:.1f}GB free" if isinstance(avail, (int, float)) else "ram=unknown"
             estop = "LATCHED" if gov.get("estop_active") else "clear"
             idle = str(gov.get("idle_life_status") or ("enabled" if gov.get("idle_life_enabled") else "paused"))
             lines.append(

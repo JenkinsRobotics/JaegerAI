@@ -28,47 +28,61 @@ class PriorityTier(IntEnum):
     IDLE_LIFE = 3
 
 
+_MEM_PROBE_CACHE: tuple[float, float, float] = (0.0, 32.0, 16.0)
+_MEM_PROBE_LOCK = threading.Lock()
+
+
 def _probe_host_memory_gb() -> tuple[float, float]:
-    """Return ``(total_gb, available_gb)`` with zero external dependencies."""
-    total_gb = 32.0
-    avail_gb = 16.0
-    try:
-        if platform.system() == "Darwin":
-            raw = subprocess.check_output(["sysctl", "-n", "hw.memsize"], text=True, timeout=1.0).strip()
-            total_gb = round(int(raw) / (1024**3), 2)
-            vm = subprocess.check_output(["vm_stat"], text=True, timeout=1.0)
-            page_size = 16384
-            free_pages = 0
-            inactive_pages = 0
-            speculative_pages = 0
-            for ln in vm.splitlines():
-                if "page size of" in ln:
-                    parts = ln.split("page size of", 1)[1].strip().split()
-                    if parts and parts[0].isdigit():
-                        page_size = int(parts[0])
-                elif ln.startswith("Pages free:"):
-                    free_pages = int(ln.split(":", 1)[1].strip().rstrip("."))
-                elif ln.startswith("Pages inactive:"):
-                    inactive_pages = int(ln.split(":", 1)[1].strip().rstrip("."))
-                elif ln.startswith("Pages speculative:"):
-                    speculative_pages = int(ln.split(":", 1)[1].strip().rstrip("."))
-            avail_gb = round(((free_pages + inactive_pages + speculative_pages) * page_size) / (1024**3), 2)
-        elif os.path.isfile("/proc/meminfo"):
-            info: dict[str, int] = {}
-            with open("/proc/meminfo", encoding="utf-8") as f:
-                for ln in f:
-                    if ":" in ln:
-                        k, v = ln.split(":", 1)
-                        toks = v.strip().split()
-                        if toks and toks[0].isdigit():
-                            info[k] = int(toks[0])
-            if "MemTotal" in info:
-                total_gb = round(info["MemTotal"] / (1024**2), 2)
-            if "MemAvailable" in info:
-                avail_gb = round(info["MemAvailable"] / (1024**2), 2)
-    except Exception:  # noqa: BLE001
-        pass
-    return total_gb, avail_gb
+    """Return ``(total_gb, available_gb)`` with zero external dependencies (2s TTL cache)."""
+    global _MEM_PROBE_CACHE
+    now = time.monotonic()
+    cached_at, cached_total, cached_avail = _MEM_PROBE_CACHE
+    if cached_at > 0.0 and (now - cached_at) < 2.0:
+        return cached_total, cached_avail
+    with _MEM_PROBE_LOCK:
+        cached_at, cached_total, cached_avail = _MEM_PROBE_CACHE
+        if cached_at > 0.0 and (now - cached_at) < 2.0:
+            return cached_total, cached_avail
+        total_gb = 32.0
+        avail_gb = 16.0
+        try:
+            if platform.system() == "Darwin":
+                raw = subprocess.check_output(["sysctl", "-n", "hw.memsize"], text=True, timeout=1.0).strip()
+                total_gb = round(int(raw) / (1024**3), 2)
+                vm = subprocess.check_output(["vm_stat"], text=True, timeout=1.0)
+                page_size = 16384
+                free_pages = 0
+                inactive_pages = 0
+                speculative_pages = 0
+                for ln in vm.splitlines():
+                    if "page size of" in ln:
+                        parts = ln.split("page size of", 1)[1].strip().split()
+                        if parts and parts[0].isdigit():
+                            page_size = int(parts[0])
+                    elif ln.startswith("Pages free:"):
+                        free_pages = int(ln.split(":", 1)[1].strip().rstrip("."))
+                    elif ln.startswith("Pages inactive:"):
+                        inactive_pages = int(ln.split(":", 1)[1].strip().rstrip("."))
+                    elif ln.startswith("Pages speculative:"):
+                        speculative_pages = int(ln.split(":", 1)[1].strip().rstrip("."))
+                avail_gb = round(((free_pages + inactive_pages + speculative_pages) * page_size) / (1024**3), 2)
+            elif os.path.isfile("/proc/meminfo"):
+                info: dict[str, int] = {}
+                with open("/proc/meminfo", encoding="utf-8") as f:
+                    for ln in f:
+                        if ":" in ln:
+                            k, v = ln.split(":", 1)
+                            toks = v.strip().split()
+                            if toks and toks[0].isdigit():
+                                info[k] = int(toks[0])
+                if "MemTotal" in info:
+                    total_gb = round(info["MemTotal"] / (1024**2), 2)
+                if "MemAvailable" in info:
+                    avail_gb = round(info["MemAvailable"] / (1024**2), 2)
+        except Exception:  # noqa: BLE001
+            pass
+        _MEM_PROBE_CACHE = (time.monotonic(), total_gb, avail_gb)
+        return total_gb, avail_gb
 
 
 @dataclass

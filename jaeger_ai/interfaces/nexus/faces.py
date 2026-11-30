@@ -14,7 +14,9 @@ from pathlib import Path
 
 HERE = Path(__file__).parent
 AVATARS = HERE / 'avatars'
-USER_AVATARS = Path(os.environ.get('JAEGER_STATE_DIR') or Path.home() / '.jaeger').expanduser() / 'avatars'
+USER_STATE_DIR = Path(os.environ.get('JAEGER_STATE_DIR') or Path.home() / '.jaeger').expanduser()
+USER_AVATARS = USER_STATE_DIR / 'avatars'
+USER_LOOK = USER_STATE_DIR / 'look.json'
 LOOK = HERE / 'look.json'
 
 
@@ -42,9 +44,40 @@ def pack(folder: Path) -> dict:
             'voice': (ch.get('identity') or {}).get('voice_id'), 'persona': persona(ch), 'license': ch.get('license')}
 
 
-def faces() -> list[dict]:
+def load_default_look() -> dict:
+    """Load Jaeger's built-in default look.json and deep-merge any user override from ~/.jaeger/look.json."""
     flat = json.loads(LOOK.read_text())
-    out = [{'id': 'jaeger', 'kind': 'flat', **flat}]
+    if USER_LOOK.is_file():
+        try:
+            override = json.loads(USER_LOOK.read_text())
+            if isinstance(override, dict):
+                merged_style = dict(flat.get('style') or {})
+                if isinstance(override.get('style'), dict):
+                    merged_style.update(override['style'])
+                flat = {**flat, **{k: v for k, v in override.items() if k != 'style'}, 'style': merged_style}
+        except Exception:  # noqa: BLE001 — malformed user override must never break the default anchor
+            pass
+    return flat
+
+
+CLASSIC_VISOR_FACE = {
+    'id': 'visor_2d',
+    'name': 'Classic Visor (2D Grille)',
+    'kind': 'flat',
+    'renderer': 'screen-face/1',
+    'style': {
+        'eye': 'visor',
+        'mouth': 'grille',
+        'tint': [95, 224, 208],
+        'tint_mix': 0.6,
+        'accent': [129, 140, 248],
+    },
+}
+
+
+def faces() -> list[dict]:
+    flat = load_default_look()
+    out = [{'id': 'jaeger', 'kind': 'flat', **flat}, dict(CLASSIC_VISOR_FACE)]
     for d in sorted(AVATARS.iterdir()) if AVATARS.is_dir() else []:
         if (d / 'avatar.yaml').is_file():
             out.append(pack(d))

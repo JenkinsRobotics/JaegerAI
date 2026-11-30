@@ -32,6 +32,7 @@ class _QueuedRun:
     start_guard: Callable[[], bool] | None = None
     owner_schedule_proposal_allowed: bool = False
     images: list[str] = field(default_factory=list)   # base64 JPEG/PNG for the vision model
+    image_attachments: list[dict[str, Any]] = field(default_factory=list)  # persisted upload metadata
     character_id: str | None = None
     agent_id: str | None = None
     embodiment: str | None = None
@@ -245,6 +246,7 @@ class RunCoordinator:
         start_guard: Callable[[], bool] | None = None,
         owner_schedule_proposal_allowed: bool = False,
         images: list[str] | None = None,
+        image_attachments: list[dict[str, Any]] | None = None,
         character_id: str | None = None,
         agent_id: str | None = None,
         embodiment: str | None = None,
@@ -280,6 +282,7 @@ class RunCoordinator:
             start_guard=start_guard,
             owner_schedule_proposal_allowed=owner_schedule_proposal_allowed,
             images=list(images or []),
+            image_attachments=[dict(img) for img in (image_attachments or []) if isinstance(img, Mapping)],
             character_id=character_id,
             agent_id=agent_id,
             embodiment=embodiment,
@@ -310,14 +313,18 @@ class RunCoordinator:
         try:
             self._store.settle_request(item.request_id, "running", {})
             self._store.set_session_status(item.session_id, "running")
+            user_metadata: dict[str, Any] = {"request_id": item.request_id}
+            if item.image_attachments:
+                user_metadata["images"] = [dict(img) for img in item.image_attachments]
             message_id = self._store.append_message(
-                item.session_id, "user", item.prompt, metadata={"request_id": item.request_id},
+                item.session_id, "user", item.prompt, metadata=user_metadata,
             )
             self._hub.publish(
                 item.session_id,
                 "run.started",
                 {"request_id": item.request_id, "generation": gen, "prompt": item.prompt,
-                 "created_at": time.time(), "message_id": message_id, "queue": remaining_q},
+                 "created_at": time.time(), "message_id": message_id, "queue": remaining_q,
+                 "images": [dict(img) for img in item.image_attachments]},
                 generation=gen,
             )
             # Start guard is evaluated immediately before execution: if it
@@ -336,6 +343,7 @@ class RunCoordinator:
                     "character_id": item.character_id,
                     "agent_id": item.agent_id,
                     "embodiment": item.embodiment,
+                    "image_attachments": [dict(img) for img in item.image_attachments],
                 })
                 try:
                     if self._executor_takes_images:

@@ -22,6 +22,7 @@ from .stream import restore_saved_presentation
 from .work_review import SCHEMA as WORK_REVIEW_SCHEMA
 
 MAIN_CHAT_SESSION_ID = "sess_jaeger_chat"
+TEST_LOG_SESSION_ID = "sess_jaeger_test"
 
 # Bounds for inbound external-channel identifiers and payloads.
 _CHANNEL_ID_MAX = 128
@@ -201,6 +202,23 @@ class GatewayStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_external_channel_messages_session
                     ON external_channel_messages(session_id, message_row_id);
+                CREATE TABLE IF NOT EXISTS agent_messages (
+                    message_id TEXT PRIMARY KEY,
+                    from_agent TEXT NOT NULL,
+                    to_agent TEXT NOT NULL,
+                    kind TEXT NOT NULL DEFAULT 'notice',
+                    subject TEXT NOT NULL DEFAULT '',
+                    body TEXT NOT NULL,
+                    metadata_json TEXT NOT NULL DEFAULT '{}',
+                    status TEXT NOT NULL DEFAULT 'unread',
+                    reply_to TEXT,
+                    reply_body TEXT NOT NULL DEFAULT '',
+                    acked_by TEXT NOT NULL DEFAULT '',
+                    created_at REAL NOT NULL,
+                    acked_at REAL
+                );
+                CREATE INDEX IF NOT EXISTS idx_agent_messages_to_status
+                    ON agent_messages(to_agent, status, created_at);
                 """
             )
             existing_cols = {row["name"] for row in conn.execute("PRAGMA table_info(scheduled_jobs)")}
@@ -311,44 +329,70 @@ class GatewayStore:
         indexed = 0
         skipped = 0
         seen: set[str] = set()
+        # Walk & read files OUTSIDE self._lock so indexing never stalls the Gateway event loop.
         with self._lock, self._connect() as conn:
-            for dirpath, dirnames, filenames in os.walk(root_abs):
-                dirnames[:] = [d for d in dirnames if d not in self._SKIP_DIRS]
-                for name in filenames:
-                    if indexed >= cap_files:
-                        break
-                    path = os.path.join(dirpath, name)
-                    try:
-                        st = os.stat(path)
-                    except OSError:
-                        skipped += 1
-                        continue
-                    if not os.path.isfile(path) or st.st_size > cap_bytes:
-                        skipped += 1
-                        continue
-                    try:
-                        with open(path, "rb") as fh:
-                            raw = fh.read(cap_bytes + 1)
-                        content = raw.decode("utf-8", errors="replace")
-                    except OSError:
-                        skipped += 1
-                        continue
-                    seen.add(path)
-                    conn.execute(
+            existing_meta: dict[str, tuple[int, float]] = {
+                row[0]: (int(row[1]), float(row[2]))
+                for row in conn.execute(
+                    "SELECT path, size, mtime FROM indexed_files WHERE root = ?", (root_abs,)
+                ).fetchall()
+            }
+
+        pending: list[tuple[str, str, int, float, float, str]] = []
+        unchanged = 0
+        for dirpath, dirnames, filenames in os.walk(root_abs):
+            dirnames[:] = [d for d in dirnames if d not in self._SKIP_DIRS]
+            for name in filenames:
+                if indexed + unchanged >= cap_files:
+                    break
+                path = os.path.join(dirpath, name)
+                try:
+                    st = os.stat(path)
+                except OSError:
+                    skipped += 1
+                    continue
+                if not os.path.isfile(path) or st.st_size > cap_bytes:
+                    skipped += 1
+                    continue
+                seen.add(path)
+                prev = existing_meta.get(path)
+                if prev is not None and prev[0] == st.st_size and abs(prev[1] - st.st_mtime) < 1e-6:
+                    unchanged += 1
+                    continue
+                try:
+                    with open(path, "rb") as fh:
+                        raw = fh.read(cap_bytes + 1)
+                    content = raw.decode("utf-8", errors="replace")
+                except OSError:
+                    skipped += 1
+                    continue
+                pending.append((path, root_abs, st.st_size, st.st_mtime, now, content))
+                indexed += 1
+                if len(pending) >= 50:
+                    with self._lock, self._connect() as conn:
+                        conn.executemany(
+                            """INSERT OR REPLACE INTO indexed_files
+                               (path, root, size, mtime, indexed_at, content)
+                               VALUES (?, ?, ?, ?, ?, ?)""",
+                            pending,
+                        )
+                    pending.clear()
+            if indexed + unchanged >= cap_files:
+                break
+
+        stale_paths = [p for p in existing_meta if p not in seen]
+        if pending or stale_paths:
+            with self._lock, self._connect() as conn:
+                if pending:
+                    conn.executemany(
                         """INSERT OR REPLACE INTO indexed_files
                            (path, root, size, mtime, indexed_at, content)
                            VALUES (?, ?, ?, ?, ?, ?)""",
-                        (path, root_abs, st.st_size, st.st_mtime, now, content),
+                        pending,
                     )
-                    indexed += 1
-            # Drop stale rows for this root.
-            stale = conn.execute(
-                "SELECT path FROM indexed_files WHERE root = ?", (root_abs,)
-            ).fetchall()
-            for row in stale:
-                if row[0] not in seen:
-                    conn.execute("DELETE FROM indexed_files WHERE path = ?", (row[0],))
-        return {"root": root_abs, "indexed": indexed, "skipped": skipped}
+                if stale_paths:
+                    conn.executemany("DELETE FROM indexed_files WHERE path = ?", [(p,) for p in stale_paths])
+        return {"root": root_abs, "indexed": indexed + unchanged, "updated": indexed, "unchanged": unchanged, "skipped": skipped}
 
     def search_indexed_files(
         self,
@@ -996,6 +1040,18 @@ class GatewayStore:
             )
         return self.get_session(MAIN_CHAT_SESSION_ID) or {}
 
+    def test_log_session(self) -> dict[str, Any]:
+        """Single dedicated testing & diagnostics log, kept strictly separate from the master chat."""
+        with self._lock, self._connect() as conn:
+            now = time.time()
+            conn.execute(
+                """INSERT OR IGNORE INTO sessions(
+                    session_id, title, workspace, status, metadata_json, created_at, updated_at
+                ) VALUES (?, 'Jaeger Test & Diagnostics Log', '', 'idle', '{"kind":"test_log"}', ?, ?)""",
+                (TEST_LOG_SESSION_ID, now, now),
+            )
+        return self.get_session(TEST_LOG_SESSION_ID) or {}
+
     def get_session(self, session_id: str) -> dict[str, Any] | None:
         with self._lock, self._connect() as conn:
             row = conn.execute("SELECT * FROM sessions WHERE session_id = ?", (session_id,)).fetchone()
@@ -1082,6 +1138,153 @@ class GatewayStore:
                 seen.add(key)
                 merged.append(text[:160])
         return merged[-cap:]
+
+    def get_session_checkpoints(self, session_id: str) -> dict[str, Any]:
+        """Return persisted smart checkpoints for `session_id`, bootstrapping from SQLite history if needed."""
+        from .checkpoints import build_heuristic_checkpoints
+
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT metadata_json FROM sessions WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+            if row is None:
+                return {"active_project": "", "checkpoints": [], "total_messages": 0}
+            meta = json.loads(row["metadata_json"] or "{}")
+            stored = meta.get("smart_checkpoints")
+            active_project = str(meta.get("active_project") or "")
+            count_row = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM messages WHERE session_id = ? AND role IN ('user','assistant')",
+                (session_id,),
+            ).fetchone()
+            total_messages = int(count_row["cnt"]) if count_row else 0
+            if isinstance(stored, list) and stored:
+                return {
+                    "active_project": active_project,
+                    "checkpoints": stored,
+                    "total_messages": total_messages,
+                }
+            msg_rows = conn.execute(
+                "SELECT id, role, content, created_at FROM messages WHERE session_id = ? AND role IN ('user','assistant') ORDER BY id ASC",
+                (session_id,),
+            ).fetchall()
+            msgs = [dict(r) for r in msg_rows]
+            built = build_heuristic_checkpoints(msgs)
+            meta["smart_checkpoints"] = built["checkpoints"]
+            meta["active_project"] = built["active_project"]
+            conn.execute(
+                "UPDATE sessions SET metadata_json = ? WHERE session_id = ?",
+                (json.dumps(meta, default=str), session_id),
+            )
+            return {
+                "active_project": built["active_project"],
+                "checkpoints": built["checkpoints"],
+                "total_messages": total_messages,
+            }
+
+    def save_session_checkpoints(
+        self,
+        session_id: str,
+        *,
+        checkpoints: list[dict[str, Any]],
+        active_project: str = "",
+    ) -> dict[str, Any]:
+        """Persist smart checkpoints while preserving any user-pinned checkpoints."""
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT metadata_json FROM sessions WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+            if row is None:
+                return {"active_project": active_project, "checkpoints": checkpoints}
+            meta = json.loads(row["metadata_json"] or "{}")
+            existing = meta.get("smart_checkpoints") if isinstance(meta.get("smart_checkpoints"), list) else []
+            pinned_map = {
+                int(c["message_id"]): dict(c)
+                for c in existing
+                if isinstance(c, dict) and c.get("pinned") and int(c.get("message_id") or 0) > 0
+            }
+            merged: dict[int, dict[str, Any]] = {}
+            for c in checkpoints:
+                if not isinstance(c, dict):
+                    continue
+                mid = int(c.get("message_id") or 0)
+                if mid > 0:
+                    merged[mid] = dict(c)
+            merged.update(pinned_map)
+            final_list = [merged[k] for k in sorted(merged.keys())]
+            meta["smart_checkpoints"] = final_list
+            if active_project:
+                meta["active_project"] = active_project[:60]
+            conn.execute(
+                "UPDATE sessions SET metadata_json = ? WHERE session_id = ?",
+                (json.dumps(meta, default=str), session_id),
+            )
+            return {
+                "active_project": str(meta.get("active_project") or ""),
+                "checkpoints": final_list,
+            }
+
+    def toggle_checkpoint_pin(
+        self,
+        session_id: str,
+        *,
+        message_id: int,
+        title: str = "",
+        project: str = "",
+        summary: str = "",
+        pinned: bool | None = None,
+    ) -> dict[str, Any]:
+        """Pin/keep, unpin, or edit a smart checkpoint on `session_id`."""
+        mid = int(message_id)
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT metadata_json FROM sessions WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+            if row is None:
+                return {"active_project": "", "checkpoints": []}
+            meta = json.loads(row["metadata_json"] or "{}")
+            items = list(meta.get("smart_checkpoints") or []) if isinstance(meta.get("smart_checkpoints"), list) else []
+            found = None
+            for it in items:
+                if isinstance(it, dict) and int(it.get("message_id") or 0) == mid:
+                    found = it
+                    break
+            if found is not None:
+                new_pin = (not bool(found.get("pinned"))) if pinned is None else bool(pinned)
+                found["pinned"] = new_pin
+                if new_pin:
+                    found["auto"] = False
+                if title.strip():
+                    found["title"] = title.strip()[:80]
+                if project.strip():
+                    found["project"] = project.strip()[:40]
+                if summary.strip():
+                    found["summary"] = summary.strip()[:160]
+            else:
+                new_pin = True if pinned is None else bool(pinned)
+                items.append({
+                    "id": f"cp_{mid}",
+                    "message_id": mid,
+                    "title": (title.strip() or f"Checkpoint #{mid}")[:80],
+                    "project": (project.strip() or str(meta.get("active_project") or "Pinned"))[:40],
+                    "summary": summary.strip()[:160],
+                    "turns": 1,
+                    "pinned": new_pin,
+                    "auto": not new_pin,
+                    "created_at": time.time(),
+                })
+            items.sort(key=lambda c: int(c.get("message_id") or 0))
+            meta["smart_checkpoints"] = items
+            conn.execute(
+                "UPDATE sessions SET metadata_json = ? WHERE session_id = ?",
+                (json.dumps(meta, default=str), session_id),
+            )
+            return {
+                "active_project": str(meta.get("active_project") or ""),
+                "checkpoints": items,
+            }
 
     def reset_session_context(
         self,
@@ -1634,6 +1837,7 @@ class GatewayStore:
     def list_messages(
         self, session_id: str | None, *, limit: int = 200, latest: bool = False,
         before_id: int | None = None, after_id: int | None = None, include_presentation: bool = False,
+        exclude_internal: bool = False,
     ) -> list[dict[str, Any]]:
         with self._lock, self._connect() as conn:
             params: list[int | str] = []
@@ -1641,6 +1845,14 @@ class GatewayStore:
             if session_id is not None:
                 conditions.append("m.session_id = ?")
                 params.append(session_id)
+            elif exclude_internal:
+                # Master chat history preserves user workspace conversations while strictly excluding
+                # isolated test/diagnostic logs and raw internal scheduled-job/subagent runner sessions.
+                conditions.append("m.session_id != ?")
+                params.append(TEST_LOG_SESSION_ID)
+                conditions.append("m.session_id NOT LIKE 'sess_job_%'")
+                conditions.append("m.session_id NOT LIKE 'sess_subagent_%'")
+                conditions.append("m.session_id NOT LIKE 'sess_auto_%'")
             if before_id is not None:
                 conditions.append("m.id < ?")
                 params.append(before_id)
@@ -1923,6 +2135,139 @@ class GatewayStore:
                     "SELECT * FROM approvals WHERE status = 'pending' ORDER BY created_at ASC"
                 ).fetchall()
         return [dict(r) for r in rows]
+
+    # ── Agent-to-Agent Direct Messaging Bus (SQLite WAL) ───────────────────
+
+    def send_agent_message(
+        self,
+        *,
+        from_agent: str,
+        to_agent: str,
+        body: str,
+        kind: str = "notice",
+        subject: str = "",
+        metadata: dict[str, Any] | None = None,
+        reply_to: str | None = None,
+    ) -> dict[str, Any]:
+        """Persist a direct peer-agent message (never touches the owner's master chat log)."""
+        clean_from = (from_agent or "peer").strip()[:64]
+        clean_to = (to_agent or "jaeger").strip()[:64]
+        clean_kind = (kind or "notice").strip()[:32]
+        clean_subject = (subject or "").strip()[:160]
+        clean_body = (body or "").strip()
+        if not clean_body:
+            raise ValueError("Agent message body is required.")
+        msg_id = f"amsg_{uuid.uuid4().hex[:12]}"
+        now = time.time()
+        meta_json = json.dumps(metadata or {}, ensure_ascii=False)
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO agent_messages(
+                    message_id, from_agent, to_agent, kind, subject, body,
+                    metadata_json, status, reply_to, reply_body, acked_by, created_at, acked_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'unread', ?, '', '', ?, NULL)
+                """,
+                (msg_id, clean_from, clean_to, clean_kind, clean_subject, clean_body, meta_json, reply_to, now),
+            )
+        return {
+            "message_id": msg_id,
+            "from_agent": clean_from,
+            "to_agent": clean_to,
+            "kind": clean_kind,
+            "subject": clean_subject,
+            "body": clean_body,
+            "metadata": metadata or {},
+            "status": "unread",
+            "reply_to": reply_to,
+            "reply_body": "",
+            "acked_by": "",
+            "created_at": now,
+            "acked_at": None,
+        }
+
+    def list_agent_messages(
+        self,
+        *,
+        to_agent: str | None = None,
+        from_agent: str | None = None,
+        status: str | None = None,
+        kind: str | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if to_agent:
+            clauses.append("(to_agent = ? OR to_agent = 'all')")
+            params.append(to_agent.strip())
+        if from_agent:
+            clauses.append("from_agent = ?")
+            params.append(from_agent.strip())
+        if status:
+            clauses.append("status = ?")
+            params.append(status.strip())
+        if kind:
+            clauses.append("kind = ?")
+            params.append(kind.strip())
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        lim = max(1, min(int(limit), 200))
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM agent_messages {where} ORDER BY created_at DESC LIMIT ?",
+                (*params, lim),
+            ).fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            item = dict(r)
+            try:
+                item["metadata"] = json.loads(item.pop("metadata_json", "{}") or "{}")
+            except Exception:  # noqa: BLE001
+                item["metadata"] = {}
+            out.append(item)
+        return out
+
+    def count_unread_agent_messages(self, to_agent: str = "jaeger") -> int:
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS n FROM agent_messages WHERE (to_agent = ? OR to_agent = 'all') AND status = 'unread'",
+                (to_agent.strip(),),
+            ).fetchone()
+        return int(row["n"]) if row else 0
+
+    def ack_agent_message(
+        self,
+        message_id: str,
+        *,
+        acked_by: str = "jaeger",
+        reply_body: str = "",
+    ) -> dict[str, Any] | None:
+        now = time.time()
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM agent_messages WHERE message_id = ?",
+                (message_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            conn.execute(
+                """
+                UPDATE agent_messages
+                   SET status = 'acked', acked_by = ?, reply_body = ?, acked_at = ?
+                 WHERE message_id = ?
+                """,
+                ((acked_by or "jaeger").strip()[:64], (reply_body or "").strip(), now, message_id),
+            )
+            updated = dict(row) | {
+                "status": "acked",
+                "acked_by": (acked_by or "jaeger").strip()[:64],
+                "reply_body": (reply_body or "").strip(),
+                "acked_at": now,
+            }
+            try:
+                updated["metadata"] = json.loads(updated.pop("metadata_json", "{}") or "{}")
+            except Exception:  # noqa: BLE001
+                updated["metadata"] = {}
+            return updated
 
 
 __all__ = ["MAIN_CHAT_SESSION_ID", "GatewayStore", "RequestConflictError"]

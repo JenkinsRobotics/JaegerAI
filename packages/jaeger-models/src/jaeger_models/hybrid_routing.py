@@ -35,6 +35,8 @@ class HybridRoutingConfig:
     primary: str = ""
     background: str = ""
     vision: str = "qwen3-vl:8b-instruct"
+    coding_model: str = ""
+    research_model: str = ""
     reasoning_effort: str = "medium"
     fallback: str = ""
     routing_mode: str = "primary_fallback"
@@ -74,6 +76,8 @@ class HybridRoutingStore:
             primary=str(raw.get("primary") or os.environ.get("JAEGER_MODEL") or "").strip(),
             background=str(raw.get("background") or os.environ.get("JAEGER_BACKGROUND_MODEL") or "").strip(),
             vision=str(raw.get("vision") or os.environ.get("JAEGER_VISION_MODEL") or "qwen3-vl:8b-instruct").strip(),
+            coding_model=str(raw.get("coding_model") or os.environ.get("JAEGER_CODING_MODEL") or "").strip(),
+            research_model=str(raw.get("research_model") or os.environ.get("JAEGER_RESEARCH_MODEL") or "").strip(),
             fallback=str(raw.get("fallback") or os.environ.get("JAEGER_FALLBACK_MODEL") or "").strip(),
             routing_mode=routing_mode,
             jev_decider_model=str(raw.get("jev_decider_model") or os.environ.get("JAEGER_JEV_DECIDER_MODEL") or "").strip(),
@@ -90,6 +94,8 @@ class HybridRoutingStore:
         primary: str | None = None,
         background: str | None = None,
         vision: str | None = None,
+        coding_model: str | None = None,
+        research_model: str | None = None,
         fallback: str | None = None,
         routing_mode: str | None = None,
         jev_decider_model: str | None = None,
@@ -110,6 +116,8 @@ class HybridRoutingStore:
             primary=cur.primary if primary is None else str(primary).strip(),
             background=cur.background if background is None else str(background).strip(),
             vision=cur.vision if vision is None else (str(vision).strip() or "qwen3-vl:8b-instruct"),
+            coding_model=cur.coding_model if coding_model is None else str(coding_model).strip(),
+            research_model=cur.research_model if research_model is None else str(research_model).strip(),
             fallback=cur.fallback if fallback is None else str(fallback).strip(),
             routing_mode=next_mode,
             jev_decider_model=cur.jev_decider_model if jev_decider_model is None else str(jev_decider_model).strip(),

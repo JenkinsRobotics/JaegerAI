@@ -33,8 +33,8 @@ VENV_PY = sys.executable
 
 def _auth(role: str = "webui") -> dict[str, str]:
     os.environ["JAEGER_STATE_DIR"] = str(STATE)
-    from jaeger_ai.core.gateway.caller_auth import client_headers
-    return client_headers(role)
+    token = (os.environ.get("JAEGER_GATEWAY_TOKEN") or os.environ.get("JAEGER_CALLER_TOKEN") or "").strip()
+    return {"Authorization": f"Bearer {token}"} if token else {}
 
 
 def _req(method: str, path: str, body: dict | None = None, *, headers: dict[str, str] | None = None, timeout: float = 60.0):

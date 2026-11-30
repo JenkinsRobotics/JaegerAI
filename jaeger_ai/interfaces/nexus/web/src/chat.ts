@@ -7,10 +7,19 @@ type Phase = 'running' | 'completed' | 'failed' | 'unconfirmed';
 export type FileChange = { path: string; added: number; removed: number; diff: string; truncated: boolean };
 export type Tool = { name: string; detail?: string; callId?: string; phase?: Phase; result?: string; durationMs?: number; thinking?: boolean; fileChange?: FileChange };
 export type Message = { id?: number; role: 'user' | 'assistant' | 'note'; text: string; tools: Tool[]; open: boolean; whole?: boolean; pics?: string[] };   // pics: pictures the person sent (data URLs)
-export type Chat = { messages: Message[]; busy: boolean; status: string };
-export type AgentEvent = { messages?: Message[]; event?: string; text?: string; data?: unknown; callId?: string; phase?: Phase; durationMs?: number; fileChange?: FileChange; messageId?: number };
+export type Chat = { messages: Message[]; busy: boolean; status: string; hasOlder?: boolean };
+export type AgentEvent = { messages?: Message[]; hasOlder?: boolean; event?: string; text?: string; data?: unknown; callId?: string; phase?: Phase; durationMs?: number; fileChange?: FileChange; messageId?: number; pics?: string[] };
 
-export const empty: Chat = { messages: [], busy: false, status: 'Ready' };
+export const empty: Chat = { messages: [], busy: false, status: 'Ready', hasOlder: false };
+
+/** Prepend an older page of history from Gateway SQLite without duplicating or losing live messages. */
+export function prependHistory(c: Chat, older: Message[], hasOlder: boolean): Chat {
+  if (!older.length) return { ...c, hasOlder };
+  const existingIds = new Set(c.messages.map(m => m.id).filter((id): id is number => typeof id === 'number'));
+  const fresh = older.filter(m => typeof m.id !== 'number' || !existingIds.has(m.id));
+  if (!fresh.length) return { ...c, hasOlder };
+  return { ...c, messages: [...fresh, ...c.messages], hasOlder };
+}
 
 const last = (c: Chat) => c.messages[c.messages.length - 1];
 const show = (data: unknown) => data === undefined || data === null ? undefined : typeof data === 'string' ? data : JSON.stringify(data);
@@ -38,9 +47,13 @@ export function onEvent(c: Chat, e: AgentEvent): Chat {
   switch (e.event) {
     case 'user': {   // the microphone heard them; a typed line comes back as the same words, already shown
       const m = last(c);
-      if (m?.role === 'user' && m.text === text && (!m.id || !e.messageId || m.id === e.messageId))
-        return e.messageId ? change({ ...c, busy: true }, m, {id: e.messageId}) : { ...c, busy: true };
-      const next = { ...sent(c, text), status: c.status };
+      if (m?.role === 'user' && m.text === text && (!m.id || !e.messageId || m.id === e.messageId)) {
+        const patch: Partial<Message> = {};
+        if (e.messageId) patch.id = e.messageId;
+        if (!m.pics?.length && e.pics?.length) patch.pics = e.pics;
+        return Object.keys(patch).length ? change({ ...c, busy: true }, m, patch) : { ...c, busy: true };
+      }
+      const next = { ...sent(c, text, e.pics?.length ? e.pics : undefined), status: c.status };
       return e.messageId ? change(next, last(next), {id: e.messageId}) : next;
     }
     case 'delta': {   // raw streamed text: appended exactly as it comes
@@ -50,9 +63,13 @@ export function onEvent(c: Chat, e: AgentEvent): Chat {
       return m.whole ? n : change({ ...n, status: 'Responding' }, m, { text: m.text + d });
     }
     case 'history':
-      return { ...empty, messages: e.messages ?? [] };
+      return { ...empty, messages: e.messages ?? [], hasOlder: Boolean(e.hasOlder) };
     case 'reset':
-      return empty;
+      // Compatibility with older Nexus servers. They emitted reset whenever
+      // EventSource reconnected, including after a phone resumed from the
+      // background. A transport reconnect must never erase the visible log;
+      // the following history event replaces it authoritatively.
+      return c;
     case 'audio': {
       if (!text) return c;
       const [n, m] = reply(c);

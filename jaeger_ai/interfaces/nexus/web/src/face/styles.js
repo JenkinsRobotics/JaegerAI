@@ -13,6 +13,7 @@ export const STYLES = {
   mochi: { label: 'Mochi', eye: 'pill', mouth: 'none' },
   jp01: { label: 'JP01', eye: 'pill', mouth: 'smile', tint: [130, 185, 255], tintMix: .5 },
   vita: { label: 'Vita', eye: 'anime', mouth: 'cat', tint: [95, 232, 222], tintMix: .6, accent: [255, 112, 178] },
+  visor: { label: 'Visor (2D Grille)', eye: 'visor', mouth: 'grille', tint: [95, 224, 208], tintMix: .6, accent: [129, 140, 248] },
 };
 // Locked looks ship in the character's pack (looks/screen.json) as data for this renderer version. A host
 // that can't draw the version a pack asks for shows its own face instead of an approximation.
@@ -74,8 +75,8 @@ const MOUTHS = {
     } else { ctx.beginPath(); ctx.moveTo(cx - w, cy); ctx.quadraticCurveTo(cx - w / 2, cy + dip, cx, cy); ctx.quadraticCurveTo(cx + w / 2, cy + dip, cx + w, cy); ctx.stroke(); }
   },
   grille(ctx, p, v, jaw, t, color) {                           // a rounded grille of teeth that opens with each syllable
-    const { open, width } = mouthShape(v, jaw), cx = 512 + (p.x || 0) * .4, cy = 500 + (p.y || 0) * .3, w = 300 * clamp(width, .8, 1.25), h = 64 + 96 * open;
-    ctx.save(); ctx.translate(cx, cy); ctx.rotate(clamp(p.asym || 0, -1, 1) * .12 - clamp(-(p.curve || 0) / 40, -.5, .5) * .05);
+    const { open, width } = mouthShape(v, jaw), cx = 512 + (p.x || 0) * .32, cy = 502 + (p.y || 0) * .22, w = 300 * clamp(width, .82, 1.2), h = 62 + 88 * open;
+    ctx.save(); ctx.translate(cx, cy); ctx.rotate(clamp(p.asym || 0, -.25, .25) * .06 - clamp(-(p.curve || 0) / 40, -.5, .5) * .04);
     ctx.fillStyle = color; ctx.shadowColor = color; ctx.shadowBlur = 14; ctx.beginPath(); ctx.roundRect(-w / 2, -h / 2, w, h, h / 2); ctx.fill(); ctx.shadowBlur = 0;
     ctx.strokeStyle = '#141414'; ctx.lineWidth = 7; ctx.beginPath();
     for (let i = 1; i < 6; i++) { const x = -w / 2 + w * i / 6; ctx.moveTo(x, -h / 2); ctx.lineTo(x, h / 2); }
@@ -107,17 +108,90 @@ export function styledFace(style) {
   return {
     paint(ctx, p, jaw, { t = 0, v = {}, layout = {} } = {}) {
       const col = tint(p, style), L = fit(ctx, style, layout), q = { ...p, red: col[0], green: col[1], blue: col[2] };
-      if (style.eye === 'visor') { q.height *= .8; q.width *= 1.08; }   // round eyes behind a visor
-      drawFace(ctx, q, t, { ...L, eye });
-      if (p.width <= 1) return col;                            // JP01's wake: dark until the eyes open
-      inFace(ctx, L, () => {
-        if (style.eye === 'visor') {                           // the visor band is hardware: it follows the eyes only a little
-          const half = q.spread * (L.spread ?? 1) + q.width * 1.45, y = 288 + (p.y || 0) * .3;
-          ctx.save(); ctx.strokeStyle = rgb(col, .55); ctx.lineWidth = 14; ctx.beginPath(); ctx.roundRect(512 - half, y - 128, half * 2, 256, 128); ctx.stroke();
-          ctx.globalCompositeOperation = 'destination-over'; ctx.fillStyle = rgb(col, .1); ctx.fill(); ctx.restore();
+      const W = ctx.canvas.width, H = ctx.canvas.height;
+      // Subtle unified head/body life from the shared Rig (breathing, nod, tilt) applied consistently to 2D faces.
+      const breathDy = (v.breath || 0) * 8 * (H / 1024);
+      const headRoll = clamp(v.roll || 0, -0.35, 0.35) * 0.16;
+      const headDx = clamp(v.yaw || 0, -0.6, 0.6) * 14 * (W / 1024);
+      const headDy = -clamp(v.pitch || 0, -0.5, 0.5) * 14 * (H / 1024) + breathDy;
+
+      ctx.clearRect(0, 0, W, H);
+      ctx.save();
+      ctx.translate(W / 2 + headDx, H / 2 + headDy);
+      ctx.rotate(headRoll);
+      ctx.translate(-W / 2, -H / 2);
+
+      if (style.eye === 'visor') {
+        // Visor hardware anatomy: enforce hard bounds & strict visor-capsule clipping so eyes can never overflow.
+        q.height = Math.min(q.height * .76, 84);
+        q.width = Math.min(q.width * 1.04, 92);
+        q.asym = clamp(q.asym || 0, -.15, .15);
+        q.x = clamp(q.x || 0, -34, 34);
+        q.y = clamp(q.y || 0, -22, 22);
+        const half = Math.max(255, q.spread * (L.spread ?? 1) + 124), vy = 288 + (q.y || 0) * .25;
+        const visorR = 128;
+
+        // 1. Visor tinted glass backdrop
+        inFace(ctx, L, () => {
+          ctx.save();
+          ctx.fillStyle = rgb(col, .11);
+          ctx.beginPath();
+          ctx.roundRect(512 - half, vy - visorR, half * 2, visorR * 2, visorR);
+          ctx.fill();
+          ctx.restore();
+        });
+
+        // 2. Clipped interior eye layer (hard guarantee: eyes stay cleanly inside visor glass)
+        ctx.save();
+        inFace(ctx, L, () => {
+          ctx.beginPath();
+          ctx.roundRect(512 - half + 8, vy - visorR + 8, (half - 8) * 2, (visorR - 8) * 2, visorR - 8);
+        });
+        ctx.clip();
+        drawFace(ctx, q, t, { ...L, eye, clear: false, skipBrows: true });
+        ctx.restore();
+
+        // 3. Visor rim + eyebrows cleanly anchored above visor + grille mouth
+        if (p.width > 1) {
+          inFace(ctx, L, () => {
+            ctx.save();
+            ctx.strokeStyle = rgb(col, .62);
+            ctx.lineWidth = 14;
+            ctx.beginPath();
+            ctx.roundRect(512 - half, vy - visorR, half * 2, visorR * 2, visorR);
+            ctx.stroke();
+            ctx.restore();
+
+            if (q.brows > .01) {
+              const browColor = rgb(col, clamp(q.brows) * .78);
+              for (const side of [-1, 1]) {
+                const bx = 512 + side * q.spread * (L.spread ?? 1) + q.x * .35;
+                const by = vy - visorR - 26 - clamp(q.browLift, -12, 24) * .55;
+                const slope = side * clamp(q.browSlope, -.4, .4) * 32;
+                ctx.save();
+                ctx.strokeStyle = browColor;
+                ctx.lineWidth = 9;
+                ctx.lineCap = 'round';
+                ctx.beginPath();
+                ctx.moveTo(bx - 54, by - slope);
+                ctx.quadraticCurveTo(bx, by - 7, bx + 54, by + slope);
+                ctx.stroke();
+                ctx.restore();
+              }
+            }
+            if (mouth) { ctx.save(); mouth(ctx, q, v, jaw, t, rgb(col), style); ctx.restore(); }
+          });
         }
-        if (mouth) { ctx.save(); mouth(ctx, q, v, jaw, t, rgb(col), style); ctx.restore(); }
-      });
+      } else {
+        drawFace(ctx, q, t, { ...L, eye, clear: false });
+        if (p.width > 1 && mouth) {
+          inFace(ctx, L, () => {
+            ctx.save(); mouth(ctx, q, v, jaw, t, rgb(col), style); ctx.restore();
+          });
+        }
+      }
+
+      ctx.restore();
       return col;
     },
   };

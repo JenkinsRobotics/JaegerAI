@@ -148,7 +148,10 @@ class HostDroidEmbodiment:
         self._sleeping = False
         self._active_stream_proc: asyncio.subprocess.Process | None = None
         self._pose = {"pan_deg": 0.0, "tilt_deg": 0.0, "zoom": 1.0, "tracking": False}
+        self._scanning = False
         self._last_dispatched_zoom = 1.0
+        self._scan_stop = threading.Event()
+        self._scan_thread: threading.Thread | None = None
         self._devices = discover_host_peripherals(probe_system=probe_on_init)
         self._last_capture_at = 0.0
         self._action_count = 0
@@ -282,6 +285,7 @@ class HostDroidEmbodiment:
                 "estop_latched": self._estop_latched,
                 "estop_reason": self._estop_reason,
                 "pose": dict(self._pose),
+                "scanning": self._scanning,
                 "devices": dict(self._devices),
                 "vision": self._vision.stats() if self._vision is not None else None,
                 "voice_enrolled": self._voice_enrolled(),
@@ -293,9 +297,11 @@ class HostDroidEmbodiment:
     def sleep(self, reason: str = "operator") -> dict[str, Any]:
         """Fail-safe privacy park: stop live camera and tilt lens downward. NEVER blocked by E-Stop."""
         with self._lock:
+            self._scan_stop.set()
             self._sleeping = True
             self._paused = True
             self._pose["tracking"] = False
+            self._scanning = False
             self._kill_active_stream_locked()
             self._action_count += 1
             self._pose.update({"pan_deg": self.PARK_PAN_DEG, "tilt_deg": self.PARK_TILT_DEG, "zoom": 1.0})
@@ -469,6 +475,25 @@ class HostDroidEmbodiment:
                     pass
             await proc.communicate()
 
+    def _run_look_around(self, waypoints: list[tuple[float, float]], dwell_s: float, restore_tracking: bool) -> None:
+        try:
+            for pan, tilt in waypoints:
+                if self._scan_stop.is_set():
+                    break
+                with self._lock:
+                    if self._estop_latched or self._sleeping:
+                        break
+                    zoom = float(self._pose["zoom"])
+                    self._pose.update({"pan_deg": pan, "tilt_deg": tilt})
+                self._dispatch_gimbal_hw(pan=pan, tilt=tilt, zoom=zoom)
+                if self._scan_stop.wait(dwell_s):
+                    break
+        finally:
+            with self._lock:
+                self._scanning = False
+                if restore_tracking and not self._sleeping and not self._estop_latched and not self._scan_stop.is_set():
+                    self._pose["tracking"] = True
+
     def act(self, action: str, params: Mapping[str, Any] | None = None) -> Mapping[str, Any]:
         p = dict(params or {})
         if action in ("sleep", "park"):
@@ -479,15 +504,25 @@ class HostDroidEmbodiment:
         with self._lock:
             if self._estop_latched:
                 return {"ok": False, "error": f"estop_latched:{self._estop_reason}"}
-            if action in ("look_at", "center", "track_person") and self._sleeping:
+            if action in ("look_at", "look_around", "center", "track_person") and self._sleeping:
                 return {"ok": False, "error": "droid_sleeping"}
 
             if action == "look_at":
+                self._scan_stop.set()
+                self._scanning = False
                 self._paused = False
                 self._action_count += 1
                 self.reflex.touch("look_at")
-                pan = max(-145.0, min(145.0, float(p.get("pan_deg", self._pose["pan_deg"]))))
-                tilt = max(-90.0, min(90.0, float(p.get("tilt_deg", self._pose["tilt_deg"]))))
+                base_pan = float(self._pose["pan_deg"])
+                base_tilt = float(self._pose["tilt_deg"])
+                if "pan_delta" in p:
+                    pan = max(-145.0, min(145.0, round(base_pan + float(p["pan_delta"]), 1)))
+                else:
+                    pan = max(-145.0, min(145.0, float(p.get("pan_deg", base_pan))))
+                if "tilt_delta" in p:
+                    tilt = max(-60.0, min(60.0, round(base_tilt + float(p["tilt_delta"]), 1)))
+                else:
+                    tilt = max(-90.0, min(90.0, float(p.get("tilt_deg", base_tilt))))
                 zoom = max(1.0, min(4.0, float(p.get("zoom", self._pose["zoom"]))))
                 self._pose.update({"pan_deg": pan, "tilt_deg": tilt, "zoom": zoom})
                 hw_dispatched = self._dispatch_gimbal_hw(pan=pan, tilt=tilt, zoom=zoom)
@@ -497,13 +532,50 @@ class HostDroidEmbodiment:
                     "pose": dict(self._pose),
                     "hardware_dispatched": hw_dispatched,
                 }
+            if action == "look_around":
+                self._scan_stop.set()
+                self._paused = False
+                self._action_count += 1
+                self.reflex.touch("look_around")
+                restore_tracking = bool(self._pose.get("tracking"))
+                self._pose["tracking"] = False
+                self._scanning = True
+                span = max(15.0, min(90.0, float(p.get("span_deg", 45.0))))
+                dwell_s = max(0.35, min(3.0, float(p.get("dwell_s", 1.1))))
+                waypoints = [
+                    (-span, 4.0),
+                    (0.0, 6.0),
+                    (span, 4.0),
+                    (0.0, 14.0),
+                    (0.0, 0.0),
+                ]
+                self._scan_stop = threading.Event()
+                t = threading.Thread(
+                    target=self._run_look_around,
+                    args=(waypoints, dwell_s, restore_tracking),
+                    name="jaeger-droid-look-around",
+                    daemon=True,
+                )
+                self._scan_thread = t
+                t.start()
+                return {
+                    "ok": True,
+                    "action": action,
+                    "scanning": True,
+                    "waypoints": [{"pan_deg": w[0], "tilt_deg": w[1]} for w in waypoints],
+                    "pose": dict(self._pose),
+                }
             if action == "center":
+                self._scan_stop.set()
+                self._scanning = False
                 self._paused = False
                 self._action_count += 1
                 self._pose.update({"pan_deg": 0.0, "tilt_deg": 0.0, "zoom": 1.0})
                 hw_dispatched = self._dispatch_gimbal_hw(pan=0.0, tilt=0.0, zoom=1.0, reset=True)
                 return {"ok": True, "action": action, "pose": dict(self._pose), "hardware_dispatched": hw_dispatched}
             if action == "track_person":
+                self._scan_stop.set()
+                self._scanning = False
                 self._paused = False
                 self._action_count += 1
                 enabled = bool(p.get("enabled", True))
@@ -572,10 +644,12 @@ class HostDroidEmbodiment:
 
     def estop(self, reason: str = "operator") -> Mapping[str, Any]:
         with self._lock:
+            self._scan_stop.set()
             self._estop_latched = True
             self._estop_reason = reason
             self._paused = True
             self._pose["tracking"] = False
+            self._scanning = False
             self._kill_active_stream_locked()
             return {"ok": True, "estop_latched": True, "reason": reason}
 

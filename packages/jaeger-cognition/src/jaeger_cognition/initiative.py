@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import sqlite3
 import threading
 import time
@@ -22,9 +23,20 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Mapping
 
-__all__ = ["InitiativeEngine"]
+__all__ = ["InitiativeEngine", "text_overlap_ratio"]
 
 SelfActionExecutor = Callable[[dict[str, Any]], Awaitable[dict[str, Any]] | dict[str, Any]]
+
+_WORD_RE = re.compile(r"[a-z0-9_]{3,}")
+
+
+def text_overlap_ratio(a: str, b: str) -> float:
+    """Jaccard token overlap between two short notes; used to detect Groundhog Day goal stagnation."""
+    ta = set(_WORD_RE.findall((a or "").lower()))
+    tb = set(_WORD_RE.findall((b or "").lower()))
+    if not ta or not tb:
+        return 0.0
+    return len(ta & tb) / max(1, len(ta | tb))
 
 
 class InitiativeEngine:
@@ -41,6 +53,10 @@ class InitiativeEngine:
         enabled: bool = True,
         cooldown_s: float = 900.0,
         max_actions_per_hour: int = 4,
+        maintenance_interval_s: float = 7200.0,
+        auto_goal_mode: str = "balanced",
+        auto_goal_cooldown_s: float = 600.0,
+        max_active_goals: int = 8,
     ) -> None:
         self._dir = Path(state_dir).expanduser().resolve()
         self._dir.mkdir(parents=True, exist_ok=True)
@@ -53,6 +69,10 @@ class InitiativeEngine:
         self._default_enabled = bool(enabled)
         self._default_cooldown_s = max(5.0, float(cooldown_s))
         self._default_max_per_hour = max(1, int(max_actions_per_hour))
+        self._maintenance_interval_s = max(60.0, float(maintenance_interval_s))
+        self._default_auto_goal_mode = auto_goal_mode if auto_goal_mode in ("proactive", "balanced", "conservative", "manual") else "balanced"
+        self._default_auto_goal_cooldown_s = max(60.0, float(auto_goal_cooldown_s))
+        self._default_max_active_goals = max(1, min(int(max_active_goals), 30))
         self._init_db()
 
     def _connect(self) -> sqlite3.Connection:
@@ -74,6 +94,10 @@ class InitiativeEngine:
                     max_actions_per_hour INTEGER NOT NULL,
                     active_start_hour INTEGER NOT NULL DEFAULT 0,
                     active_end_hour INTEGER NOT NULL DEFAULT 24,
+                    auto_goal_mode TEXT NOT NULL DEFAULT 'balanced',
+                    auto_goal_cooldown_s REAL NOT NULL DEFAULT 600.0,
+                    max_active_goals INTEGER NOT NULL DEFAULT 8,
+                    maintenance_interval_s REAL NOT NULL DEFAULT 7200.0,
                     updated_at REAL NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS initiative_drives (
@@ -98,11 +122,34 @@ class InitiativeEngine:
                     ON initiative_journal(created_at DESC);
                 """
             )
+            existing_cols = {
+                str(r["name"])
+                for r in conn.execute("PRAGMA table_info(initiative_config)").fetchall()
+            }
+            migrations = (
+                ("auto_goal_mode", f"TEXT NOT NULL DEFAULT '{self._default_auto_goal_mode}'"),
+                ("auto_goal_cooldown_s", f"REAL NOT NULL DEFAULT {self._default_auto_goal_cooldown_s}"),
+                ("max_active_goals", f"INTEGER NOT NULL DEFAULT {self._default_max_active_goals}"),
+                ("maintenance_interval_s", f"REAL NOT NULL DEFAULT {self._maintenance_interval_s}"),
+            )
+            for col_name, col_def in migrations:
+                if col_name not in existing_cols:
+                    conn.execute(f"ALTER TABLE initiative_config ADD COLUMN {col_name} {col_def}")
             conn.execute(
                 """INSERT OR IGNORE INTO initiative_config
-                   (id, enabled, cooldown_s, max_actions_per_hour, active_start_hour, active_end_hour, updated_at)
-                   VALUES (1, ?, ?, ?, 0, 24, ?)""",
-                (1 if self._default_enabled else 0, self._default_cooldown_s, self._default_max_per_hour, now),
+                   (id, enabled, cooldown_s, max_actions_per_hour, active_start_hour, active_end_hour,
+                    auto_goal_mode, auto_goal_cooldown_s, max_active_goals, maintenance_interval_s, updated_at)
+                   VALUES (1, ?, ?, ?, 0, 24, ?, ?, ?, ?, ?)""",
+                (
+                    1 if self._default_enabled else 0,
+                    self._default_cooldown_s,
+                    self._default_max_per_hour,
+                    self._default_auto_goal_mode,
+                    self._default_auto_goal_cooldown_s,
+                    self._default_max_active_goals,
+                    self._maintenance_interval_s,
+                    now,
+                ),
             )
             conn.execute(
                 """INSERT OR IGNORE INTO initiative_drives
@@ -114,12 +161,17 @@ class InitiativeEngine:
     def get_config(self) -> dict[str, Any]:
         with self._lock, self._connect() as conn:
             row = conn.execute("SELECT * FROM initiative_config WHERE id = 1").fetchone()
+        keys = set(row.keys())
         return {
             "enabled": bool(row["enabled"]),
             "cooldown_s": float(row["cooldown_s"]),
             "max_actions_per_hour": int(row["max_actions_per_hour"]),
             "active_start_hour": int(row["active_start_hour"]),
             "active_end_hour": int(row["active_end_hour"]),
+            "auto_goal_mode": str(row["auto_goal_mode"]) if "auto_goal_mode" in keys else self._default_auto_goal_mode,
+            "auto_goal_cooldown_s": float(row["auto_goal_cooldown_s"]) if "auto_goal_cooldown_s" in keys else self._default_auto_goal_cooldown_s,
+            "max_active_goals": int(row["max_active_goals"]) if "max_active_goals" in keys else self._default_max_active_goals,
+            "maintenance_interval_s": float(row["maintenance_interval_s"]) if "maintenance_interval_s" in keys else self._maintenance_interval_s,
             "updated_at": float(row["updated_at"]),
         }
 
@@ -131,6 +183,10 @@ class InitiativeEngine:
         max_actions_per_hour: int | None = None,
         active_start_hour: int | None = None,
         active_end_hour: int | None = None,
+        auto_goal_mode: str | None = None,
+        auto_goal_cooldown_s: float | None = None,
+        max_active_goals: int | None = None,
+        maintenance_interval_s: float | None = None,
     ) -> dict[str, Any]:
         cur = self.get_config()
         new_en = cur["enabled"] if enabled is None else bool(enabled)
@@ -138,13 +194,34 @@ class InitiativeEngine:
         new_max = cur["max_actions_per_hour"] if max_actions_per_hour is None else max(1, min(int(max_actions_per_hour), 60))
         new_sh = cur["active_start_hour"] if active_start_hour is None else max(0, min(int(active_start_hour), 23))
         new_eh = cur["active_end_hour"] if active_end_hour is None else max(1, min(int(active_end_hour), 24))
+        valid_modes = ("proactive", "balanced", "conservative", "manual")
+        new_mode = cur["auto_goal_mode"] if auto_goal_mode is None else (
+            str(auto_goal_mode).strip().lower() if str(auto_goal_mode).strip().lower() in valid_modes else cur["auto_goal_mode"]
+        )
+        mode_default_cd = {"proactive": 300.0, "balanced": 600.0, "conservative": 1800.0, "manual": 3600.0}
+        mode_default_cap = {"proactive": 12, "balanced": 8, "conservative": 5, "manual": 8}
+        if auto_goal_cooldown_s is not None:
+            new_goal_cd = max(60.0, min(float(auto_goal_cooldown_s), 86400.0))
+        elif auto_goal_mode is not None:
+            new_goal_cd = mode_default_cd.get(new_mode, cur["auto_goal_cooldown_s"])
+        else:
+            new_goal_cd = cur["auto_goal_cooldown_s"]
+        if max_active_goals is not None:
+            new_goal_cap = max(1, min(int(max_active_goals), 30))
+        elif auto_goal_mode is not None:
+            new_goal_cap = mode_default_cap.get(new_mode, cur["max_active_goals"])
+        else:
+            new_goal_cap = cur["max_active_goals"]
+        new_maint = cur["maintenance_interval_s"] if maintenance_interval_s is None else max(300.0, min(float(maintenance_interval_s), 86400.0))
         with self._lock, self._connect() as conn:
             conn.execute(
                 """UPDATE initiative_config
                    SET enabled = ?, cooldown_s = ?, max_actions_per_hour = ?,
-                       active_start_hour = ?, active_end_hour = ?, updated_at = ?
+                       active_start_hour = ?, active_end_hour = ?,
+                       auto_goal_mode = ?, auto_goal_cooldown_s = ?,
+                       max_active_goals = ?, maintenance_interval_s = ?, updated_at = ?
                    WHERE id = 1""",
-                (1 if new_en else 0, new_cd, new_max, new_sh, new_eh, time.time()),
+                (new_en and 1 or 0, new_cd, new_max, new_sh, new_eh, new_mode, new_goal_cd, new_goal_cap, new_maint, time.time()),
             )
         return self.get_config()
 
@@ -259,6 +336,14 @@ class InitiativeEngine:
             res = await res  # type: ignore[misc]
         return dict(res) if isinstance(res, Mapping) else {"acted": False}
 
+    def _last_kind_at(self, kind: str) -> float:
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT MAX(created_at) AS ts FROM initiative_journal WHERE kind = ? AND status = 'acted'",
+                (kind,),
+            ).fetchone()
+        return float(row["ts"] or 0.0) if row else 0.0
+
     async def evaluate_tick(self, ctx: dict[str, Any], *, force: bool = False) -> dict[str, Any]:
         """CognitiveLifeLoop proactive handler: decide and run at most one safe self-action."""
         now = time.time()
@@ -276,10 +361,46 @@ class InitiativeEngine:
             if self._actions_in_last_hour(now) >= cfg["max_actions_per_hour"]:
                 return {"acted": False, "reason": "hourly_budget_reached"}
 
-        # 1. Active persistent goals take priority
+        # 0. Fair-share AutoDream / self-maintenance slot: never let active goals starve memory curation,
+        #    and never let maintenance burn hourly slots more frequently than maintenance_interval_s!
+        maint_interval = max(60.0, float(cfg.get("maintenance_interval_s") or self._maintenance_interval_s))
+        last_maint = self._last_kind_at("self_maintenance")
+        maint_due = (
+            not force
+            and self._maintenance_executor is not None
+            and last_maint > 0.0
+            and (now - last_maint) >= maint_interval
+        )
+        if maint_due:
+            outcome = await self._call(self._maintenance_executor, {"drives": drives, "ctx": ctx})
+            if outcome.get("acted"):
+                self._update_drives_tick(acted=True)
+                rec = self.record_action(
+                    kind="self_maintenance",
+                    status="acted",
+                    reason="fair_share_autodream",
+                    summary=str(outcome.get("summary") or "AutoDream consolidation & graph curation"),
+                    detail=outcome,
+                )
+                return {
+                    "acted": True,
+                    "emotion": "calm",
+                    "focus": rec["summary"][:60],
+                    "summary": rec["summary"],
+                    "action": rec,
+                }
+
+        # 1. Active persistent goals take priority (round-robin by least-recently-stepped within priority)
         goals = self._goal_provider() if self._goal_provider is not None else []
         if goals and self._goal_executor is not None:
-            top_goal = goals[0]
+            ordered_goals = sorted(
+                goals,
+                key=lambda g: (
+                    int(g.get("priority") or 2),
+                    float((g.get("checkpoint") or {}).get("last_auto_at") or 0.0),
+                ),
+            )
+            top_goal = ordered_goals[0]
             outcome = await self._call(self._goal_executor, {"goal": top_goal, "drives": drives, "ctx": ctx})
             if outcome.get("acted"):
                 self._update_drives_tick(acted=True)
@@ -297,6 +418,14 @@ class InitiativeEngine:
                     "summary": rec["summary"],
                     "action": rec,
                 }
+            if outcome.get("reason") == "goal_stagnated_escalated":
+                self.record_action(
+                    kind="goal_escalated",
+                    status="escalated",
+                    reason=f"stagnant_goal:{top_goal.get('title', '')[:80]}",
+                    summary=str(outcome.get("summary") or "Paused stagnant goal and escalated to Work board"),
+                    detail=outcome,
+                )
 
         # 2. Connected Minecraft embodiment self-action
         if self._minecraft_executor is not None:
@@ -318,8 +447,9 @@ class InitiativeEngine:
                     "action": rec,
                 }
 
-        # 3. Safe self-maintenance / memory curation heartbeat
-        if self._maintenance_executor is not None:
+        # 3. Safe self-maintenance / memory curation heartbeat (strictly gated by maintenance_interval_s
+        #    so empty goal queues never burn all hourly actions repeating AutoDream every 15 minutes)
+        if self._maintenance_executor is not None and (force or last_maint == 0.0 or (now - last_maint) >= maint_interval):
             outcome = await self._call(self._maintenance_executor, {"drives": drives, "ctx": ctx})
             if outcome.get("acted"):
                 self._update_drives_tick(acted=True)

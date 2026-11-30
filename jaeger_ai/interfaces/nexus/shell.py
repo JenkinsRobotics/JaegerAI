@@ -36,7 +36,14 @@ PANES = {   # ComputerSettingsTarget + DroidMenuController's permission items
 # ── settings (Shell Pause, hotkey, history consent) ────────────────────────────
 
 def load() -> dict:
-    s = {'paused': False, 'hotkey': 'ctrl-opt-j', 'history_app_names': False, 'headless': False}
+    s = {
+        'paused': False,
+        'hotkey': 'ctrl-opt-j',
+        'history_app_names': False,
+        'headless': False,
+        'show_dock_icon': False,
+        'tailnet_enabled': True,
+    }
     try:
         s.update(json.loads(SETTINGS.read_text()))
     except (OSError, ValueError):
@@ -238,7 +245,9 @@ def login_item(on: bool | None = None) -> bool:
     if on:
         s = load()
         port = str(int(os.environ.get('JAEGER_NEXUS_PORT') or 8798))
-        if not s.get('headless') and APP_EXECUTABLE.is_file():
+        if not s.get('headless') and APP_BUNDLE.is_dir():
+            args = ['/usr/bin/open', '-a', str(APP_BUNDLE)]
+        elif not s.get('headless') and APP_EXECUTABLE.is_file():
             args = [str(APP_EXECUTABLE), '--port', port]
         else:
             args = [_venv_python(), '-B', '-u', '-m', 'jaeger_ai.interfaces.nexus', '--port', port]
@@ -249,8 +258,8 @@ def login_item(on: bool | None = None) -> bool:
         LOGIN_PLIST.parent.mkdir(parents=True, exist_ok=True)
         plist_data = {
             'Label': LOGIN_PLIST.stem,
+            'AssociatedBundleIdentifiers': ['com.jenkinsrobotics.JaegerAI'],
             'RunAtLoad': True,
-            'KeepAlive': {'SuccessfulExit': False},
             'ProgramArguments': args,
             'WorkingDirectory': str(Path(__file__).resolve().parents[3]),
             'StandardOutPath': str(log_dir / 'nexus.log'),
@@ -260,7 +269,9 @@ def login_item(on: bool | None = None) -> bool:
                 **{k: v for k, v in os.environ.items() if k.startswith('JAEGER_')},
             },
         }
-        if not s.get('headless'):
+        if s.get('headless'):
+            plist_data['KeepAlive'] = {'SuccessfulExit': False}
+        else:
             plist_data['ProcessType'] = 'Interactive'
             plist_data['LimitLoadToSessionType'] = 'Aqua'
         LOGIN_PLIST.write_bytes(plistlib.dumps(plist_data))
@@ -338,8 +349,8 @@ def permissions() -> dict:
 class Actions:
     """Every menu item of the Swift shell, by name. The window (pywebview) is passed in when there is one."""
 
-    def __init__(self, gw: Gateway, mon: Monitors, bridge=None):
-        self.gw, self.mon, self.bridge, self.window, self.shown = gw, mon, bridge, None, True
+    def __init__(self, gw: Gateway, mon: Monitors, bridge=None, supervisor=None):
+        self.gw, self.mon, self.bridge, self.supervisor, self.window, self.shown = gw, mon, bridge, supervisor, None, True
         self.on_pause = lambda paused: None
 
     def _nswindow(self):
@@ -449,6 +460,39 @@ class Actions:
             login_item(True)
         return {'headless': next_val}
 
+    def _toggle_dock(self, on: bool | None = None):
+        next_val = (not bool(load().get('show_dock_icon', False))) if on is None else bool(on)
+        save(show_dock_icon=next_val)
+        try:
+            from . import native
+            native.apply_dock_policy(next_val)
+        except Exception:  # noqa: BLE001
+            pass
+        return {'show_dock_icon': next_val}
+
+    def _toggle_tailnet(self, on: bool | None = None):
+        next_val = (not bool(load().get('tailnet_enabled', True))) if on is None else bool(on)
+        save(tailnet_enabled=next_val)
+        if self.supervisor is not None:
+            if next_val:
+                self.supervisor.start_tailnet()
+            else:
+                self.supervisor.stop_tailnet()
+        return {'tailnet_enabled': next_val}
+
+    def _stack_action(self, op: str):
+        if self.supervisor is not None:
+            if op == 'up':
+                ok = self.supervisor.ensure_gateway()
+                return {'ok': ok, 'output': 'Started supervised Gateway'}
+            if op == 'restart':
+                ok = self.supervisor.restart_gateway()
+                return {'ok': ok, 'output': 'Restarted supervised Gateway'}
+            if op == 'down':
+                self.supervisor.stop_all(stop_adopted_gateway=True)
+                return {'ok': True, 'output': 'Stopped supervised stack'}
+        return stack(op)
+
     def _droid(self, method, path, body=None):
         st, j = self.gw.call(method, path, body, timeout=10)
         if st not in (200, 202):
@@ -470,9 +514,13 @@ class Actions:
             'window.hide': lambda: self._show(False),
             'window.pin': lambda: self.window and setattr(self.window, 'on_top', bool(arg)),
             'shell.pause': lambda: self._pause(not load()['paused']),
-            'stack.start': lambda: stack('up'), 'stack.restart': lambda: stack('restart'), 'stack.stop': lambda: stack('down'),
+            'stack.start': lambda: self._stack_action('up'),
+            'stack.restart': lambda: self._stack_action('restart'),
+            'stack.stop': lambda: self._stack_action('down'),
             'login.toggle': lambda: login_item(not login_item()),
             'headless.toggle': lambda: self._toggle_headless(None if arg is None else bool(arg)),
+            'dock.toggle': lambda: self._toggle_dock(None if arg is None else bool(arg)),
+            'tailnet.toggle': lambda: self._toggle_tailnet(None if arg is None else bool(arg)),
             'open.browser': lambda: webbrowser.open(self.mon.webui_url + '/'),
             'open.droid': lambda: webbrowser.open(WEBUI + '/droid'),
             'droid.wake': lambda: self._droid('POST', '/v1/droid/wake', {'reason': 'nexusui_menubar'}),
@@ -506,7 +554,11 @@ class Actions:
                 'webui': f"Main screen: {'running' if self.mon.webui else 'not running'} ({self.mon.webui_url.split('//')[1]})",
                 'shell': 'Shell: paused (hotkey off)' if s['paused'] else 'Shell: active',
                 'paused': s['paused'], 'hotkey': s['hotkey'], 'history_app_names': s['history_app_names'],
-                'headless': bool(s.get('headless', False)), 'window_mode': self.window is not None,
+                'headless': bool(s.get('headless', False)),
+                'show_dock_icon': bool(s.get('show_dock_icon', False)),
+                'tailnet_enabled': bool(s.get('tailnet_enabled', True)),
+                'supervisor': self.supervisor.status() if self.supervisor is not None else {},
+                'window_mode': self.window is not None,
                 'login': login_item(), 'tasks': self.mon.tasks, 'droid': self.mon.droid_lines(),
                 'droid_raw': self.mon.droid, 'permissions': permissions(), 'sysmon': self.mon.sysmon}
 

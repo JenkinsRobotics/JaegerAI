@@ -17,6 +17,7 @@ from pathlib import Path
 
 from . import faces, serve, shell
 from .gateway import Bridge, Gateway
+from .supervisor import StackSupervisor
 
 WEB = Path(__file__).with_name('web')
 KEEP = []   # the menu-bar item and hotkey live as long as the app
@@ -99,13 +100,18 @@ def main(argv=None):
         build_workspace()
 
     gw = Gateway(a.gateway)
+    saved_settings = shell.load()
+    supervisor = StackSupervisor(
+        gateway_url=gw.url,
+        enable_tailnet=bool(saved_settings.get('tailnet_enabled', True)),
+    ).start()
     bridge = Bridge(gw)
     if not a.no_voice:
         from .voice import Voice
         bridge.voice = Voice(log=shell.STATE / 'nexus-voice.log').start()
     bridge.start()
     mon = shell.Monitors(gw)
-    actions = shell.Actions(gw, mon, bridge)
+    actions = shell.Actions(gw, mon, bridge, supervisor=supervisor)
     cfg = {'name': 'Jaeger', 'title': 'Jaeger AI', 'suggestions': SUGGEST,
            'gateway': gw.url, 'webui': shell.WEBUI, 'faces': faces.faces(),
            'company': os.environ.get('JAEGER_COMPANY', '')}
@@ -134,6 +140,7 @@ def main(argv=None):
     finally:
         bridge.close(); screen.stop()
         if bridge.voice: bridge.voice.close()
+        supervisor.stop_all(stop_adopted_gateway=True)
 
 
 def run_window(screen, actions):
@@ -171,12 +178,21 @@ def run_window(screen, actions):
             pill.show()
         def install():
             try:
-                if AppKit.NSApp.activationPolicy() != AppKit.NSApplicationActivationPolicyRegular:
-                    AppKit.NSApp.setActivationPolicy_(AppKit.NSApplicationActivationPolicyRegular)
+                show_dock = bool(shell.load().get('show_dock_icon', False))
+                target_policy = (
+                    AppKit.NSApplicationActivationPolicyRegular
+                    if show_dock
+                    else AppKit.NSApplicationActivationPolicyAccessory
+                )
+                if AppKit.NSApp.activationPolicy() != target_policy:
+                    AppKit.NSApp.setActivationPolicy_(target_policy)
                 native.apply_app_identity()
                 KEEP.append(native.install(actions, quit_app, toggle_pill))
                 AppKit.NSApp.activateIgnoringOtherApps_(True)
-                print('Menu-bar item, Dock delegate, and hotkey are on.', flush=True)
+                print(
+                    f"Menu-bar item, supervisor, and hotkey are on ({'Dock + Menu Bar' if show_dock else 'Menu Bar only'}).",
+                    flush=True,
+                )
             except Exception:  # noqa: BLE001 — the window still works without them; say why they are missing
                 import traceback; traceback.print_exc()
         AppHelper.callAfter(install)

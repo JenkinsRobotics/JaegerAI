@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import datetime as _dt
+import json
+from pathlib import Path
+import shutil
+import subprocess
 from typing import Any, Callable
 
 from .appleevents import escape_applescript, run_applescript
@@ -42,6 +46,11 @@ def list_reminder_lists(
     runner: Callable[..., Any] | None = None,
 ) -> dict[str, Any]:
     """Return all reminder list names from macOS Reminders.app."""
+    if runner is None:
+        rows = _eventkit_rows("list")
+        if rows is not None and all(isinstance(row, dict) and isinstance(row.get("title"), str) for row in rows):
+            names = [row["title"] for row in rows]
+            return {"ok": True, "lists": names, "count": len(names), "error": None}
     res = run_applescript(
         LIST_REMINDER_LISTS_SCRIPT,
         timeout_seconds=timeout_seconds,
@@ -54,6 +63,45 @@ def list_reminder_lists(
     return {"ok": True, "lists": names, "count": len(names), "error": None}
 
 
+def _eventkit_rows(*args: str) -> list[dict[str, Any]] | None:
+    """Use an already authorized remindctl installation for bounded reads."""
+    executable = shutil.which("remindctl") or str(Path.home() / ".local/bin/remindctl")
+    if not Path(executable).is_file():
+        return None
+
+    def query(*args: str) -> Any:
+        data = subprocess.check_output(
+            [executable, *args, "--json", "--no-input"], stderr=subprocess.DEVNULL, timeout=5,
+        )
+        return json.loads(data)
+
+    try:
+        if query("status").get("authorized") is not True:
+            return None
+        rows = query(*args)
+        return rows if isinstance(rows, list) else None
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, AttributeError):
+        return None
+
+
+def _eventkit_reminders(list_name: str | None, include_completed: bool, limit: int) -> dict[str, Any] | None:
+    args = ["show", "all" if include_completed else "open"]
+    if list_name and list_name.strip():
+        args.extend(["--list", list_name.strip()])
+    rows = _eventkit_rows(*args)
+    if rows is None:
+        return None
+    try:
+        items = [
+            {"list": row["listName"], "id": row["id"], "title": row["title"],
+             "completed": row["isCompleted"], "due": row.get("dueDate") or ""}
+            for row in rows[:limit]
+        ]
+        return {"ok": True, "reminders": items, "count": len(items), "error": None}
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, AttributeError, KeyError):
+        return None
+
+
 def list_reminders(
     *,
     list_name: str | None = None,
@@ -64,6 +112,10 @@ def list_reminders(
 ) -> dict[str, Any]:
     """List reminders from macOS Reminders.app (bounded by ``limit``)."""
     clamped_limit = max(1, min(int(limit or 40), 100))
+    if runner is None:
+        result = _eventkit_reminders(list_name, include_completed, clamped_limit)
+        if result is not None:
+            return result
     list_filter = (
         f'set targetLists to {{list "{escape_applescript(list_name.strip())}"}}'
         if list_name and list_name.strip()

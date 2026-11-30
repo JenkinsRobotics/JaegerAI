@@ -13,9 +13,48 @@ function jpeg(source: CanvasImageSource, w: number, h: number): string {
 
 export const snap = (v: HTMLVideoElement) => jpeg(v, v.videoWidth, v.videoHeight);
 
+const IMAGE_EXT = /\.(jpe?g|png|webp|gif|heic|heif|bmp|avif)$/i;
+const VIDEO_EXT = /\.(mp4|mov|m4v|webm|mkv)$/i;
+const AUDIO_EXT = /\.(mp3|m4a|wav|ogg|aac|flac|webm)$/i;
+
+function readDataUrl(file: File): Promise<string> {
+  return new Promise((ok, no) => {
+    const r = new FileReader();
+    r.onload = () => ok(String(r.result || ''));
+    r.onerror = () => no(new Error(`Could not read file: ${file.name || 'photo'}`));
+    r.readAsDataURL(file);
+  });
+}
+
 async function picture(file: File): Promise<string> {
-  const b = await createImageBitmap(file);
-  try { return jpeg(b, b.width, b.height); } finally { b.close(); }
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const b = await createImageBitmap(file);
+      try { return jpeg(b, b.width, b.height); } finally { b.close(); }
+    } catch {
+      // iOS Safari can reject certain HEIC/EXIF photos in createImageBitmap; fall back to HTMLImageElement.
+    }
+  }
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((ok, no) => {
+      const el = new Image();
+      el.onload = () => ok(el);
+      el.onerror = () => no(new Error(`Could not decode image: ${file.name || 'photo'}`));
+      el.src = url;
+    });
+    return jpeg(img, img.naturalWidth || img.width, img.naturalHeight || img.height);
+  } catch (err) {
+    // Final fallback for already-valid JPEG/PNG files under 3.5 MB when canvas/Image decoding is blocked
+    const isJpegOrPng = /^image\/(jpe?g|png)$/i.test(file.type) || /\.(jpe?g|png)$/i.test(file.name);
+    if (isJpegOrPng && file.size > 0 && file.size <= 3.5 * 1024 * 1024) {
+      const raw = await readDataUrl(file);
+      if (raw.startsWith('data:image/')) return raw;
+    }
+    throw err;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 async function keyframes(file: File, n = 4): Promise<string[]> {   // ponytail: evenly spaced frames, scene cuts if needed
@@ -53,8 +92,14 @@ async function sound(file: File): Promise<string> {
 }
 
 export async function attach(file: File): Promise<Attachment[]> {
-  if (file.type.startsWith('image/')) return [{ kind: 'picture', name: file.name, data: await picture(file) }];
-  if (file.type.startsWith('video/')) return (await keyframes(file)).map((data, i) => ({ kind: 'picture', name: `${file.name} · ${i + 1}`, data }));
-  if (file.type.startsWith('audio/')) return [{ kind: 'sound', name: file.name, data: await sound(file) }];
+  if (file.type.startsWith('image/') || IMAGE_EXT.test(file.name)) {
+    return [{ kind: 'picture', name: file.name, data: await picture(file) }];
+  }
+  if (file.type.startsWith('video/') || VIDEO_EXT.test(file.name)) {
+    return (await keyframes(file)).map((data, i) => ({ kind: 'picture', name: `${file.name} · ${i + 1}`, data }));
+  }
+  if (file.type.startsWith('audio/') || AUDIO_EXT.test(file.name)) {
+    return [{ kind: 'sound', name: file.name, data: await sound(file) }];
+  }
   return [];
 }

@@ -812,7 +812,13 @@ def _cmd_reset(args: list[str]) -> int:
 
 
 def _open_desktop_app() -> int:
-    app_path = Path(os.environ.get("JAEGER_APP_PATH") or "/Applications/JaegerAI.app")
+    configured = os.environ.get("JAEGER_APP_PATH")
+    candidates = ([Path(configured).expanduser()] if configured else [
+        Path.home() / "Applications/Jaeger AI.app",
+        Path("/Applications/Jaeger AI.app"),
+        Path("/Applications/JaegerAI.app"),
+    ])
+    app_path = next((path for path in candidates if path.exists()), candidates[0])
     if not app_path.exists():
         print(f"{_RED}JaegerAI app not found at {app_path}{_RESET}", file=sys.stderr)
         return 1
@@ -857,7 +863,7 @@ Usage:
   ./jaeger setup [flags]            Run one-command reproducible setup (scripts/setup.sh)
   ./jaeger verify [target]          Run full verification suite (scripts/verify.sh)
   ./jaeger open                     Open the Jaeger WebUI in the default browser ({_webui_url()})
-  ./jaeger app                      Open the JaegerAI macOS desktop & menubar app (/Applications/JaegerAI.app)
+  ./jaeger app                      Open the installed Jaeger AI macOS desktop & menubar app
 """
     )
 

@@ -147,7 +147,10 @@ export function Character2DStage({
           alt={name}
           className="jg-avatar-portrait"
           style={{
-            transform: `translate(${(gaze.x * 3).toFixed(1)}px, ${(gaze.y * 2).toFixed(1)}px)`,
+            transform: reduceMotion
+              ? undefined
+              : `perspective(800px) translate3d(${(gaze.x * 5).toFixed(1)}px, ${(gaze.y * 3.5).toFixed(1)}px, 0) rotateY(${(gaze.x * 7).toFixed(2)}deg) rotateX(${(-gaze.y * 5.5).toFixed(2)}deg) scale(${(1 + Math.max(amplitude, mouthOpen / 28) * 0.025).toFixed(4)})`,
+            transition: "transform 140ms ease-out",
           }}
         />
       ) : (

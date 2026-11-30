@@ -1,5 +1,7 @@
 """jaeger-cognition: persistent world model, temporal awareness & 24/7 autonomous life loop."""
 
+from .affect import AffectCue, analyze_assistant_affect, analyze_user_affect
+from .autodream import AutoDreamEngine, parse_heartbeat_agenda, validate_skill_proposal
 from .characters import (
     AVATAR_EMOTIONS,
     AVATAR_GESTURES,
@@ -18,16 +20,20 @@ from .identity import CharacterOverlay, IdentityProfile, IdentityStore
 from .initiative import InitiativeEngine
 from .life_loop import CognitiveLifeLoop, CognitiveState, ProactiveHandler
 from .reflection import PostTaskReflector, ReflectionOutcome
+from .synthesis import CognitiveGraphEngine
 from .world_model import PerceptionEvent, WorldFact, WorldModelStore
 
 __all__ = [
     "AVATAR_EMOTIONS",
     "AVATAR_GESTURES",
     "AVATAR_MOVES",
+    "AffectCue",
+    "AutoDreamEngine",
     "BUILTIN_SPECIALIST_AGENTS",
     "CharacterCard",
     "CharacterOverlay",
     "CharacterStore",
+    "CognitiveGraphEngine",
     "CognitiveLifeLoop",
     "CognitiveState",
     "IdentityProfile",
@@ -40,9 +46,13 @@ __all__ = [
     "SpecialistAgent",
     "WorldFact",
     "WorldModelStore",
+    "analyze_assistant_affect",
+    "analyze_user_affect",
     "compile_layered_system_prompt",
     "export_character_card_v3",
     "parse_character_card_json",
     "parse_character_card_png",
+    "parse_heartbeat_agenda",
     "slugify_character_id",
+    "validate_skill_proposal",
 ]

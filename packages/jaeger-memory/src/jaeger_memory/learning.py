@@ -193,6 +193,38 @@ class PersistentLearningStore:
             updated_at=now,
         )
 
+    def record(
+        self,
+        *,
+        kind: str = "learned_knowledge",
+        summary: str,
+        tags: Sequence[str] = (),
+        confidence: float = 0.75,
+        subject: str = "owner",
+        parent_ids: Sequence[str] = (),
+    ) -> LearningEntry:
+        """High-level reflection adapter mapping semantic reflection kinds onto scoped learning entries."""
+        kind_low = str(kind or "learned_knowledge").strip().lower()
+        scope_map = {
+            "owner_correction": "user_profile",
+            "preference": "user_profile",
+            "failure_reflection": "decision_log",
+            "loop_halted": "decision_log",
+            "decision": "decision_log",
+            "workflow_reflection": "learned_knowledge",
+            "skill_captured": "learned_knowledge",
+        }
+        scope = scope_map.get(kind_low, kind_low if kind_low in VALID_SCOPES else "learned_knowledge")
+        all_tags = list(dict.fromkeys([kind_low, *[str(t) for t in tags if str(t).strip()]]))
+        return self.add(
+            scope=scope,
+            content=summary,
+            subject=subject,
+            importance=max(0.1, min(1.0, float(confidence))),
+            tags=all_tags,
+            parent_ids=parent_ids,
+        )
+
     @staticmethod
     def _row_to_entry(row: tuple[Any, ...]) -> LearningEntry:
         return LearningEntry(

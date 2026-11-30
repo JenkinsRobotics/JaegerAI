@@ -275,6 +275,7 @@ class JevRoutedModel:
         self._default_target = "cloud" if default_target == "cloud" else "local"
         self.last_decision: RouteDecision | None = None
         self.last_attempts: list[ModelRequestAttempt] = []
+        self._last_route_key: tuple[str, str, bool, bool, bool, str] | None = None
 
     @property
     def active_model(self) -> ModelPort:
@@ -312,16 +313,27 @@ class JevRoutedModel:
         complexity = str(kwargs.pop("complexity", "auto"))
 
         prompt_text = self._extract_last_user_prompt(messages)
-        decision = self.router.route(
-            sensitive=sensitive,
-            task_kind=task_kind,
-            complexity=complexity,
-            force_cloud=force_cloud,
-            force_local=force_local,
-            prompt=prompt_text,
-            history_turns=len(messages),
-        )
-        self.last_decision = decision
+        route_key = (prompt_text, task_kind, sensitive, force_cloud, force_local, complexity)
+        # Re-use the same routing decision across tool-loop follow-up steps of the same user turn
+        # so multi-step turns stay coherent on one model and avoid re-running the decider per tool call.
+        if (
+            self.last_decision is not None
+            and self._last_route_key == route_key
+            and any(str(m.get("role") or "") == "tool" for m in messages[-4:])
+        ):
+            decision = self.last_decision
+        else:
+            decision = self.router.route(
+                sensitive=sensitive,
+                task_kind=task_kind,
+                complexity=complexity,
+                force_cloud=force_cloud,
+                force_local=force_local,
+                prompt=prompt_text,
+                history_turns=len(messages),
+            )
+            self.last_decision = decision
+            self._last_route_key = route_key
         self.last_attempts = []
 
         chosen = self.local_model if decision.target == "local" else self.cloud_model
@@ -334,7 +346,35 @@ class JevRoutedModel:
         last_exc: Exception | None = None
         for model in candidates:
             try:
-                res = model.complete(messages, **kwargs)
+                call_kwargs = dict(kwargs)
+                # Fast adaptive thinking: at non-high effort, skip slow <think> loops on:
+                #  (a) JEV-routed local turns (6x faster TTFT/latency), and
+                #  (b) short casual cloud turns (avoid 30s hidden-thought stalls on simple Q&A)
+                # while keeping full reasoning intact on complex/engineering/high-effort turns.
+                effort = str(getattr(model, "reasoning_effort", "") or "").strip().lower()
+                low_prompt = prompt_text.lower()
+                is_casual_short = (
+                    len(prompt_text) < 120
+                    and complexity != "high"
+                    and not any(
+                        kw in low_prompt
+                        for kw in (
+                            "debug", "refactor", "architect", "audit", "analyze", "benchmark",
+                            "plan", "implement", "design", "compare", "explain why", "step by step",
+                        )
+                    )
+                )
+                if (
+                    getattr(model, "_supports_think_kwarg", False)
+                    and "think" not in call_kwargs
+                    and effort != "high"
+                    and (
+                        (model is self.local_model and decision.target == "local")
+                        or (model is self.cloud_model and is_casual_short)
+                    )
+                ):
+                    call_kwargs["think"] = False
+                res = model.complete(messages, **call_kwargs)
                 self.last_attempts.append(ModelRequestAttempt(model_name=model.name, ok=True))
                 return res
             except Exception as exc:  # noqa: BLE001

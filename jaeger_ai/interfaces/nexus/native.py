@@ -1,8 +1,7 @@
-"""The NexusUI app's native macOS parts (PyObjC, already there with pywebview): the menu-bar item with the Swift
-shell's menus (StatusItemController, DroidMenuController, MacControlMenuController) and the global hotkey.
-
-Runs inside pywebview's Cocoa app; install() is called on the main thread. The menu is rebuilt each time it opens,
-from the same shell.Actions the screen's Shell tab uses.
+"""The NexusUI app's native macOS parts (PyObjC, already there with pywebview):
+- Dynamic Retina vector Pill-Bot menu bar icon (`draw_pillbot_status_icon`)
+- Modern frosted-glass Control Center `NSPopover` on left-click + compact quick `NSMenu` on right-click
+- Proper Dock reopen delegate, global hotkey, and Edit copy/paste shortcuts for WKWebView.
 """
 from __future__ import annotations
 
@@ -11,10 +10,11 @@ import threading
 
 import AppKit
 import Foundation
+import WebKit
 import objc
 from PyObjCTools import AppHelper
 
-from . import shell
+from . import menubar_popover, shell
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -51,6 +51,26 @@ def apply_app_identity() -> None:
     except Exception:  # noqa: BLE001
         pass
 
+
+def apply_dock_policy(show_dock: bool) -> None:
+    """Switch live between Menu-Bar-only (Accessory) and Dock+Menu-Bar (Regular) mode."""
+    def _apply() -> None:
+        try:
+            target = (
+                AppKit.NSApplicationActivationPolicyRegular
+                if show_dock
+                else AppKit.NSApplicationActivationPolicyAccessory
+            )
+            if AppKit.NSApp.activationPolicy() != target:
+                AppKit.NSApp.setActivationPolicy_(target)
+            if show_dock:
+                apply_app_identity()
+        except Exception:  # noqa: BLE001
+            pass
+
+    AppHelper.callAfter(_apply)
+
+
 KEYS = {'space': 49, 'j': 38, 'k': 40, 'return': 36}
 MODS = {'ctrl': AppKit.NSEventModifierFlagControl, 'opt': AppKit.NSEventModifierFlagOption,
         'cmd': AppKit.NSEventModifierFlagCommand, 'shift': AppKit.NSEventModifierFlagShift}
@@ -86,7 +106,6 @@ class JaegerAppDelegate(AppKit.NSObject):
         return self
 
     def applicationShouldHandleReopen_hasVisibleWindows_(self, sender, has_visible):
-        # Clicking the Dock icon always restores, un-minimizes, and focuses the Jaeger AI window.
         self.actions._show(True)
         return True
 
@@ -101,22 +120,201 @@ class JaegerAppDelegate(AppKit.NSObject):
         return True
 
 
+class _PopoverBridge(AppKit.NSObject):
+    """WKScriptMessageHandler bridging popover button clicks & dynamic auto-resize into native Menu."""
+
+    def initWithOwner_(self, owner):
+        self = objc.super(_PopoverBridge, self).init()
+        self._owner = owner
+        return self
+
+    def userContentController_didReceiveScriptMessage_(self, _controller, message):
+        try:
+            body = dict(message.body())
+        except Exception:  # noqa: BLE001
+            return
+        mtype = str(body.get('type') or '')
+        if mtype == 'resize':
+            try:
+                h = max(240.0, min(float(body.get('height') or 380.0), 640.0))
+                self._owner._resize_popover(h)
+            except Exception:  # noqa: BLE001
+                pass
+        elif mtype == 'action':
+            action = str(body.get('action') or '').strip()
+            arg = body.get('arg')
+            self._owner._handle_popover_action(action, arg)
+
+
 class Menu(AppKit.NSObject):
-    """The status item and its menu; every item calls Actions.run(name, arg) off the main thread."""
+    """Dynamic Pill-Bot status item + frosted-glass Control Center popover (left-click) + compact menu (right-click)."""
 
     def initWithActions_quit_pill_(self, actions, quit_app, pill):
         self = objc.super(Menu, self).init()
         self.actions, self.quit_app, self.pill = actions, quit_app, pill
         self.item = AppKit.NSStatusBar.systemStatusBar().statusItemWithLength_(AppKit.NSVariableStatusItemLength)
-        self.menu = AppKit.NSMenu.alloc().init(); self.menu.setDelegate_(self); self.menu.setAutoenablesItems_(False)
-        # Native macOS menu-bar UX: clicking the menu bar icon opens the status/iStat menu cleanly
-        # without stealing or toggling focus away from the Dock desktop window.
-        self.item.setMenu_(self.menu)
         self.handlers = {}
+        self._icon_cache = {}
+        self._webview_loaded = False
+        self._outside_monitor = None
+
+        # Configure status bar button for left-click Control Center popover + right-click quick menu
+        btn = self.item.button()
+        btn.setTarget_(self)
+        btn.setAction_('statusButtonClicked:')
+        btn.sendActionOn_(AppKit.NSEventMaskLeftMouseUp | AppKit.NSEventMaskRightMouseUp)
+
+        # Build compact right-click menu
+        self.menu = AppKit.NSMenu.alloc().init()
+        self.menu.setDelegate_(self)
+        self.menu.setAutoenablesItems_(False)
+
+        # Build native frosted-glass NSPopover backed by transparent WKWebView
+        self._build_popover()
         self.refresh()
         return self
 
-    # ── icon (StatusItemController: running/off icon, live CPU/GPU/Thinking telemetry, tooltip) ──
+    @objc.python_method
+    def _build_popover(self):
+        width, height = 336.0, 380.0
+        popover = AppKit.NSPopover.alloc().init()
+        popover.setBehavior_(AppKit.NSPopoverBehaviorTransient)
+        popover.setAnimates_(True)
+        popover.setContentSize_(Foundation.NSMakeSize(width, height))
+        popover.setDelegate_(self)
+
+        vc = AppKit.NSViewController.alloc().init()
+        effect = AppKit.NSVisualEffectView.alloc().initWithFrame_(Foundation.NSMakeRect(0, 0, width, height))
+        effect.setMaterial_(AppKit.NSVisualEffectMaterialPopover)
+        effect.setBlendingMode_(AppKit.NSVisualEffectBlendingModeBehindWindow)
+        effect.setState_(AppKit.NSVisualEffectStateActive)
+        effect.setAutoresizingMask_(AppKit.NSViewWidthSizable | AppKit.NSViewHeightSizable)
+
+        cfg = WebKit.WKWebViewConfiguration.alloc().init()
+        ucc = WebKit.WKUserContentController.alloc().init()
+        self._bridge = _PopoverBridge.alloc().initWithOwner_(self)
+        ucc.addScriptMessageHandler_name_(self._bridge, 'jaeger')
+        cfg.setUserContentController_(ucc)
+
+        wv = WebKit.WKWebView.alloc().initWithFrame_configuration_(
+            Foundation.NSMakeRect(0, 0, width, height), cfg
+        )
+        wv.setAutoresizingMask_(AppKit.NSViewWidthSizable | AppKit.NSViewHeightSizable)
+        try:
+            wv.setValue_forKey_(False, 'drawsBackground')
+        except Exception:  # noqa: BLE001
+            pass
+        wv.setNavigationDelegate_(self)
+        wv.loadHTMLString_baseURL_(menubar_popover.POPOVER_HTML, None)
+
+        effect.addSubview_(wv)
+        vc.setView_(effect)
+        popover.setContentViewController_(vc)
+
+        self.popover = popover
+        self._popover_vc = vc
+        self._popover_wv = wv
+
+    def webView_didFinishNavigation_(self, _wv, _nav):
+        self._webview_loaded = True
+        self._push_popover_state()
+
+    def popoverDidClose_(self, _note):
+        if self._outside_monitor is not None:
+            try:
+                AppKit.NSEvent.removeMonitor_(self._outside_monitor)
+            except Exception:  # noqa: BLE001
+                pass
+            self._outside_monitor = None
+
+    @objc.python_method
+    def _resize_popover(self, height: float):
+        if self.popover is not None:
+            self.popover.setContentSize_(Foundation.NSMakeSize(336.0, height))
+
+    @objc.python_method
+    def _push_popover_state(self):
+        if not self._webview_loaded or self._popover_wv is None:
+            return
+        try:
+            payload = menubar_popover.build_popover_payload(self.actions)
+            js = f'window.__update && window.__update({menubar_popover.serialize_popover_payload(payload)});'
+            self._popover_wv.evaluateJavaScript_completionHandler_(js, None)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def statusButtonClicked_(self, sender):
+        ev = AppKit.NSApp.currentEvent()
+        is_right = ev is not None and (
+            ev.type() == AppKit.NSEventTypeRightMouseUp
+            or bool(ev.modifierFlags() & AppKit.NSEventModifierFlagControl)
+        )
+        if is_right:
+            if self.popover.isShown():
+                self.popover.performClose_(sender)
+            self.item.popUpStatusItemMenu_(self.menu)
+            return
+
+        if self.popover.isShown():
+            self.popover.performClose_(sender)
+            return
+
+        self._push_popover_state()
+        btn = self.item.button()
+        self.popover.showRelativeToRect_ofView_preferredEdge_(btn.bounds(), btn, AppKit.NSRectEdgeMinY)
+        try:
+            # Close popover cleanly if the user clicks outside in another app (Accessory-mode safety)
+            def _dismiss(_e):
+                if self.popover.isShown():
+                    self.popover.performClose_(None)
+            if self._outside_monitor is None:
+                self._outside_monitor = AppKit.NSEvent.addGlobalMonitorForEventsMatchingMask_handler_(
+                    AppKit.NSEventMaskLeftMouseDown | AppKit.NSEventMaskRightMouseDown,
+                    _dismiss,
+                )
+        except Exception:  # noqa: BLE001
+            pass
+
+    @objc.python_method
+    def _handle_popover_action(self, action: str, arg=None):
+        close_after = action in (
+            'window.toggle', 'window.show', 'window.hide', 'quick_ask',
+            'open.browser', 'open.droid', 'mac.lock', 'mac.display_off',
+            'quit', 'settings.open', 'stack.start_confirm', 'stack.restart_confirm', 'stack.stop_confirm',
+        )
+        if close_after and self.popover.isShown():
+            self.popover.performClose_(None)
+
+        if action == 'quick_ask':
+            self.run(lambda: self.pill())
+        elif action == 'quit':
+            self.run(lambda: self.quit_app())
+        elif action == 'reload':
+            self.run(lambda: self.actions.window and self.actions.window.evaluate_js('location.reload()'))
+        elif action == 'mac_status':
+            self.run(lambda: self._mac_status())
+        elif action == 'settings.open' and arg:
+            self.run(('settings.open', str(arg)))
+        elif action in ('stack.start_confirm', 'stack.restart_confirm', 'stack.stop_confirm'):
+            verb = action.split('.')[1].split('_')[0]
+            if alert(f'{verb.title()} the Jaeger stack?', 'The Gateway and Main screen go with it.', (verb.title(), 'Cancel')) == 0:
+                self.run(f'stack.{verb}')
+        elif action:
+            self.run(action)
+
+    # ── Dynamic Retina Pill-Bot Menu Bar Icon + Minimal Telemetry Readout ──
+    @objc.python_method
+    def _pillbot_icon(self, state: str):
+        cached = self._icon_cache.get(state)
+        if cached is not None:
+            return cached
+        try:
+            img = menubar_popover.draw_pillbot_status_icon(state)
+            self._icon_cache[state] = img
+            return img
+        except Exception:  # noqa: BLE001
+            return None
+
     @objc.python_method
     def refresh(self):
         st = self.actions.status()
@@ -127,44 +325,41 @@ class Menu(AppKit.NSObject):
         thinking = bool(act.get('thinking')) or running > 0
         pressure = str(cur.get('pressure_level') or 'nominal')
         cpu = float(cur.get('cpu_pct') or 0)
-        gpu = float(cur.get('gpu_utilization_pct') or 0)
         ram = float(cur.get('ram_used_pct') or 0)
         swap = float(cur.get('swap_used_gb') or 0)
 
-        if thinking:
-            img = AppKit.NSImage.imageWithSystemSymbolName_accessibilityDescription_('arrow.triangle.2.circlepath', 'Jaeger')
-            if img is not None:
-                img.setTemplate_(True)
+        if not st['gateway_up']:
+            icon_state = 'offline'
+        elif st['paused']:
+            icon_state = 'paused'
+        elif pressure in ('high', 'critical'):
+            icon_state = 'alert'
+        elif thinking:
+            icon_state = 'thinking'
         else:
-            icon_rel = (
-                'jaeger_ai/interfaces/macos-shell/Resources/jaeger_icon_22.png'
-                if st['gateway_up']
-                else 'jaeger_ai/interfaces/macos-shell/Resources/jaeger_icon_off_22.png'
-            )
-            img = _load_asset_image(icon_rel, 'packages/jaeger-ui-kit/assets/icons/jaeger_icon_22.png', size=(18.0, 18.0))
-            if img is None:
-                sym = 'circle.hexagongrid.fill' if st['gateway_up'] else 'circle.hexagongrid'
-                img = AppKit.NSImage.imageWithSystemSymbolName_accessibilityDescription_(sym, 'Jaeger')
-                if img is not None:
-                    img.setTemplate_(True)
+            icon_state = 'ready'
+
+        img = self._pillbot_icon(icon_state)
         btn = self.item.button()
         if img is not None:
             btn.setImage_(img)
             btn.setImagePosition_(AppKit.NSImageLeft)
 
-        # Compact iStat-style Menu Bar readout beside the Jaeger icon
+        # Clean, minimal menu bar readout beside the Pill-Bot icon (no clutter!)
         if not st['gateway_up']:
-            bar_title = '' if img is not None else 'J'
+            bar_title = ' Off'
         elif pressure == 'critical':
-            bar_title = f' ⚠ RAM {ram:.0f}% · Swap {swap:.0f}G'
+            bar_title = f' ⚠ {ram:.0f}%'
         elif pressure == 'high':
-            bar_title = f' ⚠ {cpu:.0f}% · Swap {swap:.1f}G'
+            bar_title = f' ⚠ {ram:.0f}%'
         elif thinking:
-            bar_title = f' Thinking · {cpu:.0f}%/{gpu:.0f}%' if cur else ' Thinking'
+            bar_title = ' Thinking'
+        elif st['paused']:
+            bar_title = ''
         elif cur:
-            bar_title = f' {cpu:.0f}% · G {gpu:.0f}%'
+            bar_title = f' {cpu:.0f}%'
         else:
-            bar_title = '' if img is not None else 'J'
+            bar_title = ''
 
         try:
             font = AppKit.NSFont.monospacedDigitSystemFontOfSize_weight_(11.0, AppKit.NSFontWeightMedium)
@@ -180,82 +375,31 @@ class Menu(AppKit.NSObject):
             tip_parts.append('Offline')
         else:
             if thinking:
-                tip_parts.append(str(act.get('status_label') or f'{running} tasks running'))
+                tip_parts.append(str(act.get('status_label') or f'{running} active'))
             if cur:
                 tip_parts.append(
-                    f"CPU {cpu:.0f}% · GPU {gpu:.0f}% ({float(cur.get('gpu_in_use_gb') or 0):.1f}G)"
-                    f" · RAM {float(cur.get('ram_used_gb') or 0):.1f}/{float(cur.get('ram_total_gb') or 32):.0f}G"
-                    f" · Swap {swap:.1f}G · {pressure.title()}"
+                    f"CPU {cpu:.0f}% · RAM {float(cur.get('ram_used_gb') or 0):.1f}/{float(cur.get('ram_total_gb') or 32):.0f}G"
+                    f" · Swap {swap:.1f}G"
                 )
         btn.setToolTip_(' — '.join(tip_parts))
 
-    # ── the menu, rebuilt when it opens ──
+        if self.popover is not None and self.popover.isShown():
+            self._push_popover_state()
+
+    # ── Compact Right-Click Quick Menu ──
     def menuNeedsUpdate_(self, menu):
         st = self.actions.status()
         menu.removeAllItems(); self.handlers = {}
         add, sep = self._add, lambda: menu.addItem_(AppKit.NSMenuItem.separatorItem())
         visible = self.actions.is_window_visible()
-        add('Open Jaeger Window', 'window.show')
-        if visible:
-            add('Hide Jaeger Window', 'window.hide')
+        add('Hide Jaeger Window' if visible else 'Open Jaeger Window', 'window.toggle')
         add('Quick Ask…', lambda: self.pill())
-        t = st['tasks']
-        if t['state'] == 'unsupported':
-            add('Tasks: not available (Gateway has no /v1/live/tasks)', None)
-        else:
-            add(f"Tasks running ({len(t['running'])})" if t['running'] else 'Tasks: none running', None)
-            for x in t['running']:
-                add(f"⟳ {x.get('title', 'task')} — {x.get('step', '')} ({int(x.get('elapsed_s') or 0)} s)", 'window.show')
-            for x in t['recent']:
-                add(f"{'✕' if x.get('status') == 'failed' else '✓'} {x.get('title', 'task')}", 'window.show')
-        sysmon = st.get('sysmon') or {}
-        cur = sysmon.get('current') or {}
-        act = sysmon.get('agent_activity') or {}
-        if cur:
-            sep()
-            pressure = str(cur.get('pressure_level') or 'nominal').title()
-            vrm_fps = int(cur.get('vrm_recommended_fps') or 30)
-            load = cur.get('load_avg') or [0, 0, 0]
-            add(f"System Monitor · Pressure: {pressure} (VRM {vrm_fps} fps)", None)
-            add(f"CPU: {float(cur.get('cpu_pct') or 0):.0f}% · Load {load[0]:.1f} / {load[1]:.1f} · {cur.get('cpu_cores', '?')} cores", None)
-            add(f"GPU: {float(cur.get('gpu_utilization_pct') or 0):.0f}% (R {float(cur.get('gpu_renderer_pct') or 0):.0f}% · T {float(cur.get('gpu_tiler_pct') or 0):.0f}%) · Metal {float(cur.get('gpu_in_use_gb') or 0):.1f} GB", None)
-            add(f"RAM: {float(cur.get('ram_used_gb') or 0):.1f} / {float(cur.get('ram_total_gb') or 32):.0f} GB ({float(cur.get('ram_used_pct') or 0):.0f}%) · Swap: {float(cur.get('swap_used_gb') or 0):.1f} GB", None)
-            add(f"Thermal: {str(cur.get('thermal_state') or 'nominal').title()} · Agent: {act.get('status_label') or 'Idle'}", None)
-            add('Free Memory Now (Unload Local Model & Pause Idle)', 'system.relieve', enabled=st['gateway_up'])
         sep()
-        add(st['webui'], None); add(st['gateway'], None); add(st['shell'], None)
-        add('Resume Jaeger Shell' if st['paused'] else 'Pause Jaeger Shell', 'shell.pause')
-        add('Start Jaeger stack…', ('stack.start', 'Start the Jaeger stack?'))
-        add('Restart Jaeger stack…', ('stack.restart', 'Restart the Jaeger stack?'))
-        add('Stop Jaeger stack…', ('stack.stop', 'Stop the Jaeger stack?'))
-        add('Launch at Login', 'login.toggle', checked=st['login'])
-        sep()
-        d = st['droid_raw']
-        for line in st['droid']:
-            add(line, None)
-        up, estop = st['gateway_up'], bool(d.get('estop_latched'))
-        awake = bool(d.get('awake'))
-        if awake:
-            add('Turn Off Droid Mode (Sleep & Park)', 'droid.sleep', enabled=up)
-        else:
-            add('Turn On Droid Mode (Wake)', 'droid.wake', enabled=up and not estop)
-        add('Park Camera Now (Privacy)', 'droid.park', enabled=up)
-        add('Center Camera', 'droid.center', enabled=up and awake and not estop)
-        add('Open Droid View', 'open.droid')
-        perm = AppKit.NSMenuItem.alloc().initWithTitle_action_keyEquivalent_('Permissions', None, '')
-        sub = AppKit.NSMenu.alloc().init(); sub.setAutoenablesItems_(False)
-        for k, v in st['permissions'].items():
-            sub.addItem_(self._item(f'{k.title()}: {v}', ('settings.open', k)))
-        perm.setSubmenu_(sub); menu.addItem_(perm)
-        add('Refresh Droid Peripherals', 'droid.refresh', enabled=up)
-        sep()
-        add('Mac', None)
-        add('Lock Mac', 'mac.lock'); add('Turn Display Off', 'mac.display_off')
-        add('Mac Status…', lambda: self._mac_status())
-        sep()
-        add('Reload', lambda: self.actions.window and self.actions.window.evaluate_js('location.reload()'))
+        add('Resume Shell' if st['paused'] else 'Pause Shell', 'shell.pause')
+        add('Restart Jaeger Stack…', ('stack.restart', 'Restart the Jaeger stack?'))
         add('Open in Browser', 'open.browser')
-        add('Quit Jaeger (NexusUI)', lambda: self.quit_app())
+        sep()
+        add('Quit Jaeger AI', lambda: self.quit_app())
 
     @objc.python_method
     def _item(self, title, what, enabled=True, checked=False):
@@ -296,8 +440,7 @@ class Menu(AppKit.NSObject):
 
 
 class Hotkey:
-    """Global hotkey (Swift: Hotkey.swift). ponytail: NSEvent monitors, so other apps' keys need Accessibility
-    permission; a Carbon RegisterEventHotKey shim would need none."""
+    """Global hotkey (Swift: Hotkey.swift)."""
 
     def __init__(self, on_press):
         self.on_press, self.monitors, self.spec = on_press, [], None
@@ -319,17 +462,88 @@ class Hotkey:
                          AppKit.NSEvent.addLocalMonitorForEventsMatchingMask_handler_(AppKit.NSEventMaskKeyDown, local)]
 
 
+def _install_edit_menu_and_shortcuts() -> object | None:
+    """Install standard macOS Edit menu + local Cmd+C/V/X/A/Z monitor so copy/paste ALWAYS works in WKWebView,
+    even when Jaeger AI runs in Menu-Bar-only (NSApplicationActivationPolicyAccessory) mode."""
+    try:
+        main_menu = AppKit.NSApp.mainMenu()
+        if main_menu is None:
+            main_menu = AppKit.NSMenu.alloc().init()
+            AppKit.NSApp.setMainMenu_(main_menu)
+        has_edit = any(
+            (item.submenu() is not None and item.submenu().title() == 'Edit') or item.title() == 'Edit'
+            for item in main_menu.itemArray()
+        )
+        if not has_edit:
+            edit_item = AppKit.NSMenuItem.alloc().initWithTitle_action_keyEquivalent_('Edit', None, '')
+            edit_menu = AppKit.NSMenu.alloc().initWithTitle_('Edit')
+            for title, sel, key, shift in (
+                ('Undo', 'undo:', 'z', False),
+                ('Redo', 'redo:', 'z', True),
+                ('Cut', 'cut:', 'x', False),
+                ('Copy', 'copy:', 'c', False),
+                ('Paste', 'paste:', 'v', False),
+                ('Select All', 'selectAll:', 'a', False),
+            ):
+                mi = AppKit.NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(title, sel, key)
+                if shift:
+                    mi.setKeyEquivalentModifierMask_(AppKit.NSEventModifierFlagCommand | AppKit.NSEventModifierFlagShift)
+                edit_menu.addItem_(mi)
+            edit_item.setSubmenu_(edit_menu)
+            main_menu.addItem_(edit_item)
+    except Exception:  # noqa: BLE001
+        pass
+
+    try:
+        cmd_only = AppKit.NSEventModifierFlagCommand
+        cmd_shift = AppKit.NSEventModifierFlagCommand | AppKit.NSEventModifierFlagShift
+        relevant_mods = (
+            AppKit.NSEventModifierFlagCommand
+            | AppKit.NSEventModifierFlagShift
+            | AppKit.NSEventModifierFlagOption
+            | AppKit.NSEventModifierFlagControl
+        )
+        key_actions = {
+            ('c', cmd_only): 'copy:',
+            ('v', cmd_only): 'paste:',
+            ('x', cmd_only): 'cut:',
+            ('a', cmd_only): 'selectAll:',
+            ('z', cmd_only): 'undo:',
+            ('z', cmd_shift): 'redo:',
+        }
+
+        def _handle_edit_key(event):
+            try:
+                mods = int(event.modifierFlags()) & relevant_mods
+                chars = (event.charactersIgnoringModifiers() or '').lower()
+                action = key_actions.get((chars, mods))
+                if action and AppKit.NSApp.sendAction_to_from_(action, None, None):
+                    return None
+            except Exception:  # noqa: BLE001
+                pass
+            return event
+
+        return AppKit.NSEvent.addLocalMonitorForEventsMatchingMask_handler_(
+            AppKit.NSEventMaskKeyDown,
+            _handle_edit_key,
+        )
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def install(actions: shell.Actions, quit_app, pill):
-    """Menu-bar item + Dock reopen delegate + hotkey; call on the main thread. Returns (menu, hot, delegate)."""
+    """Menu-bar item + Control Center popover + Dock reopen delegate + Edit shortcuts + hotkey."""
     prev_delegate = AppKit.NSApp.delegate()
     delegate = JaegerAppDelegate.alloc().initWithActions_quit_prev_(actions, quit_app, prev_delegate)
     AppKit.NSApp.setDelegate_(delegate)
+    edit_monitor = _install_edit_menu_and_shortcuts()
     menu = Menu.alloc().initWithActions_quit_pill_(actions, quit_app, pill)
     hot = Hotkey(lambda: menu.run('window.toggle'))
     s = shell.load()
     hot.set(None if s['paused'] else s['hotkey'])
     actions.on_pause = lambda paused: AppHelper.callAfter(hot.set, None if paused else shell.load()['hotkey'])
     actions.mon.on_change = lambda: AppHelper.callAfter(menu.refresh)
+    menu._edit_monitor = edit_monitor
     return menu, hot, delegate
 
 
@@ -337,4 +551,7 @@ if __name__ == '__main__':
     assert parse_hotkey('ctrl-opt-space') == (49, MODS['ctrl'] | MODS['opt'])
     assert parse_hotkey('opt-space') == (49, MODS['opt'])
     assert parse_hotkey('ctrl-opt-j') == (38, MODS['ctrl'] | MODS['opt'])
+    for st_name in ('ready', 'thinking', 'paused', 'offline', 'alert'):
+        im = menubar_popover.draw_pillbot_status_icon(st_name)
+        assert im is not None and im.isTemplate()
     print('native self-check ok')

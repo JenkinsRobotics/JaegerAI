@@ -285,11 +285,17 @@ export function Settings() {
             {Object.entries(HOTKEYS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
         </label>
+        <label className="row"><input type="checkbox" checked={!!s.show_dock_icon} onChange={() => act('dock.toggle', !s.show_dock_icon).then(reload)} />Show icon in Dock (off = Menu Bar only)</label>
         <label className="row"><input type="checkbox" checked={s.paused} onChange={() => act('shell.pause').then(reload)} />Pause the shell (hotkey off)</label>
-        <label className="row"><input type="checkbox" checked={s.login} onChange={() => act('login.toggle').then(reload)} />Launch Mac app at login (auto-starts after reboot)</label>
+        <label className="row"><input type="checkbox" checked={s.login} onChange={() => act('login.toggle').then(reload)} />Launch Jaeger AI at login (single unified Login Item)</label>
+        {s.supervisor?.tailnet_configured ? (
+          <label className="row"><input type="checkbox" checked={!!s.tailnet_enabled} onChange={() => act('tailnet.toggle', !s.tailnet_enabled).then(reload)} />Enable Tailscale phone access ({s.supervisor.tailnet_running ? 'live' : 'stopped'})</label>
+        ) : null}
         <label className="row"><input type="checkbox" checked={!!s.headless} onChange={() => act('headless.toggle', !s.headless).then(reload)} />Headless mode (WebUI only — hide Mac app window &amp; menu bar icon on next start)</label>
         <label className="row"><input type="checkbox" onChange={e => act('window.pin', e.target.checked)} />Keep the window on top</label>
-        <p className="dim">Running mode: {s.window_mode ? 'Native Mac App + Menu Bar + Remote WebUI' : 'Headless WebUI only'}. Remote devices can always connect to the WebUI in either mode.</p>
+        <p className="dim">
+          Single-App Supervisor: closing this window hides Jaeger to the Menu Bar. Clicking <b>Quit Jaeger AI</b> shuts down Gateway, Kokoro voice, and Tailscale proxy together.
+        </p>
       </section>
       <section>
         <h3>Permissions</h3>

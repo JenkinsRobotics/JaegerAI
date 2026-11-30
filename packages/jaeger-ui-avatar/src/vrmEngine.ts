@@ -65,6 +65,25 @@ function damp(current: number, target: number, lambda: number, dt: number): numb
   return THREE.MathUtils.lerp(current, target, 1 - Math.exp(-lambda * dt));
 }
 
+// Empirical human eye-saccade fixation interval distribution (adapted from AIRI eye-motions.ts).
+const SACCADE_STEP_S = 0.4;
+const SACCADE_CDF: [number, number][] = (() => {
+  const weights = [0.075, 0.11, 0.125, 0.14, 0.125, 0.05, 0.04, 0.03, 0.02, 0.285];
+  let acc = 0;
+  return weights.map((w, i) => {
+    acc += w;
+    return [acc, 0.8 + i * SACCADE_STEP_S];
+  });
+})();
+
+function randomSaccadeSeconds(): number {
+  const r = Math.random();
+  for (const [p, base] of SACCADE_CDF) {
+    if (r <= p) return base + Math.random() * SACCADE_STEP_S;
+  }
+  return 0.8 + SACCADE_CDF.length * SACCADE_STEP_S;
+}
+
 export async function mountStudioVrmStage(
   canvas: HTMLCanvasElement,
   url: string,
@@ -111,6 +130,18 @@ export async function mountStudioVrmStage(
   if (vrm) {
     VRMUtils.rotateVRM0(vrm);
     VRMUtils.removeUnnecessaryVertices(root);
+    // VRoid 0.x stores morph target names on glTF primitive extras; recover them so older models keep full facial expressions.
+    root.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh || !mesh.morphTargetInfluences?.length) return;
+      const assoc = gltf.parser?.associations?.get(mesh) as { meshes?: number; primitives?: number } | undefined;
+      const primNames = assoc?.meshes != null
+        ? (gltf.parser.json?.meshes?.[assoc.meshes]?.primitives?.[assoc.primitives ?? 0]?.extras?.targetNames as string[] | undefined)
+        : undefined;
+      if (primNames && primNames.length === mesh.morphTargetInfluences.length && !mesh.morphTargetDictionary?.[primNames[0]]) {
+        mesh.morphTargetDictionary = Object.fromEntries(primNames.map((name, idx) => [name, idx]));
+      }
+    });
     if (vrm.lookAt) {
       vrm.lookAt.target = lookTarget;
     }
@@ -237,22 +268,7 @@ export async function mountStudioVrmStage(
     }
     em.setValue("blink", blinkWeight);
 
-    // 2. Smoothly lerped Emotion weights
-    const desired = EMOTION_TO_VRM[targetEmotion] ?? {};
-    for (const key of ALL_EXPRESSION_KEYS) {
-      let want = (desired[key] ?? 0) * targetIntensity;
-      if (want === 0) {
-        for (const [v1, v0] of Object.entries(VRM0_ALIAS)) {
-          if (v0 === key && desired[v1]) want = desired[v1] * targetIntensity;
-        }
-      }
-      currentWeights[key] = damp(currentWeights[key] ?? 0, want, 6.5, dt);
-      if (em.getExpression(key)) {
-        em.setValue(key, currentWeights[key]);
-      }
-    }
-
-    // 3. Viseme timeline (Kokoro lip_marks) OR live amplitude lip-sync
+    // 2. Viseme timeline (Kokoro lip_marks) OR live amplitude lip-sync (computed first so emotions yield mouth morphs)
     const desiredVis: Record<string, number> = { aa: 0, ih: 0, ou: 0, ee: 0, oh: 0 };
     if (visemeTimeline.length > 0) {
       const elapsedMs = performance.now() - visemeStartedAt;
@@ -275,10 +291,29 @@ export async function mountStudioVrmStage(
       desiredVis.oh = Math.min(0.4, cooked * 0.24);
     }
 
+    let speechPeak = 0;
     for (const v of VISEME_KEYS) {
       currentVisemes[v] = damp(currentVisemes[v] ?? 0, desiredVis[v], 18.0, dt);
+      speechPeak = Math.max(speechPeak, currentVisemes[v]);
       if (em.getExpression(v)) {
         em.setValue(v, currentVisemes[v]);
+      }
+    }
+
+    // 3. Smoothly lerped Emotion weights (channel ownership: yield slightly while speaking & during blink)
+    const desired = EMOTION_TO_VRM[targetEmotion] ?? {};
+    const speechYield = 1 - speechPeak * 0.35;
+    for (const key of ALL_EXPRESSION_KEYS) {
+      let want = (desired[key] ?? 0) * targetIntensity * speechYield;
+      if (want === 0) {
+        for (const [v1, v0] of Object.entries(VRM0_ALIAS)) {
+          if (v0 === key && desired[v1]) want = desired[v1] * targetIntensity * speechYield;
+        }
+      }
+      if (key === "happy" || key === "joy") want *= 1 - blinkWeight * 0.75;
+      currentWeights[key] = damp(currentWeights[key] ?? 0, want, 6.5, dt);
+      if (em.getExpression(key)) {
+        em.setValue(key, currentWeights[key]);
       }
     }
   };
@@ -292,7 +327,7 @@ export async function mountStudioVrmStage(
 
     saccadeTimer -= dt;
     if (saccadeTimer <= 0) {
-      saccadeTimer = 1.4 + Math.random() * 2.8;
+      saccadeTimer = randomSaccadeSeconds();
       saccadeX = (Math.random() - 0.5) * 0.5;
       saccadeY = (Math.random() - 0.5) * 0.3;
     }

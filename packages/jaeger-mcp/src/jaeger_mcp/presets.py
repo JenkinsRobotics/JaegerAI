@@ -72,6 +72,18 @@ BUILTIN_MCP_PRESETS: tuple[MCPServerPreset, ...] = (
         requires_token=False,
         category="reverse_engineering",
     ),
+    MCPServerPreset(
+        preset_id="homeclaw",
+        name="homeclaw",
+        title="Apple Home (HomeClaw)",
+        description="Deep Apple HomeKit control and management — devices, live states, rooms, zones, groups, renaming accessories/services/rooms, scenes, and automations locally via the HomeClaw Mac app.",
+        transport="stdio",
+        default_command="node",
+        default_args=("/Applications/HomeClaw.app/Contents/Resources/mcp-server.js",),
+        default_url="http://127.0.0.1:9090/mcp",
+        requires_token=False,
+        category="apple_home",
+    ),
 )
 
 _PRESETS_BY_ID: dict[str, MCPServerPreset] = {p.preset_id: p for p in BUILTIN_MCP_PRESETS}
@@ -90,6 +102,7 @@ def build_preset_config(
     args: list[str] | tuple[str, ...] | None = None,
     headers: Mapping[str, str] | None = None,
     name: str | None = None,
+    transport: str | None = None,
     timeout_s: float = 30.0,
 ) -> MCPServerConfig:
     """Build a ready-to-save MCPServerConfig from a built-in ecosystem preset."""
@@ -105,7 +118,7 @@ def build_preset_config(
 
     return MCPServerConfig(
         name=str(name or preset.name).strip() or preset.name,
-        transport=preset.transport,
+        transport=str(transport or preset.transport).strip() or preset.transport,
         url=str(url if url is not None else preset.default_url).strip(),
         command=str(command if command is not None else preset.default_command).strip(),
         args=tuple(str(a) for a in (args if args is not None else preset.default_args)),

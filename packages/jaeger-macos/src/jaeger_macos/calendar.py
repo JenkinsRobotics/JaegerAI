@@ -52,12 +52,47 @@ def _as_date_block(var_name: str, dt: _dt.datetime) -> str:
     )
 
 
+def _native_calendar_store():
+    """Read via EventKit in the signed host, with authorization scoped to that host."""
+    import threading
+    from Foundation import NSBundle
+    from EventKit import EKEntityTypeEvent, EKEventStore
+
+    if not NSBundle.mainBundle().objectForInfoDictionaryKey_("NSCalendarsUsageDescription"):
+        return None
+    store = EKEventStore.alloc().init()
+    status = EKEventStore.authorizationStatusForEntityType_(EKEntityTypeEvent)
+    if status == 0:
+        answered = threading.Event()
+        callback = lambda granted, error: answered.set()
+        if hasattr(store, "requestFullAccessToEventsWithCompletion_"):
+            store.requestFullAccessToEventsWithCompletion_(callback)
+        else:
+            store.requestAccessToEntityType_completion_(EKEntityTypeEvent, callback)
+        if not answered.wait(12):
+            raise PermissionError("Calendar is waiting for macOS permission for Jaeger AI.")
+        status = EKEventStore.authorizationStatusForEntityType_(EKEntityTypeEvent)
+    if status != 3:
+        raise PermissionError("Allow Jaeger AI to read Calendars in macOS Privacy & Security.")
+    return store
+
+
 def list_calendars(
     *,
     timeout_seconds: float = 15.0,
     runner: Callable[..., Any] | None = None,
 ) -> dict[str, Any]:
     """Return all calendar names from macOS Calendar.app."""
+    if runner is None:
+        try:
+            store = _native_calendar_store()
+            if store is not None:
+                names = [str(c.title()) for c in store.calendarsForEntityType_(0)]
+                return {"ok": True, "calendars": names, "count": len(names), "error": None}
+        except ImportError:
+            pass
+        except PermissionError as exc:
+            return {"ok": False, "calendars": [], "error": str(exc)}
     res = run_applescript(
         LIST_CALENDARS_SCRIPT,
         timeout_seconds=timeout_seconds,
@@ -83,6 +118,29 @@ def list_upcoming_events(
     clamped_limit = max(1, min(int(limit or 30), 100))
     now = _dt.datetime.now().replace(microsecond=0)
     end = now + _dt.timedelta(days=clamped_days)
+
+    if runner is None:
+        try:
+            store = _native_calendar_store()
+            if store is not None:
+                from Foundation import NSDate
+                calendars = [c for c in store.calendarsForEntityType_(0)
+                             if not calendar_name or c.title() == calendar_name.strip()]
+                start_date = NSDate.dateWithTimeIntervalSince1970_(now.timestamp())
+                end_date = NSDate.dateWithTimeIntervalSince1970_(end.timestamp())
+                predicate = store.predicateForEventsWithStartDate_endDate_calendars_(start_date, end_date, calendars)
+                matches = sorted(store.eventsMatchingPredicate_(predicate), key=lambda e: e.startDate().timeIntervalSince1970()) if calendars else []
+                def iso(value):
+                    return _dt.datetime.fromtimestamp(value.timeIntervalSince1970()).astimezone().isoformat()
+                events = [{"calendar": str(e.calendar().title()), "summary": str(e.title() or ""),
+                           "start": iso(e.startDate()), "end": iso(e.endDate()), "location": str(e.location() or "")}
+                          for e in matches[:clamped_limit]]
+                return {"ok": True, "days": clamped_days, "events": events, "count": len(events),
+                        "total": len(matches), "error": None}
+        except ImportError:
+            pass
+        except PermissionError as exc:
+            return {"ok": False, "events": [], "error": str(exc)}
 
     cal_filter = (
         f'set targetCals to {{calendar "{escape_applescript(calendar_name.strip())}"}}'

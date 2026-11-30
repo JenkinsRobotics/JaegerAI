@@ -8,19 +8,24 @@ export function faceShapes(o, onTwos) {
   let { jaw, wide, round } = o, teeth = o.teeth;
   if (onTwos) { jaw = SNAP(jaw, [0, 0.2, 0.42, 0.7]); round = SNAP(round, [0, 1]); wide = SNAP(wide, [0, 1]); teeth = SNAP(teeth, [0, 1]); }
   const j = c01(jaw / 0.7), smile = c01(o.smile), frown = c01(-o.smile), brow = (o.browL + o.browR) / 2;
-  const eyeJoy = c01(o.arc + o.low * 0.5 + o.squeeze);
-  const kin=o.kinMouth?Object.fromEntries(['aa','ee','ih','oh','ou'].map(k=>[k,c01(o['lip'+k.toUpperCase()])])):null;
-  if(kin)kin.ih=Math.max(kin.ih,teeth*.6);
+  // Decouple blinks from joy eyes (from JaegerAvatar vrm-face.js) so happy speech can still blink and wink cleanly.
+  const blinkR = c01(Math.max(1 - o.lidL, o.blinkL || 0));
+  const blinkL = c01(Math.max(1 - o.lidR, o.blinkR || 0));
+  const eyeJoy = c01(o.arc + o.low * 0.5 + o.squeeze) * (1 - Math.max(blinkL, blinkR) * 0.85);
+  const kin = o.kinMouth ? Object.fromEntries(['aa', 'ee', 'ih', 'oh', 'ou'].map(k => [k, c01(o['lip' + k.toUpperCase()])])) : null;
+  if (kin) kin.ih = Math.max(kin.ih, teeth * 0.6);
+  const speech = kin ? Math.max(kin.aa, kin.ee, kin.ih, kin.oh, kin.ou, j) : j;
   return {
     aa: j * (1 - round) * (1 - wide) * (1 - smile * 0.6), oh: j * round, ou: (1 - j) * round, ee: j * wide * (1 - round),
     ih: Math.max((1 - j) * wide, teeth * 0.6) * (1 - round),
-    ...(kin||{}),
-    smile: smile * (1 - j), smileOpen: smile * j * (1 - round),
-    frown: frown * c01(0.5 + o.tilt), snarl: frown * c01(0.5 - o.tilt),
-    blinkR: c01(1 - o.lidL) * (1 - eyeJoy), blinkL: c01(1 - o.lidR) * (1 - eyeJoy),
+    ...(kin || {}),
+    // Channel ownership (from AIRI expression.ts): yield emotion mouth shapes when speech visemes are active.
+    smile: smile * (1 - speech * 0.85) * 0.82, smileOpen: smile * speech * 0.25 * (1 - round),
+    frown: frown * (1 - speech * 0.6) * c01(0.5 + o.tilt), snarl: frown * (1 - speech * 0.5) * c01(0.5 - o.tilt),
+    blinkR, blinkL,
     eyeJoy, eyeWide: c01(((o.lidL + o.lidR) / 2 - 1) / 0.35),
-    eyeAngry: c01(-o.tilt) * 0.8, eyeSad: c01(o.tilt) * 0.7,
-    browUp: c01(brow), browAngry: c01(c01(-o.tilt) + c01(-brow) * 0.5), browSad: c01(o.tilt),
+    eyeAngry: c01(-o.tilt) * 0.78, eyeSad: c01(o.tilt) * 0.7,
+    browUp: c01(brow) * 0.85, browAngry: c01(c01(-o.tilt) + c01(-brow) * 0.5) * 0.88, browSad: c01(o.tilt) * 0.8,
     blush: c01(o.blush),
   };
 }
@@ -37,8 +42,21 @@ export const MORPHS = {
   browUp: /Fcl_BRW_Surprised$|eye_brow_up$|browOuterUp(Left|Right)$|^上$/i, browAngry: /Fcl_BRW_Angry$|eye_brow_down$|browDown(Left|Right)$|^怒り$/i, browSad: /Fcl_BRW_Sorrow$|browInnerUp$|^困る$/i,
   blush: /cheek$|^照れ$/i,
 };
-// When a VRM's morphs have other names, its standard expressions stand in.
-export const EXPRESSIONS = { aa: 'aa', ih: 'ih', ou: 'ou', ee: 'ee', oh: 'oh', blinkL: 'blinkLeft', blinkR: 'blinkRight', smile: 'happy', browAngry: 'angry', frown: 'sad', eyeWide: 'surprised' };
+// When a VRM's morphs have other names, its standard VRM 1.0 or legacy VRM 0.x expressions stand in.
+export const EXPRESSIONS = {
+  aa: ['aa', 'a'],
+  ih: ['ih', 'i'],
+  ou: ['ou', 'u'],
+  ee: ['ee', 'e'],
+  oh: ['oh', 'o'],
+  blinkL: ['blinkLeft', 'blink_l', 'blink'],
+  blinkR: ['blinkRight', 'blink_r', 'blink'],
+  smile: ['happy', 'joy', 'fun'],
+  eyeJoy: ['happy', 'joy'],
+  browAngry: ['angry'],
+  frown: ['sad', 'sorrow'],
+  eyeWide: ['surprised'],
+};
 
 // VRM humanoid bone name for a plain glTF node, from the common rigs: VRoid (J_Bip_*), Mixamo, Blender.
 const BONES = [

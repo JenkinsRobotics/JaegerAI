@@ -296,6 +296,43 @@ class OllamaModel:
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "url": self._base_url, "error": str(exc)}
 
+    _HYBRID_THINK_PREFIXES: tuple[str, ...] = (
+        "qwen3",
+        "glm-5",
+        "deepseek",
+        "gemma-4",
+        "gemma4",
+        "mistral-large-4",
+    )
+    _supports_think_kwarg: bool = True
+
+    def _resolve_think_param(self, explicit_think: bool | str | None = None) -> bool | str | None:
+        """Map explicit per-call think override or reasoning_effort to Ollama's `think` parameter.
+
+        Inspired by Jaeger's hybrid-thinking control: simple/local turns skip unbounded
+        <think> loops for sub-second TTFT while complex/high-effort turns keep full reasoning.
+        """
+        base_name = self._model.split(":")[0].split("/")[-1].lower()
+        effort = str(getattr(self, "reasoning_effort", "") or "").strip().lower()
+        if base_name.startswith("gpt-oss"):
+            if isinstance(explicit_think, str) and explicit_think:
+                return explicit_think
+            if explicit_think is False:
+                return "low"
+            if explicit_think is True:
+                return "high"
+            return effort or None
+        is_hybrid = any(base_name.startswith(p) for p in self._HYBRID_THINK_PREFIXES)
+        if not is_hybrid:
+            return explicit_think if isinstance(explicit_think, bool) else None
+        if isinstance(explicit_think, bool):
+            return explicit_think
+        if effort == "low":
+            return False
+        if effort == "high":
+            return True
+        return None
+
     def complete(
         self,
         messages: Sequence[Mapping[str, Any]],
@@ -303,6 +340,7 @@ class OllamaModel:
         tools: Sequence[Mapping[str, Any]] | None = None,
         temperature: float = 0.2,
         max_tokens: int | None = None,
+        think: bool | str | None = None,
     ) -> Mapping[str, Any]:
         sink = _stream_sink_var.get()
         emitted = False
@@ -318,7 +356,11 @@ class OllamaModel:
             try:
                 with bind_stream_sink(forward if sink is not None else None):
                     return self._complete_once(
-                        messages, tools=tools, temperature=temperature, max_tokens=max_tokens,
+                        messages,
+                        tools=tools,
+                        temperature=temperature,
+                        max_tokens=max_tokens,
+                        think=think,
                     )
             except (RuntimeError, OSError) as exc:
                 cause = exc.__cause__ or exc
@@ -343,6 +385,7 @@ class OllamaModel:
         tools: Sequence[Mapping[str, Any]] | None = None,
         temperature: float = 0.2,
         max_tokens: int | None = None,
+        think: bool | str | None = None,
     ) -> Mapping[str, Any]:
         ollama_msgs: list[dict[str, Any]] = []
         for m in messages:
@@ -395,8 +438,11 @@ class OllamaModel:
             "stream": streaming,
             "options": options,
         }
-        if self._model.split(":")[0].split("/")[-1].startswith("gpt-oss") and getattr(self, "reasoning_effort", None):
-            payload["think"] = self.reasoning_effort
+        if not self._model.endswith((":cloud", "-cloud")):
+            payload["keep_alive"] = os.environ.get("JAEGER_OLLAMA_KEEP_ALIVE", "15m")
+        resolved_think = self._resolve_think_param(think)
+        if resolved_think is not None:
+            payload["think"] = resolved_think
         if tools:
             payload["tools"] = _to_openai_tools(tools)
 
