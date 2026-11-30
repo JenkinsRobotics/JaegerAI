@@ -6,6 +6,7 @@ import asyncio
 import base64
 from contextvars import ContextVar
 from dataclasses import replace
+import json
 import math
 import os
 import re
@@ -502,6 +503,7 @@ class ModularGatewayRuntime:
             self.state_dir / "USER.md",
             self.state_dir / "instances" / "truth" / "logs" / "tool_results",
         )
+        self._safe_read_roots = safe_read_roots
         self.policy = PolicyEngine(
             read_allowed_roots=safe_read_roots,
             global_stop_fn=lambda: bool(self.governor.snapshot().get("estop_active")),
@@ -527,6 +529,9 @@ class ModularGatewayRuntime:
             autonomy_mode=self._autonomy_mode,
             approval_handler=self._request_tool_approval,
         )
+        self._session_tool_registries: dict[Path, ToolRegistry] = {}
+        self._session_pty_managers: dict[Path, PtySessionManager] = {}
+        self._session_tool_registries_lock = threading.Lock()
         register_builtin_tools(
             self.tools,
             workspace=self.workspace,
@@ -580,6 +585,101 @@ class ModularGatewayRuntime:
             target=self._scheduler_loop, name="jaeger-scheduler", daemon=True
         )
         self._scheduler_thread.start()
+
+    def _workspace_for_session(self, session_id: str) -> Path:
+        """Resolve the IDE/client-selected workspace for this session, falling back safely."""
+        session = self.store.get_session(session_id)
+        raw = str((session or {}).get("workspace") or "").strip()
+        if not raw:
+            return self.workspace
+        candidate = Path(raw).expanduser().resolve()
+        return candidate if candidate.is_dir() else self.workspace
+
+    def _tools_for_workspace(self, workspace: Path) -> ToolRegistry:
+        """Return a registry whose filesystem and shell handlers are bound to one workspace."""
+        resolved = workspace.expanduser().resolve()
+        if resolved == self.workspace:
+            return self.tools
+        with self._session_tool_registries_lock:
+            cached = self._session_tool_registries.get(resolved)
+            if cached is not None:
+                return cached
+            scoped = ToolRegistry(
+                workspace=resolved,
+                policy=self.policy,
+                sandbox=self.sandbox,
+                autonomy_mode=self._autonomy_mode,
+                approval_handler=self._request_tool_approval,
+                name=f"jaeger_tools:{resolved.name}",
+            )
+            register_builtin_tools(
+                scoped,
+                workspace=resolved,
+                memory=self.memory,
+                workflows=self.workflows,
+                extra_read_roots=self._safe_read_roots,
+                include_macos=not self.portable_core,
+                include_process_tools=not self.portable_core,
+                allow_network=self._elevated_mode,
+                shell_timeout_s=120.0 if self._elevated_mode else 45.0,
+            )
+            for name, spec in self.tools._tools.items():  # noqa: SLF001
+                # Built-ins above close over the scoped workspace. PTY handlers close
+                # over the runtime's root PTY manager and must not escape into it.
+                if name not in scoped._tools and not name.startswith("pty_"):  # noqa: SLF001
+                    scoped.register(spec)
+            if not self.portable_core:
+                pty = PtySessionManager(resolved, sandbox=self.sandbox)
+                self._session_pty_managers[resolved] = pty
+
+                def _pty_spec(
+                    name: str,
+                    description: str,
+                    schema: Mapping[str, Any],
+                    handler: Any,
+                    *,
+                    read_only: bool = False,
+                ) -> None:
+                    def _wrapped(args: Mapping[str, Any]) -> ToolResult:
+                        try:
+                            return ToolResult(name, True, output=json.dumps(handler(args), ensure_ascii=False, indent=2))
+                        except Exception as exc:  # noqa: BLE001
+                            return ToolResult(name, False, error=str(exc))
+
+                    scoped.register(ToolSpec(
+                        name=name, description=description, schema=schema, handler=_wrapped,
+                        read_only=read_only, tier="read_only" if read_only else "write_local", source="jaeger-tools",
+                    ))
+
+                _pty_spec(
+                    "pty_start", "Start an interactive PTY command or local background server inside the workspace.",
+                    {"type": "object", "properties": {"command": {"type": "string"}, "cwd": {"type": "string"},
+                     "initial_wait_s": {"type": "number", "default": 0.25}}, "required": ["command"]},
+                    lambda args: pty.start(str(args["command"]), cwd=args.get("cwd"),
+                                           initial_wait_s=float(args.get("initial_wait_s") or 0.25)),
+                )
+                _pty_spec(
+                    "pty_send", "Send stdin input to a live interactive PTY session and read new output.",
+                    {"type": "object", "properties": {"pty_id": {"type": "string"}, "data": {"type": "string"},
+                     "enter": {"type": "boolean", "default": True}, "wait_s": {"type": "number", "default": 0.25}},
+                     "required": ["pty_id", "data"]},
+                    lambda args: pty.send(str(args["pty_id"]), str(args["data"]),
+                                          enter=bool(args.get("enter", True)), wait_s=float(args.get("wait_s") or 0.25)),
+                )
+                _pty_spec(
+                    "pty_read", "Read unread output and status from a live PTY session. Read-only.",
+                    {"type": "object", "properties": {"pty_id": {"type": "string"},
+                     "wait_s": {"type": "number", "default": 0.1}}, "required": ["pty_id"]},
+                    lambda args: pty.read(str(args["pty_id"]), wait_s=float(args.get("wait_s") or 0.1)),
+                    read_only=True,
+                )
+                _pty_spec(
+                    "pty_stop", "Stop a PTY session cleanly and return final output and exit code.",
+                    {"type": "object", "properties": {"pty_id": {"type": "string"}}, "required": ["pty_id"]},
+                    lambda args: pty.stop(str(args["pty_id"])),
+                )
+            self._session_tool_registries[resolved] = scoped
+            return scoped
 
     def _register_configured_channels(self) -> None:
         """Wire owner-configured outbound adapters & in-process ingress pollers (fail closed)."""
@@ -1550,7 +1650,7 @@ class ModularGatewayRuntime:
             "tools_visible_count": len(visible_tools),
         }
 
-    def _live_runtime_truth_block(self) -> str:
+    def _live_runtime_truth_block(self, workspace: Path | None = None) -> str:
         """Authoritative live runtime snapshot that always supersedes stale chat history."""
         all_tools = list(self.tools.list_tools(limit=sys.maxsize))
         visible_tools = list(self.tools.list_tools())
@@ -1563,7 +1663,8 @@ class ModularGatewayRuntime:
             "missing-tool reports, or temporary turn constraints mentioned in older chat messages):\n"
             f"- Execution mode: {self._autonomy_mode.value} (elevated={str(self._elevated_mode).lower()}, "
             f"sandbox={self.sandbox.name}, estop={str(estop).lower()})\n"
-            f"- Workspace & repos: {self.workspace} (full read/write/edit/shell access to JaegerAI and local ~/GitHub repos when in full_access mode)\n"
+            f"- Current task workspace: {workspace or self.workspace}. Resolve relative file and shell operations here; "
+            "do not search outside it unless the owner explicitly asks.\n"
             f"- Live callable tools: {len(visible_tools)}/{len(all_tools)} visible "
             f"(shell={'available' if 'shell' in visible_names else 'unavailable'}, "
             f"read_file/edit_file/write_file={'available' if 'edit_file' in visible_names else 'unavailable'}, "
@@ -4562,6 +4663,24 @@ class ModularGatewayRuntime:
         return {**reply(f"Goal saved in **Work** (`{goal.goal_id}`). Open it there to see its status and return to this message."),
                 "goal": goal.to_dict()}
 
+    def _turn_budget_profile(self) -> dict[str, int]:
+        """Scale the bounded agent loop with the owner-selected reasoning effort."""
+        effort = str(self.routing.load().reasoning_effort or "medium").strip().lower()
+        profiles = {
+            "low": {"max_steps": 12, "extra_slices": 0, "max_tool_calls": 12, "max_read_stall": 4,
+                    "max_mutating_calls_per_step": 2},
+            "medium": {"max_steps": 32, "extra_slices": 1, "max_tool_calls": 40, "max_read_stall": 8,
+                       "max_mutating_calls_per_step": 4},
+            "high": {"max_steps": 48, "extra_slices": 2, "max_tool_calls": 64, "max_read_stall": 12,
+                     "max_mutating_calls_per_step": 8},
+        }
+        profile = dict(profiles.get(effort, profiles["medium"]))
+        if os.environ.get("JAEGER_MAX_STEPS", "").strip():
+            profile["max_steps"] = max(4, min(int(os.environ["JAEGER_MAX_STEPS"]), 64))
+        if os.environ.get("JAEGER_MAX_TOOL_CALLS", "").strip():
+            profile["max_tool_calls"] = max(4, min(int(os.environ["JAEGER_MAX_TOOL_CALLS"]), 64))
+        return profile
+
     def _execute_turn(
         self,
         session_id: str,
@@ -4665,6 +4784,11 @@ class ModularGatewayRuntime:
                 "Skip repetitive boilerplate openers (e.g. 'Honest answer:', 'with one honest caveat', 'I have to be straight with you') "
                 "and formal '## Progress report' templates unless the user asks for a structured report or a long task stops mid-way. "
                 "For ambiguous one-word prompts like 'Go', ask what they want before running tools."
+                " For ambiguous action prompts such as 'fix it', 'do it', or 'make it work' with no target established "
+                "in the current request, ask one concise clarifying question without calling tools. "
+                "Use minimum sufficient evidence: in a small scoped workspace, list/read the relevant files and run one "
+                "focused verification. Once the acceptance condition is met, stop; do not rerun alternate test frameworks, "
+                "probe unrelated input types, or search for hypothetical shadowing without evidence."
                 "\nTask boundaries, indexing & Tailscale remote devices: Treat one-off constraints from earlier messages (such as 'no shell/git for this edit') as scoped ONLY to that specific task; "
                 "never carry temporary turn restrictions into unrelated later topics or claim shell/tools are 'off-limits this session'. Only E-Stop, approval gates, sandbox boundaries, and explicit standing owner rules persist. "
                 "Be action-first: when the owner asks you to index folders on this Mac (e.g. ~/Documents, ~/Desktop, ~/GitHub), call `index_workspace` and `search_workspace` directly instead of refusing. "
@@ -4702,16 +4826,18 @@ class ModularGatewayRuntime:
                 else ""
             )
 
+            turn_workspace = self._workspace_for_session(session_id)
+            turn_tools = self._tools_for_workspace(turn_workspace)
             progressive_enabled = os.environ.get("JAEGER_ALL_TOOLS", "").strip().lower() not in ("1", "true", "yes")
             loop = AgentLoop(
                 model=self.model,
-                tools=self.tools,
+                tools=turn_tools,
                 memory=self.memory,
                 reliability=self.reliability,
                 events=self.events,
                 middlewares=[
                     PlanModeMiddleware(
-                        is_read_only=self.tools.is_read_only,
+                        is_read_only=turn_tools.is_read_only,
                         mode_getter=lambda: self._agent_mode,
                     ),
                     _SseLoopMiddleware(session_id, generation, hub, global_bus=self.global_bus,
@@ -4720,14 +4846,14 @@ class ModularGatewayRuntime:
                 session_id=session_id,
                 verify_after_edit=True,
                 progressive_tools=progressive_enabled,
-                workspace=self.workspace,
+                workspace=turn_workspace,
                 system_prompt=(
                     layered_identity_prompt
                     + {"low": "\nReasoning effort: low. Use a direct approach to the task.",
                        "medium": "",
                        "high": "\nReasoning effort: high. Examine alternatives and verify important assumptions before answering."}[self.routing.load().reasoning_effort]
                     + static_rules
-                    + self._live_runtime_truth_block()
+                    + self._live_runtime_truth_block(turn_workspace)
                     + owner_memory_block
                     + digest_prompt_note
                     + (("\n" + PLAN_MODE_SYSTEM_NOTE) if self._agent_mode == AgentMode.PLAN else "")
@@ -4784,14 +4910,17 @@ class ModularGatewayRuntime:
                 )
                 return res_direct
 
-            max_steps = max(8, min(int(os.environ.get("JAEGER_MAX_STEPS") or "32"), 64))
+            turn_budget = self._turn_budget_profile()
             active_mailbox = self.coordinator.get_active_mailbox(session_id)
             turn_token = _ACTIVE_TURN_CONTEXT.set((session_id, generation))
             try:
                 result = loop.run_turn(
                     effective_prompt,
-                    max_steps=max_steps,
-                    extra_slices=2,
+                    max_steps=turn_budget["max_steps"],
+                    extra_slices=turn_budget["extra_slices"],
+                    max_tool_calls=turn_budget["max_tool_calls"],
+                    max_read_stall=turn_budget["max_read_stall"],
+                    max_mutating_calls_per_step=turn_budget["max_mutating_calls_per_step"],
                     pre_slice_guard=lambda: bool(self.governor.snapshot().get("estop_active")),
                     history=loop.select_history(prompt, iter(recent_verbatim_newest)),
                     mailbox=active_mailbox,
@@ -6145,6 +6274,8 @@ class ModularGatewayRuntime:
             self._scheduler_thread.join(timeout=3.0)
         if getattr(self, "pty", None) is not None:
             self.pty.close_all()
+        for manager in getattr(self, "_session_pty_managers", {}).values():
+            manager.close_all()
         if getattr(self, "browser_manager", None) is not None:
             self.browser_manager.close()
         if getattr(self, "sysmon", None) is not None:

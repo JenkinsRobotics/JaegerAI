@@ -35,7 +35,7 @@ from jaeger_memory.compactor import (
     should_compact,
 )
 
-from .backstop import MAX_TOOL_CALLS, WARN_TOOL_CALLS
+from .backstop import MAX_TOOL_CALLS
 
 
 class TurnVerdict(str, Enum):
@@ -103,6 +103,13 @@ _CODE_EDIT_TOOLS = frozenset({
 _VERIFY_TOOLS = frozenset({
     "terminal", "execute_code", "run_shell", "run_python", "bash", "shell", "exec_command",
 })
+_TARGETED_TEST_RE = re.compile(
+    r"(?:python(?:3)?\s+-m\s+(?:pytest|unittest)|(?:^|\s)pytest(?:\s|$)|"
+    r"npm\s+(?:run\s+)?test|pnpm\s+(?:run\s+)?test|yarn\s+test|"
+    r"node\s+(?:--test|[^\n;&|]*\btest[^\n;&|]*)|cargo\s+test|go\s+test|"
+    r"dotnet\s+test|mvn\s+test|gradle[^\n;&|]*\btest|sh\s+test[_./-])",
+    re.IGNORECASE,
+)
 _CODE_EXTENSIONS = frozenset({
     ".py", ".ts", ".tsx", ".js", ".jsx", ".rs", ".go", ".c", ".cpp", ".h", ".hpp", ".java", ".swift", ".rb",
 })
@@ -177,12 +184,14 @@ class PostEditVerificationGuard:
             return (
                 f"You modified code ({files}) since your last test/command run. "
                 "Before giving your final answer, inspect `git diff` and run targeted tests "
-                "(including edge cases) to verify your change works with zero regressions."
+                "(including edge cases and the real input types/shapes used by its caller) to verify your change "
+                "works with zero regressions."
             )
         return (
             f"You modified code ({files}) since your last test/command run. "
             "Before giving your final answer, run targeted tests "
-            "(including edge cases) to verify your change works with zero regressions."
+            "(including edge cases and the real input types/shapes used by its caller) to verify your change "
+            "works with zero regressions."
         )
 
 
@@ -248,6 +257,7 @@ class TaskConvergenceController:
         self._read_alarm_fired: bool = False
         self._edit_alarm_fired: bool = False
         self._shell_alarm_fired: bool = False
+        self._verified_after_edit: bool = False
 
     @property
     def mutated_files(self) -> list[str]:
@@ -256,6 +266,11 @@ class TaskConvergenceController:
     @property
     def needs_verification(self) -> bool:
         return self._verify_guard.needs_verification
+
+    @property
+    def must_verify_now(self) -> bool:
+        """Whether repeated untested edits require a verification-only next step."""
+        return self._edit_alarm_fired and self.edits_since_verify >= self._max_untested_edits
 
     def record_tool_result(
         self,
@@ -273,6 +288,7 @@ class TaskConvergenceController:
 
         if name in _CODE_EDIT_TOOLS and ok:
             self.stage = "edit"
+            self._verified_after_edit = False
             self.read_calls_since_edit = 0
             self.edits_since_verify += 1
             self.shell_failures_in_row = 0
@@ -295,6 +311,10 @@ class TaskConvergenceController:
             self.edits_since_verify = 0
             self._edit_alarm_fired = False
             if ok:
+                args = dict(arguments or {})
+                command = str(args.get("command") or args.get("code") or args.get("script") or "")
+                if self.mutated_files and _TARGETED_TEST_RE.search(command):
+                    self._verified_after_edit = True
                 self.read_calls_since_edit = 0
                 self._read_alarm_fired = False
                 self.shell_failures_in_row = 0
@@ -335,8 +355,10 @@ class TaskConvergenceController:
             self._read_alarm_fired = False
         return None
 
-    def force_synthesis_reason(self) -> str | None:
-        """Stop pure exploration after a warning was ignored for another full window."""
+    def force_synthesis_reason(self, workspace: Path | str | None = None) -> str | None:
+        """Stop after verified completion or pure exploration that ignored its warning."""
+        if self._verified_after_edit and not self.missing_artifacts(workspace):
+            return "the requested code edit has a successful targeted test; further tool calls would be over-verification"
         hard_read_limit = self._max_read_stall * 2
         if self._read_alarm_fired and self.read_calls_since_edit >= hard_read_limit:
             return (
@@ -617,9 +639,20 @@ class AgentLoop:
         if self._events is not None:
             self._events.publish(event_type, payload, session_id=self._session_id)
 
-    def _invoke_model(self, ctx: TurnContext, *, allow_tools: bool = True) -> Mapping[str, Any]:
+    def _invoke_model(
+        self,
+        ctx: TurnContext,
+        *,
+        allow_tools: bool = True,
+        allowed_tool_names: frozenset[str] | None = None,
+    ) -> Mapping[str, Any]:
         def base(c: TurnContext) -> Mapping[str, Any]:
             tool_schemas = self._model_tool_schemas() if allow_tools else []
+            if allowed_tool_names is not None:
+                tool_schemas = [
+                    schema for schema in tool_schemas
+                    if str(schema.get("name") or "").strip().lower() in allowed_tool_names
+                ]
             return self._model.complete(c.messages, tools=tool_schemas)
 
         chain = base
@@ -701,6 +734,9 @@ class AgentLoop:
         *,
         max_steps: int = 20,
         extra_slices: int = 0,
+        max_tool_calls: int = MAX_TOOL_CALLS,
+        max_read_stall: int = 8,
+        max_mutating_calls_per_step: int = 4,
         pre_slice_guard: Any = None,
         history: Sequence[Mapping[str, Any]] = (),
         mailbox: Any = None,
@@ -722,7 +758,9 @@ class AgentLoop:
                 if self._verify_after_edit
                 else None
             )
-            convergence = TaskConvergenceController(prompt)
+            convergence = TaskConvergenceController(prompt, max_read_stall=max_read_stall)
+            tool_call_limit = max(4, min(int(max_tool_calls), 64))
+            tool_warning_at = max(1, int(tool_call_limit * 0.85))
             available_tool_names = {
                 str(t.get("name") or "").strip().lower()
                 for t in (self._tools.list_tools() or ())
@@ -733,7 +771,12 @@ class AgentLoop:
             empty_recovery_used = False
             tool_calls_made = 0
             tool_budget_warned = False
-            self._emit("turn.start", {"prompt": prompt, "max_steps": max_steps})
+            self._emit("turn.start", {
+                "prompt": prompt,
+                "max_steps": max_steps,
+                "max_tool_calls": tool_call_limit,
+                "max_read_stall": max_read_stall,
+            })
 
             slice_steps = max(1, max_steps)
             total_steps = slice_steps * (1 + min(2, max(0, extra_slices)))
@@ -773,7 +816,10 @@ class AgentLoop:
                         }
                     self._emit("turn.continued", {"step": step, "slice_steps": slice_steps})
                 self._emit("step.model_start", {"step": step})
-                resp = self._invoke_model(ctx)
+                resp = self._invoke_model(
+                    ctx,
+                    allowed_tool_names=_VERIFY_TOOLS if convergence.must_verify_now else None,
+                )
                 # A stop or steer can arrive while the provider is producing this reply.
                 # Check before accepting its final answer or dispatching its proposed tools.
                 if mailbox is not None:
@@ -788,10 +834,23 @@ class AgentLoop:
                         continue
                 content = str(resp.get("content") or "")
                 tool_calls = list(resp.get("tool_calls") or [])
-                remaining_tool_calls = max(0, MAX_TOOL_CALLS - tool_calls_made)
+                remaining_tool_calls = max(0, tool_call_limit - tool_calls_made)
                 tool_calls_truncated = len(tool_calls) > remaining_tool_calls
                 if tool_calls_truncated:
                     tool_calls = tool_calls[:remaining_tool_calls]
+                mutation_limit = max(1, min(int(max_mutating_calls_per_step), 16))
+                mutation_count = 0
+                bounded_tool_calls = []
+                mutation_batch_truncated = False
+                for tool_call in tool_calls:
+                    resolved_name = self._resolve_tool_name(str(tool_call.get("name") or "")).strip().lower()
+                    if resolved_name in _CODE_EDIT_TOOLS:
+                        mutation_count += 1
+                        if mutation_count > mutation_limit:
+                            mutation_batch_truncated = True
+                            continue
+                    bounded_tool_calls.append(tool_call)
+                tool_calls = bounded_tool_calls
 
                 assistant_msg: dict[str, Any] = {"role": "assistant", "content": content}
                 if tool_calls:
@@ -904,9 +963,16 @@ class AgentLoop:
                         "content": raw_tool_text,
                     })
 
+                if mutation_batch_truncated:
+                    self._emit("turn.mutation_batch_limited", {"step": step, "limit": mutation_limit})
+                    strategy_hint = (
+                        f"PER-STEP WRITE LIMIT: executed {mutation_limit} file mutations and deferred the rest. "
+                        "Inspect those results; run the narrowest targeted verification before making more edits."
+                    )
+
                 force_reason = (
-                    convergence.force_synthesis_reason()
-                    if tool_calls_made < MAX_TOOL_CALLS and not tool_calls_truncated
+                    convergence.force_synthesis_reason(self._workspace)
+                    if tool_calls_made < tool_call_limit and not tool_calls_truncated
                     else None
                 )
                 if force_reason:
@@ -939,19 +1005,19 @@ class AgentLoop:
                         "messages": ctx.messages,
                     }
 
-                if not tool_budget_warned and tool_calls_made >= WARN_TOOL_CALLS:
+                if not tool_budget_warned and tool_calls_made >= tool_warning_at:
                     tool_budget_warned = True
                     strategy_hint = (
-                        f"TOOL BUDGET: {MAX_TOOL_CALLS - tool_calls_made} calls remain this turn. "
+                        f"TOOL BUDGET: {tool_call_limit - tool_calls_made} calls remain this turn. "
                         "Use the results already gathered and finish now unless one essential action remains."
                     )
 
-                if tool_calls_made >= MAX_TOOL_CALLS or tool_calls_truncated:
+                if tool_calls_made >= tool_call_limit or tool_calls_truncated:
                     self._emit("turn.budget_exhausted", {"steps": step, "tool_calls": tool_calls_made})
                     ctx.messages.append({
                         "role": "user",
                         "content": (
-                            f"The {MAX_TOOL_CALLS}-call turn budget is exhausted. Give a concise progress report for "
+                            f"The {tool_call_limit}-call turn budget is exhausted. Give a concise progress report for "
                             f"the current request ({prompt[:300]}) using existing results only. State what was verified "
                             "and anything incomplete; do not call tools or claim an unverified success."
                         ),
@@ -963,7 +1029,7 @@ class AgentLoop:
                         self._emit("turn.summary_failed", {"error_type": type(exc).__name__})
                         final_content = ""
                     ctx.messages.pop()
-                    content = final_content or f"Stopped after the {MAX_TOOL_CALLS}-call turn budget was exhausted."
+                    content = final_content or f"Stopped after the {tool_call_limit}-call turn budget was exhausted."
                     ctx.messages.append({"role": "assistant", "content": content})
                     return {
                         "verdict": TurnVerdict.BUDGET_EXHAUSTED.value,

@@ -91,6 +91,30 @@ def test_open_replaces_reconnecting_clients_with_history_without_reset():
     assert events.empty()
 
 
+def test_new_topic_resets_context_inside_the_same_master_log(monkeypatch):
+    calls = []
+
+    def call(method, path, body=None):
+        calls.append((method, path, body))
+        if (method, path) == ('GET', '/v1/chat/session'):
+            return 200, {'session': {'session_id': 'master'}}
+        if (method, path) == ('POST', '/v1/sessions/master/reset'):
+            return 200, {'ok': True, 'archived_messages_preserved': 4}
+        raise AssertionError((method, path, body))
+
+    bridge = Bridge(SimpleNamespace(call=call))
+    opened = []
+    monkeypatch.setattr(bridge, '_open', opened.append)
+
+    bridge.new_session()
+
+    assert calls == [
+        ('GET', '/v1/chat/session', None),
+        ('POST', '/v1/sessions/master/reset', {'reason': 'user_new_topic'}),
+    ]
+    assert opened == ['master']
+
+
 def test_file_change_receipt_reaches_nexus_live_and_on_reload(tmp_path):
     from jaeger_gateway.runtime import _SseLoopMiddleware
     from jaeger_gateway.store import GatewayStore

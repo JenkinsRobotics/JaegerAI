@@ -71,8 +71,8 @@ def _split_model_spec(spec: str) -> tuple[str, str]:
 
 def _auth(role: str = "cli") -> dict[str, str]:
     os.environ["JAEGER_STATE_DIR"] = str(STATE_DIR)
-    from jaeger_ai.core.gateway.caller_auth import client_headers
-    return client_headers(role)
+    token = (os.environ.get("JAEGER_GATEWAY_TOKEN") or os.environ.get("JAEGER_CALLER_TOKEN") or "").strip()
+    return {"Authorization": f"Bearer {token}"} if token else {}
 
 
 def _call(method: str, path: str, body: dict[str, Any] | None = None, timeout: float = 30.0) -> Any:

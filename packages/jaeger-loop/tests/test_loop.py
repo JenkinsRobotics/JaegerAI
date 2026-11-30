@@ -10,6 +10,7 @@ from jaeger_authority import PolicyEngine, UnconfinedSandbox
 from jaeger_contracts import ExecutionLoopPort, ToolResult
 from jaeger_events import EventBus
 from jaeger_loop import AgentLoop, TurnVerdict
+from jaeger_loop.loop import TaskConvergenceController
 from jaeger_memory import SqliteStateMemory
 from jaeger_models import ReplayModel
 from jaeger_reliability import ReliabilityEngine
@@ -152,6 +153,32 @@ def test_agent_loop_caps_multi_call_batches_at_global_tool_budget(tmp_path: Path
     assert len(calls) == 40
     assert sorted(calls) == list(range(40))
     assert out["content"] == "Budget reached; reporting verified results only."
+
+
+def test_agent_loop_accepts_reasoning_scaled_tool_budget(tmp_path: Path) -> None:
+    tools = ToolRegistry(workspace=tmp_path, policy=PolicyEngine(), sandbox=UnconfinedSandbox())
+    calls: list[int] = []
+    tools.register(ToolSpec(
+        name="probe",
+        description="Probe a value.",
+        schema={"properties": {"n": {"type": "integer"}}},
+        handler=lambda args: (calls.append(args["n"]) or ToolResult("probe", True, str(args["n"]))),
+        tier="read_only",
+        read_only=True,
+    ))
+    model = ReplayModel([
+        {"content": "", "tool_calls": [
+            {"id": f"p{i}", "name": "probe", "arguments": {"n": i}} for i in range(9)
+        ]},
+        {"content": "Low-budget summary."},
+    ])
+    loop = AgentLoop(model=model, tools=tools)
+
+    out = loop.run_turn("Quick check", max_steps=8, max_tool_calls=6, max_read_stall=3)
+
+    assert out["verdict"] == TurnVerdict.BUDGET_EXHAUSTED.value
+    assert sorted(calls) == list(range(6))
+    assert out["content"] == "Low-budget summary."
 
 
 def test_slice6_state_machine_capability_ordering_mailbox_two_tier_and_cancel_scope(tmp_path: Path) -> None:
@@ -450,3 +477,87 @@ def test_agent_loop_resolves_tool_alias_and_nudges_read_stall(tmp_path: Path) ->
     tool_msgs = [m for m in out["messages"] if m.get("role") == "tool"]
     assert any(m.get("name") == "shell" and "ALIAS_OK" in m.get("content", "") for m in tool_msgs)
     assert "turn.strategy_shift" in seen_events
+
+
+def test_agent_loop_stops_tool_use_after_successful_targeted_test(tmp_path: Path) -> None:
+    """Once an edited file passes its targeted test, the loop synthesizes instead of exploring again."""
+    bus = EventBus()
+    seen_events: list[str] = []
+    bus.subscribe("*", lambda ev: seen_events.append(ev.event_type))
+    tools = ToolRegistry(workspace=tmp_path, policy=PolicyEngine(), sandbox=UnconfinedSandbox())
+    tools.register_shell_tool()
+    tools.register(ToolSpec(
+        name="write_file", description="Write a file.", schema={"properties": {}},
+        handler=lambda _args: ToolResult("write_file", True, "written"), tier="write_local",
+    ))
+    model = ReplayModel([
+        {"content": "", "tool_calls": [{"id": "e", "name": "write_file", "arguments": {"path": "fix.py"}}]},
+        {"content": "", "tool_calls": [{"id": "t", "name": "shell", "arguments": {"command": "python3 -m unittest -q"}}]},
+        {"content": "Verified and complete."},
+        {"content": "", "tool_calls": [{"id": "w", "name": "shell", "arguments": {"command": "find ."}}]},
+    ])
+    loop = AgentLoop(model=model, tools=tools, events=bus, session_id="s-verified")
+
+    out = loop.run_turn("Fix the failing Python test", max_steps=12)
+
+    assert out["verdict"] == TurnVerdict.COMPLETE.value
+    assert out["content"] == "Verified and complete."
+    assert "turn.convergence_forced" in seen_events
+    assert len(model.calls) == 3
+
+
+def test_agent_loop_restricts_repeated_untested_edits_to_verification_tools(tmp_path: Path) -> None:
+    tools = ToolRegistry(workspace=tmp_path, policy=PolicyEngine(), sandbox=UnconfinedSandbox())
+    tools.register_shell_tool()
+    tools.register(ToolSpec(
+        name="write_file", description="Write a file.", schema={"properties": {}},
+        handler=lambda _args: ToolResult("write_file", True, "written"), tier="write_local",
+    ))
+    model = ReplayModel([
+        {"content": "", "tool_calls": [{"id": str(i), "name": "write_file", "arguments": {"path": f"f{i}.py"}}]}
+        for i in range(3)
+    ] + [
+        {"content": "", "tool_calls": [{"id": "t", "name": "shell", "arguments": {"command": "python3 -m unittest -q"}}]},
+        {"content": "Verified."},
+    ])
+    loop = AgentLoop(model=model, tools=tools, session_id="s-restrict")
+
+    out = loop.run_turn("Fix the Python tests", max_steps=12)
+
+    assert out["content"] == "Verified."
+    fourth_tools = {schema["name"] for schema in model.calls[3]["kwargs"]["tools"]}
+    assert fourth_tools == {"shell"}
+
+
+def test_verified_edit_waits_for_every_requested_artifact(tmp_path: Path) -> None:
+    convergence = TaskConvergenceController("Fix metrics.py, run tests, and create report.json")
+    convergence.record_tool_result("write_file", {"path": "metrics.py"}, ok=True)
+    convergence.record_tool_result("shell", {"command": "python3 -m unittest -q"}, ok=True)
+    (tmp_path / "metrics.py").write_text("# fixed\n")
+
+    assert convergence.force_synthesis_reason(tmp_path) is None
+    (tmp_path / "report.json").write_text("{}")
+    assert "successful targeted test" in (convergence.force_synthesis_reason(tmp_path) or "")
+
+
+def test_agent_loop_caps_file_mutations_within_one_model_step(tmp_path: Path) -> None:
+    executions = []
+    tools = ToolRegistry(workspace=tmp_path, policy=PolicyEngine(), sandbox=UnconfinedSandbox())
+    tools.register(ToolSpec(
+        name="write_file", description="Write.", schema={"properties": {}},
+        handler=lambda args: executions.append(args["path"]) or ToolResult("write_file", True, "written"),
+        tier="write_local",
+    ))
+    model = ReplayModel([
+        {"content": "", "tool_calls": [
+            {"id": str(i), "name": "write_file", "arguments": {"path": f"note{i}.txt"}}
+            for i in range(6)
+        ]},
+        {"content": "Stopped after the bounded writes."},
+    ])
+    loop = AgentLoop(model=model, tools=tools, session_id="s-write-cap")
+
+    out = loop.run_turn("Update the notes", max_mutating_calls_per_step=2)
+
+    assert out["content"] == "Stopped after the bounded writes."
+    assert executions == ["note0.txt", "note1.txt"]

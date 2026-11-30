@@ -70,6 +70,70 @@ def test_boot_reconcile_claimed_jobs(tmp_path: Path) -> None:
     assert store.reconcile_claimed_jobs() == []
 
 
+def test_runtime_binds_tools_to_session_workspace(tmp_path: Path) -> None:
+    import json
+
+    from jaeger_gateway import ModularGatewayRuntime
+    from jaeger_models import ReplayModel
+
+    runtime_root = tmp_path / "runtime-root"
+    task_workspace = tmp_path / "assigned-task"
+    runtime_root.mkdir()
+    task_workspace.mkdir()
+    (runtime_root / "marker.txt").write_text("wrong workspace", encoding="utf-8")
+    (task_workspace / "marker.txt").write_text("assigned workspace", encoding="utf-8")
+    rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=runtime_root)
+    try:
+        session = rt.store.create_session(title="scoped", workspace=str(task_workspace))
+        sid = session["session_id"]
+        assert rt._workspace_for_session(sid) == task_workspace.resolve()  # noqa: SLF001
+        scoped = rt._tools_for_workspace(task_workspace)  # noqa: SLF001
+        assert scoped is not rt.tools
+        assert scoped.execute("read_file", {"path": "marker.txt"}).output.endswith("assigned workspace")
+        assert scoped.execute("write_file", {"path": "created.txt", "content": "inside"}).ok
+        assert (task_workspace / "created.txt").read_text(encoding="utf-8") == "inside"
+        assert not (runtime_root / "created.txt").exists()
+        assert scoped.get_spec("pty_start") is not None
+        started = scoped.execute("pty_start", {"command": "printf scoped-pty", "initial_wait_s": 0.1})
+        assert started.ok, started.error
+        pty_id = json.loads(started.output)["pty_id"]
+        stopped = scoped.execute("pty_stop", {"pty_id": pty_id})
+        assert stopped.ok, stopped.error
+        assert "scoped-pty" in stopped.output
+
+        rt.model = ReplayModel([
+            {"content": "", "tool_calls": [{"id": "r1", "name": "read_file", "arguments": {"path": "marker.txt"}}]},
+            {"content": "Read the assigned workspace."},
+        ])
+        generation = rt.hub.open_generation(sid, request_id="workspace-test")
+        result = rt._execute_turn(sid, "Read marker.txt", generation, rt.hub)  # noqa: SLF001
+        tool_messages = [m for m in result["messages"] if m.get("role") == "tool"]
+        assert any("assigned workspace" in m.get("content", "") for m in tool_messages)
+        assert str(task_workspace.resolve()) in rt._live_runtime_truth_block(task_workspace)  # noqa: SLF001
+    finally:
+        rt.close()
+
+
+def test_reasoning_effort_scales_turn_budget(tmp_path: Path) -> None:
+    from jaeger_gateway import ModularGatewayRuntime
+
+    rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path / "ws")
+    try:
+        expected = {
+            "low": {"max_steps": 12, "extra_slices": 0, "max_tool_calls": 12, "max_read_stall": 4,
+                    "max_mutating_calls_per_step": 2},
+            "medium": {"max_steps": 32, "extra_slices": 1, "max_tool_calls": 40, "max_read_stall": 8,
+                       "max_mutating_calls_per_step": 4},
+            "high": {"max_steps": 48, "extra_slices": 2, "max_tool_calls": 64, "max_read_stall": 12,
+                     "max_mutating_calls_per_step": 8},
+        }
+        for effort, profile in expected.items():
+            rt.routing.update(reasoning_effort=effort)
+            assert rt._turn_budget_profile() == profile  # noqa: SLF001
+    finally:
+        rt.close()
+
+
 def test_scheduled_job_atomic_claim_and_reopen(tmp_path: Path) -> None:
     db = tmp_path / "gw.sqlite"
     store = GatewayStore(db)
@@ -1161,6 +1225,23 @@ async def test_all_tools_visible_self_health_and_non_destructive_reset(
             assert rt.store.count_messages_since_reset(sid)["active_context_messages"] == 0
             assert len(rt.store.search_messages("constraint", session_id=sid)) == 2
             assert rt.memory.recall("owner_favorite", subject="user") == "robotics"
+
+            # The canonical chat is a master log: internal workspace sessions remain
+            # scoped for execution, but their conversation is never orphaned from history.
+            child = rt.store.create_session(title="workspace task", workspace=str(tmp_path / "child"))
+            child_sid = child["session_id"]
+            rt.store.append_message(child_sid, "user", "message from a scoped workspace")
+            r_history = await client.get(f"/v1/sessions/{sid}/messages?page=latest")
+            assert r_history.status == 200
+            master_messages = (await r_history.json())["messages"]
+            assert any(row["content"] == "old message with no-shell constraint" for row in master_messages)
+            assert any(row["content"] == "message from a scoped workspace" for row in master_messages)
+
+            r_child_history = await client.get(f"/v1/sessions/{child_sid}/messages?page=latest")
+            assert r_child_history.status == 200
+            assert [row["content"] for row in (await r_child_history.json())["messages"]] == [
+                "message from a scoped workspace"
+            ]
 
             # Direct /health and /reset slash commands execute cleanly via /runs without calling an LLM
             r_health_run = await client.post(

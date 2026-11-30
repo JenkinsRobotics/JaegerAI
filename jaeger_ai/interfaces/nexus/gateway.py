@@ -254,10 +254,19 @@ class Bridge:
                 self._broadcast_locked(e)
 
     def new_session(self):
-        st, j = self.gw.call('POST', '/v1/sessions', {'title': 'NexusUI chat'})
-        if st not in (200, 201):
-            raise RuntimeError('the Gateway did not open a new chat')
-        self._open((j.get('session') or {}).get('session_id'))
+        """Start a topic boundary without orphaning the owner's conversation log."""
+        st, j = self.gw.call('GET', '/v1/chat/session')
+        if st in (401, 403):
+            raise PermissionError('Gateway rejected Nexus credentials')
+        sid = (j.get('session') or {}).get('session_id') if st == 200 else None
+        if not sid:
+            raise RuntimeError('the Gateway did not return the master chat')
+        st, result = self.gw.call(
+            'POST', f'/v1/sessions/{sid}/reset', {'reason': 'user_new_topic'}
+        )
+        if st != 200 or result.get('ok') is not True:
+            raise RuntimeError(result.get('error') or 'the Gateway did not start a new topic')
+        self._open(sid)
 
     def _follow(self):
         while not self._stop.is_set():

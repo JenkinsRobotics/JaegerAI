@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 import urllib.request
@@ -18,8 +19,9 @@ import uuid
 
 
 def _auth():
-    from jaeger_ai.core.gateway.caller_auth import client_headers
-    return client_headers("cli")
+    """Use the modular Gateway credential contract; loopback needs no legacy token."""
+    token = (os.environ.get("JAEGER_GATEWAY_TOKEN") or os.environ.get("JAEGER_CALLER_TOKEN") or "").strip()
+    return {"Authorization": f"Bearer {token}"} if token else {}
 
 
 def call(base, method, path, body=None, timeout=30):
@@ -56,22 +58,21 @@ def run_turn(gateway, prompt, workspace, *, session="", model="", provider="", t
     if session:
         sid = session
         try:
-            call(gateway, "GET", f"/v1/sessions/{sid}")
+            call(gateway, "GET", f"/v1/sessions/{sid}/messages")
         except Exception:
-            call(gateway, "POST", "/v1/sessions",
-                 {"session_id": sid, "title": "gateway_turn", "workspace": workspace, "source": "ide"})
+            created = call(gateway, "POST", "/v1/sessions",
+                           {"title": "gateway_turn", "workspace": workspace, "metadata": {"source": "ide"}})
+            sid = str(created["session"]["session_id"])
     else:
-        sid = uuid.uuid4().hex
-        call(gateway, "POST", "/v1/sessions",
-             {"session_id": sid, "title": "gateway_turn", "workspace": workspace, "source": "ide"})
-    rid = uuid.uuid4().hex
-    body = {"text": prompt, "request_id": rid}
+        created = call(gateway, "POST", "/v1/sessions",
+                       {"title": "gateway_turn", "workspace": workspace, "metadata": {"source": "ide"}})
+        sid = str(created["session"]["session_id"])
     if model:
-        body["model"] = model
-        if provider:
-            body["provider"] = provider
+        call(gateway, "POST", "/v1/models/select", {"model": model})
+    rid = uuid.uuid4().hex
+    body = {"prompt": prompt, "request_id": rid}
     started = time.time()
-    call(gateway, "POST", f"/v1/sessions/{sid}/turns", body)
+    call(gateway, "POST", f"/v1/sessions/{sid}/runs", body)
 
     tools, plans, terminal, approvals, answer = [], [], None, 0, ""
     deadline = started + timeout
@@ -85,22 +86,22 @@ def run_turn(gateway, prompt, workspace, *, session="", model="", provider="", t
             tools.append(data.get("tool"))
         elif name == "turn.plan":
             plans.append([(s["status"][0], s["step"]) for s in data["plan"]])
-        elif name == "approval.request":
+        elif name in ("approval.request", "approval.requested"):
             approvals += 1
             if auto_approve:
-                call(gateway, "POST", f"/v1/approvals/{data['approval_id']}",
-                     {"approved": True, "decision": "once"})
-        elif name in ("turn.finish", "turn.failed", "turn.cancelled", "turn.unknown"):
+                call(gateway, "POST", f"/v1/approvals/{data['approval_id']}/resolve",
+                     {"decision": "approve"})
+        elif name in ("run.completed", "run.failed", "run.cancelled", "turn.finish", "turn.failed", "turn.cancelled"):
             terminal = name
             answer = str(data.get("text") or data.get("error") or "")
             break
-    receipt = call(gateway, "GET", f"/v1/sessions/{sid}/requests/{rid}")
-    if terminal == "turn.finish":
+    status = "completed" if terminal in ("run.completed", "turn.finish") else "failed"
+    if terminal in ("run.completed", "turn.finish"):
         # The final answer is the session's last assistant message (persisted
         # before turn.finish), not a field of the finish event.
-        messages = call(gateway, "GET", f"/v1/sessions/{sid}").get("messages", [])
+        messages = call(gateway, "GET", f"/v1/sessions/{sid}/messages").get("messages", [])
         answer = next((m["content"] for m in reversed(messages) if m.get("role") == "assistant"), "")
-    return {"session": sid, "request": rid, "terminal": terminal, "status": receipt.get("status"),
+    return {"session": sid, "request": rid, "terminal": terminal, "status": status,
             "seconds": round(time.time() - started, 1), "tools": tools, "plans": plans,
             "approvals": approvals, "answer": answer[:1500]}
 
