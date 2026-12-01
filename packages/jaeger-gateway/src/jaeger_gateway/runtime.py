@@ -1528,8 +1528,10 @@ class ModularGatewayRuntime:
         if not bool(self.initiative.get_config().get("enabled", True)):
             return False
         try:
-            snap = (self.sysmon.snapshot_payload(fresh=False) or {}).get("current") or {}
-            if str(snap.get("pressure_level") or "") == "critical":
+            gov = self.governor.snapshot()
+            avail_gb = float(gov.get("host_available_gb") or 8.0)
+            # Only pause cloud/SSH TaskBoard workers under true OOM emergency (<1.5 GB available).
+            if avail_gb < 1.5:
                 return False
         except Exception:  # noqa: BLE001
             pass
