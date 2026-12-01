@@ -413,5 +413,17 @@ def test_chief_of_staff_task_board_roster_and_check_backs_wired_in_gateway(tmp_p
         tail = rt._volatile_turn_tail("sess_jaeger_chat", "status")  # noqa: SLF001
         assert "Submit Wan 2.1 smoke render" in tail
         assert "Poll ComfyUI prompt 3414f342" in tail
+
+        # Subagent status briefings MUST route strictly to internal sess_jaeger_agents, NEVER into Main Chat!
+        from jaeger_gateway.store import AGENT_SESSION_ID, MAIN_CHAT_SESSION_ID
+
+        rt.store.main_chat_session()
+        before_main = len(rt.store.list_messages(MAIN_CHAT_SESSION_ID, limit=50))
+        posted = rt._post_proactive_chat_briefing("Autonomous progress · Aether", "Ops checked render.")  # noqa: SLF001
+        assert posted is True
+        after_main = len(rt.store.list_messages(MAIN_CHAT_SESSION_ID, limit=50))
+        assert after_main == before_main, "Subagent status leaked into Main Chat!"
+        agent_msgs = rt.store.list_messages(AGENT_SESSION_ID, limit=20)
+        assert any("Ops checked render." in str(m.get("content") or "") for m in agent_msgs)
     finally:
         rt.close()

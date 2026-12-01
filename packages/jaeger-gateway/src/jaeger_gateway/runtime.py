@@ -211,7 +211,7 @@ from .browser_manager import BrowserWorkerManager
 from .coordinator import ACTIVE_RUN_CONTEXT, OWNER_SCHEDULE_PROPOSAL_ALLOWED, RunCoordinator
 from .global_events import GlobalEventBus
 from .server import create_gateway_app
-from .store import MAIN_CHAT_SESSION_ID, GatewayStore
+from .store import AGENT_SESSION_ID, MAIN_CHAT_SESSION_ID, GatewayStore
 from .supervised_browser import SupervisedBrowser
 from .soak import SoakMonitor
 from .tool_workspace import ToolWorkspace
@@ -1180,46 +1180,54 @@ class ModularGatewayRuntime:
                 })
         return items
 
-    def _post_proactive_chat_briefing(self, headline: str, body: str, *, urgent: bool = False) -> bool:
-        """Post a high-signal autonomous update to main chat (respecting active chat, quiet hours & 30-min rate limit)."""
-        cfg = self.routing.load()
-        from datetime import datetime as _dt
-        quiet = is_quiet_hour(_dt.now().hour, quiet_start_hour=cfg.quiet_start_hour, quiet_end_hour=cfg.quiet_end_hour)
-        if quiet and not urgent:
-            return False
-        now = time.time()
-        if not urgent and (now - self._last_proactive_chat_at) < 1800.0:
-            return False
-        # Never interrupt an active live owner turn or barge into an active owner conversation (<5m idle).
-        if not urgent:
-            try:
-                if self.coordinator.get_active_mailbox(MAIN_CHAT_SESSION_ID) is not None:
-                    return False
-                recent = self.store.list_messages(MAIN_CHAT_SESSION_ID, limit=6, latest=True)
-                for msg in reversed(recent):
-                    if str(msg.get("role") or "") == "user":
-                        if (now - float(msg.get("created_at") or 0.0)) < 300.0:
-                            return False
-                        break
-            except Exception:  # noqa: BLE001
-                pass
-        self._last_proactive_chat_at = now
-        text = f"**{headline.strip()}**\n\n{body.strip()}"
+    def _append_agent_session(
+        self,
+        sender: str,
+        body: str,
+        *,
+        kind: str = "status",
+        meta: Mapping[str, Any] | None = None,
+    ) -> int | None:
+        """Record an internal agent-to-agent message inside `sess_jaeger_agents` (NEVER into Main Chat)."""
+        clean_body = str(body or "").strip()
+        if not clean_body:
+            return None
         try:
+            self.store.agent_session()
             msg_id = self.store.append_message(
-                MAIN_CHAT_SESSION_ID,
+                AGENT_SESSION_ID,
                 "assistant",
-                text,
-                metadata={"source": "autonomous_briefing", "urgent": urgent},
+                f"[{sender}] {clean_body}",
+                metadata={"source": "agent_to_agent", "sender": sender, "kind": kind, **dict(meta or {})},
             )
-            self.hub.publish(
-                MAIN_CHAT_SESSION_ID,
-                "run.completed",
-                {"content": text, "message_id": msg_id, "source": "autonomous_briefing"},
+            self.global_bus.publish(
+                "agent_session.message",
+                {
+                    "session_id": AGENT_SESSION_ID,
+                    "message_id": msg_id,
+                    "sender": sender,
+                    "kind": kind,
+                    "preview": clean_body[:240],
+                },
             )
-            return True
+            return msg_id
         except Exception:  # noqa: BLE001
-            return False
+            return None
+
+    def _post_proactive_chat_briefing(self, headline: str, body: str, *, urgent: bool = False) -> bool:
+        """Route autonomous/subagent progress strictly to the internal Agent-to-Agent session (`sess_jaeger_agents`).
+
+        Main Chat (`sess_jaeger_chat`) stays a clean Chief-of-Staff dispatcher free of raw subagent status dumps.
+        """
+        self._last_proactive_chat_at = time.time()
+        text = f"**{headline.strip()}**\n\n{body.strip()}"
+        msg_id = self._append_agent_session(
+            "autonomous_worker",
+            text,
+            kind="urgent_alert" if urgent else "progress",
+            meta={"headline": headline.strip()[:120], "urgent": urgent},
+        )
+        return msg_id is not None
 
     def build_decision_digest(self) -> dict[str, Any]:
         """Build the batched 60-second Owner Decision Digest & Time-Efficiency snapshot."""
@@ -1338,7 +1346,7 @@ class ModularGatewayRuntime:
         if action == "list":
             agents = self.subagents.list_agents(include_completed=True, limit=24)
             running_count = sum(1 for a in agents if a.get("status") == "running")
-            inbox = self.mailbox.peek(MAIN_CHAT_SESSION_ID, limit=15)
+            inbox = self.mailbox.peek(AGENT_SESSION_ID, limit=15)
             dossiers: dict[str, dict[str, Any]] = {}
             for g in self.learning.list_goals(status=None):
                 d = self.dossiers.load(g.goal_id, title=g.title, domain=g.domain)
@@ -1389,12 +1397,27 @@ class ModularGatewayRuntime:
                 for b in self.bot_roster.list_bots()
             ]
             check_backs = [c.to_dict() for c in self.check_backs.list_items(status="pending", limit=30)]
+            try:
+                self.store.agent_session()
+                agent_messages = [
+                    {
+                        "id": m.get("id"),
+                        "content": str(m.get("content") or "")[:600],
+                        "metadata": m.get("metadata") or {},
+                        "created_at": m.get("created_at"),
+                    }
+                    for m in self.store.list_messages(AGENT_SESSION_ID, limit=30, latest=True)
+                ]
+            except Exception:  # noqa: BLE001
+                agent_messages = []
             return {
                 "ok": True,
                 "items": items,
                 "assignments": assignments,
                 "workers": workers,
                 "check_backs": check_backs,
+                "agent_session_id": AGENT_SESSION_ID,
+                "agent_messages": agent_messages,
             }
         if action == "board_add":
             raw_items = payload.get("items")
@@ -1556,9 +1579,10 @@ class ModularGatewayRuntime:
         if not lines:
             return
         body = "\n".join(lines)
+        self._append_agent_session("assignment_runtime", f"Specialists settled:\n{body}", kind="parent_wake")
         self.mailbox.send(
             "assignment_runtime",
-            MAIN_CHAT_SESSION_ID,
+            AGENT_SESSION_ID,
             {"kind": "parent_wake", "message": f"Specialists finished:\n{body}"},
         )
         self.global_bus.publish(
@@ -1720,6 +1744,12 @@ class ModularGatewayRuntime:
                     summary=summary[:800] or f"@{bot_id} finished {item.title}",
                     detail={"item_id": item.item_id, "assignment_id": assignment_id, "bot_id": bot_id, "ok_tool_calls": ev.ok_tool_calls, "steps": ev.steps},
                 )
+                self._append_agent_session(
+                    f"@{bot_id}",
+                    f"Finished `{item.title}` ({ev.ok_tool_calls} tool calls, {ev.steps} steps): {summary[:500]}",
+                    kind="board_completed",
+                    meta={"item_id": item.item_id, "assignment_id": assignment_id, "bot_id": bot_id},
+                )
             except Exception:  # noqa: BLE001
                 pass
             finally:
@@ -1731,12 +1761,18 @@ class ModularGatewayRuntime:
             parent_profile=child_profile,
             requested_profile=child_profile,
             depth=1,
-            parent_id=MAIN_CHAT_SESSION_ID,
+            parent_id=AGENT_SESSION_ID,
             max_steps=20,
             goal_id=item.goal_id or item.item_id,
             title=item.title,
             is_autonomous=True,
             on_complete=_on_complete,
+        )
+        self._append_agent_session(
+            "dispatcher",
+            f"Assigned `{item.title}` to @{bot_id} (`{agent_id}`)",
+            kind="dispatch",
+            meta={"item_id": item.item_id, "bot_id": bot_id, "agent_id": agent_id},
         )
         self._active_board_items[item.item_id] = agent_id
         self.assignments.start_execution(assignment_id, agent_id=agent_id)
@@ -1822,12 +1858,18 @@ class ModularGatewayRuntime:
             parent_profile=child_profile,
             requested_profile=child_profile,
             depth=max(1, rec.depth),
-            parent_id=MAIN_CHAT_SESSION_ID,
+            parent_id=AGENT_SESSION_ID,
             max_steps=8 if read_only else 20,
             goal_id=rec.goal_id or rec.assignment_id,
             title=rec.title,
             is_autonomous=(rec.origin in ("board", "routine")),
             on_complete=_on_complete,
+        )
+        self._append_agent_session(
+            "chief",
+            f"Dispatched @{rec.assignee} on `{rec.title}` (`{assignment_id}`)",
+            kind="dispatch",
+            meta={"assignment_id": assignment_id, "assignee": rec.assignee, "agent_id": agent_id},
         )
         self.assignments.start_execution(assignment_id, agent_id=agent_id)
         self._subagent_meta[agent_id] = {
@@ -2224,7 +2266,7 @@ class ModularGatewayRuntime:
             parent_profile=child_profile,
             requested_profile=child_profile,
             depth=1,
-            parent_id=MAIN_CHAT_SESSION_ID,
+            parent_id=AGENT_SESSION_ID,
             max_steps=step_budget,
             goal_id=goal_id,
             title=title,
@@ -2517,8 +2559,14 @@ class ModularGatewayRuntime:
             if not msg:
                 return ToolResult("report_to_parent", False, error="message is required")
             rec = self.subagents.get_agent(child_id) or {}
-            recipient = str(rec.get("parent_id") or MAIN_CHAT_SESSION_ID)
+            recipient = str(rec.get("parent_id") or AGENT_SESSION_ID)
             res = self.subagents.send_message(child_id, recipient, f"[{status}] {msg}", kind=f"subagent_{status}")
+            self._append_agent_session(
+                f"@{role}",
+                f"[{status}] {msg}",
+                kind=f"subagent_{status}",
+                meta={"agent_id": child_id, "role": role},
+            )
             self.global_bus.publish(
                 "subagent.report",
                 {"agent_id": child_id, "role": role, "status": status, "message": msg[:300]},
@@ -2584,7 +2632,7 @@ class ModularGatewayRuntime:
         if not clean_task or len(clean_task) > 12_000:
             raise ValueError("task must be 1-12000 characters")
         clean_role = re.sub(r"[^a-z0-9_-]+", "_", (role or "worker").strip().lower())[:32] or "worker"
-        parent_id = _TRUSTED_SUPERVISED_SESSION.get() or MAIN_CHAT_SESSION_ID
+        parent_id = AGENT_SESSION_ID
         allow_net = not bool(read_only)
         parent_profile = SandboxProfile(workspace=self.workspace, allow_network=allow_net)
         requested_profile = SandboxProfile(
@@ -2656,13 +2704,15 @@ class ModularGatewayRuntime:
         aid = str(agent_id or "").strip()
         if not aid:
             raise ValueError("agent_id is required")
-        sender = _TRUSTED_SUPERVISED_SESSION.get() or MAIN_CHAT_SESSION_ID
+        sender = AGENT_SESSION_ID
         clean_kind = str(kind or "steer").strip().lower()
         if clean_kind not in ("steer", "instruction", "abort"):
             clean_kind = "steer"
         if clean_kind == "abort":
             cancelled = self.subagents.cancel(aid, reason=message or "Cancelled by Jaeger")
+            self._append_agent_session("chief", f"Cancelled `{aid}`: {message or 'Stopped'}", kind="abort", meta={"agent_id": aid})
             return {"ok": cancelled, "agent_id": aid, "kind": "abort", "cancelled": cancelled}
+        self._append_agent_session("chief", f"Steered `{aid}`: {message[:400]}", kind=clean_kind, meta={"agent_id": aid})
         return self.subagents.send_message(sender, aid, message, kind=clean_kind)
 
     def _dispatch_autonomous_work(
@@ -2751,8 +2801,7 @@ class ModularGatewayRuntime:
         timeout_s: float = 30.0,
         drain_inbox: bool = True,
     ) -> dict[str, Any]:
-        parent_id = _TRUSTED_SUPERVISED_SESSION.get() or MAIN_CHAT_SESSION_ID
-        inbox = self.subagents.drain_messages(parent_id) if drain_inbox else []
+        inbox = self.subagents.drain_messages(AGENT_SESSION_ID) if drain_inbox else []
         if agent_id:
             if wait:
                 res = self.subagents.await_result(agent_id, timeout=max(1.0, min(float(timeout_s), 180.0)))
@@ -3337,12 +3386,13 @@ class ModularGatewayRuntime:
             "(3) For core Python edits in `packages/` or `jaeger_ai/`, run `jaeger_build(target='backend')` then call `gateway_restart` last. "
             "(4) For Nexus/Studio/Avatar WebUI edits, run `jaeger_build(target='ui')` (builds Nexus UI -> workspace-bundle -> mainscreen in strict order; reload browser, no Gateway restart needed). "
             "Use `cognition_graph` continuously to build project/goal/habit relationships and multi-factor predictive thoughts across sessions.\n"
-            "- Chief of Staff & Specialist Subagent Fleet (zero turn-based drop-off): You are the owner's Chief of Staff and single point of contact. Your specialist roster:\n"
+            "- Main Chat = Owner's Dispatcher (Chief of Staff): Main Chat (`sess_jaeger_chat`) is strictly your clean conversation and dispatch bar with the owner. "
+            "All subagent status updates, handoffs, steering, and completion chatter stay inside the internal Agent-to-Agent session (`sess_jaeger_agents`) — NEVER dump raw worker logs or boilerplate status walls into Main Chat. "
+            "Your specialist roster:\n"
             + self.bot_roster.render_prompt_roster()
             + "\n"
-            "  Use `coordinate_bots(bot_ids=[...], message=...)` to hand off concrete work non-blocking (or steer a running specialist live mid-turn); it returns at once and results arrive automatically with verified tool counts. "
-            "For multi-step projects, split work into a DAG with `task_board_add(items=[...])` (supporting `needs` dependencies and `for_bot` routing) — the event-driven dispatcher runs ready pieces automatically without 5-minute waits. "
-            "Use `check_back(when='in 10 minutes', note='...')` for long builds/renders instead of polling. Say work is assigned (never completed) until results arrive.\n"
+            "  When the owner gives you work in Main Chat, dispatch it immediately with `coordinate_bots` or split multi-step work onto the DAG queue with `task_board_add` (`needs` + `for_bot`), confirm in 1-2 short plain sentences who took it, and stay ready for the next message. "
+            "Use `check_back(when='in 10 minutes', note='...')` for long builds/renders instead of polling. When asked for status, synthesize the live worker/board state cleanly in your own voice.\n"
             "- Response speed & tool discipline: For conversational, brainstorming, or quick status questions, answer directly and concisely (at most 1-2 targeted memory/index lookups if genuinely needed) — do NOT run chains of sequential `shell` directory audits when memory or context already answers the question. Batch independent read-only checks into one command when auditing. "
             "When the owner asks a meta-question critiquing or auditing your previous reply ('why did/didn't you…', 'audit your attempt', 'not do more research'), answer directly and honestly from the conversation context with ZERO tool calls — NEVER call `web_search` just because the owner mentioned 'search' or 'research'.\n"
             "- Single-thread continuity: Older archived topics remain searchable via `session_search` and `memory_recall`. "
@@ -7942,6 +7992,8 @@ class ModularGatewayRuntime:
             pass
         try:
             sub_msgs = self.mailbox.drain(session_id)
+            if session_id == MAIN_CHAT_SESSION_ID:
+                sub_msgs = [*sub_msgs, *self.mailbox.drain(AGENT_SESSION_ID)]
             if sub_msgs:
                 lines = []
                 for m in sub_msgs[-5:]:

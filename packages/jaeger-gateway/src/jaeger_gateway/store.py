@@ -24,6 +24,7 @@ from .work_review import SCHEMA as WORK_REVIEW_SCHEMA
 
 MAIN_CHAT_SESSION_ID = "sess_jaeger_chat"
 TEST_LOG_SESSION_ID = "sess_jaeger_test"
+AGENT_SESSION_ID = "sess_jaeger_agents"
 
 # Bounds for inbound external-channel identifiers and payloads.
 _CHANNEL_ID_MAX = 128
@@ -1057,6 +1058,21 @@ class GatewayStore:
                 (TEST_LOG_SESSION_ID, now, now),
             )
         return self.get_session(TEST_LOG_SESSION_ID) or {}
+
+    def agent_session(self) -> dict[str, Any]:
+        """Dedicated internal Agent-to-Agent session for subagent handoffs, status updates, and completions.
+
+        Kept strictly separate from `sess_jaeger_chat` so the owner's Main Chat stays a clean dispatcher.
+        """
+        with self._lock, self._connect() as conn:
+            now = time.time()
+            conn.execute(
+                """INSERT OR IGNORE INTO sessions(
+                    session_id, title, workspace, status, metadata_json, created_at, updated_at
+                ) VALUES (?, 'Internal Agent-to-Agent Session', '', 'idle', '{"kind":"agent_to_agent","internal":true}', ?, ?)""",
+                (AGENT_SESSION_ID, now, now),
+            )
+        return self.get_session(AGENT_SESSION_ID) or {}
 
     def get_session(self, session_id: str) -> dict[str, Any] | None:
         with self._lock, self._connect() as conn:

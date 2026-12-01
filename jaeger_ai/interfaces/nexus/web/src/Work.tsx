@@ -218,11 +218,20 @@ type ScheduledCheckBack = {
   status: string;
 };
 
+type AgentSessionMsg = {
+  id?: number;
+  content: string;
+  metadata?: { sender?: string; kind?: string };
+  created_at?: number;
+};
+
 type AutonomyBoardState = {
   ok: boolean;
   items: BoardTaskItem[];
   workers: SpecialistWorker[];
   check_backs: ScheduledCheckBack[];
+  agent_session_id?: string;
+  agent_messages?: AgentSessionMsg[];
 };
 
 async function workRequest<T>(path: string, init?: RequestInit): Promise<T> {
@@ -933,6 +942,21 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
               </div>
             ))}
           </div>
+        )}
+
+        {(boardState?.agent_messages?.length ?? 0) > 0 && (
+          <details className="work-subblock" style={{ marginTop: 8 }}>
+            <summary>Internal Agent-to-Agent Session ({boardState!.agent_messages!.length}) · kept out of Main Chat</summary>
+            <ul className="work-activity-list" style={{ marginTop: 6 }}>
+              {boardState!.agent_messages!.slice().reverse().slice(0, 15).map((m, i) => (
+                <li key={m.id ?? i}>
+                  <span className="work-pill">{m.metadata?.sender || m.metadata?.kind || 'agent'}</span>
+                  <span className="work-act-text">{m.content.slice(0, 260)}</span>
+                  <span className="work-act-time">{relTime(m.created_at)}</span>
+                </li>
+              ))}
+            </ul>
+          </details>
         )}
 
         <details className="work-subblock" style={{ marginTop: 8 }}>
