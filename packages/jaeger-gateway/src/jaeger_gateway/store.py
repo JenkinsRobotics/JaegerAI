@@ -1878,12 +1878,16 @@ class GatewayStore:
                 params.append(session_id)
             elif exclude_internal:
                 # Master chat history preserves user workspace conversations while strictly excluding
-                # isolated test/diagnostic logs and raw internal scheduled-job/subagent runner sessions.
+                # isolated test/diagnostic logs, internal agent-to-agent sessions, and subagent runners.
                 conditions.append("m.session_id != ?")
                 params.append(TEST_LOG_SESSION_ID)
+                conditions.append("m.session_id != ?")
+                params.append(AGENT_SESSION_ID)
                 conditions.append("m.session_id NOT LIKE 'sess_job_%'")
                 conditions.append("m.session_id NOT LIKE 'sess_subagent_%'")
                 conditions.append("m.session_id NOT LIKE 'sess_auto_%'")
+                conditions.append("m.session_id NOT LIKE 'sess_agent_%'")
+                conditions.append("COALESCE(json_extract(m.metadata_json, '$.source'), '') NOT IN ('autonomous_briefing', 'agent_to_agent')")
             if before_id is not None:
                 conditions.append("m.id < ?")
                 params.append(before_id)

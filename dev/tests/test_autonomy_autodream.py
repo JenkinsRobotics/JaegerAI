@@ -423,6 +423,9 @@ def test_chief_of_staff_task_board_roster_and_check_backs_wired_in_gateway(tmp_p
         assert posted is True
         after_main = len(rt.store.list_messages(MAIN_CHAT_SESSION_ID, limit=50))
         assert after_main == before_main, "Subagent status leaked into Main Chat!"
+        # Also verify the merged master-chat query (`exclude_internal=True`) strictly excludes sess_jaeger_agents!
+        merged_main = rt.store.list_messages(None, limit=100, exclude_internal=True)
+        assert all(m.get("session_id") != AGENT_SESSION_ID for m in merged_main), "sess_jaeger_agents leaked into merged Main Chat!"
         agent_msgs = rt.store.list_messages(AGENT_SESSION_ID, limit=20)
         assert any("Ops checked render." in str(m.get("content") or "") for m in agent_msgs)
     finally:

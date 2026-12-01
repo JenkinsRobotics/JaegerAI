@@ -870,6 +870,17 @@ class CheckBackStore:
         due_at = parse_check_back_when(when, now=t)
         cid = f"cb_{uuid.uuid4().hex[:8]}"
         with self._lock, self._connect() as conn:
+            # Dedupe identical pending check-backs (prevents runaway check_back loops on repeated polls)
+            norm_key = " ".join(clean_note.lower().split())[:180]
+            for existing in conn.execute("SELECT * FROM check_backs WHERE status = 'pending'").fetchall():
+                ex_key = " ".join(str(existing["note"] or "").lower().split())[:180]
+                if ex_key == norm_key:
+                    conn.execute(
+                        "UPDATE check_backs SET when_text = ?, due_at = ?, if_condition = ? WHERE check_id = ?",
+                        (str(when).strip()[:80], due_at, str(if_condition or "")[:300], str(existing["check_id"])),
+                    )
+                    row = conn.execute("SELECT * FROM check_backs WHERE check_id = ?", (str(existing["check_id"]),)).fetchone()
+                    return self._row_to_item(row)
             pending = int(
                 conn.execute("SELECT COUNT(*) AS c FROM check_backs WHERE status = 'pending'").fetchone()["c"]
             )
