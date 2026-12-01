@@ -960,7 +960,8 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
               value={String(Math.round(cfg.cooldown_s))}
               onChange={e => void updateAutonomy({ cooldown_s: Number(e.target.value) }, 'Step cooldown updated.')}
             >
-              <option value="60">Continuous (1 min)</option>
+              <option value="30">Continuous (30 sec)</option>
+              <option value="60">Fast (1 min)</option>
               <option value="180">Every 3 min</option>
               <option value="300">Every 5 min</option>
               <option value="600">Every 10 min</option>
@@ -983,7 +984,9 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
               <option value="8">8 / hour</option>
               <option value="10">10 / hour</option>
               <option value="12">12 / hour</option>
-              <option value="20">20 / hour (Zero-Downtime)</option>
+              <option value="20">20 / hour</option>
+              <option value="24">24 / hour</option>
+              <option value="30">30 / hour (Zero-Downtime)</option>
             </select>
           </label>
           <label className="work-field">

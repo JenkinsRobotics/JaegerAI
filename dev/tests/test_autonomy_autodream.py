@@ -279,3 +279,81 @@ def test_per_task_model_routing_persistence_and_selection(tmp_path: Path) -> Non
         assert m_def is rt.model
     finally:
         rt.close()
+
+
+def test_nonblocking_autonomous_worker_saves_dossier_and_exposes_live_chat_context(tmp_path: Path) -> None:
+    """Non-blocking autonomous dispatch persists dossiers on completion and exposes full live status to chat."""
+    from jaeger_gateway.runtime import ModularGatewayRuntime
+
+    rt = ModularGatewayRuntime(workspace=tmp_path, state_dir=tmp_path / "state")
+    try:
+        goal = rt.learning.upsert_goal(
+            goal_id="goal_aether_test",
+            domain="engineering",
+            title="Build Aether-Video smoke render pipeline",
+            status="active",
+            priority=1,
+        )
+        captured: dict[str, object] = {}
+
+        def _fake_spawn(task, **kwargs):
+            captured["task"] = task
+            captured["kwargs"] = kwargs
+            aid = "sub_autonomous_worker_test0001"
+            rt.subagents._agents[aid] = {  # noqa: SLF001
+                "agent_id": aid,
+                "role": kwargs.get("role", "autonomous_worker"),
+                "title": kwargs.get("title", ""),
+                "task": task[:200],
+                "parent_id": kwargs.get("parent_id", "sess_jaeger_chat"),
+                "goal_id": kwargs.get("goal_id", ""),
+                "is_autonomous": True,
+                "status": "running",
+                "started_at": time.time() - 12.0,
+                "finished_at": None,
+                "steps": 0,
+                "verdict": "",
+                "summary": "",
+                "error": "",
+            }
+            return aid
+
+        rt.subagents.spawn = _fake_spawn  # type: ignore[method-assign]
+        out = rt._autonomous_goal_step({"goal": {**goal.to_dict(), "_item_kind": "goal"}})  # noqa: SLF001
+        assert out["acted"] is True
+        assert out["spawned"] is True
+        assert out["agent_id"] == "sub_autonomous_worker_test0001"
+
+        # While running: same goal_id is excluded from the queue AND live chat context shows it RUNNING
+        queued_ids = [item.get("goal_id") for item in rt._list_autonomous_work_items()]  # noqa: SLF001
+        assert "goal_aether_test" not in queued_ids
+        tail_running = rt._volatile_turn_tail("sess_jaeger_chat", "wyd")  # noqa: SLF001
+        assert "RUNNING" in tail_running
+        assert "Build Aether-Video smoke render pipeline" in tail_running
+
+        # On completion callback (even after >300s): dossier, goal notes, and journal MUST persist
+        long_summary = (
+            "**Built aether-video/pipeline.py and submitted live Wan 2.1 smoke render (PROMPT_ID 3414f342).**\n"
+            + ("x" * 260)
+            + "\nFACT: ComfyUI reachable via Tailscale 100.78.245.49:8188\n"
+            + "ARTIFACT: aether-video/pipeline.py\n"
+            + "NEXT: python3 aether-video/pipeline.py wait 3414f342"
+        )
+        on_complete = captured["kwargs"]["on_complete"]  # type: ignore[index]
+        rt.subagents._agents["sub_autonomous_worker_test0001"]["status"] = "completed"  # noqa: SLF001
+        rt.subagents._agents["sub_autonomous_worker_test0001"]["finished_at"] = time.time()  # noqa: SLF001
+        rt.subagents._agents["sub_autonomous_worker_test0001"]["steps"] = 14  # noqa: SLF001
+        rt.subagents._agents["sub_autonomous_worker_test0001"]["summary"] = long_summary[:600]  # noqa: SLF001
+        on_complete({"content": long_summary, "steps": 14, "verdict": "complete"})
+
+        dossier = rt.dossiers.load("goal_aether_test")
+        assert dossier.runs_count == 1
+        assert any("100.78.245.49" in f for f in dossier.verified_facts)
+        assert any("pipeline.py" in a for a in dossier.artifacts)
+        assert "3414f342" in dossier.next_action
+
+        tail_done = rt._volatile_turn_tail("sess_jaeger_chat", "wyd")  # noqa: SLF001
+        assert "PROMPT_ID 3414f342" in tail_done
+        assert "100.78.245.49" in tail_done
+    finally:
+        rt.close()

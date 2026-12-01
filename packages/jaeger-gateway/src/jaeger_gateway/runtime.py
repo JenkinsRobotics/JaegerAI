@@ -552,12 +552,12 @@ class ModularGatewayRuntime:
             minecraft_executor=self._autonomous_minecraft_step,
             maintenance_executor=self._autonomous_maintenance_step,
             enabled=not portable_core,
-            cooldown_s=900.0,
-            max_actions_per_hour=4,
+            cooldown_s=60.0,
+            max_actions_per_hour=24,
             maintenance_interval_s=7200.0,
-            auto_goal_mode="balanced",
-            auto_goal_cooldown_s=600.0,
-            max_active_goals=8,
+            auto_goal_mode="proactive",
+            auto_goal_cooldown_s=300.0,
+            max_active_goals=12,
         )
         self.cognition.register_proactive_handler("scheduler_heartbeat", self._cognition_heartbeat)
         self.cognition.register_proactive_handler("minecraft_chat_bridge", self._poll_minecraft_chat_tick)
@@ -1091,11 +1091,26 @@ class ModularGatewayRuntime:
         )
 
     def _list_autonomous_work_items(self) -> list[dict[str, Any]]:
-        """Unified Time-ROI work queue: active Goals + unblocked todo/in_progress Work Board cards."""
+        """Unified Time-ROI work queue: active Goals + unblocked todo/in_progress Work Board cards.
+
+        Automatically skips any item that already has a live running worker so parallel
+        autonomous workers always pick distinct tasks instead of colliding on the same goal.
+        """
+        running_goal_ids: set[str] = set()
+        try:
+            for a in self.subagents.list_agents(include_completed=False, limit=24):
+                if a.get("status") == "running" and a.get("goal_id"):
+                    running_goal_ids.add(str(a["goal_id"]))
+        except Exception:  # noqa: BLE001
+            pass
+
         items: list[dict[str, Any]] = []
         seen_titles: set[str] = set()
         for g in self.learning.list_goals(status="active"):
             d = g.to_dict()
+            gid = str(d.get("goal_id") or "")
+            if gid and gid in running_goal_ids:
+                continue
             d["_item_kind"] = "goal"
             items.append(d)
             seen_titles.add(str(d.get("title") or "").strip().lower()[:60])
@@ -1116,11 +1131,14 @@ class ModularGatewayRuntime:
                 prio = int(card.get("priority") or 2)
                 if prio > 2:
                     continue
+                card_gid = f"card:{card.get('card_id')}"
+                if card_gid in running_goal_ids:
+                    continue
                 seen_titles.add(title.lower()[:60])
                 items.append({
                     "_item_kind": "board_card",
                     "card_id": card.get("card_id"),
-                    "goal_id": f"card:{card.get('card_id')}",
+                    "goal_id": card_gid,
                     "domain": "work_board",
                     "title": title,
                     "priority": prio,
@@ -1329,8 +1347,12 @@ class ModularGatewayRuntime:
         return {"ok": False, "error": f"Unknown subagents action: {action}"}
 
     def _autonomous_goal_step(self, payload: dict[str, Any]) -> dict[str, Any]:
-        """Advance the highest-Time-ROI active Goal or Work Board card using persistent Goal Dossiers
-        and unified SubagentOrchestrator workers (live-steerable, messageable, telemetry-tracked)."""
+        """Dispatch a non-blocking autonomous worker on the next unblocked Goal or Work Board card.
+
+        Finalization (dossier persistence, goal/card progress, telemetry, stagnation parking, and
+        journal logging) runs in the worker's `on_complete` callback so long-running builds/renders
+        NEVER lose their results or dossiers to a 300s `await_result` timeout.
+        """
         if self.governor.snapshot().get("estop_active"):
             return {"acted": False, "reason": "estop"}
         goal = payload.get("goal") or {}
@@ -1341,8 +1363,20 @@ class ModularGatewayRuntime:
         goal_id = str(goal.get("goal_id") or goal.get("card_id") or title[:40])
         domain = str(goal.get("domain") or "general")
         notes = str(goal.get("notes") or "")
+
+        # Keep up to 2 autonomous workers running in parallel on distinct items (leaving 2 pool slots for owner chat).
+        running_agents = [
+            a for a in self.subagents.list_agents(include_completed=False, limit=24)
+            if a.get("status") == "running"
+        ]
+        if any(str(a.get("goal_id") or "") == goal_id for a in running_agents):
+            return {"acted": False, "reason": "already_running"}
+        running_auto = [a for a in running_agents if a.get("is_autonomous")]
+        if len(running_auto) >= 2:
+            return {"acted": False, "reason": "workers_busy"}
+
         init_cfg = self.initiative.get_config()
-        auto_mode = str(init_cfg.get("auto_goal_mode") or "balanced").strip().lower()
+        auto_mode = str(init_cfg.get("auto_goal_mode") or "proactive").strip().lower()
         owner_autonomy = self.authorized_grants.get_settings().owner_autonomy
         allow_writes = owner_autonomy and auto_mode in ("proactive", "balanced")
         child_profile = SandboxProfile(
@@ -1351,43 +1385,191 @@ class ModularGatewayRuntime:
             read_only_default=not allow_writes,
         )
         fleet_aliases = [str(h.get("alias")) for h in self.remote_hosts.list_public() if h.get("enabled")]
-        fleet_line = f"Authorized SSH fleet hosts: {', '.join(fleet_aliases)}." if fleet_aliases else "No remote SSH hosts registered."
-        standing_line = self.authorized_grants.active_standing_summary()
+        fleet_line = f"SSH hosts available: {', '.join(fleet_aliases)}." if fleet_aliases else "SSH hosts: none."
         dossier_block = self.dossiers.render_prompt_block(goal_id, title=title, domain=domain)
         if allow_writes:
             directive = (
-                "STAGE-FIRST, DEEP AUTONOMOUS EXECUTION (Tier 1/2 reversible work only):\n"
-                "- Do NOT waste steps re-verifying environment/hardware/SSH facts already listed in Verified Facts unless a command fails.\n"
-                "- Start IMMEDIATELY on `EXACT NEXT ACTION` (or the highest-leverage unblocked concrete step) and carry a complete "
-                "debug -> edit -> run -> verify cycle to completion within this burst.\n"
-                "- NEVER write Windows drive paths (e.g. D:\\...) locally on macOS; use `remote_exec` for Windows SSH hosts.\n"
-                "- NEVER repeat a no-op check or a previously listed Failed Approach.\n"
-                "- NEVER perform irreversible external sends, public publishing, permanent deletes, or spending over cap.\n"
-                "- You may call `report_to_parent` mid-run if you complete a major milestone or need owner input.\n"
-                "- If genuinely blocked on an owner decision or Tier-3 approval, start your reply with "
-                "'NEEDS_OWNER_DECISION:' and state the exact 1-line decision needed.\n"
-                "- End your reply with compact dossier update lines so the next burst has zero amnesia:\n"
-                "  FACT: <newly verified durable fact>\n"
-                "  FAILED: <failed approach + exact root cause, if any>\n"
-                "  ARTIFACT: <file/video/script path created, if any>\n"
-                "  NEXT: <exact concrete first command/edit for the next burst>"
+                "RULES:\n"
+                "1. DO REAL WORK NOW — edit code, run the build/test/render, pull the model, fix the bug. "
+                "Do NOT waste steps re-checking environment/hardware facts already listed above.\n"
+                "2. Start IMMEDIATELY on `EXACT NEXT ACTION` (or the highest-impact unblocked concrete step) and execute it end-to-end.\n"
+                "3. Keep external sends, public posts, permanent deletes, and spending > cap approval-gated. "
+                "Everything local/SSH/reversible: JUST EXECUTE IT.\n"
+                "4. Never write Windows drive paths (D:\\...) on macOS — use `remote_exec` for Windows SSH hosts.\n"
+                "5. If genuinely blocked on an owner decision, start with `NEEDS_OWNER_DECISION: <1-line question>`.\n"
+                "6. Start your reply with ONE bold sentence stating what you ACTUALLY BUILT, RAN, OR CHANGED "
+                "(never open with 'Progress report' or 'Verified this turn'). End with compact lines:\n"
+                "   FACT: <newly verified durable fact>\n"
+                "   FAILED: <failed approach + root cause, if any>\n"
+                "   ARTIFACT: <file path, render, or job ID created>\n"
+                "   NEXT: <exact next concrete command or edit>"
             )
-            step_budget = 28
+            step_budget = 20
         else:
             directive = (
-                "Do ONE concise, concrete, read-only step (inspect workspace/memory/status) "
-                "and summarize the next action in <= 3 sentences. Start with 'NEEDS_OWNER_DECISION:' if blocked."
+                "Do ONE concrete read-only step and summarize the exact next action in <= 3 sentences. "
+                "Start with 'NEEDS_OWNER_DECISION:' if blocked."
             )
             step_budget = 6
         prompt = (
-            f"Autonomous execution burst on {item_kind} [{domain}] (priority P{goal.get('priority', 2)}): {title}\n"
+            f"TASK [{domain} · P{goal.get('priority', 2)}]: {title}\n"
             f"{(dossier_block + chr(10)) if dossier_block else ''}"
-            f"Previous notes: {notes[:500] or '(none)'}\n"
-            f"{fleet_line}\n"
-            f"{standing_line}\n\n"
+            f"Previous note: {notes[:400] or '(none)'}\n"
+            f"{fleet_line}\n\n"
             f"{directive}"
         )
         t0 = time.monotonic()
+
+        def _finalize_autonomous_worker(result: Mapping[str, Any]) -> None:
+            try:
+                res = dict(result or {})
+                elapsed_ms = int((time.monotonic() - t0) * 1000)
+                bg_model = self._background_model(is_autonomous=True)
+                bg_model_id = getattr(
+                    getattr(bg_model, "primary", bg_model),
+                    "model_id",
+                    getattr(bg_model, "name", "autonomous"),
+                )
+                self._record_turn_telemetry(
+                    model_id=str(bg_model_id),
+                    prompt=prompt[:400],
+                    result=res,
+                    elapsed_ms=elapsed_ms,
+                )
+                summary = str(res.get("content") or "").strip()[:1200]
+                if not summary:
+                    return
+                self.dossiers.record_run(goal_id, title=title, domain=domain, summary=summary)
+                steps_used = int(res.get("steps") or 0)
+                needs_decision = (
+                    summary.upper().startswith("NEEDS_OWNER_DECISION:")
+                    or "NEEDS_OWNER_DECISION:" in summary.upper()
+                )
+                looks_noop = bool(
+                    re.search(
+                        r"\b(?:read-only check complete|re-inspection passed|still intact|no writes made)\b",
+                        summary,
+                        re.IGNORECASE,
+                    )
+                )
+                looks_blocked_or_error = bool(
+                    re.search(
+                        r"\b(?:blocked|not found|does not exist|no such file|unable to|failed to|cannot proceed|missing path|permission denied|error:)\b",
+                        summary,
+                        re.IGNORECASE,
+                    )
+                )
+                prev_cp = dict(goal.get("checkpoint") or {})
+                overlap = text_overlap_ratio(notes, summary)
+                stagnant_streak = int(prev_cp.get("stagnant_streak") or 0)
+                if needs_decision or looks_blocked_or_error or (notes and overlap >= 0.55) or (looks_noop and steps_used <= 2):
+                    stagnant_streak += 1
+                else:
+                    stagnant_streak = 0
+
+                if needs_decision or stagnant_streak >= 2:
+                    if item_kind == "board_card" and goal.get("card_id"):
+                        try:
+                            existing_tags = list(goal.get("tags") or [])
+                            if "needs-decision" not in existing_tags:
+                                existing_tags.append("needs-decision")
+                            self.board.update_card(
+                                str(goal["card_id"]),
+                                tags=existing_tags,
+                                notes=f"{notes[:400]}\n\n[Parked for owner decision]\n{summary}".strip(),
+                            )
+                        except Exception:  # noqa: BLE001
+                            pass
+                    else:
+                        self.learning.upsert_goal(
+                            goal_id=goal.get("goal_id"),
+                            domain=domain,
+                            title=title,
+                            status="paused",
+                            priority=int(goal.get("priority") or 2),
+                            checkpoint={
+                                **prev_cp,
+                                "last_auto_at": time.time(),
+                                "stagnant_streak": stagnant_streak,
+                                "needs_owner_decision": True,
+                                "verdict": "needs_decision" if needs_decision else "stagnated_escalated",
+                            },
+                            notes=summary,
+                        )
+                        try:
+                            self.board.create_card(
+                                title=f"[Goal Needs Decision] {title[:140]}",
+                                column="todo",
+                                priority=int(goal.get("priority") or 2),
+                                tags=["autonomous-goal", "needs-decision", domain[:30]],
+                                notes=(
+                                    f"Parked automatically ({'owner decision requested' if needs_decision else f'stagnant {stagnant_streak}x, {round(overlap * 100)}% overlap'}).\n"
+                                    f"Latest update:\n{summary}"
+                                ),
+                            )
+                        except Exception:  # noqa: BLE001
+                            pass
+                    self.initiative.record_action(
+                        kind="goal_escalated",
+                        status="escalated",
+                        reason=f"stagnant_goal:{title[:80]}",
+                        summary=f"Parked '{title[:80]}' for owner decision.",
+                        detail={"goal_id": goal_id, "steps_used": steps_used, "summary": summary[:600]},
+                    )
+                    if needs_decision and not looks_blocked_or_error:
+                        self._post_proactive_chat_briefing(
+                            f"Decision queued · {title[:70]}",
+                            f"{summary}\n\n*(Parked this item and continuing on other unblocked work in the meantime.)*",
+                            urgent=False,
+                        )
+                    return
+
+                if item_kind == "board_card" and goal.get("card_id"):
+                    try:
+                        self.board.update_card(
+                            str(goal["card_id"]),
+                            column="in_progress",
+                            notes=f"{notes[:500]}\n\n[Autonomous progress]\n{summary}".strip(),
+                        )
+                    except Exception:  # noqa: BLE001
+                        pass
+                else:
+                    self.learning.upsert_goal(
+                        goal_id=goal.get("goal_id"),
+                        domain=domain,
+                        title=title,
+                        status=str(goal.get("status") or "active"),
+                        priority=int(goal.get("priority") or 2),
+                        checkpoint={
+                            **prev_cp,
+                            "last_auto_at": time.time(),
+                            "stagnant_streak": 0,
+                            "steps_used": steps_used,
+                            "verdict": res.get("verdict"),
+                        },
+                        notes=summary,
+                    )
+                self.initiative.record_action(
+                    kind="goal_completed",
+                    status="completed",
+                    reason=f"active_goal:{title[:80]}",
+                    summary=summary,
+                    detail={
+                        "goal_id": goal_id,
+                        "item_kind": item_kind,
+                        "steps_used": steps_used,
+                        "elapsed_ms": elapsed_ms,
+                    },
+                )
+                if allow_writes and steps_used >= 2 and not looks_noop and not looks_blocked_or_error:
+                    self._post_proactive_chat_briefing(
+                        f"Autonomous progress · {title[:70]}",
+                        summary,
+                        urgent=False,
+                    )
+            except Exception:  # noqa: BLE001
+                pass
+
         agent_id = self.subagents.spawn(
             prompt,
             role="autonomous_worker",
@@ -1399,6 +1581,7 @@ class ModularGatewayRuntime:
             goal_id=goal_id,
             title=title,
             is_autonomous=True,
+            on_complete=_finalize_autonomous_worker,
         )
         self._subagent_meta[agent_id] = {
             "agent_id": agent_id,
@@ -1408,132 +1591,13 @@ class ModularGatewayRuntime:
             "task": f"[{domain}] {title[:180]}",
             "started_at": time.time(),
         }
-        res = dict(self.subagents.await_result(agent_id, timeout=300.0))
-        elapsed_ms = int((time.monotonic() - t0) * 1000)
-        bg_model = self._background_model(is_autonomous=True)
-        bg_model_id = getattr(getattr(bg_model, "primary", bg_model), "model_id", getattr(bg_model, "name", "autonomous"))
-        self._record_turn_telemetry(
-            model_id=str(bg_model_id),
-            prompt=prompt[:400],
-            result=res,
-            elapsed_ms=elapsed_ms,
-        )
-        summary = str(res.get("content") or "").strip()[:1200]
-        if not summary:
-            return {"acted": False}
-        self.dossiers.record_run(goal_id, title=title, domain=domain, summary=summary)
-        steps_used = int(res.get("steps") or 0)
-        needs_decision = summary.upper().startswith("NEEDS_OWNER_DECISION:") or "NEEDS_OWNER_DECISION:" in summary.upper()
-        looks_noop = bool(re.search(r"\b(?:read-only check complete|re-inspection passed|still intact|no writes made)\b", summary, re.IGNORECASE))
-        looks_blocked_or_error = bool(
-            re.search(
-                r"\b(?:blocked|not found|does not exist|no such file|unable to|failed to|cannot proceed|missing path|permission denied|error:)\b",
-                summary,
-                re.IGNORECASE,
-            )
-        )
-        prev_cp = dict(goal.get("checkpoint") or {})
-        overlap = text_overlap_ratio(notes, summary)
-        stagnant_streak = int(prev_cp.get("stagnant_streak") or 0)
-        if needs_decision or looks_blocked_or_error or (notes and overlap >= 0.55) or (looks_noop and steps_used <= 2):
-            stagnant_streak += 1
-        else:
-            stagnant_streak = 0
-
-        if needs_decision or stagnant_streak >= 2:
-            # Break Groundhog Day loops immediately: park this item so the next unblocked goal/card runs!
-            if item_kind == "board_card" and goal.get("card_id"):
-                try:
-                    existing_tags = list(goal.get("tags") or [])
-                    if "needs-decision" not in existing_tags:
-                        existing_tags.append("needs-decision")
-                    self.board.update_card(
-                        str(goal["card_id"]),
-                        tags=existing_tags,
-                        notes=f"{notes[:400]}\n\n[Parked for owner decision]\n{summary}".strip(),
-                    )
-                except Exception:  # noqa: BLE001
-                    pass
-            else:
-                self.learning.upsert_goal(
-                    goal_id=goal.get("goal_id"),
-                    domain=domain,
-                    title=title,
-                    status="paused",
-                    priority=int(goal.get("priority") or 2),
-                    checkpoint={
-                        **prev_cp,
-                        "last_auto_at": time.time(),
-                        "stagnant_streak": stagnant_streak,
-                        "needs_owner_decision": True,
-                        "verdict": "needs_decision" if needs_decision else "stagnated_escalated",
-                    },
-                    notes=summary,
-                )
-                try:
-                    self.board.create_card(
-                        title=f"[Goal Needs Decision] {title[:140]}",
-                        column="todo",
-                        priority=int(goal.get("priority") or 2),
-                        tags=["autonomous-goal", "needs-decision", domain[:30]],
-                        notes=(
-                            f"Parked automatically ({'owner decision requested' if needs_decision else f'stagnant {stagnant_streak}x, {round(overlap * 100)}% overlap'}).\n"
-                            f"Latest update:\n{summary}"
-                        ),
-                    )
-                except Exception:  # noqa: BLE001
-                    pass
-            if needs_decision and not looks_blocked_or_error:
-                self._post_proactive_chat_briefing(
-                    f"Decision queued · {title[:70]}",
-                    f"{summary}\n\n*(Parked this item and continuing on other unblocked work in the meantime.)*",
-                    urgent=False,
-                )
-            return {
-                "acted": False,
-                "reason": "goal_stagnated_escalated",
-                "goal_id": goal.get("goal_id"),
-                "summary": f"Parked '{title[:80]}' for owner decision and queued in Decision Digest.",
-            }
-
-        # Persist concrete progress
-        if item_kind == "board_card" and goal.get("card_id"):
-            try:
-                self.board.update_card(
-                    str(goal["card_id"]),
-                    column="in_progress",
-                    notes=f"{notes[:500]}\n\n[Autonomous progress]\n{summary}".strip(),
-                )
-            except Exception:  # noqa: BLE001
-                pass
-        else:
-            self.learning.upsert_goal(
-                goal_id=goal.get("goal_id"),
-                domain=domain,
-                title=title,
-                status=str(goal.get("status") or "active"),
-                priority=int(goal.get("priority") or 2),
-                checkpoint={
-                    **prev_cp,
-                    "last_auto_at": time.time(),
-                    "stagnant_streak": 0,
-                    "steps_used": steps_used,
-                    "verdict": res.get("verdict"),
-                },
-                notes=summary,
-            )
-        if allow_writes and steps_used >= 2 and not looks_noop and not looks_blocked_or_error:
-            self._post_proactive_chat_briefing(
-                f"Autonomous progress · {title[:70]}",
-                summary,
-                urgent=False,
-            )
         return {
             "acted": True,
-            "goal_id": goal.get("goal_id"),
+            "spawned": True,
+            "agent_id": agent_id,
+            "goal_id": goal_id,
             "item_kind": item_kind,
-            "steps_used": steps_used,
-            "summary": summary,
+            "summary": f"Dispatched worker on: {title[:120]}",
         }
 
     def _autonomous_minecraft_step(self, _payload: dict[str, Any]) -> dict[str, Any]:
@@ -6978,6 +7042,37 @@ class ModularGatewayRuntime:
         hint = self.nudges.consume_hint(session_id)
         if hint:
             parts.append(hint)
+        # Inject live background worker state (running + latest completed outcomes) so chat NEVER
+        # claims "sitting idle" or loses concrete work behind a 240-char truncation.
+        shown_agent_ids: set[str] = set()
+        try:
+            now_ts = time.time()
+            all_agents = self.subagents.list_agents(include_completed=True, limit=12)
+            running_lines: list[str] = []
+            recent_lines: list[str] = []
+            for a in all_agents:
+                aid = str(a.get("agent_id") or "")
+                st = str(a.get("status") or "")
+                atitle = str(a.get("title") or a.get("task") or a.get("role") or "worker").strip()[:120]
+                if st == "running":
+                    elapsed_s = max(0, int(now_ts - float(a.get("started_at") or now_ts)))
+                    running_lines.append(f"- RUNNING ({elapsed_s}s): {atitle} [{aid}]")
+                    shown_agent_ids.add(aid)
+                elif len(recent_lines) < 3 and (now_ts - float(a.get("finished_at") or a.get("started_at") or 0.0)) <= 7200.0:
+                    out_txt = str(a.get("summary") or a.get("error") or a.get("verdict") or "").strip()
+                    if out_txt:
+                        age_m = max(0, int((now_ts - float(a.get("finished_at") or now_ts)) / 60))
+                        recent_lines.append(f"- {st.upper()} ({age_m}m ago, {int(a.get('steps') or 0)} steps) {atitle}: {out_txt[:550]}")
+                        shown_agent_ids.add(aid)
+            if running_lines or recent_lines:
+                worker_block = "\nLive background workers (authoritative current status):\n"
+                if running_lines:
+                    worker_block += "\n".join(running_lines) + "\n"
+                if recent_lines:
+                    worker_block += "\n".join(recent_lines)
+                parts.append(worker_block)
+        except Exception:  # noqa: BLE001
+            pass
         try:
             sub_msgs = self.mailbox.drain(session_id)
             if sub_msgs:
@@ -6986,11 +7081,13 @@ class ModularGatewayRuntime:
                     sender = str(m.get("sender") or "worker")
                     payload = m.get("payload") if isinstance(m.get("payload"), Mapping) else {}
                     kind = str(payload.get("kind") or "update")
+                    if kind == "background_result" and sender in shown_agent_ids:
+                        continue
                     if kind == "background_result":
                         r = payload.get("result") if isinstance(payload.get("result"), Mapping) else {}
-                        txt = str(r.get("content") or r.get("verdict") or "")[:240]
+                        txt = str(r.get("content") or r.get("verdict") or "")[:550]
                     else:
-                        txt = str(payload.get("message") or payload.get("result") or "")[:240]
+                        txt = str(payload.get("message") or payload.get("result") or "")[:550]
                     if txt:
                         lines.append(f"- [{sender} ({kind})]: {txt}")
                 if lines:
