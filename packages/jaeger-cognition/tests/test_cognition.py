@@ -120,3 +120,52 @@ async def test_sync_proactive_and_initiative_handlers_do_not_block_event_loop(tm
     res, _ = await asyncio.gather(engine.evaluate_tick({}, force=True), heartbeat())
     assert res["acted"] is True
     assert ticks == 5
+
+
+@pytest.mark.asyncio
+async def test_goal_dossier_persistence_and_fair_share_rotation(tmp_path: Path) -> None:
+    from jaeger_cognition import GoalDossierStore, InitiativeEngine
+
+    # 1. Persistent Goal Dossier extracts FACT / FAILED / ARTIFACT / NEXT cleanly
+    store = GoalDossierStore(tmp_path)
+    d1 = store.record_run(
+        "goal_video",
+        title="Build Aether-Video",
+        domain="youtube",
+        summary=(
+            "Completed workflow test.\n"
+            "FACT: GTX 1080 Ti 11GB with ComfyUI 0.46.0 live\n"
+            "FAILED: LoadWanVideoT5TextEncoder rejects scaled_fp8\n"
+            "ARTIFACT: D:/aether-video/out/shot01.mp4\n"
+            "NEXT: Switch node 2 to LoadWanVideoClipTextEncoder and submit render\n"
+        ),
+    )
+    assert len(d1.verified_facts) == 1
+    assert len(d1.failed_approaches) == 1
+    assert "LoadWanVideoClipTextEncoder" in d1.next_action
+    block = store.render_prompt_block("goal_video")
+    assert "DO NOT re-check Verified Facts" in block
+    assert "EXACT NEXT ACTION" in block
+
+    # 2. Fair-share rotation: one P1 goal never starves other active goals past 2 consecutive ticks
+    ran: list[str] = []
+    goals = [
+        {"goal_id": "g_p1", "title": "P1 Video Pipeline", "priority": 1, "checkpoint": {"last_auto_at": 100.0}},
+        {"goal_id": "g_p2", "title": "P2 LTX-2.5 Mac Studio", "priority": 2, "checkpoint": {"last_auto_at": 50.0}},
+    ]
+
+    def exec_goal(payload: dict) -> dict:
+        g = payload["goal"]
+        ran.append(g["goal_id"])
+        g["checkpoint"]["last_auto_at"] = 100.0 + len(ran)
+        return {"acted": True, "summary": f"step {len(ran)}"}
+
+    engine = InitiativeEngine(
+        tmp_path / "init_fair.sqlite3",
+        goal_provider=lambda: goals,
+        goal_executor=exec_goal,
+    )
+    for _ in range(3):
+        r = await engine.evaluate_tick({}, force=True)
+        assert r["acted"] is True
+    assert ran == ["g_p1", "g_p1", "g_p2"]

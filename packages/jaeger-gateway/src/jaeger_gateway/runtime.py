@@ -54,6 +54,7 @@ from jaeger_cognition import (
     CharacterStore,
     CognitiveGraphEngine,
     CognitiveLifeLoop,
+    GoalDossierStore,
     IdentityStore,
     InitiativeEngine,
     PostTaskReflector,
@@ -66,6 +67,7 @@ from jaeger_cognition import (
     slugify_character_id,
 )
 from jaeger_cognition.initiative import text_overlap_ratio
+from jaeger_authority.destructive import shell_command_reason
 from jaeger_contracts import AutonomyMode, SandboxProfile, ToolResult
 from jaeger_droid import HostDroidEmbodiment
 from jaeger_embodiment_minecraft import MinecraftEmbodiment, MinecraftSkillLibrary
@@ -78,6 +80,7 @@ from jaeger_loop import (
     LearningNudgeTracker,
     PlanModeMiddleware,
     TurnContext,
+    TurnMailbox,
 )
 from jaeger_mcp import (
     LiveMCPManager,
@@ -336,6 +339,9 @@ class _SseLoopMiddleware:
             "list_scheduled_jobs",
             "manage_scheduled_job",
             "delegate_task",
+            "delegate_status",
+            "message_subagent",
+            "dispatch_autonomous_work",
         }:
             token = _TRUSTED_SUPERVISED_SESSION.set(self._session_id)
             try:
@@ -576,13 +582,15 @@ class ModularGatewayRuntime:
             workspace=self.workspace,
         )
         self.nudges = LearningNudgeTracker()
+        self.dossiers = GoalDossierStore(self.state_dir)
         self.mailbox = DurableMailbox(self.state_dir)
         self.subagents = SubagentOrchestrator(
             loop_factory=self._build_subagent_loop,
             events=self.events,
             mailbox=self.mailbox,
+            mailbox_factory=TurnMailbox,
             max_depth=2,
-            max_workers=3,
+            max_workers=4,
         )
         self._subagent_meta: dict[str, dict[str, Any]] = {}
 
@@ -1277,7 +1285,8 @@ class ModularGatewayRuntime:
         return {"ok": False, "error": f"Unknown grants action: {action}"}
 
     def _autonomous_goal_step(self, payload: dict[str, Any]) -> dict[str, Any]:
-        """Advance the highest-Time-ROI active Goal or Work Board card with Tier 1/2 Stage-First execution."""
+        """Advance the highest-Time-ROI active Goal or Work Board card using persistent Goal Dossiers
+        and unified SubagentOrchestrator workers (live-steerable, messageable, telemetry-tracked)."""
         if self.governor.snapshot().get("estop_active"):
             return {"acted": False, "reason": "estop"}
         goal = payload.get("goal") or {}
@@ -1285,6 +1294,7 @@ class ModularGatewayRuntime:
         if not title:
             return {"acted": False}
         item_kind = str(goal.get("_item_kind") or "goal")
+        goal_id = str(goal.get("goal_id") or goal.get("card_id") or title[:40])
         domain = str(goal.get("domain") or "general")
         notes = str(goal.get("notes") or "")
         init_cfg = self.initiative.get_config()
@@ -1293,47 +1303,80 @@ class ModularGatewayRuntime:
         allow_writes = owner_autonomy and auto_mode in ("proactive", "balanced")
         child_profile = SandboxProfile(
             workspace=self.workspace,
-            allow_network=False,
+            allow_network=allow_writes,
             read_only_default=not allow_writes,
-        )
-        loop = self._build_subagent_loop(
-            f"auto_goal_{uuid.uuid4().hex[:6]}",
-            "autonomous_worker",
-            child_profile,
-            is_autonomous=True,
         )
         fleet_aliases = [str(h.get("alias")) for h in self.remote_hosts.list_public() if h.get("enabled")]
         fleet_line = f"Authorized SSH fleet hosts: {', '.join(fleet_aliases)}." if fleet_aliases else "No remote SSH hosts registered."
         standing_line = self.authorized_grants.active_standing_summary()
+        dossier_block = self.dossiers.render_prompt_block(goal_id, title=title, domain=domain)
         if allow_writes:
             directive = (
-                "STAGE-FIRST, ZERO-DOWNTIME EXECUTION (Tier 1/2 reversible work only):\n"
-                "- Do ONE concrete, verifiable unit of progress now (edit/write local workspace or scratch files, run tests/builds, "
-                "run read-only or approved fleet/NAS checks via remote_exec, update Work Board progress, or stage a ready-to-approve draft).\n"
-                "- NEVER repeat a no-op 'read-only check complete' if nothing changed.\n"
+                "STAGE-FIRST, DEEP AUTONOMOUS EXECUTION (Tier 1/2 reversible work only):\n"
+                "- Do NOT waste steps re-verifying environment/hardware/SSH facts already listed in Verified Facts unless a command fails.\n"
+                "- Start IMMEDIATELY on `EXACT NEXT ACTION` (or the highest-leverage unblocked concrete step) and carry a complete "
+                "debug -> edit -> run -> verify cycle to completion within this burst.\n"
+                "- NEVER write Windows drive paths (e.g. D:\\...) locally on macOS; use `remote_exec` for Windows SSH hosts.\n"
+                "- NEVER repeat a no-op check or a previously listed Failed Approach.\n"
                 "- NEVER perform irreversible external sends, public publishing, permanent deletes, or spending over cap.\n"
-                "- If the next step genuinely requires an owner decision or Tier-3 approval, start your reply with "
+                "- You may call `report_to_parent` mid-run if you complete a major milestone or need owner input.\n"
+                "- If genuinely blocked on an owner decision or Tier-3 approval, start your reply with "
                 "'NEEDS_OWNER_DECISION:' and state the exact 1-line decision needed.\n"
-                "- Otherwise summarize the concrete artifact/change/finding achieved and the next unblocked step in <= 4 sentences."
+                "- End your reply with compact dossier update lines so the next burst has zero amnesia:\n"
+                "  FACT: <newly verified durable fact>\n"
+                "  FAILED: <failed approach + exact root cause, if any>\n"
+                "  ARTIFACT: <file/video/script path created, if any>\n"
+                "  NEXT: <exact concrete first command/edit for the next burst>"
             )
-            step_budget = 12
+            step_budget = 28
         else:
             directive = (
                 "Do ONE concise, concrete, read-only step (inspect workspace/memory/status) "
                 "and summarize the next action in <= 3 sentences. Start with 'NEEDS_OWNER_DECISION:' if blocked."
             )
-            step_budget = 4
+            step_budget = 6
         prompt = (
-            f"Autonomous downtime execution on {item_kind} [{domain}] (priority P{goal.get('priority', 2)}): {title}\n"
-            f"Previous notes: {notes[:600] or '(none)'}\n"
+            f"Autonomous execution burst on {item_kind} [{domain}] (priority P{goal.get('priority', 2)}): {title}\n"
+            f"{(dossier_block + chr(10)) if dossier_block else ''}"
+            f"Previous notes: {notes[:500] or '(none)'}\n"
             f"{fleet_line}\n"
             f"{standing_line}\n\n"
             f"{directive}"
         )
-        res = loop.run_turn(prompt, max_steps=step_budget)
-        summary = str(res.get("content") or "").strip()[:800]
+        t0 = time.monotonic()
+        agent_id = self.subagents.spawn(
+            prompt,
+            role="autonomous_worker",
+            parent_profile=child_profile,
+            requested_profile=child_profile,
+            depth=1,
+            parent_id=MAIN_CHAT_SESSION_ID,
+            max_steps=step_budget,
+            goal_id=goal_id,
+            is_autonomous=True,
+        )
+        self._subagent_meta[agent_id] = {
+            "agent_id": agent_id,
+            "role": "autonomous_worker",
+            "goal_id": goal_id,
+            "read_only": not allow_writes,
+            "task": f"[{domain}] {title[:180]}",
+            "started_at": time.time(),
+        }
+        res = dict(self.subagents.await_result(agent_id, timeout=300.0))
+        elapsed_ms = int((time.monotonic() - t0) * 1000)
+        bg_model = self._background_model(is_autonomous=True)
+        bg_model_id = getattr(getattr(bg_model, "primary", bg_model), "model_id", getattr(bg_model, "name", "autonomous"))
+        self._record_turn_telemetry(
+            model_id=str(bg_model_id),
+            prompt=prompt[:400],
+            result=res,
+            elapsed_ms=elapsed_ms,
+        )
+        summary = str(res.get("content") or "").strip()[:1200]
         if not summary:
             return {"acted": False}
+        self.dossiers.record_run(goal_id, title=title, domain=domain, summary=summary)
         steps_used = int(res.get("steps") or 0)
         needs_decision = summary.upper().startswith("NEEDS_OWNER_DECISION:") or "NEEDS_OWNER_DECISION:" in summary.upper()
         looks_noop = bool(re.search(r"\b(?:read-only check complete|re-inspection passed|still intact|no writes made)\b", summary, re.IGNORECASE))
@@ -1685,21 +1728,60 @@ class ModularGatewayRuntime:
         *,
         is_autonomous: bool = False,
     ) -> AgentLoop:
-        """Build an isolated child AgentLoop inheriting PolicyEngine, E-Stop, and intersected sandbox."""
+        """Build an isolated child AgentLoop inheriting PolicyEngine, E-Stop, Standing Grants, and two-way mailbox."""
         child_tools = ToolRegistry(
             workspace=effective_profile.workspace if effective_profile is not None else self.workspace,
             policy=self.policy,
             sandbox=self.sandbox,
             autonomy_mode=self._autonomy_mode,
+            approval_handler=self._request_tool_approval,
         )
         read_only_child = bool(effective_profile and effective_profile.read_only_default)
-        excluded = self._AUTONOMOUS_EXCLUDED_TOOLS if is_autonomous else frozenset({"delegate_task", "delegate_status", "propose_scheduled_job"})
+        excluded = (
+            self._AUTONOMOUS_EXCLUDED_TOOLS | {"message_subagent", "dispatch_autonomous_work"}
+            if is_autonomous
+            else frozenset({"delegate_task", "delegate_status", "message_subagent", "dispatch_autonomous_work", "propose_scheduled_job"})
+        )
         for name, spec in self.tools._tools.items():  # noqa: SLF001
             if name in excluded:
                 continue
             if read_only_child and not spec.read_only:
                 continue
             child_tools.register(spec)
+
+        # Two-way Grok-Bot-style parent reporting tool for live subagents
+        def _report_to_parent(args: Mapping[str, Any]) -> ToolResult:
+            msg = str(args.get("message") or "").strip()[:1200]
+            status = str(args.get("status") or "progress").strip().lower()
+            if not msg:
+                return ToolResult("report_to_parent", False, error="message is required")
+            rec = self.subagents.get_agent(child_id) or {}
+            recipient = str(rec.get("parent_id") or MAIN_CHAT_SESSION_ID)
+            res = self.subagents.send_message(child_id, recipient, f"[{status}] {msg}", kind=f"subagent_{status}")
+            self.global_bus.publish(
+                "subagent.report",
+                {"agent_id": child_id, "role": role, "status": status, "message": msg[:300]},
+            )
+            return ToolResult("report_to_parent", True, output=json.dumps(res, ensure_ascii=False))
+
+        child_tools.register(
+            ToolSpec(
+                name="report_to_parent",
+                description="Push a live progress milestone, artifact, or blocker message back to the parent coordinator mid-run.",
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "message": {"type": "string", "description": "Concise update or blocker for Jaeger/owner."},
+                        "status": {"type": "string", "enum": ["progress", "milestone", "blocked", "done"], "default": "progress"},
+                    },
+                    "required": ["message"],
+                },
+                handler=_report_to_parent,
+                read_only=True,
+                tier="read_only",
+                source="jaeger-orchestration",
+            )
+        )
         return AgentLoop(
             model=self._background_model(is_autonomous=is_autonomous),
             tools=child_tools,
@@ -1709,9 +1791,10 @@ class ModularGatewayRuntime:
             session_id=child_id,
             name=f"jaeger_subagent:{role}",
             system_prompt=(
-                f"You are a focused {role} helper subagent working for Jaeger. "
-                "Complete the assigned subtask cleanly using your available tools and return a concise, "
-                "evidence-backed result with zero filler."
+                f"You are a focused {role} worker subagent ({child_id}) working for Jaeger. "
+                "Complete your assigned task end-to-end using your available tools, use `report_to_parent` for major "
+                "mid-run milestones or blockers, honor any live `[Message from ...]` steering messages immediately, "
+                "and return a concise, evidence-backed result with zero filler."
             ),
         )
 
@@ -1719,56 +1802,186 @@ class ModularGatewayRuntime:
         self,
         *,
         task: str,
-        role: str = "researcher",
-        read_only: bool = True,
-        wait: bool = True,
+        role: str = "worker",
+        read_only: bool = False,
+        wait: bool = False,
         timeout_s: float = 90.0,
+        max_steps: int = 28,
+        goal_id: str = "",
     ) -> dict[str, Any]:
         if self.governor.snapshot().get("estop_active"):
             raise RuntimeError("Subagent delegation blocked while E-Stop is active.")
         clean_task = (task or "").strip()
         if not clean_task or len(clean_task) > 12_000:
             raise ValueError("task must be 1-12000 characters")
-        clean_role = re.sub(r"[^a-z0-9_-]+", "_", (role or "researcher").strip().lower())[:32] or "researcher"
+        clean_role = re.sub(r"[^a-z0-9_-]+", "_", (role or "worker").strip().lower())[:32] or "worker"
         parent_id = _TRUSTED_SUPERVISED_SESSION.get() or MAIN_CHAT_SESSION_ID
-        parent_profile = SandboxProfile(workspace=self.workspace, allow_network=False)
+        allow_net = not bool(read_only)
+        parent_profile = SandboxProfile(workspace=self.workspace, allow_network=allow_net)
         requested_profile = SandboxProfile(
             workspace=self.workspace,
-            allow_network=False,
+            allow_network=allow_net,
             read_only_default=bool(read_only),
         )
+        dossier_block = self.dossiers.render_prompt_block(goal_id) if goal_id else ""
+        full_task = f"{dossier_block}\n\n{clean_task}".strip() if dossier_block else clean_task
+
+        def _on_done(result: Mapping[str, Any]) -> None:
+            if goal_id:
+                summary = str(result.get("content") or "").strip()[:1200]
+                if summary:
+                    self.dossiers.record_run(goal_id, summary=summary)
+
         agent_id = self.subagents.spawn(
-            clean_task,
+            full_task,
             role=clean_role,
             parent_profile=parent_profile,
             requested_profile=requested_profile,
             depth=1,
             parent_id=parent_id,
+            max_steps=max(4, min(int(max_steps), 40)),
+            goal_id=goal_id,
+            is_autonomous=False,
+            on_complete=_on_done,
         )
         self._subagent_meta[agent_id] = {
             "agent_id": agent_id,
             "role": clean_role,
+            "goal_id": goal_id,
             "read_only": bool(read_only),
             "task": clean_task[:240],
             "started_at": time.time(),
         }
         self.global_bus.publish(
             "subagent.spawned",
-            {"agent_id": agent_id, "role": clean_role, "read_only": bool(read_only), "task": clean_task[:120]},
+            {"agent_id": agent_id, "role": clean_role, "goal_id": goal_id, "read_only": bool(read_only), "task": clean_task[:120]},
         )
         if not wait:
-            return {"agent_id": agent_id, "role": clean_role, "status": "running"}
+            return {
+                "agent_id": agent_id,
+                "role": clean_role,
+                "goal_id": goal_id,
+                "status": "running",
+                "message": f"Background worker {agent_id} spawned. Use message_subagent to steer it or delegate_status to check/receive its updates.",
+            }
         res = self.subagents.await_result(agent_id, timeout=max(1.0, min(float(timeout_s), 180.0)))
         return {
             "agent_id": agent_id,
             "role": clean_role,
+            "goal_id": goal_id,
             "status": "completed",
             "verdict": res.get("verdict"),
             "steps": res.get("steps"),
             "content": str(res.get("content") or ""),
         }
 
-    def _delegate_status(self, *, agent_id: str | None = None, wait: bool = False, timeout_s: float = 30.0) -> dict[str, Any]:
+    def _message_subagent(
+        self,
+        *,
+        agent_id: str,
+        message: str,
+        kind: str = "steer",
+    ) -> dict[str, Any]:
+        """Send a live mid-run steering instruction or abort message to an active subagent."""
+        aid = str(agent_id or "").strip()
+        if not aid:
+            raise ValueError("agent_id is required")
+        sender = _TRUSTED_SUPERVISED_SESSION.get() or MAIN_CHAT_SESSION_ID
+        clean_kind = str(kind or "steer").strip().lower()
+        if clean_kind not in ("steer", "instruction", "abort"):
+            clean_kind = "steer"
+        if clean_kind == "abort":
+            cancelled = self.subagents.cancel(aid, reason=message or "Cancelled by Jaeger")
+            return {"ok": cancelled, "agent_id": aid, "kind": "abort", "cancelled": cancelled}
+        return self.subagents.send_message(sender, aid, message, kind=clean_kind)
+
+    def _dispatch_autonomous_work(
+        self,
+        *,
+        task: str = "",
+        goal_id: str = "",
+        card_id: str = "",
+        priority: int = 1,
+        role: str = "autonomous_worker",
+    ) -> dict[str, Any]:
+        """Instant 'Go Work' handoff: activate/prioritize a goal or Work Board card and launch a live
+        background subagent worker immediately (zero 5-minute cooldown wait)."""
+        if self.governor.snapshot().get("estop_active"):
+            raise RuntimeError("Autonomous dispatch blocked while E-Stop is active.")
+        target_gid = str(goal_id or "").strip()
+        resolved_title = str(task or "").strip()
+        resolved_domain = "general"
+
+        if card_id and not resolved_title:
+            try:
+                cols = self.board.columns() if hasattr(self.board, "columns") else {}
+                for col_cards in cols.values():
+                    for c in col_cards:
+                        if str(c.get("card_id") or "") == str(card_id):
+                            resolved_title = str(c.get("title") or "").strip()
+                            notes = str(c.get("notes") or "").strip()
+                            if notes:
+                                resolved_title = f"{resolved_title}\nNotes: {notes[:500]}"
+                            target_gid = target_gid or f"card:{card_id}"
+                            self.board.update_card(str(card_id), column="in_progress", priority=max(1, min(int(priority), 3)))
+                            break
+            except Exception:  # noqa: BLE001
+                pass
+
+        if target_gid and not resolved_title:
+            for g in self.learning.list_goals(status=None):
+                if g.goal_id == target_gid:
+                    resolved_title = g.title
+                    resolved_domain = g.domain
+                    self.learning.upsert_goal(
+                        goal_id=g.goal_id,
+                        domain=g.domain,
+                        title=g.title,
+                        status="active",
+                        priority=max(1, min(int(priority), 3)),
+                        checkpoint={**dict(g.checkpoint or {}), "last_owner_touch_at": time.time()},
+                        notes=g.notes,
+                    )
+                    break
+
+        if not resolved_title:
+            raise ValueError("Provide task, goal_id, or card_id to dispatch autonomous work.")
+
+        if not target_gid:
+            g = self.learning.upsert_goal(
+                domain=resolved_domain,
+                title=resolved_title.splitlines()[0][:140],
+                status="active",
+                priority=max(1, min(int(priority), 3)),
+                checkpoint={"source": "owner_dispatch", "last_owner_touch_at": time.time()},
+                notes=resolved_title[:500],
+            )
+            target_gid = g.goal_id
+
+        res = self._delegate_task(
+            task=(
+                f"Immediate autonomous work dispatch for [{target_gid}]:\n{resolved_title}\n\n"
+                "Execute concrete, reversible Tier 1/2 work now (code, builds, tests, fleet SSH, downloads, renders, Work Board updates). "
+                "Update the dossier with FACT / FAILED / ARTIFACT / NEXT lines and call `report_to_parent` when you hit major milestones."
+            ),
+            role=role,
+            read_only=False,
+            wait=False,
+            max_steps=28,
+            goal_id=target_gid,
+        )
+        return {"ok": True, "dispatched": True, "goal_id": target_gid, **res}
+
+    def _delegate_status(
+        self,
+        *,
+        agent_id: str | None = None,
+        wait: bool = False,
+        timeout_s: float = 30.0,
+        drain_inbox: bool = True,
+    ) -> dict[str, Any]:
+        parent_id = _TRUSTED_SUPERVISED_SESSION.get() or MAIN_CHAT_SESSION_ID
+        inbox = self.subagents.drain_messages(parent_id) if drain_inbox else []
         if agent_id:
             if wait:
                 res = self.subagents.await_result(agent_id, timeout=max(1.0, min(float(timeout_s), 180.0)))
@@ -1778,24 +1991,26 @@ class ModularGatewayRuntime:
                     "verdict": res.get("verdict"),
                     "steps": res.get("steps"),
                     "content": str(res.get("content") or ""),
+                    "inbox": inbox,
                 }
+            rec = self.subagents.get_agent(agent_id)
+            if rec is not None:
+                return {**rec, "inbox": inbox}
             fut = self.subagents._futures.get(agent_id)  # noqa: SLF001
             if fut is None:
                 raise KeyError(f"Unknown subagent id: {agent_id!r}")
             if not fut.done():
-                return {**self._subagent_meta.get(agent_id, {"agent_id": agent_id}), "status": "running"}
+                return {**self._subagent_meta.get(agent_id, {"agent_id": agent_id}), "status": "running", "inbox": inbox}
             res = fut.result()
             return {
                 **self._subagent_meta.get(agent_id, {"agent_id": agent_id}),
                 "status": "completed",
                 "verdict": res.get("verdict"),
                 "content": str(res.get("content") or ""),
+                "inbox": inbox,
             }
-        items: list[dict[str, Any]] = []
-        for aid, meta in list(self._subagent_meta.items())[-20:]:
-            fut = self.subagents._futures.get(aid)  # noqa: SLF001
-            items.append({**meta, "status": "completed" if (fut and fut.done()) else "running"})
-        return {"subagents": items, "count": len(items)}
+        items = self.subagents.list_agents(include_completed=True, limit=20)
+        return {"subagents": items, "count": len(items), "inbox": inbox}
 
     @staticmethod
     def _scan_scheduled_prompt(prompt: str) -> str | None:
@@ -2181,13 +2396,40 @@ class ModularGatewayRuntime:
             ),
         }
 
+    _STANDING_SAFE_DEV_CMD_RE = re.compile(
+        r"\b(?:uv|pip|pip3|python|python3|pytest|git|hf|huggingface-cli|rapid-mlx|mlx|ollama\s+pull|ffmpeg|ffprobe|npm|npx|brew|yt-dlp)\b",
+        re.IGNORECASE,
+    )
+
+    def _standing_grant_auto_approves(self, proposal: Any) -> bool:
+        """True when an active owner Standing Grant covers a strictly non-destructive reversible dev/pull command."""
+        if self.governor.snapshot().get("estop_active"):
+            return False
+        if not self.authorized_grants.get_settings().owner_autonomy:
+            return False
+        tool_name = str(getattr(proposal, "tool_name", "") or "")
+        tier = str(getattr(proposal, "tier", "") or "")
+        if tool_name != "shell" or tier != "write_local":
+            return False
+        cmd = str((getattr(proposal, "arguments", {}) or {}).get("command") or "").strip()
+        if not cmd or shell_command_reason(cmd) is not None:
+            return False
+        if not self._STANDING_SAFE_DEV_CMD_RE.search(cmd):
+            return False
+        for scope in ("workspace_feature_dev", "local_pkg_and_model_pulls", "fleet_compute", "local_staging"):
+            if self.authorized_grants.has_standing_grant(scope):
+                return True
+        return False
+
     def _request_tool_approval(self, proposal: Any, verdict: Any) -> bool:
         """Blocking gateway approval wait (hermes-agent tools/approval_gateway_wait.py pattern).
 
-        Emits `approval.requested` into the active chat session, blocks on a per-approval
-        threading.Event until the owner clicks Approve or Deny (or E-Stop / timeout), and
-        lets the tool execute immediately upon approval.
+        Checks enabled reversible owner Standing Grants first (so non-destructive local dev/model
+        pulls don't stall when the owner is away), otherwise emits `approval.requested` into the
+        active chat session and blocks until Approve/Deny/E-Stop/timeout.
         """
+        if self._standing_grant_auto_approves(proposal):
+            return True
         turn_ctx = _ACTIVE_TURN_CONTEXT.get()
         if turn_ctx is None:
             return False
@@ -2324,6 +2566,7 @@ class ModularGatewayRuntime:
             "(3) For core Python edits in `packages/` or `jaeger_ai/`, run `jaeger_build(target='backend')` then call `gateway_restart` last. "
             "(4) For Nexus/Studio/Avatar WebUI edits, run `jaeger_build(target='ui')` (builds Nexus UI -> workspace-bundle -> mainscreen in strict order; reload browser, no Gateway restart needed). "
             "Use `cognition_graph` continuously to build project/goal/habit relationships and multi-factor predictive thoughts across sessions.\n"
+            "- Autonomous subagent fleet (zero turn-based drop-off): You have live background worker subagents (`delegate_task` with `wait=false, read_only=false`, `dispatch_autonomous_work` for immediate P1 goal/Work Board execution, `message_subagent` to steer active workers mid-run, and `delegate_status` to check progress/inbox). When the owner tells you to 'go work' or delegates ongoing tasks, IMMEDIATELY dispatch background worker(s) and keep them running rather than stopping after one turn.\n"
             "- Response speed & tool discipline: For conversational, brainstorming, or quick status questions, answer directly and concisely (at most 1-2 targeted memory/index lookups if genuinely needed) — do NOT run chains of sequential `shell` directory audits when memory or context already answers the question. Batch independent read-only checks into one command when auditing. "
             "When the owner asks a meta-question critiquing or auditing your previous reply ('why did/didn't you…', 'audit your attempt', 'not do more research'), answer directly and honestly from the conversation context with ZERO tool calls — NEVER call `web_search` just because the owner mentioned 'search' or 'research'.\n"
             "- Single-thread continuity: Older archived topics remain searchable via `session_search` and `memory_recall`. "
@@ -2692,9 +2935,22 @@ class ModularGatewayRuntime:
                         result={"ok": False, "verdict": verdict, "error": result.get("error") or result.get("content") or "incomplete"},
                     )
                 # Surface a single concise completion note in the owner's chat without ever locking it.
+                # Keep raw loop_halted / error noise in the initiative journal instead of spamming chat.
                 if parent_sid and parent_sid != exec_sid and self.store.get_session(parent_sid) is not None:
                     summary = str(result.get("content") or result.get("error") or "").strip()
-                    if summary:
+                    is_raw_loop_halt = verdict == "loop_halted" or "repeated tool-call loop detected" in summary.lower()
+                    if is_raw_loop_halt:
+                        try:
+                            self.initiative.record_action(
+                                kind="scheduled_job_halted",
+                                status="escalated",
+                                reason=f"job:{job_id}",
+                                summary=f"Background job {job_id} halted on repeated tool loop — logged quietly instead of spamming chat.",
+                                detail={"job_id": job_id, "verdict": verdict, "summary": summary[:300]},
+                            )
+                        except Exception:  # noqa: BLE001
+                            pass
+                    elif summary:
                         if len(summary) > 1600:
                             summary = summary[:1600].rstrip() + "…"
                         status_tag = "completed" if verdict == "complete" else (verdict or "failed")
@@ -3391,45 +3647,94 @@ class ModularGatewayRuntime:
         )
         _reg(
             "delegate_task",
-            "Spawn an isolated child helper subagent (wait=false for parallel runs; check via delegate_status).",
+            "Spawn a live background worker subagent (wait=false runs asynchronously in parallel; steer live via message_subagent; inspect/receive messages via delegate_status).",
             {
                 "type": "object",
                 "properties": {
                     "task": {"type": "string"},
-                    "role": {"type": "string", "default": "researcher"},
-                    "read_only": {"type": "boolean", "default": True},
-                    "wait": {"type": "boolean", "default": True},
+                    "role": {"type": "string", "default": "worker"},
+                    "read_only": {"type": "boolean", "default": False},
+                    "wait": {"type": "boolean", "default": False},
                     "timeout_s": {"type": "number", "default": 90.0},
+                    "max_steps": {"type": "integer", "default": 28},
+                    "goal_id": {"type": "string", "default": ""},
                 },
                 "required": ["task"],
             },
             lambda args: self._delegate_task(
                 task=str(args["task"]),
-                role=str(args.get("role") or "researcher"),
-                read_only=bool(args.get("read_only", True)),
-                wait=bool(args.get("wait", True)),
+                role=str(args.get("role") or "worker"),
+                read_only=bool(args.get("read_only", False)),
+                wait=bool(args.get("wait", False)),
                 timeout_s=float(args.get("timeout_s") or 90.0),
+                max_steps=int(args.get("max_steps") or 28),
+                goal_id=str(args.get("goal_id") or ""),
             ),
             read_only=False,
             source="jaeger-orchestration",
         )
         _reg(
             "delegate_status",
-            "Inspect or await spawned helper subagents.",
+            "Inspect live/completed subagent workers (including autonomous workers) and receive their unread inbox reports.",
             {
                 "type": "object",
                 "properties": {
                     "agent_id": {"type": "string"},
                     "wait": {"type": "boolean", "default": False},
                     "timeout_s": {"type": "number", "default": 30.0},
+                    "drain_inbox": {"type": "boolean", "default": True},
                 },
             },
             lambda args: self._delegate_status(
                 agent_id=str(args["agent_id"]) if args.get("agent_id") else None,
                 wait=bool(args.get("wait", False)),
                 timeout_s=float(args.get("timeout_s") or 30.0),
+                drain_inbox=bool(args.get("drain_inbox", True)),
             ),
             read_only=True,
+            source="jaeger-orchestration",
+        )
+        _reg(
+            "message_subagent",
+            "Send a live mid-run steering instruction or abort command to an active background subagent worker.",
+            {
+                "type": "object",
+                "properties": {
+                    "agent_id": {"type": "string", "description": "Target subagent ID from delegate_task or delegate_status."},
+                    "message": {"type": "string", "description": "Instruction, course correction, or new priority for the worker."},
+                    "kind": {"type": "string", "enum": ["steer", "instruction", "abort"], "default": "steer"},
+                },
+                "required": ["agent_id", "message"],
+            },
+            lambda args: self._message_subagent(
+                agent_id=str(args["agent_id"]),
+                message=str(args["message"]),
+                kind=str(args.get("kind") or "steer"),
+            ),
+            read_only=False,
+            source="jaeger-orchestration",
+        )
+        _reg(
+            "dispatch_autonomous_work",
+            "Immediately hand off a goal, Work Board card, or task to a live 28-step background autonomous worker with persistent Goal Dossier (zero cooldown wait).",
+            {
+                "type": "object",
+                "properties": {
+                    "task": {"type": "string", "description": "Concrete task description if creating/launching directly."},
+                    "goal_id": {"type": "string", "description": "Existing persistent goal_id to prioritize and run now."},
+                    "card_id": {"type": "string", "description": "Existing Work Board card_id to move in_progress and run now."},
+                    "priority": {"type": "integer", "default": 1},
+                    "role": {"type": "string", "default": "autonomous_worker"},
+                },
+            },
+            lambda args: self._dispatch_autonomous_work(
+                task=str(args.get("task") or ""),
+                goal_id=str(args.get("goal_id") or ""),
+                card_id=str(args.get("card_id") or ""),
+                priority=int(args.get("priority") or 1),
+                role=str(args.get("role") or "autonomous_worker"),
+            ),
+            read_only=False,
             source="jaeger-orchestration",
         )
         _reg(
@@ -6494,6 +6799,13 @@ class ModularGatewayRuntime:
                 return None
 
             low = clean_prompt.lower()
+            # Never auto-promote conversational rebukes, negative directives, or pure opinion questions into goals.
+            if re.search(
+                r"\b(?:just answer|do not start|don't start|stop installing|stop running|what do you think|"
+                r"why did you|did you make|how do you|are you sure|never mind|cancel that)\b",
+                low,
+            ):
+                return None
             verdict = str(result.get("verdict") or "")
             tool_calls = list(result.get("tool_calls") or ())
             # Skip if the model already called persistent_goals during this turn
@@ -6618,6 +6930,25 @@ class ModularGatewayRuntime:
         hint = self.nudges.consume_hint(session_id)
         if hint:
             parts.append(hint)
+        try:
+            sub_msgs = self.mailbox.drain(session_id)
+            if sub_msgs:
+                lines = []
+                for m in sub_msgs[-5:]:
+                    sender = str(m.get("sender") or "worker")
+                    payload = m.get("payload") if isinstance(m.get("payload"), Mapping) else {}
+                    kind = str(payload.get("kind") or "update")
+                    if kind == "background_result":
+                        r = payload.get("result") if isinstance(payload.get("result"), Mapping) else {}
+                        txt = str(r.get("content") or r.get("verdict") or "")[:240]
+                    else:
+                        txt = str(payload.get("message") or payload.get("result") or "")[:240]
+                    if txt:
+                        lines.append(f"- [{sender} ({kind})]: {txt}")
+                if lines:
+                    parts.append("\nBackground subagent updates (received since your last turn):\n" + "\n".join(lines))
+        except Exception:  # noqa: BLE001
+            pass
         return "".join(parts)
 
     def _learned_lessons_block(self, prompt: str) -> str:

@@ -392,6 +392,30 @@ def evasion_reason(command: str, depth: int = 0) -> str | None:
     return None
 
 
+_WIN_SHELL_PREFIX = re.compile(
+    r"^\s*(?:powershell(?:\.exe)?|pwsh(?:\.exe)?|cmd(?:\.exe)?\s+/c)\b",
+    re.IGNORECASE,
+)
+_WIN_DESTRUCTIVE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\bremove-item\b.*\b(-recurse|-force)\b", re.IGNORECASE), "PowerShell Remove-Item -Recurse/-Force"),
+    (re.compile(r"\b(?:del|erase)\b.*\s/[sfq]", re.IGNORECASE), "Windows del with recursive/force flag"),
+    (re.compile(r"\b(?:rd|rmdir)\b.*\s/s\b", re.IGNORECASE), "Windows rmdir /s deletes directory trees"),
+    (re.compile(r"\b(?:format-volume|clear-disk|diskpart|cipher\s+/w|vssadmin\s+delete|bcdedit)\b", re.IGNORECASE), "destructive Windows disk/system command"),
+    (re.compile(r"\b(?:stop-computer|restart-computer|shutdown\s+/[sr])\b", re.IGNORECASE), "Windows host shutdown/reboot"),
+    (re.compile(r"\breg\s+delete\b", re.IGNORECASE), "Windows registry delete"),
+    (re.compile(r"\brm\s+-[a-z]*[rf]", re.IGNORECASE), "rm destructive delete flag"),
+    (re.compile(r"\b(?:iex|invoke-expression)\b.*(?:http://|https://|downloadstring)", re.IGNORECASE), "PowerShell remote script execution"),
+)
+
+
+def _windows_shell_reason(command: str) -> str | None:
+    """Inspect Windows PowerShell / cmd.exe commands that use non-POSIX quoting."""
+    for pat, reason in _WIN_DESTRUCTIVE_PATTERNS:
+        if pat.search(command):
+            return reason
+    return None
+
+
 def shell_command_reason(command: str, depth: int = 0) -> str | None:
     """Return a non-empty reason if a shell command is destructive or unverifiable."""
     if depth > 4:
@@ -406,6 +430,12 @@ def shell_command_reason(command: str, depth: int = 0) -> str | None:
         if re.search(r"\bpython3?\b", header):
             if _PY_DELETE.search(body):
                 return "python heredoc deletes files"
+
+    # Windows PowerShell / cmd /c commands use non-POSIX quoting (backticks, `cmd /c "echo|..."`,
+    # PowerShell `$()` expressions) — inspect them with Windows-aware destructive rules instead
+    # of failing closed on POSIX shlex tokenization.
+    if _WIN_SHELL_PREFIX.match(shell_only):
+        return _windows_shell_reason(text)
 
     for m in _SUBST.finditer(shell_only):
         inner = m.group(1) or m.group(2) or ""

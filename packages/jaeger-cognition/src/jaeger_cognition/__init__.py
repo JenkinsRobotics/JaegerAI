@@ -16,6 +16,7 @@ from .characters import (
     parse_character_card_png,
     slugify_character_id,
 )
+from .dossiers import GoalDossier, GoalDossierStore, parse_dossier_updates
 from .identity import CharacterOverlay, IdentityProfile, IdentityStore
 from .initiative import InitiativeEngine
 from .life_loop import CognitiveLifeLoop, CognitiveState, ProactiveHandler
@@ -36,6 +37,8 @@ __all__ = [
     "CognitiveGraphEngine",
     "CognitiveLifeLoop",
     "CognitiveState",
+    "GoalDossier",
+    "GoalDossierStore",
     "IdentityProfile",
     "IdentityStore",
     "InitiativeEngine",
@@ -52,6 +55,7 @@ __all__ = [
     "export_character_card_v3",
     "parse_character_card_json",
     "parse_character_card_png",
+    "parse_dossier_updates",
     "parse_heartbeat_agenda",
     "slugify_character_id",
     "validate_skill_proposal",

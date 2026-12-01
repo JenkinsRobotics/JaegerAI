@@ -376,3 +376,16 @@ def test_jaeger_safe_runtime_subdirs_and_json_pipes_and_tmp_rm(tmp_path: Path) -
     assert v_tmp.decision == DecisionKind.ALLOW
     v_wild = engine.evaluate(ActionProposal("shell", {"command": "rm -rf /tmp/*"}, workspace=tmp_path))
     assert v_wild.decision == DecisionKind.REQUIRE_APPROVAL
+
+
+def test_windows_powershell_and_cmd_safe_vs_destructive(tmp_path: Path) -> None:
+    from jaeger_authority.destructive import shell_command_reason
+
+    # Safe Windows PowerShell / cmd commands with non-POSIX quoting must NOT false-fail closed
+    assert shell_command_reason('powershell -NoProfile -Command "Get-CimInstance Win32_VideoController | Select Name"') is None
+    assert shell_command_reason('cmd /c "echo|set /p=hello && dir D:\\aether-video"') is None
+
+    # Destructive Windows PowerShell / cmd commands MUST still be flagged
+    assert shell_command_reason('powershell -NoProfile -Command "Remove-Item D:\\data -Recurse -Force"') is not None
+    assert shell_command_reason('cmd /c "del /s /q C:\\temp\\*"') is not None
+    assert shell_command_reason('powershell -Command "Format-Volume -DriveLetter D"') is not None

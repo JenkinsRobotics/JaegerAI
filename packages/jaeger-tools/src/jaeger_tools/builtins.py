@@ -33,6 +33,9 @@ from .repomap import build_repo_map
 from .web_search import web_search as run_web_search
 
 
+_WIN_DRIVE_PATH_RE = re.compile(r"^[A-Za-z]:[\\/]")
+
+
 def _safe_resolve(
     workspace: Path,
     raw_path: str,
@@ -40,7 +43,13 @@ def _safe_resolve(
     extra_read_roots: tuple[Path, ...] = (),
     allow_outside_workspace: bool = False,
 ) -> Path:
-    p = Path(raw_path).expanduser()
+    clean_raw = str(raw_path or "").strip()
+    if os.name != "nt" and _WIN_DRIVE_PATH_RE.match(clean_raw):
+        raise ValueError(
+            f"Windows path {clean_raw!r} cannot be resolved locally on {platform.system()}; "
+            "use remote_exec to read or write files on a Windows SSH host."
+        )
+    p = Path(clean_raw).expanduser()
     resolved = p.resolve() if p.is_absolute() else (workspace / p).resolve()
     if allow_outside_workspace:
         return resolved
