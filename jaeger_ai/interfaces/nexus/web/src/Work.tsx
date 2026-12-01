@@ -603,12 +603,16 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
       </div>
 
       <div className="work-kpi">
-        <div className="work-kpi-label"><Activity size={14} aria-hidden="true" /> Autonomous Pace</div>
+        <div className="work-kpi-label"><Activity size={14} aria-hidden="true" /> Runs This Hour</div>
         <div className="work-kpi-val">
-          {autonomy?.actions_last_hour ?? 0} / {cfg?.max_actions_per_hour ?? 10} hr
+          {autonomy?.actions_last_hour ?? 0} of {cfg?.max_actions_per_hour ?? 10} / hr
         </div>
         <div className="work-kpi-sub">
-          {cfg?.enabled ? (autonomy?.next_eligible_in_s ? `Next tick in ${Math.ceil(autonomy.next_eligible_in_s / 60)}m` : 'Tick ready') : 'Paused'}
+          {cfg?.enabled
+            ? (autonomy?.next_eligible_in_s
+                ? `Next burst in ${Math.ceil(autonomy.next_eligible_in_s / 60)}m`
+                : `Every ${Math.max(1, Math.round((cfg.cooldown_s || 300) / 60))}m · ready now`)
+            : 'Paused'}
           {digest?.completed_count_24h ? ` · ${digest.completed_count_24h} in 24h` : ''}
         </div>
       </div>
@@ -919,6 +923,8 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
               value={String(Math.round(cfg.cooldown_s))}
               onChange={e => void updateAutonomy({ cooldown_s: Number(e.target.value) }, 'Step cooldown updated.')}
             >
+              <option value="60">Continuous (1 min)</option>
+              <option value="180">Every 3 min</option>
               <option value="300">Every 5 min</option>
               <option value="600">Every 10 min</option>
               <option value="900">Every 15 min</option>
@@ -927,7 +933,7 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
             </select>
           </label>
           <label className="work-field">
-            <span>Max actions / hour</span>
+            <span>Max bursts / hour</span>
             <select
               aria-label="Maximum autonomous actions per hour"
               disabled={autoBusy}
@@ -940,6 +946,7 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
               <option value="8">8 / hour</option>
               <option value="10">10 / hour</option>
               <option value="12">12 / hour</option>
+              <option value="20">20 / hour (Zero-Downtime)</option>
             </select>
           </label>
           <label className="work-field">

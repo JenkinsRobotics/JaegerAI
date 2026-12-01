@@ -1812,7 +1812,7 @@ class ModularGatewayRuntime:
             ToolSpec(
                 name="report_to_parent",
                 description="Push a live progress milestone, artifact, or blocker message back to the parent coordinator mid-run.",
-                parameters={
+                schema={
                     "type": "object",
                     "properties": {
                         "message": {"type": "string", "description": "Concise update or blocker for Jaeger/owner."},
