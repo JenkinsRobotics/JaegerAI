@@ -1284,6 +1284,50 @@ class ModularGatewayRuntime:
             return {"ok": ok, "scope": scope}
         return {"ok": False, "error": f"Unknown grants action: {action}"}
 
+    def _autonomy_subagents_http(self, action: str, body: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        payload = dict(body or {})
+        if action == "list":
+            agents = self.subagents.list_agents(include_completed=True, limit=24)
+            running_count = sum(1 for a in agents if a.get("status") == "running")
+            inbox = self.mailbox.peek(MAIN_CHAT_SESSION_ID, limit=15)
+            dossiers: dict[str, dict[str, Any]] = {}
+            for g in self.learning.list_goals(status=None):
+                d = self.dossiers.load(g.goal_id, title=g.title, domain=g.domain)
+                if d.runs_count > 0 or d.verified_facts or d.failed_approaches or d.next_action or d.artifacts:
+                    dossiers[g.goal_id] = d.to_dict()
+            try:
+                cols = self.board.columns() if hasattr(self.board, "columns") else {}
+                for col_cards in cols.values():
+                    for c in col_cards:
+                        cid = f"card:{c.get('card_id')}"
+                        d = self.dossiers.load(cid, title=str(c.get("title") or ""), domain="work_board")
+                        if d.runs_count > 0 or d.verified_facts or d.failed_approaches or d.next_action or d.artifacts:
+                            dossiers[cid] = d.to_dict()
+            except Exception:  # noqa: BLE001
+                pass
+            return {
+                "ok": True,
+                "subagents": agents,
+                "running_count": running_count,
+                "inbox": inbox,
+                "dossiers": dossiers,
+            }
+        if action == "dispatch":
+            return self._dispatch_autonomous_work(
+                task=str(payload.get("task") or ""),
+                goal_id=str(payload.get("goal_id") or ""),
+                card_id=str(payload.get("card_id") or ""),
+                priority=int(payload.get("priority") or 1),
+                role=str(payload.get("role") or "autonomous_worker"),
+            )
+        if action == "message":
+            return self._message_subagent(
+                agent_id=str(payload.get("agent_id") or ""),
+                message=str(payload.get("message") or ""),
+                kind=str(payload.get("kind") or "steer"),
+            )
+        return {"ok": False, "error": f"Unknown subagents action: {action}"}
+
     def _autonomous_goal_step(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Advance the highest-Time-ROI active Goal or Work Board card using persistent Goal Dossiers
         and unified SubagentOrchestrator workers (live-steerable, messageable, telemetry-tracked)."""
@@ -8511,6 +8555,14 @@ class ModularGatewayRuntime:
             "search_workspace", "memory_recall", "minecraft_status", "droid_capture",
             "business_team", "search_workspace_skills", "load_workspace_skill",
         }
+        # Live & recently active subagents from SubagentOrchestrator (unified with autonomous workers)
+        all_subagents = self.subagents.list_agents(include_completed=True, limit=12)
+        running_subagents = [a for a in all_subagents if a.get("status") == "running"]
+        recent_subagents = [
+            a for a in all_subagents
+            if a.get("status") != "running" and float(a.get("finished_at") or 0.0) >= (now - 180.0)
+        ][:2]
+
         primary_activity = "idle"
         primary_status = f"Standing by ({cog.get('mode') or 'ready'})"
         primary_task = str(cog.get("focus") or active_model)
@@ -8527,9 +8579,13 @@ class ModularGatewayRuntime:
             else:
                 primary_activity = "thinking"
                 primary_status = "Thinking through owner request"
-        elif str(cog.get("mode") or "") in ("acting", "exploring", "thinking"):
+        elif running_subagents:
             primary_activity = "thinking"
-            primary_status = f"Autonomous: {cog.get('mode')}"
+            primary_status = f"Orchestrating {len(running_subagents)} live worker(s)"
+            primary_task = str(running_subagents[0].get("task") or primary_task)
+        elif str(cog.get("mode") or "") in ("acting", "exploring", "thinking", "proactive_work"):
+            primary_activity = "typing" if str(cog.get("mode") or "") == "proactive_work" else "thinking"
+            primary_status = f"Autonomous: {str(cog.get('mode') or '').replace('_', ' ')}"
 
         agents: list[dict[str, Any]] = [{
             "id": "jaeger",
@@ -8548,33 +8604,37 @@ class ModularGatewayRuntime:
             "updatedAt": now,
         }]
 
-        # Live spawned subagents (Engineering / Subagent Pod)
-        subagent_seats = ["seat-eng-3", "seat-eng-4", "seat-eng-2"]
+        # Live spawned subagents & autonomous workers (routed to matching zone pods)
+        subagent_seats = ["seat-eng-3", "seat-eng-4", "seat-eng-2", "seat-studio-4"]
         active_subagents = 0
-        for aid, meta in list(self._subagent_meta.items())[-12:]:
-            fut = self.subagents._futures.get(aid)  # noqa: SLF001
-            running = bool(fut is not None and not fut.done())
-            if not running:
-                continue
+        for sub in [*running_subagents, *recent_subagents]:
+            aid = str(sub.get("agent_id") or "")
+            is_running = sub.get("status") == "running"
+            meta = self._subagent_meta.get(aid) or {}
             seat = subagent_seats[active_subagents % len(subagent_seats)]
-            active_subagents += 1
+            if is_running:
+                active_subagents += 1
             read_only = bool(meta.get("read_only"))
-            role = str(meta.get("role") or "subagent")
-            task = str(meta.get("task") or "")
+            role = str(sub.get("role") or meta.get("role") or "worker")
+            task = str(sub.get("task") or meta.get("task") or "")
+            low_task = task.lower()
+            zone = "studio" if any(k in low_task for k in ("video", "teaser", "youtube", "render", "ltx", "wan")) else (
+                "research" if "research" in role else "engineering"
+            )
             agents.append({
                 "id": f"sub_{aid}",
-                "name": f"{role.title()} #{active_subagents}",
-                "role": f"Subagent ({'Read-Only' if read_only else 'Worker'})",
+                "name": f"{role.replace('_', ' ').title()} #{len(agents)}",
+                "role": f"{'Autonomous' if sub.get('is_autonomous') else 'Subagent'} ({'Read-Only' if read_only else 'Worker'})",
                 "kind": "subagent",
-                "zone": "engineering",
-                "activity": "estop" if estop_active else ("reading" if read_only else "typing"),
-                "statusLabel": "Researching" if read_only else "Executing delegated task",
+                "zone": zone,
+                "activity": "estop" if estop_active else (("reading" if read_only else "typing") if is_running else "thinking"),
+                "statusLabel": ("Researching" if read_only else "Executing live burst") if is_running else f"Finished ({sub.get('steps', 0)} steps)",
                 "currentTask": task[:120],
                 "model": active_model,
-                "accentColor": "#4ade80",
+                "accentColor": "#4ade80" if is_running else "#38bdf8",
                 "paletteIndex": 4,
                 "seatId": seat,
-                "updatedAt": float(meta.get("started_at") or now),
+                "updatedAt": float(sub.get("started_at") or now),
             })
 
         # 8-role autonomous studio & business team
@@ -8610,6 +8670,55 @@ class ModularGatewayRuntime:
                 f"Workflow: {wf.get('name') or wf.get('run_id')}",
                 "waiting_approval" if wf.get("status") == "awaiting_approval" else "typing",
             )
+
+        # Map real active Persistent Goals & open Work Board cards onto the Office specialist desks
+        # so the Virtual Office reflects what your autonomous platform is actually working on!
+        if autonomy_enabled and not estop_active:
+            work_items: list[tuple[str, str, str, list[str]]] = []
+            for g in self.learning.list_goals(status="active"):
+                work_items.append((g.title, g.domain, "active_goal", []))
+            try:
+                bcols = self.board.columns() if hasattr(self.board, "columns") else {}
+                for col_name in ("in_progress", "review", "todo"):
+                    for c in list(bcols.get(col_name) or []):
+                        if col_name == "todo" and int(c.get("priority") or 2) > 2:
+                            continue
+                        work_items.append((
+                            str(c.get("title") or ""),
+                            col_name,
+                            col_name,
+                            [str(t).lower() for t in (c.get("tags") or ())],
+                        ))
+            except Exception:  # noqa: BLE001
+                pass
+
+            def _assign_role(title_s: str, domain_s: str, tags_l: list[str]) -> list[str]:
+                blob = f"{title_s} {domain_s} {' '.join(tags_l)}".lower()
+                targets: list[str] = []
+                if any(k in blob for k in ("aether-video", "comfyui", "ltx", "wan", "pipeline", "mlx", "code", "build", "install", "calibration")):
+                    targets.extend(["engineer", "editor"])
+                if any(k in blob for k in ("teaser", "trailer", "episode", "documentary", "youtube", "egypt", "video")):
+                    targets.extend(["producer", "editor", "scriptwriter"])
+                if any(k in blob for k in ("upload", "publish", "awaiting-approval", "staged")):
+                    targets.append("publisher")
+                if any(k in blob for k in ("gpu", "research", "benchmark", "compare", "audit", "hardware", "robotic")):
+                    targets.append("researcher")
+                if any(k in blob for k in ("email", "mail", "nas", "sha256", "backup", "index", "reminder", "notes", "unifi")):
+                    targets.append("ops")
+                if any(k in blob for k in ("design", "avatar", "ui", "pill")):
+                    targets.append("designer")
+                return targets or ["engineer"]
+
+            for w_title, w_domain, w_state, w_tags in work_items:
+                if not w_title.strip():
+                    continue
+                needs_app = w_state == "review" or any(t in ("awaiting-approval", "needs-decision", "needs-owner-approval") for t in w_tags)
+                for target_role in _assign_role(w_title, w_domain, w_tags):
+                    if target_role not in role_tasks:
+                        act_kind = "waiting_approval" if needs_app else ("reading" if target_role == "researcher" else "typing")
+                        prefix = "Awaiting approval" if needs_app else ("In progress" if w_state == "in_progress" else "Goal")
+                        role_tasks[target_role] = (f"{prefix}: {w_title[:95]}", act_kind)
+                        break
 
         zone_seats: dict[str, list[tuple[str, str, int]]] = {
             "studio": [
@@ -8875,6 +8984,7 @@ class ModularGatewayRuntime:
             decision_digest_getter=self.build_decision_digest,
             efficiency_getter=self._efficiency_report,
             autonomy_grants_handler=self._autonomy_grants_http,
+            autonomy_subagents_handler=self._autonomy_subagents_http,
             on_approval_resolved=self._notify_approval_resolved,
         )
 

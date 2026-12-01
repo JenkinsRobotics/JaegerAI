@@ -1,5 +1,21 @@
 import { useEffect, useState } from 'react';
-import { Bot, Check, CircleDot, ListChecks, Pause, Play, Sparkles, Target } from 'lucide-react';
+import {
+  Activity,
+  Bot,
+  Check,
+  CircleDot,
+  Cpu,
+  ListChecks,
+  Pause,
+  Play,
+  Rocket,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  Square,
+  Target,
+  Zap,
+} from 'lucide-react';
 import { WorkReview } from './WorkReview.tsx';
 import './work.css';
 
@@ -36,7 +52,7 @@ type Workflow = {
   steps?: { id: string; name: string; record: { status: string } }[];
 };
 type Job = { job_id: string; prompt: string; status: string; result_json?: string; cron_expr?: string | null };
-type BoardCard = { card_id: string; title: string; column: string; notes?: string; priority?: number };
+type BoardCard = { card_id: string; title: string; column: string; notes?: string; priority?: number; tags?: string[] };
 type Source = { message_id?: number; session_id?: string };
 
 type AutonomyConfig = {
@@ -87,6 +103,84 @@ type AutoDreamState = {
   recent_runs?: { run_id: string; summary: string; created_at: number }[];
 };
 
+type SubagentRecord = {
+  agent_id: string;
+  role: string;
+  task: string;
+  parent_id?: string;
+  goal_id?: string;
+  is_autonomous?: boolean;
+  status: string;
+  started_at?: number;
+  finished_at?: number | null;
+  steps?: number;
+  verdict?: string;
+  summary?: string;
+  error?: string;
+};
+
+type SubagentInboxItem = {
+  id: number;
+  sender: string;
+  payload: { kind?: string; message?: string; result?: { content?: string; verdict?: string } };
+  delivered?: boolean;
+  created_at?: number;
+};
+
+type GoalDossier = {
+  goal_id: string;
+  title?: string;
+  verified_facts: string[];
+  failed_approaches: string[];
+  next_action: string;
+  artifacts: string[];
+  runs_count: number;
+  last_run_at: number;
+};
+
+type SubagentsState = {
+  ok: boolean;
+  subagents: SubagentRecord[];
+  running_count: number;
+  inbox: SubagentInboxItem[];
+  dossiers: Record<string, GoalDossier>;
+};
+
+type StandingGrant = {
+  scope: string;
+  description: string;
+  enabled: boolean;
+  reversible_only?: boolean;
+  max_daily_usd?: number | null;
+};
+
+type EfficiencyState = {
+  ok: boolean;
+  jev_active?: boolean;
+  routing_mode?: string;
+  autonomy_mode?: string;
+  is_quiet_hours?: boolean;
+  quiet_window?: string;
+  cloud_spend_24h_usd?: number;
+  daily_cloud_budget_usd?: number;
+  autonomous_cloud_budget_usd?: number;
+  local_calls_24h?: number;
+  cloud_calls_24h?: number;
+  local_share_pct?: number;
+  ram_used_pct?: number;
+  pressure_level?: string;
+  fleet_hosts_enabled?: number;
+};
+
+type DecisionDigest = {
+  ok: boolean;
+  completed_count_24h?: number;
+  pending_approvals?: { approval_id: string; tool_name: string; prompt: string }[];
+  needs_decision_cards?: { card_id: string; title: string; priority?: number; notes?: string }[];
+  trust_ladder_suggestions?: { scope?: string; tool_name?: string; count?: number; suggestion?: string }[];
+  standing_grants?: StandingGrant[];
+};
+
 async function workRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, { ...init, cache: 'no-store' });
   const body = await response.json().catch(() => ({}));
@@ -98,7 +192,7 @@ function Status({ value }: { value: string }) {
   return <span className="work-status" data-status={value}>{value.replaceAll('_', ' ')}</span>;
 }
 
-function relTime(ts?: number): string {
+function relTime(ts?: number | null): string {
   if (!ts || !Number.isFinite(ts)) return '';
   const diff = Math.max(0, Math.round(Date.now() / 1000 - ts));
   if (diff < 60) return `${diff}s ago`;
@@ -132,9 +226,52 @@ function WorkflowRow({ item }: { item: Workflow }) {
   </details>;
 }
 
+function DossierPanel({ dossier }: { dossier?: GoalDossier }) {
+  if (!dossier) return null;
+  const hasAny =
+    dossier.verified_facts.length > 0 ||
+    dossier.failed_approaches.length > 0 ||
+    dossier.artifacts.length > 0 ||
+    Boolean(dossier.next_action);
+  if (!hasAny) return null;
+  return <details className="work-dossier">
+    <summary>
+      Dossier · {dossier.runs_count} burst{dossier.runs_count === 1 ? '' : 's'}
+      {dossier.verified_facts.length ? ` · ${dossier.verified_facts.length} facts` : ''}
+      {dossier.artifacts.length ? ` · ${dossier.artifacts.length} artifacts` : ''}
+    </summary>
+    <div className="work-dossier-body">
+      {dossier.next_action && (
+        <div className="work-dossier-next">
+          <strong>Next action:</strong> {dossier.next_action}
+        </div>
+      )}
+      {dossier.verified_facts.length > 0 && (
+        <div>
+          <strong>Verified facts</strong>
+          <ul>{dossier.verified_facts.slice(-5).map((f, i) => <li key={i}>{f}</li>)}</ul>
+        </div>
+      )}
+      {dossier.failed_approaches.length > 0 && (
+        <div>
+          <strong>Avoided / failed approaches</strong>
+          <ul>{dossier.failed_approaches.slice(-4).map((f, i) => <li key={i}>{f}</li>)}</ul>
+        </div>
+      )}
+      {dossier.artifacts.length > 0 && (
+        <div>
+          <strong>Artifacts</strong>
+          <ul>{dossier.artifacts.slice(-5).map((a, i) => <li key={i}><code>{a}</code></li>)}</ul>
+        </div>
+      )}
+    </div>
+  </details>;
+}
+
 export function Work({ session, canJump, onJump, onCoachDraft }: {
   session?: string; canJump: (id: number) => boolean; onJump: (id: number) => void; onCoachDraft: (text: string) => void;
 }) {
+  const [section, setSection] = useState<'mission' | 'autonomy' | 'jobs'>('mission');
   const [goals, setGoals] = useState<Goal[]>([]);
   const [goalFilter, setGoalFilter] = useState<'active' | 'paused' | 'completed' | 'all'>('active');
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -150,8 +287,15 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [autonomy, setAutonomy] = useState<CognitionState['autonomy'] | null>(null);
   const [autodream, setAutodream] = useState<AutoDreamState | null>(null);
+  const [subagents, setSubagents] = useState<SubagentsState | null>(null);
+  const [efficiency, setEfficiency] = useState<EfficiencyState | null>(null);
+  const [digest, setDigest] = useState<DecisionDigest | null>(null);
   const [autoBusy, setAutoBusy] = useState(false);
   const [autoNotice, setAutoNotice] = useState('');
+  const [dispatchTask, setDispatchTask] = useState('');
+  const [dispatchRole, setDispatchRole] = useState('autonomous_worker');
+  const [dispatchBusy, setDispatchBusy] = useState(false);
+  const [steerDrafts, setSteerDrafts] = useState<Record<string, string>>({});
   const [project, setProject] = useState('');
   const [sources, setSources] = useState('');
   const [instruction, setInstruction] = useState('');
@@ -167,7 +311,7 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
     const init = { signal: controller.signal };
     const query = session ? '?session_id=' + encodeURIComponent(session) : '';
     const poll = async () => {
-      const [g, t, w, j, board, cog, dream] = await Promise.allSettled([
+      const [g, t, w, j, board, cog, dream, subs, eff, dig] = await Promise.allSettled([
         workRequest<{ goals: Goal[] }>('/v1/memory/goals', init),
         workRequest<{ running: Task[]; recent: Task[] }>('/v1/live/tasks' + query, init),
         workRequest<{ workflows: Workflow[] }>('/v1/workflows', init),
@@ -175,6 +319,9 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
         workRequest<{ columns: Record<string, BoardCard[]> }>('/v1/board', init),
         workRequest<CognitionState>('/v1/cognition/state', init),
         workRequest<AutoDreamState>('/v1/cognition/autodream', init),
+        workRequest<SubagentsState>('/v1/autonomy/subagents', init),
+        workRequest<EfficiencyState>('/v1/system/efficiency', init),
+        workRequest<DecisionDigest>('/v1/autonomy/digest', init),
       ]);
       if (controller.signal.aborted) return;
       if (g.status === 'fulfilled') setGoals(g.value.goals);
@@ -184,6 +331,9 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
       if (j.status === 'fulfilled') setJobs(j.value.jobs.slice().reverse());
       if (cog.status === 'fulfilled') setAutonomy(cog.value.autonomy ?? null);
       if (dream.status === 'fulfilled') setAutodream(dream.value);
+      if (subs.status === 'fulfilled') setSubagents(subs.value);
+      if (eff.status === 'fulfilled') setEfficiency(eff.value);
+      if (dig.status === 'fulfilled') setDigest(dig.value);
       setFailures([
         board.status === 'rejected' ? 'Task board' : '',
         g.status === 'rejected' ? 'Goals' : '',
@@ -237,6 +387,71 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
       setGoals(current => current.map(item => (item.goal_id === updated.goal_id ? updated : item)));
       setRefresh(n => n + 1);
     } catch (error) { setSaveError((error as Error).message); }
+  }
+
+  async function dispatchWorker(payload: { task?: string; goal_id?: string; card_id?: string; role?: string; priority?: number }, label?: string) {
+    if (dispatchBusy) return;
+    setDispatchBusy(true);
+    setAutoNotice('');
+    try {
+      const res = await workRequest<{ ok: boolean; agent_id?: string; goal_id?: string; message?: string }>(
+        '/v1/autonomy/dispatch',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        },
+      );
+      setAutoNotice(label ? `Dispatched ${res.agent_id || 'worker'} on "${label}".` : (res.message || `Worker ${res.agent_id || ''} started.`));
+      if (payload.task) setDispatchTask('');
+      setRefresh(n => n + 1);
+    } catch (error) {
+      setAutoNotice((error as Error).message);
+    } finally {
+      setDispatchBusy(false);
+    }
+  }
+
+  async function steerWorker(agentId: string, kind: 'steer' | 'abort') {
+    const text = kind === 'abort' ? 'Stopped by owner from Work tab' : (steerDrafts[agentId] || '').trim();
+    if (!text) return;
+    setAutoNotice('');
+    try {
+      await workRequest(`/v1/autonomy/subagents/${encodeURIComponent(agentId)}/message`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: text, kind }),
+      });
+      setAutoNotice(kind === 'abort' ? `Stop signal sent to ${agentId}.` : `Sent live steer message to ${agentId}.`);
+      setSteerDrafts(prev => ({ ...prev, [agentId]: '' }));
+      setRefresh(n => n + 1);
+    } catch (error) {
+      setAutoNotice((error as Error).message);
+    }
+  }
+
+  async function toggleGrant(grant: StandingGrant) {
+    setAutoBusy(true);
+    setAutoNotice('');
+    try {
+      await workRequest('/v1/autonomy/grants', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'upsert',
+          scope: grant.scope,
+          description: grant.description,
+          enabled: !grant.enabled,
+          reversible_only: grant.reversible_only ?? true,
+        }),
+      });
+      setAutoNotice(`${grant.scope} ${!grant.enabled ? 'enabled' : 'paused'}.`);
+      setRefresh(n => n + 1);
+    } catch (error) {
+      setAutoNotice((error as Error).message);
+    } finally {
+      setAutoBusy(false);
+    }
   }
 
   async function updateAutonomy(patch: Record<string, unknown>, message?: string) {
@@ -314,7 +529,7 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
         body: JSON.stringify({ prompt, due_at: Date.now() / 1000 }),
       });
       setJobs(current => [job, ...current.filter(item => item.job_id !== job.job_id)]);
-      setJobNotice('Queued for the Gateway. Open Background jobs to follow progress.');
+      setJobNotice('Queued for the Gateway. Open Jobs & Review to follow progress.');
       setInstruction('');
       setRefresh(n => n + 1);
     } catch (error) { setJobNotice((error as Error).message); }
@@ -334,279 +549,518 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
   const activeCards = cards.filter(c => c.column !== 'done');
   const pendingJobs = jobs.filter(j => j.status === 'pending' || j.status === 'running');
   const standalone = workflows.filter(item => !goals.some(goal => goal.goal_id === item.context?.goal_id));
+  const liveAgents = subagents?.subagents || [];
+  const runningWorkers = subagents?.running_count || 0;
+  const dossiers = subagents?.dossiers || {};
+  const workerInbox = subagents?.inbox || [];
+  const needsDecisionCount = (digest?.needs_decision_cards?.length || 0) + (digest?.pending_approvals?.length || 0);
+  const standingGrants = digest?.standing_grants || [];
 
   return <div className="work-view">
-    <header className="work-heading">
-      <h1>Work</h1>
-      <p>Persistent goals, autonomous cadence, AutoDream self-improvement, and background jobs.</p>
-    </header>
-
-    {cfg && <section className="work-card work-autonomy" aria-labelledby="autonomy-cadence-title">
-      <div className="work-autonomy-head">
-        <div className="work-autonomy-title">
-          <Bot size={18} aria-hidden="true" />
-          <h2 id="autonomy-cadence-title">Autonomy &amp; Goal Cadence</h2>
-          <Status value={cfg.enabled ? 'active' : 'paused'} />
-        </div>
-        <div className="work-actions">
+    <header className="work-hero">
+      <div>
+        <h1>Work &amp; Autonomy</h1>
+        <p>Live subagent fleet, persistent goal dossiers, fair-share rotation, standing grants, and resource governance.</p>
+      </div>
+      <div className="work-actions">
+        {cfg && (
           <button
             type="button"
             className="ghost"
             disabled={autoBusy}
             onClick={() => void updateAutonomy({ enabled: !cfg.enabled }, cfg.enabled ? 'Autonomy paused.' : 'Autonomy enabled.')}
           >
-            {cfg.enabled ? <><Pause size={13} aria-hidden="true" /> Pause</> : <><Play size={13} aria-hidden="true" /> Resume</>}
+            {cfg.enabled ? <><Pause size={13} aria-hidden="true" /> Pause Engine</> : <><Play size={13} aria-hidden="true" /> Resume Engine</>}
           </button>
-          <button
-            type="button"
-            className="ghost"
-            disabled={autoBusy}
-            onClick={() => void updateAutonomy({ trigger_now: true })}
-          >
-            <Play size={13} aria-hidden="true" /> Step goal now
-          </button>
-          <button
-            type="button"
-            className="ghost"
-            disabled={autoBusy}
-            onClick={() => void runAutoDreamNow()}
-          >
-            <Sparkles size={13} aria-hidden="true" /> AutoDream
-          </button>
+        )}
+        <button
+          type="button"
+          className="ghost"
+          disabled={autoBusy}
+          onClick={() => void updateAutonomy({ trigger_now: true })}
+        >
+          <Zap size={13} aria-hidden="true" /> Step Goal Now
+        </button>
+        <button
+          type="button"
+          className="ghost"
+          disabled={autoBusy}
+          onClick={() => void runAutoDreamNow()}
+        >
+          <Sparkles size={13} aria-hidden="true" /> AutoDream
+        </button>
+      </div>
+    </header>
+
+    <section className="work-kpi-strip" aria-label="Live autonomy metrics">
+      <div className="work-kpi">
+        <div className="work-kpi-label"><Bot size={14} aria-hidden="true" /> Subagent Fleet</div>
+        <div className="work-kpi-val">
+          <span className={`work-dot${runningWorkers > 0 ? ' live' : ''}`} aria-hidden="true" />
+          {runningWorkers} active
+        </div>
+        <div className="work-kpi-sub">{liveAgents.length} recent · max 4 concurrent</div>
+      </div>
+
+      <div className="work-kpi">
+        <div className="work-kpi-label"><Activity size={14} aria-hidden="true" /> Autonomous Pace</div>
+        <div className="work-kpi-val">
+          {autonomy?.actions_last_hour ?? 0} / {cfg?.max_actions_per_hour ?? 10} hr
+        </div>
+        <div className="work-kpi-sub">
+          {cfg?.enabled ? (autonomy?.next_eligible_in_s ? `Next tick in ${Math.ceil(autonomy.next_eligible_in_s / 60)}m` : 'Tick ready') : 'Paused'}
+          {digest?.completed_count_24h ? ` · ${digest.completed_count_24h} in 24h` : ''}
         </div>
       </div>
 
-      <div className="work-cadence-grid">
-        <label className="work-field">
-          <span>Auto-create goals &amp; tasks</span>
-          <select
-            aria-label="Goal auto-creation frequency"
-            disabled={autoBusy}
-            value={cfg.auto_goal_mode || 'balanced'}
-            onChange={e => void updateAutonomy({ auto_goal_mode: e.target.value }, `Auto-goal mode set to ${e.target.value}.`)}
-          >
-            <option value="proactive">Proactive (5m cooldown · max 12)</option>
-            <option value="balanced">Balanced (10m cooldown · max 8)</option>
-            <option value="conservative">Conservative (30m cooldown · max 5)</option>
-            <option value="manual">Manual only (/goal or Work tab)</option>
-          </select>
-        </label>
-        <label className="work-field">
-          <span>Goal step cooldown</span>
-          <select
-            aria-label="Autonomous step cooldown"
-            disabled={autoBusy}
-            value={String(Math.round(cfg.cooldown_s))}
-            onChange={e => void updateAutonomy({ cooldown_s: Number(e.target.value) }, 'Step cooldown updated.')}
-          >
-            <option value="300">Every 5 min</option>
-            <option value="600">Every 10 min</option>
-            <option value="900">Every 15 min</option>
-            <option value="1800">Every 30 min</option>
-            <option value="3600">Every 60 min</option>
-          </select>
-        </label>
-        <label className="work-field">
-          <span>Max actions / hour</span>
-          <select
-            aria-label="Maximum autonomous actions per hour"
-            disabled={autoBusy}
-            value={String(cfg.max_actions_per_hour)}
-            onChange={e => void updateAutonomy({ max_actions_per_hour: Number(e.target.value) }, 'Hourly action budget updated.')}
-          >
-            <option value="2">2 / hour</option>
-            <option value="4">4 / hour</option>
-            <option value="6">6 / hour</option>
-            <option value="8">8 / hour</option>
-            <option value="12">12 / hour</option>
-          </select>
-        </label>
-        <label className="work-field">
-          <span>AutoDream housekeeping</span>
-          <select
-            aria-label="AutoDream maintenance interval"
-            disabled={autoBusy}
-            value={String(Math.round(cfg.maintenance_interval_s || 7200))}
-            onChange={e => void updateAutonomy({ maintenance_interval_s: Number(e.target.value) }, 'AutoDream interval updated.')}
-          >
-            <option value="3600">Every 1 hour</option>
-            <option value="7200">Every 2 hours</option>
-            <option value="14400">Every 4 hours</option>
-            <option value="21600">Every 6 hours</option>
-          </select>
-        </label>
+      <div className="work-kpi">
+        <div className="work-kpi-label"><Target size={14} aria-hidden="true" /> Active Workload</div>
+        <div className="work-kpi-val">{activeGoalCount} goals · {activeCards.length} tasks</div>
+        <div className="work-kpi-sub">
+          {needsDecisionCount > 0 ? `${needsDecisionCount} awaiting your decision` : 'All queues unblocked'}
+        </div>
       </div>
 
-      <div className="work-meta work-stats-line">
-        <span>Active goals: <strong>{activeGoalCount}</strong> / {cfg.max_active_goals || 8}</span>
-        <span>Hourly budget: <strong>{autonomy?.actions_last_hour ?? 0}</strong> / {cfg.max_actions_per_hour}</span>
-        <span>Next tick: <strong>{autonomy?.next_eligible_in_s ? `${Math.ceil(autonomy.next_eligible_in_s / 60)}m` : 'ready'}</strong></span>
-        <span>Pending jobs: <strong>{pendingJobs.length}</strong></span>
+      <div className="work-kpi">
+        <div className="work-kpi-label"><Cpu size={14} aria-hidden="true" /> JEV &amp; Resources</div>
+        <div className="work-kpi-val">
+          {efficiency?.jev_active ? 'JEV Hybrid' : (efficiency?.routing_mode || 'Manual')}
+          {efficiency?.ram_used_pct ? ` · ${Math.round(efficiency.ram_used_pct)}% RAM` : ''}
+        </div>
+        <div className="work-kpi-sub">
+          ${(efficiency?.cloud_spend_24h_usd ?? 0).toFixed(2)} 24h · {efficiency?.local_share_pct ?? 0}% local · {efficiency?.fleet_hosts_enabled ?? 0} SSH hosts
+        </div>
       </div>
-      {autoNotice && <p className="work-status-note" role="status">{autoNotice}</p>}
-
-      {(autodream?.pending_proposals?.length ?? 0) > 0 && <div className="work-subblock">
-        <h3>Pending AutoDream Skill Proposals ({autodream!.pending_proposals!.length})</h3>
-        {autodream!.pending_proposals!.map(prop => <div key={prop.proposal_id} className="work-proposal">
-          <div>
-            <strong>{prop.title}</strong> <span className="work-pill">{prop.slug}</span>
-            <p>{prop.rationale}</p>
-          </div>
-          <div className="work-actions">
-            <button type="button" className="ghost" disabled={autoBusy} onClick={() => void decideProposal(prop.proposal_id, 'approve')}>Approve</button>
-            <button type="button" className="ghost" disabled={autoBusy} onClick={() => void decideProposal(prop.proposal_id, 'reject')}>Reject</button>
-          </div>
-        </div>)}
-      </div>}
-
-      {(autonomy?.recent_actions?.length ?? 0) > 0 && <details className="work-subblock">
-        <summary>Recent autonomous log ({autonomy!.recent_actions.length})</summary>
-        <ul className="work-activity-list">
-          {autonomy!.recent_actions.map(act => <li key={act.action_id}>
-            <span className="work-pill">{act.kind.replaceAll('_', ' ')}</span>
-            <span className="work-act-text">{act.summary}</span>
-            <span className="work-act-time">{relTime(act.created_at)}</span>
-          </li>)}
-        </ul>
-      </details>}
-    </section>}
-
-    <section className="work-card" aria-labelledby="project-work-title">
-      <h2 id="project-work-title">Background project work</h2>
-      <form className="work-add" onSubmit={event => { event.preventDefault(); void queueProjectJob(); }}>
-        <input aria-label="Project" placeholder="Project name" value={project} maxLength={400} required onChange={e => setProject(e.target.value)} />
-        <input aria-label="Sources in scope" placeholder="Sources, e.g. a project folder or Apple Notes folder" value={sources} maxLength={2000} required onChange={e => setSources(e.target.value)} />
-        <select aria-label="Project action" value={jobMode} onChange={e => setJobMode(e.target.value)}>
-          <option value="discover">Find project knowledge</option><option value="task">Run a project task</option>
-        </select>
-        {jobMode === 'task' && <input aria-label="Task instruction" placeholder="What should Jaeger deliver?" value={instruction} maxLength={12000} required onChange={e => setInstruction(e.target.value)} />}
-        <button className="ghost" disabled={!jobsPath || queueing || !project.trim() || !sources.trim() || (jobMode === 'task' && !instruction.trim())}>Queue job</button>
-      </form>
-      {jobNotice && <p role="status">{jobNotice}</p>}
-      {jobs.length > 0 && <details open={pendingJobs.length > 0}><summary>Scheduled &amp; background jobs ({pendingJobs.length} pending · {jobs.length} total)</summary>
-        {jobs.slice(0, 15).map(job => <BackgroundJob key={job.job_id} job={job} />)}
-      </details>}
     </section>
 
-    <WorkReview onCoachDraft={onCoachDraft} sources={[
-      ...goals.filter(g => g.status !== 'completed').map(goal => ({ kind: 'goal' as const, source_id: goal.goal_id, title: goal.title })),
-      ...tasks.map(task => ({ kind: 'task' as const, source_id: task.request_id, title: task.title })),
-      ...workflows.map(plan => ({ kind: 'plan' as const, source_id: plan.run_id, title: plan.name })),
-    ]} />
-
-    {!loaded && <p role="status">Loading work…</p>}
+    {autoNotice && <p className="work-banner" role="status">{autoNotice}</p>}
+    {!loaded && <p role="status">Loading live workspace…</p>}
     {!!failures.length && <div className="work-notice" role="status">
       {failures.join(', ')} unavailable. <button className="ghost" onClick={() => setRefresh(n => n + 1)}>Refresh</button>
     </div>}
 
-    <div className="work-grid">
-      <section aria-labelledby="work-goals">
+    <nav className="work-nav" role="tablist" aria-label="Work sections">
+      <button type="button" role="tab" aria-selected={section === 'mission'} className={`work-nav-tab${section === 'mission' ? ' on' : ''}`} onClick={() => setSection('mission')}>
+        <Rocket size={14} aria-hidden="true" /> Mission Control
+        {runningWorkers > 0 ? <span className="work-badge">{runningWorkers}</span> : null}
+      </button>
+      <button type="button" role="tab" aria-selected={section === 'autonomy'} className={`work-nav-tab${section === 'autonomy' ? ' on' : ''}`} onClick={() => setSection('autonomy')}>
+        <ShieldCheck size={14} aria-hidden="true" /> Autonomy &amp; Grants
+        {needsDecisionCount > 0 ? <span className="work-badge">{needsDecisionCount}</span> : null}
+      </button>
+      <button type="button" role="tab" aria-selected={section === 'jobs'} className={`work-nav-tab${section === 'jobs' ? ' on' : ''}`} onClick={() => setSection('jobs')}>
+        <ListChecks size={14} aria-hidden="true" /> Jobs &amp; Review
+        {pendingJobs.length > 0 ? <span className="work-badge">{pendingJobs.length}</span> : null}
+      </button>
+    </nav>
+
+    {section === 'mission' && <>
+      <section className="work-card work-fleet" aria-labelledby="work-fleet-title">
         <div className="work-section-head">
-          <h2 id="work-goals"><Target size={18} aria-hidden="true" />Persistent Goals</h2>
-          <div className="work-tabs" role="tablist" aria-label="Filter goals">
-            {([
-              ['active', `Active (${activeGoalCount})`],
-              ['paused', `Paused (${pausedGoalCount})`],
-              ['completed', `Done (${completedGoalCount})`],
-              ['all', `All (${goals.length})`],
-            ] as const).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                role="tab"
-                aria-selected={goalFilter === key}
-                className={`work-tab${goalFilter === key ? ' on' : ''}`}
-                onClick={() => setGoalFilter(key)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          <h2 id="work-fleet-title"><Bot size={17} aria-hidden="true" /> Live Subagent Workers ({runningWorkers} running · {liveAgents.length} recent)</h2>
+          <span className="work-pill">28-step bursts · live steering</span>
         </div>
-        <form className="work-add" onSubmit={event => { event.preventDefault(); void addGoal(); }}>
-          <input value={title} onChange={event => setTitle(event.target.value)} maxLength={400} placeholder="What should be true when it’s done?" aria-label="Goal outcome" />
-          <select value={domain} onChange={event => setDomain(event.target.value)} aria-label="Goal domain">
-            <option value="general">General</option>
-            <option value="engineering">Engineering</option>
-            <option value="personal">Personal</option>
-            <option value="youtube">YouTube</option>
-            <option value="business">Business</option>
-            <option value="minecraft">Minecraft</option>
+
+        <form
+          className="work-dispatch-bar"
+          onSubmit={e => {
+            e.preventDefault();
+            if (dispatchTask.trim()) void dispatchWorker({ task: dispatchTask.trim(), role: dispatchRole, priority: 1 }, dispatchTask.trim().slice(0, 50));
+          }}
+        >
+          <input
+            aria-label="Dispatch worker mission"
+            placeholder="Spin up a background worker now (e.g. Run LTX-2.5 calibration on Mac Studio & report FPS)…"
+            value={dispatchTask}
+            onChange={e => setDispatchTask(e.target.value)}
+            maxLength={4000}
+          />
+          <select aria-label="Worker role" value={dispatchRole} onChange={e => setDispatchRole(e.target.value)}>
+            <option value="autonomous_worker">Autonomous Worker</option>
+            <option value="engineer">Engineer</option>
+            <option value="researcher">Researcher</option>
+            <option value="studio">Studio / Video</option>
           </select>
-          <select value={String(priority)} onChange={event => setPriority(Number(event.target.value))} aria-label="Goal priority">
-            <option value="1">P1 High</option>
-            <option value="2">P2 Normal</option>
-            <option value="3">P3 Low</option>
-          </select>
-          <button className="ghost" type="submit" disabled={!title.trim() || saving}>{saving ? 'Saving…' : 'Add goal'}</button>
+          <button type="submit" className="ghost" disabled={dispatchBusy || !dispatchTask.trim()}>
+            <Rocket size={13} aria-hidden="true" /> {dispatchBusy ? 'Launching…' : 'Dispatch Worker'}
+          </button>
         </form>
-        {saveError && <p role="alert">{saveError}</p>}
-        {loaded && !visibleGoals.length && !failures.includes('Goals') && (
-          <p className="work-empty">No {goalFilter === 'all' ? '' : `${goalFilter} `}goals yet. Add one above or use <code>/goal</code> in chat.</p>
-        )}
-        {visibleGoals.map(goal => <article className="work-card" key={goal.goal_id}>
-          <header>
-            <h3>{goal.title}</h3>
-            <Status value={goal.status} />
-          </header>
-          <div className="work-meta">
-            <span>
-              {goal.domain} · P{goal.priority}
-              {goal.checkpoint?.source === 'auto_promoted' ? ' · Auto' : ''}
-              {goal.checkpoint?.last_auto_at ? ` · stepped ${relTime(goal.checkpoint.last_auto_at)}` : ''}
-            </span>
-            <div className="work-actions">
-              {chatLink(goal.checkpoint)}
-              {goal.status === 'active' ? (
-                <button type="button" className="work-mini-btn" onClick={() => void setGoalStatus(goal, 'paused')}>Pause</button>
-              ) : (
-                <button type="button" className="work-mini-btn" onClick={() => void setGoalStatus(goal, 'active')}>Resume</button>
-              )}
-              {goal.status !== 'completed' && (
-                <button type="button" className="work-mini-btn" onClick={() => void setGoalStatus(goal, 'completed')}>
-                  <Check size={12} aria-hidden="true" /> Done
-                </button>
-              )}
-            </div>
+
+        {liveAgents.length === 0 ? (
+          <p className="work-empty" style={{ margin: '8px 0 2px' }}>
+            No workers spawned yet since Gateway boot. Click <strong>Run Worker</strong> on any Goal or Board card below, or dispatch one above.
+          </p>
+        ) : (
+          <div className="work-fleet-grid">
+            {liveAgents.slice(0, 8).map(agent => {
+              const isRunning = agent.status === 'running';
+              return <article key={agent.agent_id} className={`work-worker${isRunning ? ' running' : ''}`}>
+                <header>
+                  <span className={`work-dot${isRunning ? ' live' : ''}`} aria-hidden="true" />
+                  <strong>{agent.role.replaceAll('_', ' ')}</strong>
+                  <code className="work-agent-id">{agent.agent_id}</code>
+                  <Status value={agent.status} />
+                </header>
+                <p className="work-worker-task">{agent.task}</p>
+                <div className="work-meta">
+                  <span>
+                    {agent.goal_id ? `Goal: ${agent.goal_id} · ` : ''}
+                    {agent.steps ? `${agent.steps} steps · ` : ''}
+                    {isRunning ? `started ${relTime(agent.started_at)}` : `finished ${relTime(agent.finished_at || agent.started_at)}`}
+                  </span>
+                </div>
+                {agent.summary && !isRunning && <p className="work-worker-summary">{agent.summary.slice(0, 220)}</p>}
+                {agent.error && <p className="work-flag">{agent.error}</p>}
+                {isRunning && (
+                  <form
+                    className="work-steer-bar"
+                    onSubmit={e => { e.preventDefault(); void steerWorker(agent.agent_id, 'steer'); }}
+                  >
+                    <input
+                      aria-label={`Steer ${agent.agent_id}`}
+                      placeholder="Send live mid-run instruction to this worker…"
+                      value={steerDrafts[agent.agent_id] || ''}
+                      onChange={e => setSteerDrafts(prev => ({ ...prev, [agent.agent_id]: e.target.value }))}
+                    />
+                    <button type="submit" className="work-mini-btn" disabled={!(steerDrafts[agent.agent_id] || '').trim()}>
+                      <Send size={11} aria-hidden="true" /> Steer
+                    </button>
+                    <button type="button" className="work-mini-btn" onClick={() => void steerWorker(agent.agent_id, 'abort')}>
+                      <Square size={11} aria-hidden="true" /> Stop
+                    </button>
+                  </form>
+                )}
+              </article>;
+            })}
           </div>
-          {goal.checkpoint?.needs_owner_decision && (
-            <p className="work-flag">Needs your decision or a concrete write step in Chat.</p>
-          )}
-          {goal.notes && <p>{goal.notes}</p>}
-          {workflows.filter(item => item.context?.goal_id === goal.goal_id).map(item => <WorkflowRow key={item.run_id} item={item} />)}
-        </article>)}
+        )}
+
+        {workerInbox.length > 0 && (
+          <details className="work-subblock">
+            <summary>Worker messages &amp; inbox ({workerInbox.length})</summary>
+            <ul className="work-activity-list">
+              {workerInbox.slice().reverse().slice(0, 10).map(item => {
+                const txt = item.payload?.message || item.payload?.result?.content || item.payload?.result?.verdict || '';
+                return <li key={item.id}>
+                  <span className="work-pill">{item.sender}</span>
+                  <span className="work-act-text">{String(txt).slice(0, 220)}</span>
+                  <span className="work-act-time">{relTime(item.created_at)}</span>
+                </li>;
+              })}
+            </ul>
+          </details>
+        )}
       </section>
 
-      <section aria-labelledby="work-tasks">
-        <h2 id="work-tasks"><ListChecks size={18} aria-hidden="true" />Tasks &amp; Board ({activeCards.length} open)</h2>
-        {activeCards.map(card => <details key={card.card_id} className="work-card">
-          <summary>
-            <span>{card.title}</span>
-            <Status value={card.column} />
-          </summary>
-          {card.notes && <p style={{ whiteSpace: 'pre-wrap' }}>{card.notes}</p>}
-          <div className="work-actions" style={{ marginTop: 8 }}>
-            {card.column !== 'in_progress' && (
-              <button type="button" className="work-mini-btn" onClick={() => void moveCard(card, 'in_progress')}>In progress</button>
-            )}
-            <button type="button" className="work-mini-btn" onClick={() => void moveCard(card, 'done')}>
-              <Check size={12} aria-hidden="true" /> Done
-            </button>
+      <div className="work-grid">
+        <section aria-labelledby="work-goals">
+          <div className="work-section-head">
+            <h2 id="work-goals"><Target size={18} aria-hidden="true" /> Persistent Goals</h2>
+            <div className="work-tabs" role="tablist" aria-label="Filter goals">
+              {([
+                ['active', `Active (${activeGoalCount})`],
+                ['paused', `Paused (${pausedGoalCount})`],
+                ['completed', `Done (${completedGoalCount})`],
+                ['all', `All (${goals.length})`],
+              ] as const).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  role="tab"
+                  aria-selected={goalFilter === key}
+                  className={`work-tab${goalFilter === key ? ' on' : ''}`}
+                  onClick={() => setGoalFilter(key)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
-        </details>)}
-        {loaded && !activeCards.length && !tasks.length && !standalone.length && failures.length === 0 && (
-          <p className="work-empty">No open tasks or workflows yet.</p>
-        )}
-        {tasks.map(task => <article className="work-card work-task" key={task.request_id}>
-          <header>
-            <CircleDot size={14} aria-hidden="true" />
-            <h3>{task.title}</h3>
-            <Status value={task.status === 'completed' && task.verdict && task.verdict !== 'complete' ? task.verdict : task.status} />
-          </header>
-          {chatLink(task)}
-        </article>)}
-        {standalone.map(item => <div className="work-card" key={item.run_id}><WorkflowRow item={item} /></div>)}
+          <form className="work-add" onSubmit={event => { event.preventDefault(); void addGoal(); }}>
+            <input value={title} onChange={event => setTitle(event.target.value)} maxLength={400} placeholder="Add a persistent autonomous goal…" aria-label="Goal outcome" />
+            <select value={domain} onChange={event => setDomain(event.target.value)} aria-label="Goal domain">
+              <option value="general">General</option>
+              <option value="engineering">Engineering</option>
+              <option value="personal">Personal</option>
+              <option value="youtube">YouTube</option>
+              <option value="business">Business</option>
+              <option value="minecraft">Minecraft</option>
+            </select>
+            <select value={String(priority)} onChange={event => setPriority(Number(event.target.value))} aria-label="Goal priority">
+              <option value="1">P1 High</option>
+              <option value="2">P2 Normal</option>
+              <option value="3">P3 Low</option>
+            </select>
+            <button className="ghost" type="submit" disabled={!title.trim() || saving}>{saving ? 'Saving…' : 'Add goal'}</button>
+          </form>
+          {saveError && <p role="alert">{saveError}</p>}
+          {loaded && !visibleGoals.length && !failures.includes('Goals') && (
+            <p className="work-empty">No {goalFilter === 'all' ? '' : `${goalFilter} `}goals yet. Add one above or use <code>/goal</code> in chat.</p>
+          )}
+          {visibleGoals.map(goal => <article className="work-card" key={goal.goal_id}>
+            <header>
+              <span className="work-prio" data-prio={goal.priority}>P{goal.priority}</span>
+              <h3>{goal.title}</h3>
+              <Status value={goal.status} />
+            </header>
+            <div className="work-meta">
+              <span>
+                {goal.domain}
+                {goal.checkpoint?.source === 'auto_promoted' ? ' · Auto' : ''}
+                {goal.checkpoint?.last_auto_at ? ` · stepped ${relTime(goal.checkpoint.last_auto_at)}` : ''}
+              </span>
+              <div className="work-actions">
+                {goal.status !== 'completed' && (
+                  <button
+                    type="button"
+                    className="work-mini-btn work-run-btn"
+                    disabled={dispatchBusy}
+                    onClick={() => void dispatchWorker({ goal_id: goal.goal_id, priority: goal.priority }, goal.title.slice(0, 50))}
+                  >
+                    <Rocket size={11} aria-hidden="true" /> Run Worker
+                  </button>
+                )}
+                {chatLink(goal.checkpoint)}
+                {goal.status === 'active' ? (
+                  <button type="button" className="work-mini-btn" onClick={() => void setGoalStatus(goal, 'paused')}>Pause</button>
+                ) : (
+                  <button type="button" className="work-mini-btn" onClick={() => void setGoalStatus(goal, 'active')}>Resume</button>
+                )}
+                {goal.status !== 'completed' && (
+                  <button type="button" className="work-mini-btn" onClick={() => void setGoalStatus(goal, 'completed')}>
+                    <Check size={12} aria-hidden="true" /> Done
+                  </button>
+                )}
+              </div>
+            </div>
+            {goal.checkpoint?.needs_owner_decision && (
+              <p className="work-flag">Needs your decision or a concrete write step in Chat.</p>
+            )}
+            {goal.notes && <p>{goal.notes}</p>}
+            <DossierPanel dossier={dossiers[goal.goal_id]} />
+            {workflows.filter(item => item.context?.goal_id === goal.goal_id).map(item => <WorkflowRow key={item.run_id} item={item} />)}
+          </article>)}
+        </section>
+
+        <section aria-labelledby="work-tasks">
+          <h2 id="work-tasks"><ListChecks size={18} aria-hidden="true" /> Work Board ({activeCards.length} open)</h2>
+          {activeCards.map(card => <details key={card.card_id} className="work-card">
+            <summary className="work-card-sum">
+              {card.priority ? <span className="work-prio" data-prio={card.priority}>P{card.priority}</span> : null}
+              <span className="work-card-title">{card.title}</span>
+              <Status value={card.column} />
+            </summary>
+            {card.notes && <p style={{ whiteSpace: 'pre-wrap' }}>{card.notes}</p>}
+            <DossierPanel dossier={dossiers[`card:${card.card_id}`]} />
+            <div className="work-actions" style={{ marginTop: 8 }}>
+              <button
+                type="button"
+                className="work-mini-btn work-run-btn"
+                disabled={dispatchBusy}
+                onClick={() => void dispatchWorker({ card_id: card.card_id, priority: card.priority || 1 }, card.title.slice(0, 50))}
+              >
+                <Rocket size={11} aria-hidden="true" /> Run Worker
+              </button>
+              {card.column !== 'in_progress' && (
+                <button type="button" className="work-mini-btn" onClick={() => void moveCard(card, 'in_progress')}>In progress</button>
+              )}
+              <button type="button" className="work-mini-btn" onClick={() => void moveCard(card, 'done')}>
+                <Check size={12} aria-hidden="true" /> Done
+              </button>
+            </div>
+          </details>)}
+          {loaded && !activeCards.length && !tasks.length && !standalone.length && failures.length === 0 && (
+            <p className="work-empty">No open tasks or workflows yet.</p>
+          )}
+          {tasks.slice(0, 8).map(task => <article className="work-card work-task" key={task.request_id}>
+            <header>
+              <CircleDot size={14} aria-hidden="true" />
+              <h3>{task.title}</h3>
+              <Status value={task.status === 'completed' && task.verdict && task.verdict !== 'complete' ? task.verdict : task.status} />
+            </header>
+            {chatLink(task)}
+          </article>)}
+          {standalone.map(item => <div className="work-card" key={item.run_id}><WorkflowRow item={item} /></div>)}
+        </section>
+      </div>
+    </>}
+
+    {section === 'autonomy' && <>
+      {cfg && <section className="work-card work-autonomy" aria-labelledby="autonomy-cadence-title">
+        <div className="work-autonomy-head">
+          <div className="work-autonomy-title">
+            <Bot size={18} aria-hidden="true" />
+            <h2 id="autonomy-cadence-title">Autonomy &amp; Fair-Share Cadence</h2>
+            <Status value={cfg.enabled ? 'active' : 'paused'} />
+          </div>
+          <span className="work-pill">Weighted rotation · max 2 consecutive ticks/goal</span>
+        </div>
+
+        <div className="work-cadence-grid">
+          <label className="work-field">
+            <span>Auto-create goals &amp; tasks</span>
+            <select
+              aria-label="Goal auto-creation frequency"
+              disabled={autoBusy}
+              value={cfg.auto_goal_mode || 'balanced'}
+              onChange={e => void updateAutonomy({ auto_goal_mode: e.target.value }, `Auto-goal mode set to ${e.target.value}.`)}
+            >
+              <option value="proactive">Proactive (5m cooldown · max 12)</option>
+              <option value="balanced">Balanced (10m cooldown · max 8)</option>
+              <option value="conservative">Conservative (30m cooldown · max 5)</option>
+              <option value="manual">Manual only (/goal or Work tab)</option>
+            </select>
+          </label>
+          <label className="work-field">
+            <span>Goal step cooldown</span>
+            <select
+              aria-label="Autonomous step cooldown"
+              disabled={autoBusy}
+              value={String(Math.round(cfg.cooldown_s))}
+              onChange={e => void updateAutonomy({ cooldown_s: Number(e.target.value) }, 'Step cooldown updated.')}
+            >
+              <option value="300">Every 5 min</option>
+              <option value="600">Every 10 min</option>
+              <option value="900">Every 15 min</option>
+              <option value="1800">Every 30 min</option>
+              <option value="3600">Every 60 min</option>
+            </select>
+          </label>
+          <label className="work-field">
+            <span>Max actions / hour</span>
+            <select
+              aria-label="Maximum autonomous actions per hour"
+              disabled={autoBusy}
+              value={String(cfg.max_actions_per_hour)}
+              onChange={e => void updateAutonomy({ max_actions_per_hour: Number(e.target.value) }, 'Hourly action budget updated.')}
+            >
+              <option value="2">2 / hour</option>
+              <option value="4">4 / hour</option>
+              <option value="6">6 / hour</option>
+              <option value="8">8 / hour</option>
+              <option value="10">10 / hour</option>
+              <option value="12">12 / hour</option>
+            </select>
+          </label>
+          <label className="work-field">
+            <span>AutoDream housekeeping</span>
+            <select
+              aria-label="AutoDream maintenance interval"
+              disabled={autoBusy}
+              value={String(Math.round(cfg.maintenance_interval_s || 7200))}
+              onChange={e => void updateAutonomy({ maintenance_interval_s: Number(e.target.value) }, 'AutoDream interval updated.')}
+            >
+              <option value="3600">Every 1 hour</option>
+              <option value="7200">Every 2 hours</option>
+              <option value="14400">Every 4 hours</option>
+              <option value="21600">Every 6 hours</option>
+            </select>
+          </label>
+        </div>
+
+        {(autodream?.pending_proposals?.length ?? 0) > 0 && <div className="work-subblock">
+          <h3>Pending AutoDream Skill Proposals ({autodream!.pending_proposals!.length})</h3>
+          {autodream!.pending_proposals!.map(prop => <div key={prop.proposal_id} className="work-proposal">
+            <div>
+              <strong>{prop.title}</strong> <span className="work-pill">{prop.slug}</span>
+              <p>{prop.rationale}</p>
+            </div>
+            <div className="work-actions">
+              <button type="button" className="ghost" disabled={autoBusy} onClick={() => void decideProposal(prop.proposal_id, 'approve')}>Approve</button>
+              <button type="button" className="ghost" disabled={autoBusy} onClick={() => void decideProposal(prop.proposal_id, 'reject')}>Reject</button>
+            </div>
+          </div>)}
+        </div>}
+      </section>}
+
+      <div className="work-grid">
+        <section className="work-card" aria-labelledby="work-grants-title">
+          <h2 id="work-grants-title"><ShieldCheck size={17} aria-hidden="true" /> Standing Grants ({standingGrants.filter(g => g.enabled).length} active)</h2>
+          <p className="work-empty" style={{ margin: '0 0 10px' }}>
+            Pre-authorized reversible Tier 1/2 scopes so autonomous workers never stall while you are away. Tier-3 destructive or external side effects still fail closed.
+          </p>
+          {standingGrants.length === 0 ? (
+            <p className="work-empty">No standing grants configured yet.</p>
+          ) : (
+            <div className="work-grant-list">
+              {standingGrants.map(g => (
+                <div key={g.scope} className="work-proposal">
+                  <div>
+                    <strong>{g.scope.replaceAll('_', ' ')}</strong> <Status value={g.enabled ? 'active' : 'paused'} />
+                    <p>{g.description}</p>
+                  </div>
+                  <button type="button" className="work-mini-btn" disabled={autoBusy} onClick={() => void toggleGrant(g)}>
+                    {g.enabled ? 'Disable' : 'Enable'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="work-card" aria-labelledby="work-digest-title">
+          <h2 id="work-digest-title"><Activity size={17} aria-hidden="true" /> Owner Decision Digest ({needsDecisionCount})</h2>
+          {(digest?.needs_decision_cards?.length ?? 0) > 0 && (
+            <div className="work-grant-list">
+              {digest!.needs_decision_cards!.map(c => (
+                <div key={c.card_id} className="work-proposal">
+                  <div>
+                    <strong>{c.title}</strong>
+                    {c.notes && <p>{c.notes.slice(0, 180)}</p>}
+                  </div>
+                  <button
+                    type="button"
+                    className="work-mini-btn"
+                    onClick={() => onCoachDraft(`Let's resolve this decision item: "${c.title}"`)}
+                  >
+                    Decide in Chat
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          {(digest?.needs_decision_cards?.length ?? 0) === 0 && (digest?.pending_approvals?.length ?? 0) === 0 && (
+            <p className="work-empty">Nothing blocked on your approval right now.</p>
+          )}
+          {(autonomy?.recent_actions?.length ?? 0) > 0 && (
+            <details className="work-subblock" open>
+              <summary>Recent autonomous journal ({autonomy!.recent_actions.length})</summary>
+              <ul className="work-activity-list">
+                {autonomy!.recent_actions.slice(0, 14).map(act => <li key={act.action_id}>
+                  <span className="work-pill">{act.kind.replaceAll('_', ' ')}</span>
+                  <span className="work-act-text">{act.summary}</span>
+                  <span className="work-act-time">{relTime(act.created_at)}</span>
+                </li>)}
+              </ul>
+            </details>
+          )}
+        </section>
+      </div>
+    </>}
+
+    {section === 'jobs' && <>
+      <section className="work-card" aria-labelledby="project-work-title">
+        <h2 id="project-work-title">Background Project Work</h2>
+        <form className="work-add" onSubmit={event => { event.preventDefault(); void queueProjectJob(); }}>
+          <input aria-label="Project" placeholder="Project name" value={project} maxLength={400} required onChange={e => setProject(e.target.value)} />
+          <input aria-label="Sources in scope" placeholder="Sources, e.g. a project folder or Apple Notes folder" value={sources} maxLength={2000} required onChange={e => setSources(e.target.value)} />
+          <select aria-label="Project action" value={jobMode} onChange={e => setJobMode(e.target.value)}>
+            <option value="discover">Find project knowledge</option><option value="task">Run a project task</option>
+          </select>
+          {jobMode === 'task' && <input aria-label="Task instruction" placeholder="What should Jaeger deliver?" value={instruction} maxLength={12000} required onChange={e => setInstruction(e.target.value)} />}
+          <button className="ghost" disabled={!jobsPath || queueing || !project.trim() || !sources.trim() || (jobMode === 'task' && !instruction.trim())}>Queue job</button>
+        </form>
+        {jobNotice && <p role="status">{jobNotice}</p>}
+        {jobs.length > 0 && <details open={pendingJobs.length > 0}><summary>Scheduled &amp; background jobs ({pendingJobs.length} pending · {jobs.length} total)</summary>
+          {jobs.slice(0, 15).map(job => <BackgroundJob key={job.job_id} job={job} />)}
+        </details>}
       </section>
-    </div>
+
+      <WorkReview onCoachDraft={onCoachDraft} sources={[
+        ...goals.filter(g => g.status !== 'completed').map(goal => ({ kind: 'goal' as const, source_id: goal.goal_id, title: goal.title })),
+        ...tasks.map(task => ({ kind: 'task' as const, source_id: task.request_id, title: task.title })),
+        ...workflows.map(plan => ({ kind: 'plan' as const, source_id: plan.run_id, title: plan.name })),
+      ]} />
+    </>}
   </div>;
 }

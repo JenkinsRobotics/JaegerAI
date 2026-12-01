@@ -168,6 +168,7 @@ def create_gateway_app(
     decision_digest_getter: Callable[[], dict[str, Any]] | None = None,
     efficiency_getter: Callable[[], dict[str, Any]] | None = None,
     autonomy_grants_handler: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
+    autonomy_subagents_handler: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
     on_approval_resolved: Callable[[str, str, str], None] | None = None,
 ) -> web.Application:
     """Create the standalone aiohttp Gateway + optional static WebUI application."""
@@ -3363,6 +3364,44 @@ def create_gateway_app(
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
         return web.json_response(res, status=200 if res.get("ok") else 400)
 
+    async def autonomy_subagents_get(_request: web.Request) -> web.Response:
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "subagents unavailable"}, status=501)
+        return web.json_response(await asyncio.to_thread(autonomy_subagents_handler, "list", {}))
+
+    async def autonomy_dispatch_post(request: web.Request) -> web.Response:
+        if not _is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Autonomous dispatch requires owner access."}, status=403)
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "subagents unavailable"}, status=501)
+        body = await _strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        try:
+            res = await asyncio.to_thread(autonomy_subagents_handler, "dispatch", body)
+        except (ValueError, RuntimeError, PermissionError) as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        return web.json_response(res, status=200 if res.get("ok") else 400)
+
+    async def autonomy_subagent_message_post(request: web.Request) -> web.Response:
+        if not _is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Subagent steering requires owner access."}, status=403)
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "subagents unavailable"}, status=501)
+        body = await _strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        agent_id = request.match_info["agent_id"]
+        try:
+            res = await asyncio.to_thread(
+                autonomy_subagents_handler,
+                "message",
+                {**body, "agent_id": agent_id},
+            )
+        except (ValueError, KeyError, RuntimeError, PermissionError) as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        return web.json_response(res, status=200 if res.get("ok") else 400)
+
     app.router.add_get("/health", health)
     app.router.add_get("/v1/chat/session", main_chat_session)
     app.router.add_post("/v1/chat/session", main_chat_session)
@@ -3482,6 +3521,9 @@ def create_gateway_app(
     app.router.add_get("/v1/autonomy/digest", autonomy_digest)
     app.router.add_get("/v1/autonomy/grants", autonomy_grants_get)
     app.router.add_post("/v1/autonomy/grants", autonomy_grants_post)
+    app.router.add_get("/v1/autonomy/subagents", autonomy_subagents_get)
+    app.router.add_post("/v1/autonomy/dispatch", autonomy_dispatch_post)
+    app.router.add_post("/v1/autonomy/subagents/{agent_id}/message", autonomy_subagent_message_post)
     app.router.add_post("/v1/system/idle-life", set_idle_life)
     app.router.add_post("/v1/system/estop", set_estop)
     app.router.add_get("/v1/cognition/state", get_cognition_state)
