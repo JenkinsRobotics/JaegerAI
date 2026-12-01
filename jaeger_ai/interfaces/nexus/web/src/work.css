@@ -159,3 +159,26 @@
 .work-flag { font-size: 12px; color: var(--aether-color-warning, var(--aether-color-accent)); font-weight: 500; }
 
 @container nexus-main (width < 760px) { .work-grid { grid-template-columns: minmax(0, 1fr); gap: 16px; } }
+
+/* Specialist roster & event-driven DAG task queue */
+.work-roster-strip { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 10px; }
+.work-bot-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 10px; border-radius: 999px;
+  border: 1px solid var(--aether-color-border-subtle);
+  background: var(--aether-color-bg-rail);
+  font-size: 12px; color: var(--aether-color-text);
+}
+.work-bot-chip.busy { border-color: var(--aether-color-accent); }
+.work-bot-spec { color: var(--aether-color-text-dim); font-size: 11.5px; }
+.work-queue-list { display: grid; gap: 6px; margin-top: 6px; }
+.work-queue-row {
+  padding: 9px 11px; border-radius: 10px;
+  border: 1px solid var(--aether-color-border-subtle);
+  background: var(--aether-color-bg-rail);
+  display: grid; gap: 5px;
+}
+.work-queue-row.live { border-color: var(--aether-color-accent); }
+.work-queue-row.needs-you { border-color: var(--aether-color-accent); background: var(--aether-color-bg-panel); }
+.work-queue-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
+.work-queue-note { margin: 0; font-size: 12px; color: var(--aether-color-text-dim); white-space: pre-wrap; }

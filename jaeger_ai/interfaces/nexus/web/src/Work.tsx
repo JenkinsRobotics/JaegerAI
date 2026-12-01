@@ -182,6 +182,49 @@ type DecisionDigest = {
   standing_grants?: StandingGrant[];
 };
 
+type BoardTaskItem = {
+  item_id: string;
+  title: string;
+  brief: string;
+  state: 'waiting' | 'ready' | 'working' | 'needs_person' | 'done' | 'failed' | 'cancelled';
+  human_status?: string;
+  needs?: string[];
+  for_bot?: string;
+  holder?: string;
+  attempts?: number;
+  question?: string;
+  later_at?: number | null;
+  later_note?: string;
+  result?: string;
+  priority?: number;
+  goal_id?: string;
+  updated_at?: number;
+};
+
+type SpecialistWorker = {
+  bot_id: string;
+  name: string;
+  specialty: string;
+  instructions?: string;
+  enabled?: boolean;
+  busy?: boolean;
+};
+
+type ScheduledCheckBack = {
+  check_id: string;
+  when_text: string;
+  due_at: number;
+  note: string;
+  status: string;
+};
+
+type AutonomyBoardState = {
+  ok: boolean;
+  items: BoardTaskItem[];
+  workers: SpecialistWorker[];
+  check_backs: ScheduledCheckBack[];
+};
+
 async function workRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, { ...init, cache: 'no-store' });
   const body = await response.json().catch(() => ({}));
@@ -307,6 +350,12 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
   const [autonomy, setAutonomy] = useState<CognitionState['autonomy'] | null>(null);
   const [autodream, setAutodream] = useState<AutoDreamState | null>(null);
   const [subagents, setSubagents] = useState<SubagentsState | null>(null);
+  const [boardState, setBoardState] = useState<AutonomyBoardState | null>(null);
+  const [boardTitle, setBoardTitle] = useState('');
+  const [boardBot, setBoardBot] = useState('');
+  const [answerDrafts, setAnswerDrafts] = useState<Record<string, string>>({});
+  const [newBotName, setNewBotName] = useState('');
+  const [newBotSpec, setNewBotSpec] = useState('');
   const [efficiency, setEfficiency] = useState<EfficiencyState | null>(null);
   const [digest, setDigest] = useState<DecisionDigest | null>(null);
   const [autoBusy, setAutoBusy] = useState(false);
@@ -330,7 +379,7 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
     const init = { signal: controller.signal };
     const query = session ? '?session_id=' + encodeURIComponent(session) : '';
     const poll = async () => {
-      const [g, t, w, j, board, cog, dream, subs, eff, dig] = await Promise.allSettled([
+      const [g, t, w, j, board, cog, dream, subs, eff, dig, dagBoard] = await Promise.allSettled([
         workRequest<{ goals: Goal[] }>('/v1/memory/goals', init),
         workRequest<{ running: Task[]; recent: Task[] }>('/v1/live/tasks' + query, init),
         workRequest<{ workflows: Workflow[] }>('/v1/workflows', init),
@@ -341,6 +390,7 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
         workRequest<SubagentsState>('/v1/autonomy/subagents', init),
         workRequest<EfficiencyState>('/v1/system/efficiency', init),
         workRequest<DecisionDigest>('/v1/autonomy/digest', init),
+        workRequest<AutonomyBoardState>('/v1/autonomy/board', init),
       ]);
       if (controller.signal.aborted) return;
       if (g.status === 'fulfilled') setGoals(g.value.goals);
@@ -353,6 +403,7 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
       if (subs.status === 'fulfilled') setSubagents(subs.value);
       if (eff.status === 'fulfilled') setEfficiency(eff.value);
       if (dig.status === 'fulfilled') setDigest(dig.value);
+      if (dagBoard.status === 'fulfilled') setBoardState(dagBoard.value);
       setFailures([
         board.status === 'rejected' ? 'Task board' : '',
         g.status === 'rejected' ? 'Goals' : '',
@@ -406,6 +457,71 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
       setGoals(current => current.map(item => (item.goal_id === updated.goal_id ? updated : item)));
       setRefresh(n => n + 1);
     } catch (error) { setSaveError((error as Error).message); }
+  }
+
+  async function addBoardTask() {
+    if (!boardTitle.trim() || dispatchBusy) return;
+    setDispatchBusy(true);
+    setAutoNotice('');
+    try {
+      await workRequest<{ ok: boolean }>('/v1/autonomy/board/items', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: boardTitle.trim(), brief: boardTitle.trim(), for_bot: boardBot, priority: 1 }),
+      });
+      setAutoNotice(`Queued "${boardTitle.trim().slice(0, 60)}" — dispatcher poked immediately.`);
+      setBoardTitle('');
+      setRefresh(n => n + 1);
+    } catch (error) {
+      setAutoNotice((error as Error).message);
+    } finally {
+      setDispatchBusy(false);
+    }
+  }
+
+  async function moveBoardTask(itemId: string, move: string, text?: string) {
+    setAutoNotice('');
+    try {
+      await workRequest<{ ok: boolean }>(`/v1/autonomy/board/items/${encodeURIComponent(itemId)}/move`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ move, text: text || '' }),
+      });
+      if (move === 'answer') {
+        setAnswerDrafts(prev => ({ ...prev, [itemId]: '' }));
+        setAutoNotice('Answered — worker resumed immediately.');
+      }
+      setRefresh(n => n + 1);
+    } catch (error) {
+      setAutoNotice((error as Error).message);
+    }
+  }
+
+  async function addSpecialistBot() {
+    if (!newBotName.trim() || !newBotSpec.trim()) return;
+    setAutoNotice('');
+    try {
+      await workRequest<{ ok: boolean }>('/v1/autonomy/workers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: newBotName.trim(), specialty: newBotSpec.trim() }),
+      });
+      setAutoNotice(`Added specialist "${newBotName.trim()}" to Jaeger's roster.`);
+      setNewBotName('');
+      setNewBotSpec('');
+      setRefresh(n => n + 1);
+    } catch (error) {
+      setAutoNotice((error as Error).message);
+    }
+  }
+
+  async function cancelCheckBack(checkId: string) {
+    try {
+      await workRequest<{ ok: boolean }>(`/v1/autonomy/check-backs/${encodeURIComponent(checkId)}/cancel`, { method: 'POST' });
+      setRefresh(n => n + 1);
+    } catch (error) {
+      setAutoNotice((error as Error).message);
+    }
   }
 
   async function dispatchWorker(payload: { task?: string; goal_id?: string; card_id?: string; role?: string; priority?: number }, label?: string) {
@@ -678,10 +794,165 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
     </nav>
 
     {section === 'mission' && <>
+      <section className="work-card work-fleet" aria-labelledby="work-board-title">
+        <div className="work-section-head">
+          <h2 id="work-board-title"><ListChecks size={17} aria-hidden="true" /> Specialist Team &amp; Live Task Queue</h2>
+          <span className="work-pill">Event-driven · auto-continue · check-back</span>
+        </div>
+
+        {(boardState?.workers?.length ?? 0) > 0 && (
+          <div className="work-roster-strip">
+            {boardState!.workers.map(bot => (
+              <div key={bot.bot_id} className={`work-bot-chip${bot.busy ? ' busy' : ''}`} title={bot.specialty}>
+                <span className={`work-dot${bot.busy ? ' live' : ''}`} aria-hidden="true" />
+                <strong>{bot.name}</strong>
+                <span className="work-bot-spec">{bot.busy ? 'Working' : bot.specialty.split(',')[0]}</span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <form
+          className="work-dispatch-bar"
+          onSubmit={e => {
+            e.preventDefault();
+            void addBoardTask();
+          }}
+        >
+          <input
+            aria-label="Add task to live queue"
+            placeholder="Add a concrete task — dispatches immediately to a free specialist (no 5m wait)…"
+            value={boardTitle}
+            onChange={e => setBoardTitle(e.target.value)}
+            maxLength={300}
+          />
+          <select aria-label="Assign specialist" value={boardBot} onChange={e => setBoardBot(e.target.value)}>
+            <option value="">Auto specialist</option>
+            {(boardState?.workers || []).map(bot => (
+              <option key={bot.bot_id} value={bot.bot_id}>{bot.name}</option>
+            ))}
+          </select>
+          <button type="submit" className="ghost" disabled={dispatchBusy || !boardTitle.trim()}>
+            <Rocket size={13} aria-hidden="true" /> Queue &amp; Run
+          </button>
+        </form>
+
+        {(() => {
+          const allItems = boardState?.items || [];
+          const needsYou = allItems.filter(it => it.state === 'needs_person');
+          const openItems = allItems.filter(it => it.state === 'working' || it.state === 'ready' || it.state === 'waiting');
+          const settledItems = allItems.filter(it => it.state === 'done' || it.state === 'failed' || it.state === 'cancelled');
+          return (
+            <>
+              {needsYou.map(it => (
+                <article key={it.item_id} className="work-queue-row needs-you">
+                  <div className="work-queue-top">
+                    <span className="work-status" data-status="needs_person">Needs you</span>
+                    <strong>{it.title}</strong>
+                    {it.holder ? <span className="work-pill">{it.holder}</span> : null}
+                  </div>
+                  {it.question && <p className="work-queue-note">{it.question}</p>}
+                  <form
+                    className="work-steer-bar"
+                    onSubmit={e => {
+                      e.preventDefault();
+                      if ((answerDrafts[it.item_id] || '').trim()) void moveBoardTask(it.item_id, 'answer', answerDrafts[it.item_id]);
+                    }}
+                  >
+                    <input
+                      aria-label={`Answer ${it.title}`}
+                      placeholder="Reply to unblock and resume this worker immediately…"
+                      value={answerDrafts[it.item_id] || ''}
+                      onChange={e => setAnswerDrafts(prev => ({ ...prev, [it.item_id]: e.target.value }))}
+                    />
+                    <button type="submit" className="work-mini-btn" disabled={!(answerDrafts[it.item_id] || '').trim()}>
+                      <Send size={11} aria-hidden="true" /> Answer &amp; Resume
+                    </button>
+                    <button type="button" className="work-mini-btn" onClick={() => void moveBoardTask(it.item_id, 'cancel')}>Cancel</button>
+                  </form>
+                </article>
+              ))}
+
+              {openItems.length > 0 && (
+                <div className="work-queue-list">
+                  {openItems.map(it => (
+                    <div key={it.item_id} className={`work-queue-row${it.state === 'working' && !it.later_at ? ' live' : ''}`}>
+                      <div className="work-queue-top">
+                        <span className="work-status" data-status={it.state}>{it.human_status || it.state}</span>
+                        <strong>{it.title}</strong>
+                        {it.for_bot && !it.holder ? <span className="work-pill">{it.for_bot}</span> : null}
+                        {(it.needs?.length ?? 0) > 0 && it.state === 'waiting' ? <span className="work-pill">waiting on {it.needs!.length}</span> : null}
+                        <div className="work-actions" style={{ marginInlineStart: 'auto' }}>
+                          <button type="button" className="work-mini-btn" onClick={() => void moveBoardTask(it.item_id, 'done', 'Marked done by owner')}>Done</button>
+                          <button type="button" className="work-mini-btn" onClick={() => void moveBoardTask(it.item_id, 'cancel')}>Stop</button>
+                        </div>
+                      </div>
+                      {it.later_note && <p className="work-queue-note">Check-back note: {it.later_note}</p>}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {openItems.length === 0 && needsYou.length === 0 && (
+                <p className="work-empty" style={{ margin: '4px 0 6px' }}>
+                  Queue is clear. Add a task above or tell Jaeger in chat to split a project across specialists.
+                </p>
+              )}
+
+              {settledItems.length > 0 && (
+                <details className="work-subblock" style={{ marginTop: 8 }}>
+                  <summary>Settled tasks ({settledItems.length})</summary>
+                  <div className="work-queue-list" style={{ marginTop: 6 }}>
+                    {settledItems.slice(0, 12).map(it => (
+                      <div key={it.item_id} className="work-queue-row">
+                        <div className="work-queue-top">
+                          <span className="work-status" data-status={it.state}>{it.human_status || it.state}</span>
+                          <strong>{it.title}</strong>
+                          <button type="button" className="work-mini-btn" style={{ marginInlineStart: 'auto' }} onClick={() => void moveBoardTask(it.item_id, 'reopen')}>Reopen</button>
+                        </div>
+                        {it.result && <p className="work-queue-note">{it.result.slice(0, 260)}</p>}
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
+            </>
+          );
+        })()}
+
+        {(boardState?.check_backs?.length ?? 0) > 0 && (
+          <div className="work-subblock" style={{ marginTop: 8 }}>
+            <div className="work-recent-label">Scheduled Check-Backs ({boardState!.check_backs.length})</div>
+            {boardState!.check_backs.map(cb => (
+              <div key={cb.check_id} className="work-queue-row">
+                <div className="work-queue-top">
+                  <span className="work-pill">{cb.when_text}</span>
+                  <span>{cb.note}</span>
+                  <button type="button" className="work-mini-btn" style={{ marginInlineStart: 'auto' }} onClick={() => void cancelCheckBack(cb.check_id)}>Cancel</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <details className="work-subblock" style={{ marginTop: 8 }}>
+          <summary>+ Add custom specialist to roster</summary>
+          <form
+            className="work-dispatch-bar"
+            style={{ marginTop: 8 }}
+            onSubmit={e => { e.preventDefault(); void addSpecialistBot(); }}
+          >
+            <input aria-label="Specialist name" placeholder="Name (e.g. Video Engineer)" value={newBotName} onChange={e => setNewBotName(e.target.value)} maxLength={60} />
+            <input aria-label="Specialist specialty" placeholder="Specialty (e.g. Wan 2.1, LTX-2.5 & ComfyUI renders)" value={newBotSpec} onChange={e => setNewBotSpec(e.target.value)} maxLength={200} />
+            <button type="submit" className="ghost" disabled={!newBotName.trim() || !newBotSpec.trim()}>Add Specialist</button>
+          </form>
+        </details>
+      </section>
+
       <section className="work-card work-fleet" aria-labelledby="work-fleet-title">
         <div className="work-section-head">
           <h2 id="work-fleet-title"><Bot size={17} aria-hidden="true" /> Live Subagent Workers ({runningWorkers} running · {liveAgents.length} recent)</h2>
-          <span className="work-pill">28-step bursts · live steering</span>
+          <span className="work-pill">Continuous fleet · live steering</span>
         </div>
 
         <form
@@ -699,10 +970,10 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
             maxLength={4000}
           />
           <select aria-label="Worker role" value={dispatchRole} onChange={e => setDispatchRole(e.target.value)}>
-            <option value="autonomous_worker">Autonomous Worker</option>
-            <option value="engineer">Engineer</option>
-            <option value="researcher">Researcher</option>
-            <option value="studio">Studio / Video</option>
+            <option value="autonomous_worker">Auto Worker</option>
+            {(boardState?.workers || []).map(bot => (
+              <option key={bot.bot_id} value={bot.bot_id}>{bot.name}</option>
+            ))}
           </select>
           <button type="submit" className="ghost" disabled={dispatchBusy || !dispatchTask.trim()}>
             <Rocket size={13} aria-hidden="true" /> {dispatchBusy ? 'Launching…' : 'Dispatch Worker'}

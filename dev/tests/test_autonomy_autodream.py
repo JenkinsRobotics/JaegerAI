@@ -357,3 +357,61 @@ def test_nonblocking_autonomous_worker_saves_dossier_and_exposes_live_chat_conte
         assert "100.78.245.49" in tail_done
     finally:
         rt.close()
+
+
+def test_chief_of_staff_task_board_roster_and_check_backs_wired_in_gateway(tmp_path: Path) -> None:
+    """Gateway exposes Chief of Staff tools, DAG TaskBoard HTTP actions, specialist roster, and live chat visibility."""
+    from jaeger_gateway.runtime import ModularGatewayRuntime
+
+    rt = ModularGatewayRuntime(workspace=tmp_path, state_dir=tmp_path / "state")
+    try:
+        tool_names = {str(t.get("name")) for t in rt.tools.list_tools(limit=500)}
+        for expected in (
+            "coordinate_bots",
+            "assignment_status",
+            "task_board_add",
+            "task_board_list",
+            "task_board_update",
+            "check_back",
+            "list_check_backs",
+            "cancel_check_back",
+            "list_workers",
+            "create_worker",
+        ):
+            assert expected in tool_names, f"Missing tool: {expected}"
+
+        # Add DAG items through HTTP handler
+        add_res = rt._autonomy_subagents_http(  # noqa: SLF001
+            "board_add",
+            {
+                "items": [
+                    {"key": "s1", "title": "Submit Wan 2.1 smoke render", "for_bot": "ops", "priority": 1},
+                    {"key": "s2", "title": "Verify downloaded MP4", "needs": ["s1"], "for_bot": "coder", "priority": 1},
+                ]
+            },
+        )
+        assert add_res["ok"] is True
+        assert len(add_res["items"]) == 2
+        assert add_res["items"][0]["state"] == "ready"
+        assert add_res["items"][1]["state"] == "waiting"
+
+        # Add custom specialist + verify board_list exposes workers & items
+        w_res = rt._autonomy_subagents_http(  # noqa: SLF001
+            "workers_upsert",
+            {"name": "Video Engineer", "specialty": "Wan 2.1 and LTX-2.5 pipelines"},
+        )
+        assert w_res["ok"] is True
+        assert w_res["worker"]["bot_id"] == "video-engineer"
+
+        bl = rt._autonomy_subagents_http("board_list", {})  # noqa: SLF001
+        assert bl["ok"] is True
+        assert len(bl["items"]) == 2
+        assert any(w["bot_id"] == "video-engineer" for w in bl["workers"])
+
+        # Live chat tail surfaces open Task Board items & scheduled check-backs
+        rt.check_backs.schedule(when="in 10 minutes", note="Poll ComfyUI prompt 3414f342")
+        tail = rt._volatile_turn_tail("sess_jaeger_chat", "status")  # noqa: SLF001
+        assert "Submit Wan 2.1 smoke render" in tail
+        assert "Poll ComfyUI prompt 3414f342" in tail
+    finally:
+        rt.close()
