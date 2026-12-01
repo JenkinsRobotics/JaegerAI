@@ -1397,6 +1397,7 @@ class ModularGatewayRuntime:
             parent_id=MAIN_CHAT_SESSION_ID,
             max_steps=step_budget,
             goal_id=goal_id,
+            title=title,
             is_autonomous=True,
         )
         self._subagent_meta[agent_id] = {
@@ -1852,6 +1853,7 @@ class ModularGatewayRuntime:
         timeout_s: float = 90.0,
         max_steps: int = 28,
         goal_id: str = "",
+        title: str = "",
     ) -> dict[str, Any]:
         if self.governor.snapshot().get("estop_active"):
             raise RuntimeError("Subagent delegation blocked while E-Stop is active.")
@@ -1885,6 +1887,7 @@ class ModularGatewayRuntime:
             parent_id=parent_id,
             max_steps=max(4, min(int(max_steps), 40)),
             goal_id=goal_id,
+            title=title or clean_task.splitlines()[0][:140],
             is_autonomous=False,
             on_complete=_on_done,
         )
@@ -2013,6 +2016,7 @@ class ModularGatewayRuntime:
             wait=False,
             max_steps=28,
             goal_id=target_gid,
+            title=resolved_title.splitlines()[0][:140],
         )
         return {"ok": True, "dispatched": True, "goal_id": target_gid, **res}
 
@@ -8616,7 +8620,7 @@ class ModularGatewayRuntime:
                 active_subagents += 1
             read_only = bool(meta.get("read_only"))
             role = str(sub.get("role") or meta.get("role") or "worker")
-            task = str(sub.get("task") or meta.get("task") or "")
+            task = str(sub.get("title") or sub.get("task") or meta.get("task") or "")
             low_task = task.lower()
             zone = "studio" if any(k in low_task for k in ("video", "teaser", "youtube", "render", "ltx", "wan")) else (
                 "research" if "research" in role else "engineering"

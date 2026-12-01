@@ -188,6 +188,7 @@ class SubagentOrchestrator:
         parent_id: str = "coordinator",
         max_steps: int = 24,
         goal_id: str = "",
+        title: str = "",
         is_autonomous: bool = False,
         on_complete: Callable[[Mapping[str, Any]], None] | None = None,
     ) -> str:
@@ -203,10 +204,15 @@ class SubagentOrchestrator:
         self._profiles[child_id] = effective
         live_mb = self._mailbox_factory() if self._mailbox_factory is not None else None
         now = time.time()
+        clean_title = " ".join(str(title or "").split()).strip()[:160]
+        if not clean_title:
+            first_line = str(task or "").strip().splitlines()[0] if str(task or "").strip() else role
+            clean_title = first_line[:160]
         with self._lock:
             self._agents[child_id] = {
                 "agent_id": child_id,
                 "role": role,
+                "title": clean_title,
                 "task": str(task or "")[:300],
                 "parent_id": parent_id,
                 "goal_id": goal_id,

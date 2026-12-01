@@ -106,6 +106,7 @@ type AutoDreamState = {
 type SubagentRecord = {
   agent_id: string;
   role: string;
+  title?: string;
   task: string;
   parent_id?: string;
   goal_id?: string;
@@ -199,6 +200,24 @@ function relTime(ts?: number | null): string {
   if (diff < 3600) return `${Math.round(diff / 60)}m ago`;
   if (diff < 86400) return `${Math.round(diff / 3600)}h ago`;
   return `${Math.round(diff / 86400)}d ago`;
+}
+
+function shortAgentTag(agentId: string): string {
+  const parts = String(agentId || '').split('_');
+  const tail = parts[parts.length - 1] || agentId;
+  return '#' + tail.slice(0, 6);
+}
+
+function humanWorkerTitle(agent: SubagentRecord): string {
+  if (agent.title && agent.title.trim()) return agent.title.trim();
+  const raw = String(agent.task || '').trim();
+  const first = raw.split('\n')[0] || '';
+  const burst = first.match(/^Autonomous execution burst on [^:]+:\s*(.+)$/i);
+  if (burst) return burst[1].trim();
+  if (first.startsWith('Immediate autonomous work dispatch')) {
+    return (raw.split('\n')[1] || first).trim().slice(0, 120);
+  }
+  return first.slice(0, 120) || agent.role.replaceAll('_', ' ');
 }
 
 function BackgroundJob({ job }: { job: Job }) {
@@ -695,48 +714,66 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
             No workers spawned yet since Gateway boot. Click <strong>Run Worker</strong> on any Goal or Board card below, or dispatch one above.
           </p>
         ) : (
-          <div className="work-fleet-grid">
-            {liveAgents.slice(0, 8).map(agent => {
-              const isRunning = agent.status === 'running';
-              return <article key={agent.agent_id} className={`work-worker${isRunning ? ' running' : ''}`}>
-                <header>
-                  <span className={`work-dot${isRunning ? ' live' : ''}`} aria-hidden="true" />
-                  <strong>{agent.role.replaceAll('_', ' ')}</strong>
-                  <code className="work-agent-id">{agent.agent_id}</code>
-                  <Status value={agent.status} />
-                </header>
-                <p className="work-worker-task">{agent.task}</p>
-                <div className="work-meta">
-                  <span>
-                    {agent.goal_id ? `Goal: ${agent.goal_id} · ` : ''}
-                    {agent.steps ? `${agent.steps} steps · ` : ''}
-                    {isRunning ? `started ${relTime(agent.started_at)}` : `finished ${relTime(agent.finished_at || agent.started_at)}`}
-                  </span>
-                </div>
-                {agent.summary && !isRunning && <p className="work-worker-summary">{agent.summary.slice(0, 220)}</p>}
-                {agent.error && <p className="work-flag">{agent.error}</p>}
-                {isRunning && (
-                  <form
-                    className="work-steer-bar"
-                    onSubmit={e => { e.preventDefault(); void steerWorker(agent.agent_id, 'steer'); }}
-                  >
-                    <input
-                      aria-label={`Steer ${agent.agent_id}`}
-                      placeholder="Send live mid-run instruction to this worker…"
-                      value={steerDrafts[agent.agent_id] || ''}
-                      onChange={e => setSteerDrafts(prev => ({ ...prev, [agent.agent_id]: e.target.value }))}
-                    />
-                    <button type="submit" className="work-mini-btn" disabled={!(steerDrafts[agent.agent_id] || '').trim()}>
-                      <Send size={11} aria-hidden="true" /> Steer
-                    </button>
-                    <button type="button" className="work-mini-btn" onClick={() => void steerWorker(agent.agent_id, 'abort')}>
-                      <Square size={11} aria-hidden="true" /> Stop
-                    </button>
-                  </form>
-                )}
-              </article>;
-            })}
-          </div>
+          <>
+            {liveAgents.filter(a => a.status === 'running').length > 0 && (
+              <div className="work-fleet-grid">
+                {liveAgents.filter(a => a.status === 'running').map(agent => (
+                  <article key={agent.agent_id} className="work-worker running">
+                    <header>
+                      <span className="work-dot live" aria-hidden="true" />
+                      <strong className="work-worker-title">{humanWorkerTitle(agent)}</strong>
+                      <Status value="running" />
+                    </header>
+                    <div className="work-meta">
+                      <span>
+                        {agent.role.replaceAll('_', ' ')} · <code>{shortAgentTag(agent.agent_id)}</code> · started {relTime(agent.started_at)}
+                      </span>
+                    </div>
+                    <form
+                      className="work-steer-bar"
+                      onSubmit={e => { e.preventDefault(); void steerWorker(agent.agent_id, 'steer'); }}
+                    >
+                      <input
+                        aria-label={`Steer ${agent.agent_id}`}
+                        placeholder="Send live mid-run instruction to this worker…"
+                        value={steerDrafts[agent.agent_id] || ''}
+                        onChange={e => setSteerDrafts(prev => ({ ...prev, [agent.agent_id]: e.target.value }))}
+                      />
+                      <button type="submit" className="work-mini-btn" disabled={!(steerDrafts[agent.agent_id] || '').trim()}>
+                        <Send size={11} aria-hidden="true" /> Steer
+                      </button>
+                      <button type="button" className="work-mini-btn" onClick={() => void steerWorker(agent.agent_id, 'abort')}>
+                        <Square size={11} aria-hidden="true" /> Stop
+                      </button>
+                    </form>
+                  </article>
+                ))}
+              </div>
+            )}
+
+            {liveAgents.filter(a => a.status !== 'running').length > 0 && (
+              <div className="work-recent-runs">
+                <div className="work-recent-label">Recent Worker Runs ({liveAgents.filter(a => a.status !== 'running').length})</div>
+                {liveAgents.filter(a => a.status !== 'running').slice(0, 6).map(agent => (
+                  <details key={agent.agent_id} className="work-run-row">
+                    <summary>
+                      <span className={`work-dot${agent.status === 'completed' ? ' live' : ''}`} aria-hidden="true" />
+                      <span className="work-run-title">{humanWorkerTitle(agent)}</span>
+                      <span className="work-pill">{agent.role.replaceAll('_', ' ')}</span>
+                      {agent.steps ? <span className="work-act-time">{agent.steps} steps</span> : null}
+                      <span className="work-act-time">{relTime(agent.finished_at || agent.started_at)}</span>
+                      <Status value={agent.status} />
+                    </summary>
+                    <div className="work-run-detail">
+                      {agent.summary && <p>{agent.summary}</p>}
+                      {agent.error && <p className="work-flag">{agent.error}</p>}
+                      {!agent.summary && !agent.error && <p className="work-empty">No detailed output recorded.</p>}
+                    </div>
+                  </details>
+                ))}
+              </div>
+            )}
+          </>
         )}
 
         {workerInbox.length > 0 && (

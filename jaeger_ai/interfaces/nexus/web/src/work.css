@@ -58,19 +58,29 @@
   border: 1px solid var(--aether-color-border-control); border-radius: 8px;
   padding: 7px 9px; background: var(--aether-color-bg-panel); color: inherit; font: inherit; font-size: 12.5px;
 }
-.work-fleet-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 10px; }
+.work-fleet-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 10px; margin-bottom: 10px; }
 .work-worker {
-  padding: 10px 12px; border-radius: 10px;
+  padding: 11px 13px; border-radius: 10px;
   border: 1px solid var(--aether-color-border-subtle);
   background: var(--aether-color-bg-panel);
-  display: grid; gap: 5px;
+  display: grid; gap: 6px; min-width: 0;
 }
 .work-worker.running { border-color: var(--aether-color-accent); }
-.work-worker header { display: flex; align-items: center; gap: 6px; font-size: 12.5px; }
-.work-worker header strong { text-transform: capitalize; }
-.work-agent-id { font-size: 10.5px; color: var(--aether-color-text-dim); margin-inline-end: auto; }
-.work-worker-task { margin: 0; font-size: 12.5px; color: var(--aether-color-text); line-height: 1.35; }
-.work-worker-summary { margin: 2px 0 0; font-size: 11.5px; color: var(--aether-color-text-dim); line-height: 1.35; }
+.work-worker header { display: flex; align-items: center; gap: 7px; font-size: 13px; min-width: 0; }
+.work-worker-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.work-recent-runs { display: grid; gap: 5px; margin-top: 6px; }
+.work-recent-label { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--aether-color-text-dim); margin-bottom: 2px; }
+.work-run-row {
+  padding: 7px 10px; border-radius: 8px;
+  border: 1px solid var(--aether-color-border-subtle);
+  background: var(--aether-color-bg-panel);
+  font-size: 12.5px;
+}
+.work-run-row summary { display: flex; align-items: center; gap: 8px; cursor: pointer; min-width: 0; list-style: none; }
+.work-run-row summary::-webkit-details-marker { display: none; }
+.work-run-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.work-run-detail { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--aether-color-border-subtle); font-size: 12px; color: var(--aether-color-text-dim); }
+.work-run-detail p { margin: 0; white-space: pre-wrap; }
 .work-steer-bar { display: flex; gap: 5px; margin-top: 4px; }
 .work-steer-bar input {
   flex: 1; min-width: 0;
