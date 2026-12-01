@@ -81,8 +81,10 @@ from .provider_telemetry import (
     ModelUsageLedger,
     RateLimitSnapshot,
     estimate_model_pricing,
+    evaluate_route_governance,
     fetch_ollama_cloud_telemetry,
     fetch_openrouter_telemetry,
+    is_quiet_hour,
     parse_rate_limit_headers,
 )
 from .providers import (
@@ -175,6 +177,7 @@ __all__ = [
     "discover_local_models",
     "estimate_model_pricing",
     "evaluate_recipe_fit",
+    "evaluate_route_governance",
     "fetch_ollama_cloud_telemetry",
     "fetch_openrouter_telemetry",
     "get_cached_llamacpp_scorer",
@@ -183,6 +186,7 @@ __all__ = [
     "install_local_model",
     "is_apple_silicon",
     "is_cloud_model_id",
+    "is_quiet_hour",
     "list_resident_local_models",
     "llamacpp_available",
     "load_secrets_into_env",

@@ -561,3 +561,59 @@ def test_agent_loop_caps_file_mutations_within_one_model_step(tmp_path: Path) ->
 
     assert out["content"] == "Stopped after the bounded writes."
     assert executions == ["note0.txt", "note1.txt"]
+
+
+def test_agent_loop_accumulates_model_usage_across_steps(tmp_path: Path) -> None:
+    tools = ToolRegistry(workspace=tmp_path, policy=PolicyEngine(), sandbox=UnconfinedSandbox())
+    tools.register(ToolSpec(
+        name="ping",
+        description="Ping.",
+        schema={"properties": {}},
+        handler=lambda _args: ToolResult("ping", True, "pong"),
+        tier="read_only",
+        read_only=True,
+    ))
+    model = ReplayModel([
+        {
+            "content": "",
+            "tool_calls": [{"id": "c1", "name": "ping", "arguments": {}}],
+            "usage": {"prompt_tokens": 1200, "completion_tokens": 35, "cache_read_tokens": 800},
+        },
+        {
+            "content": "Pong confirmed.",
+            "usage": {"prompt_tokens": 1450, "completion_tokens": 20, "cache_read_tokens": 1200},
+        },
+    ])
+    loop = AgentLoop(model=model, tools=tools, session_id="s-usage")
+
+    out = loop.run_turn("Ping now")
+    assert out["verdict"] == TurnVerdict.COMPLETE.value
+    assert out["usage"] == {
+        "prompt_tokens": 2650,
+        "completion_tokens": 55,
+        "cache_read_tokens": 2000,
+        "model_calls": 2,
+    }
+
+
+def test_prune_stale_tool_outputs_keeps_recent_verbatim_and_compacts_older() -> None:
+    msgs = [{"role": "user", "content": "Run checks"}]
+    for i in range(6):
+        msgs.append({
+            "role": "tool",
+            "name": f"tool_{i}",
+            "tool_call_id": f"call_{i}",
+            "content": f"HEAD_{i}_" + ("x" * 4000) + f"_TAIL_{i}",
+        })
+    pruned = AgentLoop._prune_stale_tool_outputs(msgs, keep_recent=4, max_old_chars=1600)
+    # First 2 stale tool outputs compacted with head & tail intact
+    for idx in (1, 2):
+        assert "[earlier tool output compacted:" in pruned[idx]["content"]
+        assert f"HEAD_{idx - 1}_" in pruned[idx]["content"]
+        assert f"_TAIL_{idx - 1}" in pruned[idx]["content"]
+        assert len(pruned[idx]["content"]) < 1600
+    # Last 4 tool outputs remain verbatim
+    for idx in (3, 4, 5, 6):
+        assert pruned[idx]["content"] == msgs[idx]["content"]
+
+

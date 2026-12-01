@@ -2,8 +2,8 @@
 // tool calls folded under a reply, one composer at the bottom) and fitted to the Gateway, which takes text only.
 // Swift counterparts here: files.pick (＋), clipboard.read with ClipboardPreview, mic.start/stop, tts.speak (Read aloud).
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { Bookmark, Check, CheckCircle2, Copy, Loader2, Pencil, Plus, Square, Volume2, X, XCircle } from 'lucide-react';
-import type { Chat as ChatState, Message, Tool } from './chat.ts';
+import { Bookmark, Check, CheckCircle2, Copy, Download, ExternalLink, Loader2, Pencil, Plus, Square, Volume2, X, XCircle } from 'lucide-react';
+import type { Chat as ChatState, MediaItem, Message, Tool } from './chat.ts';
 import { useMemo } from 'react';
 import { TopicRail } from './TopicRail.tsx';
 import { resolveCheckpoints, type Topic } from './topics.ts';
@@ -59,7 +59,11 @@ function shortPath(raw: unknown): string {
 function describeTool(t: Tool): { label: string; target: string } {
   if (t.thinking) {
     const clean = (t.detail ?? '').replace(/\s+/g, ' ').trim();
-    const tail = clean.length > 120 ? `…${clean.slice(-118)}` : clean;
+    if (t.note) {
+      const snippet = clean.length > 180 ? `${clean.slice(0, 178)}…` : clean;
+      return { label: 'Update', target: snippet };
+    }
+    const tail = clean.length > 140 ? `…${clean.slice(-138)}` : clean;
     return { label: 'Reasoning', target: tail };
   }
   const args = parseDetailObj(t.detail);
@@ -124,11 +128,11 @@ function LiveProgress({ m, status }: { m?: Message; status: string }) {
   const completedCount = actionSteps.filter(t => t.phase === 'completed').length;
 
   let headline = status || 'Working';
-  if (m?.text && m.open) {
-    headline = 'Drafting reply…';
-  } else if (running) {
+  if (running) {
     const desc = describeTool(running);
     headline = desc.target ? `${desc.label} · ${desc.target}` : `${desc.label}…`;
+  } else if (m?.text && m.open) {
+    headline = 'Drafting reply…';
   } else if (latestThinking && !actionSteps.length) {
     headline = 'Thinking…';
   } else if (status === 'Thinking' || status === 'Ready') {
@@ -194,7 +198,7 @@ function Tools({ m, status }: { m: Message; status?: string }) {
       <summary className="activity-heading">Activity · {m.tools.length} {m.tools.length === 1 ? 'step' : 'steps'}</summary>
       <ul>{m.tools.map((t, i) => {
         if (t.thinking) return <li key={i}><details className="reason-step">
-          <summary>Reasoning</summary><pre>{t.detail}</pre>
+          <summary>{t.note ? 'Step note' : 'Reasoning'}</summary><pre>{t.detail}</pre>
         </details></li>;
         const icon = /file|directory/.test(t.name) ? 'folder' : /browser|search/.test(t.name) ? 'link' : 'tools';
         const desc = describeTool(t);
@@ -287,6 +291,57 @@ function UserMessage({ m, index, pinned, onEdit, onPin }: { m: Message; index: n
   );
 }
 
+function formatMediaSize(bytes?: number): string {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes <= 0) return '';
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} B`;
+}
+
+function ReplyMedia({ items }: { items?: MediaItem[] }) {
+  if (!items?.length) return null;
+  return (
+    <div className="reply-media">
+      {items.map((item, idx) => {
+        const label = item.caption || item.title || item.name || item.kind;
+        const sizeLabel = formatMediaSize(item.sizeBytes);
+        const dlHref = `${item.url}${item.url.includes('?') ? '&' : '?'}download=1`;
+        return (
+          <figure key={`${item.url}-${idx}`} className={`reply-media-card reply-media-${item.kind}`}>
+            {item.kind === 'video' ? (
+              <video controls playsInline preload="metadata" src={item.url}>
+                Your browser does not support inline video playback.
+              </video>
+            ) : item.kind === 'audio' ? (
+              <audio controls preload="metadata" src={item.url} />
+            ) : (
+              <a className="reply-media-img-link" href={item.url} target="_blank" rel="noreferrer" title="Open full image">
+                <img src={item.url} alt={label} loading="lazy" />
+              </a>
+            )}
+            <figcaption className="reply-media-foot">
+              <span className="reply-media-caption" title={label}>
+                {label}
+                {sizeLabel ? <small className="reply-media-size"> · {sizeLabel}</small> : null}
+              </span>
+              <span className="reply-media-actions">
+                <a className="reply-media-btn" href={item.url} target="_blank" rel="noreferrer" title="Open in new tab">
+                  <ExternalLink size={13} aria-hidden="true" />
+                  <span>Open</span>
+                </a>
+                <a className="reply-media-btn" href={dlHref} download={item.name || true} title="Download">
+                  <Download size={13} aria-hidden="true" />
+                  <span>Save</span>
+                </a>
+              </span>
+            </figcaption>
+          </figure>
+        );
+      })}
+    </div>
+  );
+}
+
 function Reply({ m, index, status, onReadAloud, onStopRead }: { m: Message; index: number; status?: string; onReadAloud?: (text: string) => Promise<void>; onStopRead?: () => void }) {
   const [copied, setCopied] = useState(false);
   const [readState, setReadState] = useState<'idle' | 'loading' | 'playing'>('idle');
@@ -326,6 +381,7 @@ function Reply({ m, index, status, onReadAloud, onStopRead }: { m: Message; inde
         <ReplyMarkdown text={shown(m.text)} streaming={m.open} />
         {m.open ? <span className="caret" aria-hidden="true" /> : null}
       </div> : null}
+      <ReplyMedia items={m.media} />
       {!m.open && <FileChanges tools={m.tools} />}
       {!m.open && m.text ? <div className="reply-row">
         <button type="button" className="copy" title="Copy reply" onClick={copy}>

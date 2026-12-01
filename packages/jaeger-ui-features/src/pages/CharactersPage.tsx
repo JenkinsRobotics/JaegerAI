@@ -10,6 +10,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  Sparkles,
   Trash2,
   Upload,
   Users,
@@ -450,6 +451,22 @@ export function CharactersPage({
       await refresh();
     } catch {
       setErrorMsg(`Could not remove ${card.name}.`);
+    }
+  };
+
+  const promoteToAvatarPack = async (card: CharacterCardItem) => {
+    setErrorMsg("");
+    setNotice("");
+    try {
+      const res = await fetch(`${baseUrl}/v1/characters/${encodeURIComponent(card.character_id)}/promote-pack`, {
+        method: "POST",
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || "promote failed");
+      setNotice(`Promoted ${card.name} to canonical avatar/v1 pack (${data.adapter}) at ${data.pack_dir}.`);
+      await refresh();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : `Could not promote ${card.name} to an avatar pack.`);
     }
   };
 
@@ -1152,6 +1169,17 @@ export function CharactersPage({
 
                         <div className="jg-mh-store-card-foot">
                           <div className="jg-models-row-actions">
+                            {!card.avatar_pack && (
+                              <button
+                                type="button"
+                                className="jg-btn jg-btn-sm"
+                                title="Promote to a canonical avatar/v1 pack so it works across Chat, Avatars, and JaegerAvatar"
+                                onClick={() => void promoteToAvatarPack(card)}
+                              >
+                                <Sparkles size={12} aria-hidden="true" />
+                                <span>Promote to Avatar</span>
+                              </button>
+                            )}
                             <button
                               type="button"
                               className="jg-btn jg-btn-sm"
@@ -1160,7 +1188,7 @@ export function CharactersPage({
                             >
                               <Download size={12} aria-hidden="true" />
                             </button>
-                            {card.source !== "vrm_pack" && (
+                            {card.source !== "vrm_pack" && card.source !== "avatar_pack" && (
                               <button
                                 type="button"
                                 className="jg-btn jg-btn-sm"

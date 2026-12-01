@@ -52,12 +52,20 @@ def _port_open(port: int, host: str = '127.0.0.1', timeout: float = 0.4) -> bool
         return False
 
 
-def _gateway_healthy(url: str) -> bool:
+def _gateway_healthy(url: str, timeout: float = 2.0) -> bool:
     try:
-        with urllib.request.urlopen(url.rstrip('/') + '/health', timeout=1.0) as r:  # noqa: S310 (loopback)
+        with urllib.request.urlopen(url.rstrip('/') + '/health', timeout=timeout) as r:  # noqa: S310 (loopback)
             return r.status == 200
     except OSError:
         return False
+
+
+def _gateway_host_port(url: str) -> tuple[str, int]:
+    from urllib.parse import urlparse
+    parsed = urlparse(url)
+    host = parsed.hostname or '127.0.0.1'
+    port = int(parsed.port or (443 if parsed.scheme == 'https' else 33418))
+    return host, port
 
 
 def rotate_logs(max_bytes: int = MAX_LOG_BYTES) -> list[str]:
@@ -123,7 +131,10 @@ class StackSupervisor:
         with self._lock:
             if self._gateway_proc is not None and self._gateway_proc.poll() is None:
                 return True
-            if _gateway_healthy(self.gateway_url):
+            gw_host, gw_port = _gateway_host_port(self.gateway_url)
+            if _gateway_healthy(self.gateway_url) or _port_open(gw_port, gw_host):
+                # Avoid spawning a duplicate Gateway that crash-loops with EADDRINUSE (:33418)
+                self._gateway_proc = None
                 self._adopted_gateway = True
                 return True
             LOG_DIR.mkdir(parents=True, exist_ok=True)
@@ -134,8 +145,12 @@ class StackSupervisor:
                     pass
             log_path = LOG_DIR / 'gateway.log'
             self._gateway_log_fh = log_path.open('ab')
+            base_env = {
+                k: v for k, v in os.environ.items()
+                if k not in ('PYTHONHOME', '__PYVENV_LAUNCHER__')
+            }
             env = {
-                **os.environ,
+                **base_env,
                 'PYTHONDONTWRITEBYTECODE': '1',
                 'PYTHONUNBUFFERED': '1',
                 'JAEGER_INSTALL_ROOT': str(REPO_ROOT),

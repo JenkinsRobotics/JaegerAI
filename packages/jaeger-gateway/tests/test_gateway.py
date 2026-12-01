@@ -1663,3 +1663,169 @@ async def test_stop_during_provider_stream_preserves_next_queued_turn(tmp_path: 
     finally:
         release.set()
         runtime.close()
+
+
+def test_recover_interrupted_runs_sweeps_orphaned_queued_and_telemetry_uses_real_usage(tmp_path: Path) -> None:
+    from jaeger_gateway import GatewayStore, ModularGatewayRuntime
+
+    store = GatewayStore(tmp_path / "state" / "gateway_state.sqlite3")
+    sid = store.main_chat_session()["session_id"]
+    req, _ = store.admit_request(sid, "Orphaned queued prompt", request_id="req_orphaned_q1")
+    assert req["status"] == "queued"
+    store.set_session_status(sid, "queued")
+
+    # Boot recovery sweeps orphaned queued requests cleanly without spamming assistant messages
+    store.recover_interrupted_runs()
+    recovered = store.get_request("req_orphaned_q1")
+    assert recovered is not None
+    assert recovered["status"] == "interrupted"
+    assert store.get_session(sid)["status"] == "idle"
+    assert store.list_messages(sid) == []
+
+    # Stale queued rows are also caught by reconcile_stale_requests
+    store.admit_request(sid, "Stale queued prompt", request_id="req_stale_q2")
+    with store._lock, store._connect() as conn:  # noqa: SLF001
+        conn.execute("UPDATE requests SET updated_at = 1.0 WHERE request_id = 'req_stale_q2'")
+    reconciled = store.reconcile_stale_requests(max_age_s=60.0)
+    assert "req_stale_q2" in reconciled
+    assert store.get_request("req_stale_q2")["status"] == "interrupted"
+
+    # Real usage from AgentLoop bubbles into model_usage_events (not len(prompt)//4 fallback)
+    rt = ModularGatewayRuntime(workspace=tmp_path, state_dir=tmp_path / "rt_state")
+    try:
+        rt._record_turn_telemetry(
+            model_id="glm-5.3:cloud",
+            prompt="hi",
+            result={
+                "verdict": "complete",
+                "content": "Concise answer.",
+                "usage": {"prompt_tokens": 4200, "completion_tokens": 110, "cache_read_tokens": 3000},
+            },
+            elapsed_ms=2000,
+        )
+        summary = rt.model_ledger.summarize(window_days=1)
+        by_model = {row["model_id"]: row for row in summary["models"]}
+        assert by_model["glm-5.3:cloud"]["prompt_tokens"] == 4200
+        assert by_model["glm-5.3:cloud"]["cached_tokens"] == 3000
+        assert by_model["glm-5.3:cloud"]["completion_tokens"] == 110
+    finally:
+        rt.close()
+
+
+@pytest.mark.asyncio
+async def test_send_chat_media_delivers_video_and_image_with_range_streaming(tmp_path: Path) -> None:
+    from aiohttp.test_utils import TestClient, TestServer
+    from jaeger_gateway import ModularGatewayRuntime
+    from jaeger_gateway.coordinator import ACTIVE_RUN_CONTEXT
+
+    rt = ModularGatewayRuntime(workspace=tmp_path, state_dir=tmp_path / "state")
+    try:
+        clip = tmp_path / "demo_render.mp4"
+        clip.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"A" * 1024)
+        pic = tmp_path / "thumb.png"
+        pic.write_bytes(b"\x89PNG\r\n\x1a\n" + b"B" * 256)
+
+        sid = rt.store.main_chat_session()["session_id"]
+        ctx: dict[str, Any] = {"session_id": sid, "request_id": "req_media_1", "outbound_media": [], "hub": rt.hub}
+        tok = ACTIVE_RUN_CONTEXT.set(ctx)
+        try:
+            r_vid = rt._send_chat_media_tool({"path": str(clip), "caption": "Wan 2.1 test render"})
+            r_img = rt._send_chat_media_tool({"path": str(pic), "caption": "Thumbnail"})
+            # Secret store paths fail closed
+            r_denied = rt._send_chat_media_tool({"path": str(Path.home() / ".ssh" / "id_ed25519")})
+        finally:
+            ACTIVE_RUN_CONTEXT.reset(tok)
+
+        assert r_vid["ok"] is True and r_vid["kind"] == "video" and r_vid["mime"] == "video/mp4"
+        assert r_img["ok"] is True and r_img["kind"] == "image" and r_img["mime"] == "image/png"
+        assert r_denied["ok"] is False
+        assert len(ctx["outbound_media"]) == 2
+
+        async with TestClient(TestServer(rt.build_app(serve_ui=False))) as client:
+            # Full video fetch
+            resp_full = await client.get(r_vid["gateway_url"])
+            assert resp_full.status == 200
+            assert resp_full.headers["Accept-Ranges"] == "bytes"
+            assert resp_full.headers["Content-Type"] == "video/mp4"
+            assert len(await resp_full.read()) == clip.stat().st_size
+
+            # Byte-range request (required for iPhone Safari inline video playback)
+            resp_range = await client.get(r_vid["gateway_url"], headers={"Range": "bytes=0-15"})
+            assert resp_range.status == 206
+            assert resp_range.headers["Content-Range"] == f"bytes 0-15/{clip.stat().st_size}"
+            assert len(await resp_range.read()) == 16
+
+            # Download query sets attachment disposition
+            resp_dl = await client.get(r_img["gateway_url"] + "?download=1")
+            assert resp_dl.status == 200
+            assert "attachment" in resp_dl.headers.get("Content-Disposition", "")
+    finally:
+        rt.close()
+
+
+@pytest.mark.asyncio
+async def test_soak_monitor_endpoints_and_unified_state_skills(tmp_path: Path) -> None:
+    from aiohttp.test_utils import TestClient, TestServer
+    from jaeger_gateway import ModularGatewayRuntime
+
+    rt = ModularGatewayRuntime(workspace=tmp_path / "ws", state_dir=tmp_path / "state")
+    (tmp_path / "ws").mkdir(parents=True, exist_ok=True)
+    try:
+        # Auto-captured skill saves to state_dir (outside git repo) and is searchable + loadable
+        skill_md = (
+            "---\n"
+            "name: auto-rack-render\n"
+            "description: Verified ComfyUI render workflow on remote GPU\n"
+            "tags:\n"
+            "  - auto-captured\n"
+            "---\n\n"
+            "# auto-rack-render\n\n"
+            "Use detached remote_exec then send_chat_media.\n"
+        )
+        rt._save_auto_skill("auto-rack-render", skill_md)
+        assert (tmp_path / "state" / "skills" / "auto-rack-render" / "SKILL.md").is_file()
+        assert not (tmp_path / "ws" / "skills" / "auto-rack-render" / "SKILL.md").exists()
+        search_res = rt._search_unified_skills(query="ComfyUI render", limit=5)
+        assert any(hit["name"] == "auto-rack-render" and hit["source"] == "state" for hit in search_res["results"])
+        assert "send_chat_media" in rt._load_unified_skill(name="auto-rack-render")
+
+        async with TestClient(TestServer(rt.build_app(serve_ui=False))) as client:
+            r_soak = await client.get("/v1/system/soak")
+            assert r_soak.status == 200
+            data = await r_soak.json()
+            assert data["ok"] is True
+            assert data["verdict"] in ("SOAKING", "PASS")
+            assert data["target_hours"] == 168.0
+            assert data["gates"]["ram_within_32gb"]["budget_gb"] == 32.0
+            assert data["gates"]["zero_stuck_tasks"]["ok"] is True
+
+            r_reset = await client.post("/v1/system/soak/reset", json={"target_hours": 168})
+            assert r_reset.status == 200
+            reset_data = await r_reset.json()
+            assert reset_data["ok"] is True
+            assert reset_data["report"]["samples"] >= 1
+
+            # Create a character card and promote it to a canonical avatar/v1 pack
+            from jaeger_avatar import inspect_avatar_pack
+            r_char = await client.post("/v1/characters", json={
+                "character_id": "tars_custom",
+                "name": "TARS",
+                "role": "Witty tactical robotics companion",
+                "personality": "Dry humor setting 75%, concise and reliable.",
+                "voice_id": "am_adam",
+            })
+            assert r_char.status == 200
+            r_prom = await client.post("/v1/characters/tars_custom/promote-pack")
+            assert r_prom.status == 200
+            pdata = await r_prom.json()
+            assert pdata["ok"] is True
+            assert pdata["avatar_id"] == "tars_custom"
+            info = inspect_avatar_pack(Path(pdata["pack_dir"]))
+            assert info.schema == "avatar/v1"
+            assert info.avatar_id == "tars_custom"
+            assert rt.characters.get("tars_custom").avatar_pack == "tars_custom"
+    finally:
+        rt.close()
+
+
+

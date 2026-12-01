@@ -109,12 +109,12 @@ export function ProfileIdentitySettings({ baseUrl }: { baseUrl: string }) {
         <p>User-owned identity stored locally at <code>~/.jaeger/identity.json</code>. Shapes Jaeger&apos;s system prompt across chat and autonomy.</p>
       </header>
 
-      <Card title="Owner &amp; Counterpart Identity">
-        <Row title="Your name" description="How Jaeger addresses you in conversations and briefings.">
+      <Card title="Owner &amp; Default Assistant Identity">
+        <Row title="Your name" description="How your assistant addresses you in conversations and briefings.">
           <input className="jg-input" aria-label="Owner name" value={ownerName} onChange={(e) => setOwnerName(e.target.value)} />
         </Row>
-        <Row title="AI name" description="Primary assistant identity name.">
-          <input className="jg-input" aria-label="AI name" value={aiName} onChange={(e) => setAiName(e.target.value)} />
+        <Row title="Default assistant name" description="Personalize your default bot's name (defaults to Jaeger on the JaegerAI platform). Separate from optional Characters — renames your assistant across chat, briefings, and memory without creating a character mask.">
+          <input className="jg-input" aria-label="AI name" placeholder="Jaeger" value={aiName} onChange={(e) => setAiName(e.target.value)} />
         </Row>
         <Row title="Default voice ID" description="Kokoro / TTS voice identifier (e.g. af_heart, am_adam).">
           <input className="jg-input" aria-label="Voice ID" value={voiceId} onChange={(e) => setVoiceId(e.target.value)} />

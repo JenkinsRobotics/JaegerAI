@@ -10,6 +10,7 @@ Harvested from:
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from dataclasses import dataclass, field
@@ -212,12 +213,21 @@ class ToolRegistry:
                 profile = SandboxProfile(workspace=run_cwd, allow_network=allow_network)
                 spec = self._sandbox.prepare(argv, profile)
                 argv = list(spec.argv)
+            # Strip inherited PYTHONHOME / __PYVENV_LAUNCHER__ (e.g. from macOS .app launcher)
+            # so `python3` commands inside shell never crash on a mismatched Python runtime.
+            env = {
+                k: v
+                for k, v in os.environ.items()
+                if k not in ("PYTHONHOME", "__PYVENV_LAUNCHER__")
+            }
+            env["PYTHONDONTWRITEBYTECODE"] = "1"
             proc = subprocess.run(
                 argv,
                 cwd=str(run_cwd),
                 capture_output=True,
                 text=True,
                 timeout=timeout_s,
+                env=env,
             )
             out = (proc.stdout or "") + (("\n" + proc.stderr) if proc.stderr else "")
             return ToolResult(

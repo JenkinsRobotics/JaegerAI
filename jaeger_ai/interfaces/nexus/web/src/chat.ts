@@ -5,10 +5,24 @@
 
 type Phase = 'running' | 'completed' | 'failed' | 'unconfirmed';
 export type FileChange = { path: string; added: number; removed: number; diff: string; truncated: boolean };
-export type Tool = { name: string; detail?: string; callId?: string; phase?: Phase; result?: string; durationMs?: number; thinking?: boolean; fileChange?: FileChange };
-export type Message = { id?: number; role: 'user' | 'assistant' | 'note'; text: string; tools: Tool[]; open: boolean; whole?: boolean; pics?: string[] };   // pics: pictures the person sent (data URLs)
+export type MediaItem = { kind: 'image' | 'video' | 'audio'; url: string; name?: string; mime?: string; title?: string; caption?: string; sizeBytes?: number };
+export type Tool = { name: string; detail?: string; callId?: string; phase?: Phase; result?: string; durationMs?: number; thinking?: boolean; note?: boolean; fileChange?: FileChange };
+export type Message = { id?: number; role: 'user' | 'assistant' | 'note'; text: string; tools: Tool[]; open: boolean; whole?: boolean; pics?: string[]; media?: MediaItem[] };   // pics: pictures the person sent; media: assistant-delivered images/videos/audio
 export type Chat = { messages: Message[]; busy: boolean; status: string; hasOlder?: boolean };
-export type AgentEvent = { messages?: Message[]; hasOlder?: boolean; event?: string; text?: string; data?: unknown; callId?: string; phase?: Phase; durationMs?: number; fileChange?: FileChange; messageId?: number; pics?: string[] };
+export type AgentEvent = { messages?: Message[]; hasOlder?: boolean; event?: string; text?: string; data?: unknown; callId?: string; phase?: Phase; durationMs?: number; fileChange?: FileChange; messageId?: number; pics?: string[]; media?: MediaItem[] };
+
+function mergeMedia(prev?: MediaItem[], next?: MediaItem[]): MediaItem[] | undefined {
+  if (!next?.length) return prev;
+  const out = [...(prev ?? [])];
+  const seen = new Set(out.map(item => item.url));
+  for (const item of next) {
+    if (item?.url && !seen.has(item.url)) {
+      seen.add(item.url);
+      out.push(item);
+    }
+  }
+  return out.length ? out : undefined;
+}
 
 export const empty: Chat = { messages: [], busy: false, status: 'Ready', hasOlder: false };
 
@@ -77,9 +91,19 @@ export function onEvent(c: Chat, e: AgentEvent): Chat {
       return change(n, m, { text: m.text ? `${m.text} ${text}` : text });
     }
     case 'assistant': {
-      if (!text) return c;
+      if (!text && !e.media?.length) return c;
       const [n, m] = reply(c);
-      return change(n, m, { text, whole: true });
+      const merged = mergeMedia(m.media, e.media);
+      return change(n, m, {
+        ...(text ? { text, whole: true } : {}),
+        ...(merged ? { media: merged } : {}),
+      });
+    }
+    case 'media': {
+      if (!e.media?.length) return c;
+      const [n, m] = reply(c);
+      const merged = mergeMedia(m.media, e.media);
+      return merged ? change(n, m, { media: merged }) : n;
     }
     case 'thinking': {
       if (!e.text) return c;
@@ -95,6 +119,14 @@ export function onEvent(c: Chat, e: AgentEvent): Chat {
       const [n, m] = reply(c);
       const tools = [...m.tools];
       const index = e.callId ? tools.findIndex(t => t.callId === e.callId) : -1;
+      const isNewRun = index < 0 && (!e.phase || e.phase === 'running');
+      let nextText = m.text;
+      // When a new tool call starts after pre-tool narration, fold that intermediate narration
+      // into the activity timeline so multi-step loops never glue narrations into one giant block.
+      if (isNewRun && !m.whole && m.text.trim()) {
+        tools.push({ name: 'Update', thinking: true, note: true, detail: m.text.trim() });
+        nextText = '';
+      }
       const item: Tool = { ...(index >= 0 ? tools[index] : {}), name: text || 'tool',
         callId: e.callId, phase: e.phase };
       if (!e.phase || e.phase === 'running') item.detail = show(e.data);
@@ -102,7 +134,11 @@ export function onEvent(c: Chat, e: AgentEvent): Chat {
       if (e.phase === 'completed' && e.fileChange) item.fileChange = e.fileChange;
       if (index < 0) tools.push(item);
       else tools[index] = item;
-      return change({ ...n, status: tools.some(t => t.phase === 'running') ? 'Using tools' : 'Working' }, m, { tools });
+      return change(
+        { ...n, status: tools.some(t => t.phase === 'running') ? 'Using tools' : 'Working' },
+        m,
+        nextText === m.text ? { tools } : { tools, text: nextText },
+      );
     }
     case 'feeling': {
       const [n, m] = reply(c);
@@ -115,7 +151,7 @@ export function onEvent(c: Chat, e: AgentEvent): Chat {
       return text.startsWith('error') ? { ...c, messages: [...c.messages, { role: 'note', text, tools: [], open: false }] } : c;
     case 'done': {
       const messages = c.messages
-        .filter(m => !(m.role === 'assistant' && m.open && !m.text && !m.tools.length))
+        .filter(m => !(m.role === 'assistant' && m.open && !m.text && !m.tools.length && !m.media?.length))
         .map(m => (m.open ? { ...m, open: false, tools: m.tools.map(t =>
           t.phase === 'running' ? { ...t, phase: 'unconfirmed' as const } : t) } : m));
       return { messages, busy: false, status: 'Ready' };

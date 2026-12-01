@@ -184,7 +184,20 @@ def build_popover_payload(actions: Any) -> dict[str, Any]:
             return f'{s // 60}m'
         return f'{s // 3600}h {(s % 3600) // 60}m'
 
+    ai_name = 'Jaeger'
+    try:
+        from pathlib import Path
+        import os
+        id_path = Path(os.environ.get('JAEGER_STATE_DIR') or os.environ.get('JAEGER_HOME') or Path.home() / '.jaeger').expanduser() / 'identity.json'
+        if id_path.is_file():
+            raw_id = json.loads(id_path.read_text(encoding='utf-8'))
+            if isinstance(raw_id, dict) and str(raw_id.get('ai_name') or '').strip():
+                ai_name = str(raw_id['ai_name']).strip()[:40]
+    except Exception:  # noqa: BLE001
+        pass
+
     return {
+        'ai_name': ai_name,
         'gateway_up': bool(st.get('gateway_up')),
         'uptime': _fmt_up(uptime_s),
         'version': str(health.get('version') or '1.0.4'),
@@ -410,7 +423,7 @@ POPOVER_HTML = r"""<!doctype html>
     </div>
     <div class="head-copy">
       <div class="head-title">
-        <span>Jaeger AI</span>
+        <span id="brandTitle">Jaeger AI</span>
         <span class="dot" id="dot"></span>
       </div>
       <div class="head-sub" id="sub">Connecting…</div>
@@ -419,7 +432,7 @@ POPOVER_HTML = r"""<!doctype html>
   </div>
 
   <button class="ask-bar" onclick="send('quick_ask')">
-    <span>Ask Jaeger anything…</span>
+    <span id="askLabel">Ask Jaeger anything…</span>
     <span class="k" id="hk">⌃⌥J</span>
   </button>
 
@@ -548,6 +561,9 @@ POPOVER_HTML = r"""<!doctype html>
 
   window.__update = function(d) {
     state = d || {};
+    const aiName = String(d.ai_name || 'Jaeger').trim() || 'Jaeger';
+    document.getElementById('brandTitle').textContent = aiName.toLowerCase() === 'jaeger' ? 'Jaeger AI' : (aiName + ' · JaegerAI');
+    document.getElementById('askLabel').textContent = 'Ask ' + aiName + ' anything…';
     const dot = document.getElementById('dot');
     dot.className = 'dot' + (!d.gateway_up ? ' off' : d.thinking ? ' pulse' : (d.sys && (d.sys.pressure === 'high' || d.sys.pressure === 'critical')) ? ' warn' : '');
 

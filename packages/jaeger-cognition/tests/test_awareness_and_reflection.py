@@ -94,3 +94,81 @@ def test_post_task_reflector_captures_skill_and_deduplicates(tmp_path: Path) -> 
     estop_ref = PostTaskReflector(is_estop=lambda: True)
     blocked = estop_ref.reflect_sync(prompt="anything", result=rich_result)
     assert blocked.reflected is False and blocked.reason == "estop_active"
+
+
+def test_reflector_crystallizes_recovered_workflow_and_self_patches_auto_skill(tmp_path: Path) -> None:
+    from jaeger_cognition import AutoDreamEngine, PostTaskReflector
+    from jaeger_memory import PersistentLearningStore
+
+    learning = PersistentLearningStore(tmp_path / "learning.sqlite3")
+    stored_skills: dict[str, str] = {}
+    evolved: list[str] = []
+
+    ref = PostTaskReflector(
+        learning_store=learning,
+        skill_saver=lambda name, md: stored_skills.__setitem__(name, md),
+        skill_evolver=lambda name, md: (stored_skills.__setitem__(name, md), evolved.append(name)),
+        skill_reader=lambda name: stored_skills.get(name),
+        min_tools_for_skill=3,
+    )
+
+    # 1. Completed run that recovered from an earlier tool error crystallizes a skill with Edge Cases & Recovery
+    out1 = ref.reflect_sync(
+        prompt="Deploy ComfyUI Wan pipeline on remote GPU node",
+        result={
+            "verdict": "complete",
+            "content": "Verified torch 2.6.0+cu124 and ComfyUI boot.",
+            "tool_calls": [
+                {"tool": "remote_exec", "status": "failed", "error": "timeout"},
+                {"tool": "remote_exec", "status": "completed"},
+                {"tool": "shell", "status": "completed"},
+                {"tool": "send_chat_media", "status": "completed"},
+            ],
+        },
+    )
+    assert out1.reflected is True
+    assert out1.lesson_kind == "workflow_reflection"
+    assert out1.skill_captured.startswith("auto-")
+    assert "## Edge Cases & Recovery" in stored_skills[out1.skill_captured]
+
+    # 2. Second run on the same workflow refines/patches the auto-captured skill in place (Hermes pattern)
+    out2 = ref.reflect_sync(
+        prompt="Deploy ComfyUI Wan pipeline on remote GPU node",
+        result={
+            "verdict": "complete",
+            "content": "Rendered test clip in 45s.",
+            "tool_calls": [
+                {"tool": "remote_exec", "status": "completed"},
+                {"tool": "shell", "status": "completed"},
+                {"tool": "send_chat_media", "status": "completed"},
+            ],
+        },
+    )
+    assert out2.skill_captured == out1.skill_captured
+    assert out1.skill_captured in evolved
+    assert "Refined Run" in stored_skills[out1.skill_captured]
+
+    # 3. Hand-authored user skill (without auto-captured/autodream tag) is NEVER overwritten
+    stored_skills["auto-manual-workflow"] = "---\nname: auto-manual-workflow\ndescription: Hand written\n---\n# Manual\n"
+    out3 = ref.reflect_sync(
+        prompt="Manual workflow",
+        result={
+            "verdict": "complete",
+            "content": "Done.",
+            "tool_calls": [
+                {"tool": "read_file", "status": "completed"},
+                {"tool": "edit_file", "status": "completed"},
+                {"tool": "shell", "status": "completed"},
+            ],
+        },
+    )
+    assert out3.skill_captured == ""
+    assert "# Manual" in stored_skills["auto-manual-workflow"]
+
+    # 4. AutoDream drafts procedural workflow skill proposals from repeated learned_knowledge wins
+    dream = AutoDreamEngine(tmp_path, learning_store=learning, skill_saver=lambda n, m: stored_skills.__setitem__(n, m))
+    cycle = dream.run_cycle()
+    assert cycle["proposals_created"] >= 1
+    proposals = dream.list_proposals()
+    assert any(p["kind"] == "workflow_skill" for p in proposals)
+

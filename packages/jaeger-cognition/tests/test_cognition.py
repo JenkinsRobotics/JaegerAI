@@ -91,3 +91,32 @@ async def test_cognitive_life_loop_fires_scheduled_cron_jobs_but_never_under_est
     st4 = await mind.step_once(trigger="temporal_tick")
     assert runs == ["beat", "beat"]
     assert st4.last_action == "cron:heartbeat"
+
+
+@pytest.mark.asyncio
+async def test_sync_proactive_and_initiative_handlers_do_not_block_event_loop(tmp_path: Path) -> None:
+    import asyncio
+    import time
+    from jaeger_cognition import InitiativeEngine
+
+    def slow_sync_executor(_payload: dict) -> dict:
+        time.sleep(0.18)
+        return {"acted": True, "summary": "done off-loop"}
+
+    engine = InitiativeEngine(
+        tmp_path / "init.sqlite3",
+        goal_provider=lambda: [{"goal_id": "g1", "title": "Test", "priority": 1}],
+        goal_executor=slow_sync_executor,
+    )
+
+    ticks = 0
+
+    async def heartbeat() -> None:
+        nonlocal ticks
+        for _ in range(5):
+            await asyncio.sleep(0.02)
+            ticks += 1
+
+    res, _ = await asyncio.gather(engine.evaluate_tick({}, force=True), heartbeat())
+    assert res["acted"] is True
+    assert ticks == 5

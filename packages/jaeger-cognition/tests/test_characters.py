@@ -126,3 +126,36 @@ def test_character_store_persistence_and_memory_notes(tmp_path) -> None:
 
     assert store.delete("orion") is True
     assert store.get("orion") is None
+
+
+def test_promote_to_avatar_pack_resolves_asset_portrait_and_unifies_adapters(tmp_path) -> None:
+    public_dir = tmp_path / "public"
+    chars_dir = public_dir / "assets" / "characters"
+    chars_dir.mkdir(parents=True)
+    png_bytes = _make_png_with_chunk("chara", {"spec": "chara_card_v2", "data": {"name": "Mirror"}})
+    (chars_dir / "mirror.png").write_bytes(png_bytes)
+
+    packs_root = tmp_path / "state" / "avatars" / "packs"
+    store = CharacterStore(tmp_path / "state", pack_dirs=[packs_root], asset_dirs=[public_dir])
+    store.upsert(
+        CharacterCard(
+            character_id="mirror-gate",
+            name="Mirror",
+            mode="roleplay",
+            role="Keeper of the Gate",
+            personality="Calm, wry, exact.",
+            voice_id="bm_george",
+            avatar_kind="image",
+            portrait="/assets/characters/mirror.png",
+        )
+    )
+    res = store.promote_to_avatar_pack("mirror-gate")
+    assert res["ok"] is True
+    assert res["adapter"] == "card-2d"
+    assert (packs_root / "mirror-gate" / "card.png").is_file()
+    assert (packs_root / "mirror-gate" / "avatar.yaml").is_file()
+    reloaded = store.get("mirror-gate")
+    assert reloaded is not None
+    assert reloaded.avatar_pack == "mirror-gate"
+    assert reloaded.avatar_kind == "image"
+    assert reloaded.portrait == "/avatars/mirror-gate/card.png"

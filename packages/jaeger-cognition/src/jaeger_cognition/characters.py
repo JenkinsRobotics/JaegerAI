@@ -126,7 +126,9 @@ class CharacterCard:
         if mode not in ("companion", "roleplay"):
             mode = "companion"
         avatar_kind = str(raw.get("avatar_kind") or "flat").strip().lower()
-        if avatar_kind not in ("vrm", "flat", "image", "droid"):
+        if avatar_kind == "portrait":
+            avatar_kind = "image"
+        if avatar_kind not in ("vrm", "flat", "image", "video", "droid"):
             avatar_kind = "flat"
         mannerisms_raw = raw.get("mannerisms") or []
         if isinstance(mannerisms_raw, str):
@@ -459,16 +461,51 @@ def export_character_card_v3(card: CharacterCard) -> dict[str, Any]:
 class CharacterStore:
     """User-owned portable Character Card library at ``<state_dir>/characters/``."""
 
-    def __init__(self, state_dir: Path, *, pack_dirs: Sequence[Path] = ()) -> None:
+    def __init__(
+        self,
+        state_dir: Path,
+        *,
+        pack_dirs: Sequence[Path] = (),
+        asset_dirs: Sequence[Path] = (),
+    ) -> None:
         self._state_dir = Path(state_dir).expanduser().resolve()
         self._dir = self._state_dir / "characters"
         self._dir.mkdir(parents=True, exist_ok=True)
         self._pack_dirs = [Path(p).expanduser().resolve() for p in pack_dirs]
+        self._asset_dirs = [Path(p).expanduser().resolve() for p in asset_dirs]
         self._lock = threading.RLock()
 
     @property
     def directory(self) -> Path:
         return self._dir
+
+    @staticmethod
+    def _resolve_pack_portrait(folder: Path, prof: Mapping[str, Any], rep: Mapping[str, Any], render: Mapping[str, Any]) -> str:
+        folder_res = folder.resolve()
+        root_rel = str(rep.get("root") or "").strip("/")
+        candidates: list[str] = []
+        if prof.get("card"):
+            candidates.append(str(prof["card"]))
+        asset = str(render.get("asset") or "").strip()
+        if asset and Path(asset).suffix.lower() in (".png", ".jpg", ".jpeg", ".webp", ".gif"):
+            candidates.append(f"{root_rel}/{asset}" if root_rel else asset)
+        candidates.extend([
+            "card.png",
+            "card.webp",
+            "card.jpg",
+            f"{root_rel}/card.png" if root_rel else "",
+            f"{root_rel}/assets/card-legacy.png" if root_rel else "",
+            "sources/mochi/card.png",
+            "sources/mochi/assets/card-legacy.png",
+            "sources/jaeger_ai/card.png",
+        ])
+        for rel in candidates:
+            if not rel:
+                continue
+            cand = (folder_res / rel.lstrip("/")).resolve()
+            if cand.is_file() and folder_res in cand.parents:
+                return f"/avatars/{folder.name}/{cand.relative_to(folder_res).as_posix()}"
+        return ""
 
     def _discover_vrm_packs(self) -> dict[str, CharacterCard]:
         found: dict[str, CharacterCard] = {}
@@ -476,6 +513,7 @@ class CharacterStore:
             import yaml  # type: ignore[import-untyped]
         except Exception:
             return found
+        procedural_kin_ids = {"jp01_matrix", "jp01_neon", "jp01_ring", "jp01_tface", "momo"}
         for root in self._pack_dirs:
             if not root.is_dir():
                 continue
@@ -485,17 +523,41 @@ class CharacterStore:
                     continue
                 try:
                     y = yaml.safe_load(manifest.read_text(encoding="utf-8"))
-                    prof = y["profiles"][y["default_profile"]]
+                    prof = (y.get("profiles") or {}).get(y.get("default_profile") or "default") or {}
                     rep = (y.get("representations") or {}).get(y.get("default_representation") or "") or {}
                     render = ((rep.get("presentation") or {}).get("render") or {}) if isinstance(rep, Mapping) else {}
                     ch = prof.get("character") or {}
                     ident = ch.get("identity") or {}
                     lore = ch.get("lore") or {}
                     prompt_cfg = ch.get("prompt") or {}
-                    cid = slugify_character_id(folder.name)
+                    cid = slugify_character_id(str(y.get("avatar") or folder.name))
+                    if cid in found:
+                        continue
+                    adapter = str(render.get("adapter") or "nori-vrm").strip()
+                    # Built-in default companion anchors (jaeger Pill-Bot / visor_2d) stay managed via identity,
+                    # not duplicated as roleplay character cards.
+                    if cid in ("jaeger", "visor_2d"):
+                        continue
                     model_url = ""
-                    if rep.get("root") and render.get("asset"):
-                        model_url = f"/avatars/{folder.name}/{rep['root']}/{render['asset']}"
+                    if render.get("asset") and adapter == "nori-vrm":
+                        rel_root = str(rep.get("root") or "").strip("/")
+                        asset = str(render.get("asset") or "").strip("/")
+                        model_url = f"/avatars/{folder.name}/{rel_root}/{asset}" if rel_root else f"/avatars/{folder.name}/{asset}"
+                    if adapter == "nori-vrm":
+                        avatar_kind = "vrm"
+                        tags = ["Avatar Pack", "3D VRM"]
+                    elif adapter in ("pillbot-3d", "visor-2d", "screen-face", "math", "nori-led") or (
+                        adapter == "kin-momo" and cid in procedural_kin_ids
+                    ):
+                        avatar_kind = "flat"
+                        tags = ["Avatar Pack", "Core & Procedural"]
+                    elif adapter == "video":
+                        avatar_kind = "video"
+                        tags = ["Avatar Pack", "Video & Living"]
+                    else:
+                        avatar_kind = "image"
+                        tags = ["Avatar Pack", "Video & Living"]
+                    portrait_url = self._resolve_pack_portrait(folder, prof, rep, render)
                     found[cid] = CharacterCard.from_dict({
                         "character_id": cid,
                         "name": str(y.get("name") or ch.get("name") or folder.name),
@@ -506,13 +568,13 @@ class CharacterStore:
                         "mannerisms": list(lore.get("mannerisms") or []),
                         "backstory": str(lore.get("background") or lore.get("backstory") or ""),
                         "voice_id": str(ident.get("voice_id") or "af_heart"),
-                        "avatar_kind": "vrm",
+                        "avatar_kind": avatar_kind,
                         "avatar_pack": folder.name,
                         "model_url": model_url,
-                        "portrait": f"/avatars/{folder.name}/{prof['card']}" if prof.get("card") else "",
-                        "tags": ["3D VRM", "Avatar Pack"],
+                        "portrait": portrait_url,
+                        "tags": tags,
                         "share_owner_memory": True,
-                        "source": "vrm_pack",
+                        "source": "avatar_pack",
                     })
                 except Exception:
                     continue
@@ -555,6 +617,200 @@ class CharacterStore:
                 except (OSError, ValueError):
                     continue
             return sorted(merged.values(), key=lambda c: (0 if c.avatar_kind == "vrm" else 1, c.name.lower()))
+
+    def promote_to_avatar_pack(
+        self,
+        character_id: str,
+        *,
+        packs_dir: Path | None = None,
+    ) -> dict[str, Any]:
+        """Promote a Character Card into a self-contained canonical ``avatar/v1`` Avatar Pack.
+
+        Writes ``<packs_dir>/<character_id>/avatar.yaml`` (defaulting to
+        ``<state_dir>/avatars/packs/<character_id>/``), copies any uploaded VRM or
+        portrait asset into the pack folder so it is portable across JaegerAI,
+        JaegerAvatar, and jaeger-module-omni, and links the character to that pack.
+        """
+        import shutil as _shutil
+
+        card = self.get(character_id)
+        if card is None:
+            raise KeyError(f"Character not found: {character_id}")
+        cid = slugify_character_id(card.character_id)
+        target_root = (
+            Path(packs_dir).expanduser().resolve()
+            if packs_dir is not None
+            else (self._state_dir / "avatars" / "packs").resolve()
+        )
+        pack_dir = (target_root / cid).resolve()
+        if target_root not in pack_dir.parents:
+            raise ValueError(f"Invalid avatar pack id: {cid!r}")
+        pack_dir.mkdir(parents=True, exist_ok=True)
+
+        # Copy local VRM / portrait assets if present under ~/.jaeger/avatars/<cid>/
+        src_avatar_dir = self._state_dir / "avatars" / cid
+        vrm_rel_asset = ""
+        card_rel_img = ""
+        if src_avatar_dir.is_dir():
+            for cand in sorted(src_avatar_dir.iterdir()):
+                if not cand.is_file():
+                    continue
+                ext = cand.suffix.lower()
+                if ext in (".vrm", ".glb") and not vrm_rel_asset:
+                    rig_dir = pack_dir / "sources" / "local"
+                    rig_dir.mkdir(parents=True, exist_ok=True)
+                    dst = rig_dir / f"model{ext}"
+                    _shutil.copy2(cand, dst)
+                    vrm_rel_asset = f"model{ext}"
+                elif ext in (".png", ".jpg", ".jpeg", ".webp", ".gif") and not card_rel_img:
+                    dst = pack_dir / f"card{ext}"
+                    _shutil.copy2(cand, dst)
+                    card_rel_img = dst.name
+
+        # Fallback: resolve card.portrait (e.g. /assets/characters/foo.png or /avatars/foo/card.png)
+        if not card_rel_img and card.portrait:
+            rel_p = card.portrait.strip().lstrip("/")
+            portrait_src: Path | None = None
+            if rel_p.startswith("avatars/"):
+                sub = rel_p[len("avatars/"):]
+                for root in self._pack_dirs:
+                    cand = (root / sub).resolve()
+                    if cand.is_file() and root in cand.parents:
+                        portrait_src = cand
+                        break
+            else:
+                for asset_root in self._asset_dirs:
+                    cand = (asset_root / rel_p).resolve()
+                    if cand.is_file() and asset_root in cand.parents:
+                        portrait_src = cand
+                        break
+            if portrait_src is not None and portrait_src.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp", ".gif"):
+                dst = pack_dir / f"card{portrait_src.suffix.lower()}"
+                if portrait_src.resolve() != dst.resolve():
+                    _shutil.copy2(portrait_src, dst)
+                card_rel_img = dst.name
+
+        # Fallback: preserve existing card/model inside pack_dir if re-promoting
+        if not vrm_rel_asset:
+            for ext in (".vrm", ".glb"):
+                existing_rig = pack_dir / "sources" / "local" / f"model{ext}"
+                if existing_rig.is_file():
+                    vrm_rel_asset = f"model{ext}"
+                    break
+        if not card_rel_img:
+            for ext in (".png", ".jpg", ".jpeg", ".webp", ".gif"):
+                existing_card = pack_dir / f"card{ext}"
+                if existing_card.is_file():
+                    card_rel_img = existing_card.name
+                    break
+
+        if vrm_rel_asset:
+            adapter = "nori-vrm"
+            rep_entry: dict[str, Any] = {
+                "format": "avatar/rig-v1",
+                "root": "sources/local",
+                "presentation": {
+                    "kind": "rig",
+                    "render": {"adapter": "nori-vrm", "preset": cid, "asset": vrm_rel_asset},
+                },
+            }
+            new_kind = "vrm"
+            new_model_url = f"/avatars/{cid}/sources/local/{vrm_rel_asset}"
+        elif card_rel_img:
+            adapter = "card-2d"
+            rep_entry = {
+                "format": "avatar/card-v1",
+                "presentation": {
+                    "kind": "portrait",
+                    "render": {"adapter": "card-2d", "asset": card_rel_img},
+                },
+            }
+            new_kind = "image"
+            new_model_url = ""
+        else:
+            adapter = "pillbot-3d"
+            rep_entry = {
+                "format": "avatar/screen-face-v1",
+                "presentation": {
+                    "kind": "flat",
+                    "render": {
+                        "adapter": "pillbot-3d",
+                        "renderer": "pillbot",
+                        "style": {
+                            "renderer": "pillbot",
+                            "shell_mode": "auto",
+                            "eye": "pill",
+                            "mouth": "wave",
+                            "tint": [95, 224, 208],
+                            "tint_mix": 0.6,
+                            "accent": [129, 140, 248],
+                        },
+                    },
+                },
+            }
+            new_kind = "flat"
+            new_model_url = ""
+
+        manifest_data: dict[str, Any] = {
+            "schema": "avatar/v1",
+            "avatar": cid,
+            "name": card.name,
+            "version": "1.0.0",
+            "description": (card.role or card.personality or f"{card.name} avatar pack")[:240],
+            "default_profile": "default",
+            "default_representation": "default",
+            "profiles": {
+                "default": {
+                    **({"card": card_rel_img} if card_rel_img else {}),
+                    "character": {
+                        "name": card.name,
+                        "description": (card.role or card.personality)[:240],
+                        "identity": {
+                            "role": card.role,
+                            "voice_tone": card.style,
+                            "voice_id": card.voice_id or "af_heart",
+                        },
+                        "prompt": {
+                            "custom_instructions": card.personality or f"You are {card.name}.",
+                        },
+                        "lore": {
+                            "mannerisms": list(card.mannerisms),
+                            "backstory": card.backstory,
+                        },
+                        "license": "User-owned",
+                    },
+                },
+            },
+            "representations": {"default": rep_entry},
+        }
+        try:
+            import yaml  # type: ignore[import-untyped]
+            manifest_text = yaml.safe_dump(manifest_data, sort_keys=False, allow_unicode=True)
+        except ImportError:
+            manifest_text = json.dumps(manifest_data, indent=2, ensure_ascii=False) + "\n"
+        manifest_path = pack_dir / "avatar.yaml"
+        tmp = pack_dir / ".avatar.yaml.tmp"
+        tmp.write_text(manifest_text, encoding="utf-8")
+        os.replace(tmp, manifest_path)
+
+        # Link the character card to its newly promoted avatar/v1 pack
+        card.avatar_pack = cid
+        card.avatar_kind = new_kind
+        if new_model_url:
+            card.model_url = new_model_url
+        if card_rel_img:
+            card.portrait = f"/avatars/{cid}/{card_rel_img}"
+        if "Avatar Pack" not in card.tags:
+            card.tags = [*card.tags, "Avatar Pack"]
+        saved = self.upsert(card)
+        return {
+            "ok": True,
+            "avatar_id": cid,
+            "adapter": adapter,
+            "pack_dir": str(pack_dir),
+            "manifest_path": str(manifest_path),
+            "character": saved.to_dict(),
+        }
 
     def get(self, character_id: str) -> CharacterCard | None:
         cid = slugify_character_id(character_id)

@@ -17,6 +17,7 @@ Each cognitive tick (or incoming perception wake):
 from __future__ import annotations
 
 import asyncio
+import inspect
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -133,9 +134,13 @@ class CognitiveLifeLoop:
         return ev
 
     async def _invoke_handler(self, fn: ProactiveHandler, ctx: dict[str, Any]) -> dict[str, Any] | None:
-        res = fn(ctx)
-        if asyncio.iscoroutine(res) or isinstance(res, Awaitable):
-            res = await res  # type: ignore[misc]
+        # Never run synchronous proactive handlers directly on the Gateway's asyncio event loop.
+        if inspect.iscoroutinefunction(fn):
+            res = await fn(ctx)
+        else:
+            res = await asyncio.to_thread(fn, ctx)
+            if asyncio.iscoroutine(res) or isinstance(res, Awaitable):
+                res = await res  # type: ignore[misc]
         return dict(res) if isinstance(res, Mapping) else None
 
     async def step_once(self, *, trigger: str = "temporal_tick") -> CognitiveState:

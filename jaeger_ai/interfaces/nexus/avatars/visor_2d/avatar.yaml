@@ -1,0 +1,34 @@
+schema: avatar/v1
+avatar: visor_2d
+name: Classic Visor (2D Grille)
+version: 1.0.4
+description: Classic 2D Jaeger visor face with animated LED grille mouth and dark glass backdrop.
+default_profile: default
+default_representation: visor_default
+profiles:
+  default:
+    character:
+      name: Classic Visor (2D Grille)
+      description: Minimal 2D LED visor companion face.
+      identity:
+        role: minimal visor face for the default companion
+        voice_tone: calm, crisp, minimal
+        voice_id: af_heart
+      prompt:
+        custom_instructions: ""
+      author: Jenkins Robotics
+      license: Apache-2.0
+representations:
+  visor_default:
+    format: avatar/screen-face-v1
+    presentation:
+      kind: flat
+      render:
+        adapter: visor-2d
+        renderer: screen-face/1
+        style:
+          eye: visor
+          mouth: grille
+          tint: [95, 224, 208]
+          tint_mix: 0.6
+          accent: [129, 140, 248]

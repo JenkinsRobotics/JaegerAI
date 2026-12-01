@@ -448,4 +448,166 @@ def test_shell_unsandboxed_escalation_requires_approval_in_workspace_sandbox(tmp
     assert sandbox.calls == 1
 
 
+def test_ssh_backend_background_posix_windows_and_timeout_guidance(tmp_path: Path) -> None:
+    import subprocess as _sub
+    import pytest
+    from jaeger_tools.remote_exec import RemoteExecError, RemoteHostConfig, RemoteHostRegistry, SSHBackend
+
+    reg = RemoteHostRegistry(tmp_path / "remote_hosts.json")
+    reg.upsert(
+        RemoteHostConfig(
+            alias="linux-box",
+            hostname="10.0.0.10",
+            allowed_prefixes=("pip ", "git "),
+            notes="Linux build box",
+            enabled=True,
+        )
+    )
+    reg.upsert(
+        RemoteHostConfig(
+            alias="win-rack",
+            hostname="10.0.0.20",
+            notes="Windows GPU node, remote=RackNode",
+            enabled=True,
+        )
+    )
+
+    seen_argvs: list[list[str]] = []
+
+    def fake_runner(argv, **_kwargs):
+        seen_argvs.append(list(argv))
+        cmd = argv[-1]
+        if "powershell -NoProfile -NonInteractive -EncodedCommand" in cmd:
+            return _sub.CompletedProcess(
+                argv, 0,
+                stdout="JAEGER_BG_PID=4321\nJAEGER_BG_LOG=C:\\Temp\\install.log\nJAEGER_BG_ERR=C:\\Temp\\install.log.err\n",
+                stderr="",
+            )
+        return _sub.CompletedProcess(
+            argv, 0,
+            stdout="JAEGER_BG_PID=9876\nJAEGER_BG_LOG=/tmp/custom.log\n",
+            stderr="",
+        )
+
+    backend = SSHBackend(reg, runner=fake_runner)
+
+    # Prefix allowlist is enforced fail-closed BEFORE background wrapping
+    with pytest.raises(RemoteExecError):
+        backend.run("rm -rf /tmp/x", host_alias="linux-box", background=True)
+
+    # POSIX background launch wraps with nohup and returns parsed PID + log_file
+    r_posix = backend.run("git clone https://example.com/repo.git", host_alias="linux-box", background=True, log_file="/tmp/custom.log")
+    assert r_posix["ok"] is True
+    assert r_posix["background"] is True
+    assert r_posix["target_os"] == "posix"
+    assert r_posix["pid"] == 9876
+    assert r_posix["log_file"] == "/tmp/custom.log"
+    assert "nohup /bin/sh -c" in seen_argvs[-1][-1]
+
+    # Windows host auto-detected via notes uses .bat + cmd.exe for CLI / `&&` commands (PowerShell 5.1 safe)
+    r_win = backend.run("cd /d D:\\ComfyUI && pip install torch", host_alias="win-rack", background=True)
+    assert r_win["ok"] is True
+    assert r_win["background"] is True
+    assert r_win["target_os"] == "windows"
+    assert r_win["pid"] == 4321
+    assert r_win["log_file"] == "C:\\Temp\\install.log"
+    assert "powershell -NoProfile -NonInteractive -EncodedCommand" in seen_argvs[-1][-1]
+    import base64 as _b64
+    enc_cmd = seen_argvs[-1][-1].split("-EncodedCommand ", 1)[1]
+    decoded_cmd = _b64.b64decode(enc_cmd).decode("utf-16le")
+    assert "Win32_Process" in decoded_cmd
+    assert "cmd.exe" in decoded_cmd
+    assert ".launch.bat" in decoded_cmd
+    assert "JAEGER_BG_EXIT=%ERRORLEVEL%" in decoded_cmd
+
+    # Windows explicit PowerShell cmdlet uses .ps1 runner detached via WMI
+    r_ps = backend.run("Get-Process | Out-File C:\\Temp\\p.txt", host_alias="win-rack", background=True)
+    assert r_ps["ok"] is True
+    enc_ps = seen_argvs[-1][-1].split("-EncodedCommand ", 1)[1]
+    decoded_ps = _b64.b64decode(enc_ps).decode("utf-16le")
+    assert "Win32_Process" in decoded_ps
+    assert ".ps1" in decoded_ps
+    assert "powershell.exe" in decoded_ps
+
+    # Synchronous timeout returns structured guidance instead of raw subprocess traceback
+    def timeout_runner(argv, **_kwargs):
+        raise _sub.TimeoutExpired(argv, timeout=15.0, output="Downloading 42%...", stderr="still busy")
+
+    t_backend = SSHBackend(reg, runner=timeout_runner)
+    r_to = t_backend.run("pip install bigpkg", host_alias="win-rack", timeout_s=15.0)
+    assert r_to["ok"] is False
+    assert r_to["timed_out"] is True
+    assert r_to["returncode"] == -1
+    assert "Downloading 42%" in r_to["stdout"]
+    assert "background=true" in r_to["error"]
+
+
+def test_shell_and_execute_code_strip_inherited_pythonhome(tmp_path: Path, monkeypatch) -> None:
+    from jaeger_authority import PolicyEngine, UnconfinedSandbox
+    from jaeger_tools.builtins import register_builtin_tools
+
+    # Simulate Jaeger AI.app launcher exporting a foreign PYTHONHOME that would crash /usr/bin/python3
+    monkeypatch.setenv("PYTHONHOME", "/nonexistent/foreign-cpython-3.12")
+    monkeypatch.setenv("__PYVENV_LAUNCHER__", "/nonexistent/launcher")
+
+    reg = ToolRegistry(workspace=tmp_path, policy=PolicyEngine(), sandbox=UnconfinedSandbox())
+    reg.register_shell_tool()
+    register_builtin_tools(reg, workspace=tmp_path)
+
+    r_exec = reg.execute("execute_code", {"code": "import os; print('ok', os.environ.get('PYTHONHOME'))"})
+    assert r_exec.ok, f"execute_code failed: {r_exec.error} | {r_exec.output}"
+    assert "ok None" in r_exec.output
+
+    r_sh = reg.execute("shell", {"command": "/usr/bin/python3 -c \"import os; print('sh_ok', os.environ.get('PYTHONHOME'))\""})
+    assert r_sh.ok, f"shell failed: {r_sh.error} | {r_sh.output}"
+    assert "sh_ok None" in r_sh.output
+
+
+def test_connect_remote_host_allows_verified_private_lan_and_rejects_public_ip(tmp_path: Path) -> None:
+    import subprocess as _sub
+    from jaeger_tools.remote_exec import RemoteHostRegistry, connect_remote_host
+
+    reg = RemoteHostRegistry(tmp_path / "remote_hosts.json")
+    empty_ssh_cfg = tmp_path / "empty_ssh_config"
+    empty_ssh_cfg.write_text("", encoding="utf-8")
+
+    def fake_runner(argv, **_kwargs):
+        if "tailscale" in str(argv[0]):
+            return _sub.CompletedProcess(argv, 0, stdout='{"BackendState":"Running","Peer":{}}', stderr="")
+        if any("10.15.0.190" in str(a) for a in argv):
+            return _sub.CompletedProcess(argv, 0, stdout="JAEGER_SSH_OK\n", stderr="")
+        return _sub.CompletedProcess(argv, 255, stdout="", stderr="Permission denied (publickey)")
+
+    # Verified private RFC1918 LAN device registers in one step
+    res = connect_remote_host(
+        reg,
+        "root@10.15.0.190",
+        alias="unas",
+        ssh_config_path=empty_ssh_cfg,
+        tailscale_bin="tailscale",
+        runner=fake_runner,
+    )
+    assert res["ok"] is True
+    assert res["connected"] is True
+    assert res["via"] == "lan_ssh:10.15.0.190"
+    saved = reg.load()["unas"]
+    assert saved.hostname == "10.15.0.190"
+    assert saved.user == "root"
+
+    # Public internet IP MUST fail closed even if runner were called
+    pub = connect_remote_host(
+        reg,
+        "root@8.8.8.8",
+        alias="evil",
+        ssh_config_path=empty_ssh_cfg,
+        tailscale_bin="tailscale",
+        runner=fake_runner,
+    )
+    assert pub["ok"] is False
+    assert "evil" not in reg.load()
+
+
+
+
+
 

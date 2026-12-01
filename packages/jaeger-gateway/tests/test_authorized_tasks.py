@@ -271,3 +271,30 @@ def test_defensive_credential_audit_masks_secrets_and_separate_settings_persist(
     assert s1.direct_chat is True and s1.owner_autonomy is False
     s2 = grants.update_settings(direct_chat=False, origin="owner")
     assert s2.direct_chat is False and s2.owner_autonomy is False
+
+
+def test_standing_grants_and_trust_ladder(tmp_path: Path) -> None:
+    import pytest
+
+    grants = AuthorizedGrantStore(tmp_path / "state")
+    assert grants.has_standing_grant("fleet_compute") is True
+    assert grants.revoke_standing_grant("fleet_compute", origin="owner") is True
+    assert grants.has_standing_grant("fleet_compute") is False
+
+    # Re-enable with explicit daily cap
+    g = grants.upsert_standing_grant("cloud_budget_envelope", enabled=True, max_daily_usd=5.0, origin="owner")
+    assert g.is_active() and g.max_daily_usd == 5.0
+
+    # Disallowed Tier-3 scopes fail closed
+    with pytest.raises(ValueError):
+        grants.upsert_standing_grant("send_external_emails", origin="owner")
+
+    # Trust Ladder suggests a standing grant after 3 identical approvals
+    r1 = grants.record_approval_pattern("remote_exec:unas", summary="Read-only UNAS scout")
+    r2 = grants.record_approval_pattern("remote_exec:unas", summary="Read-only UNAS scout")
+    r3 = grants.record_approval_pattern("remote_exec:unas", summary="Read-only UNAS scout")
+    assert r1["suggest_standing_grant"] is False
+    assert r2["suggest_standing_grant"] is False
+    assert r3["suggest_standing_grant"] is True
+    assert len(grants.list_trust_ladder_suggestions()) == 1
+

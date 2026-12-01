@@ -122,6 +122,33 @@ def _live_clock_hud_event(duration_ms: int = 5500) -> dict:
     }
 
 
+def _normalize_media_item(raw: dict) -> dict:
+    sid = str(raw.get('session_id') or '').strip()
+    name = str(raw.get('name') or '').strip()
+    url = str(raw.get('url') or '').strip()
+    if not url and sid and name:
+        url = f'/agent/media/{sid}/{name}'
+    kind = str(raw.get('kind') or 'image').strip().lower()
+    if kind not in ('image', 'video', 'audio'):
+        kind = 'image'
+    out: dict = {
+        'kind': kind,
+        'url': url,
+        'name': name or str(raw.get('title') or 'media'),
+    }
+    if raw.get('mime'):
+        out['mime'] = str(raw['mime'])
+    if raw.get('title'):
+        out['title'] = str(raw['title'])
+    if raw.get('caption'):
+        out['caption'] = str(raw['caption'])
+    if isinstance(raw.get('size_bytes'), int):
+        out['sizeBytes'] = raw['size_bytes']
+    elif isinstance(raw.get('sizeBytes'), int):
+        out['sizeBytes'] = raw['sizeBytes']
+    return out
+
+
 def translate(ev: str, p: dict) -> list[dict]:
     """One Gateway SSE event -> the screen's chat events (web/src/chat.ts)."""
     if ev == 'run.started':
@@ -199,6 +226,11 @@ def translate(ev: str, p: dict) -> list[dict]:
     if ev == 'browser.open':
         return [{'event': 'browser', 'url': p.get('url') or '', 'title': p.get('title') or '',
                  'autoplay': bool(p.get('autoplay', True)), 'ts': p.get('ts')}]
+    if ev == 'media.attached':
+        raw_item = p.get('media')
+        if isinstance(raw_item, dict) and raw_item.get('url'):
+            return [{'event': 'media', 'media': [_normalize_media_item(raw_item)]}]
+        return []
     if ev in ('tool.started', 'tool.completed', 'tool.failed'):
         phase = 'running' if ev == 'tool.started' else ev.split('.')[1]
         change = {'fileChange': p['file_change']} if phase == 'completed' and isinstance(p.get('file_change'), dict) else {}
@@ -208,7 +240,13 @@ def translate(ev: str, p: dict) -> list[dict]:
                  **change}]
     if ev == 'run.completed':
         text = p.get('content') or p.get('final_text') or ''
-        out = [{'event': 'assistant', 'text': text}] if text else []
+        media = [_normalize_media_item(m) for m in (p.get('media') or []) if isinstance(m, dict) and m.get('url')]
+        out = []
+        if text or media:
+            ev_asst: dict = {'event': 'assistant', 'text': text}
+            if media:
+                ev_asst['media'] = media
+            out.append(ev_asst)
         if analyze_assistant_affect is not None and text:
             try:
                 out.append({'event': 'affect', **analyze_assistant_affect(text).to_dict()})
@@ -330,10 +368,17 @@ class Bridge:
                 img_name = str(img.get('name') or '').strip()
                 if img_sid and img_name:
                     pics.append(f'/agent/upload/{img_sid}/{img_name}')
+            media = [
+                _normalize_media_item(m)
+                for m in ((row.get('metadata') or {}).get('media') or [])
+                if isinstance(m, dict) and (m.get('url') or (m.get('session_id') and m.get('name')))
+            ]
             entry: dict = {'id': row['id'], 'role': role, 'open': False, 'tools': tools,
                            'text': unwrap(text) if role == 'user' else text}
             if pics:
                 entry['pics'] = pics
+            if media:
+                entry['media'] = media
             messages.append(entry)
         return messages
 
@@ -441,6 +486,10 @@ class Bridge:
                     for e in events:
                         if e['event'] == 'assistant' and self.voice is not None and os.environ.get('JAEGER_AUTO_SPEAK') == '1':
                             threading.Thread(target=self._speak, args=(e['text'],), daemon=True).start()
+            except TimeoutError:
+                # Idle/long-tool SSE read timeout while Gateway is healthy: reconnect seamlessly
+                # without flapping self.ready=False or flashing a bogus Gateway error in the app.
+                continue
             except (OSError, ValueError) as exc:
                 denied = isinstance(exc, PermissionError) or (
                     isinstance(exc, urllib.error.HTTPError) and exc.code in (401, 403)

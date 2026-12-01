@@ -1,4 +1,4 @@
-import { Activity, Bot, Brain, Building2, Clapperboard, Cpu, Laptop, MessageSquare, Plug, Rss, Server, SlidersHorizontal, Sparkles, Users, Video, Workflow, Wrench } from 'lucide-react';
+import { Activity, Bot, Brain, Building2, Clapperboard, Cpu, Laptop, MessageSquare, Mic, MicOff, PhoneOff, Plug, Radio, Rss, Server, SlidersHorizontal, Sparkles, Users, Video, VolumeX, Workflow, Wrench } from 'lucide-react';
 // Jaeger AI's NexusUI screen, copied from Omni's, in the NexusUI app shell (app-shell/: Aether Studio's sidebar, no header).
 // Chat: the avatar (the face it wears: Jaeger Avatar's flat face in Jaeger's own frozen look, or a pack's VRM such as
 // Vita, speaking with Jaeger Agent's Kokoro voice) beside the chat, which runs on the Gateway. The other pages are the Swift app's native surfaces (INVENTORY.md).
@@ -21,6 +21,7 @@ import type { AvatarAffectEvent } from './avatarDriver.ts';
 import type { PillBotHudKind, PillBotHudOverlay } from './face/pillbot.ts';
 import { moodFor } from './mood.ts';
 import { voice } from './voice.ts';
+import { createSentenceStreamer, startVoiceConversation, type VoiceConversationHandle, type VoicePhase } from './voiceConversation.ts';
 import { BesideChat, BrowserPane, type BrowserTarget } from './BrowserPane.tsx';
 import { AppShell, type ShellSection } from './app-shell/AppShell.tsx';
 import './chat-focus.css';
@@ -81,6 +82,31 @@ function useAgent() {
   const [liveVoice, setLiveVoice] = useState(false);
   const liveVoiceRef = useRef(false);
   liveVoiceRef.current = liveVoice;
+  const [voicePhase, setVoicePhase] = useState<VoicePhase>('off');
+  const [voiceMuted, setVoiceMuted] = useState(false);
+  const [voiceLevel, setVoiceLevel] = useState(0);
+  const [voiceError, setVoiceError] = useState('');
+  const voiceHandleRef = useRef<VoiceConversationHandle | null>(null);
+  const ttsSpeakingRef = useRef(false);
+  const toolsRunningRef = useRef(false);
+  const sentenceStreamerRef = useRef(createSentenceStreamer({
+    synthesize: text => speakAloud(text),
+    playPcm: (pcm, rate) => {
+      speaker.play(pcm, rate);
+      setVoicePhase('speaking');
+      void speaker.idle().then(() => {
+        if (!ttsSpeakingRef.current && !speaker.playing()) {
+          setMood('neutral');
+          if (liveVoiceRef.current) setVoicePhase(chatRef.current.busy ? 'thinking' : 'listening');
+        }
+      });
+    },
+    onSpeakingChange: active => {
+      ttsSpeakingRef.current = active;
+      if (active) setVoicePhase('speaking');
+      else if (liveVoiceRef.current && !speaker.playing()) setVoicePhase(chatRef.current.busy ? 'thinking' : 'listening');
+    },
+  }));
   const [loadingOlder, setLoadingOlder] = useState(false);
   const loadingOlderRef = useRef(false);
   const chatRef = useRef(chat);
@@ -160,13 +186,27 @@ function useAgent() {
         ts: e.ts ?? Date.now() / 1000,
       });
     }
+    if (e.event === 'user') {
+      toolsRunningRef.current = false;
+      sentenceStreamerRef.current.reset();
+      if (liveVoiceRef.current) setVoicePhase('thinking');
+    }
+    if (e.event === 'tool') {
+      const running = !e.phase || e.phase === 'running';
+      toolsRunningRef.current = running;
+      // Clear any pre-tool narration from the speech buffer so only the final spoken answer is voiced
+      if (running) sentenceStreamerRef.current.reset();
+    }
+    if (e.event === 'delta' && e.text && liveVoiceRef.current && !toolsRunningRef.current) {
+      sentenceStreamerRef.current.pushDelta(e.text);
+    }
     if (e.event === 'assistant' && e.text && liveVoiceRef.current) {
-      const cleanReply = e.text.replace(/\s*\[(laugh|laughs|chuckle|giggle|sigh|gasp)\]\s*/gi, ' ').trim();
-      if (cleanReply) {
-        void speakAloud(cleanReply.slice(0, 1200)).then(res => {
-          if (res.pcm) speaker.play(res.pcm, res.rate || 24000);
-        }).catch(() => {});
-      }
+      toolsRunningRef.current = false;
+      sentenceStreamerRef.current.flush(e.text);
+    }
+    if (e.event === 'done' && liveVoiceRef.current) {
+      toolsRunningRef.current = false;
+      if (!ttsSpeakingRef.current && !speaker.playing()) setVoicePhase('listening');
     }
     if (e.event === 'character' && e.characterId) {
       setSwitchedCharacter(e.characterId);
@@ -203,7 +243,97 @@ function useAgent() {
   };
   const heard = (pcm: string) => {
     setChat(c => ({ ...c, busy: true, status: 'Hearing you' }));
-    hear(pcm).then(t => { if (!t) note('nothing was heard'); }, e => note(e.message));
+    if (liveVoiceRef.current) setVoicePhase('thinking');
+    hear(pcm).then(
+      t => {
+        if (!t) {
+          if (liveVoiceRef.current) {
+            setChat(c => ({ ...c, busy: false, status: 'Ready' }));
+            setVoicePhase('listening');
+          } else {
+            note('nothing was heard');
+          }
+        }
+      },
+      e => {
+        note(e.message);
+        if (liveVoiceRef.current) setVoicePhase('listening');
+      },
+    );
+  };
+
+  // Hands-free real-time voice conversation lifecycle (adaptive VAD + full-duplex barge-in)
+  useEffect(() => {
+    if (!liveVoice) {
+      sentenceStreamerRef.current.reset();
+      speaker.stop();
+      setVoicePhase('off');
+      setVoiceLevel(0);
+      setVoiceMuted(false);
+      setVoiceError('');
+      const handle = voiceHandleRef.current;
+      voiceHandleRef.current = null;
+      if (handle) void handle.stop();
+      return;
+    }
+    let cancelled = false;
+    setVoiceError('');
+    setVoicePhase('listening');
+    void startVoiceConversation({
+      isSpeaking: () => speaker.playing() || ttsSpeakingRef.current,
+      isBusy: () => chatRef.current.busy,
+      onUtterance: pcm => {
+        if (!cancelled && liveVoiceRef.current) heard(pcm);
+      },
+      onBargeIn: () => {
+        sentenceStreamerRef.current.reset();
+        speaker.stop();
+        setMood('listening');
+        if (chatRef.current.busy) void interrupt().catch(() => {});
+      },
+      onVadState: st => {
+        if (cancelled) return;
+        if (st === 'hearing') {
+          setVoicePhase('hearing');
+          setMood('listening');
+        } else if (!speaker.playing() && !ttsSpeakingRef.current) {
+          setVoicePhase(chatRef.current.busy ? 'thinking' : 'listening');
+        }
+      },
+      onLevel: lvl => { if (!cancelled) setVoiceLevel(lvl); },
+    }).then(handle => {
+      if (cancelled) {
+        void handle.stop();
+        return;
+      }
+      voiceHandleRef.current = handle;
+    }).catch(err => {
+      if (cancelled) return;
+      setVoiceError(`Microphone unavailable: ${(err as Error).message}`);
+      setLiveVoice(false);
+    });
+    return () => {
+      cancelled = true;
+      const handle = voiceHandleRef.current;
+      voiceHandleRef.current = null;
+      if (handle) void handle.stop();
+    };
+  }, [liveVoice]);
+
+  const toggleVoiceMute = () => {
+    setVoiceMuted(prev => {
+      const next = !prev;
+      voiceHandleRef.current?.setMuted(next);
+      return next;
+    });
+  };
+
+  const interruptVoice = () => {
+    sentenceStreamerRef.current.reset();
+    speaker.stop();
+    setMood('neutral');
+    if (chatRef.current.busy) void interrupt().catch(() => {});
+    if (liveVoiceRef.current) setVoicePhase('listening');
   };
   const loadOlder = async (): Promise<boolean> => {
     if (loadingOlderRef.current) return false;
@@ -228,7 +358,7 @@ function useAgent() {
     }
   };
   return {
-    chat, seen, mic, mood, avatarAction, avatarAffect, avatarHud, cameraState, visionObs, liveVoice, setLiveVoice, loadingOlder, loadOlder, switchedCharacter, browserCommand, send, historyReady, historyRevision, pendingPics, dropPic: (i: number) => setPendingPics(p => p.filter((_, k) => k !== i)),
+    chat, seen, mic, mood, avatarAction, avatarAffect, avatarHud, cameraState, visionObs, liveVoice, setLiveVoice, voicePhase, voiceMuted, voiceLevel, voiceError, toggleVoiceMute, interruptVoice, loadingOlder, loadOlder, switchedCharacter, browserCommand, send, historyReady, historyRevision, pendingPics, dropPic: (i: number) => setPendingPics(p => p.filter((_, k) => k !== i)),
     stopNotice,
     stop: async () => {
       speaker.stop();
@@ -265,8 +395,14 @@ function useAgent() {
       note(`${f.name}: the Gateway takes text, text files, pictures, video keyframes and sound clips`);
     },
     toggleMic: async () => {
-      if (!stopMic.current && speaker.playing()) return note('she is speaking: the mic opens when she is done (half duplex)');
       if (stopMic.current) { const done = stopMic.current; stopMic.current = null; setMic(false); return heard(await done()); }
+      // VoiceLLM-style instant barge-in: tapping mic while the assistant is speaking
+      // interrupts TTS immediately and lets speaker output settle 120ms before capture.
+      if (speaker.playing()) {
+        speaker.stop();
+        setMood('neutral');
+        await new Promise(resolve => setTimeout(resolve, 120));
+      }
       try { stopMic.current = await recordClip(); setMic(true); } catch (err) { note(`no microphone (${(err as Error).message})`); }
     },
   };
@@ -436,10 +572,12 @@ function App() {
   const face = worn === 'jaeger' || !worn
     ? cfg.faces[0]
     : activeChoice?.kind === 'vrm' && (activeChoice.model || packFace?.model)
-      ? { id: activeChoice.id, name: activeChoice.name, kind: 'vrm' as const, model: activeChoice.model || packFace?.model, card: activeChoice.card || packFace?.card }
-      : activeChoice?.kind === 'image' && activeChoice.card
-        ? { id: activeChoice.id, name: activeChoice.name, kind: 'image' as const, card: activeChoice.card }
-        : packFace ?? (activeChoice ? { ...cfg.faces[0], id: activeChoice.id, name: activeChoice.name, kind: 'flat' as const } : cfg.faces[0]);
+      ? { id: activeChoice.id, name: activeChoice.name, kind: 'vrm' as const, category: 'vrm' as const, model: activeChoice.model || packFace?.model, card: activeChoice.card || packFace?.card }
+      : packFace
+        ? packFace
+        : activeChoice?.kind === 'image' && activeChoice.card
+          ? { id: activeChoice.id, name: activeChoice.name, kind: 'image' as const, category: 'living' as const, card: activeChoice.card }
+          : (activeChoice ? { ...cfg.faces[0], id: activeChoice.id, name: activeChoice.name, kind: 'flat' as const, category: 'core' as const } : cfg.faces[0]);
   const onWear = (id: string) => { wear(id).then(() => setWorn(id), () => undefined); };
   const effectiveVrmFps = sysSummary ? sysSummary.vrmFps : 60;
 
@@ -454,18 +592,57 @@ function App() {
     speaker.play(res.pcm, res.rate || 24000);
     await speaker.idle();
   };
-  const livePanel = !PILL ? (
-    <LiveChatDock
-      open={liveDockOpen}
-      onClose={() => setLiveDockOpen(false)}
-      cameraEvent={a.cameraState}
-      observation={a.visionObs}
-      liveVoice={a.liveVoice}
-      onToggleLiveVoice={() => a.setLiveVoice(v => !v)}
-      mic={a.mic}
-      onMic={a.toggleMic}
-      busy={a.chat.busy}
-    />
+  const voicePhaseLabel: Record<VoicePhase, string> = {
+    off: 'Voice',
+    listening: 'Listening…',
+    hearing: 'Hearing you…',
+    thinking: 'Thinking…',
+    speaking: 'Speaking…',
+  };
+  const livePanel = !PILL && (liveDockOpen || a.liveVoice || a.voiceError) ? (
+    <div className="live-stack">
+      {a.liveVoice || a.voiceError ? (
+        <div className={`voice-mode-bar phase-${a.voicePhase}`} role="region" aria-label="Real-time voice conversation">
+          <div className="voice-mode-status">
+            <span className={`voice-phase-dot phase-${a.voicePhase}`} aria-hidden="true" />
+            <strong>{a.voiceMuted ? 'Voice muted' : voicePhaseLabel[a.voicePhase]}</strong>
+            <span className="voice-mode-meters" aria-hidden="true">
+              {[0.55, 0.85, 1.0, 0.78, 0.5].map((w, idx) => (
+                <span key={idx} style={{ transform: `scaleY(${Math.max(0.18, Math.min(1, (a.voiceMuted ? 0 : a.voiceLevel) * w * 1.4)).toFixed(2)})` }} />
+              ))}
+            </span>
+            {a.voiceError ? <span className="voice-mode-err">{a.voiceError}</span> : <span className="voice-mode-hint">Hands-free · speak anytime to interrupt</span>}
+          </div>
+          <div className="voice-mode-actions">
+            <button type="button" className={`live-pill${a.voiceMuted ? ' active' : ''}`} onClick={a.toggleVoiceMute} title={a.voiceMuted ? 'Unmute mic' : 'Mute mic'}>
+              {a.voiceMuted ? <MicOff size={13} aria-hidden="true" /> : <Mic size={13} aria-hidden="true" />}
+              <span>{a.voiceMuted ? 'Unmute' : 'Mute'}</span>
+            </button>
+            {a.voicePhase === 'speaking' || a.chat.busy ? (
+              <button type="button" className="live-pill" onClick={a.interruptVoice} title="Interrupt Jaeger">
+                <VolumeX size={13} aria-hidden="true" />
+                <span>Interrupt</span>
+              </button>
+            ) : null}
+            <button type="button" className="live-pill err" onClick={() => a.setLiveVoice(false)} title="End real-time voice mode">
+              <PhoneOff size={13} aria-hidden="true" />
+              <span>End voice</span>
+            </button>
+          </div>
+        </div>
+      ) : null}
+      <LiveChatDock
+        open={liveDockOpen}
+        onClose={() => setLiveDockOpen(false)}
+        cameraEvent={a.cameraState}
+        observation={a.visionObs}
+        liveVoice={a.liveVoice}
+        onToggleLiveVoice={() => a.setLiveVoice(v => !v)}
+        mic={a.mic}
+        onMic={a.toggleMic}
+        busy={a.chat.busy}
+      />
+    </div>
   ) : null;
   const chat = <Chat reference={reference} clearReference={setReference} name={face.name} chat={a.chat} session={session} suggestions={cfg.suggestions} mic={a.mic} compact={PILL}
     historyReady={a.historyReady} onLoadOlder={a.loadOlder} loadingOlder={a.loadingOlder} livePanel={livePanel}
@@ -587,25 +764,67 @@ function App() {
                 {topicPending ? 'Starting…' : 'New topic'}
               </button>
               <button
-                className={`ghost workspace-live-btn${liveDockOpen || a.cameraState?.awake || a.liveVoice ? ' active' : ''}`}
+                className={`ghost workspace-voice-btn${a.liveVoice ? ' active' : ''}`}
+                type="button"
+                aria-pressed={a.liveVoice}
+                title="Real-time hands-free Voice Conversation mode (continuous VAD + instant barge-in + streaming Kokoro TTS)"
+                onClick={() => a.setLiveVoice(v => !v)}
+              >
+                <Radio size={14} aria-hidden="true" />
+                <span>{a.liveVoice ? voicePhaseLabel[a.voicePhase] : 'Voice'}</span>
+                {a.liveVoice ? <span className="live-dot on" aria-hidden="true" /> : null}
+              </button>
+              <button
+                className={`ghost workspace-live-btn${liveDockOpen || a.cameraState?.awake ? ' active' : ''}`}
                 type="button"
                 aria-pressed={liveDockOpen}
-                title="Live camera stream, visual identification, gimbal follow & Live Voice chat"
+                title="Live camera stream, visual identification & gimbal follow"
                 onClick={() => setLiveDockOpen(o => !o)}
               >
                 <Video size={14} aria-hidden="true" />
                 <span>Live</span>
-                {(a.cameraState?.awake || a.liveVoice) ? <span className="live-dot on" aria-hidden="true" /> : null}
+                {a.cameraState?.awake ? <span className="live-dot on" aria-hidden="true" /> : null}
               </button>
               <div className="avatar-position" role="group" aria-label="Avatar controls">
                 <span>Avatar</span>
                 <select aria-label="Active character" value={worn || 'jaeger'} onChange={event => onWear(event.target.value)}>
                   {(() => {
-                    const base = charChoices.length ? [...charChoices] : cfg.faces.map(f => ({ id: f.id, name: f.name, kind: f.kind }));
+                    type AvatarOpt = { id: string; name: string; category: 'core' | 'vrm' | 'living' };
+                    const catOf = (f: { kind?: string; category?: string }): 'core' | 'vrm' | 'living' => {
+                      if (f.category === 'core' || f.category === 'vrm' || f.category === 'living') return f.category;
+                      if (f.kind === 'vrm') return 'vrm';
+                      if (f.kind === 'video' || f.kind === 'image') return 'living';
+                      return 'core';
+                    };
+                    const seen = new Set<string>();
+                    const merged: AvatarOpt[] = [];
+                    // Prefer canonical avatar/v1 pack metadata (from cfg.faces) first so upgraded procedural/video packs keep their true tier
                     for (const f of cfg.faces) {
-                      if (!base.some(c => c.id === f.id)) base.push({ id: f.id, name: f.name, kind: f.kind });
+                      if (!seen.has(f.id)) {
+                        seen.add(f.id);
+                        merged.push({ id: f.id, name: f.name, category: catOf(f) });
+                      }
                     }
-                    return base.map(c => <option key={c.id} value={c.id}>{c.name}</option>);
+                    for (const c of charChoices) {
+                      if (!seen.has(c.id)) {
+                        seen.add(c.id);
+                        merged.push({ id: c.id, name: c.name, category: catOf(c) });
+                      }
+                    }
+                    const groups: Array<{ key: 'core' | 'vrm' | 'living'; label: string }> = [
+                      { key: 'core', label: 'Core & Procedural' },
+                      { key: 'vrm', label: '3D VRM' },
+                      { key: 'living', label: 'Video & Living Portraits' },
+                    ];
+                    return groups.map(g => {
+                      const items = merged.filter(o => o.category === g.key);
+                      if (!items.length) return null;
+                      return (
+                        <optgroup key={g.key} label={`${g.label} (${items.length})`}>
+                          {items.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                        </optgroup>
+                      );
+                    });
                   })()}
                 </select>
                 <select aria-label="Avatar position" value={avatarPosition} onChange={event => {

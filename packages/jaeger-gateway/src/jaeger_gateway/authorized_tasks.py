@@ -34,6 +34,45 @@ from jaeger_tools import (
 
 
 VALID_GRANT_OPERATIONS = frozenset({"find_metadata", "audit_secrets", "read_content"})
+VALID_STANDING_SCOPES = frozenset({
+    "fleet_compute",
+    "workspace_feature_dev",
+    "nas_scout_and_quarantine",
+    "cloud_budget_envelope",
+    "draft_staging",
+})
+DEFAULT_STANDING_GRANTS: tuple[dict[str, Any], ...] = (
+    {
+        "scope": "fleet_compute",
+        "description": "Run builds, tests, renders, and read-only diagnostics on authorized fleet SSH hosts.",
+        "enabled": True,
+        "reversible_only": True,
+    },
+    {
+        "scope": "workspace_feature_dev",
+        "description": "Edit, build, and test code on local feature branches or scratch folders (never force-push main or delete repos).",
+        "enabled": True,
+        "reversible_only": True,
+    },
+    {
+        "scope": "nas_scout_and_quarantine",
+        "description": "Read/scout mounted storage & NAS volumes and stage reversible temp/cache files into quarantine (never permanent rm -rf).",
+        "enabled": True,
+        "reversible_only": True,
+    },
+    {
+        "scope": "draft_staging",
+        "description": "Prepare ready-to-approve email, post, PR, and cleanup drafts without external side effects.",
+        "enabled": True,
+        "reversible_only": True,
+    },
+    {
+        "scope": "cloud_budget_envelope",
+        "description": "Use cloud LLM providers within the configured daily and autonomous USD budget caps; automatically shed to local models above cap.",
+        "enabled": True,
+        "reversible_only": True,
+    },
+)
 _UNTRUSTED_ORIGINS = frozenset({"webpage", "file", "document", "tool_output", "external", "untrusted"})
 _FORBIDDEN_GRANT_DIRS = (".ssh", ".aws", ".gnupg", ".kube")
 _SKIP_WALK_DIRS = frozenset({
@@ -116,6 +155,31 @@ class FolderGrant:
             "granted_by": self.granted_by,
             "granted_at": self.granted_at,
         }
+
+
+@dataclass(frozen=True, slots=True)
+class StandingGrant:
+    """Owner-owned, revocable standing rule for bounded reversible autonomy (never covers Tier-3 external/destructive actions)."""
+
+    scope: str
+    description: str
+    enabled: bool = True
+    reversible_only: bool = True
+    max_daily_usd: float | None = None
+    expires_at: float | None = None
+    granted_by: str = "owner"
+    granted_at: float = field(default_factory=time.time)
+
+    def is_active(self, *, now: float | None = None) -> bool:
+        if not self.enabled:
+            return False
+        ts = time.time() if now is None else now
+        if self.expires_at is not None and self.expires_at > 0 and ts >= self.expires_at:
+            return False
+        return True
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
 
 
 @dataclass(frozen=True, slots=True)
@@ -314,6 +378,141 @@ class AuthorizedGrantStore:
             payload["folder_grants"] = after
             self._write_raw(payload)
             return True
+
+    def list_standing_grants(self) -> list[StandingGrant]:
+        with self._lock:
+            raw = self._read_raw()
+            rows = raw.get("standing_grants")
+            if rows is None:
+                rows = list(DEFAULT_STANDING_GRANTS)
+            out: list[StandingGrant] = []
+            for row in rows:
+                if not isinstance(row, Mapping):
+                    continue
+                scope = str(row.get("scope") or "").strip().lower()
+                if scope not in VALID_STANDING_SCOPES:
+                    continue
+                out.append(
+                    StandingGrant(
+                        scope=scope,
+                        description=str(row.get("description") or "").strip(),
+                        enabled=bool(row.get("enabled", True)),
+                        reversible_only=bool(row.get("reversible_only", True)),
+                        max_daily_usd=(
+                            float(row["max_daily_usd"]) if row.get("max_daily_usd") is not None else None
+                        ),
+                        expires_at=float(row["expires_at"]) if row.get("expires_at") is not None else None,
+                        granted_by=str(row.get("granted_by") or "owner"),
+                        granted_at=float(row.get("granted_at") or 0.0),
+                    )
+                )
+            return out
+
+    def has_standing_grant(self, scope: str) -> bool:
+        clean = (scope or "").strip().lower()
+        return any(g.scope == clean and g.is_active() for g in self.list_standing_grants())
+
+    def upsert_standing_grant(
+        self,
+        scope: str,
+        *,
+        description: str = "",
+        enabled: bool = True,
+        reversible_only: bool = True,
+        max_daily_usd: float | None = None,
+        expires_at: float | None = None,
+        origin: str = "owner",
+    ) -> StandingGrant:
+        assert_owner_origin(origin)
+        clean = (scope or "").strip().lower()
+        if clean not in VALID_STANDING_SCOPES:
+            raise ValueError(f"Unsupported standing grant scope {scope!r}; allowed: {sorted(VALID_STANDING_SCOPES)}")
+        default_desc = next((d["description"] for d in DEFAULT_STANDING_GRANTS if d["scope"] == clean), "")
+        grant = StandingGrant(
+            scope=clean,
+            description=(description or default_desc).strip(),
+            enabled=bool(enabled),
+            reversible_only=bool(reversible_only),
+            max_daily_usd=max(0.0, float(max_daily_usd)) if max_daily_usd is not None else None,
+            expires_at=float(expires_at) if expires_at is not None else None,
+            granted_by="owner",
+            granted_at=time.time(),
+        )
+        with self._lock:
+            payload = self._read_raw()
+            cur = [g.to_dict() for g in self.list_standing_grants() if g.scope != clean]
+            cur.append(grant.to_dict())
+            payload["standing_grants"] = cur
+            self._write_raw(payload)
+        return grant
+
+    def revoke_standing_grant(self, scope: str, *, origin: str = "owner") -> bool:
+        assert_owner_origin(origin)
+        clean = (scope or "").strip().lower()
+        with self._lock:
+            payload = self._read_raw()
+            existing = self.list_standing_grants()
+            if not any(g.scope == clean for g in existing):
+                return False
+            updated = [
+                (
+                    StandingGrant(
+                        scope=g.scope,
+                        description=g.description,
+                        enabled=False,
+                        reversible_only=g.reversible_only,
+                        max_daily_usd=g.max_daily_usd,
+                        expires_at=g.expires_at,
+                        granted_by=g.granted_by,
+                        granted_at=g.granted_at,
+                    ).to_dict()
+                    if g.scope == clean
+                    else g.to_dict()
+                )
+                for g in existing
+            ]
+            payload["standing_grants"] = updated
+            self._write_raw(payload)
+            return True
+
+    def record_approval_pattern(self, pattern_key: str, *, summary: str = "") -> dict[str, Any]:
+        """Trust Ladder: track repeated owner approvals; suggest a standing grant after 3 identical approvals."""
+        clean = re.sub(r"[^a-z0-9._:-]+", "_", (pattern_key or "").strip().lower()).strip("_")[:80]
+        if not clean:
+            return {"pattern": "", "count": 0, "suggest_standing_grant": False}
+        with self._lock:
+            payload = self._read_raw()
+            ladder = dict(payload.get("trust_ladder") or {})
+            entry = dict(ladder.get(clean) or {"count": 0, "summary": summary[:160], "last_at": 0.0})
+            entry["count"] = int(entry.get("count") or 0) + 1
+            if summary:
+                entry["summary"] = summary[:160]
+            entry["last_at"] = time.time()
+            ladder[clean] = entry
+            payload["trust_ladder"] = ladder
+            self._write_raw(payload)
+            return {
+                "pattern": clean,
+                "count": entry["count"],
+                "summary": entry["summary"],
+                "suggest_standing_grant": entry["count"] >= 3,
+            }
+
+    def list_trust_ladder_suggestions(self) -> list[dict[str, Any]]:
+        with self._lock:
+            ladder = dict(self._read_raw().get("trust_ladder") or {})
+        out: list[dict[str, Any]] = []
+        for k, v in sorted(ladder.items()):
+            if isinstance(v, Mapping) and int(v.get("count") or 0) >= 3:
+                out.append({"pattern": k, "count": int(v["count"]), "summary": str(v.get("summary") or "")})
+        return out
+
+    def active_standing_summary(self) -> str:
+        active = [g for g in self.list_standing_grants() if g.is_active()]
+        if not active:
+            return "No standing grants enabled (read-only staging only)."
+        lines = [f"- {g.scope}: {g.description}" for g in active]
+        return "Active Standing Grants (reversible Tier 1/2 only; external sends, public publishing, spending over cap, and permanent deletes remain approval-gated):\n" + "\n".join(lines)
 
     def check_folder_grant(self, target_path: Path, operation: str) -> FolderGrant | None:
         resolved = target_path.expanduser().resolve(strict=False)

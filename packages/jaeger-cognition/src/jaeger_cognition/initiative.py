@@ -13,6 +13,7 @@ Gives Jaeger safe, auditable, persistent self-directed actions when idle:
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import re
 import sqlite3
@@ -331,9 +332,14 @@ class InitiativeEngine:
 
     @staticmethod
     async def _call(fn: SelfActionExecutor, payload: dict[str, Any]) -> dict[str, Any]:
-        res = fn(payload)
-        if asyncio.iscoroutine(res) or isinstance(res, Awaitable):
-            res = await res  # type: ignore[misc]
+        # Run synchronous self-action executors (multi-step autonomous agent turns, file/SSH/LLM
+        # calls) on a worker thread so they NEVER block the Gateway's asyncio HTTP event loop.
+        if inspect.iscoroutinefunction(fn):
+            res = await fn(payload)
+        else:
+            res = await asyncio.to_thread(fn, payload)
+            if asyncio.iscoroutine(res) or isinstance(res, Awaitable):
+                res = await res  # type: ignore[misc]
         return dict(res) if isinstance(res, Mapping) else {"acted": False}
 
     def _last_kind_at(self, kind: str) -> float:

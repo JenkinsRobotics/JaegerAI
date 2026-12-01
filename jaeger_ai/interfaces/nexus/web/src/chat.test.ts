@@ -80,3 +80,40 @@ test('thinking and concurrent calls stay separate from the streamed reply', () =
     ['Checking files', undefined, undefined], ['first', 'completed', 'found'], [undefined, 'failed', 'missing']]);
   assert.equal(reply.tools[1].durationMs, 0);
 });
+
+test('assistant-delivered videos and images attach live, deduplicate on completion, and survive done', () => {
+  const vid = { kind: 'video' as const, url: '/agent/media/sess_jaeger_chat/clip.mp4', title: 'clip.mp4', caption: 'Test render' };
+  const img = { kind: 'image' as const, url: '/agent/media/sess_jaeger_chat/thumb.png', title: 'thumb.png' };
+  const live = play(
+    sent(empty, 'Render a preview'),
+    { event: 'media', media: [vid] },
+    { event: 'assistant', text: 'Here is your render.', media: [vid, img] },
+    { event: 'done' },
+  );
+  assert.equal(live.messages[1].text, 'Here is your render.');
+  assert.equal(live.messages[1].open, false);
+  assert.deepEqual(live.messages[1].media?.map(m => m.url), [vid.url, img.url]);
+  // Media-only reply with no text is preserved on done
+  const mediaOnly = play(sent(empty, 'Send clip'), { event: 'media', media: [vid] }, { event: 'done' });
+  assert.equal(mediaOnly.messages.length, 2);
+  assert.equal(mediaOnly.messages[1].media?.[0].url, vid.url);
+});
+
+test('pre-tool narration folds into activity timeline instead of gluing into one giant text block', () => {
+  const live = play(
+    sent(empty, 'Connect my NAS'),
+    { event: 'delta', text: 'Let me check SSH now.' },
+    { event: 'tool', text: 'remote_connect', callId: 'c1', phase: 'running', data: { target: 'unas' } },
+    { event: 'tool', text: 'remote_connect', callId: 'c1', phase: 'completed', durationMs: 140, data: { ok: true } },
+    { event: 'delta', text: 'SSH is live — checking volumes.' },
+    { event: 'tool', text: 'remote_exec', callId: 'c2', phase: 'running', data: { host: 'unas' } },
+    { event: 'tool', text: 'remote_exec', callId: 'c2', phase: 'completed', durationMs: 190, data: { ok: true } },
+    { event: 'delta', text: 'All 5 hosts are live!' },
+  );
+  const msg = live.messages[1];
+  // Main reply contains ONLY the clean final streamed burst (never glued with earlier narrations)
+  assert.equal(msg.text, 'All 5 hosts are live!');
+  // Both pre-tool narrations were cleanly folded into the activity timeline as step notes
+  const notes = msg.tools.filter(t => t.note).map(t => t.detail);
+  assert.deepEqual(notes, ['Let me check SSH now.', 'SSH is live — checking volumes.']);
+});

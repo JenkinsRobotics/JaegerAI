@@ -15,6 +15,7 @@ import {
   type PillBotFramingMode,
   type PillBotHudOverlay,
 } from './face/pillbot.ts';
+import { paintProceduralFace, resolveProceduralRenderer } from './face/procedural.ts';
 import { fromPack, styledFace } from './face/styles.js';
 import { drawFx } from './vrm/rig.js';
 import type { Face as Look } from './agent.ts';
@@ -53,7 +54,7 @@ export function Stage({
       </Suspense>
     );
   }
-  if ((look.kind === 'image' || !look.style) && look.card) {
+  if ((look.kind === 'video' && look.video) || ((look.kind === 'image' || !look.style) && look.card)) {
     return <PortraitFace look={look} mood={mood} level={level} vowels={vowels} playing={playing} action={action} affect={affect} maxFps={maxFps} />;
   }
   return <Face look={look} mood={mood} level={level} vowels={vowels} playing={playing} action={action} affect={affect} maxFps={maxFps} degraded={degraded} offline={offline} hud={hud} />;
@@ -215,7 +216,11 @@ function PortraitFace({
     <div className="face portrait" ref={wrap} data-mood={mood || 'neutral'}>
       <div className="portrait-aura" aria-hidden="true" />
       <div className="portrait-frame" ref={ring}>
-        <img className="card" src={look.card} alt={look.name} />
+        {look.kind === 'video' && look.video ? (
+          <video className="card" src={look.video} poster={look.card} autoPlay loop muted playsInline />
+        ) : (
+          <img className="card" src={look.card} alt={look.name} />
+        )}
         <div className="portrait-sheen" aria-hidden="true" />
         <div className="portrait-voice-ribbon" ref={barsRef} aria-hidden="true">
           <span /><span /><span /><span /><span />
@@ -227,16 +232,50 @@ function PortraitFace({
   );
 }
 
-/** Which face to wear: Jaeger's own or a pack's. */
+/** Which face to wear, grouped cleanly into 3 consistent categories: Core, 3D VRM, and Living. */
 export function FacePicker({ faces, worn, onWear }: { faces: Look[]; worn: string; onWear: (id: string) => void }) {
+  const categoryOf = (f: Look): 'core' | 'vrm' | 'living' => {
+    if (f.category === 'core' || f.category === 'vrm' || f.category === 'living') return f.category;
+    if (f.kind === 'vrm') return 'vrm';
+    if (f.kind === 'video' || f.kind === 'image') return 'living';
+    return 'core';
+  };
+  const activeFace = faces.find(f => f.id === worn);
+  const [cat, setCat] = useState<'core' | 'vrm' | 'living'>(() => (activeFace ? categoryOf(activeFace) : 'core'));
+  useEffect(() => {
+    if (activeFace) setCat(categoryOf(activeFace));
+  }, [worn]);
   if (faces.length < 2) return null;
+  const buckets = {
+    core: faces.filter(f => categoryOf(f) === 'core'),
+    vrm: faces.filter(f => categoryOf(f) === 'vrm'),
+    living: faces.filter(f => categoryOf(f) === 'living'),
+  };
+  const visible = buckets[cat].length ? buckets[cat] : faces;
   return (
-    <div className="face-picker" role="radiogroup" aria-label="Face">
-      {faces.map(f => (
-        <button key={f.id} type="button" role="radio" aria-checked={f.id === worn} onClick={() => onWear(f.id)}>
-          {f.name}
-        </button>
-      ))}
+    <div className="face-picker" role="region" aria-label="Avatar picker">
+      <div className="face-picker-cats" role="tablist" aria-label="Avatar category">
+        {([['core', 'Core'], ['vrm', '3D VRM'], ['living', 'Living']] as const).map(([key, label]) =>
+          buckets[key].length ? (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={cat === key}
+              onClick={() => setCat(key)}
+            >
+              {label}
+            </button>
+          ) : null,
+        )}
+      </div>
+      <div className="face-picker-list" role="radiogroup" aria-label="Face">
+        {visible.map(f => (
+          <button key={f.id} type="button" role="radio" aria-checked={f.id === worn} onClick={() => onWear(f.id)}>
+            {f.name}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
@@ -288,6 +327,7 @@ function Face({
   offlineNow.current = offline;
 
   const isPillBot = String((look.style as Record<string, unknown> | undefined)?.renderer || '') === 'pillbot';
+  const procRenderer = !isPillBot ? resolveProceduralRenderer(look.style as Record<string, unknown> | undefined) : null;
 
   const [framing, setFraming] = useState<PillBotFramingMode>(() => {
     try {
@@ -317,8 +357,9 @@ function Face({
     const c = canvas.current!;
     const ctx = c.getContext('2d')!;
     const pillTheme = isPillBot ? resolvePillBotTheme(look.style) : null;
-    const face = !isPillBot ? styledFace(fromPack(look.style, look.name)) : null;
-    const anim = !isPillBot ? new FaceAnimator() : null;
+    const needsAnim = !isPillBot && (!procRenderer || procRenderer === 'jp01');
+    const face = !isPillBot && !procRenderer ? styledFace(fromPack(look.style, look.name)) : null;
+    const anim = needsAnim ? new FaceAnimator() : null;
     const driver = new AvatarPerformanceDriver(look.id);
     const detach = wrap.current ? attachPointerLook(wrap.current, driver) : undefined;
     const onEnter = () => { pointerNear.current = true; };
@@ -346,8 +387,9 @@ function Face({
       const dt = last < 0 ? 0 : Math.min(t - last, 0.05);
       last = t;
 
-      // Keep Pill-Bot canvas backing store matched to the real stage aspect ratio (zero clipping on iPhone Above or Mac Beside)
-      if (pillTheme && el) {
+      // Keep Pill-Bot & native procedural canvas backing store matched to stage aspect ratio
+      const dynamicAspect = Boolean(pillTheme || (procRenderer && procRenderer !== 'jp01'));
+      if (dynamicAspect && el) {
         const cw = el.clientWidth;
         const ch = el.clientHeight;
         if (cw > 16 && ch > 16) {
@@ -360,7 +402,7 @@ function Face({
             c.height = targetH;
           }
         }
-      } else if (!pillTheme && (c.width !== 1024 || c.height !== 1024)) {
+      } else if (!dynamicAspect && (c.width !== 1024 || c.height !== 1024)) {
         c.width = 1024;
         c.height = 1024;
       }
@@ -398,6 +440,39 @@ function Face({
           depthZ,
           pointerNear: pointerNear.current,
         });
+      } else if (procRenderer) {
+        const mName = FACE_MOODS.includes(out.emotion) ? out.emotion : 'neutral';
+        const v = anim ? {
+          fromRig: true,
+          mode: out.mode,
+          jaw: out.jaw,
+          aa: out.lipAA,
+          ee: out.lipEE,
+          ih: out.lipIH,
+          oh: out.lipOH,
+          ou: out.lipOU,
+          faceMood: FACE_MOODS.indexOf(mName) / (FACE_MOODS.length - 1),
+          faceMoodAge: out.moodAge ?? 3,
+          faceEnergy: 1,
+          faceReaction: 0,
+          faceProgress: 0,
+          gazeX: out.gazeX,
+          gazeY: out.gazeY,
+          blinkL: out.blinkL,
+          blinkR: out.blinkR,
+          browL: out.browL,
+          browR: out.browR,
+          browTilt: out.tilt,
+          lowLid: out.low,
+          yaw: out.yaw,
+          pitch: out.pitch,
+          roll: out.roll,
+          breath: out.breath,
+          lift: out.lift,
+          crouch: out.crouch,
+        } : undefined;
+        const animState = anim && v ? anim.update(v, dt, t) : undefined;
+        col = paintProceduralFace(procRenderer, ctx, out, (look.style as Record<string, unknown>) || {}, t, animState, v);
       } else if (face && anim) {
         const mName = FACE_MOODS.includes(out.emotion) ? out.emotion : 'neutral';
         const v = {
@@ -444,7 +519,7 @@ function Face({
       el?.removeEventListener('pointerenter', onEnter);
       el?.removeEventListener('pointerleave', onLeave);
     };
-  }, [look, isPillBot, level, vowels, playing]);
+  }, [look, isPillBot, procRenderer, level, vowels, playing]);
 
   const framingLabel = framing === 'auto' ? 'Auto depth (playful lean-in)' : framing === 'full' ? 'Stepped back (full body)' : 'Close-up';
 

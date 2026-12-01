@@ -1,8 +1,9 @@
 // The app's server (jaeger_ai/interfaces/nexus/serve.py): the Gateway as the agent, and the Mac shell's actions.
 import type { AgentEvent } from './chat.ts';
 
-/** A face the avatar can wear (faces.py + /v1/characters): Jaeger's black-canvas flat face, a 3D VRM, or a 2D portrait. */
-export type Face = { id: string; name: string; kind: 'flat' | 'vrm' | 'image'; style?: Record<string, unknown>; card?: string; model?: string; voice?: string };
+/** A face the avatar can wear (faces.py + /v1/characters): Core procedural, 3D VRM, or Living video/portrait. */
+export type AvatarCategory = 'core' | 'vrm' | 'living';
+export type Face = { id: string; name: string; kind: 'flat' | 'vrm' | 'image' | 'video'; category?: AvatarCategory; adapter?: string; style?: Record<string, unknown>; card?: string; video?: string; model?: string; voice?: string };
 export type Config = { name: string; title: string; suggestions: string[]; gateway: string; webui: string; company?: string;
   faces: Face[]; worn: string };
 export type Health = { ready?: boolean; brain?: string; voice?: string | null; hearing?: string; why?: string; session?: string };

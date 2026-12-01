@@ -81,6 +81,7 @@ def wav(pcm: bytes, rate: int = 16000) -> bytes:
 class Screen:
     def __init__(self, bridge, actions: shell.Actions, config: dict, port: int = 0):
         self.bridge, self.actions, self.config = bridge, actions, config
+        self._identity_name_cache: tuple[float, str] = (0.0, str(config.get('name') or 'Jaeger'))
         self.native_token = _issue_native_token()
         self.pending: dict | None = None   # NotificationDestination's one-slot mailbox
         self.http = _NexusHTTPServer(('127.0.0.1', port), self._handler())
@@ -110,6 +111,28 @@ class Screen:
         except Exception:
             pass
         return {'worn': clean}
+
+    def live_config(self) -> dict:
+        """Return UI config with the owner's live personalized default assistant name from /v1/identity."""
+        import time as _time
+        now = _time.monotonic()
+        ts, cached = self._identity_name_cache
+        name = cached
+        if now - ts > 10.0:
+            try:
+                status, data = self.bridge.gw.call('GET', '/v1/identity', timeout=1.2)
+                if status == 200 and isinstance(data, dict):
+                    ident = data.get('identity') if isinstance(data.get('identity'), dict) else {}
+                    ai_name = str(ident.get('ai_name') or '').strip()
+                    if ai_name:
+                        name = ai_name
+            except Exception:
+                pass
+            self._identity_name_cache = (now, name)
+        return {**self.config, 'name': name, 'platform': 'JaegerAI'}
+
+    def invalidate_identity_cache(self) -> None:
+        self._identity_name_cache = (0.0, self._identity_name_cache[1])
 
     def open_link(self, link: str) -> dict:
         dest = shell.deep_link(link)
@@ -191,15 +214,95 @@ class Screen:
                 except (BrokenPipeError, ConnectionResetError):
                     pass
 
+            def _serve_chat_media(self, *, head_only: bool = False):
+                parsed_url = urlparse(self.path)
+                rel = parsed_url.path.removeprefix('/agent/media/').strip('/')
+                parts = rel.split('/')
+                if len(parts) != 2 or any(p in ('', '.', '..') or '/' in p or '\\' in p for p in parts):
+                    return self._json({'error': 'Invalid media path'}, 400)
+                media_root = (Path(os.environ.get('JAEGER_HOME') or Path.home() / '.jaeger').expanduser() / 'media').resolve()
+                target = (media_root / parts[0] / parts[1]).resolve()
+                if media_root not in target.parents or not target.is_file():
+                    return self._json({'error': 'Media not found'}, 404)
+                mime = {
+                    '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+                    '.webp': 'image/webp', '.gif': 'image/gif',
+                    '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm', '.m4v': 'video/x-m4v',
+                    '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg',
+                }.get(target.suffix.lower())
+                if not mime:
+                    return self._json({'error': 'Unsupported media type'}, 403)
+                file_size = target.stat().st_size
+                qs = parse_qs(parsed_url.query)
+                force_download = (qs.get('download') or [''])[0] in ('1', 'true', 'yes')
+                range_hdr = (self.headers.get('Range') or '').strip()
+                start, end = 0, file_size - 1
+                status = 200
+                if range_hdr.startswith('bytes=') and file_size > 0:
+                    spec = range_hdr[6:].split(',', 1)[0].strip()
+                    if '-' in spec:
+                        s_raw, e_raw = spec.split('-', 1)
+                        try:
+                            if s_raw == '' and e_raw != '':
+                                suffix_len = int(e_raw)
+                                start = max(0, file_size - suffix_len)
+                                end = file_size - 1
+                            else:
+                                start = int(s_raw) if s_raw else 0
+                                end = int(e_raw) if e_raw else file_size - 1
+                        except ValueError:
+                            start, end = 0, file_size - 1
+                        if start < 0 or start >= file_size or end < start:
+                            self.send_response(416)
+                            self.send_header('Content-Range', f'bytes */{file_size}')
+                            self.end_headers()
+                            return
+                        end = min(end, file_size - 1)
+                        status = 206
+                length = max(0, end - start + 1) if file_size > 0 else 0
+                try:
+                    self.send_response(status)
+                    self.send_header('Content-Type', mime)
+                    self.send_header('Accept-Ranges', 'bytes')
+                    self.send_header('Content-Length', str(length))
+                    if status == 206:
+                        self.send_header('Content-Range', f'bytes {start}-{end}/{file_size}')
+                    if force_download:
+                        safe_dl = target.name.replace('"', '')
+                        self.send_header('Content-Disposition', f'attachment; filename="{safe_dl}"')
+                    self.send_header('Cache-Control', 'private, max-age=3600')
+                    self.end_headers()
+                    if head_only or length == 0:
+                        return
+                    with target.open('rb') as fh:
+                        fh.seek(start)
+                        remaining = length
+                        while remaining > 0:
+                            chunk = fh.read(min(65536, remaining))
+                            if not chunk:
+                                break
+                            self.wfile.write(chunk)
+                            remaining -= len(chunk)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+
+            def do_HEAD(self):
+                path = urlparse(self.path).path
+                if path.startswith('/agent/media/'):
+                    return self._serve_chat_media(head_only=True)
+                super().do_HEAD()
+
             def do_GET(self):
                 path = urlparse(self.path).path
+                if path.startswith('/agent/media/'):
+                    return self._serve_chat_media(head_only=False)
                 if path.startswith(('/workspace-api/', '/v1/')):
                     return self.workspace_api()
                 if path in ('/office', '/goals', '/feed', '/creator', '/youtube', '/studio', '/library', '/research',
                             '/characters', '/tools', '/skills', '/memory', '/integrations', '/models', '/settings'):
                     self.path = '/workspace-bundle/index.html'
                     return super().do_GET()
-                if path == '/ui/config': return self._json(screen.config)
+                if path == '/ui/config': return self._json(screen.live_config())
                 if path == '/health': return self._json(screen.health())
                 if path == '/agent/events': return self._events()
                 if path == '/agent/history':
@@ -239,13 +342,50 @@ class Screen:
                 if path.startswith('/avatars/'):
                     f = faces.file(path)
                     if f is None: return self._json({'error': 'No such file'}, 404)
-                    self.send_response(200)
-                    self.send_header('Content-Type', {
-                        '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
+                    mime = {
+                        '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+                        '.webp': 'image/webp', '.gif': 'image/gif',
+                        '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime',
                         '.vrm': 'model/gltf-binary', '.glb': 'model/gltf-binary',
-                    }.get(f.suffix.lower(), 'application/octet-stream'))
-                    self.send_header('Content-Length', str(f.stat().st_size)); self.send_header('Cache-Control', 'max-age=3600'); self.end_headers()
-                    with f.open('rb') as fh: shutil.copyfileobj(fh, self.wfile)
+                    }.get(f.suffix.lower(), 'application/octet-stream')
+                    file_size = f.stat().st_size
+                    range_hdr = (self.headers.get('Range') or '').strip()
+                    start, end, status = 0, max(0, file_size - 1), 200
+                    if range_hdr.startswith('bytes=') and file_size > 0:
+                        spec = range_hdr[6:].split(',', 1)[0].strip()
+                        if '-' in spec:
+                            s_raw, e_raw = spec.split('-', 1)
+                            try:
+                                start = max(0, file_size - int(e_raw)) if (s_raw == '' and e_raw != '') else (int(s_raw) if s_raw else 0)
+                                end = file_size - 1 if (s_raw == '' or e_raw == '') else int(e_raw)
+                            except ValueError:
+                                start, end = 0, file_size - 1
+                            if 0 <= start <= end < file_size:
+                                status = 206
+                            elif start < file_size:
+                                end = file_size - 1
+                                status = 206
+                    length = max(0, end - start + 1) if file_size > 0 else 0
+                    try:
+                        self.send_response(status)
+                        self.send_header('Content-Type', mime)
+                        self.send_header('Accept-Ranges', 'bytes')
+                        self.send_header('Content-Length', str(length))
+                        if status == 206:
+                            self.send_header('Content-Range', f'bytes {start}-{end}/{file_size}')
+                        self.send_header('Cache-Control', 'max-age=3600')
+                        self.end_headers()
+                        with f.open('rb') as fh:
+                            fh.seek(start)
+                            rem = length
+                            while rem > 0:
+                                chunk = fh.read(min(65536, rem))
+                                if not chunk:
+                                    break
+                                self.wfile.write(chunk)
+                                rem -= len(chunk)
+                    except (BrokenPipeError, ConnectionResetError):
+                        pass
                     return
                 if path == '/shell/pending':
                     p, screen.pending = screen.pending, None
@@ -291,9 +431,14 @@ class Screen:
                 host = self.headers.get('Host', '')
                 origin = self.headers.get('Origin')
                 allowed = {f'{h}:{self.server.server_port}' for h in ('localhost', '127.0.0.1')}
-                if (host not in allowed or (origin and origin != f'http://{host}')
+                origin_host = urlparse(origin).hostname if origin else None
+                same_origin_local = (
+                    host in allowed
+                    and (not origin or origin == f'http://{host}' or (origin_host or '').endswith('.ts.net'))
+                )
+                if (not same_origin_local
                         or self.headers.get('Sec-Fetch-Site') == 'cross-site'
-                        or (self.command not in ('GET', 'HEAD') and origin != f'http://{host}')):
+                        or (self.command not in ('GET', 'HEAD') and not origin)):
                     return self._json({'error': 'Same-origin workspace request required'}, 403)
                 path = self.path.removeprefix('/workspace-api')
                 if not (path.startswith('/v1/') or path == '/health'):
@@ -325,6 +470,8 @@ class Screen:
                         self.wfile.write(chunk)
                         if is_stream:
                             self.wfile.flush()
+                    if path.startswith('/v1/identity') and self.command in ('PUT', 'POST') and 200 <= response.status < 300:
+                        screen.invalidate_identity_cache()
                 except (ValueError, OSError, http.client.HTTPException):
                     if not started:
                         self._json({'error': 'Workspace Gateway request failed'}, 502)

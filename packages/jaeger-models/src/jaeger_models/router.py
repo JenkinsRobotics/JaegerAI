@@ -268,17 +268,22 @@ class JevRoutedModel:
         cloud_model: ModelPort,
         router: DecisionRouter,
         default_target: str = "local",
+        resource_policy: Any = None,
     ) -> None:
         self.local_model = local_model
         self.cloud_model = cloud_model
         self.router = router
         self._default_target = "cloud" if default_target == "cloud" else "local"
+        self._resource_policy = resource_policy
         self.last_decision: RouteDecision | None = None
+        self.last_governance: dict[str, Any] | None = None
         self.last_attempts: list[ModelRequestAttempt] = []
         self._last_route_key: tuple[str, str, bool, bool, bool, str] | None = None
 
     @property
     def active_model(self) -> ModelPort:
+        if self.last_governance is not None and self.last_governance.get("target") in ("local", "cloud"):
+            return self.local_model if self.last_governance["target"] == "local" else self.cloud_model
         if self.last_decision is not None:
             return self.local_model if self.last_decision.target == "local" else self.cloud_model
         return self.local_model if self._default_target == "local" else self.cloud_model
@@ -305,15 +310,70 @@ class JevRoutedModel:
                         return "\n".join(parts)
         return ""
 
+    _TOOL_INTENT_MARKERS: tuple[str, ...] = (
+        "check", "find", "search", "read", "write", "edit", "run", "open", "send",
+        "approve", "fix", "build", "deploy", "create", "delete", "list", "show",
+        "status", "watch", "youtube", "email", "mail", "note", "ssh", "git",
+        "file", "folder", "code", "server", "start", "stop", "restart", "install",
+        "update", "test", "plan", "debug", "refactor", "architect", "audit", "analyze",
+        "look", "inspect", "connect", "pull", "push", "commit", "clean", "move",
+        "make", "get", "fetch", "download", "schedule", "remind", "help me", "can you",
+        "please", "tool", "card", "board", "task", "goal", "repo", "branch", "commit",
+    )
+
+    @classmethod
+    def _is_pure_quick_casual_prompt(cls, prompt_text: str) -> bool:
+        """True only for unmistakable short, single-line casual replies with no tool/action intent."""
+        text = prompt_text.strip()
+        if not text or len(text) > 80 or "\n" in text:
+            return False
+        low = text.lower()
+        if any(tok in low for tok in ("http://", "https://", "/", "~", ".py", ".ts", ".js", ".md", ".json")):
+            return False
+        return not any(marker in low for marker in cls._TOOL_INTENT_MARKERS)
+
     def complete(self, messages: Sequence[Mapping[str, Any]], **kwargs: Any) -> Mapping[str, Any]:
         task_kind = str(kwargs.pop("task_kind", "chat"))
         sensitive = bool(kwargs.pop("sensitive", False))
         force_cloud = bool(kwargs.pop("force_cloud", False))
         force_local = bool(kwargs.pop("force_local", False))
         complexity = str(kwargs.pop("complexity", "auto"))
+        is_autonomous = bool(kwargs.pop("is_autonomous", False))
+        has_tools = bool(kwargs.get("tools"))
 
         prompt_text = self._extract_last_user_prompt(messages)
         route_key = (prompt_text, task_kind, sensitive, force_cloud, force_local, complexity)
+
+        # Lightweight local models handle quick non-tool responses (and fail-closed sensitive turns),
+        # while cloud models handle tool orchestration, autonomous workers, and multi-turn chats so
+        # a small local model never decides which tools to call or bloats 32 GB RAM with tool schemas.
+        has_tool_history = any(
+            str(m.get("role") or "") == "tool" or bool(m.get("tool_calls"))
+            for m in messages[-12:]
+        )
+        total_context_chars = sum(len(str(m.get("content") or "")) for m in messages[-20:])
+        is_quick_casual = (
+            not is_autonomous
+            and not has_tool_history
+            and len(messages) <= 6
+            and total_context_chars <= 6000
+            and self._is_pure_quick_casual_prompt(prompt_text)
+        )
+        require_cloud_for_tools = (
+            has_tools
+            and not sensitive
+            and not force_local
+            and not force_cloud
+            and not is_quick_casual
+        )
+        owner_multiturn_cloud = (
+            not is_autonomous
+            and not sensitive
+            and not force_local
+            and not force_cloud
+            and (has_tool_history or len(messages) > 6 or total_context_chars > 6000)
+        )
+
         # Re-use the same routing decision across tool-loop follow-up steps of the same user turn
         # so multi-step turns stay coherent on one model and avoid re-running the decider per tool call.
         if (
@@ -322,6 +382,26 @@ class JevRoutedModel:
             and any(str(m.get("role") or "") == "tool" for m in messages[-4:])
         ):
             decision = self.last_decision
+        elif require_cloud_for_tools:
+            decision = RouteDecision(
+                "cloud",
+                1.0,
+                "tool_orchestration_cloud_only",
+                latency_ms=0.0,
+                scorer_mode="rule",
+            )
+            self.last_decision = decision
+            self._last_route_key = route_key
+        elif owner_multiturn_cloud:
+            decision = RouteDecision(
+                "cloud",
+                1.0,
+                "owner_multiturn_cloud_continuity",
+                latency_ms=0.0,
+                scorer_mode="rule",
+            )
+            self.last_decision = decision
+            self._last_route_key = route_key
         else:
             decision = self.router.route(
                 sensitive=sensitive,
@@ -336,7 +416,28 @@ class JevRoutedModel:
             self._last_route_key = route_key
         self.last_attempts = []
 
-        chosen = self.local_model if decision.target == "local" else self.cloud_model
+        effective_target = decision.target
+        self.last_governance = None
+        if self._resource_policy is not None and not force_cloud and not force_local:
+            try:
+                gov = self._resource_policy({
+                    "target": decision.target,
+                    "sensitive": sensitive,
+                    "local_only_when_sensitive": self.router.local_only_when_sensitive,
+                    "is_autonomous": is_autonomous,
+                    "has_tools": has_tools and not is_quick_casual,
+                    "task_kind": task_kind,
+                    "complexity": complexity,
+                    "cloud_model_id": getattr(self.cloud_model, "model_id", self.cloud_model.name),
+                    "local_model_id": getattr(self.local_model, "model_id", self.local_model.name),
+                })
+                if isinstance(gov, Mapping) and gov.get("target") in ("local", "cloud"):
+                    self.last_governance = dict(gov)
+                    effective_target = str(gov["target"])
+            except Exception:  # noqa: BLE001 — governance callback must never break inference
+                pass
+
+        chosen = self.local_model if effective_target == "local" else self.cloud_model
         backup = self.cloud_model if chosen is self.local_model else self.local_model
         allow_backup = backup is not chosen and not (
             sensitive and self.router.local_only_when_sensitive and backup is self.cloud_model
@@ -347,6 +448,18 @@ class JevRoutedModel:
         for model in candidates:
             try:
                 call_kwargs = dict(kwargs)
+                # When JEV picks the lightweight local model for a quick non-sensitive response,
+                # strip tool schemas so local responds fast without deciding/hallucinating tool calls
+                # or bloating unified RAM with large tool definitions.
+                if (
+                    model is self.local_model
+                    and effective_target == "local"
+                    and not sensitive
+                    and not force_local
+                    and is_quick_casual
+                ):
+                    call_kwargs.pop("tools", None)
+                    call_kwargs.pop("tool_choice", None)
                 # Fast adaptive thinking: at non-high effort, skip slow <think> loops on:
                 #  (a) JEV-routed local turns (6x faster TTFT/latency), and
                 #  (b) short casual cloud turns (avoid 30s hidden-thought stalls on simple Q&A)

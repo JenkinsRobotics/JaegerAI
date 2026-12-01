@@ -212,7 +212,11 @@ class PtySessionManager:
             argv = list(spec.argv)
 
         master_fd, slave_fd = pty.openpty()
-        env = dict(os.environ)
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in ("PYTHONHOME", "__PYVENV_LAUNCHER__")
+        }
         env.setdefault("TERM", "xterm-256color")
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         try:

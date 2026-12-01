@@ -11,7 +11,8 @@ import sqlite3
 import threading
 import time
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -66,15 +67,20 @@ class GatewayStore:
         self._fts_ready = False
         self._init_db()
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
         conn = sqlite3.connect(str(self.db_path), timeout=10.0)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL;")
-        conn.execute("PRAGMA foreign_keys=ON;")
-        conn.create_function(
-            "result_json_is_complete", 1, _result_json_is_complete, deterministic=True
-        )
-        return conn
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA journal_mode=WAL;")
+            conn.execute("PRAGMA foreign_keys=ON;")
+            conn.create_function(
+                "result_json_is_complete", 1, _result_json_is_complete, deterministic=True
+            )
+            with conn:
+                yield conn
+        finally:
+            conn.close()
 
     def _init_db(self) -> None:
         with self._lock, self._connect() as conn:
@@ -1520,21 +1526,26 @@ class GatewayStore:
         return {"total_messages": total, "active_context_messages": active, "reset_after_id": reset_after}
 
     def reconcile_stale_requests(self, *, max_age_s: float = 600.0) -> list[str]:
-        """Mark abandoned 'running' requests older than ``max_age_s`` as interrupted."""
+        """Mark abandoned 'running' or 'queued' requests older than ``max_age_s`` as interrupted."""
         cutoff = time.time() - max(1.0, float(max_age_s))
         now = time.time()
         reconciled: list[str] = []
         with self._lock, self._connect() as conn:
             rows = conn.execute(
-                "SELECT request_id FROM requests WHERE status = 'running' AND updated_at < ?",
+                "SELECT request_id, status FROM requests WHERE status IN ('running', 'queued') AND updated_at < ?",
                 (cutoff,),
             ).fetchall()
             for r in rows:
                 rid = str(r["request_id"])
+                prev_status = str(r["status"])
                 conn.execute(
                     "UPDATE requests SET status = 'interrupted', result_json = ?, updated_at = ? WHERE request_id = ?",
                     (
-                        json.dumps({"ok": False, "verdict": "interrupted", "error": "Reconciled stale running request"}),
+                        json.dumps({
+                            "ok": False,
+                            "verdict": "interrupted",
+                            "error": f"Reconciled stale {prev_status} request",
+                        }),
                         now,
                         rid,
                     ),
@@ -1553,6 +1564,9 @@ class GatewayStore:
             running_reqs = int(
                 conn.execute("SELECT COUNT(*) FROM requests WHERE status = 'running'").fetchone()[0]
             )
+            queued_reqs = int(
+                conn.execute("SELECT COUNT(*) FROM requests WHERE status = 'queued'").fetchone()[0]
+            )
         wal_path = Path(f"{self.db_path}-wal")
         wal_bytes = wal_path.stat().st_size if wal_path.exists() else 0
         return {
@@ -1562,6 +1576,7 @@ class GatewayStore:
             "wal_bytes": wal_bytes,
             "claimed_jobs": stuck_jobs,
             "running_requests": running_reqs,
+            "queued_requests": queued_reqs,
         }
 
     def append_message(
@@ -1924,7 +1939,7 @@ class GatewayStore:
         return {"request_id": rid, "session_id": session_id, "status": "queued", "result": {}}, False
 
     def recover_interrupted_runs(self) -> None:
-        """Save a restart handoff for each abandoned run without reissuing tools."""
+        """Save a restart handoff for abandoned running runs and sweep orphaned queued runs."""
         now = time.time()
         with self._lock, self._connect() as conn:
             rows = conn.execute(
@@ -1953,6 +1968,28 @@ class GatewayStore:
                     (json.dumps({"ok": False, "error": content, "tool_receipts": receipts}), now, row["request_id"]),
                 )
                 conn.execute("UPDATE sessions SET status = 'idle' WHERE session_id = ?", (row["session_id"],))
+            # Sweep orphaned 'queued' requests left behind by an earlier process or restart
+            # so they never appear permanently stuck as active "(0 s)" tasks in the UI.
+            queued_rows = conn.execute(
+                "SELECT request_id, session_id FROM requests WHERE status = 'queued'"
+            ).fetchall()
+            for qrow in queued_rows:
+                conn.execute(
+                    "UPDATE requests SET status = 'interrupted', result_json = ?, updated_at = ? WHERE request_id = ?",
+                    (
+                        json.dumps({
+                            "ok": False,
+                            "verdict": "interrupted",
+                            "error": "Gateway restarted before this queued request started.",
+                        }),
+                        now,
+                        qrow["request_id"],
+                    ),
+                )
+                conn.execute(
+                    "UPDATE sessions SET status = 'idle' WHERE session_id = ? AND status IN ('queued', 'running')",
+                    (qrow["session_id"],),
+                )
 
     def save_tool_receipt(self, request_id: str, receipt: Mapping[str, Any]) -> None:
         with self._lock, self._connect() as conn:

@@ -133,8 +133,10 @@ class IdentityStore:
     def compile_system_prompt(self) -> str:
         """Compile active identity + optional character overlay with truthfulness invariant."""
         p = self.get()
+        ai_name = (p.ai_name or "Jaeger").strip() or "Jaeger"
         lines = [
-            f"You are {p.ai_name}, a persistent, local-first personal intelligence partnering with {p.owner_name}.",
+            f"You are {ai_name}, a persistent, local-first personal intelligence running on the JaegerAI platform and partnering with {p.owner_name}.",
+            f"Identity distinction: JaegerAI is the platform; {ai_name} is {p.owner_name}'s personalized default assistant name (editable in Settings -> Profile & Identity / identity.json, independent of optional Characters).",
             f"Mission: {p.mission}",
             f"Style: {p.personality}",
             "Truthfulness invariant: Separate verified observations and tool results from assumptions, report failures plainly, and never claim an action succeeded without checking the actual outcome.",

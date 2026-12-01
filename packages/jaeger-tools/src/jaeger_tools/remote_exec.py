@@ -12,11 +12,15 @@ Respects JaegerAI Golden Rules:
 
 from __future__ import annotations
 
+import base64
+import ipaddress
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
+import uuid
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Protocol
@@ -429,6 +433,32 @@ def discover_remote_routes(
     }
 
 
+def _is_private_lan_target(host: str) -> bool:
+    """Return True only for RFC1918 private LAN IPv4 addresses or `.local` mDNS hostnames.
+
+    Strictly rejects public internet IPs, loopback, and malformed addresses (fail-closed).
+    """
+    clean = (host or "").strip().lower()
+    if not clean or not _HOST_RE.match(clean):
+        return False
+    if clean.endswith(".local") and len(clean) > len(".local") and ".." not in clean:
+        return True
+    try:
+        ip = ipaddress.ip_address(clean)
+    except ValueError:
+        return False
+    return bool(ip.version == 4 and ip.is_private and not ip.is_loopback and not ip.is_link_local and not ip.is_multicast)
+
+
+def _split_user_host(query: str) -> tuple[str, str]:
+    clean = (query or "").strip()
+    if "@" in clean:
+        u, h = clean.split("@", 1)
+        if _USER_RE.match(u.strip()) and _HOST_RE.match(h.strip()):
+            return u.strip(), h.strip()
+    return "", clean
+
+
 def connect_remote_host(
     registry: "RemoteHostRegistry",
     query: str,
@@ -556,10 +586,61 @@ def connect_remote_host(
             ts_res["ssh_config_attempts"] = ssh_attempts
         return ts_res
 
+    # 4. Verified private LAN host fallback (RFC1918 IPv4 or `.local` mDNS host, e.g. NAS / SBC):
+    #    Fail-closed: rejects public internet IPs, requires live BatchMode public-key auth before registering.
+    q_user, q_host = _split_user_host(q)
+    eff_user = (user or q_user).strip()
+    if _is_private_lan_target(q_host):
+        lan_probe = probe_tailscale_ssh(
+            q_host,
+            user=eff_user,
+            port=int(port or 22),
+            identity_file=identity_file,
+            ssh_bin=ssh_bin,
+            runner=runner,
+        )
+        if lan_probe.get("reachable"):
+            raw_alias = (alias or q_host.split(".", 1)[0]).strip().lower()
+            save_alias = re.sub(r"[^a-z0-9._-]+", "-", raw_alias).strip("-._") or f"lan-{q_host.replace('.', '-')}"
+            notes = f"Verified private LAN SSH host ({(eff_user + '@') if eff_user else ''}{q_host})"
+            cfg = RemoteHostConfig(
+                alias=save_alias[:48],
+                hostname=q_host,
+                user=eff_user,
+                port=int(port or 22),
+                identity_file=(identity_file or "").strip(),
+                strict_host_key="accept-new",
+                enabled=True,
+                notes=notes[:240],
+            )
+            saved = registry.upsert(cfg)
+            return {
+                "ok": True,
+                "connected": True,
+                "via": f"lan_ssh:{q_host}",
+                "remote_hostname": q_host,
+                "registered": saved.to_public_dict(),
+                "ssh_probe": lan_probe,
+                "ready_for_remote_exec": True,
+                "registry_path": str(registry.path),
+            }
+        return {
+            "ok": False,
+            "connected": False,
+            "error": (
+                f"Private LAN host {q_host!r} rejected non-interactive SSH key auth. "
+                "Authorize this Mac's public key on the device first, then retry remote_connect."
+            ),
+            "lan_probe": lan_probe,
+            "ssh_config_attempts": ssh_attempts,
+            "ssh_config_hosts": [h.get("alias") for h in (ssh_disc.get("hosts") or ())],
+            "tailscale_available_peers": ts_res.get("available_peers") or [],
+        }
+
     return {
         "ok": False,
         "connected": False,
-        "error": ts_res.get("error") or f"No reachable SSH profile or Tailscale peer matched {q!r}.",
+        "error": ts_res.get("error") or f"No reachable SSH profile, Tailscale peer, or verified LAN host matched {q!r}.",
         "ssh_config_attempts": ssh_attempts,
         "ssh_config_hosts": [h.get("alias") for h in (ssh_disc.get("hosts") or ())],
         "tailscale_available_peers": ts_res.get("available_peers") or [],
@@ -797,12 +878,19 @@ class LocalSubprocessBackend:
         self._workspace = Path(workspace).expanduser().resolve()
 
     def run(self, command: str, *, timeout_s: float = 30.0) -> dict[str, Any]:
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in ("PYTHONHOME", "__PYVENV_LAUNCHER__")
+        }
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
         proc = subprocess.run(
             ["/bin/sh", "-c", command],
             cwd=str(self._workspace),
             capture_output=True,
             text=True,
             timeout=max(1.0, min(float(timeout_s), 120.0)),
+            env=env,
         )
         return {
             "ok": proc.returncode == 0,
@@ -816,11 +904,81 @@ class LocalSubprocessBackend:
 class SSHBackend:
     """Allowlist-gated non-interactive SSH execution backend (BatchMode=yes)."""
 
-    def __init__(self, registry: RemoteHostRegistry, *, ssh_bin: str = "ssh") -> None:
+    def __init__(
+        self,
+        registry: RemoteHostRegistry,
+        *,
+        ssh_bin: str = "ssh",
+        runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+    ) -> None:
         self._registry = registry
         self._ssh_bin = ssh_bin
+        self._runner = runner
 
-    def build_argv(self, host: RemoteHostConfig, command: str) -> list[str]:
+    @staticmethod
+    def _is_windows_target(cfg: RemoteHostConfig, command: str, log_file: str = "", shell: str = "auto") -> bool:
+        mode = (shell or "auto").strip().lower()
+        if mode in ("windows", "powershell", "pwsh", "cmd"):
+            return True
+        if mode in ("posix", "sh", "bash", "zsh", "linux", "macos"):
+            return False
+        notes_low = (cfg.notes or "").lower()
+        if any(tok in notes_low for tok in ("windows", "os=win", "win32", "win64")):
+            return True
+        cmd_low = (command or "").lower()
+        if any(tok in cmd_low for tok in ("powershell", "pwsh", "cmd.exe", "start-process", "get-process")):
+            return True
+        if re.search(r"(?:^|[\s\"'])[a-zA-Z]:\\", command or ""):
+            return True
+        if re.search(r"^[a-zA-Z]:\\|^%TEMP%", (log_file or "").strip(), re.IGNORECASE):
+            return True
+        return False
+
+    @staticmethod
+    def _sanitize_log_file(log_file: str) -> str:
+        clean = (log_file or "").strip()
+        if not clean:
+            return ""
+        if len(clean) > 260 or any(ord(c) < 0x20 or c in ("\x7f", "'", '"', "`", ";", "|", "&", "$", "<", ">") for c in clean):
+            raise RemoteExecError("log_file contains unsupported characters or exceeds 260 chars")
+        return clean
+
+    @staticmethod
+    def _is_powershell_command(command: str, shell: str = "auto") -> bool:
+        mode = (shell or "auto").strip().lower()
+        if mode in ("powershell", "pwsh"):
+            return True
+        if mode in ("cmd", "bat", "batch"):
+            return False
+        # Windows PowerShell 5.1 does not support `&&` / `||`; prefer cmd.exe `.bat`
+        # whenever command chaining or standard CLI tools are used unless PS syntax is explicit.
+        if "&&" in (command or "") or "||" in (command or ""):
+            return False
+        if re.search(
+            r"\b(?:Get|Set|Invoke|Start|Stop|Test|New|Remove|Select|Where|ForEach|Write|Out)-[A-Za-z]+\b|\$env:",
+            command or "",
+            re.IGNORECASE,
+        ):
+            return True
+        return False
+
+    @classmethod
+    def build_background_command(
+        cls,
+        host: RemoteHostConfig,
+        command: str,
+        *,
+        log_file: str = "",
+        shell: str = "auto",
+    ) -> tuple[str, str, str]:
+        """Wrap ``command`` for detached execution on POSIX or Windows without blocking SSH.
+
+        Prefix allowlists are validated against the *original* command before wrapping.
+        On Windows, defaults to a `.bat` + `cmd.exe` launcher (so `&&`, `||`, `cd /d`,
+        `pip`, `git`, and merged stdout+stderr logs work cleanly even on PowerShell 5.1),
+        switching to `.ps1` when PowerShell cmdlets or ``shell='powershell'`` are used.
+        Returns ``(wrapped_command, resolved_log_file, target_os)``.
+        """
         cfg = host.validated()
         if not cfg.enabled:
             raise RemoteExecError(f"Remote host {cfg.alias!r} is disabled")
@@ -828,6 +986,85 @@ class SSHBackend:
         if not clean_cmd or len(clean_cmd) > 8000:
             raise RemoteExecError("command must be 1-8000 characters")
         if cfg.allowed_prefixes and not any(clean_cmd.startswith(p) for p in cfg.allowed_prefixes):
+            raise RemoteExecError(
+                f"Command is not permitted by allowed_prefixes on host {cfg.alias!r}"
+            )
+        clean_log = cls._sanitize_log_file(log_file)
+        job_id = uuid.uuid4().hex[:10]
+        if cls._is_windows_target(cfg, clean_cmd, clean_log, shell=shell):
+            log_expr = (
+                f"'{clean_log}'"
+                if clean_log
+                else f"(Join-Path $env:TEMP 'jaeger_bg_{job_id}.log')"
+            )
+            use_ps = cls._is_powershell_command(clean_cmd, shell=shell)
+            if use_ps:
+                cmd_b64 = base64.b64encode(clean_cmd.encode("utf-8")).decode("ascii")
+                ps_script = (
+                    "$ErrorActionPreference='Stop';"
+                    f"$log={log_expr};"
+                    "$runner=$log+'.ps1';"
+                    "$launch=$log+'.launch.bat';"
+                    f"[System.IO.File]::WriteAllText($runner,[System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('{cmd_b64}')),[System.Text.UTF8Encoding]::new($false));"
+                    "$lbody=\"@echo off`r`npowershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `\"$runner`\" > `\"$log`\" 2>&1`r`necho JAEGER_BG_EXIT=%ERRORLEVEL% >> `\"$log`\"`r`n\";"
+                    "[System.IO.File]::WriteAllText($launch,$lbody,[System.Text.UTF8Encoding]::new($false));"
+                    "$cmdLine='cmd.exe /c \"'+$launch+'\"';"
+                    "$r=Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=$cmdLine} -ErrorAction SilentlyContinue;"
+                    "if($r -and $r.ReturnValue -eq 0 -and $r.ProcessId){"
+                    "Write-Output ('JAEGER_BG_PID='+$r.ProcessId);Write-Output 'JAEGER_BG_DETACH=wmi'"
+                    "}else{"
+                    "$p=Start-Process -FilePath 'cmd.exe' -ArgumentList ('/c \"'+$launch+'\"') -WindowStyle Hidden -PassThru;"
+                    "Write-Output ('JAEGER_BG_PID='+$p.Id);Write-Output 'JAEGER_BG_DETACH=start_process'"
+                    "};"
+                    "Write-Output ('JAEGER_BG_LOG='+$log);"
+                    "Write-Output 'JAEGER_BG_RUNNER=powershell'"
+                )
+            else:
+                bat_body = f"@echo off\r\n{clean_cmd}\r\n"
+                bat_b64 = base64.b64encode(bat_body.encode("utf-8")).decode("ascii")
+                ps_script = (
+                    "$ErrorActionPreference='Stop';"
+                    f"$log={log_expr};"
+                    "$runner=$log+'.bat';"
+                    "$launch=$log+'.launch.bat';"
+                    f"[System.IO.File]::WriteAllText($runner,[System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('{bat_b64}')),[System.Text.UTF8Encoding]::new($false));"
+                    "$lbody=\"@echo off`r`ncall `\"$runner`\" > `\"$log`\" 2>&1`r`necho JAEGER_BG_EXIT=%ERRORLEVEL% >> `\"$log`\"`r`n\";"
+                    "[System.IO.File]::WriteAllText($launch,$lbody,[System.Text.UTF8Encoding]::new($false));"
+                    "$cmdLine='cmd.exe /c \"'+$launch+'\"';"
+                    "$r=Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=$cmdLine} -ErrorAction SilentlyContinue;"
+                    "if($r -and $r.ReturnValue -eq 0 -and $r.ProcessId){"
+                    "Write-Output ('JAEGER_BG_PID='+$r.ProcessId);Write-Output 'JAEGER_BG_DETACH=wmi'"
+                    "}else{"
+                    "$p=Start-Process -FilePath 'cmd.exe' -ArgumentList ('/c \"'+$launch+'\"') -WindowStyle Hidden -PassThru;"
+                    "Write-Output ('JAEGER_BG_PID='+$p.Id);Write-Output 'JAEGER_BG_DETACH=start_process'"
+                    "};"
+                    "Write-Output ('JAEGER_BG_LOG='+$log);"
+                    "Write-Output 'JAEGER_BG_RUNNER=cmd'"
+                )
+            encoded = base64.b64encode(ps_script.encode("utf-16le")).decode("ascii")
+            wrapped = f"powershell -NoProfile -NonInteractive -EncodedCommand {encoded}"
+            return wrapped, (clean_log or f"%TEMP%\\jaeger_bg_{job_id}.log"), "windows"
+        resolved_log = clean_log or f"/tmp/jaeger_bg_{job_id}.log"
+        wrapped = (
+            f"nohup /bin/sh -c {shlex.quote(clean_cmd + '; rc=$?; echo JAEGER_BG_EXIT=$rc')} "
+            f"> {shlex.quote(resolved_log)} 2>&1 < /dev/null & "
+            f"pid=$!; echo \"JAEGER_BG_PID=$pid\"; echo \"JAEGER_BG_LOG={resolved_log}\""
+        )
+        return wrapped, resolved_log, "posix"
+
+    def build_argv(self, host: RemoteHostConfig, command: str, *, _skip_prefix_check: bool = False) -> list[str]:
+        cfg = host.validated()
+        if not cfg.enabled:
+            raise RemoteExecError(f"Remote host {cfg.alias!r} is disabled")
+        clean_cmd = (command or "").strip()
+        max_len = 16_000 if _skip_prefix_check else 8000
+        if not clean_cmd or len(clean_cmd) > max_len:
+            raise RemoteExecError(f"command must be 1-{max_len} characters")
+        if (
+            not _skip_prefix_check
+            and cfg.allowed_prefixes
+            and not any(clean_cmd.startswith(p) for p in cfg.allowed_prefixes)
+        ):
             raise RemoteExecError(
                 f"Command is not permitted by allowed_prefixes on host {cfg.alias!r}"
             )
@@ -878,7 +1115,24 @@ class SSHBackend:
                 return lan[0]
         return None
 
-    def run(self, command: str, *, host_alias: str, timeout_s: float = 30.0) -> dict[str, Any]:
+    @staticmethod
+    def _coerce_output(raw: str | bytes | None) -> str:
+        if raw is None:
+            return ""
+        if isinstance(raw, bytes):
+            return raw.decode("utf-8", errors="replace")
+        return str(raw)
+
+    def run(
+        self,
+        command: str,
+        *,
+        host_alias: str,
+        timeout_s: float = 30.0,
+        background: bool = False,
+        log_file: str = "",
+        shell: str = "auto",
+    ) -> dict[str, Any]:
         hosts = self._registry.load()
         cfg = self._resolve_host(hosts, host_alias)
         if cfg is None:
@@ -887,18 +1141,75 @@ class SSHBackend:
             raise RemoteExecError(
                 f"Remote host {host_alias!r} is not in owner allowlist ({self._registry.path}).{hint}"
             )
-        argv = self.build_argv(cfg, command)
-        proc = subprocess.run(
-            argv,
-            capture_output=True,
-            text=True,
-            timeout=max(1.0, min(float(timeout_s), 120.0)),
-        )
-        return {
+        target_os = ""
+        resolved_log = ""
+        if background:
+            wrapped, resolved_log, target_os = self.build_background_command(
+                cfg, command, log_file=log_file, shell=shell
+            )
+            argv = self.build_argv(cfg, wrapped, _skip_prefix_check=True)
+            effective_timeout = max(5.0, min(float(timeout_s), 30.0))
+        else:
+            argv = self.build_argv(cfg, command)
+            effective_timeout = max(1.0, min(float(timeout_s), 120.0))
+
+        exec_fn = self._runner or subprocess.run
+        try:
+            proc = exec_fn(
+                argv,
+                capture_output=True,
+                text=True,
+                timeout=effective_timeout,
+            )
+        except subprocess.TimeoutExpired as exc:
+            partial_out = redact_text(self._coerce_output(exc.stdout))[:16_000]
+            partial_err = redact_text(self._coerce_output(exc.stderr))[:8_000]
+            return {
+                "ok": False,
+                "timed_out": True,
+                "host": cfg.alias,
+                "hostname": cfg.hostname,
+                "returncode": -1,
+                "timeout_s": effective_timeout,
+                "stdout": partial_out,
+                "stderr": partial_err,
+                "error": (
+                    f"Remote command on {cfg.alias!r} timed out after {effective_timeout:.1f}s. "
+                    "Do NOT retry the same blocking command in a loop. For installs, git clones, "
+                    "downloads, or builds, re-run with background=true and poll its log_file / pid "
+                    "with short status checks."
+                ),
+            }
+
+        stdout = redact_text(proc.stdout or "")[:16_000]
+        stderr = redact_text(proc.stderr or "")[:8_000]
+        res: dict[str, Any] = {
             "ok": proc.returncode == 0,
             "host": cfg.alias,
             "hostname": cfg.hostname,
             "returncode": proc.returncode,
-            "stdout": redact_text(proc.stdout or "")[:16_000],
-            "stderr": redact_text(proc.stderr or "")[:8_000],
+            "stdout": stdout,
+            "stderr": stderr,
         }
+        if background:
+            pid_match = re.search(r"JAEGER_BG_PID=(\d+)", stdout)
+            log_match = re.search(r"JAEGER_BG_LOG=([^\r\n]+)", stdout)
+            err_match = re.search(r"JAEGER_BG_ERR=([^\r\n]+)", stdout)
+            final_log = log_match.group(1).strip() if log_match else resolved_log
+            res["background"] = True
+            res["target_os"] = target_os
+            res["pid"] = int(pid_match.group(1)) if pid_match else None
+            res["log_file"] = final_log
+            if err_match:
+                res["stderr_log_file"] = err_match.group(1).strip()
+            if target_os == "windows":
+                res["poll_hint"] = (
+                    f"Poll progress with short remote_exec calls: "
+                    f"Get-Content '{final_log}' -Tail 40 (and check Get-Process -Id {res['pid']} -ErrorAction SilentlyContinue)."
+                )
+            else:
+                res["poll_hint"] = (
+                    f"Poll progress with short remote_exec calls: "
+                    f"tail -n 40 {shlex.quote(final_log)} (and check ps -p {res['pid'] or 0})."
+                )
+        return res

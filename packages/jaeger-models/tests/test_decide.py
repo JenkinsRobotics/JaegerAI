@@ -332,6 +332,67 @@ def test_jev_routed_model_routing_failover_and_fail_closed(tmp_path) -> None:
         routed.complete([{"role": "user", "content": "private key audit"}], sensitive=True)
     assert len(cloud.calls) == 1  # never leaked to cloud
 
+    # Live multi-turn / tool-active owner chat stays on cloud (no mid-conversation downgrade to local)
+    cloud_multi = ReplayModel([{"content": "cloud-continuous"}, {"content": "cloud-deep"}], model_id="glm-5.3:cloud")
+    local_multi = ReplayModel([{"content": "local-auto"}], model_id="qwen3.5:9b")
+    always_local_router = DecisionRouter(ReplayScorer([0.99, 0.01, 0.99, 0.01, 0.99, 0.01]), min_confidence=0.5)
+    routed_multi = JevRoutedModel(
+        local_model=local_multi,
+        cloud_model=cloud_multi,
+        router=always_local_router,
+        default_target="cloud",
+    )
+    tool_history = [
+        {"role": "user", "content": "check notes"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "1", "name": "notes_list"}]},
+        {"role": "tool", "content": "ok"},
+        {"role": "user", "content": "how do I approve?"},
+    ]
+    rm1 = routed_multi.complete(tool_history)
+    assert rm1["content"] == "cloud-continuous"
+    assert routed_multi.last_decision is not None
+    assert routed_multi.last_decision.reason == "owner_multiturn_cloud_continuity"
+    # Autonomous background run with same history (no tools) still respects JEV local routing
+    rm_auto = routed_multi.complete(tool_history, is_autonomous=True)
+    assert rm_auto["content"] == "local-auto"
+
+    # Tool-bearing turns: local model NEVER decides tool calls — action/autonomous turns go strictly
+    # to cloud, while quick casual greetings may use local with `tools` stripped from kwargs.
+    dummy_tools = [{"type": "function", "function": {"name": "shell_exec", "parameters": {}}}]
+    cloud_tools = ReplayModel([{"content": "cloud-tool-action"}, {"content": "cloud-auto-tools"}], model_id="glm-5.3:cloud")
+    local_tools = ReplayModel([{"content": "hey there!"}], model_id="qwen3.5:9b")
+    always_local_router2 = DecisionRouter(ReplayScorer([0.99, 0.01, 0.99, 0.01]), min_confidence=0.5)
+    routed_tools = JevRoutedModel(
+        local_model=local_tools,
+        cloud_model=cloud_tools,
+        router=always_local_router2,
+        default_target="cloud",
+    )
+    rt_action = routed_tools.complete(
+        [{"role": "user", "content": "check my emails and fix the deploy script"}],
+        tools=dummy_tools,
+    )
+    assert rt_action["content"] == "cloud-tool-action"
+    assert routed_tools.last_decision is not None
+    assert routed_tools.last_decision.reason == "tool_orchestration_cloud_only"
+    assert cloud_tools.calls[-1]["kwargs"].get("tools") == dummy_tools
+
+    rt_auto_tools = routed_tools.complete(
+        [{"role": "user", "content": "hi"}],
+        tools=dummy_tools,
+        is_autonomous=True,
+    )
+    assert rt_auto_tools["content"] == "cloud-auto-tools"
+    assert routed_tools.last_decision is not None
+    assert routed_tools.last_decision.reason == "tool_orchestration_cloud_only"
+
+    rt_casual = routed_tools.complete(
+        [{"role": "user", "content": "hey there!"}],
+        tools=dummy_tools,
+    )
+    assert rt_casual["content"] == "hey there!"
+    assert "tools" not in local_tools.calls[-1]["kwargs"]
+
     # HybridRoutingStore round-trips JEV fields cleanly
     store = HybridRoutingStore(tmp_path)
     cfg = store.update(

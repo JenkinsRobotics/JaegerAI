@@ -394,7 +394,7 @@ def register_builtin_tools(
 
     _add(ToolSpec(
         name="web_search",
-        description="Search the web (Tavily/Brave/SearXNG or DuckDuckGo fallback). Read-only.",
+        description="Search the web (Tavily/Brave/SearXNG or DuckDuckGo fallback). Read-only; emit multiple web_search calls in one step when researching several subtopics so they run in parallel.",
         schema={
             "type": "object",
             "properties": {
@@ -415,13 +415,24 @@ def register_builtin_tools(
         if not code.strip():
             return ToolResult("execute_code", False, error="code is required")
         timeout_s = max(1.0, min(float(args.get("timeout_s") or 30.0), 60.0))
-        py_bin = "/usr/bin/python3" if Path("/usr/bin/python3").is_file() else sys.executable
-        argv = [py_bin, "-B", "-c", code]
         sb = getattr(registry, "_sandbox", None)
+        is_sandboxed = sb is not None and getattr(sb, "name", "") != "unconfined"
+        if is_sandboxed and Path("/usr/bin/python3").is_file():
+            py_bin = "/usr/bin/python3"
+        else:
+            py_bin = sys.executable or ("/usr/bin/python3" if Path("/usr/bin/python3").is_file() else "python3")
+        argv = [py_bin, "-B", "-c", code]
         if sb is not None:
             profile = SandboxProfile(workspace=ws, allow_network=False)
             argv = list(sb.prepare(argv, profile).argv)
-        env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+        # Strip inherited PYTHONHOME / __PYVENV_LAUNCHER__ (e.g. from macOS .app launcher)
+        # so system or project Python binaries never crash at startup with an init_fs_encoding mismatch.
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in ("PYTHONHOME", "__PYVENV_LAUNCHER__")
+        }
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
         ws.mkdir(parents=True, exist_ok=True)
         proc = subprocess.run(
             argv,

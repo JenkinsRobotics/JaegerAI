@@ -121,12 +121,14 @@ from jaeger_models import (
     discover_jev_gguf,
     discover_local_models,
     estimate_model_pricing,
+    evaluate_route_governance,
     fetch_ollama_cloud_telemetry,
     fetch_openrouter_telemetry,
     get_cached_llamacpp_scorer,
     install_jevos_gguf,
     install_local_model,
     is_cloud_model_id,
+    is_quiet_hour,
     list_resident_local_models,
     llamacpp_available,
     load_secrets_into_env,
@@ -174,7 +176,20 @@ from jaeger_tools import (
     web_search,
 )
 from jaeger_vision import LiveVisionReasoner, RollingFrameBuffer
-from jaeger_youtube import FeedStore, MediaArchiveStore, YouTubeStudioStore, search_public_videos
+from jaeger_youtube import (
+    FeedStore,
+    MediaArchiveStore,
+    YouTubeReferenceLibrary,
+    YouTubeStudioStore,
+    extract_video_id,
+    fetch_playlist_items,
+    fetch_video_captions,
+    measure_scene_pacing,
+    retrieve_video_to_intake,
+    search_public_videos,
+    search_videos_hybrid,
+    synthesize_style_brief,
+)
 from jaeger_youtube.av_analysis import analyze_video, describe_sampled_frames, watch_recorded_video
 from jaeger_youtube.browse import BrowserWorkerClient, YouTubeBrowserSession
 from jaeger_youtube.data_api import latest_playlist_video
@@ -187,6 +202,7 @@ from .global_events import GlobalEventBus
 from .server import create_gateway_app
 from .store import MAIN_CHAT_SESSION_ID, GatewayStore
 from .supervised_browser import SupervisedBrowser
+from .soak import SoakMonitor
 from .tool_workspace import ToolWorkspace
 from .stream import SessionEventHub
 
@@ -430,12 +446,23 @@ class ModularGatewayRuntime:
         )
         self.world = WorldModelStore(self.state_dir)
         self.identity = IdentityStore(self.state_dir)
+        pack_dirs: list[Path] = [
+            self.state_dir / "avatars" / "packs",
+            self.state_dir / "avatars",
+            self.workspace / "jaeger_ai" / "interfaces" / "nexus" / "avatars",
+        ]
+        env_pack_dirs = (os.environ.get("JAEGER_AVATAR_PACK_DIRS") or "").strip()
+        if env_pack_dirs:
+            for raw_dir in env_pack_dirs.split(os.pathsep):
+                if raw_dir.strip():
+                    pack_dirs.append(Path(raw_dir.strip()).expanduser())
+        sibling_ja = Path.home() / "GitHub" / "JaegerAvatar" / "avatars"
+        if sibling_ja.is_dir():
+            pack_dirs.append(sibling_ja)
         self.characters = CharacterStore(
             self.state_dir,
-            pack_dirs=(
-                self.state_dir / "avatars",
-                self.workspace / "jaeger_ai" / "interfaces" / "nexus" / "avatars",
-            ),
+            pack_dirs=pack_dirs,
+            asset_dirs=(self.workspace / "jaeger_ai" / "interfaces" / "ui" / "public",),
         )
         self.avatars = AvatarStore(self.state_dir)
         self.avatar_link = AvatarLink(state_dir=self.state_dir)
@@ -447,6 +474,7 @@ class ModularGatewayRuntime:
             pass
         self.business = BusinessStore(self.state_dir)
         self.youtube = YouTubeStudioStore(self.state_dir)
+        self.youtube_refs = YouTubeReferenceLibrary(self.state_dir)
         self.feed = FeedStore(self.state_dir)
         self._video_model_lock = threading.Lock()
         self.media_archive = MediaArchiveStore(self.state_dir)
@@ -495,7 +523,9 @@ class ModularGatewayRuntime:
             learning_store=self.learning,
             world_model=self.world,
             cognition_graph=self.cognition_graph,
-            skill_saver=lambda name, md: WorkspaceSkillStore(self.workspace).save(name=name, markdown=md),
+            skill_saver=self._save_auto_skill,
+            skill_evolver=self._evolve_auto_skill,
+            skill_reader=self._read_auto_skill,
             memory_sync=self._sync_memory_md,
             event_publisher=self.global_bus.publish,
             is_estop=lambda: bool(self.governor.snapshot().get("estop_active")),
@@ -505,12 +535,13 @@ class ModularGatewayRuntime:
             learning_store=self.learning,
             cognition_graph=self.cognition_graph,
             world_model=self.world,
-            skill_saver=lambda name, md: WorkspaceSkillStore(self.workspace).save(name=name, markdown=md),
+            skill_saver=self._save_auto_skill,
             board_card_creator=self.board.create_card,
         )
+        self._last_proactive_chat_at: float = 0.0
         self.initiative = InitiativeEngine(
             self.state_dir,
-            goal_provider=lambda: [g.to_dict() for g in self.learning.list_goals(status="active")],
+            goal_provider=self._list_autonomous_work_items,
             goal_executor=self._autonomous_goal_step,
             minecraft_executor=self._autonomous_minecraft_step,
             maintenance_executor=self._autonomous_maintenance_step,
@@ -640,7 +671,9 @@ class ModularGatewayRuntime:
         # Boot reconciliation: jobs stuck 'claimed' by a crash are settled from
         # persisted request outcomes (or marked interrupted for review) before
         # the scheduler thread starts. No tools are replayed.
+        self.soak = SoakMonitor(self.state_dir)
         self.store.reconcile_claimed_jobs()
+        self._record_soak_sample(min_interval_s=0.0)
         self._scheduler_stop = threading.Event()
         self._scheduler_thread = threading.Thread(
             target=self._scheduler_loop, name="jaeger-scheduler", daemon=True
@@ -890,6 +923,90 @@ class ModularGatewayRuntime:
                 approved=False,
             )
 
+    def _record_soak_sample(self, *, min_interval_s: float = 0.0) -> bool:
+        """Record one lightweight 168h stability soak sample into embedded SQLite."""
+        try:
+            gov = self.governor.snapshot()
+            db_hc = self.store.health_check()
+            sys_cur: Mapping[str, Any] = {}
+            try:
+                if getattr(self, "sysmon", None) is not None:
+                    sys_snap = self.sysmon.snapshot_payload(fresh=True)
+                    if isinstance(sys_snap, Mapping) and isinstance(sys_snap.get("current"), Mapping):
+                        sys_cur = sys_snap["current"]
+            except Exception:  # noqa: BLE001
+                sys_cur = {}
+            ram_gb = float(
+                sys_cur.get("ram_used_gb")
+                or gov.get("host_ram_used_gb")
+                or gov.get("ram_used_gb")
+                or gov.get("used_ram_gb")
+                or 0.0
+            )
+            swap_gb = float(sys_cur.get("swap_used_gb") or gov.get("swap_used_gb") or 0.0)
+            calls_24h = 0
+            errors_24h = 0
+            p50_ms = 0.0
+            p95_ms = 0.0
+            try:
+                cutoff = time.time() - 86400.0
+                with self.model_ledger._lock, self.model_ledger._connect() as conn:  # noqa: SLF001
+                    rows = conn.execute(
+                        "SELECT latency_ms, http_status FROM model_usage_events WHERE created_at >= ?",
+                        (cutoff,),
+                    ).fetchall()
+                calls_24h = len(rows)
+                errors_24h = sum(1 for r in rows if int(r["http_status"] or 200) >= 400)
+                lats = sorted(float(r["latency_ms"] or 0.0) for r in rows if float(r["latency_ms"] or 0.0) > 0)
+                if lats:
+                    p50_ms = lats[len(lats) // 2]
+                    p95_ms = lats[min(len(lats) - 1, int(len(lats) * 0.95))]
+            except Exception:  # noqa: BLE001
+                pass
+            jobs_done = 0
+            jobs_failed = 0
+            try:
+                cutoff = time.time() - 86400.0
+                with self.store._lock, self.store._connect() as conn:  # noqa: SLF001
+                    jrows = conn.execute(
+                        "SELECT status FROM scheduled_jobs WHERE completed_at >= ?",
+                        (cutoff,),
+                    ).fetchall()
+                jobs_done = sum(1 for r in jrows if r["status"] == "done")
+                jobs_failed = sum(1 for r in jrows if r["status"] in ("failed", "interrupted"))
+            except Exception:  # noqa: BLE001
+                pass
+            return self.soak.record_sample(
+                git_commit=str(self._boot_git_commit or ""),
+                uptime_s=max(0.0, time.time() - float(self._started_at)),
+                ram_used_gb=ram_gb,
+                swap_gb=swap_gb,
+                running_requests=int(db_hc.get("running_requests") or 0),
+                queued_requests=int(db_hc.get("queued_requests") or 0),
+                claimed_jobs=int(db_hc.get("claimed_jobs") or 0),
+                model_calls_24h=calls_24h,
+                model_errors_24h=errors_24h,
+                p50_latency_ms=p50_ms,
+                p95_latency_ms=p95_ms,
+                jobs_done_24h=jobs_done,
+                jobs_failed_24h=jobs_failed,
+                all_green=bool(db_hc.get("ok")),
+                min_interval_s=min_interval_s,
+            )
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _soak_report(self) -> dict[str, Any]:
+        self._record_soak_sample(min_interval_s=0.0)
+        return self.soak.report()
+
+    def _soak_reset(self, body: Mapping[str, Any]) -> dict[str, Any]:
+        raw_h = body.get("target_hours")
+        target_h = float(raw_h) if isinstance(raw_h, (int, float)) and raw_h > 0 else None
+        res = self.soak.reset_window(target_hours=target_h)
+        self._record_soak_sample(min_interval_s=0.0)
+        return {**res, "report": self.soak.report()}
+
     def _cognition_heartbeat(self, _ctx: dict[str, Any]) -> dict[str, Any]:
         """Lightweight proactive cognitive tick updating scheduler, reminders & channel awareness."""
         for rem in self.reminders.claim_due():
@@ -901,6 +1018,7 @@ class ModularGatewayRuntime:
                 salience=0.9,
             )
         pending = len(self.store.list_scheduled_jobs(MAIN_CHAT_SESSION_ID, status="pending"))
+        self._record_soak_sample(min_interval_s=300.0)
         self.world.observe(
             domain="system",
             key="scheduler_heartbeat",
@@ -914,89 +1032,421 @@ class ModularGatewayRuntime:
         )
         return {"acted": False}
 
+    _AUTONOMOUS_EXCLUDED_TOOLS: frozenset[str] = frozenset({
+        "delegate_task",
+        "delegate_status",
+        "propose_scheduled_job",
+        "send_email",
+        "mail_send",
+        "batch_move_mail",
+        "delete_mail",
+        "sweep_mail",
+        "channel_send",
+        "send_message",
+        "publish_video",
+        "youtube_upload",
+        "droid_act",
+        "droid_move",
+        "hardware_move",
+        "gateway_restart",
+    })
+
+    def _evaluate_resource_route(self, ctx: Mapping[str, Any]) -> dict[str, Any]:
+        """Closed-loop Resource + Provider + Time Governor backing JEV local/cloud decisions."""
+        cfg = self.routing.load()
+        snap = (self.sysmon.snapshot_payload(fresh=False) or {}).get("current") or {}
+        ram_pct = float(snap.get("ram_used_pct") or 50.0)
+        pressure = str(snap.get("pressure_level") or "nominal")
+        cloud_id = str(ctx.get("cloud_model_id") or cfg.jev_cloud_model or cfg.primary or "")
+        spend_24h = self.model_ledger.spend_in_window(window_s=86400.0)
+        health = self.model_ledger.recent_health(model_id=cloud_id or None, window_s=900.0)
+        from datetime import datetime as _dt
+        return evaluate_route_governance(
+            decision_target=str(ctx.get("target") or "local"),
+            sensitive=bool(ctx.get("sensitive", False)),
+            local_only_when_sensitive=bool(ctx.get("local_only_when_sensitive", cfg.jev_sensitive_local_only)),
+            is_autonomous=bool(ctx.get("is_autonomous", False)),
+            has_tools=bool(ctx.get("has_tools", False)),
+            hour=_dt.now().hour,
+            ram_used_pct=ram_pct,
+            pressure_level=pressure,
+            cloud_spend_24h_usd=spend_24h,
+            daily_cloud_budget_usd=cfg.daily_cloud_budget_usd,
+            autonomous_cloud_budget_usd=cfg.autonomous_cloud_budget_usd,
+            cloud_recent_errors=int(health.get("recent_errors") or 0),
+            cloud_low_headroom=bool(health.get("low_headroom", False)),
+            provider_error_circuit_threshold=cfg.provider_error_circuit_threshold,
+            overnight_local_first=cfg.overnight_local_first,
+            quiet_start_hour=cfg.quiet_start_hour,
+            quiet_end_hour=cfg.quiet_end_hour,
+            ram_pressure_cloud_threshold_pct=cfg.ram_pressure_cloud_threshold_pct,
+        )
+
+    def _list_autonomous_work_items(self) -> list[dict[str, Any]]:
+        """Unified Time-ROI work queue: active Goals + unblocked todo/in_progress Work Board cards."""
+        items: list[dict[str, Any]] = []
+        seen_titles: set[str] = set()
+        for g in self.learning.list_goals(status="active"):
+            d = g.to_dict()
+            d["_item_kind"] = "goal"
+            items.append(d)
+            seen_titles.add(str(d.get("title") or "").strip().lower()[:60])
+        try:
+            board_cols = self.board.columns() if hasattr(self.board, "columns") else {}
+        except Exception:  # noqa: BLE001
+            board_cols = {}
+        for col_name in ("in_progress", "todo"):
+            for card in list(board_cols.get(col_name) or []):
+                if not isinstance(card, Mapping):
+                    continue
+                tags = {str(t).strip().lower() for t in (card.get("tags") or ())}
+                if tags.intersection({"needs-decision", "awaiting-approval", "blocked", "paused"}):
+                    continue
+                title = str(card.get("title") or "").strip()
+                if not title or title.lower()[:60] in seen_titles:
+                    continue
+                prio = int(card.get("priority") or 2)
+                if prio > 2:
+                    continue
+                seen_titles.add(title.lower()[:60])
+                items.append({
+                    "_item_kind": "board_card",
+                    "card_id": card.get("card_id"),
+                    "goal_id": f"card:{card.get('card_id')}",
+                    "domain": "work_board",
+                    "title": title,
+                    "priority": prio,
+                    "column": col_name,
+                    "notes": str(card.get("notes") or ""),
+                    "checkpoint": {"last_auto_at": float(card.get("updated_at") or 0.0)},
+                    "tags": list(card.get("tags") or ()),
+                })
+        return items
+
+    def _post_proactive_chat_briefing(self, headline: str, body: str, *, urgent: bool = False) -> bool:
+        """Post a high-signal autonomous update to main chat (respecting active chat, quiet hours & 30-min rate limit)."""
+        cfg = self.routing.load()
+        from datetime import datetime as _dt
+        quiet = is_quiet_hour(_dt.now().hour, quiet_start_hour=cfg.quiet_start_hour, quiet_end_hour=cfg.quiet_end_hour)
+        if quiet and not urgent:
+            return False
+        now = time.time()
+        if not urgent and (now - self._last_proactive_chat_at) < 1800.0:
+            return False
+        # Never interrupt an active live owner turn or barge into an active owner conversation (<5m idle).
+        if not urgent:
+            try:
+                if self.coordinator.get_active_mailbox(MAIN_CHAT_SESSION_ID) is not None:
+                    return False
+                recent = self.store.list_messages(MAIN_CHAT_SESSION_ID, limit=6, latest=True)
+                for msg in reversed(recent):
+                    if str(msg.get("role") or "") == "user":
+                        if (now - float(msg.get("created_at") or 0.0)) < 300.0:
+                            return False
+                        break
+            except Exception:  # noqa: BLE001
+                pass
+        self._last_proactive_chat_at = now
+        text = f"**{headline.strip()}**\n\n{body.strip()}"
+        try:
+            msg_id = self.store.append_message(
+                MAIN_CHAT_SESSION_ID,
+                "assistant",
+                text,
+                metadata={"source": "autonomous_briefing", "urgent": urgent},
+            )
+            self.hub.publish(
+                MAIN_CHAT_SESSION_ID,
+                "run.completed",
+                {"content": text, "message_id": msg_id, "source": "autonomous_briefing"},
+            )
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
+    def build_decision_digest(self) -> dict[str, Any]:
+        """Build the batched 60-second Owner Decision Digest & Time-Efficiency snapshot."""
+        now = time.time()
+        since_24h = now - 86400.0
+        completed: list[dict[str, Any]] = []
+        for act in self.initiative.list_actions(limit=40):
+            if float(act.get("created_at") or 0.0) >= since_24h and act.get("status") == "acted":
+                completed.append({
+                    "kind": act.get("kind"),
+                    "reason": act.get("reason"),
+                    "summary": str(act.get("summary") or "")[:240],
+                    "created_at": act.get("created_at"),
+                })
+        pending_approvals: list[dict[str, Any]] = []
+        try:
+            if hasattr(self.store, "list_approvals"):
+                pending_approvals = list(self.store.list_approvals(status="pending") or [])[:20]
+        except Exception:  # noqa: BLE001
+            pending_approvals = []
+        needs_decision_cards: list[dict[str, Any]] = []
+        try:
+            cols = self.board.columns() if hasattr(self.board, "columns") else {}
+            for col_cards in cols.values():
+                for c in col_cards:
+                    tags = {str(t).strip().lower() for t in (c.get("tags") or ())}
+                    if tags.intersection({"needs-decision", "awaiting-approval"}):
+                        needs_decision_cards.append({
+                            "card_id": c.get("card_id"),
+                            "title": c.get("title"),
+                            "priority": c.get("priority"),
+                            "column": c.get("column"),
+                            "notes": str(c.get("notes") or "")[:300],
+                        })
+        except Exception:  # noqa: BLE001
+            pass
+        autodream_st = self.autodream.status()
+        pending_proposals = [
+            p for p in (autodream_st.get("proposals") or [])
+            if str(p.get("status") or "") == "pending"
+        ][:10]
+        return {
+            "ok": True,
+            "generated_at": now,
+            "completed_last_24h": completed[:12],
+            "completed_count_24h": len(completed),
+            "pending_approvals": pending_approvals,
+            "needs_decision_cards": needs_decision_cards[:12],
+            "pending_skill_proposals": pending_proposals,
+            "trust_ladder_suggestions": self.authorized_grants.list_trust_ladder_suggestions(),
+            "standing_grants": [g.to_dict() for g in self.authorized_grants.list_standing_grants()],
+            "efficiency": self._efficiency_report(),
+        }
+
+    def _efficiency_report(self) -> dict[str, Any]:
+        """Live Time-Efficiency, Resource, Provider Budget & Fleet Utilization summary."""
+        cfg = self.routing.load()
+        snap = (self.sysmon.snapshot_payload(fresh=False) or {}).get("current") or {}
+        spend_24h = self.model_ledger.spend_in_window(window_s=86400.0)
+        summary_24h = self.model_ledger.summarize(window_days=1.0)
+        models = list(summary_24h.get("models") or [])
+        local_calls = sum(int(m.get("calls") or 0) for m in models if "local" in str(m.get("provider") or ""))
+        cloud_calls = sum(int(m.get("calls") or 0) for m in models if "local" not in str(m.get("provider") or ""))
+        total_calls = local_calls + cloud_calls
+        from datetime import datetime as _dt
+        owner_preview = self._evaluate_resource_route({"target": "cloud", "is_autonomous": False})
+        gov_preview = self._evaluate_resource_route({"target": "cloud", "is_autonomous": True})
+        return {
+            "ok": True,
+            "jev_active": isinstance(self.model, JevRoutedModel),
+            "routing_mode": cfg.routing_mode,
+            "autonomy_mode": self.initiative.get_config().get("auto_goal_mode", "balanced"),
+            "is_quiet_hours": is_quiet_hour(_dt.now().hour, quiet_start_hour=cfg.quiet_start_hour, quiet_end_hour=cfg.quiet_end_hour),
+            "quiet_window": f"{cfg.quiet_start_hour:02d}:00-{cfg.quiet_end_hour:02d}:00",
+            "cloud_spend_24h_usd": round(spend_24h, 4),
+            "daily_cloud_budget_usd": cfg.daily_cloud_budget_usd,
+            "autonomous_cloud_budget_usd": cfg.autonomous_cloud_budget_usd,
+            "local_calls_24h": local_calls,
+            "cloud_calls_24h": cloud_calls,
+            "local_share_pct": round((local_calls / total_calls) * 100.0, 1) if total_calls else 0.0,
+            "ram_used_pct": float(snap.get("ram_used_pct") or 0.0),
+            "pressure_level": str(snap.get("pressure_level") or "nominal"),
+            "fleet_hosts_enabled": sum(1 for h in self.remote_hosts.list_public() if h.get("enabled")),
+            "owner_route_preview": owner_preview,
+            "autonomous_route_preview": gov_preview,
+        }
+
+    def _autonomy_grants_http(self, action: str, body: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        payload = dict(body or {})
+        if action == "list":
+            return {
+                "ok": True,
+                "standing_grants": [g.to_dict() for g in self.authorized_grants.list_standing_grants()],
+                "trust_ladder_suggestions": self.authorized_grants.list_trust_ladder_suggestions(),
+            }
+        if action == "upsert":
+            scope = str(payload.get("scope") or "").strip()
+            g = self.authorized_grants.upsert_standing_grant(
+                scope,
+                description=str(payload.get("description") or ""),
+                enabled=bool(payload.get("enabled", True)),
+                reversible_only=bool(payload.get("reversible_only", True)),
+                max_daily_usd=payload.get("max_daily_usd"),
+                expires_at=payload.get("expires_at"),
+                origin="owner",
+            )
+            return {"ok": True, "grant": g.to_dict()}
+        if action == "revoke":
+            scope = str(payload.get("scope") or "").strip()
+            ok = self.authorized_grants.revoke_standing_grant(scope, origin="owner")
+            return {"ok": ok, "scope": scope}
+        return {"ok": False, "error": f"Unknown grants action: {action}"}
+
     def _autonomous_goal_step(self, payload: dict[str, Any]) -> dict[str, Any]:
-        """Advance the highest-priority active persistent goal safely (read-only tools only)."""
+        """Advance the highest-Time-ROI active Goal or Work Board card with Tier 1/2 Stage-First execution."""
         if self.governor.snapshot().get("estop_active"):
             return {"acted": False, "reason": "estop"}
         goal = payload.get("goal") or {}
         title = str(goal.get("title") or "").strip()
         if not title:
             return {"acted": False}
+        item_kind = str(goal.get("_item_kind") or "goal")
         domain = str(goal.get("domain") or "general")
         notes = str(goal.get("notes") or "")
-        # Run a bounded, strictly read-only helper loop so autonomous steps never trigger external side effects.
-        child_profile = SandboxProfile(workspace=self.workspace, allow_network=False, read_only_default=True)
-        loop = self._build_subagent_loop(f"auto_goal_{uuid.uuid4().hex[:6]}", "autonomous_planner", child_profile)
-        prompt = (
-            f"Autonomous safe check-in on persistent goal [{domain}]: {title}\n"
-            f"Previous notes: {notes[:500] or '(none)'}\n"
-            "Do ONE concise, concrete, read-only step (inspect workspace/memory/status) and summarize the next action in <= 3 sentences."
+        init_cfg = self.initiative.get_config()
+        auto_mode = str(init_cfg.get("auto_goal_mode") or "balanced").strip().lower()
+        owner_autonomy = self.authorized_grants.get_settings().owner_autonomy
+        allow_writes = owner_autonomy and auto_mode in ("proactive", "balanced")
+        child_profile = SandboxProfile(
+            workspace=self.workspace,
+            allow_network=False,
+            read_only_default=not allow_writes,
         )
-        res = loop.run_turn(prompt, max_steps=4)
-        summary = str(res.get("content") or "").strip()[:600]
+        loop = self._build_subagent_loop(
+            f"auto_goal_{uuid.uuid4().hex[:6]}",
+            "autonomous_worker",
+            child_profile,
+            is_autonomous=True,
+        )
+        fleet_aliases = [str(h.get("alias")) for h in self.remote_hosts.list_public() if h.get("enabled")]
+        fleet_line = f"Authorized SSH fleet hosts: {', '.join(fleet_aliases)}." if fleet_aliases else "No remote SSH hosts registered."
+        standing_line = self.authorized_grants.active_standing_summary()
+        if allow_writes:
+            directive = (
+                "STAGE-FIRST, ZERO-DOWNTIME EXECUTION (Tier 1/2 reversible work only):\n"
+                "- Do ONE concrete, verifiable unit of progress now (edit/write local workspace or scratch files, run tests/builds, "
+                "run read-only or approved fleet/NAS checks via remote_exec, update Work Board progress, or stage a ready-to-approve draft).\n"
+                "- NEVER repeat a no-op 'read-only check complete' if nothing changed.\n"
+                "- NEVER perform irreversible external sends, public publishing, permanent deletes, or spending over cap.\n"
+                "- If the next step genuinely requires an owner decision or Tier-3 approval, start your reply with "
+                "'NEEDS_OWNER_DECISION:' and state the exact 1-line decision needed.\n"
+                "- Otherwise summarize the concrete artifact/change/finding achieved and the next unblocked step in <= 4 sentences."
+            )
+            step_budget = 12
+        else:
+            directive = (
+                "Do ONE concise, concrete, read-only step (inspect workspace/memory/status) "
+                "and summarize the next action in <= 3 sentences. Start with 'NEEDS_OWNER_DECISION:' if blocked."
+            )
+            step_budget = 4
+        prompt = (
+            f"Autonomous downtime execution on {item_kind} [{domain}] (priority P{goal.get('priority', 2)}): {title}\n"
+            f"Previous notes: {notes[:600] or '(none)'}\n"
+            f"{fleet_line}\n"
+            f"{standing_line}\n\n"
+            f"{directive}"
+        )
+        res = loop.run_turn(prompt, max_steps=step_budget)
+        summary = str(res.get("content") or "").strip()[:800]
         if not summary:
             return {"acted": False}
+        steps_used = int(res.get("steps") or 0)
+        needs_decision = summary.upper().startswith("NEEDS_OWNER_DECISION:") or "NEEDS_OWNER_DECISION:" in summary.upper()
+        looks_noop = bool(re.search(r"\b(?:read-only check complete|re-inspection passed|still intact|no writes made)\b", summary, re.IGNORECASE))
+        looks_blocked_or_error = bool(
+            re.search(
+                r"\b(?:blocked|not found|does not exist|no such file|unable to|failed to|cannot proceed|missing path|permission denied|error:)\b",
+                summary,
+                re.IGNORECASE,
+            )
+        )
         prev_cp = dict(goal.get("checkpoint") or {})
         overlap = text_overlap_ratio(notes, summary)
         stagnant_streak = int(prev_cp.get("stagnant_streak") or 0)
-        if notes and overlap >= 0.65:
+        if needs_decision or looks_blocked_or_error or (notes and overlap >= 0.55) or (looks_noop and steps_used <= 2):
             stagnant_streak += 1
         else:
             stagnant_streak = 0
 
-        if stagnant_streak >= 2:
-            # Break Groundhog Day loops: pause goal and escalate a concrete decision card to the Work board.
-            self.learning.upsert_goal(
-                goal_id=goal.get("goal_id"),
-                domain=domain,
-                title=title,
-                status="paused",
-                priority=int(goal.get("priority") or 2),
-                checkpoint={
-                    **prev_cp,
-                    "last_auto_at": time.time(),
-                    "stagnant_streak": stagnant_streak,
-                    "needs_owner_decision": True,
-                    "verdict": "stagnated_escalated",
-                },
-                notes=summary,
-            )
-            try:
-                self.board.create_card(
-                    title=f"[Goal Needs Decision] {title[:140]}",
-                    column="todo",
+        if needs_decision or stagnant_streak >= 2:
+            # Break Groundhog Day loops immediately: park this item so the next unblocked goal/card runs!
+            if item_kind == "board_card" and goal.get("card_id"):
+                try:
+                    existing_tags = list(goal.get("tags") or [])
+                    if "needs-decision" not in existing_tags:
+                        existing_tags.append("needs-decision")
+                    self.board.update_card(
+                        str(goal["card_id"]),
+                        tags=existing_tags,
+                        notes=f"{notes[:400]}\n\n[Parked for owner decision]\n{summary}".strip(),
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
+            else:
+                self.learning.upsert_goal(
+                    goal_id=goal.get("goal_id"),
+                    domain=domain,
+                    title=title,
+                    status="paused",
                     priority=int(goal.get("priority") or 2),
-                    tags=["autonomous-goal", "needs-decision", domain[:30]],
-                    notes=(
-                        f"Autonomous read-only check-ins repeated {stagnant_streak}x with {round(overlap * 100)}% overlap.\n"
-                        f"Latest observation:\n{summary}\n\n"
-                        "Mark goal completed, update scope, or approve a concrete write step in Chat."
-                    ),
+                    checkpoint={
+                        **prev_cp,
+                        "last_auto_at": time.time(),
+                        "stagnant_streak": stagnant_streak,
+                        "needs_owner_decision": True,
+                        "verdict": "needs_decision" if needs_decision else "stagnated_escalated",
+                    },
+                    notes=summary,
                 )
-            except Exception:  # noqa: BLE001
-                pass
+                try:
+                    self.board.create_card(
+                        title=f"[Goal Needs Decision] {title[:140]}",
+                        column="todo",
+                        priority=int(goal.get("priority") or 2),
+                        tags=["autonomous-goal", "needs-decision", domain[:30]],
+                        notes=(
+                            f"Parked automatically ({'owner decision requested' if needs_decision else f'stagnant {stagnant_streak}x, {round(overlap * 100)}% overlap'}).\n"
+                            f"Latest update:\n{summary}"
+                        ),
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
+            if needs_decision and not looks_blocked_or_error:
+                self._post_proactive_chat_briefing(
+                    f"Decision queued · {title[:70]}",
+                    f"{summary}\n\n*(Parked this item and continuing on other unblocked work in the meantime.)*",
+                    urgent=False,
+                )
             return {
                 "acted": False,
                 "reason": "goal_stagnated_escalated",
                 "goal_id": goal.get("goal_id"),
-                "summary": f"Paused stagnant goal '{title[:80]}' and posted a decision card to Work.",
+                "summary": f"Parked '{title[:80]}' for owner decision and queued in Decision Digest.",
             }
 
-        self.learning.upsert_goal(
-            goal_id=goal.get("goal_id"),
-            domain=domain,
-            title=title,
-            status=str(goal.get("status") or "active"),
-            priority=int(goal.get("priority") or 2),
-            checkpoint={
-                **prev_cp,
-                "last_auto_at": time.time(),
-                "stagnant_streak": stagnant_streak,
-                "verdict": res.get("verdict"),
-            },
-            notes=summary,
-        )
-        return {"acted": True, "goal_id": goal.get("goal_id"), "summary": summary}
+        # Persist concrete progress
+        if item_kind == "board_card" and goal.get("card_id"):
+            try:
+                self.board.update_card(
+                    str(goal["card_id"]),
+                    column="in_progress",
+                    notes=f"{notes[:500]}\n\n[Autonomous progress]\n{summary}".strip(),
+                )
+            except Exception:  # noqa: BLE001
+                pass
+        else:
+            self.learning.upsert_goal(
+                goal_id=goal.get("goal_id"),
+                domain=domain,
+                title=title,
+                status=str(goal.get("status") or "active"),
+                priority=int(goal.get("priority") or 2),
+                checkpoint={
+                    **prev_cp,
+                    "last_auto_at": time.time(),
+                    "stagnant_streak": 0,
+                    "steps_used": steps_used,
+                    "verdict": res.get("verdict"),
+                },
+                notes=summary,
+            )
+        if allow_writes and steps_used >= 2 and not looks_noop and not looks_blocked_or_error:
+            self._post_proactive_chat_briefing(
+                f"Autonomous progress · {title[:70]}",
+                summary,
+                urgent=False,
+            )
+        return {
+            "acted": True,
+            "goal_id": goal.get("goal_id"),
+            "item_kind": item_kind,
+            "steps_used": steps_used,
+            "summary": summary,
+        }
 
     def _autonomous_minecraft_step(self, _payload: dict[str, Any]) -> dict[str, Any]:
         """Step live Minecraft embodiment when server is reachable and Tier-3 idle life is allowed."""
@@ -1232,6 +1682,8 @@ class ModularGatewayRuntime:
         child_id: str,
         role: str,
         effective_profile: SandboxProfile | None,
+        *,
+        is_autonomous: bool = False,
     ) -> AgentLoop:
         """Build an isolated child AgentLoop inheriting PolicyEngine, E-Stop, and intersected sandbox."""
         child_tools = ToolRegistry(
@@ -1241,14 +1693,15 @@ class ModularGatewayRuntime:
             autonomy_mode=self._autonomy_mode,
         )
         read_only_child = bool(effective_profile and effective_profile.read_only_default)
+        excluded = self._AUTONOMOUS_EXCLUDED_TOOLS if is_autonomous else frozenset({"delegate_task", "delegate_status", "propose_scheduled_job"})
         for name, spec in self.tools._tools.items():  # noqa: SLF001
-            if name in {"delegate_task", "delegate_status", "propose_scheduled_job"}:
+            if name in excluded:
                 continue
             if read_only_child and not spec.read_only:
                 continue
             child_tools.register(spec)
         return AgentLoop(
-            model=self._background_model(),
+            model=self._background_model(is_autonomous=is_autonomous),
             tools=child_tools,
             memory=self.memory,
             reliability=self.reliability,
@@ -1508,7 +1961,16 @@ class ModularGatewayRuntime:
     def _sync_memory_md(self) -> dict[str, Any]:
         return sync_memory_markdown(self.memory, self.state_dir, identity_profile=self.identity.get().to_dict())
 
-    def _remote_exec(self, *, host: str, command: str, timeout_s: float = 30.0) -> dict[str, Any]:
+    def _remote_exec(
+        self,
+        *,
+        host: str,
+        command: str,
+        timeout_s: float = 30.0,
+        background: bool = False,
+        log_file: str = "",
+        shell: str = "auto",
+    ) -> dict[str, Any]:
         if self.governor.snapshot().get("estop_active"):
             raise RuntimeError("Remote SSH execution is blocked while E-Stop is active.")
         clean_host = (host or "").strip()
@@ -1517,6 +1979,15 @@ class ModularGatewayRuntime:
             raise ValueError("host (or alias/target) is required for remote_exec — call remote_discover to list available hosts.")
         if not clean_cmd:
             raise ValueError("command is required for remote_exec.")
+        if background or log_file or (shell and shell != "auto"):
+            return self.ssh_backend.run(
+                clean_cmd,
+                host_alias=clean_host,
+                timeout_s=timeout_s,
+                background=background,
+                log_file=log_file,
+                shell=shell,
+            )
         return self.ssh_backend.run(clean_cmd, host_alias=clean_host, timeout_s=timeout_s)
 
     def _probe_git_commit(self) -> str | None:
@@ -1777,7 +2248,19 @@ class ModularGatewayRuntime:
                 self._notify_approval_resolved(aid, "denied", session_id)
 
     def _notify_approval_resolved(self, approval_id: str, decision: str, session_id: str = "") -> None:
-        """Wake any blocked tool call waiting on this approval and publish SSE approval.resolved."""
+        """Wake any blocked tool call waiting on this approval, track Trust Ladder patterns, and publish SSE."""
+        if decision == "approved":
+            try:
+                rec = self.store.get_approval(approval_id) if hasattr(self.store, "get_approval") else None
+                if isinstance(rec, Mapping):
+                    pat = str(rec.get("tool_name") or rec.get("action") or "").strip()
+                    if pat:
+                        self.authorized_grants.record_approval_pattern(
+                            pat,
+                            summary=str(rec.get("reason") or rec.get("summary") or pat)[:160],
+                        )
+            except Exception:  # noqa: BLE001
+                pass
         with self._approval_waiters_lock:
             entry = self._approval_waiters.get(approval_id)
             if entry is not None:
@@ -2616,20 +3099,58 @@ class ModularGatewayRuntime:
         )
         _reg(
             "youtube_watch_video",
-            "Watch a synchronized clip of an authorized YouTube playback capture in one local audiovisual model turn. "
-            "Returns related visual changes and sounds with clip timestamps. Requires an exact YouTube video ID and "
-            "a capture in Jaeger's video intake. Up to 12 seconds per call; never substitutes sampled stills.",
+            "Watch moving video and synchronized audio from ANY YouTube URL or 11-char video ID using the local "
+            "joint audiovisual Gemma 4 E4B model (4 FPS + raw waveform in one turn), measure scene-cut pacing, "
+            "extract captions, and save into Jaeger's YouTube Reference Library for future content production. "
+            "Auto-retrieves bounded <=480p media via yt-dlp when not already captured. Up to 12 seconds per call.",
             {
                 "type": "object",
                 "properties": {
-                    "video_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{11}$"},
+                    "video_id": {"type": "string", "description": "YouTube URL or 11-character video ID"},
                     "start_seconds": {"type": "number", "minimum": 0},
                     "seconds": {"type": "number", "exclusiveMinimum": 0, "maximum": 12},
+                    "playlist": {"type": "string", "description": "Optional playlist ID or title to tag this reference under"},
                 },
                 "required": ["video_id"],
             },
-            lambda args: self._watch_video(args["video_id"], args.get("start_seconds", 0), args.get("seconds", 12)),
+            lambda args: self._watch_video(
+                args["video_id"],
+                args.get("start_seconds", 0),
+                args.get("seconds", 12),
+                playlist=str(args.get("playlist") or ""),
+            ),
             read_only=True,
+            source="jaeger-youtube",
+        )
+        _reg(
+            "youtube_research",
+            "End-to-end YouTube multimodal research & Style-DNA production tool (supports BOTH built-in YouTube "
+            "Data API v3 AND 3rd-party yt-dlp/ffmpeg/Gemma 4 E4B). Actions: "
+            "'search' (hybrid API + yt-dlp), 'playlist' (list items in any playlist URL/ID/saved name), "
+            "'ingest_playlist' (save playlist videos + transcripts + optional moving-video watch into Reference Library), "
+            "'watch' (watch moving video + audio + scene-cut pacing and save reference), "
+            "'library' (search/list ingested reference videos), "
+            "'style_brief' (synthesize concrete cuts/min, shot length, WPM, hooks & visual Style DNA to match when producing content).",
+            {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["search", "playlist", "ingest_playlist", "watch", "library", "style_brief"],
+                    },
+                    "query": {"type": "string", "description": "Search query or library filter"},
+                    "playlist": {"type": "string", "description": "YouTube playlist URL, ID, or saved playlist name"},
+                    "video_id": {"type": "string", "description": "YouTube URL or 11-char video ID"},
+                    "topic": {"type": "string", "description": "Target production topic for style_brief"},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 50},
+                    "watch_count": {"type": "integer", "minimum": 0, "maximum": 3, "description": "Videos to watch with Gemma 4 E4B during ingest_playlist"},
+                    "start_seconds": {"type": "number", "minimum": 0},
+                    "seconds": {"type": "number", "exclusiveMinimum": 0, "maximum": 12},
+                },
+                "required": ["action"],
+            },
+            self._youtube_research_tool,
+            read_only=False,
             source="jaeger-youtube",
         )
         _reg(
@@ -2653,8 +3174,8 @@ class ModularGatewayRuntime:
         )
         _reg(
             "youtube_search",
-            "Search public YouTube videos via the official YouTube Data API. Returns titles, channels, "
-            "publish dates, view counts, descriptions and watch URLs. Read-only.",
+            "Search public YouTube videos via built-in YouTube Data API v3 with automatic 3rd-party yt-dlp fallback. "
+            "Returns titles, channels, view counts, descriptions, and watch URLs. Read-only.",
             {
                 "type": "object",
                 "properties": {
@@ -2663,7 +3184,7 @@ class ModularGatewayRuntime:
                 },
                 "required": ["query"],
             },
-            lambda args: search_public_videos(self.state_dir, args["query"], args.get("limit", 6)),
+            lambda args: search_videos_hybrid(self.state_dir, args["query"], limit=int(args.get("limit", 6))),
             read_only=True,
             source="jaeger-youtube",
         )
@@ -2855,7 +3376,7 @@ class ModularGatewayRuntime:
         )
         _reg(
             "load_workspace_skill",
-            "Load verified SKILL.md procedure text by name. Read-only.",
+            "Load verified SKILL.md procedure text by name (checks state skills and workspace skills). Read-only.",
             {
                 "type": "object",
                 "properties": {"name": {"type": "string"}},
@@ -2863,7 +3384,7 @@ class ModularGatewayRuntime:
             },
             lambda args: {
                 "name": str(args["name"]),
-                "procedure_data": _workspace_skills().load(name=str(args["name"])),
+                "procedure_data": self._load_unified_skill(name=str(args["name"])),
             },
             read_only=True,
             source="jaeger-skills",
@@ -3179,6 +3700,14 @@ class ModularGatewayRuntime:
             source="jaeger-tools",
         )
         _reg(
+            "decision_digest",
+            "Return the batched 60-second Owner Decision Digest: autonomous work completed in the last 24h, pending approvals, Work Board cards needing an owner decision, AutoDream skill proposals, Trust Ladder standing-grant suggestions, active Standing Grants, and live Cloud Budget / RAM / JEV Time-Efficiency metrics.",
+            {"type": "object", "properties": {}},
+            lambda _args: self.build_decision_digest(),
+            read_only=True,
+            source="jaeger-gateway",
+        )
+        _reg(
             "remote_discover",
             "Discover ALL authorized remote connection routes on this Mac: remote_hosts.json, saved ~/.ssh/config profiles (e.g. rack-pc-lan), and active Tailscale peers. Read-only, zero private keys exposed.",
             {"type": "object", "properties": {}},
@@ -3188,11 +3717,11 @@ class ModularGatewayRuntime:
         )
         _reg(
             "remote_connect",
-            "One-step R2-D2 connect to an owner machine (e.g. 'rack pc', 'rack-pc-lan', 'RackPCExample'): checks remote_hosts.json, reuses saved ~/.ssh/config profiles via OS SSH auth, or registers a verified Tailscale peer, and verifies live hostname.",
+            "One-step R2-D2 connect to an owner machine (e.g. 'rack pc', 'rackpc-lan', 'macbook', 'root@10.15.0.190', 'unas-pro.local'): checks remote_hosts.json, reuses saved ~/.ssh/config profiles, matches Tailscale peers, or verifies & registers RFC1918 private LAN / .local hosts with BatchMode public-key auth.",
             {
                 "type": "object",
                 "properties": {
-                    "target": {"type": "string", "description": "Natural name, SSH alias, or Tailscale peer (e.g. 'rack pc', 'rack-pc-lan', 'RackPCExample')"},
+                    "target": {"type": "string", "description": "Natural name, SSH alias, Tailscale peer, or private LAN host (e.g. 'rackpc-lan', 'macbook', 'root@10.15.0.190', 'unas-pro.local')"},
                     "alias": {"type": "string", "description": "Optional alias to save in remote_hosts.json"},
                     "user": {"type": "string", "description": "Optional SSH username override"},
                     "probe": {"type": "boolean", "default": True},
@@ -3302,7 +3831,7 @@ class ModularGatewayRuntime:
         )
         _reg(
             "remote_exec",
-            "Run a command on an owner-allowlisted SSH host (fail-closed if unlisted or E-Stop active). Accepts host (or alias/target) and command.",
+            "Run a command on an owner-allowlisted SSH host (fail-closed if unlisted or E-Stop active). Accepts host (or alias/target) and command. For installs, git clones, model downloads, or builds that may exceed 30s, set background=true to launch detached and poll the returned log_file / pid instead of blocking SSH.",
             {
                 "type": "object",
                 "properties": {
@@ -3310,6 +3839,21 @@ class ModularGatewayRuntime:
                     "alias": {"type": "string", "description": "Alias shorthand for host"},
                     "command": {"type": "string", "description": "Shell command to run on the remote host"},
                     "timeout_s": {"type": "number", "default": 30.0},
+                    "background": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": "Launch detached in background and return immediately with pid and log_file (recommended for installs, downloads, builds).",
+                    },
+                    "log_file": {
+                        "type": "string",
+                        "description": "Optional remote log file path when background=true (defaults to a temp log file).",
+                    },
+                    "shell": {
+                        "type": "string",
+                        "enum": ["auto", "posix", "windows", "cmd", "powershell"],
+                        "default": "auto",
+                        "description": "Remote shell family for background=true wrapping (auto uses cmd.exe .bat on Windows for &&/CLI compatibility, or powershell for PS cmdlets).",
+                    },
                 },
                 "required": ["host", "command"],
             },
@@ -3317,6 +3861,9 @@ class ModularGatewayRuntime:
                 host=str(args.get("host") or args.get("alias") or args.get("target") or ""),
                 command=str(args.get("command") or args.get("cmd") or ""),
                 timeout_s=float(args.get("timeout_s") or 30.0),
+                background=bool(args.get("background", False)),
+                log_file=str(args.get("log_file") or ""),
+                shell=str(args.get("shell") or "auto"),
             ),
             read_only=False,
             source="jaeger-tools",
@@ -3953,6 +4500,31 @@ class ModularGatewayRuntime:
             source="jaeger-nexus",
         )
         _reg(
+            "send_chat_media",
+            "Deliver a local video (.mp4, .mov, .webm, .m4v), image (.png, .jpg, .jpeg, .webp, .gif), or audio file (.mp3, .wav, .m4a, .ogg) inline into the active chat so the owner can view, play, and download it directly on Mac and iPhone. Use this after rendering/generating a video or picture (e.g. from Aether-Video / ComfyUI fetched to this Mac) or when sharing a local media file.",
+            {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Local file path to the video, image, or audio file on this Mac (supports ~/... or absolute/workspace paths).",
+                    },
+                    "caption": {
+                        "type": "string",
+                        "description": "Optional short caption shown beneath the video or image in chat.",
+                    },
+                    "title": {
+                        "type": "string",
+                        "description": "Optional display title (defaults to filename).",
+                    },
+                },
+                "required": ["path"],
+            },
+            lambda args: self._send_chat_media_tool(args),
+            read_only=False,
+            source="jaeger-nexus",
+        )
+        _reg(
             "nexus_telemetry",
             "Inspect live NexusUI hardware workbench stations (info, snapshot, layouts) or export JP01 channels. Read-only.",
             {
@@ -4494,6 +5066,93 @@ class ModularGatewayRuntime:
         except Exception:
             pass
         return payload
+
+    _CHAT_MEDIA_TYPES: dict[str, tuple[str, str]] = {
+        ".png": ("image", "image/png"),
+        ".jpg": ("image", "image/jpeg"),
+        ".jpeg": ("image", "image/jpeg"),
+        ".webp": ("image", "image/webp"),
+        ".gif": ("image", "image/gif"),
+        ".mp4": ("video", "video/mp4"),
+        ".mov": ("video", "video/quicktime"),
+        ".webm": ("video", "video/webm"),
+        ".m4v": ("video", "video/x-m4v"),
+        ".mp3": ("audio", "audio/mpeg"),
+        ".wav": ("audio", "audio/wav"),
+        ".m4a": ("audio", "audio/mp4"),
+        ".ogg": ("audio", "audio/ogg"),
+    }
+    _MAX_CHAT_MEDIA_BYTES = 250 * 1024 * 1024  # 250 MB cap for inline chat videos/images
+
+    def _send_chat_media_tool(self, args: Mapping[str, Any]) -> dict[str, Any]:
+        import shutil as _shutil
+
+        raw_path = str(args.get("path") or "").strip()
+        if not raw_path:
+            return {"ok": False, "error": "path is required"}
+        cand = Path(raw_path).expanduser()
+        src = cand.resolve() if cand.is_absolute() else (self.workspace / cand).resolve()
+        # Fail-closed guard against secret stores
+        low_parts = {p.lower() for p in src.parts}
+        if low_parts & {".ssh", ".aws", ".gnupg"} or (
+            ".jaeger" in low_parts and any(k in str(src).lower() for k in ("secrets", "token", "keychain", ".env"))
+        ):
+            return {"ok": False, "error": "Refused: protected secret path cannot be attached to chat."}
+        if not src.is_file():
+            return {"ok": False, "error": f"File not found: {src}"}
+        ext = src.suffix.lower()
+        kind_mime = self._CHAT_MEDIA_TYPES.get(ext)
+        if kind_mime is None:
+            supported = ", ".join(sorted(self._CHAT_MEDIA_TYPES))
+            return {"ok": False, "error": f"Unsupported media type {ext!r}. Supported: {supported}"}
+        size_bytes = src.stat().st_size
+        if size_bytes <= 0:
+            return {"ok": False, "error": f"File is empty: {src}"}
+        if size_bytes > self._MAX_CHAT_MEDIA_BYTES:
+            return {
+                "ok": False,
+                "error": f"File is too large for inline chat ({size_bytes // (1024 * 1024)} MB > 250 MB limit).",
+            }
+
+        kind, mime = kind_mime
+        run_ctx = ACTIVE_RUN_CONTEXT.get() or {}
+        sid = str(run_ctx.get("session_id") or MAIN_CHAT_SESSION_ID)
+        safe_sid = re.sub(r"[^A-Za-z0-9._-]+", "_", sid)[:80] or MAIN_CHAT_SESSION_ID
+        media_dir = (self.state_dir / "media" / safe_sid).resolve()
+        media_dir.mkdir(parents=True, exist_ok=True)
+        safe_stem = re.sub(r"[^A-Za-z0-9._-]+", "_", src.stem).strip("._")[:48] or kind
+        dest = media_dir / f"{int(time.time() * 1000)}_{uuid.uuid4().hex[:8]}_{safe_stem}{ext}"
+        _shutil.copy2(src, dest)
+
+        title = str(args.get("title") or "").strip()[:160] or src.name
+        caption = str(args.get("caption") or "").strip()[:500]
+        item = {
+            "kind": kind,
+            "session_id": safe_sid,
+            "name": dest.name,
+            "url": f"/agent/media/{safe_sid}/{dest.name}",
+            "gateway_url": f"/v1/media/{safe_sid}/{dest.name}",
+            "mime": mime,
+            "size_bytes": size_bytes,
+            "title": title,
+            "caption": caption,
+            "source_path": str(src),
+        }
+        outbound = run_ctx.get("outbound_media")
+        if isinstance(outbound, list):
+            outbound.append(dict(item))
+        hub = run_ctx.get("hub") or self.hub
+        gen = run_ctx.get("generation")
+        try:
+            hub.publish(
+                sid,
+                "media.attached",
+                {"request_id": run_ctx.get("request_id"), "media": item},
+                generation=gen,
+            )
+        except Exception:  # noqa: BLE001
+            pass
+        return {"ok": True, **item}
 
     def _open_in_browser_tool(self, args: Mapping[str, Any]) -> dict[str, Any]:
         import subprocess
@@ -5110,13 +5769,13 @@ class ModularGatewayRuntime:
                         estimated_gb=float(paused_lease.get("estimated_gb") or 10.0),
                     )
 
-    def _watch_video(self, video_id: str, start: float, seconds: float) -> dict[str, Any]:
-        if not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
-            raise ValueError("Invalid YouTube video ID.")
-        intake = (self.state_dir / "video-intake").resolve()
-        source = (intake / f"{video_id}.webm").resolve()
-        if not source.is_relative_to(intake) or not source.is_file():
-            raise RuntimeError("No authorized playback capture for this video is in Jaeger's video intake.")
+    def _watch_video(self, video_id: str, start: float, seconds: float, *, playlist: str = "") -> dict[str, Any]:
+        vid = extract_video_id(video_id)
+        if not vid:
+            raise ValueError("Provide a valid YouTube URL or 11-character video ID.")
+        source = retrieve_video_to_intake(self.state_dir, vid)
+        pacing = measure_scene_pacing(source, sample_seconds=120.0)
+        captions = fetch_video_captions(vid, timeout=18)
         model = "gemma-4-e4b-video"
         with self._video_model_lock:
             if self.governor.snapshot()["active_heavy_model"]:
@@ -5128,9 +5787,143 @@ class ModularGatewayRuntime:
                 raise RuntimeError(f"Local audiovisual model slot unavailable: {reason}.")
             try:
                 report = watch_recorded_video(source, self.state_dir, start_seconds=start, seconds=seconds)
-                return report | {"video_id": video_id, "source": f"https://www.youtube.com/watch?v={video_id}"}
             finally:
                 self.governor.release_heavy_model(model)
+        saved = self.youtube_refs.upsert({
+            "video_id": vid,
+            "title": captions.get("title") or "",
+            "channel": captions.get("channel") or "",
+            "playlist_id": playlist,
+            "playlist_title": playlist,
+            "duration_s": pacing.get("duration_s") or captions.get("duration_s") or 0.0,
+            "view_count": captions.get("view_count"),
+            "transcript": captions.get("transcript") or "",
+            "av_observations": str(report.get("observations") or ""),
+            "pacing": pacing if pacing.get("ok") else {},
+            "tags": captions.get("tags") or [],
+        })
+        return report | {
+            "video_id": vid,
+            "title": saved.get("title"),
+            "channel": saved.get("channel"),
+            "source": f"https://www.youtube.com/watch?v={vid}",
+            "pacing": pacing,
+            "transcript_preview": (saved.get("transcript") or "")[:1200],
+            "saved_to_reference_library": True,
+        }
+
+    def _youtube_research_tool(self, args: Mapping[str, Any]) -> dict[str, Any]:
+        action = str(args.get("action") or "").strip().lower()
+        if action == "search":
+            return search_videos_hybrid(
+                self.state_dir,
+                str(args.get("query") or ""),
+                limit=int(args.get("limit") or 8),
+            )
+        if action == "playlist":
+            return fetch_playlist_items(
+                self.state_dir,
+                str(args.get("playlist") or args.get("query") or ""),
+                limit=int(args.get("limit") or 20),
+            )
+        if action == "watch":
+            return self._watch_video(
+                str(args.get("video_id") or args.get("query") or ""),
+                float(args.get("start_seconds") or 0.0),
+                float(args.get("seconds") or 12.0),
+                playlist=str(args.get("playlist") or ""),
+            )
+        if action == "ingest_playlist":
+            pl_raw = str(args.get("playlist") or args.get("query") or "").strip()
+            lim = max(1, min(int(args.get("limit") or 10), 25))
+            watch_n = max(0, min(int(args.get("watch_count") or 1), 3))
+            pl = fetch_playlist_items(self.state_dir, pl_raw, limit=lim)
+            ingested: list[dict[str, Any]] = []
+            watched: list[str] = []
+            for idx, v in enumerate(pl.get("videos") or []):
+                vid = str(v.get("video_id") or "")
+                if not vid:
+                    continue
+                cap = fetch_video_captions(vid, timeout=18)
+                pacing: dict[str, Any] = {}
+                av_obs = ""
+                if idx < watch_n:
+                    try:
+                        w = self._watch_video(
+                            vid,
+                            float(args.get("start_seconds") or 0.0),
+                            float(args.get("seconds") or 12.0),
+                            playlist=str(pl.get("playlist_id") or pl_raw),
+                        )
+                        pacing = w.get("pacing") or {}
+                        av_obs = str(w.get("observations") or "")
+                        watched.append(vid)
+                    except Exception:  # noqa: BLE001 — partial ingest still preserves captions/metadata
+                        pass
+                rec = self.youtube_refs.upsert({
+                    "video_id": vid,
+                    "title": cap.get("title") or v.get("title") or "",
+                    "channel": cap.get("channel") or v.get("channel") or "",
+                    "playlist_id": str(pl.get("playlist_id") or ""),
+                    "playlist_title": str(pl.get("playlist_title") or ""),
+                    "duration_s": pacing.get("duration_s") or cap.get("duration_s") or v.get("duration_s") or 0.0,
+                    "view_count": cap.get("view_count") if cap.get("view_count") is not None else v.get("view_count"),
+                    "transcript": cap.get("transcript") or "",
+                    "av_observations": av_obs,
+                    "pacing": pacing if pacing.get("ok") else {},
+                    "tags": cap.get("tags") or [],
+                })
+                ingested.append({
+                    "video_id": vid,
+                    "title": rec["title"],
+                    "has_transcript": bool(rec["transcript"]),
+                    "watched_moving_video": bool(av_obs),
+                    "cuts_per_min": (rec.get("pacing") or {}).get("cuts_per_minute"),
+                })
+            refs = self.youtube_refs.list_references(playlist=str(pl.get("playlist_id") or ""), limit=lim)
+            brief = synthesize_style_brief(refs, topic=str(args.get("topic") or pl.get("playlist_title") or ""))
+            return {
+                "ok": True,
+                "backend": pl.get("backend"),
+                "playlist_id": pl.get("playlist_id"),
+                "playlist_title": pl.get("playlist_title"),
+                "ingested_count": len(ingested),
+                "watched_video_ids": watched,
+                "videos": ingested,
+                "style_brief": brief,
+            }
+        if action == "library":
+            refs = self.youtube_refs.list_references(
+                playlist=str(args.get("playlist") or ""),
+                query=str(args.get("query") or ""),
+                limit=int(args.get("limit") or 20),
+            )
+            return {
+                "ok": True,
+                "count": len(refs),
+                "references": [
+                    {
+                        "video_id": r["video_id"],
+                        "title": r["title"],
+                        "channel": r["channel"],
+                        "playlist_title": r["playlist_title"],
+                        "duration_s": r["duration_s"],
+                        "has_transcript": bool(r["transcript"]),
+                        "has_av_observations": bool(r["av_observations"]),
+                        "pacing": r["pacing"],
+                        "url": r["url"],
+                    }
+                    for r in refs
+                ],
+            }
+        if action == "style_brief":
+            refs = self.youtube_refs.list_references(
+                playlist=str(args.get("playlist") or ""),
+                query=str(args.get("query") or ""),
+                limit=int(args.get("limit") or 20),
+            )
+            return synthesize_style_brief(refs, topic=str(args.get("topic") or args.get("query") or ""))
+        raise ValueError(f"Unknown youtube_research action: {action!r}")
 
     def _inspect_video_frames(self, media: Path, scratch: Path, duration: float) -> dict[str, Any]:
         model_id = "qwen3-vl:8b"
@@ -5492,6 +6285,7 @@ class ModularGatewayRuntime:
                 "\nPersistent goals & autonomous tasks: Whenever the owner assigns a multi-step or ongoing project (indexing the system, organizing notes/reminders, building a video/software pipeline, or saying 'run in autonomous mode'), call `persistent_goals(mode='upsert', ...)` to register or update the durable goal and create a Work board card or scheduled job for concrete next steps so progress survives turn limits and restarts. Do not create duplicate goals when an active matching goal already exists—update its notes/status instead."
                 "\nHardware & media: When asked what you see, call droid_look first. "
                 "When asked to turn Droid mode on/off, wake Droid, go to sleep, or park the camera, call droid_act with wake or sleep. "
+                "Whenever you generate, render, download, or fetch a video, picture, or audio file to show the owner (including Aether-Video / ComfyUI renders copied from RackPC001), call `send_chat_media(path=..., caption=...)` so it renders and plays inline directly in chat on both Mac and iPhone. "
                 "Browser & macOS Seatbelt truth: Your `shell` tool runs inside macOS Seatbelt, which intentionally blocks LaunchServices/GUI launches (`open -a Safari`, `osascript`, launching `.app` binaries) and outbound shell network. NEVER conclude that Safari or macOS is broken because `shell` blocks them! "
                 "Whenever the user asks to open a URL, play a YouTube video/song, or view a page, call `open_in_browser(url=..., target='sidebar')` to open it directly inside Jaeger AI's right-sidebar browser (with native YouTube playback), OR `open_in_browser(url=..., target='safari')` when they ask for system Safari. "
                 "For any other command that genuinely needs host network, GUI app control, brew, or git push outside the workspace sandbox, pass `unsandboxed: true` with a short `reason` to `shell` — Jaeger will present a 1-click owner approval card (just like Codex/VS Code) instead of failing silently inside Seatbelt. "
@@ -5857,6 +6651,7 @@ class ModularGatewayRuntime:
             http_status = 500 if verdict in ("error", "failed", "loop_halted", "timeout") else 200
             usage = result.get("usage") if isinstance(result.get("usage"), Mapping) else {}
             prompt_tokens = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0) or max(1, len(prompt or "") // 4)
+            cached_tokens = max(0, int(usage.get("cache_read_tokens") or usage.get("cached_tokens") or 0))
             completion_tokens = int(usage.get("completion_tokens") or usage.get("output_tokens") or 0) or max(1, len(content) // 4)
             latency = max(1, int(elapsed_ms))
             tps = round(completion_tokens / max(0.05, latency / 1000.0), 2)
@@ -5864,6 +6659,7 @@ class ModularGatewayRuntime:
                 model_id=model_id or "unknown",
                 provider=provider,
                 prompt_tokens=prompt_tokens,
+                cached_tokens=cached_tokens,
                 completion_tokens=completion_tokens,
                 latency_ms=latency,
                 tps=tps,
@@ -6060,7 +6856,8 @@ class ModularGatewayRuntime:
                     local_model=local_model,
                     cloud_model=cloud_model,
                     router=decision_router,
-                    default_target="local",
+                    default_target="cloud",
+                    resource_policy=self._evaluate_resource_route,
                 )
 
         primary_id = (explicit_model_id or cfg.primary or "").strip() or None
@@ -6076,13 +6873,37 @@ class ModularGatewayRuntime:
             return StickyFallbackModel(primary=primary, fallbacks=(fallback,))
         return primary
 
-    def _background_model(self) -> Any:
-        bg_id = self.routing.load().background
-        if not bg_id:
-            return self.model
+    def _background_model(self, *, is_autonomous: bool = False) -> Any:
         # Preserve test doubles (ReplayModel/CallableModel) when swapped onto runtime.model
         base = self._base_model()
         if not hasattr(base, "model_id"):
+            return self.model
+        cfg = self.routing.load()
+        local_id = (
+            cfg.jev_local_model
+            or (cfg.fallback if cfg.fallback and not is_cloud_model_id(cfg.fallback) else "")
+        ).strip()
+        cloud_bg_id = (cfg.background or cfg.coding_model or cfg.jev_cloud_model or cfg.primary or "").strip()
+        if is_autonomous:
+            gov = self._evaluate_resource_route({
+                "target": "cloud" if (cloud_bg_id and is_cloud_model_id(cloud_bg_id)) else "local",
+                "is_autonomous": True,
+                "has_tools": True,
+                "cloud_model_id": cloud_bg_id,
+                "local_model_id": local_id,
+            })
+            if gov.get("target") == "local" and local_id:
+                m = build_default_model(model=local_id)
+                if cloud_bg_id and cloud_bg_id != local_id and not gov.get("circuit_tripped"):
+                    return StickyFallbackModel(primary=m, fallbacks=(build_default_model(model=cloud_bg_id),))
+                return m
+            if cloud_bg_id:
+                m = build_default_model(model=cloud_bg_id)
+                if local_id and local_id != cloud_bg_id:
+                    return StickyFallbackModel(primary=m, fallbacks=(build_default_model(model=local_id),))
+                return m
+        bg_id = cfg.background
+        if not bg_id:
             return self.model
         return build_default_model(model=bg_id)
 
@@ -6379,21 +7200,30 @@ class ModularGatewayRuntime:
         }
 
     def _select_model(self, model_id: str) -> dict[str, Any]:
-        cfg = self.routing.update(primary=model_id)
-        self.model = self._build_active_model(explicit_model_id=model_id)
+        cur = self.routing.load()
+        if cur.routing_mode == "jev" and is_cloud_model_id(model_id):
+            cfg = self.routing.update(primary=model_id, jev_cloud_model=model_id)
+            self.model = self._build_active_model()
+        else:
+            cfg = self.routing.update(primary=model_id)
+            self.model = self._build_active_model(explicit_model_id=model_id)
         base = self._base_model()
         return {"active": getattr(base, "model_id", base.name), "routing": cfg.to_dict()}
 
     def _get_routing(self) -> dict[str, Any]:
         base = self._base_model()
         last_jev = None
-        if isinstance(self.model, JevRoutedModel) and self.model.last_decision is not None:
-            last_jev = self.model.last_decision.to_dict()
+        last_gov = None
+        if isinstance(self.model, JevRoutedModel):
+            if self.model.last_decision is not None:
+                last_jev = self.model.last_decision.to_dict()
+            last_gov = self.model.last_governance
         return {
             "active": getattr(base, "model_id", base.name),
             "routing": self.routing.load().to_dict(),
             "jev_active": isinstance(self.model, JevRoutedModel),
             "last_jev_decision": last_jev,
+            "last_governance": last_gov,
         }
 
     def _update_routing(self, payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -6413,6 +7243,13 @@ class ModularGatewayRuntime:
             jev_sensitive_local_only=(
                 payload["jev_sensitive_local_only"] if "jev_sensitive_local_only" in payload else None
             ),
+            daily_cloud_budget_usd=payload["daily_cloud_budget_usd"] if "daily_cloud_budget_usd" in payload else None,
+            autonomous_cloud_budget_usd=payload["autonomous_cloud_budget_usd"] if "autonomous_cloud_budget_usd" in payload else None,
+            overnight_local_first=payload["overnight_local_first"] if "overnight_local_first" in payload else None,
+            quiet_start_hour=payload["quiet_start_hour"] if "quiet_start_hour" in payload else None,
+            quiet_end_hour=payload["quiet_end_hour"] if "quiet_end_hour" in payload else None,
+            ram_pressure_cloud_threshold_pct=payload["ram_pressure_cloud_threshold_pct"] if "ram_pressure_cloud_threshold_pct" in payload else None,
+            provider_error_circuit_threshold=payload["provider_error_circuit_threshold"] if "provider_error_circuit_threshold" in payload else None,
         )
         rebuild_keys = {
             "primary",
@@ -6677,11 +7514,45 @@ class ModularGatewayRuntime:
             "global_event_seq": self.global_bus.latest_seq(),
         }
 
+    def _read_auto_skill(self, name: str) -> str | None:
+        try:
+            return WorkspaceSkillStore(self.state_dir).load(name=name)
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _save_auto_skill(self, name: str, markdown: str) -> Any:
+        store = WorkspaceSkillStore(self.state_dir)
+        try:
+            return store.save(name=name, markdown=markdown)
+        except Exception:
+            existing = self._read_auto_skill(name)
+            if existing is not None and ("auto-captured" in existing or "autodream" in existing):
+                return store.evolve(name=name, markdown=markdown)
+            raise
+
+    def _evolve_auto_skill(self, name: str, markdown: str) -> Any:
+        return WorkspaceSkillStore(self.state_dir).evolve(name=name, markdown=markdown)
+
+    def _load_unified_skill(self, *, name: str) -> str:
+        for root in (self.state_dir, self.workspace):
+            try:
+                return WorkspaceSkillStore(root).load(name=name)
+            except Exception:  # noqa: BLE001
+                continue
+        raise FileNotFoundError(f"Skill not found in state or workspace stores: {name}")
+
     def _search_unified_skills(self, *, query: str, limit: int = 5) -> dict[str, Any]:
-        ws_hits = [
-            {"name": s.name, "description": s.description, "path": s.path, "source": "workspace"}
-            for s in WorkspaceSkillStore(self.workspace).search(query=query, limit=limit)
-        ]
+        seen: set[str] = set()
+        ws_hits: list[dict[str, Any]] = []
+        for source_label, root in (("state", self.state_dir), ("workspace", self.workspace)):
+            try:
+                for s in WorkspaceSkillStore(root).search(query=query, limit=limit):
+                    if s.name in seen:
+                        continue
+                    seen.add(s.name)
+                    ws_hits.append({"name": s.name, "description": s.description, "path": s.path, "source": source_label})
+            except Exception:  # noqa: BLE001
+                continue
         mc_hits = [
             {
                 "name": s.name,
@@ -7585,6 +8456,7 @@ class ModularGatewayRuntime:
             character_importer=self._import_character_card,
             character_exporter=self._export_character_card,
             character_activator=self._activate_character_card,
+            character_promoter=lambda cid: self.characters.promote_to_avatar_pack(cid),
             character_vrm_attacher=self._attach_character_vrm,
             character_portrait_attacher=self._attach_character_portrait,
             avatar_performer=self._avatar_perform_tool,
@@ -7667,6 +8539,11 @@ class ModularGatewayRuntime:
                 dry_run=bool(body.get("dry_run", False)),
                 delay_s=float(body.get("delay_s") or 1.2),
             ),
+            soak_reporter=self._soak_report,
+            soak_resetter=self._soak_reset,
+            decision_digest_getter=self.build_decision_digest,
+            efficiency_getter=self._efficiency_report,
+            autonomy_grants_handler=self._autonomy_grants_http,
             on_approval_resolved=self._notify_approval_resolved,
         )
 

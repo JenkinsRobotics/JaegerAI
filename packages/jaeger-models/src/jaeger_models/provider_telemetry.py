@@ -559,6 +559,77 @@ class ModelUsageLedger:
             "models": models,
         }
 
+    def spend_in_window(self, *, window_s: float = 86400.0) -> float:
+        """Return total estimated cloud spend (USD) in the last ``window_s`` seconds."""
+        cutoff = time.time() - max(60.0, float(window_s))
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT COALESCE(SUM(estimated_cost_usd), 0.0) AS spend FROM model_usage_events WHERE created_at >= ?",
+                (cutoff,),
+            ).fetchone()
+        return round(float(row["spend"] or 0.0), 6) if row else 0.0
+
+    def recent_health(self, *, model_id: str | None = None, window_s: float = 900.0) -> dict[str, Any]:
+        """Return rolling error, rate-limit, and latency health for circuit-breaking & routing."""
+        cutoff = time.time() - max(60.0, float(window_s))
+        with self._lock, self._connect() as conn:
+            if model_id:
+                row = conn.execute(
+                    """
+                    SELECT COUNT(*) AS calls,
+                           SUM(CASE WHEN http_status >= 429 OR http_status = 0 THEN 1 ELSE 0 END) AS errors,
+                           SUM(rate_limited) AS rl_hits,
+                           AVG(latency_ms) AS avg_lat
+                    FROM model_usage_events
+                    WHERE created_at >= ? AND model_id = ?
+                    """,
+                    (cutoff, str(model_id)),
+                ).fetchone()
+                rl_row = conn.execute(
+                    """
+                    SELECT rate_limit_json FROM model_usage_events
+                    WHERE created_at >= ? AND model_id = ? AND rate_limit_json != '{}'
+                    ORDER BY created_at DESC LIMIT 1
+                    """,
+                    (cutoff, str(model_id)),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    """
+                    SELECT COUNT(*) AS calls,
+                           SUM(CASE WHEN http_status >= 429 OR http_status = 0 THEN 1 ELSE 0 END) AS errors,
+                           SUM(rate_limited) AS rl_hits,
+                           AVG(latency_ms) AS avg_lat
+                    FROM model_usage_events
+                    WHERE created_at >= ?
+                    """,
+                    (cutoff,),
+                ).fetchone()
+                rl_row = conn.execute(
+                    """
+                    SELECT rate_limit_json FROM model_usage_events
+                    WHERE created_at >= ? AND rate_limit_json != '{}'
+                    ORDER BY created_at DESC LIMIT 1
+                    """,
+                    (cutoff,),
+                ).fetchone()
+        low_headroom = False
+        if rl_row:
+            try:
+                rl_data = json.loads(rl_row["rate_limit_json"])
+                low_headroom = bool(rl_data.get("low_headroom"))
+            except json.JSONDecodeError:
+                pass
+        return {
+            "window_s": float(window_s),
+            "model_id": model_id or "",
+            "calls": int(row["calls"] or 0) if row else 0,
+            "recent_errors": int(row["errors"] or 0) if row else 0,
+            "recent_rate_limits": int(row["rl_hits"] or 0) if row else 0,
+            "low_headroom": low_headroom,
+            "avg_latency_ms": round(float(row["avg_lat"] or 0.0), 1) if row else 0.0,
+        }
+
     def save_risk_card(self, model_id: str, provider: str, card: Mapping[str, Any]) -> None:
         with self._lock, self._connect() as conn:
             conn.execute(
@@ -604,12 +675,103 @@ class ModelUsageLedger:
         return out
 
 
+def is_quiet_hour(hour: int, *, quiet_start_hour: int = 22, quiet_end_hour: int = 6) -> bool:
+    """Return True when ``hour`` (0..23) falls inside the configured quiet/overnight window."""
+    h = int(hour) % 24
+    s = int(quiet_start_hour) % 24
+    e = int(quiet_end_hour) % 24
+    if s == e:
+        return False
+    if s > e:
+        return h >= s or h < e
+    return s <= h < e
+
+
+def evaluate_route_governance(
+    *,
+    decision_target: str,
+    sensitive: bool = False,
+    local_only_when_sensitive: bool = True,
+    is_autonomous: bool = False,
+    has_tools: bool = False,
+    hour: int = 12,
+    ram_used_pct: float = 50.0,
+    pressure_level: str = "nominal",
+    cloud_spend_24h_usd: float = 0.0,
+    daily_cloud_budget_usd: float = 5.0,
+    autonomous_cloud_budget_usd: float = 1.5,
+    cloud_recent_errors: int = 0,
+    cloud_low_headroom: bool = False,
+    provider_error_circuit_threshold: int = 3,
+    overnight_local_first: bool = True,
+    quiet_start_hour: int = 22,
+    quiet_end_hour: int = 6,
+    ram_pressure_cloud_threshold_pct: float = 82.0,
+) -> dict[str, Any]:
+    """Closed-loop Resource + Provider + Time Governor sitting on top of JEV local/cloud routing.
+
+    Combines live RAM/thermal pressure, 24h cloud spend caps, rolling 15-min provider error/rate-limit
+    circuit-breaking, privacy protection, and overnight local-first efficiency into one auditable verdict.
+    """
+    base_target = "cloud" if decision_target == "cloud" else "local"
+    quiet = is_quiet_hour(hour, quiet_start_hour=quiet_start_hour, quiet_end_hour=quiet_end_hour)
+    active_budget = autonomous_cloud_budget_usd if is_autonomous else daily_cloud_budget_usd
+    budget_exceeded = active_budget > 0 and cloud_spend_24h_usd >= active_budget
+    circuit_tripped = bool(cloud_low_headroom or cloud_recent_errors >= max(1, int(provider_error_circuit_threshold)))
+    ram_tight = str(pressure_level).lower() in ("high", "critical") or float(ram_used_pct) >= float(ram_pressure_cloud_threshold_pct)
+
+    target = base_target
+    reason = "jev_policy_ok"
+    override = False
+
+    if sensitive and local_only_when_sensitive:
+        target = "local"
+        override = target != base_target
+        reason = "sensitive_local_only"
+    elif base_target == "cloud" and circuit_tripped:
+        target = "local"
+        override = True
+        reason = "cloud_circuit_breaker"
+    elif base_target == "cloud" and is_autonomous and budget_exceeded and not has_tools:
+        # Hard spend caps shift non-tool autonomous text tasks to local; never force tool-orchestrating
+        # loops or live interactive owner chat onto a smaller local model (emit budget_alert instead).
+        target = "local"
+        override = True
+        reason = "autonomous_cloud_budget_cap"
+    elif base_target == "cloud" and is_autonomous and quiet and overnight_local_first and not ram_tight and not has_tools:
+        target = "local"
+        override = True
+        reason = "overnight_local_first"
+    elif base_target == "local" and ram_tight and (not is_autonomous or not budget_exceeded or has_tools) and not circuit_tripped:
+        target = "cloud"
+        override = True
+        reason = "ram_pressure_shed_to_cloud"
+
+    return {
+        "target": target,
+        "original_target": base_target,
+        "override": override,
+        "reason": reason,
+        "is_autonomous": is_autonomous,
+        "is_quiet_hours": quiet,
+        "ram_used_pct": round(float(ram_used_pct), 1),
+        "ram_tight": ram_tight,
+        "cloud_spend_24h_usd": round(float(cloud_spend_24h_usd), 4),
+        "active_budget_usd": round(float(active_budget), 2),
+        "budget_remaining_usd": round(max(0.0, float(active_budget) - float(cloud_spend_24h_usd)), 4),
+        "budget_alert": bool(budget_exceeded),
+        "circuit_tripped": circuit_tripped,
+    }
+
+
 __all__ = [
     "ModelPricing",
     "ModelUsageLedger",
     "RateLimitSnapshot",
     "estimate_model_pricing",
+    "evaluate_route_governance",
     "fetch_ollama_cloud_telemetry",
     "fetch_openrouter_telemetry",
+    "is_quiet_hour",
     "parse_rate_limit_headers",
 ]

@@ -338,6 +338,75 @@ class AutoDreamEngine:
                     pass
         return created
 
+    def _draft_workflow_proposals(self) -> int:
+        """Crystallize repeated successful multi-tool workflow wins into reusable SKILL.md playbooks."""
+        if self._learning is None or not hasattr(self._learning, "list_entries"):
+            return 0
+        entries = list(self._learning.list_entries(scope="learned_knowledge", limit=80))
+        if len(entries) < 2:
+            return 0
+        generic = {"reflection", "owner_turn", "workflow_reflection", "learned_knowledge", "recovered", "auto"}
+        tag_groups: dict[str, list[Any]] = {}
+        tag_counts: Counter[str] = Counter()
+        for e in entries:
+            if "workflow_reflection" not in e.tags and "reflection" not in e.tags:
+                continue
+            specific = [t for t in e.tags if t not in generic and len(t) >= 3]
+            if not specific:
+                continue
+            bucket = specific[0]
+            tag_groups.setdefault(bucket, []).append(e)
+            tag_counts[bucket] += 1
+
+        created = 0
+        for bucket, count in tag_counts.most_common(3):
+            if count < 2:
+                continue
+            slug = f"autodream-workflow-{_slugify(bucket)}"
+            with self._lock, self._connect() as conn:
+                exists = conn.execute(
+                    "SELECT 1 FROM autodream_proposals WHERE slug = ?",
+                    (slug,),
+                ).fetchone()
+            if exists:
+                continue
+
+            sample_lines = "\n".join(f"- {e.content[:200]}" for e in tag_groups[bucket][:5])
+            title = f"AutoDream Procedural Skill: {bucket.replace('_', ' ').replace('-', ' ').title()}"
+            content_md = (
+                "---\n"
+                f"name: {slug}\n"
+                f"description: Crystallized procedural playbook from {count} verified {bucket} runs\n"
+                "tags:\n"
+                "  - autodream\n"
+                "  - procedural-skill\n"
+                f"  - {_slugify(bucket)}\n"
+                "---\n\n"
+                f"# {title}\n\n"
+                f"Crystallized automatically by AutoDream from **{count}** verified successful workflows using `{bucket}`.\n\n"
+                "## Verified Playbook Evidence\n"
+                f"{sample_lines}\n\n"
+                "## Reusable Procedure\n"
+                "1. Inspect current workspace/device state before mutating.\n"
+                f"2. Apply the verified `{bucket}` sequence above (use background execution for long-running remote commands).\n"
+                "3. Verify the concrete output on disk/device before reporting completion.\n"
+            )
+            ok, dry_status = validate_skill_proposal(content_md)
+            if not ok:
+                continue
+            pid = f"prop_{uuid.uuid4().hex[:10]}"
+            now = time.time()
+            rationale = f"Crystallized from {count} verified multi-tool workflow runs using '{bucket}'."
+            with self._lock, self._connect() as conn:
+                conn.execute(
+                    """INSERT INTO autodream_proposals
+                       (proposal_id, slug, kind, title, rationale, content_md, status, evidence_count, dry_run_status, created_at)
+                       VALUES (?, ?, 'workflow_skill', ?, ?, ?, 'pending', ?, ?, ?)""",
+                    (pid, slug, title, rationale, content_md, count, dry_status, now),
+                )
+            created += 1
+        return created
+
     def run_cycle(
         self,
         *,
@@ -376,7 +445,7 @@ class AutoDreamEngine:
             except Exception:  # noqa: BLE001
                 pass
 
-        proposals_created = self._draft_friction_proposals()
+        proposals_created = self._draft_friction_proposals() + self._draft_workflow_proposals()
 
         summary = (
             f"AutoDream: consolidated (pruned={pruned}), graph (+{nodes_added}n/+{edges_added}e, "

@@ -13,6 +13,7 @@ from .client import JaegerClient, JaegerClientError
 from .coordinator import RunCoordinator, RunExecutor
 from .runtime import ModularGatewayRuntime, serve_modular_gateway
 from .server import ACTOR_KEY, create_gateway_app
+from .soak import SoakMonitor
 from .store import GatewayStore, RequestConflictError
 from .stream import SessionEventHub, StaleWriterError, format_sse
 
@@ -32,6 +33,7 @@ __all__ = [
     "RunCoordinator",
     "RunExecutor",
     "SessionEventHub",
+    "SoakMonitor",
     "StaleWriterError",
     "TaskAttemptReceipt",
     "create_gateway_app",

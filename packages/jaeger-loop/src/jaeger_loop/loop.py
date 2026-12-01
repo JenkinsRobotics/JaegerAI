@@ -606,9 +606,46 @@ class AgentLoop:
             remaining -= cost
         return history[::-1]
 
+    @staticmethod
+    def _prune_stale_tool_outputs(
+        messages: list[dict[str, Any]],
+        *,
+        keep_recent: int = 4,
+        max_old_chars: int = 1600,
+    ) -> list[dict[str, Any]]:
+        """Compact verbose outputs from earlier tool iterations while keeping recent results verbatim.
+
+        Prevents 15-25 step tool runs from re-sending hundreds of KB of stale logs on every step.
+        """
+        tool_indices = [i for i, m in enumerate(messages) if m.get("role") == "tool"]
+        if len(tool_indices) <= keep_recent:
+            return messages
+        stale_indices = set(tool_indices[:-keep_recent])
+        out: list[dict[str, Any]] | None = None
+        for idx in stale_indices:
+            msg = messages[idx]
+            content = msg.get("content")
+            if not isinstance(content, str) or len(content) <= max_old_chars:
+                continue
+            if "[earlier tool output compacted:" in content:
+                continue
+            head = content[:900]
+            tail = content[-500:]
+            omitted = len(content) - len(head) - len(tail)
+            if omitted <= 100:
+                continue
+            if out is None:
+                out = list(messages)
+            out[idx] = {
+                **msg,
+                "content": f"{head}\n... [earlier tool output compacted: {omitted} chars omitted] ...\n{tail}",
+            }
+        return out if out is not None else messages
+
     def _compact(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Percentage-of-window compaction (default 80%, JAEGER_COMPACT_AT) with a
-        fixed-token fallback when no window is known. Emits context.compacted events."""
+        """Prune stale verbose tool outputs, then apply percentage-of-window compaction
+        (default 80%, JAEGER_COMPACT_AT) with a fixed-token fallback."""
+        messages = self._prune_stale_tool_outputs(messages)
         window = self._window
         used = estimate_compactor_tokens(messages)
         if should_compact(
@@ -778,6 +815,29 @@ class AgentLoop:
             empty_recovery_used = False
             tool_calls_made = 0
             tool_budget_warned = False
+            usage_totals: dict[str, int] = {
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "cache_read_tokens": 0,
+                "model_calls": 0,
+            }
+
+            def _record_usage(resp_obj: Any) -> None:
+                if not isinstance(resp_obj, Mapping):
+                    return
+                usage_totals["model_calls"] += 1
+                u = resp_obj.get("usage")
+                if not isinstance(u, Mapping):
+                    return
+                try:
+                    usage_totals["prompt_tokens"] += max(0, int(u.get("prompt_tokens") or u.get("input_tokens") or 0))
+                    usage_totals["completion_tokens"] += max(0, int(u.get("completion_tokens") or u.get("output_tokens") or 0))
+                    usage_totals["cache_read_tokens"] += max(
+                        0, int(u.get("cache_read_tokens") or u.get("cached_tokens") or 0)
+                    )
+                except (TypeError, ValueError):
+                    pass
+
             self._emit("turn.start", {
                 "prompt": prompt,
                 "max_steps": max_steps,
@@ -795,6 +855,7 @@ class AgentLoop:
                         "content": "Cancelled by CancelScope.",
                         "steps": step - 1,
                         "messages": ctx.messages,
+                        "usage": dict(usage_totals),
                     }
                 if mailbox is not None:
                     incoming = mailbox.drain()
@@ -806,6 +867,7 @@ class AgentLoop:
                                 "content": f"Aborted: {m.content}",
                                 "steps": step - 1,
                                 "messages": ctx.messages,
+                                "usage": dict(usage_totals),
                             }
                         ctx.messages.append({"role": "user", "content": f"[STEER] {m.content}"})
 
@@ -820,6 +882,7 @@ class AgentLoop:
                             "content": "Halted by E-Stop before continuation slice.",
                             "steps": step - 1,
                             "messages": ctx.messages,
+                            "usage": dict(usage_totals),
                         }
                     self._emit("turn.continued", {"step": step, "slice_steps": slice_steps})
                 self._emit("step.model_start", {"step": step})
@@ -827,6 +890,7 @@ class AgentLoop:
                     ctx,
                     allowed_tool_names=_VERIFY_TOOLS if convergence.must_verify_now else None,
                 )
+                _record_usage(resp)
                 # A stop or steer can arrive while the provider is producing this reply.
                 # Check before accepting its final answer or dispatching its proposed tools.
                 if mailbox is not None:
@@ -835,7 +899,7 @@ class AgentLoop:
                         if message.priority == MailPriority.ABORT:
                             self._emit("turn.aborted", {"step": step, "reason": message.content})
                             return {"verdict": TurnVerdict.LOOP_HALTED.value, "content": f"Aborted: {message.content}",
-                                    "steps": step, "messages": ctx.messages}
+                                    "steps": step, "messages": ctx.messages, "usage": dict(usage_totals)}
                         ctx.messages.append({"role": "user", "content": f"[STEER] {message.content}"})
                     if incoming and step < total_steps:
                         continue
@@ -879,6 +943,7 @@ class AgentLoop:
                         })
                         try:
                             recovered = self._invoke_model(ctx, allow_tools=False)
+                            _record_usage(recovered)
                             recovered_text = str(recovered.get("content") or "").strip()
                         except Exception:  # noqa: BLE001
                             recovered_text = ""
@@ -912,6 +977,7 @@ class AgentLoop:
                         "steps": step,
                         "checkpoint_id": cp_id,
                         "messages": ctx.messages,
+                        "usage": dict(usage_totals),
                     }
 
                 batch_results = self._execute_tool_batch(ctx, tool_calls)
@@ -994,6 +1060,7 @@ class AgentLoop:
                     })
                     try:
                         final = self._invoke_model(ctx, allow_tools=False)
+                        _record_usage(final)
                         final_content = str(final.get("content") or "").strip()
                     except Exception as exc:  # noqa: BLE001
                         self._emit("turn.summary_failed", {"error_type": type(exc).__name__})
@@ -1010,6 +1077,7 @@ class AgentLoop:
                         "content": content,
                         "steps": step,
                         "messages": ctx.messages,
+                        "usage": dict(usage_totals),
                     }
 
                 if not tool_budget_warned and tool_calls_made >= tool_warning_at:
@@ -1031,6 +1099,7 @@ class AgentLoop:
                     })
                     try:
                         final = self._invoke_model(ctx, allow_tools=False)
+                        _record_usage(final)
                         final_content = str(final.get("content") or "").strip()
                     except Exception as exc:  # noqa: BLE001
                         self._emit("turn.summary_failed", {"error_type": type(exc).__name__})
@@ -1043,6 +1112,7 @@ class AgentLoop:
                         "content": content,
                         "steps": step,
                         "messages": ctx.messages,
+                        "usage": dict(usage_totals),
                     }
 
                 if self._reliability is not None and self._reliability.check_loop(ctx.tool_history):
@@ -1052,6 +1122,7 @@ class AgentLoop:
                         "content": "Halted: repeated tool-call loop detected.",
                         "steps": step,
                         "messages": ctx.messages,
+                        "usage": dict(usage_totals),
                     }
 
                 if strategy_hint and step < total_steps:
@@ -1072,6 +1143,7 @@ class AgentLoop:
                 ctx.step = total_steps + 1
                 try:
                     summary = self._invoke_model(ctx, allow_tools=False)
+                    _record_usage(summary)
                     report = str(summary.get("content") or "").strip()
                     if report and not summary.get("tool_calls"):
                         content = report
@@ -1084,6 +1156,7 @@ class AgentLoop:
                 "content": content,
                 "steps": total_steps,
                 "messages": ctx.messages,
+                "usage": dict(usage_totals),
             }
         finally:
             self._middlewares = saved_middlewares

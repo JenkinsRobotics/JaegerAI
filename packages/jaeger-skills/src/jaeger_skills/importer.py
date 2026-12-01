@@ -23,6 +23,8 @@ KNOWN_AGENT_SOURCES: dict[str, tuple[str, ...]] = {
     "codex": (".codex",),
     "cursor": (".cursor",),
     "openclaw": (".openclaw",),
+    "hermes": (".hermes",),
+    "agentskills": (".agents",),
 }
 
 _DOC_FILENAMES: tuple[str, ...] = ("SOUL.md", "MEMORY.md", "USER.md", "CLAUDE.md", "AGENTS.md")

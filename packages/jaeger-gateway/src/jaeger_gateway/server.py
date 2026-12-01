@@ -96,6 +96,7 @@ def create_gateway_app(
     character_importer: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     character_exporter: Callable[[str], dict[str, Any]] | None = None,
     character_activator: Callable[[str | None], dict[str, Any]] | None = None,
+    character_promoter: Callable[[str], dict[str, Any]] | None = None,
     character_vrm_attacher: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
     character_portrait_attacher: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
     avatar_performer: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
@@ -162,6 +163,11 @@ def create_gateway_app(
     health_auditor: Callable[[], dict[str, Any]] | None = None,
     self_healer: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     gateway_restarter: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    soak_reporter: Callable[[], dict[str, Any]] | None = None,
+    soak_resetter: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    decision_digest_getter: Callable[[], dict[str, Any]] | None = None,
+    efficiency_getter: Callable[[], dict[str, Any]] | None = None,
+    autonomy_grants_handler: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
     on_approval_resolved: Callable[[str, str, str], None] | None = None,
 ) -> web.Application:
     """Create the standalone aiohttp Gateway + optional static WebUI application."""
@@ -221,7 +227,12 @@ def create_gateway_app(
     app = web.Application(middlewares=[auth_middleware], client_max_size=40 * 1024 * 1024)
 
     async def health(_request: web.Request) -> web.Response:
-        extra = await asyncio.to_thread(runtime_info) if runtime_info is not None else {}
+        extra: dict[str, Any] = {}
+        if runtime_info is not None:
+            try:
+                extra = await asyncio.wait_for(asyncio.to_thread(runtime_info), timeout=3.0)
+            except asyncio.TimeoutError:
+                extra = {"degraded_probe": True}
         return web.json_response({
             "ok": True,
             "status": "ok",
@@ -413,9 +424,9 @@ def create_gateway_app(
                 if txt:
                     lines.append(f"[{m['id']}] {txt}")
             bg_model = ""
-            if model_routing_getter is not None:
+            if routing_provider is not None:
                 try:
-                    routing = (model_routing_getter() or {}).get("routing") or {}
+                    routing = (routing_provider() or {}).get("routing") or {}
                     bg_model = str(routing.get("background") or "").strip()
                 except Exception:
                     bg_model = ""
@@ -1098,7 +1109,7 @@ def create_gateway_app(
             return web.json_response({"error": "The repository source could not be accessed."}, status=500)
 
     async def list_models(_request: web.Request) -> web.Response:
-        info = models_provider() if models_provider is not None else {"active": "", "models": []}
+        info = await asyncio.to_thread(models_provider) if models_provider is not None else {"active": "", "models": []}
         active = str(info.get("active") or "")
         raw_models = list(info.get("models") or [])
         openai_data: list[dict[str, Any]] = [
@@ -1210,7 +1221,7 @@ def create_gateway_app(
         model_id = str(body.get("model") or "").strip()
         if not model_id:
             return web.json_response({"ok": False, "error": "model is required"}, status=400)
-        return web.json_response({"ok": True, **model_selector(model_id)})
+        return web.json_response({"ok": True, **(await asyncio.to_thread(model_selector, model_id))})
 
     async def get_model_cookbook(request: web.Request) -> web.Response:
         if cookbook_provider is None:
@@ -1510,6 +1521,17 @@ def create_gateway_app(
         except KeyError as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=404)
 
+    async def post_character_promote_pack(request: web.Request) -> web.Response:
+        if character_promoter is None:
+            return web.json_response({"ok": False, "error": "character pack promotion unavailable"}, status=501)
+        cid = request.match_info["character_id"]
+        try:
+            return web.json_response(await asyncio.to_thread(character_promoter, cid))
+        except KeyError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=404)
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
     async def post_avatar_perform(request: web.Request) -> web.Response:
         if avatar_performer is None:
             return web.json_response({"ok": False, "error": "avatar perform unavailable"}, status=501)
@@ -1696,7 +1718,7 @@ def create_gateway_app(
         if "routing_mode" in body and str(body["routing_mode"]).strip().lower() not in ("primary_fallback", "jev"):
             return web.json_response({"ok": False, "error": "Unsupported routing_mode"}, status=400)
         try:
-            return web.json_response({"ok": True, **routing_updater(body)})
+            return web.json_response({"ok": True, **(await asyncio.to_thread(routing_updater, body))})
         except ValueError as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
@@ -2247,9 +2269,10 @@ def create_gateway_app(
         )
 
     async def youtube_tools(_request: web.Request) -> web.Response:
-        models_info = models_provider() if models_provider is not None else {}
+        models_info = await asyncio.to_thread(models_provider) if models_provider is not None else {}
         model_ids = [str(m.get("id") or "") for m in (models_info.get("models") or []) if isinstance(m, dict)]
-        return web.json_response({"ok": True, "tools": probe_youtube_toolchain(model_ids)})
+        tools = await asyncio.to_thread(probe_youtube_toolchain, model_ids)
+        return web.json_response({"ok": True, "tools": tools})
 
     async def youtube_list_episodes(_request: web.Request) -> web.Response:
         if youtube_store is None:
@@ -3290,6 +3313,56 @@ def create_gateway_app(
         status = 200 if res.get("ok") else 400
         return web.json_response(res, status=status)
 
+    async def system_soak(request: web.Request) -> web.Response:
+        if soak_reporter is None:
+            return web.json_response({"ok": False, "error": "soak monitor unavailable"}, status=501)
+        return web.json_response(await asyncio.to_thread(soak_reporter))
+
+    async def system_soak_reset(request: web.Request) -> web.Response:
+        if not _is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Soak window reset requires owner access."}, status=403)
+        if soak_resetter is None:
+            return web.json_response({"ok": False, "error": "soak monitor unavailable"}, status=501)
+        body: dict[str, Any] = {}
+        if request.can_read_body:
+            try:
+                parsed = await request.json()
+                if isinstance(parsed, dict):
+                    body = parsed
+            except Exception:  # noqa: BLE001
+                body = {}
+        return web.json_response(await asyncio.to_thread(soak_resetter, body))
+
+    async def autonomy_digest(_request: web.Request) -> web.Response:
+        if decision_digest_getter is None:
+            return web.json_response({"ok": False, "error": "decision digest unavailable"}, status=501)
+        return web.json_response(await asyncio.to_thread(decision_digest_getter))
+
+    async def system_efficiency(_request: web.Request) -> web.Response:
+        if efficiency_getter is None:
+            return web.json_response({"ok": False, "error": "efficiency report unavailable"}, status=501)
+        return web.json_response(await asyncio.to_thread(efficiency_getter))
+
+    async def autonomy_grants_get(_request: web.Request) -> web.Response:
+        if autonomy_grants_handler is None:
+            return web.json_response({"ok": False, "error": "standing grants unavailable"}, status=501)
+        return web.json_response(await asyncio.to_thread(autonomy_grants_handler, "list", {}))
+
+    async def autonomy_grants_post(request: web.Request) -> web.Response:
+        if not _is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Standing grants require owner access."}, status=403)
+        if autonomy_grants_handler is None:
+            return web.json_response({"ok": False, "error": "standing grants unavailable"}, status=501)
+        body = await _strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        action = str(body.get("action") or "upsert").strip().lower()
+        try:
+            res = await asyncio.to_thread(autonomy_grants_handler, action, body)
+        except (ValueError, PermissionError) as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        return web.json_response(res, status=200 if res.get("ok") else 400)
+
     app.router.add_get("/health", health)
     app.router.add_get("/v1/chat/session", main_chat_session)
     app.router.add_post("/v1/chat/session", main_chat_session)
@@ -3359,6 +3432,7 @@ def create_gateway_app(
     app.router.add_delete("/v1/characters/{character_id}", delete_character)
     app.router.add_get("/v1/characters/{character_id}/export", get_character_export)
     app.router.add_post("/v1/characters/{character_id}/activate", post_character_activate)
+    app.router.add_post("/v1/characters/{character_id}/promote-pack", post_character_promote_pack)
     app.router.add_post("/v1/characters/{character_id}/vrm", post_character_vrm)
     app.router.add_post("/v1/characters/{character_id}/portrait", post_character_portrait)
     app.router.add_get("/v1/agents", get_specialist_agents)
@@ -3402,6 +3476,12 @@ def create_gateway_app(
     app.router.add_get("/v1/system/health-audit", system_health_audit)
     app.router.add_post("/v1/system/self-heal", system_self_heal)
     app.router.add_post("/v1/system/restart", system_restart)
+    app.router.add_get("/v1/system/soak", system_soak)
+    app.router.add_post("/v1/system/soak/reset", system_soak_reset)
+    app.router.add_get("/v1/system/efficiency", system_efficiency)
+    app.router.add_get("/v1/autonomy/digest", autonomy_digest)
+    app.router.add_get("/v1/autonomy/grants", autonomy_grants_get)
+    app.router.add_post("/v1/autonomy/grants", autonomy_grants_post)
     app.router.add_post("/v1/system/idle-life", set_idle_life)
     app.router.add_post("/v1/system/estop", set_estop)
     app.router.add_get("/v1/cognition/state", get_cognition_state)
@@ -3440,8 +3520,80 @@ def create_gateway_app(
     app.router.add_post("/v1/feed/caught-up", feed_caught_up)
     app.router.add_post("/v1/feed/items/{item_id}", feed_update_item)
     app.router.add_post("/v1/feed/items/{item_id}/promote", feed_promote_item)
+    _MEDIA_MIMES: dict[str, str] = {
+        ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+        ".webp": "image/webp", ".gif": "image/gif",
+        ".mp4": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm", ".m4v": "video/x-m4v",
+        ".mp3": "audio/mpeg", ".wav": "audio/wav", ".m4a": "audio/mp4", ".ogg": "audio/ogg",
+    }
+
+    async def serve_chat_media(request: web.Request) -> web.StreamResponse:
+        sid = request.match_info["session_id"]
+        fname = request.match_info["filename"]
+        if any(p in ("", ".", "..") or "/" in p or "\\" in p for p in (sid, fname)):
+            return web.json_response({"ok": False, "error": "invalid media path"}, status=400)
+        raw_db = getattr(store, "db_path", None) or getattr(store, "_db_path", None)
+        media_root = (
+            (Path(str(raw_db)).expanduser().resolve().parent / "media").resolve()
+            if raw_db and str(raw_db) != ":memory:"
+            else (Path(tempfile.gettempdir()) / "jaeger_media").resolve()
+        )
+        target = (media_root / sid / fname).resolve()
+        if media_root not in target.parents or not target.is_file():
+            return web.json_response({"ok": False, "error": "media not found"}, status=404)
+        mime = _MEDIA_MIMES.get(target.suffix.lower())
+        if not mime:
+            return web.json_response({"ok": False, "error": "unsupported media type"}, status=403)
+        file_size = target.stat().st_size
+        range_hdr = (request.headers.get("Range") or "").strip()
+        start, end, status = 0, max(0, file_size - 1), 200
+        if range_hdr.startswith("bytes=") and file_size > 0:
+            spec = range_hdr[6:].split(",", 1)[0].strip()
+            if "-" in spec:
+                s_raw, e_raw = spec.split("-", 1)
+                try:
+                    if s_raw == "" and e_raw != "":
+                        start = max(0, file_size - int(e_raw))
+                        end = file_size - 1
+                    else:
+                        start = int(s_raw) if s_raw else 0
+                        end = int(e_raw) if e_raw else file_size - 1
+                except ValueError:
+                    start, end = 0, file_size - 1
+                if start < 0 or start >= file_size or end < start:
+                    return web.Response(status=416, headers={"Content-Range": f"bytes */{file_size}"})
+                end = min(end, file_size - 1)
+                status = 206
+        length = max(0, end - start + 1) if file_size > 0 else 0
+        headers = {
+            "Content-Type": mime,
+            "Accept-Ranges": "bytes",
+            "Content-Length": str(length),
+            "Cache-Control": "private, max-age=3600",
+        }
+        if status == 206:
+            headers["Content-Range"] = f"bytes {start}-{end}/{file_size}"
+        if request.query.get("download") in ("1", "true", "yes"):
+            safe_dl = target.name.replace('"', "")
+            headers["Content-Disposition"] = f'attachment; filename="{safe_dl}"'
+        resp = web.StreamResponse(status=status, headers=headers)
+        await resp.prepare(request)
+        if request.method != "HEAD" and length > 0:
+            with target.open("rb") as fh:
+                fh.seek(start)
+                remaining = length
+                while remaining > 0:
+                    chunk = fh.read(min(65536, remaining))
+                    if not chunk:
+                        break
+                    await resp.write(chunk)
+                    remaining -= len(chunk)
+        await resp.write_eof()
+        return resp
+
     app.router.add_get("/v1/media/archive", list_media_archive)
     app.router.add_post("/v1/media/archive", add_media_archive)
+    app.router.add_get("/v1/media/{session_id}/{filename}", serve_chat_media)
     app.router.add_get("/v1/channels/status", channels_status)
     app.router.add_put("/v1/channels/email/preferences", email_preferences)
     app.router.add_post("/v1/channels/send", channels_send)

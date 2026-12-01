@@ -45,6 +45,13 @@ class HybridRoutingConfig:
     jev_cloud_model: str = ""
     jev_min_confidence: float = 0.5
     jev_sensitive_local_only: bool = True
+    daily_cloud_budget_usd: float = 5.0
+    autonomous_cloud_budget_usd: float = 1.5
+    overnight_local_first: bool = True
+    quiet_start_hour: int = 22
+    quiet_end_hour: int = 6
+    ram_pressure_cloud_threshold_pct: float = 82.0
+    provider_error_circuit_threshold: int = 3
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -85,6 +92,13 @@ class HybridRoutingStore:
             jev_cloud_model=str(raw.get("jev_cloud_model") or os.environ.get("JAEGER_JEV_CLOUD_MODEL") or "").strip(),
             jev_min_confidence=_clamp_confidence(raw.get("jev_min_confidence"), 0.5),
             jev_sensitive_local_only=bool(raw.get("jev_sensitive_local_only", True)),
+            daily_cloud_budget_usd=max(0.0, float(raw.get("daily_cloud_budget_usd", os.environ.get("JAEGER_DAILY_CLOUD_BUDGET_USD") or 5.0))),
+            autonomous_cloud_budget_usd=max(0.0, float(raw.get("autonomous_cloud_budget_usd", os.environ.get("JAEGER_AUTONOMOUS_CLOUD_BUDGET_USD") or 1.5))),
+            overnight_local_first=bool(raw.get("overnight_local_first", True)),
+            quiet_start_hour=max(0, min(23, int(raw.get("quiet_start_hour", 22)))),
+            quiet_end_hour=max(0, min(23, int(raw.get("quiet_end_hour", 6)))),
+            ram_pressure_cloud_threshold_pct=max(50.0, min(98.0, float(raw.get("ram_pressure_cloud_threshold_pct", 82.0)))),
+            provider_error_circuit_threshold=max(1, min(20, int(raw.get("provider_error_circuit_threshold", 3)))),
         )
 
     def update(
@@ -103,6 +117,13 @@ class HybridRoutingStore:
         jev_cloud_model: str | None = None,
         jev_min_confidence: float | None = None,
         jev_sensitive_local_only: bool | None = None,
+        daily_cloud_budget_usd: float | None = None,
+        autonomous_cloud_budget_usd: float | None = None,
+        overnight_local_first: bool | None = None,
+        quiet_start_hour: int | None = None,
+        quiet_end_hour: int | None = None,
+        ram_pressure_cloud_threshold_pct: float | None = None,
+        provider_error_circuit_threshold: int | None = None,
     ) -> HybridRoutingConfig:
         cur = self.load()
         next_mode = cur.routing_mode
@@ -125,6 +146,13 @@ class HybridRoutingStore:
             jev_cloud_model=cur.jev_cloud_model if jev_cloud_model is None else str(jev_cloud_model).strip(),
             jev_min_confidence=cur.jev_min_confidence if jev_min_confidence is None else _clamp_confidence(jev_min_confidence, cur.jev_min_confidence),
             jev_sensitive_local_only=cur.jev_sensitive_local_only if jev_sensitive_local_only is None else bool(jev_sensitive_local_only),
+            daily_cloud_budget_usd=cur.daily_cloud_budget_usd if daily_cloud_budget_usd is None else max(0.0, float(daily_cloud_budget_usd)),
+            autonomous_cloud_budget_usd=cur.autonomous_cloud_budget_usd if autonomous_cloud_budget_usd is None else max(0.0, float(autonomous_cloud_budget_usd)),
+            overnight_local_first=cur.overnight_local_first if overnight_local_first is None else bool(overnight_local_first),
+            quiet_start_hour=cur.quiet_start_hour if quiet_start_hour is None else max(0, min(23, int(quiet_start_hour))),
+            quiet_end_hour=cur.quiet_end_hour if quiet_end_hour is None else max(0, min(23, int(quiet_end_hour))),
+            ram_pressure_cloud_threshold_pct=cur.ram_pressure_cloud_threshold_pct if ram_pressure_cloud_threshold_pct is None else max(50.0, min(98.0, float(ram_pressure_cloud_threshold_pct))),
+            provider_error_circuit_threshold=cur.provider_error_circuit_threshold if provider_error_circuit_threshold is None else max(1, min(20, int(provider_error_circuit_threshold))),
         )
         self._path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self._path.with_name(f".{self._path.name}.tmp.{os.getpid()}")

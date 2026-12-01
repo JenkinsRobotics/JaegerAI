@@ -383,3 +383,83 @@ def test_model_risk_cards_and_defensive_cloud_vs_local_eval_suite(tmp_path: Path
     # Persisted in SQLite across lookups
     persisted = ledger.get_risk_card("risky-test-model:local")
     assert persisted is not None and persisted["evaluated_live"] is True
+
+
+def test_closed_loop_route_governance_budget_circuit_overnight_and_ram() -> None:
+    from jaeger_models import evaluate_route_governance
+
+    # 1. Sensitive always stays local even under high RAM
+    g_sens = evaluate_route_governance(
+        decision_target="cloud",
+        sensitive=True,
+        ram_used_pct=92.0,
+        pressure_level="high",
+    )
+    assert g_sens["target"] == "local" and g_sens["reason"] == "sensitive_local_only"
+
+    # 2. Cloud circuit-breaker forces local on repeated provider errors or low headroom
+    g_cb = evaluate_route_governance(
+        decision_target="cloud",
+        cloud_recent_errors=3,
+        provider_error_circuit_threshold=3,
+    )
+    assert g_cb["target"] == "local" and g_cb["override"] is True and g_cb["reason"] == "cloud_circuit_breaker"
+
+    # 3. Autonomous cloud spend cap forces local for non-tool tasks, while tool-orchestrating
+    #    turns and live owner chat stay on cloud with an advisory budget_alert
+    g_cap = evaluate_route_governance(
+        decision_target="cloud",
+        is_autonomous=True,
+        has_tools=False,
+        cloud_spend_24h_usd=1.75,
+        autonomous_cloud_budget_usd=1.50,
+    )
+    assert g_cap["target"] == "local" and g_cap["reason"] == "autonomous_cloud_budget_cap"
+    assert g_cap["budget_alert"] is True
+
+    g_auto_tools = evaluate_route_governance(
+        decision_target="cloud",
+        is_autonomous=True,
+        has_tools=True,
+        hour=2,
+        cloud_spend_24h_usd=1.75,
+        autonomous_cloud_budget_usd=1.50,
+    )
+    assert g_auto_tools["target"] == "cloud"
+    assert g_auto_tools["override"] is False
+    assert g_auto_tools["budget_alert"] is True
+
+    g_owner_over = evaluate_route_governance(
+        decision_target="cloud",
+        is_autonomous=False,
+        cloud_spend_24h_usd=7.70,
+        daily_cloud_budget_usd=5.00,
+    )
+    assert g_owner_over["target"] == "cloud"
+    assert g_owner_over["override"] is False
+    assert g_owner_over["budget_alert"] is True
+    assert g_owner_over["reason"] == "jev_policy_ok"
+
+    # 4. Overnight quiet hours prefer free local models for autonomous background work
+    g_night = evaluate_route_governance(
+        decision_target="cloud",
+        is_autonomous=True,
+        hour=2,
+        ram_used_pct=55.0,
+        overnight_local_first=True,
+        quiet_start_hour=22,
+        quiet_end_hour=6,
+    )
+    assert g_night["target"] == "local" and g_night["reason"] == "overnight_local_first"
+
+    # 5. High RAM pressure sheds non-sensitive local turns to cloud when budget & provider are healthy
+    g_ram = evaluate_route_governance(
+        decision_target="local",
+        sensitive=False,
+        ram_used_pct=88.0,
+        pressure_level="high",
+        cloud_spend_24h_usd=0.40,
+        daily_cloud_budget_usd=5.0,
+    )
+    assert g_ram["target"] == "cloud" and g_ram["override"] is True and g_ram["reason"] == "ram_pressure_shed_to_cloud"
+

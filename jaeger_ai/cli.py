@@ -845,6 +845,7 @@ Usage:
   ./jaeger restart [svc...] [--json] Restart Gateway (or specified stack services) cleanly
   ./jaeger reset [--chat|--gateway|--all] Reset chat context (memory preserved) and/or restart Gateway
   ./jaeger health [--repair] [--restart] Inspect or self-heal Jaeger's live health
+  ./jaeger soak [--reset] [--json]  Show 168-hour continuous stability soak scorecard
   ./jaeger stack <cmd> [args]       Manage launchd stack (status | up | down | restart) [--json]
   ./jaeger status                   Show live Gateway, 32 GB RAM, Mind Loop, Droid & Minecraft status
   ./jaeger config                   Inspect active paths, identity, model, channels & remote hosts
@@ -866,6 +867,33 @@ Usage:
   ./jaeger app                      Open the installed Jaeger AI macOS desktop & menubar app
 """
     )
+
+
+def _cmd_soak(rest: list[str]) -> int:
+    as_json = "--json" in rest
+    if "--reset" in rest:
+        data = _api_json("POST", "/v1/system/soak/reset", {})
+        rep = data.get("report") or data
+    else:
+        rep = _api_json("GET", "/v1/system/soak")
+    if as_json:
+        print(json.dumps(rep, indent=2))
+        return 0
+    verdict = rep.get("verdict", "UNKNOWN")
+    gates = rep.get("gates") or {}
+    print(f"JaegerAI 168-Hour Stability Soak  [{verdict}]")
+    print(f"  Progress : {rep.get('elapsed_hours', 0)}h / {rep.get('target_hours', 168)}h ({rep.get('progress_pct', 0)}%)  |  Samples: {rep.get('samples', 0)}  |  Restarts: {rep.get('restarts_observed', 0)}")
+    ram = gates.get("ram_within_32gb") or {}
+    turns = gates.get("turn_success_99pct") or {}
+    jobs = gates.get("job_completion_95pct") or {}
+    stuck = gates.get("zero_stuck_tasks") or {}
+    print(f"  RAM      : {'PASS' if ram.get('ok') else 'FAIL'}  current={ram.get('current_gb', 0)} GB  peak={ram.get('peak_gb', 0)} GB  (budget <= {ram.get('budget_gb', 32)} GB)")
+    print(f"  Turns    : {'PASS' if turns.get('ok') else 'FAIL'}  {turns.get('rate_pct', 100)}% ({turns.get('calls_24h', 0)} calls / {turns.get('errors_24h', 0)} err in 24h)  p50={rep.get('p50_latency_ms', 0)}ms  p95={rep.get('p95_latency_ms', 0)}ms")
+    print(f"  Jobs     : {'PASS' if jobs.get('ok') else 'FAIL'}  {jobs.get('rate_pct', 100)}% ({jobs.get('done_24h', 0)} done / {jobs.get('failed_24h', 0)} failed in 24h)")
+    print(f"  Stuck    : {'PASS' if stuck.get('ok') else 'FAIL'}  current={stuck.get('current_stuck', 0)}  peak={stuck.get('peak_stuck', 0)}")
+    if rep.get("failing_gates"):
+        print(f"  Attention: {', '.join(rep['failing_gates'])}")
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -911,6 +939,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_reset(rest)
     if cmd == "health":
         return _cmd_health(rest)
+    if cmd == "soak":
+        return _cmd_soak(rest)
     if cmd == "app":
         return _open_desktop_app()
     if cmd == "status":

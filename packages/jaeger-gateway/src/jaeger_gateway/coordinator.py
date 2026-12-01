@@ -253,6 +253,7 @@ class RunCoordinator:
     ) -> tuple[str, Future[Mapping[str, Any]]]:
         """Admit a request idempotently with LangGraph-style multitask strategy (enqueue|reject|interrupt)."""
         strat = (multitask_strategy or "enqueue").strip().lower()
+        dropped_items: list[_QueuedRun] = []
         with self._doorbell:
             is_busy = session_id in self._active_sessions or bool(self._queues.get(session_id))
             if strat == "reject" and is_busy:
@@ -263,9 +264,16 @@ class RunCoordinator:
                 if pending:
                     while pending:
                         dropped = pending.popleft()
+                        dropped_items.append(dropped)
                         if not dropped.future.done():
                             dropped.future.set_result({"ok": False, "verdict": "interrupted", "content": ""})
                 self._hub.open_generation(session_id)
+        for dropped in dropped_items:
+            self._store.settle_request(
+                dropped.request_id,
+                "interrupted",
+                {"ok": False, "verdict": "interrupted", "content": ""},
+            )
 
         req, is_replay = self._store.admit_request(session_id, prompt, request_id=request_id)
         rid = req["request_id"]
@@ -330,21 +338,23 @@ class RunCoordinator:
             # Start guard is evaluated immediately before execution: if it
             # returns False the run settles as a normal non-complete result
             # without invoking the model or any tools.
+            run_ctx_data: dict[str, Any] = {
+                "session_id": item.session_id,
+                "request_id": item.request_id,
+                "generation": gen,
+                "hub": self._hub,
+                "character_id": item.character_id,
+                "agent_id": item.agent_id,
+                "embodiment": item.embodiment,
+                "image_attachments": [dict(img) for img in item.image_attachments],
+                "outbound_media": [],
+            }
             if item.start_guard is not None and not item.start_guard():
                 result = {"ok": False, "verdict": "loop_halted",
                           "content": "Halted by start guard before execution."}
             else:
                 token = OWNER_SCHEDULE_PROPOSAL_ALLOWED.set(item.owner_schedule_proposal_allowed)
-                ctx_token = ACTIVE_RUN_CONTEXT.set({
-                    "session_id": item.session_id,
-                    "request_id": item.request_id,
-                    "generation": gen,
-                    "hub": self._hub,
-                    "character_id": item.character_id,
-                    "agent_id": item.agent_id,
-                    "embodiment": item.embodiment,
-                    "image_attachments": [dict(img) for img in item.image_attachments],
-                })
+                ctx_token = ACTIVE_RUN_CONTEXT.set(run_ctx_data)
                 try:
                     if self._executor_takes_images:
                         result = dict(self._executor(item.session_id, item.prompt, gen, self._hub, item.images))
@@ -353,31 +363,52 @@ class RunCoordinator:
                 finally:
                     ACTIVE_RUN_CONTEXT.reset(ctx_token)
                     OWNER_SCHEDULE_PROPOSAL_ALLOWED.reset(token)
+            outbound_media: list[dict[str, Any]] = []
+            seen_media_urls: set[str] = set()
+            for candidate in (
+                *(run_ctx_data.get("outbound_media") or ()),
+                *(result.get("media") or () if isinstance(result.get("media"), list) else ()),
+            ):
+                if not isinstance(candidate, Mapping):
+                    continue
+                m_url = str(candidate.get("url") or "").strip()
+                if not m_url or m_url in seen_media_urls:
+                    continue
+                seen_media_urls.add(m_url)
+                outbound_media.append(dict(candidate))
+            if outbound_media:
+                result["media"] = outbound_media
             content = str(result.get("content") or "")
+            asst_metadata: dict[str, Any] = {
+                "request_id": item.request_id,
+                "verdict": result.get("verdict"),
+                "presentation": self._hub.transcript_parts(item.session_id, item.request_id, content),
+            }
+            if outbound_media:
+                asst_metadata["media"] = outbound_media
             self._store.append_message(
                 item.session_id,
                 "assistant",
                 content,
-                metadata={
-                    "request_id": item.request_id,
-                    "verdict": result.get("verdict"),
-                    "presentation": self._hub.transcript_parts(item.session_id, item.request_id, content),
-                },
+                metadata=asst_metadata,
             )
             self._store.settle_request(item.request_id, "completed", result)
             with self._doorbell:
                 next_q = self._queue_snapshot_locked(item.session_id)
             self._store.set_session_status(item.session_id, "queued" if next_q else "idle")
+            completed_payload: dict[str, Any] = {
+                "request_id": item.request_id,
+                "verdict": result.get("verdict", "complete"),
+                "content": content,
+                "queue_remaining": len(next_q),
+                "queue": next_q,
+            }
+            if outbound_media:
+                completed_payload["media"] = outbound_media
             self._hub.publish(
                 item.session_id,
                 "run.completed",
-                {
-                    "request_id": item.request_id,
-                    "verdict": result.get("verdict", "complete"),
-                    "content": content,
-                    "queue_remaining": len(next_q),
-                    "queue": next_q,
-                },
+                completed_payload,
                 generation=gen,
             )
             with self._doorbell:

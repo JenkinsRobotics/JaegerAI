@@ -108,6 +108,8 @@ class PostTaskReflector:
         world_model: Any = None,
         cognition_graph: Any = None,
         skill_saver: Callable[[str, str], Any] | None = None,
+        skill_evolver: Callable[[str, str], Any] | None = None,
+        skill_reader: Callable[[str], str | None] | None = None,
         memory_sync: Callable[[], Any] | None = None,
         event_publisher: Callable[[str, Mapping[str, Any]], None] | None = None,
         is_estop: Callable[[], bool] | None = None,
@@ -117,6 +119,8 @@ class PostTaskReflector:
         self._world = world_model
         self._graph = cognition_graph
         self._skill_saver = skill_saver
+        self._skill_evolver = skill_evolver
+        self._skill_reader = skill_reader
         self._memory_sync = memory_sync
         self._publish = event_publisher
         self._is_estop = is_estop or (lambda: False)
@@ -254,11 +258,16 @@ class PostTaskReflector:
         clean_prompt = " ".join((prompt or "").split())[:180]
         slug = _slugify(clean_prompt)
 
-        is_failure = verdict in _FAILURE_VERDICTS or bool(result.get("error")) or bool(failed_tools)
+        # A run that ended with verdict='complete' after recovering from earlier tool errors
+        # is a high-value *recovered workflow* (like Hermes skill refinement), NOT a pure failure.
+        recovered_from_errors = verdict == "complete" and not result.get("error") and bool(failed_tools)
+        is_failure = (verdict in _FAILURE_VERDICTS or bool(result.get("error"))) or (
+            bool(failed_tools) and not recovered_from_errors
+        )
         is_correction = source == "owner_turn" and is_owner_correction(clean_prompt)
 
         # Skip truly trivial normal chat turns (no failure, no correction, < 2 tool calls)
-        if not is_failure and not is_correction and len(tool_names) < 2:
+        if not is_failure and not is_correction and not recovered_from_errors and len(tool_names) < 2:
             return ReflectionOutcome(reflected=False, reason="trivial_turn", tools_used=tuple(unique_tools))
 
         lesson_recorded = False
@@ -296,30 +305,46 @@ class PostTaskReflector:
                 confidence=0.92,
             )
 
-        # 3. Successful multi-tool workflow reflection + reusable skill capture
+        # 3. Successful (or recovered) multi-tool workflow reflection + Hermes-style skill crystallization/refinement
         elif clean_prompt:
             lesson_kind = "workflow_reflection"
+            recovery_note = (
+                f" Recovered cleanly after earlier errors in ({', '.join(failed_tools[:4])})."
+                if recovered_from_errors
+                else ""
+            )
             summary = (
                 f"Verified workflow for '{clean_prompt[:120]}' using {len(tool_names)} tool calls "
-                f"({', '.join(unique_tools[:6])}). Outcome: {content[:180]}"
+                f"({', '.join(unique_tools[:6])}).{recovery_note} Outcome: {content[:180]}"
             )
             lesson_recorded, err_msg = self._record_learning(
                 kind=lesson_kind,
                 summary=summary,
-                tags=["reflection", source, *unique_tools[:4]],
-                confidence=0.85,
+                tags=["reflection", source, *(["recovered"] if recovered_from_errors else []), *unique_tools[:4]],
+                confidence=0.9 if recovered_from_errors else 0.85,
             )
 
-            sig = f"{slug}:{','.join(sorted(unique_tools[:5]))}"
+            sig = f"{slug}:{','.join(sorted(unique_tools[:5]))}:{'rec' if recovered_from_errors else 'ok'}"
+            qualifies_for_skill = (
+                len(unique_tools) >= self._min_tools_for_skill
+                or (recovered_from_errors and len(tool_names) >= self._min_tools_for_skill)
+            )
             if (
                 self._skill_saver is not None
-                and len(unique_tools) >= self._min_tools_for_skill
+                and qualifies_for_skill
                 and sig not in self._captured_signatures
             ):
                 skill_name = f"auto-{slug}"
                 steps_md = "\n".join(
                     f"{idx + 1}. Run `{t}` and verify concrete output before proceeding."
                     for idx, t in enumerate(unique_tools[:8])
+                )
+                recovery_section = (
+                    "\n## Edge Cases & Recovery\n"
+                    f"- Prior run hit errors in `{', '.join(failed_tools[:5])}` before succeeding; "
+                    "verify prerequisites and handle those failures explicitly.\n"
+                    if recovered_from_errors
+                    else ""
                 )
                 skill_md = (
                     "---\n"
@@ -328,21 +353,47 @@ class PostTaskReflector:
                     "tags:\n"
                     "  - auto-captured\n"
                     f"  - {source}\n"
-                    "---\n\n"
+                    + ("  - recovered\n" if recovered_from_errors else "")
+                    + "---\n\n"
                     f"# {skill_name}\n\n"
                     f"Captured automatically from a verified multi-step run (`{len(tool_names)}` tool calls).\n\n"
                     "## Trigger\n"
                     f"Use when the owner asks to: {clean_prompt}\n\n"
                     "## Verified Tool Sequence\n"
-                    f"{steps_md}\n\n"
+                    f"{steps_md}\n"
+                    f"{recovery_section}\n"
                     "## Verified Outcome Pattern\n"
                     f"{content[:260] or 'Confirm the final state with real tool output before reporting completion.'}\n"
                 )
                 try:
-                    self._skill_saver(skill_name, skill_md)
-                    skill_captured = skill_name
-                    with self._lock:
-                        self._captured_signatures.add(sig)
+                    existing_md = self._skill_reader(skill_name) if self._skill_reader is not None else None
+                    if existing_md is not None:
+                        # Hermes-style self-patching: ONLY refine previously auto-captured skills,
+                        # never overwrite hand-authored user skills.
+                        if (
+                            self._skill_evolver is not None
+                            and ("auto-captured" in existing_md or "autodream" in existing_md)
+                            and len(existing_md) < 8000
+                        ):
+                            patch_note = (
+                                f"\n### Refined Run ({time.strftime('%Y-%m-%d')})\n"
+                                f"- Tools verified: `{', '.join(unique_tools[:8])}` ({len(tool_names)} calls)\n"
+                                + (
+                                    f"- Edge-case recovery: handled failure in `{', '.join(failed_tools[:5])}`\n"
+                                    if recovered_from_errors
+                                    else ""
+                                )
+                                + f"- Verified outcome: {content[:200]}\n"
+                            )
+                            self._skill_evolver(skill_name, existing_md.rstrip() + "\n" + patch_note)
+                            skill_captured = skill_name
+                            with self._lock:
+                                self._captured_signatures.add(sig)
+                    else:
+                        self._skill_saver(skill_name, skill_md)
+                        skill_captured = skill_name
+                        with self._lock:
+                            self._captured_signatures.add(sig)
                 except Exception:  # noqa: BLE001
                     pass
 
