@@ -239,6 +239,8 @@ def translate(ev: str, p: dict) -> list[dict]:
                  'data': p.get('arguments') if phase == 'running' else p.get('error') or p.get('output'),
                  **change}]
     if ev == 'run.completed':
+        if p.get('source') in ('autonomous_briefing', 'agent_to_agent'):
+            return []
         text = p.get('content') or p.get('final_text') or ''
         media = [_normalize_media_item(m) for m in (p.get('media') or []) if isinstance(m, dict) and m.get('url')]
         out = []
@@ -346,7 +348,13 @@ class Bridge:
             role = row.get('role')
             if role not in ('user', 'assistant'):
                 continue
+            meta = row.get('metadata') or {}
             text = row.get('content') or row.get('text') or ''
+            # Keep Main Chat strictly for owner <-> Chief-of-Staff conversation; work/autonomous logs live in Logs.
+            if meta.get('source') in ('autonomous_briefing', 'agent_to_agent'):
+                continue
+            if role == 'assistant' and text.lstrip().startswith(('**Autonomous progress ·', '**Decision queued ·')):
+                continue
             tools = []
             for part in (row.get('metadata') or {}).get('presentation') or []:
                 if not isinstance(part, dict):

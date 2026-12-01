@@ -1,4 +1,4 @@
-import { Activity, Bot, Brain, Building2, Clapperboard, Cpu, Laptop, MessageSquare, Mic, MicOff, PhoneOff, Plug, Radio, Rss, Server, SlidersHorizontal, Sparkles, Users, Video, VolumeX, Workflow, Wrench } from 'lucide-react';
+import { Activity, Bot, Brain, Building2, Clapperboard, Cpu, Laptop, MessageSquare, Mic, MicOff, PhoneOff, Plug, Radio, Rss, ScrollText, Server, SlidersHorizontal, Sparkles, Users, Video, VolumeX, Workflow, Wrench } from 'lucide-react';
 // Jaeger AI's NexusUI screen, copied from Omni's, in the NexusUI app shell (app-shell/: Aether Studio's sidebar, no header).
 // Chat: the avatar (the face it wears: Jaeger Avatar's flat face in Jaeger's own frozen look, or a pack's VRM such as
 // Vita, speaking with Jaeger Agent's Kokoro voice) beside the chat, which runs on the Gateway. The other pages are the Swift app's native surfaces (INVENTORY.md).
@@ -16,6 +16,7 @@ import { Chat } from './Chat.tsx';
 import { LiveChatDock } from './LiveChatDock.tsx';
 import { Settings, Shell } from './Shell.tsx';
 import { Work } from './Work.tsx';
+import { Logs } from './Logs.tsx';
 import { Stage } from './Stage.tsx';
 import type { AvatarAffectEvent } from './avatarDriver.ts';
 import type { PillBotHudKind, PillBotHudOverlay } from './face/pillbot.ts';
@@ -33,8 +34,8 @@ type Destination = { id: string; label: string; icon: React.ReactNode; path?: st
 const SECTIONS: (Omit<ShellSection, 'items'> & { items: Destination[] })[] = [
   { id: 'workspace', title: 'Workspace', items: [
     { id: 'chat', label: 'Chat', icon: <MessageSquare strokeWidth={1.8} /> },
-    { id: 'work', label: 'Work', icon: <Workflow strokeWidth={1.8} /> },
     { id: 'office', label: 'Office', icon: <Building2 strokeWidth={1.8} /> },
+    { id: 'logs', label: 'Logs', icon: <ScrollText strokeWidth={1.8} /> },
   ] },
   { id: 'media', title: 'Media', items: [
     { id: 'feed', label: 'Feed', icon: <Rss strokeWidth={1.8} />, path: '/feed' },
@@ -46,6 +47,7 @@ const SECTIONS: (Omit<ShellSection, 'items'> & { items: Destination[] })[] = [
 ];
 const OFFICE_TABS: Destination[] = [
   { id: 'office', label: 'Live Office', icon: <Building2 size={14} strokeWidth={1.8} />, path: '/office' },
+  { id: 'work', label: 'Work & Queue', icon: <Workflow size={14} strokeWidth={1.8} /> },
   { id: 'characters', label: 'Characters & Team', icon: <Users size={14} strokeWidth={1.8} />, path: '/characters' },
 ];
 const MAC_TABS: Destination[] = [
@@ -562,7 +564,7 @@ function App() {
           vrmFps: Number(cur.vrm_recommended_fps ?? 30),
         });
       }).catch(() => undefined);
-      if (!PILL) pending().then(p => { if (p.destination) setPage(p.destination.target === 'notifications' ? 'work' : 'chat'); });
+      if (!PILL) pending().then(p => { if (p.destination) setPage(p.destination.target === 'notifications' ? 'logs' : 'chat'); });
     };
     tick(); const t = setInterval(tick, 4000); return () => clearInterval(t);
   }, []);
@@ -680,11 +682,6 @@ function App() {
   const activeMacTab = MAC_TABS.find(t => t.id === macTab) ?? MAC_TABS[0];
   const activeSettingsTab = SETTINGS_TABS.find(t => t.id === settingsTab) ?? SETTINGS_TABS[0];
   const body = page === 'chat' ? <>{stage}<section className="pane">{chat}</section></>
-    : page === 'work' ? <section className="pane page"><Work session={session}
-        canJump={id => a.chat.messages.some(message => message.id === id && message.role === 'user')}
-        onCoachDraft={text => { setCoachingDraft(text); setPage('chat'); }}
-        onJump={messageId => { setChatJump({messageId, request: ++request.current}); setPage('chat'); }} />
-      </section>
     : page === 'office' ? <section className="pane">
         <div className="nx-workspace-settings">
           <nav className="nx-settings-tabs" aria-label="Office sections">
@@ -694,8 +691,20 @@ function App() {
               </button>
             ))}
           </nav>
-          <iframe key={activeOfficeTab.id} className="tab-page" title={activeOfficeTab.label} src={activeOfficeTab.path + '?nexus=1'} />
+          {activeOfficeTab.id === 'work' ? (
+            <div className="nx-settings-scroll">
+              <Work session={session}
+                canJump={id => a.chat.messages.some(message => message.id === id && message.role === 'user')}
+                onCoachDraft={text => { setCoachingDraft(text); setPage('chat'); }}
+                onJump={messageId => { setChatJump({messageId, request: ++request.current}); setPage('chat'); }} />
+            </div>
+          ) : (
+            <iframe key={activeOfficeTab.id} className="tab-page" title={activeOfficeTab.label} src={activeOfficeTab.path + '?nexus=1'} />
+          )}
         </div>
+      </section>
+    : page === 'logs' ? <section className="pane page">
+        <Logs onOpenOfficeWork={() => { setOfficeTab('work'); setPage('office'); }} />
       </section>
     : page === 'mac' ? <section className="pane">
         <div className="nx-workspace-settings">

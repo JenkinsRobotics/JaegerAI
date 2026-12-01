@@ -9624,6 +9624,71 @@ class ModularGatewayRuntime:
             "updatedAt": now,
         }]
 
+        # Live TaskBoard items & Specialist roster (OpenMausBot DAG queue) -> live Office desks & feed
+        try:
+            open_board_items = self.task_board.list_items(state=("working", "needs_person", "ready"), limit=8)
+            board_by_bot: dict[str, TaskBoardItem] = {}
+            for bit in open_board_items:
+                who = bit.holder or bit.for_bot
+                if who and who not in board_by_bot:
+                    board_by_bot[who] = bit
+            spec_seats = {
+                "coder": ("engineering", "seat-eng-1", "#38bdf8", 4),
+                "ops": ("engineering", "seat-eng-2", "#4ade80", 6),
+                "researcher": ("research", "seat-res-1", "#a78bfa", 3),
+                "creator": ("studio", "seat-studio-1", "#f59e0b", 1),
+            }
+            for bot in self.bot_roster.list_bots(enabled_only=True):
+                bit = board_by_bot.get(bot.bot_id)
+                running_for_bot = next((s for s in running_subagents if str(s.get("role") or "") == bot.bot_id), None)
+                if bit is None and running_for_bot is None:
+                    continue
+                zone, seat, color, pal = spec_seats.get(bot.bot_id, ("engineering", "seat-eng-3", "#38bdf8", 4))
+                if running_for_bot is not None:
+                    act_state = "typing"
+                    st_label = f"{bot.name} working"
+                    cur_task = str(running_for_bot.get("title") or (bit.title if bit else bot.specialty))
+                elif bit is not None and bit.state == "needs_person":
+                    act_state = "waiting_approval"
+                    st_label = "Needs you"
+                    cur_task = bit.question or bit.title
+                elif bit is not None and bit.later_at is not None:
+                    act_state = "thinking"
+                    st_label = bit.human_status(now=now)
+                    cur_task = bit.later_note or bit.title
+                else:
+                    act_state = "thinking"
+                    st_label = bit.human_status(now=now) if bit else "Up next"
+                    cur_task = bit.title if bit else bot.specialty
+                agents.append({
+                    "id": f"spec_{bot.bot_id}",
+                    "name": bot.name,
+                    "role": bot.specialty[:48],
+                    "kind": "subagent",
+                    "zone": zone,
+                    "activity": "estop" if estop_active else act_state,
+                    "statusLabel": st_label,
+                    "currentTask": cur_task[:120],
+                    "model": active_model,
+                    "accentColor": color,
+                    "paletteIndex": pal,
+                    "seatId": seat,
+                    "updatedAt": now,
+                })
+            # Feed internal Agent-to-Agent session messages into the Live Office activity feed
+            self.store.agent_session()
+            for am in self.store.list_messages(AGENT_SESSION_ID, limit=8, latest=True):
+                am_meta = am.get("metadata") or {}
+                feed.append({
+                    "id": f"ag-{am.get('id')}",
+                    "timestamp": float(am.get("created_at") or now),
+                    "agentName": str(am_meta.get("sender") or "Agent"),
+                    "kind": str(am_meta.get("kind") or "agent"),
+                    "summary": str(am.get("content") or "")[:180],
+                })
+        except Exception:  # noqa: BLE001
+            pass
+
         # Live spawned subagents & autonomous workers (routed to matching zone pods)
         subagent_seats = ["seat-eng-3", "seat-eng-4", "seat-eng-2", "seat-studio-4"]
         active_subagents = 0
