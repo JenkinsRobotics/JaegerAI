@@ -1754,22 +1754,17 @@ class ModularGatewayRuntime:
                     error=str(res.get("error") or ""),
                 )
                 asg = settled.get("assignment") or {}
-                if full_content or needs_q:
-                    dm_text = (
-                        f"Needs your input on **{item.title}**:\n{needs_q}"
-                        if needs_q
-                        else f"Finished **{item.title}** ({ev.ok_tool_calls} tool calls):\n{summary}"
-                    )
+                if needs_q:
                     self._append_bot_dm_message(
                         bot_id,
                         "assistant",
-                        dm_text,
+                        f"Needs your input on **{item.title}**:\n{needs_q}",
                         meta={
                             "assignment_id": assignment_id,
                             "board_item_id": item.item_id,
                             "goal_id": item.goal_id,
                             "status": str(asg.get("status") or verdict),
-                            "needs_input": bool(needs_q),
+                            "needs_input": True,
                             "ok_tool_calls": ev.ok_tool_calls,
                         },
                     )
@@ -1942,7 +1937,7 @@ class ModularGatewayRuntime:
                     error=str(res.get("error") or ""),
                 )
                 asg = settled.get("assignment") or {}
-                if full_content or needs_q:
+                if (rec.origin == "person" and full_content) or needs_q:
                     dm_text = (
                         f"Needs your input on **{rec.title}**:\n{needs_q}"
                         if needs_q

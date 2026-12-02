@@ -1887,7 +1887,8 @@ class GatewayStore:
                 conditions.append("m.session_id NOT LIKE 'sess_subagent_%'")
                 conditions.append("m.session_id NOT LIKE 'sess_auto_%'")
                 conditions.append("m.session_id NOT LIKE 'sess_agent_%'")
-                conditions.append("COALESCE(json_extract(m.metadata_json, '$.source'), '') NOT IN ('autonomous_briefing', 'agent_to_agent')")
+                conditions.append("m.session_id NOT LIKE 'sess_bot_%'")
+                conditions.append("COALESCE(json_extract(m.metadata_json, '$.source'), '') NOT IN ('autonomous_briefing', 'agent_to_agent', 'bot_dm')")
             if before_id is not None:
                 conditions.append("m.id < ?")
                 params.append(before_id)

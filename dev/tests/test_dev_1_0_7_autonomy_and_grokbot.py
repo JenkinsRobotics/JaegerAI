@@ -112,6 +112,17 @@ async def test_p1_bots_dm_and_artifacts_http_routes(tmp_path: Path) -> None:
             assert d_msgs["session_id"] == "sess_bot_coder"
             assert d_msgs["messages"] == []
 
+            # Bot DM messages MUST NEVER leak into Main Chat (/v1/sessions/sess_jaeger_chat/messages)
+            rt.store.main_chat_session()
+            rt.store.append_message("sess_jaeger_chat", "user", "Hello Jaeger")
+            rt._append_bot_dm_message("coder", "assistant", "PRIVATE_BOT_DM_ONLY")  # noqa: SLF001
+            r_main = await client.get("/v1/sessions/sess_jaeger_chat/messages?page=latest")
+            assert r_main.status == 200
+            d_main = await r_main.json()
+            main_texts = [str(m.get("content") or "") for m in d_main.get("messages") or []]
+            assert any("Hello Jaeger" in t for t in main_texts)
+            assert not any("PRIVATE_BOT_DM_ONLY" in t for t in main_texts)
+
             r_art = await client.get("/v1/artifacts")
             assert r_art.status == 200
             d_art = await r_art.json()
