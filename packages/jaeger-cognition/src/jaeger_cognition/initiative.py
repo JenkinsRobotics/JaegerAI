@@ -396,16 +396,36 @@ class InitiativeEngine:
                     "action": rec,
                 }
 
-        # 1. Active persistent goals take priority (round-robin by least-recently-stepped within priority)
+        # 1. Active persistent goals & Work Board cards with Weighted Fair-Share Rotation:
+        #    - Never let a single P1 goal run >2 consecutive ticks when other active goals/cards wait.
+        #    - Brand-new owner-created items (last_auto_at == 0) jump to the front of their tier.
         goals = self._goal_provider() if self._goal_provider is not None else []
         if goals and self._goal_executor is not None:
-            ordered_goals = sorted(
-                goals,
-                key=lambda g: (
-                    int(g.get("priority") or 2),
-                    float((g.get("checkpoint") or {}).get("last_auto_at") or 0.0),
-                ),
-            )
+            recent_goal_reasons = [
+                str(a.get("reason") or "")
+                for a in self.list_actions(limit=6)
+                if a.get("kind") == "goal_step" and a.get("status") == "acted"
+            ]
+            last_reason = recent_goal_reasons[0] if recent_goal_reasons else ""
+            consecutive_same = 0
+            for r in recent_goal_reasons:
+                if r == last_reason and r:
+                    consecutive_same += 1
+                else:
+                    break
+
+            def _goal_sort_key(g: Mapping[str, Any]) -> tuple[int, int, int, float]:
+                reason_tag = f"active_goal:{str(g.get('title') or '')[:80]}"
+                prio = int(g.get("priority") or 2)
+                cp = g.get("checkpoint") if isinstance(g.get("checkpoint"), Mapping) else {}
+                last_at = float(cp.get("last_auto_at") or 0.0)
+                # Demote a goal that already ran 2+ consecutive ticks if alternatives exist
+                demote = 1 if (len(goals) > 1 and consecutive_same >= 2 and reason_tag == last_reason) else 0
+                # Fresh unworked items (last_auto_at == 0) get priority within their priority tier
+                is_worked = 1 if last_at > 0.0 else 0
+                return (demote, prio, is_worked, last_at)
+
+            ordered_goals = sorted(goals, key=_goal_sort_key)
             top_goal = ordered_goals[0]
             outcome = await self._call(self._goal_executor, {"goal": top_goal, "drives": drives, "ctx": ctx})
             if outcome.get("acted"):

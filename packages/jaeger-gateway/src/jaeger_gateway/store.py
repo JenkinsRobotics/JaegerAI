@@ -24,6 +24,7 @@ from .work_review import SCHEMA as WORK_REVIEW_SCHEMA
 
 MAIN_CHAT_SESSION_ID = "sess_jaeger_chat"
 TEST_LOG_SESSION_ID = "sess_jaeger_test"
+AGENT_SESSION_ID = "sess_jaeger_agents"
 
 # Bounds for inbound external-channel identifiers and payloads.
 _CHANNEL_ID_MAX = 128
@@ -1058,6 +1059,21 @@ class GatewayStore:
             )
         return self.get_session(TEST_LOG_SESSION_ID) or {}
 
+    def agent_session(self) -> dict[str, Any]:
+        """Dedicated internal Agent-to-Agent session for subagent handoffs, status updates, and completions.
+
+        Kept strictly separate from `sess_jaeger_chat` so the owner's Main Chat stays a clean dispatcher.
+        """
+        with self._lock, self._connect() as conn:
+            now = time.time()
+            conn.execute(
+                """INSERT OR IGNORE INTO sessions(
+                    session_id, title, workspace, status, metadata_json, created_at, updated_at
+                ) VALUES (?, 'Internal Agent-to-Agent Session', '', 'idle', '{"kind":"agent_to_agent","internal":true}', ?, ?)""",
+                (AGENT_SESSION_ID, now, now),
+            )
+        return self.get_session(AGENT_SESSION_ID) or {}
+
     def get_session(self, session_id: str) -> dict[str, Any] | None:
         with self._lock, self._connect() as conn:
             row = conn.execute("SELECT * FROM sessions WHERE session_id = ?", (session_id,)).fetchone()
@@ -1868,12 +1884,16 @@ class GatewayStore:
                 params.append(session_id)
             elif exclude_internal:
                 # Master chat history preserves user workspace conversations while strictly excluding
-                # isolated test/diagnostic logs and raw internal scheduled-job/subagent runner sessions.
+                # isolated test/diagnostic logs, internal agent-to-agent sessions, and subagent runners.
                 conditions.append("m.session_id != ?")
                 params.append(TEST_LOG_SESSION_ID)
+                conditions.append("m.session_id != ?")
+                params.append(AGENT_SESSION_ID)
                 conditions.append("m.session_id NOT LIKE 'sess_job_%'")
                 conditions.append("m.session_id NOT LIKE 'sess_subagent_%'")
                 conditions.append("m.session_id NOT LIKE 'sess_auto_%'")
+                conditions.append("m.session_id NOT LIKE 'sess_agent_%'")
+                conditions.append("COALESCE(json_extract(m.metadata_json, '$.source'), '') NOT IN ('autonomous_briefing', 'agent_to_agent')")
             if before_id is not None:
                 conditions.append("m.id < ?")
                 params.append(before_id)
@@ -2125,7 +2145,7 @@ class GatewayStore:
         self, approval_id: str, *, decision: str, note: str = "", allow_schedule_approval: bool = False,
     ) -> dict[str, Any] | None:
         now = time.time()
-        status = "approved" if decision.lower() in ("approve", "approved", "allow", "yes") else "denied"
+        status = "approved" if decision.lower() in ("approve", "approved", "allow", "allow_always", "always", "yes") else "denied"
         with self._lock, self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(

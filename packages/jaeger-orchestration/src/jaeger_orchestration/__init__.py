@@ -1,11 +1,29 @@
 """jaeger-orchestration: Pregel DAG, durable WorkflowEngine, subagents, mailboxes, auth, scoped vars & cron."""
 
+from .assignment_runtime import (
+    ASSIGNMENT_TERMINAL_STATES,
+    AssignmentRecord,
+    AssignmentRuntime,
+    TurnEvidence,
+)
 from .board import (
     KANBAN_COLUMNS,
     BoardCard,
     KanbanBoard,
     OneShotReminder,
     OneShotReminderStore,
+)
+from .roster import BotRoster, DEFAULT_SPECIALISTS, SpecialistBot
+from .task_board import (
+    BOARD_OPEN_STATES,
+    BOARD_TERMINAL_STATES,
+    BoardError,
+    CheckBackItem,
+    CheckBackStore,
+    TaskBoard,
+    TaskBoardDispatcher,
+    TaskBoardItem,
+    parse_check_back_when,
 )
 from .cron_expr import (
     CronExpressionError,
@@ -60,13 +78,23 @@ from .workflow import (
 )
 
 __all__ = [
+    "ASSIGNMENT_TERMINAL_STATES",
+    "AssignmentRecord",
+    "AssignmentRuntime",
     "AttemptFencedQueue",
+    "BOARD_OPEN_STATES",
+    "BOARD_TERMINAL_STATES",
     "BoardCard",
+    "BoardError",
+    "BotRoster",
+    "CheckBackItem",
+    "CheckBackStore",
     "Command",
     "CronExpressionError",
     "CronJob",
     "CronSchedule",
     "CronScheduler",
+    "DEFAULT_SPECIALISTS",
     "DeepResearchEngine",
     "DurableMailbox",
     "FencedJob",
@@ -83,12 +111,17 @@ __all__ = [
     "RunAuthorization",
     "ScopedVariables",
     "Send",
+    "SpecialistBot",
     "StaleAttemptError",
     "StepRecord",
     "StepStatus",
     "SubagentOrchestrator",
     "SystemMonitor",
     "SystemSnapshot",
+    "TaskBoard",
+    "TaskBoardDispatcher",
+    "TaskBoardItem",
+    "TurnEvidence",
     "VarScope",
     "WorkflowEngine",
     "WorkflowError",
@@ -100,6 +133,7 @@ __all__ = [
     "intersect_sandbox_profiles",
     "list_research_reports",
     "next_cron_time",
+    "parse_check_back_when",
     "parse_cron",
     "probe_system_snapshot",
     "safe_fetch_text",

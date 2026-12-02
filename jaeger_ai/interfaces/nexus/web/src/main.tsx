@@ -1,4 +1,4 @@
-import { Activity, Bot, Brain, Building2, Clapperboard, Cpu, Laptop, MessageSquare, Mic, MicOff, PhoneOff, Plug, Radio, Rss, Server, SlidersHorizontal, Sparkles, Users, Video, VolumeX, Workflow, Wrench } from 'lucide-react';
+import { Activity, Bot, Brain, Building2, Clapperboard, Cpu, Laptop, MessageSquare, Mic, MicOff, PhoneOff, Plug, Radio, Rss, ScrollText, Server, SlidersHorizontal, Sparkles, Users, Video, VolumeX, Workflow, Wrench } from 'lucide-react';
 // Jaeger AI's NexusUI screen, copied from Omni's, in the NexusUI app shell (app-shell/: Aether Studio's sidebar, no header).
 // Chat: the avatar (the face it wears: Jaeger Avatar's flat face in Jaeger's own frozen look, or a pack's VRM such as
 // Vita, speaking with Jaeger Agent's Kokoro voice) beside the chat, which runs on the Gateway. The other pages are the Swift app's native surfaces (INVENTORY.md).
@@ -16,6 +16,8 @@ import { Chat } from './Chat.tsx';
 import { LiveChatDock } from './LiveChatDock.tsx';
 import { Settings, Shell } from './Shell.tsx';
 import { Work } from './Work.tsx';
+import { Logs } from './Logs.tsx';
+import { LiveOffice } from './LiveOffice.tsx';
 import { Stage } from './Stage.tsx';
 import type { AvatarAffectEvent } from './avatarDriver.ts';
 import type { PillBotHudKind, PillBotHudOverlay } from './face/pillbot.ts';
@@ -35,8 +37,8 @@ type Destination = { id: string; label: string; icon: React.ReactNode; path?: st
 const SECTIONS: (Omit<ShellSection, 'items'> & { items: Destination[] })[] = [
   { id: 'workspace', title: 'Workspace', items: [
     { id: 'chat', label: 'Chat', icon: <MessageSquare strokeWidth={1.8} /> },
-    { id: 'work', label: 'Work', icon: <Workflow strokeWidth={1.8} /> },
     { id: 'office', label: 'Office', icon: <Building2 strokeWidth={1.8} /> },
+    { id: 'logs', label: 'Logs', icon: <ScrollText strokeWidth={1.8} /> },
   ] },
   { id: 'media', title: 'Media', items: [
     { id: 'feed', label: 'Feed', icon: <Rss strokeWidth={1.8} />, path: '/feed' },
@@ -47,7 +49,8 @@ const SECTIONS: (Omit<ShellSection, 'items'> & { items: Destination[] })[] = [
   ] },
 ];
 const OFFICE_TABS: Destination[] = [
-  { id: 'office', label: 'Live Office', icon: <Building2 size={14} strokeWidth={1.8} />, path: '/office' },
+  { id: 'office', label: 'Live Office', icon: <Building2 size={14} strokeWidth={1.8} /> },
+  { id: 'work', label: 'Work & Queue', icon: <Workflow size={14} strokeWidth={1.8} /> },
   { id: 'characters', label: 'Characters & Team', icon: <Users size={14} strokeWidth={1.8} />, path: '/characters' },
 ];
 const MAC_TABS: Destination[] = [
@@ -118,6 +121,7 @@ function useAgent() {
   const actionSeq = useRef(0);
   const [historyReady, setHistoryReady] = useState(false);
   const [historyRevision, setHistoryRevision] = useState(0);
+  const [approvalSeq, setApprovalSeq] = useState(0);
   const stopMic = useRef<(() => Promise<string>) | null>(null);
   useEffect(() => listen((e: AgentEvent & { pcm?: string; rate?: number; move?: string; gesture?: string; emotion?: string; clip?: string; characterId?: string; url?: string; kind?: string; title?: string; value?: string; unit?: string; detail?: string; durationMs?: number; accent?: [number, number, number]; action?: string; awake?: boolean | null; sleeping?: boolean; camera?: string; estopLatched?: boolean; tracking?: boolean; scanning?: boolean; liveVision?: boolean; pose?: Record<string, unknown>; label?: string; frameId?: number; question?: string; ts?: number } & Partial<AvatarAffectEvent>) => {
     if (['user', 'done', 'reset'].includes(e.event ?? '')) clearStop();
@@ -209,6 +213,9 @@ function useAgent() {
     if (e.event === 'done' && liveVoiceRef.current) {
       toolsRunningRef.current = false;
       if (!ttsSpeakingRef.current && !speaker.playing()) setVoicePhase('listening');
+    }
+    if (e.event === 'approval') {
+      setApprovalSeq(n => n + 1);
     }
     if (e.event === 'character' && e.characterId) {
       setSwitchedCharacter(e.characterId);
@@ -360,7 +367,7 @@ function useAgent() {
     }
   };
   return {
-    chat, seen, mic, mood, avatarAction, avatarAffect, avatarHud, cameraState, visionObs, liveVoice, setLiveVoice, voicePhase, voiceMuted, voiceLevel, voiceError, toggleVoiceMute, interruptVoice, loadingOlder, loadOlder, switchedCharacter, browserCommand, send, historyReady, historyRevision, pendingPics, dropPic: (i: number) => setPendingPics(p => p.filter((_, k) => k !== i)),
+    chat, seen, mic, mood, avatarAction, avatarAffect, avatarHud, cameraState, visionObs, liveVoice, setLiveVoice, voicePhase, voiceMuted, voiceLevel, voiceError, toggleVoiceMute, interruptVoice, loadingOlder, loadOlder, switchedCharacter, browserCommand, send, historyReady, historyRevision, approvalSeq, pendingPics, dropPic: (i: number) => setPendingPics(p => p.filter((_, k) => k !== i)),
     stopNotice,
     stop: async () => {
       speaker.stop();
@@ -472,6 +479,9 @@ function App() {
   const a = useAgent();
   const run = useRunState(h?.session);
   const session = h?.session;
+  useEffect(() => {
+    if (a.approvalSeq > 0) run.refresh();
+  }, [a.approvalSeq]);
   const [topic, setTopic] = useState<TopicBoundary | null>(null);
   const [topicPending, setTopicPending] = useState(false);
   const [topicError, setTopicError] = useState('');
@@ -566,7 +576,7 @@ function App() {
           vrmFps: Number(cur.vrm_recommended_fps ?? 30),
         });
       }).catch(() => undefined);
-      if (!PILL) pending().then(p => { if (p.destination) setPage(p.destination.target === 'notifications' ? 'work' : 'chat'); });
+      if (!PILL) pending().then(p => { if (p.destination) setPage(p.destination.target === 'notifications' ? 'logs' : 'chat'); });
     };
     tick(); const t = setInterval(tick, 4000); return () => clearInterval(t);
   }, []);
@@ -684,11 +694,6 @@ function App() {
   const activeMacTab = MAC_TABS.find(t => t.id === macTab) ?? MAC_TABS[0];
   const activeSettingsTab = SETTINGS_TABS.find(t => t.id === settingsTab) ?? SETTINGS_TABS[0];
   const body = page === 'chat' ? <>{stage}<section className="pane">{chat}</section></>
-    : page === 'work' ? <section className="pane page"><Work session={session}
-        canJump={id => a.chat.messages.some(message => message.id === id && message.role === 'user')}
-        onCoachDraft={text => { setCoachingDraft(text); setPage('chat'); }}
-        onJump={messageId => { setChatJump({messageId, request: ++request.current}); setPage('chat'); }} />
-      </section>
     : page === 'office' ? <section className="pane">
         <div className="nx-workspace-settings">
           <nav className="nx-settings-tabs" aria-label="Office sections">
@@ -698,8 +703,26 @@ function App() {
               </button>
             ))}
           </nav>
-          <iframe key={activeOfficeTab.id} className="tab-page" title={activeOfficeTab.label} src={activeOfficeTab.path + '?nexus=1'} />
+          {activeOfficeTab.id === 'office' ? (
+            <LiveOffice
+              onOpenChat={() => setPage('chat')}
+              onOpenWork={() => setOfficeTab('work')}
+              onOpenLogs={() => setPage('logs')}
+            />
+          ) : activeOfficeTab.id === 'work' ? (
+            <div className="nx-settings-scroll">
+              <Work session={session}
+                canJump={id => a.chat.messages.some(message => message.id === id && message.role === 'user')}
+                onCoachDraft={text => { setCoachingDraft(text); setPage('chat'); }}
+                onJump={messageId => { setChatJump({messageId, request: ++request.current}); setPage('chat'); }} />
+            </div>
+          ) : (
+            <iframe key={activeOfficeTab.id} className="tab-page" title={activeOfficeTab.label} src={activeOfficeTab.path + '?nexus=1'} />
+          )}
         </div>
+      </section>
+    : page === 'logs' ? <section className="pane page">
+        <Logs onOpenOfficeWork={() => { setOfficeTab('work'); setPage('office'); }} />
       </section>
     : page === 'mac' ? <section className="pane">
         <div className="nx-workspace-settings">

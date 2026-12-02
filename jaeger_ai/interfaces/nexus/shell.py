@@ -178,7 +178,7 @@ class Monitors:
         now = time.time()
         for task in t['running']:
             rid = task.get('request_id', '')
-            if task.get('background') or (task.get('elapsed_s') or 0) < 6 or now - self._told.get(rid, 0) < 3:
+            if task.get('background') or task.get('goal_id') or (task.get('elapsed_s') or 0) < 6 or now - self._told.get(rid, 0) < 3:
                 continue
             self._told[rid] = now
             notify(f"Thinking: {task.get('title', 'Jaeger task')}", task.get('step', ''))

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from typing import Any, Callable, Mapping
 
 from jaeger_authority import redact_text
@@ -37,6 +38,15 @@ class SessionEventHub:
         self._stream = FencedEventStream()
         self._requests: dict[str, str] = {}
         self._doorbells: dict[str, threading.Condition] = {}
+        self._active_waiters: int = 0
+        self._last_reader_at: float = 0.0
+
+    def has_waiters(self, *, recent_s: float = 30.0) -> bool:
+        """True when at least one SSE reader is currently attached or polled recently."""
+        with self._lock:
+            if self._active_waiters > 0:
+                return True
+            return self._last_reader_at > 0.0 and (time.monotonic() - self._last_reader_at) < max(1.0, float(recent_s))
 
     def _cond(self, session_id: str) -> threading.Condition:
         with self._lock:
@@ -182,10 +192,16 @@ class SessionEventHub:
         """Block on the session doorbell until events > ``after_seq`` arrive or timeout expires."""
         cond = self._cond(session_id)
         with cond:
+            self._last_reader_at = time.monotonic()
             items = self.replay_after(session_id, after_seq=after_seq)
             if items:
                 return items
-            cond.wait(timeout=max(0.01, float(timeout)))
+            self._active_waiters += 1
+            try:
+                cond.wait(timeout=max(0.01, float(timeout)))
+            finally:
+                self._active_waiters = max(0, self._active_waiters - 1)
+                self._last_reader_at = time.monotonic()
             return self.replay_after(session_id, after_seq=after_seq)
 
 

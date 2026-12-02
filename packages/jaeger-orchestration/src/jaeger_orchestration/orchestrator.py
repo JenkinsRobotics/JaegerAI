@@ -12,12 +12,14 @@ Synthesizes:
 
 from __future__ import annotations
 
+import inspect
 import json
 import sqlite3
 import threading
 import time
 import uuid
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping
@@ -64,7 +66,7 @@ class DurableMailbox:
         self._dir.mkdir(parents=True, exist_ok=True)
         self._db = self._dir / "mailboxes.sqlite3"
         self._arbiter = arbiter
-        with sqlite3.connect(str(self._db)) as conn:
+        with closing(sqlite3.connect(str(self._db))) as conn, conn:
             conn.execute("PRAGMA journal_mode=WAL;")
             conn.execute(
                 """CREATE TABLE IF NOT EXISTS mail (
@@ -80,7 +82,7 @@ class DurableMailbox:
     def send(self, sender: str, recipient: str, payload: Mapping[str, Any]) -> int:
         if self._arbiter is not None and not self._arbiter(sender, recipient, payload):
             raise PermissionError(f"HubArbiter denied mail from {sender!r} to {recipient!r}")
-        with sqlite3.connect(str(self._db)) as conn:
+        with closing(sqlite3.connect(str(self._db))) as conn, conn:
             cur = conn.execute(
                 "INSERT INTO mail(sender, recipient, payload_json, created_at) VALUES (?, ?, ?, ?)",
                 (sender, recipient, json.dumps(dict(payload), default=str), time.time()),
@@ -88,7 +90,7 @@ class DurableMailbox:
             return int(cur.lastrowid or 0)
 
     def drain(self, recipient: str) -> list[dict[str, Any]]:
-        with sqlite3.connect(str(self._db)) as conn:
+        with closing(sqlite3.connect(str(self._db))) as conn, conn:
             rows = conn.execute(
                 "SELECT id, sender, payload_json, created_at FROM mail WHERE recipient = ? AND delivered = 0 ORDER BY id ASC",
                 (recipient,),
@@ -101,12 +103,48 @@ class DurableMailbox:
             for r in rows
         ]
 
+    def peek(self, recipient: str, *, limit: int = 20) -> list[dict[str, Any]]:
+        with closing(sqlite3.connect(str(self._db))) as conn:
+            rows = conn.execute(
+                "SELECT id, sender, payload_json, delivered, created_at FROM mail WHERE recipient = ? ORDER BY id DESC LIMIT ?",
+                (recipient, max(1, int(limit))),
+            ).fetchall()
+        return [
+            {
+                "id": r[0],
+                "sender": r[1],
+                "payload": json.loads(r[2]),
+                "delivered": bool(r[3]),
+                "created_at": r[4],
+            }
+            for r in reversed(rows)
+        ]
+
+    def history(self, agent_id: str, *, limit: int = 30) -> list[dict[str, Any]]:
+        with closing(sqlite3.connect(str(self._db))) as conn:
+            rows = conn.execute(
+                "SELECT id, sender, recipient, payload_json, delivered, created_at FROM mail "
+                "WHERE sender = ? OR recipient = ? ORDER BY id DESC LIMIT ?",
+                (agent_id, agent_id, max(1, int(limit))),
+            ).fetchall()
+        return [
+            {
+                "id": r[0],
+                "sender": r[1],
+                "recipient": r[2],
+                "payload": json.loads(r[3]),
+                "delivered": bool(r[4]),
+                "created_at": r[5],
+            }
+            for r in reversed(rows)
+        ]
+
 
 LoopFactory = Callable[[str, str, SandboxProfile | None], ExecutionLoopPort]
 
 
 class SubagentOrchestrator:
-    """Depth-capped background subagent runner with push completion delivery (OrchestrationPort)."""
+    """Depth-capped background subagent runner with live two-way messaging & push completion delivery."""
 
     def __init__(
         self,
@@ -114,6 +152,7 @@ class SubagentOrchestrator:
         loop_factory: LoopFactory,
         events: EventBusPort | None = None,
         mailbox: DurableMailbox | None = None,
+        mailbox_factory: Callable[[], Any] | None = None,
         max_depth: int = 3,
         max_workers: int = 4,
         name: str = "jaeger_orchestration",
@@ -122,11 +161,14 @@ class SubagentOrchestrator:
         self._loop_factory = loop_factory
         self._events = events
         self._mailbox = mailbox
+        self._mailbox_factory = mailbox_factory
         self._max_depth = max(1, int(max_depth))
         self._pool = ThreadPoolExecutor(max_workers=max(1, int(max_workers)))
         self._lock = threading.Lock()
         self._futures: dict[str, Future[Mapping[str, Any]]] = {}
         self._profiles: dict[str, SandboxProfile | None] = {}
+        self._agents: dict[str, dict[str, Any]] = {}
+        self._live_mailboxes: dict[str, Any] = {}
 
     @property
     def name(self) -> str:
@@ -144,6 +186,11 @@ class SubagentOrchestrator:
         requested_profile: SandboxProfile | None = None,
         depth: int = 1,
         parent_id: str = "coordinator",
+        max_steps: int = 24,
+        goal_id: str = "",
+        title: str = "",
+        is_autonomous: bool = False,
+        on_complete: Callable[[Mapping[str, Any]], None] | None = None,
     ) -> str:
         if depth > self._max_depth:
             raise RecursionError(f"Subagent depth {depth} exceeds max_depth={self._max_depth}")
@@ -155,25 +202,179 @@ class SubagentOrchestrator:
             else requested_profile
         )
         self._profiles[child_id] = effective
+        live_mb = self._mailbox_factory() if self._mailbox_factory is not None else None
+        now = time.time()
+        clean_title = " ".join(str(title or "").split()).strip()[:160]
+        if not clean_title:
+            first_line = str(task or "").strip().splitlines()[0] if str(task or "").strip() else role
+            clean_title = first_line[:160]
+        with self._lock:
+            self._agents[child_id] = {
+                "agent_id": child_id,
+                "role": role,
+                "title": clean_title,
+                "task": str(task or "")[:300],
+                "parent_id": parent_id,
+                "goal_id": goal_id,
+                "is_autonomous": bool(is_autonomous),
+                "status": "running",
+                "started_at": now,
+                "finished_at": None,
+                "steps": 0,
+                "verdict": "",
+                "summary": "",
+                "error": "",
+            }
+            if live_mb is not None:
+                self._live_mailboxes[child_id] = live_mb
 
         def _run() -> Mapping[str, Any]:
-            loop = self._loop_factory(child_id, role, effective)
-            result = dict(loop.run_turn(task))
-            result["agent_id"] = child_id
-            result["role"] = role
-            if self._mailbox is not None:
-                self._mailbox.send(child_id, parent_id, {"kind": "background_result", "result": result})
-            if self._events is not None:
-                self._events.publish(
-                    "subagent.completed",
-                    {"agent_id": child_id, "role": role, "verdict": result.get("verdict")},
-                    session_id=parent_id,
-                )
-            return result
+            try:
+                factory_sig = inspect.signature(self._loop_factory)
+                if "is_autonomous" in factory_sig.parameters:
+                    loop = self._loop_factory(child_id, role, effective, is_autonomous=is_autonomous)  # type: ignore[call-arg]
+                else:
+                    loop = self._loop_factory(child_id, role, effective)
+                run_sig = inspect.signature(loop.run_turn)
+                run_kwargs: dict[str, Any] = {}
+                if "max_steps" in run_sig.parameters:
+                    run_kwargs["max_steps"] = max(1, int(max_steps))
+                if "mailbox" in run_sig.parameters and live_mb is not None:
+                    run_kwargs["mailbox"] = live_mb
+                result = dict(loop.run_turn(task, **run_kwargs))
+                result["agent_id"] = child_id
+                result["role"] = role
+                result["goal_id"] = goal_id
+                with self._lock:
+                    rec = self._agents.get(child_id)
+                    if rec is not None:
+                        if rec["status"] != "cancelled":
+                            rec["status"] = "completed"
+                        rec["finished_at"] = time.time()
+                        rec["steps"] = int(result.get("steps") or 0)
+                        rec["verdict"] = str(result.get("verdict") or "")
+                        rec["summary"] = str(result.get("content") or "")[:600]
+                if self._mailbox is not None:
+                    self._mailbox.send(child_id, parent_id, {"kind": "background_result", "result": result})
+                if self._events is not None:
+                    self._events.publish(
+                        "subagent.completed",
+                        {"agent_id": child_id, "role": role, "goal_id": goal_id, "verdict": result.get("verdict")},
+                        session_id=parent_id,
+                    )
+                if on_complete is not None:
+                    try:
+                        on_complete(result)
+                    except Exception:
+                        pass
+                return result
+            except Exception as exc:
+                err_res = {
+                    "agent_id": child_id,
+                    "role": role,
+                    "goal_id": goal_id,
+                    "verdict": "error",
+                    "error": f"{type(exc).__name__}: {exc}",
+                    "content": "",
+                }
+                with self._lock:
+                    rec = self._agents.get(child_id)
+                    if rec is not None:
+                        rec["status"] = "failed"
+                        rec["finished_at"] = time.time()
+                        rec["verdict"] = "error"
+                        rec["error"] = err_res["error"][:240]
+                if self._mailbox is not None:
+                    try:
+                        self._mailbox.send(child_id, parent_id, {"kind": "background_error", "result": err_res})
+                    except Exception:
+                        pass
+                raise
+            finally:
+                with self._lock:
+                    self._live_mailboxes.pop(child_id, None)
 
         with self._lock:
             self._futures[child_id] = self._pool.submit(_run)
         return child_id
+
+    def send_message(
+        self,
+        sender: str,
+        recipient: str,
+        message: str,
+        *,
+        kind: str = "steer",
+    ) -> dict[str, Any]:
+        """Deliver a message to a live or durable subagent/parent inbox (mid-run steering supported)."""
+        clean_msg = str(message or "").strip()
+        if not clean_msg:
+            raise ValueError("message is required")
+        mail_id = 0
+        if self._mailbox is not None:
+            mail_id = self._mailbox.send(sender, recipient, {"kind": kind, "message": clean_msg})
+        delivered_live = False
+        with self._lock:
+            live_mb = self._live_mailboxes.get(recipient)
+        if live_mb is not None:
+            if kind == "abort" and hasattr(live_mb, "post_abort"):
+                live_mb.post_abort(clean_msg)
+                delivered_live = True
+            elif hasattr(live_mb, "post_steer"):
+                live_mb.post_steer(f"[Message from {sender}]: {clean_msg}")
+                delivered_live = True
+        if self._events is not None:
+            self._events.publish(
+                "subagent.message",
+                {
+                    "mail_id": mail_id,
+                    "sender": sender,
+                    "recipient": recipient,
+                    "kind": kind,
+                    "delivered_live": delivered_live,
+                    "preview": clean_msg[:180],
+                },
+                session_id=recipient,
+            )
+        return {
+            "ok": True,
+            "mail_id": mail_id,
+            "sender": sender,
+            "recipient": recipient,
+            "kind": kind,
+            "delivered_live": delivered_live,
+        }
+
+    def drain_messages(self, recipient: str) -> list[dict[str, Any]]:
+        if self._mailbox is None:
+            return []
+        return self._mailbox.drain(recipient)
+
+    def cancel(self, agent_id: str, *, reason: str = "Cancelled by coordinator") -> bool:
+        with self._lock:
+            rec = self._agents.get(agent_id)
+            live_mb = self._live_mailboxes.get(agent_id)
+            if rec is None:
+                return False
+            if rec["status"] == "running":
+                rec["status"] = "cancelled"
+        if live_mb is not None and hasattr(live_mb, "post_abort"):
+            live_mb.post_abort(reason)
+            return True
+        return False
+
+    def get_agent(self, agent_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            rec = self._agents.get(agent_id)
+            return dict(rec) if rec is not None else None
+
+    def list_agents(self, *, include_completed: bool = True, limit: int = 20) -> list[dict[str, Any]]:
+        with self._lock:
+            items = [dict(v) for v in self._agents.values()]
+        if not include_completed:
+            items = [a for a in items if a.get("status") == "running"]
+        items.sort(key=lambda a: float(a.get("started_at") or 0.0), reverse=True)
+        return items[: max(1, int(limit))]
 
     def await_result(self, agent_id: str, *, timeout: float = 30.0) -> Mapping[str, Any]:
         with self._lock:

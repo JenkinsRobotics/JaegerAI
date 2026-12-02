@@ -607,6 +607,20 @@ def test_connect_remote_host_allows_verified_private_lan_and_rejects_public_ip(t
     assert "evil" not in reg.load()
 
 
+def test_windows_drive_path_rejected_on_posix_local_file_tools(tmp_path: Path) -> None:
+    import os
+    from jaeger_tools import ToolRegistry, register_builtin_tools
+
+    if os.name == "nt":
+        return
+    reg = ToolRegistry(workspace=tmp_path)
+    register_builtin_tools(reg)
+    res = reg.execute("write_file", {"path": r"D:\aether-video\scripts\fix_wf.py", "content": "print(1)\n"})
+    assert not res.ok
+    assert "remote_exec" in (res.error or "")
+    assert not (tmp_path / r"D:\aether-video\scripts\fix_wf.py").exists()
+
+
 
 
 

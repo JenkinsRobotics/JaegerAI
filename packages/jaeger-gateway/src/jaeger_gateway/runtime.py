@@ -54,6 +54,7 @@ from jaeger_cognition import (
     CharacterStore,
     CognitiveGraphEngine,
     CognitiveLifeLoop,
+    GoalDossierStore,
     IdentityStore,
     InitiativeEngine,
     PostTaskReflector,
@@ -66,6 +67,7 @@ from jaeger_cognition import (
     slugify_character_id,
 )
 from jaeger_cognition.initiative import text_overlap_ratio
+from jaeger_authority.destructive import shell_command_reason
 from jaeger_contracts import AutonomyMode, SandboxProfile, ToolResult
 from jaeger_droid import HostDroidEmbodiment
 from jaeger_embodiment_minecraft import MinecraftEmbodiment, MinecraftSkillLibrary
@@ -78,6 +80,7 @@ from jaeger_loop import (
     LearningNudgeTracker,
     PlanModeMiddleware,
     TurnContext,
+    TurnMailbox,
 )
 from jaeger_mcp import (
     LiveMCPManager,
@@ -138,6 +141,10 @@ from jaeger_models import (
     unload_resident_local_model,
 )
 from jaeger_orchestration import (
+    AssignmentRuntime,
+    BoardError,
+    BotRoster,
+    CheckBackStore,
     DeepResearchEngine,
     DryRunSimulator,
     DurableMailbox,
@@ -147,6 +154,10 @@ from jaeger_orchestration import (
     ResourceGovernor,
     SubagentOrchestrator,
     SystemMonitor,
+    TaskBoard,
+    TaskBoardDispatcher,
+    TaskBoardItem,
+    TurnEvidence,
     WorkflowEngine,
     list_research_reports,
 )
@@ -197,10 +208,16 @@ from jaeger_youtube.data_api import latest_playlist_video
 from .auth import GatewayAuthPolicy
 from .authorized_tasks import AuthorizedGrantStore, AuthorizedTaskEngine
 from .browser_manager import BrowserWorkerManager
+from .permissions import (
+    OwnerPermissionAllowlist,
+    derive_permission_pattern,
+    is_catastrophic_action,
+    is_external_effect_tool,
+)
 from .coordinator import ACTIVE_RUN_CONTEXT, OWNER_SCHEDULE_PROPOSAL_ALLOWED, RunCoordinator
 from .global_events import GlobalEventBus
 from .server import create_gateway_app
-from .store import MAIN_CHAT_SESSION_ID, GatewayStore
+from .store import AGENT_SESSION_ID, MAIN_CHAT_SESSION_ID, GatewayStore
 from .supervised_browser import SupervisedBrowser
 from .soak import SoakMonitor
 from .tool_workspace import ToolWorkspace
@@ -336,6 +353,9 @@ class _SseLoopMiddleware:
             "list_scheduled_jobs",
             "manage_scheduled_job",
             "delegate_task",
+            "delegate_status",
+            "message_subagent",
+            "dispatch_autonomous_work",
         }:
             token = _TRUSTED_SUPERVISED_SESSION.set(self._session_id)
             try:
@@ -546,12 +566,12 @@ class ModularGatewayRuntime:
             minecraft_executor=self._autonomous_minecraft_step,
             maintenance_executor=self._autonomous_maintenance_step,
             enabled=not portable_core,
-            cooldown_s=900.0,
-            max_actions_per_hour=4,
+            cooldown_s=60.0,
+            max_actions_per_hour=24,
             maintenance_interval_s=7200.0,
-            auto_goal_mode="balanced",
-            auto_goal_cooldown_s=600.0,
-            max_active_goals=8,
+            auto_goal_mode="proactive",
+            auto_goal_cooldown_s=300.0,
+            max_active_goals=12,
         )
         self.cognition.register_proactive_handler("scheduler_heartbeat", self._cognition_heartbeat)
         self.cognition.register_proactive_handler("minecraft_chat_bridge", self._poll_minecraft_chat_tick)
@@ -576,15 +596,40 @@ class ModularGatewayRuntime:
             workspace=self.workspace,
         )
         self.nudges = LearningNudgeTracker()
+        self.dossiers = GoalDossierStore(self.state_dir)
         self.mailbox = DurableMailbox(self.state_dir)
+        self.bot_roster = BotRoster(self.state_dir)
+        self.assignments = AssignmentRuntime(
+            self.state_dir,
+            max_depth=2,
+            max_continuations=4,
+            on_wake=self._on_assignment_parent_wake,
+        )
+        self.assignments.reconcile_on_boot()
+        self.task_board = TaskBoard(self.state_dir)
+        self.check_backs = CheckBackStore(self.state_dir)
+        self._active_board_items: dict[str, str] = {}
         self.subagents = SubagentOrchestrator(
             loop_factory=self._build_subagent_loop,
             events=self.events,
             mailbox=self.mailbox,
+            mailbox_factory=TurnMailbox,
             max_depth=2,
-            max_workers=3,
+            max_workers=4,
         )
         self._subagent_meta: dict[str, dict[str, Any]] = {}
+        self.board_dispatcher = TaskBoardDispatcher(
+            board=self.task_board,
+            list_bots=lambda: [b.bot_id for b in self.bot_roster.list_bots(enabled_only=True)],
+            is_bot_free=self._is_specialist_free,
+            is_item_active=self._is_board_item_active,
+            start_item=self._run_board_item_worker,
+            can_dispatch=self._can_dispatch_board_work,
+            max_concurrent=2,
+            lease_grace_s=25.0,
+            poll_interval_s=8.0,
+        )
+        self.cognition.register_proactive_handler("check_back_and_assignments", self._check_back_and_assignments_tick)
 
         safe_read_roots = (
             self.state_dir / "uploads",
@@ -614,6 +659,9 @@ class ModularGatewayRuntime:
         self.pty = None if portable_core else PtySessionManager(self.workspace, sandbox=self.sandbox)
         self._approval_waiters_lock = threading.Lock()
         self._approval_waiters: dict[str, tuple[threading.Event, list[str]]] = {}
+        self._approval_proposals: dict[str, tuple[str, dict[str, Any]]] = {}
+        self._last_ui_approval_poll_at: float = 0.0
+        self.permission_rules = OwnerPermissionAllowlist(self.state_dir)
         self.tools = ToolRegistry(
             workspace=self.workspace,
             policy=self.policy,
@@ -1083,11 +1131,46 @@ class ModularGatewayRuntime:
         )
 
     def _list_autonomous_work_items(self) -> list[dict[str, Any]]:
-        """Unified Time-ROI work queue: active Goals + unblocked todo/in_progress Work Board cards."""
+        """Unified Time-ROI work queue: active Goals + unblocked todo/in_progress Work Board cards.
+
+        Automatically skips any item that already has a live running worker so parallel
+        autonomous workers always pick distinct tasks instead of colliding on the same goal.
+        """
+        running_goal_ids: set[str] = set()
+        try:
+            for a in self.subagents.list_agents(include_completed=False, limit=24):
+                if a.get("status") == "running" and a.get("goal_id"):
+                    running_goal_ids.add(str(a["goal_id"]))
+        except Exception:  # noqa: BLE001
+            pass
+
         items: list[dict[str, Any]] = []
         seen_titles: set[str] = set()
+        now_ts = time.time()
+        # Exclude any goal that already has an active/ready TaskBoard item (prevents split-brain double dispatch)
+        board_owned_goals: set[str] = set()
+        try:
+            for bi in self.task_board.list_items(limit=60):
+                if bi.goal_id and bi.state in ("ready", "working"):
+                    board_owned_goals.add(str(bi.goal_id))
+        except Exception:  # noqa: BLE001
+            pass
+
         for g in self.learning.list_goals(status="active"):
             d = g.to_dict()
+            gid = str(d.get("goal_id") or "")
+            if gid and (gid in running_goal_ids or gid in board_owned_goals):
+                continue
+            cp = d.get("checkpoint") if isinstance(d.get("checkpoint"), Mapping) else {}
+            next_eligible = float(cp.get("next_eligible_at") or 0.0)
+            if next_eligible > now_ts:
+                continue
+            recent_bursts = [
+                float(ts) for ts in (cp.get("burst_timestamps_24h") or [])
+                if isinstance(ts, (int, float)) and (now_ts - float(ts)) < 86400.0
+            ]
+            if len(recent_bursts) >= 12:
+                continue
             d["_item_kind"] = "goal"
             items.append(d)
             seen_titles.add(str(d.get("title") or "").strip().lower()[:60])
@@ -1108,11 +1191,14 @@ class ModularGatewayRuntime:
                 prio = int(card.get("priority") or 2)
                 if prio > 2:
                     continue
+                card_gid = f"card:{card.get('card_id')}"
+                if card_gid in running_goal_ids:
+                    continue
                 seen_titles.add(title.lower()[:60])
                 items.append({
                     "_item_kind": "board_card",
                     "card_id": card.get("card_id"),
-                    "goal_id": f"card:{card.get('card_id')}",
+                    "goal_id": card_gid,
                     "domain": "work_board",
                     "title": title,
                     "priority": prio,
@@ -1123,46 +1209,54 @@ class ModularGatewayRuntime:
                 })
         return items
 
-    def _post_proactive_chat_briefing(self, headline: str, body: str, *, urgent: bool = False) -> bool:
-        """Post a high-signal autonomous update to main chat (respecting active chat, quiet hours & 30-min rate limit)."""
-        cfg = self.routing.load()
-        from datetime import datetime as _dt
-        quiet = is_quiet_hour(_dt.now().hour, quiet_start_hour=cfg.quiet_start_hour, quiet_end_hour=cfg.quiet_end_hour)
-        if quiet and not urgent:
-            return False
-        now = time.time()
-        if not urgent and (now - self._last_proactive_chat_at) < 1800.0:
-            return False
-        # Never interrupt an active live owner turn or barge into an active owner conversation (<5m idle).
-        if not urgent:
-            try:
-                if self.coordinator.get_active_mailbox(MAIN_CHAT_SESSION_ID) is not None:
-                    return False
-                recent = self.store.list_messages(MAIN_CHAT_SESSION_ID, limit=6, latest=True)
-                for msg in reversed(recent):
-                    if str(msg.get("role") or "") == "user":
-                        if (now - float(msg.get("created_at") or 0.0)) < 300.0:
-                            return False
-                        break
-            except Exception:  # noqa: BLE001
-                pass
-        self._last_proactive_chat_at = now
-        text = f"**{headline.strip()}**\n\n{body.strip()}"
+    def _append_agent_session(
+        self,
+        sender: str,
+        body: str,
+        *,
+        kind: str = "status",
+        meta: Mapping[str, Any] | None = None,
+    ) -> int | None:
+        """Record an internal agent-to-agent message inside `sess_jaeger_agents` (NEVER into Main Chat)."""
+        clean_body = str(body or "").strip()
+        if not clean_body:
+            return None
         try:
+            self.store.agent_session()
             msg_id = self.store.append_message(
-                MAIN_CHAT_SESSION_ID,
+                AGENT_SESSION_ID,
                 "assistant",
-                text,
-                metadata={"source": "autonomous_briefing", "urgent": urgent},
+                f"[{sender}] {clean_body}",
+                metadata={"source": "agent_to_agent", "sender": sender, "kind": kind, **dict(meta or {})},
             )
-            self.hub.publish(
-                MAIN_CHAT_SESSION_ID,
-                "run.completed",
-                {"content": text, "message_id": msg_id, "source": "autonomous_briefing"},
+            self.global_bus.publish(
+                "agent_session.message",
+                {
+                    "session_id": AGENT_SESSION_ID,
+                    "message_id": msg_id,
+                    "sender": sender,
+                    "kind": kind,
+                    "preview": clean_body[:240],
+                },
             )
-            return True
+            return msg_id
         except Exception:  # noqa: BLE001
-            return False
+            return None
+
+    def _post_proactive_chat_briefing(self, headline: str, body: str, *, urgent: bool = False) -> bool:
+        """Route autonomous/subagent progress strictly to the internal Agent-to-Agent session (`sess_jaeger_agents`).
+
+        Main Chat (`sess_jaeger_chat`) stays a clean Chief-of-Staff dispatcher free of raw subagent status dumps.
+        """
+        self._last_proactive_chat_at = time.time()
+        text = f"**{headline.strip()}**\n\n{body.strip()}"
+        msg_id = self._append_agent_session(
+            "autonomous_worker",
+            text,
+            kind="urgent_alert" if urgent else "progress",
+            meta={"headline": headline.strip()[:120], "urgent": urgent},
+        )
+        return msg_id is not None
 
     def build_decision_digest(self) -> dict[str, Any]:
         """Build the batched 60-second Owner Decision Digest & Time-Efficiency snapshot."""
@@ -1276,8 +1370,788 @@ class ModularGatewayRuntime:
             return {"ok": ok, "scope": scope}
         return {"ok": False, "error": f"Unknown grants action: {action}"}
 
+    def _autonomy_subagents_http(self, action: str, body: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        payload = dict(body or {})
+        if action == "list":
+            agents = self.subagents.list_agents(include_completed=True, limit=24)
+            running_count = sum(1 for a in agents if a.get("status") == "running")
+            inbox = self.mailbox.peek(AGENT_SESSION_ID, limit=15)
+            dossiers: dict[str, dict[str, Any]] = {}
+            for g in self.learning.list_goals(status=None):
+                d = self.dossiers.load(g.goal_id, title=g.title, domain=g.domain)
+                if d.runs_count > 0 or d.verified_facts or d.failed_approaches or d.next_action or d.artifacts:
+                    dossiers[g.goal_id] = d.to_dict()
+            try:
+                cols = self.board.columns() if hasattr(self.board, "columns") else {}
+                for col_cards in cols.values():
+                    for c in col_cards:
+                        cid = f"card:{c.get('card_id')}"
+                        d = self.dossiers.load(cid, title=str(c.get("title") or ""), domain="work_board")
+                        if d.runs_count > 0 or d.verified_facts or d.failed_approaches or d.next_action or d.artifacts:
+                            dossiers[cid] = d.to_dict()
+            except Exception:  # noqa: BLE001
+                pass
+            return {
+                "ok": True,
+                "subagents": agents,
+                "running_count": running_count,
+                "inbox": inbox,
+                "dossiers": dossiers,
+            }
+        if action == "dispatch":
+            return self._dispatch_autonomous_work(
+                task=str(payload.get("task") or ""),
+                goal_id=str(payload.get("goal_id") or ""),
+                card_id=str(payload.get("card_id") or ""),
+                priority=int(payload.get("priority") or 1),
+                role=str(payload.get("role") or "autonomous_worker"),
+            )
+        if action == "message":
+            return self._message_subagent(
+                agent_id=str(payload.get("agent_id") or ""),
+                message=str(payload.get("message") or ""),
+                kind=str(payload.get("kind") or "steer"),
+            )
+        if action == "board_list":
+            now_t = time.time()
+            items = [it.to_dict(now=now_t) for it in self.task_board.list_items(limit=120)]
+            assignments = [a.to_dict() for a in self.assignments.list_assignments(limit=40)]
+            running_roles = {
+                str(a.get("role") or "")
+                for a in self.subagents.list_agents(include_completed=False, limit=24)
+                if a.get("status") == "running"
+            }
+            workers = [
+                {**b.to_dict(), "busy": b.bot_id in running_roles}
+                for b in self.bot_roster.list_bots()
+            ]
+            check_backs = [c.to_dict() for c in self.check_backs.list_items(status="pending", limit=30)]
+            try:
+                self.store.agent_session()
+                agent_messages = [
+                    {
+                        "id": m.get("id"),
+                        "content": str(m.get("content") or "")[:600],
+                        "metadata": m.get("metadata") or {},
+                        "created_at": m.get("created_at"),
+                    }
+                    for m in self.store.list_messages(AGENT_SESSION_ID, limit=30, latest=True)
+                ]
+            except Exception:  # noqa: BLE001
+                agent_messages = []
+            return {
+                "ok": True,
+                "items": items,
+                "assignments": assignments,
+                "workers": workers,
+                "check_backs": check_backs,
+                "agent_session_id": AGENT_SESSION_ID,
+                "agent_messages": agent_messages,
+            }
+        if action == "board_add":
+            raw_items = payload.get("items")
+            if not isinstance(raw_items, list):
+                raw_items = [payload]
+            try:
+                created = self.task_board.add_batch(raw_items, created_by=str(payload.get("created_by") or "owner"))
+                self.board_dispatcher.poke()
+                return {"ok": True, "items": [it.to_dict() for it in created]}
+            except BoardError as exc:
+                return {"ok": False, "code": exc.code, "error": str(exc), "status": exc.status}
+        if action == "board_move":
+            item_id = str(payload.get("item_id") or "").strip()
+            move = str(payload.get("move") or "").strip()
+            try:
+                updated = self.task_board.move(
+                    item_id,
+                    move,
+                    actor_kind="owner",
+                    text=str(payload.get("text") or ""),
+                    minutes=float(payload["minutes"]) if payload.get("minutes") is not None else None,
+                )
+                self.board_dispatcher.poke()
+                return {"ok": True, "item": updated.to_dict()}
+            except BoardError as exc:
+                return {"ok": False, "code": exc.code, "error": str(exc), "status": exc.status}
+        if action == "workers_upsert":
+            try:
+                bot = self.bot_roster.upsert(
+                    bot_id=str(payload.get("bot_id") or ""),
+                    name=str(payload.get("name") or ""),
+                    specialty=str(payload.get("specialty") or ""),
+                    instructions=str(payload.get("instructions") or ""),
+                    model_override=str(payload.get("model_override") or ""),
+                    enabled=bool(payload.get("enabled", True)),
+                )
+                return {"ok": True, "worker": bot.to_dict()}
+            except ValueError as exc:
+                return {"ok": False, "error": str(exc), "status": 400}
+        if action == "assignment_message":
+            aid = str(payload.get("assignment_id") or "").strip()
+            msg = str(payload.get("message") or "").strip()
+            kind = str(payload.get("kind") or "steer").strip().lower()
+            rec = self.assignments.get(aid)
+            if rec is None:
+                return {"ok": False, "error": f"Unknown assignment: {aid}", "status": 404}
+            if kind == "abort" or kind == "cancel":
+                if rec.agent_id:
+                    self.subagents.cancel(rec.agent_id, reason=msg or "Stopped by owner")
+                return self.assignments.cancel(aid, reason=msg or "Stopped by owner")
+            if rec.status == "needs_input":
+                ans = self.assignments.answer_question(aid, msg, answered_by="owner")
+                if ans.get("ok"):
+                    self._run_assignment_worker(aid)
+                return ans
+            if rec.agent_id:
+                return self._message_subagent(agent_id=rec.agent_id, message=msg, kind="steer")
+            return {"ok": False, "error": f"Assignment {aid} is {rec.status} and has no active worker."}
+        if action == "check_back_cancel":
+            cid = str(payload.get("check_id") or "").strip()
+            return {"ok": self.check_backs.cancel(cid), "check_id": cid}
+        return {"ok": False, "error": f"Unknown subagents action: {action}"}
+
+    # ── OpenMausBot-inspired Unified Assignment Runtime + DAG TaskBoard + Chief of Staff ──
+
+    @staticmethod
+    def _extract_turn_evidence(res: Mapping[str, Any], *, model_id: str = "") -> TurnEvidence:
+        """Extract harness-verified tool counts, mutating vs read-only progress, errors, artifacts, and outward actions."""
+        calls = res.get("tool_calls") or []
+        ok_tools = 0
+        failed_tools = 0
+        mutating_tools = 0
+        errors: list[str] = []
+        outward: list[str] = []
+        outward_names = frozenset({
+            "send_email", "email_send", "channel_send", "youtube_publish", "social_post",
+            "spend_money", "record_business_spend",
+        })
+        readonly_names = frozenset({
+            "read_file", "list_dir", "glob", "grep", "search_workspace", "web_search", "fetch_url",
+            "list_mailboxes", "list_check_backs", "list_workers", "task_board_list", "assignment_status",
+            "memory_recall", "memory_search", "business_team", "list_files", "find_files", "check_back",
+        })
+        readonly_shell_re = re.compile(
+            r"^\s*(?:curl\s+(?:-s\s+)?(?:--max-time\s+\S+\s+)?(?:http|['\"]http)|ls\b|ps\b|cat\b|head\b|tail\b|"
+            r"grep\b|rg\b|find\b|stat\b|wc\b|pwd\b|echo\b|git\s+(?:status|log|diff|show|branch)\b|"
+            r"python3?\s+.*(?:status|inspect_q|poll_aether))",
+            re.IGNORECASE,
+        )
+        for c in calls:
+            if not isinstance(c, Mapping):
+                continue
+            tname = str(c.get("tool") or c.get("name") or "").strip()
+            ok = bool(c.get("ok", True)) and not c.get("error")
+            if ok:
+                ok_tools += 1
+                is_mutating = tname not in readonly_names
+                if tname in outward_names:
+                    outward.append(tname)
+                elif tname in ("shell", "remote_exec"):
+                    cmd = str((c.get("args") or {}).get("command") or "")
+                    if re.search(r"\bgit\s+push\b", cmd):
+                        outward.append("git push")
+                    if readonly_shell_re.match(cmd) and not re.search(r"\s(?:-X\s*(?:POST|PUT|DELETE|PATCH)|-d\b|--data|>>?|mv\b|rm\b|cp\b|mkdir\b|sed\s+-i|pytest\b)", cmd):
+                        is_mutating = False
+                elif tname == "persistent_goals" and str((c.get("args") or {}).get("mode") or "") == "list":
+                    is_mutating = False
+                if is_mutating:
+                    mutating_tools += 1
+            else:
+                failed_tools += 1
+                err_txt = str(c.get("error") or c.get("output") or f"{tname} failed").strip()[:220]
+                if err_txt:
+                    errors.append(err_txt)
+        content = str(res.get("content") or "")
+        artifacts: list[str] = []
+        for line in content.splitlines():
+            m = re.match(r"^\s*[-*•]?\s*(?:\*\*)?ARTIFACT(?:\*\*)?\s*:\s*(.+)$", line, re.IGNORECASE)
+            if m:
+                art = m.group(1).strip().strip("*_` ")[:220]
+                if art and art.lower() not in ("none", "n/a", "null"):
+                    artifacts.append(art)
+        readonly_poll_only = ok_tools > 0 and mutating_tools == 0 and not artifacts
+        return TurnEvidence(
+            ok_tool_calls=ok_tools,
+            failed_tool_calls=failed_tools,
+            mutating_tool_calls=mutating_tools,
+            readonly_poll_only=readonly_poll_only,
+            errors=errors[:10],
+            artifacts=artifacts[:15],
+            outward_actions=outward[:10],
+            steps=int(res.get("steps") or 0),
+            model_id=model_id,
+        )
+
+    def _on_goal_status_changed(self, goal_id: str | None, status: str) -> dict[str, Any]:
+        """Cascade-cancel pending check-backs and queued assignments whenever a goal is paused or completed."""
+        gid = str(goal_id or "").strip()
+        clean_status = str(status or "").strip().lower()
+        if not gid or clean_status not in ("paused", "completed"):
+            return {"cancelled_check_backs": 0, "cancelled_assignments": 0}
+        cb_cnt = self.check_backs.cancel_for_goal(gid)
+        asg_ids = self.assignments.cancel_for_goal(gid, reason=f"Goal {gid} marked {clean_status}")
+        if cb_cnt or asg_ids:
+            self._append_agent_session(
+                "dispatcher",
+                f"Cascade-stopped goal `{gid}` ({clean_status}): cancelled {cb_cnt} check-back(s) and {len(asg_ids)} assignment(s).",
+                kind="cascade_cancel",
+                meta={"goal_id": gid, "status": clean_status, "cancelled_check_backs": cb_cnt, "cancelled_assignments": len(asg_ids)},
+            )
+        return {"cancelled_check_backs": cb_cnt, "cancelled_assignments": len(asg_ids)}
+
+    def _is_specialist_free(self, bot_id: str) -> bool:
+        for a in self.subagents.list_agents(include_completed=False, limit=24):
+            if a.get("status") == "running" and str(a.get("role") or "") == bot_id:
+                return False
+        return True
+
+    def _is_board_item_active(self, item_id: str) -> bool:
+        aid = self._active_board_items.get(item_id)
+        if not aid:
+            return False
+        rec = self.subagents.get_agent(aid)
+        if rec is None or rec.get("status") != "running":
+            self._active_board_items.pop(item_id, None)
+            return False
+        return True
+
+    def _can_dispatch_board_work(self) -> bool:
+        if self.governor.snapshot().get("estop_active"):
+            return False
+        if not bool(self.initiative.get_config().get("enabled", True)):
+            return False
+        try:
+            gov = self.governor.snapshot()
+            avail_gb = float(gov.get("host_available_gb") or 8.0)
+            # Only pause cloud/SSH TaskBoard workers under true OOM emergency (<1.5 GB available).
+            if avail_gb < 1.5:
+                return False
+        except Exception:  # noqa: BLE001
+            pass
+        return True
+
+    def _on_assignment_parent_wake(self, parent: Any, inbox_items: list[dict[str, Any]]) -> None:
+        """OpenMausBot §2 wake lane: push verified child settlement summary to parent/chat automatically."""
+        lines: list[str] = []
+        for it in inbox_items:
+            p = it.get("payload") if isinstance(it.get("payload"), Mapping) else {}
+            who = str(p.get("assignee") or "worker")
+            title = str(p.get("title") or "")[:90]
+            kind = str(it.get("kind") or "child_settled")
+            if kind == "child_question":
+                lines.append(f"- **@{who} needs an answer** on *{title}*: {str(p.get('question') or '')[:300]}")
+            else:
+                ev = p.get("evidence") if isinstance(p.get("evidence"), Mapping) else {}
+                ok_t = int(ev.get("ok_tool_calls") or 0)
+                st = str(p.get("status") or "completed")
+                res_txt = str(p.get("result") or p.get("outcome_detail") or "")[:360]
+                lines.append(f"- **@{who} ({st}, {ok_t} verified tool calls)** on *{title}*: {res_txt}")
+        if not lines:
+            return
+        body = "\n".join(lines)
+        self._append_agent_session("assignment_runtime", f"Specialists settled:\n{body}", kind="parent_wake")
+        self.mailbox.send(
+            "assignment_runtime",
+            AGENT_SESSION_ID,
+            {"kind": "parent_wake", "message": f"Specialists finished:\n{body}"},
+        )
+        self.global_bus.publish(
+            "assignment.wake",
+            {"parent_id": getattr(parent, "assignment_id", ""), "count": len(lines), "preview": body[:300]},
+        )
+
+    def _run_board_item_worker(self, item: TaskBoardItem, bot_id: str, wake_note: str = "") -> bool:
+        """Execute a TaskBoard item on a specialist subagent with auto-continue + mandatory settlement."""
+        enq = self.assignments.enqueue(
+            assignee=bot_id,
+            title=item.title,
+            brief=item.brief,
+            requester="task_board",
+            origin="board",
+            reply="none",
+            board_item_id=item.item_id,
+            goal_id=item.goal_id,
+        )
+        if not enq.get("ok"):
+            return False
+        assignment_id = str(enq["assignment"]["assignment_id"])
+        return self._launch_board_assignment(item, bot_id, assignment_id, wake_note=wake_note)
+
+    def _launch_board_assignment(
+        self,
+        item: TaskBoardItem,
+        bot_id: str,
+        assignment_id: str,
+        *,
+        wake_note: str = "",
+        continuation_note: str = "",
+    ) -> bool:
+        owner_autonomy = self.authorized_grants.get_settings().owner_autonomy
+        allow_writes = owner_autonomy and str(self.initiative.get_config().get("auto_goal_mode") or "proactive").lower() in ("proactive", "balanced")
+        child_profile = SandboxProfile(
+            workspace=self.workspace,
+            allow_network=allow_writes,
+            read_only_default=not allow_writes,
+        )
+        fleet_aliases = [str(h.get("alias")) for h in self.remote_hosts.list_public() if h.get("enabled")]
+        fleet_line = f"SSH hosts available: {', '.join(fleet_aliases)}." if fleet_aliases else "SSH hosts: none."
+        dossier_block = self.dossiers.render_prompt_block(item.goal_id, title=item.title, domain=bot_id) if item.goal_id else ""
+        extra_context = ""
+        if wake_note:
+            extra_context += f"\nCHECK-BACK WAKE NOTE: {wake_note}\n"
+        if continuation_note:
+            extra_context += f"\nCONTINUING IN PLACE (previous progress): {continuation_note}\n"
+
+        prompt = (
+            f"BOARD TASK [{item.item_id} · assigned to @{bot_id} · P{item.priority}]: {item.title}\n"
+            f"Brief: {item.brief}\n"
+            f"{(dossier_block + chr(10)) if dossier_block else ''}"
+            f"{extra_context}"
+            f"{fleet_line}\n\n"
+            "RULES:\n"
+            "1. EXECUTE REAL WORK NOW — write/edit code, run the build/test/render, pull the model, fix the bug.\n"
+            "2. Keep external sends, public posts, permanent deletes, and spending > cap approval-gated. Everything local/SSH/reversible: JUST DO IT.\n"
+            "3. Never write Windows drive paths (D:\\...) on macOS — use `remote_exec` for Windows SSH hosts.\n"
+            "4. SETTLE THIS ITEM before finishing by calling `task_board_update`:\n"
+            f"   - Finished & verified -> `task_board_update(item_id='{item.item_id}', move='done', text='<concise verified result>')`\n"
+            f"   - Waiting on a long render/build -> `task_board_update(item_id='{item.item_id}', move='later', minutes=5, text='<exact job ID / check command>')`\n"
+            f"   - Genuinely blocked on owner decision -> `task_board_update(item_id='{item.item_id}', move='ask', text='<exact 1-line question>')`\n"
+            f"   - Hard failure -> `task_board_update(item_id='{item.item_id}', move='failed', text='<root cause>')`\n"
+            "5. Start your reply with ONE bold sentence stating what you ACTUALLY BUILT, RAN, OR CHANGED, followed by:\n"
+            "   FACT: <durable fact>\n"
+            "   ARTIFACT: <file path or job ID>\n"
+            "   NEXT: <exact next step if any>"
+        )
+        t0 = time.monotonic()
+
+        def _on_complete(result: Mapping[str, Any]) -> None:
+            self._active_board_items.pop(item.item_id, None)
+            try:
+                res = dict(result or {})
+                elapsed_ms = int((time.monotonic() - t0) * 1000)
+                bg_model = self._background_model(is_autonomous=True)
+                bg_model_id = getattr(getattr(bg_model, "primary", bg_model), "model_id", getattr(bg_model, "name", bot_id))
+                self._record_turn_telemetry(model_id=str(bg_model_id), prompt=prompt[:400], result=res, elapsed_ms=elapsed_ms)
+                ev = self._extract_turn_evidence(res, model_id=str(bg_model_id))
+                full_content = str(res.get("content") or "").strip()
+                summary = full_content[:1500]
+                verdict = str(res.get("verdict") or "complete").strip().lower()
+                hit_cap = verdict == "budget_exhausted"
+                needs_q = ""
+                m_q = re.search(r"(?:NEEDS_OWNER_DECISION|NEEDS INPUT)\s*:\s*(.+)", full_content, re.IGNORECASE)
+                if m_q:
+                    needs_q = m_q.group(1).strip()[:500]
+
+                settled = self.assignments.record_execution_end(
+                    assignment_id,
+                    verdict=verdict,
+                    content=summary,
+                    evidence=ev,
+                    hit_step_cap=hit_cap,
+                    needs_input_question=needs_q,
+                    error=str(res.get("error") or ""),
+                )
+                asg = settled.get("assignment") or {}
+                if item.goal_id and full_content:
+                    self.dossiers.record_run(item.goal_id, title=item.title, domain=bot_id, summary=full_content)
+                    try:
+                        g = next((x for x in self.learning.list_goals(status=None) if x.goal_id == item.goal_id), None)
+                        if g is not None:
+                            self.learning.upsert_goal(
+                                goal_id=g.goal_id,
+                                domain=g.domain,
+                                title=g.title,
+                                status=g.status,
+                                priority=g.priority,
+                                checkpoint={**(g.checkpoint or {}), "last_auto_at": time.time(), "steps_used": ev.steps, "ok_tool_calls": ev.ok_tool_calls},
+                                notes=summary[:1200],
+                            )
+                    except Exception:  # noqa: BLE001
+                        pass
+
+                cur_item = self.task_board.get(item.item_id)
+                # If worker already explicitly settled/parked/later'd via task_board_update, honor it!
+                if cur_item is not None and cur_item.state == "working" and cur_item.later_at is None:
+                    if asg.get("status") == "queued" and asg.get("outcome") == "continue":
+                        # Auto-continue in place immediately!
+                        self._launch_board_assignment(
+                            cur_item,
+                            bot_id,
+                            assignment_id,
+                            continuation_note=summary[:600],
+                        )
+                        return
+                    if asg.get("outcome") == "stalled":
+                        self.task_board.move(
+                            item.item_id,
+                            "failed",
+                            actor_kind="dispatcher",
+                            text=str(asg.get("outcome_detail") or "Stopped: no progress"),
+                        )
+                    elif needs_q:
+                        self.task_board.move(item.item_id, "ask", actor_kind="dispatcher", text=needs_q)
+                    elif asg.get("status") == "failed":
+                        self.task_board.move(
+                            item.item_id,
+                            "failed",
+                            actor_kind="dispatcher",
+                            text=str(asg.get("outcome_detail") or summary[:400] or "Worker failed"),
+                        )
+                    elif ev.ok_tool_calls > 0 and summary:
+                        self.task_board.move(item.item_id, "done", actor_kind="dispatcher", text=summary[:1200])
+                    else:
+                        # Zero tool calls and did not settle -> release lease (fails after 3 tries!)
+                        self.task_board.move(
+                            item.item_id,
+                            "release",
+                            actor_kind="dispatcher",
+                            text="Ended without verified tool execution or settlement.",
+                        )
+
+                self.initiative.record_action(
+                    kind="goal_completed",
+                    status="completed",
+                    reason=f"board_item:{item.title[:80]}",
+                    summary=summary[:800] or f"@{bot_id} finished {item.title}",
+                    detail={"item_id": item.item_id, "assignment_id": assignment_id, "bot_id": bot_id, "ok_tool_calls": ev.ok_tool_calls, "steps": ev.steps},
+                )
+                self._append_agent_session(
+                    f"@{bot_id}",
+                    f"Finished `{item.title}` ({ev.ok_tool_calls} tool calls, {ev.steps} steps): {summary[:500]}",
+                    kind="board_completed",
+                    meta={"item_id": item.item_id, "assignment_id": assignment_id, "bot_id": bot_id},
+                )
+            except Exception:  # noqa: BLE001
+                pass
+            finally:
+                self.board_dispatcher.poke()
+
+        agent_id = self.subagents.spawn(
+            prompt,
+            role=bot_id,
+            parent_profile=child_profile,
+            requested_profile=child_profile,
+            depth=1,
+            parent_id=AGENT_SESSION_ID,
+            max_steps=20,
+            goal_id=item.goal_id or item.item_id,
+            title=item.title,
+            is_autonomous=True,
+            on_complete=_on_complete,
+        )
+        self._append_agent_session(
+            "dispatcher",
+            f"Assigned `{item.title}` to @{bot_id} (`{agent_id}`)",
+            kind="dispatch",
+            meta={"item_id": item.item_id, "bot_id": bot_id, "agent_id": agent_id},
+        )
+        self._active_board_items[item.item_id] = agent_id
+        self.assignments.start_execution(assignment_id, agent_id=agent_id)
+        self._subagent_meta[agent_id] = {
+            "agent_id": agent_id,
+            "role": bot_id,
+            "goal_id": item.goal_id or item.item_id,
+            "board_item_id": item.item_id,
+            "assignment_id": assignment_id,
+            "read_only": not allow_writes,
+            "task": f"[@{bot_id}] {item.title[:180]}",
+            "started_at": time.time(),
+        }
+        self.global_bus.publish(
+            "board.dispatched",
+            {"item_id": item.item_id, "bot_id": bot_id, "agent_id": agent_id, "title": item.title},
+        )
+        return True
+
+    def _run_assignment_worker(self, assignment_id: str) -> dict[str, Any]:
+        """Launch a specialist worker for a standalone `coordinate_bots` or `check_back` assignment."""
+        rec = self.assignments.get(assignment_id)
+        if rec is None:
+            return {"ok": False, "error": f"Unknown assignment: {assignment_id}"}
+        if rec.status not in ("queued", "resume"):
+            return {"ok": False, "error": f"Assignment {assignment_id} is {rec.status}"}
+        read_only = rec.mode == "consult"
+        child_profile = SandboxProfile(
+            workspace=self.workspace,
+            allow_network=not read_only,
+            read_only_default=read_only,
+        )
+        mode_line = (
+            "CONSULTATION MODE: Answer from what you know or quick read-only inspection. Do not modify files or run mutating commands."
+            if read_only
+            else "WORK MODE: Execute this task end-to-end with your tools and report verified results (file paths, command outputs, artifacts)."
+        )
+        extra = f"\n[Answer / Follow-up]: {rec.answer}\n" if rec.answer else ""
+        if rec.outcome == "continue" and rec.result:
+            extra += f"\n[Continuing in place — previous progress]: {rec.result[:600]}\n"
+        if rec.outcome == "restart_rerun":
+            extra += "\n[Rerunning once after restart — verify any partial work before redoing.]\n"
+
+        prompt = (
+            f"[From {rec.requester} · assignment {rec.assignment_id} · {mode_line}]\n"
+            f"Task: {rec.title}\n"
+            f"{rec.brief}\n"
+            f"{extra}\n"
+            "If you genuinely cannot proceed without owner input, start a line with `NEEDS INPUT: <exact question>`."
+        )
+        t0 = time.monotonic()
+
+        is_auto_origin = rec.origin in ("board", "routine", "check_back")
+
+        def _on_complete(result: Mapping[str, Any]) -> None:
+            try:
+                res = dict(result or {})
+                elapsed_ms = int((time.monotonic() - t0) * 1000)
+                bg_model = self._background_model(is_autonomous=is_auto_origin)
+                bg_model_id = getattr(getattr(bg_model, "primary", bg_model), "model_id", getattr(bg_model, "name", rec.assignee))
+                self._record_turn_telemetry(model_id=str(bg_model_id), prompt=prompt[:400], result=res, elapsed_ms=elapsed_ms)
+                ev = self._extract_turn_evidence(res, model_id=str(bg_model_id))
+                full_content = str(res.get("content") or "").strip()
+                summary = full_content[:2000]
+                verdict = str(res.get("verdict") or "complete").strip().lower()
+                m_q = re.search(r"(?:NEEDS_OWNER_DECISION|NEEDS INPUT)\s*:\s*(.+)", full_content, re.IGNORECASE)
+                needs_q = m_q.group(1).strip()[:500] if m_q else ""
+                settled = self.assignments.record_execution_end(
+                    assignment_id,
+                    verdict=verdict,
+                    content=summary,
+                    evidence=ev,
+                    hit_step_cap=(verdict == "budget_exhausted"),
+                    needs_input_question=needs_q,
+                    error=str(res.get("error") or ""),
+                )
+                asg = settled.get("assignment") or {}
+                if asg.get("status") == "queued" and asg.get("outcome") == "continue":
+                    self._run_assignment_worker(assignment_id)
+            except Exception:  # noqa: BLE001
+                pass
+
+        agent_id = self.subagents.spawn(
+            prompt,
+            role=rec.assignee,
+            parent_profile=child_profile,
+            requested_profile=child_profile,
+            depth=max(1, rec.depth),
+            parent_id=AGENT_SESSION_ID,
+            max_steps=8 if read_only else (12 if rec.origin == "check_back" else 20),
+            goal_id=rec.goal_id or rec.assignment_id,
+            title=rec.title,
+            is_autonomous=is_auto_origin,
+            on_complete=_on_complete,
+        )
+        self._append_agent_session(
+            "chief",
+            f"Dispatched @{rec.assignee} on `{rec.title}` (`{assignment_id}`)",
+            kind="dispatch",
+            meta={"assignment_id": assignment_id, "assignee": rec.assignee, "agent_id": agent_id},
+        )
+        self.assignments.start_execution(assignment_id, agent_id=agent_id)
+        self._subagent_meta[agent_id] = {
+            "agent_id": agent_id,
+            "role": rec.assignee,
+            "assignment_id": assignment_id,
+            "read_only": read_only,
+            "task": f"[@{rec.assignee}] {rec.title[:180]}",
+            "started_at": time.time(),
+        }
+        return {"ok": True, "assignment_id": assignment_id, "agent_id": agent_id, "assignee": rec.assignee}
+
+    def _check_back_and_assignments_tick(self, _ctx: dict[str, Any]) -> dict[str, Any]:
+        """Fire due check-backs and launch any queued standalone/restarted assignments (zero LLM cost when idle)."""
+        if self.governor.snapshot().get("estop_active"):
+            return {"acted": False}
+        fired_any = False
+        running_agents = [
+            a for a in self.subagents.list_agents(include_completed=False, limit=24)
+            if a.get("status") == "running"
+        ]
+        running_cnt = len(running_agents)
+        running_auto = sum(1 for a in running_agents if a.get("is_autonomous"))
+        auto_enabled = bool(self.initiative.get_config().get("enabled", True))
+
+        # Respect global worker and autonomous concurrency budgets BEFORE claiming due check-backs!
+        cb_slots = min(2, max(0, 2 - running_auto), max(0, 3 - running_cnt)) if auto_enabled else 0
+        if cb_slots > 0:
+            inactive_goals = {
+                g.goal_id for g in self.learning.list_goals(status=None)
+                if str(g.status or "").lower() in ("paused", "completed")
+            }
+            for cb in self.check_backs.claim_due(limit=cb_slots):
+                if cb.goal_id and cb.goal_id in inactive_goals:
+                    continue
+                bot = self.bot_roster.pick_best_bot(cb.note)
+                attempt_note = (
+                    f"\n[Check-back attempt {cb.attempt}/{cb.max_attempts}. "
+                    + (
+                        "THIS IS THE FINAL ATTEMPT — do NOT schedule another check_back; summarize status or escalate with NEEDS INPUT.]"
+                        if cb.attempt >= cb.max_attempts
+                        else "Only schedule another check_back if real progress occurred; pass goal_id/dedupe_key.]"
+                    )
+                )
+                enq = self.assignments.enqueue(
+                    assignee=bot.bot_id,
+                    title=f"Check-back: {cb.note[:100]}",
+                    brief=(
+                        f"Scheduled check-back (set for '{cb.when_text}'): {cb.note}"
+                        + (f"\nCondition: {cb.if_condition}" if cb.if_condition else "")
+                        + attempt_note
+                    ),
+                    requester=cb.session_id,
+                    origin="check_back",
+                    reply="resume",
+                    goal_id=cb.goal_id,
+                )
+                if enq.get("ok"):
+                    self._run_assignment_worker(str(enq["assignment"]["assignment_id"]))
+                    running_cnt += 1
+                    running_auto += 1
+                    fired_any = True
+
+        # Dispatch any standalone queued assignments (e.g. rerun after restart)
+        for asg in self.assignments.list_assignments(status="queued", limit=4):
+            if asg.board_item_id:
+                continue  # TaskBoardDispatcher owns board items
+            if running_cnt >= 3:
+                break
+            if asg.origin in ("board", "routine", "check_back") and (not auto_enabled or running_auto >= 2):
+                continue
+            if self._is_specialist_free(asg.assignee):
+                self._run_assignment_worker(asg.assignment_id)
+                running_cnt += 1
+                if asg.origin in ("board", "routine", "check_back"):
+                    running_auto += 1
+                fired_any = True
+
+        # Also poke TaskBoardDispatcher cleanly so ready/later items never stall
+        self.board_dispatcher.poke()
+        return {"acted": fired_any, "summary": "Dispatched due check-back/assignment" if fired_any else ""}
+
+    def _coordinate_bots(
+        self,
+        *,
+        bot_ids: list[str] | str,
+        message: str,
+        reason: str = "",
+        reply: str = "resume",
+        consult: bool = False,
+        answer_assignment_id: str = "",
+        rework: bool = False,
+    ) -> dict[str, Any]:
+        """Chief of Staff coordination tool (OpenMausBot `coordinate_bots` pattern). Returns immediately."""
+        clean_msg = str(message or "").strip()
+        if not clean_msg:
+            return {"ok": False, "error": "message is required"}
+        if answer_assignment_id:
+            ans = self.assignments.answer_question(answer_assignment_id, clean_msg, answered_by="chief")
+            if ans.get("ok"):
+                self._run_assignment_worker(answer_assignment_id)
+            return ans
+
+        targets = [bot_ids] if isinstance(bot_ids, str) else list(bot_ids or [])
+        if not targets:
+            targets = [self.bot_roster.pick_best_bot(clean_msg).bot_id]
+
+        dispatched: list[dict[str, Any]] = []
+        errors: list[str] = []
+        for raw_bot in targets[:4]:
+            bot = self.bot_roster.get(str(raw_bot))
+            if bot is None:
+                avail = ", ".join(b.bot_id for b in self.bot_roster.list_bots(enabled_only=True))
+                errors.append(f"Unknown specialist '{raw_bot}'. Available: {avail}")
+                continue
+            # If this specialist already has a live running worker from chat and rework is False, steer it live!
+            live_match = next(
+                (
+                    a for a in self.subagents.list_agents(include_completed=False, limit=24)
+                    if a.get("status") == "running" and str(a.get("role") or "") == bot.bot_id
+                ),
+                None,
+            )
+            if live_match is not None and not rework and not consult:
+                steered = self._message_subagent(agent_id=str(live_match["agent_id"]), message=clean_msg, kind="steer")
+                dispatched.append({"bot_id": bot.bot_id, "action": "steered_live", **steered})
+                continue
+            enq = self.assignments.enqueue(
+                assignee=bot.bot_id,
+                title=reason.strip()[:140] or clean_msg.splitlines()[0][:140],
+                brief=clean_msg,
+                requester="chief",
+                origin="person",
+                mode="consult" if consult else ("notify" if reply == "none" else "work"),
+                reply=reply,
+                rework=rework,
+            )
+            if not enq.get("ok"):
+                errors.append(str(enq.get("error") or "enqueue failed"))
+                continue
+            aid = str(enq["assignment"]["assignment_id"])
+            if not enq.get("deduped"):
+                run_res = self._run_assignment_worker(aid)
+                dispatched.append({"bot_id": bot.bot_id, "action": "dispatched", **run_res})
+            else:
+                dispatched.append({"bot_id": bot.bot_id, "action": "deduped", "assignment_id": aid})
+        return {
+            "ok": bool(dispatched) and not errors,
+            "dispatched": dispatched,
+            "errors": errors,
+            "note": "Work assigned (non-blocking). End your turn; results arrive automatically when specialists finish.",
+        }
+
+    def _assignment_status(self, *, assignment_id: str = "") -> dict[str, Any]:
+        if assignment_id:
+            rec = self.assignments.get(assignment_id)
+            if rec is None:
+                return {"ok": False, "error": f"Unknown assignment: {assignment_id}"}
+            return {"ok": True, "assignment": rec.to_dict(), "events": self.assignments.list_events(assignment_id, limit=20)}
+        items = [a.to_dict() for a in self.assignments.list_assignments(limit=20)]
+        return {"ok": True, "assignments": items, "count": len(items)}
+
+    def _task_board_add(self, *, items: list[dict[str, Any]]) -> dict[str, Any]:
+        try:
+            created = self.task_board.add_batch(items, created_by="chief")
+            self.board_dispatcher.poke()
+            return {"ok": True, "items": [it.to_dict() for it in created]}
+        except BoardError as exc:
+            return {"ok": False, "code": exc.code, "error": str(exc)}
+
+    def _task_board_list(self, *, state: str = "") -> dict[str, Any]:
+        now_t = time.time()
+        rows = self.task_board.list_items(state=state or None, limit=60)
+        return {"ok": True, "items": [it.to_dict(now=now_t) for it in rows], "count": len(rows)}
+
+    def _task_board_update(
+        self,
+        *,
+        item_id: str,
+        move: str,
+        text: str = "",
+        minutes: float | None = None,
+        actor_kind: str = "bot",
+        actor_id: str = "",
+    ) -> dict[str, Any]:
+        try:
+            item = self.task_board.get(item_id)
+            effective_actor_id = actor_id or (item.holder if item is not None else "")
+            updated = self.task_board.move(
+                item_id,
+                move,
+                actor_kind="owner" if actor_kind == "owner" else ("bot" if effective_actor_id else "dispatcher"),
+                actor_id=effective_actor_id,
+                text=text,
+                minutes=minutes,
+            )
+            self.board_dispatcher.poke()
+            return {"ok": True, "item": updated.to_dict()}
+        except BoardError as exc:
+            return {"ok": False, "code": exc.code, "error": str(exc)}
+
     def _autonomous_goal_step(self, payload: dict[str, Any]) -> dict[str, Any]:
-        """Advance the highest-Time-ROI active Goal or Work Board card with Tier 1/2 Stage-First execution."""
+        """Dispatch a non-blocking autonomous worker on the next unblocked Goal or Work Board card.
+
+        Finalization (dossier persistence, goal/card progress, telemetry, stagnation parking, and
+        journal logging) runs in the worker's `on_complete` callback so long-running builds/renders
+        NEVER lose their results or dossiers to a 300s `await_result` timeout.
+        """
         if self.governor.snapshot().get("estop_active"):
             return {"acted": False, "reason": "estop"}
         goal = payload.get("goal") or {}
@@ -1285,167 +2159,279 @@ class ModularGatewayRuntime:
         if not title:
             return {"acted": False}
         item_kind = str(goal.get("_item_kind") or "goal")
+        goal_id = str(goal.get("goal_id") or goal.get("card_id") or title[:40])
         domain = str(goal.get("domain") or "general")
         notes = str(goal.get("notes") or "")
+
+        # Keep up to 2 autonomous workers running in parallel on distinct items (leaving 2 pool slots for owner chat).
+        running_agents = [
+            a for a in self.subagents.list_agents(include_completed=False, limit=24)
+            if a.get("status") == "running"
+        ]
+        if any(str(a.get("goal_id") or "") == goal_id for a in running_agents):
+            return {"acted": False, "reason": "already_running"}
+        running_auto = [a for a in running_agents if a.get("is_autonomous")]
+        if len(running_auto) >= 2:
+            return {"acted": False, "reason": "workers_busy"}
+
         init_cfg = self.initiative.get_config()
-        auto_mode = str(init_cfg.get("auto_goal_mode") or "balanced").strip().lower()
+        auto_mode = str(init_cfg.get("auto_goal_mode") or "proactive").strip().lower()
         owner_autonomy = self.authorized_grants.get_settings().owner_autonomy
         allow_writes = owner_autonomy and auto_mode in ("proactive", "balanced")
         child_profile = SandboxProfile(
             workspace=self.workspace,
-            allow_network=False,
+            allow_network=allow_writes,
             read_only_default=not allow_writes,
         )
-        loop = self._build_subagent_loop(
-            f"auto_goal_{uuid.uuid4().hex[:6]}",
-            "autonomous_worker",
-            child_profile,
-            is_autonomous=True,
-        )
         fleet_aliases = [str(h.get("alias")) for h in self.remote_hosts.list_public() if h.get("enabled")]
-        fleet_line = f"Authorized SSH fleet hosts: {', '.join(fleet_aliases)}." if fleet_aliases else "No remote SSH hosts registered."
-        standing_line = self.authorized_grants.active_standing_summary()
+        fleet_line = f"SSH hosts available: {', '.join(fleet_aliases)}." if fleet_aliases else "SSH hosts: none."
+        dossier_block = self.dossiers.render_prompt_block(goal_id, title=title, domain=domain)
         if allow_writes:
             directive = (
-                "STAGE-FIRST, ZERO-DOWNTIME EXECUTION (Tier 1/2 reversible work only):\n"
-                "- Do ONE concrete, verifiable unit of progress now (edit/write local workspace or scratch files, run tests/builds, "
-                "run read-only or approved fleet/NAS checks via remote_exec, update Work Board progress, or stage a ready-to-approve draft).\n"
-                "- NEVER repeat a no-op 'read-only check complete' if nothing changed.\n"
-                "- NEVER perform irreversible external sends, public publishing, permanent deletes, or spending over cap.\n"
-                "- If the next step genuinely requires an owner decision or Tier-3 approval, start your reply with "
-                "'NEEDS_OWNER_DECISION:' and state the exact 1-line decision needed.\n"
-                "- Otherwise summarize the concrete artifact/change/finding achieved and the next unblocked step in <= 4 sentences."
+                "RULES:\n"
+                "1. DO REAL WORK NOW — edit code, run the build/test/render, pull the model, fix the bug. "
+                "Do NOT waste steps re-checking environment/hardware facts already listed above.\n"
+                "2. Start IMMEDIATELY on `EXACT NEXT ACTION` (or the highest-impact unblocked concrete step) and execute it end-to-end.\n"
+                "3. Keep external sends, public posts, permanent deletes, and spending > cap approval-gated. "
+                "Everything local/SSH/reversible: JUST EXECUTE IT.\n"
+                "4. Never write Windows drive paths (D:\\...) on macOS — use `remote_exec` for Windows SSH hosts.\n"
+                "5. If genuinely blocked on an owner decision, start with `NEEDS_OWNER_DECISION: <1-line question>`.\n"
+                "6. Start your reply with ONE bold sentence stating what you ACTUALLY BUILT, RAN, OR CHANGED "
+                "(never open with 'Progress report' or 'Verified this turn'). End with compact lines:\n"
+                "   FACT: <newly verified durable fact>\n"
+                "   FAILED: <failed approach + root cause, if any>\n"
+                "   ARTIFACT: <file path, render, or job ID created>\n"
+                "   NEXT: <exact next concrete command or edit>"
             )
-            step_budget = 12
+            step_budget = 20
         else:
             directive = (
-                "Do ONE concise, concrete, read-only step (inspect workspace/memory/status) "
-                "and summarize the next action in <= 3 sentences. Start with 'NEEDS_OWNER_DECISION:' if blocked."
+                "Do ONE concrete read-only step and summarize the exact next action in <= 3 sentences. "
+                "Start with 'NEEDS_OWNER_DECISION:' if blocked."
             )
-            step_budget = 4
+            step_budget = 6
         prompt = (
-            f"Autonomous downtime execution on {item_kind} [{domain}] (priority P{goal.get('priority', 2)}): {title}\n"
-            f"Previous notes: {notes[:600] or '(none)'}\n"
-            f"{fleet_line}\n"
-            f"{standing_line}\n\n"
+            f"TASK [{domain} · P{goal.get('priority', 2)}]: {title}\n"
+            f"{(dossier_block + chr(10)) if dossier_block else ''}"
+            f"Previous note: {notes[:400] or '(none)'}\n"
+            f"{fleet_line}\n\n"
             f"{directive}"
         )
-        res = loop.run_turn(prompt, max_steps=step_budget)
-        summary = str(res.get("content") or "").strip()[:800]
-        if not summary:
-            return {"acted": False}
-        steps_used = int(res.get("steps") or 0)
-        needs_decision = summary.upper().startswith("NEEDS_OWNER_DECISION:") or "NEEDS_OWNER_DECISION:" in summary.upper()
-        looks_noop = bool(re.search(r"\b(?:read-only check complete|re-inspection passed|still intact|no writes made)\b", summary, re.IGNORECASE))
-        looks_blocked_or_error = bool(
-            re.search(
-                r"\b(?:blocked|not found|does not exist|no such file|unable to|failed to|cannot proceed|missing path|permission denied|error:)\b",
-                summary,
-                re.IGNORECASE,
-            )
-        )
-        prev_cp = dict(goal.get("checkpoint") or {})
-        overlap = text_overlap_ratio(notes, summary)
-        stagnant_streak = int(prev_cp.get("stagnant_streak") or 0)
-        if needs_decision or looks_blocked_or_error or (notes and overlap >= 0.55) or (looks_noop and steps_used <= 2):
-            stagnant_streak += 1
-        else:
-            stagnant_streak = 0
+        t0 = time.monotonic()
 
-        if needs_decision or stagnant_streak >= 2:
-            # Break Groundhog Day loops immediately: park this item so the next unblocked goal/card runs!
-            if item_kind == "board_card" and goal.get("card_id"):
-                try:
-                    existing_tags = list(goal.get("tags") or [])
-                    if "needs-decision" not in existing_tags:
-                        existing_tags.append("needs-decision")
-                    self.board.update_card(
-                        str(goal["card_id"]),
-                        tags=existing_tags,
-                        notes=f"{notes[:400]}\n\n[Parked for owner decision]\n{summary}".strip(),
-                    )
-                except Exception:  # noqa: BLE001
-                    pass
-            else:
-                self.learning.upsert_goal(
-                    goal_id=goal.get("goal_id"),
-                    domain=domain,
-                    title=title,
-                    status="paused",
-                    priority=int(goal.get("priority") or 2),
-                    checkpoint={
-                        **prev_cp,
-                        "last_auto_at": time.time(),
-                        "stagnant_streak": stagnant_streak,
-                        "needs_owner_decision": True,
-                        "verdict": "needs_decision" if needs_decision else "stagnated_escalated",
-                    },
-                    notes=summary,
-                )
-                try:
-                    self.board.create_card(
-                        title=f"[Goal Needs Decision] {title[:140]}",
-                        column="todo",
-                        priority=int(goal.get("priority") or 2),
-                        tags=["autonomous-goal", "needs-decision", domain[:30]],
-                        notes=(
-                            f"Parked automatically ({'owner decision requested' if needs_decision else f'stagnant {stagnant_streak}x, {round(overlap * 100)}% overlap'}).\n"
-                            f"Latest update:\n{summary}"
-                        ),
-                    )
-                except Exception:  # noqa: BLE001
-                    pass
-            if needs_decision and not looks_blocked_or_error:
-                self._post_proactive_chat_briefing(
-                    f"Decision queued · {title[:70]}",
-                    f"{summary}\n\n*(Parked this item and continuing on other unblocked work in the meantime.)*",
-                    urgent=False,
-                )
-            return {
-                "acted": False,
-                "reason": "goal_stagnated_escalated",
-                "goal_id": goal.get("goal_id"),
-                "summary": f"Parked '{title[:80]}' for owner decision and queued in Decision Digest.",
-            }
-
-        # Persist concrete progress
-        if item_kind == "board_card" and goal.get("card_id"):
+        def _finalize_autonomous_worker(result: Mapping[str, Any]) -> None:
             try:
-                self.board.update_card(
-                    str(goal["card_id"]),
-                    column="in_progress",
-                    notes=f"{notes[:500]}\n\n[Autonomous progress]\n{summary}".strip(),
+                res = dict(result or {})
+                elapsed_ms = int((time.monotonic() - t0) * 1000)
+                bg_model = self._background_model(is_autonomous=True)
+                bg_model_id = getattr(
+                    getattr(bg_model, "primary", bg_model),
+                    "model_id",
+                    getattr(bg_model, "name", "autonomous"),
                 )
+                self._record_turn_telemetry(
+                    model_id=str(bg_model_id),
+                    prompt=prompt[:400],
+                    result=res,
+                    elapsed_ms=elapsed_ms,
+                )
+                full_content = str(res.get("content") or "").strip()
+                if not full_content:
+                    return
+                summary = full_content[:1200]
+                # Parse dossier directives on FULL untruncated content BEFORE slicing for display!
+                self.dossiers.record_run(goal_id, title=title, domain=domain, summary=full_content)
+                ev = self._extract_turn_evidence(res, model_id=str(bg_model_id))
+                steps_used = int(res.get("steps") or 0)
+                needs_decision = (
+                    full_content.upper().startswith("NEEDS_OWNER_DECISION:")
+                    or "NEEDS_OWNER_DECISION:" in full_content.upper()
+                )
+                looks_noop = bool(
+                    re.search(
+                        r"\b(?:read-only check complete|re-inspection passed|still intact|no writes made)\b",
+                        full_content,
+                        re.IGNORECASE,
+                    )
+                )
+                # Only flag real blockers/errors (avoid false positives on "fixed the error", "0 errors", "no failed tests")
+                looks_blocked_or_error = bool(
+                    re.search(
+                        r"(?<!no\s)(?<!zero\s)(?<!0\s)(?<!without\s)(?<!fixed\s)(?<!fixed the\s)\b(?:blocked|cannot proceed|unable to|failed to|permission denied|missing path)\b",
+                        summary,
+                        re.IGNORECASE,
+                    )
+                )
+                now_ts = time.time()
+                prev_cp = dict(goal.get("checkpoint") or {})
+                burst_ts = [
+                    float(ts) for ts in (prev_cp.get("burst_timestamps_24h") or [])
+                    if isinstance(ts, (int, float)) and (now_ts - float(ts)) < 86400.0
+                ]
+                burst_ts.append(now_ts)
+                overlap = text_overlap_ratio(notes, summary)
+                stagnant_streak = int(prev_cp.get("stagnant_streak") or 0)
+                readonly_no_progress = bool(ev.readonly_poll_only and not ev.artifacts)
+                if (
+                    needs_decision
+                    or looks_blocked_or_error
+                    or readonly_no_progress
+                    or (notes and overlap >= 0.55)
+                    or (looks_noop and steps_used <= 2)
+                ):
+                    stagnant_streak += 1
+                else:
+                    stagnant_streak = 0
+
+                backoff_s = (300.0, 900.0, 2700.0)[min(stagnant_streak - 1, 2)] if stagnant_streak > 0 else 0.0
+                next_eligible_at = (now_ts + backoff_s) if backoff_s > 0.0 else 0.0
+
+                if needs_decision or stagnant_streak >= 2:
+                    if item_kind == "board_card" and goal.get("card_id"):
+                        try:
+                            existing_tags = list(goal.get("tags") or [])
+                            if "needs-decision" not in existing_tags:
+                                existing_tags.append("needs-decision")
+                            self.board.update_card(
+                                str(goal["card_id"]),
+                                tags=existing_tags,
+                                notes=f"{notes[:400]}\n\n[Parked for owner decision]\n{summary}".strip(),
+                            )
+                        except Exception:  # noqa: BLE001
+                            pass
+                    else:
+                        self.learning.upsert_goal(
+                            goal_id=goal.get("goal_id"),
+                            domain=domain,
+                            title=title,
+                            status="paused",
+                            priority=int(goal.get("priority") or 2),
+                            checkpoint={
+                                **prev_cp,
+                                "last_auto_at": now_ts,
+                                "stagnant_streak": stagnant_streak,
+                                "next_eligible_at": next_eligible_at,
+                                "burst_timestamps_24h": burst_ts[-24:],
+                                "needs_owner_decision": True,
+                                "verdict": "needs_decision" if needs_decision else "stagnated_escalated",
+                            },
+                            notes=summary,
+                        )
+                        self._on_goal_status_changed(goal.get("goal_id"), "paused")
+                        try:
+                            self.board.create_card(
+                                title=f"[Goal Needs Decision] {title[:140]}",
+                                column="todo",
+                                priority=int(goal.get("priority") or 2),
+                                tags=["autonomous-goal", "needs-decision", domain[:30]],
+                                notes=(
+                                    f"Parked automatically ({'owner decision requested' if needs_decision else f'stagnant {stagnant_streak}x, {round(overlap * 100)}% overlap'}).\n"
+                                    f"Latest update:\n{summary}"
+                                ),
+                            )
+                        except Exception:  # noqa: BLE001
+                            pass
+                    self.initiative.record_action(
+                        kind="goal_escalated",
+                        status="escalated",
+                        reason=f"stagnant_goal:{title[:80]}",
+                        summary=f"Parked '{title[:80]}' for owner decision.",
+                        detail={"goal_id": goal_id, "steps_used": steps_used, "summary": summary[:600]},
+                    )
+                    if needs_decision and not looks_blocked_or_error:
+                        self._post_proactive_chat_briefing(
+                            f"Decision queued · {title[:70]}",
+                            f"{summary}\n\n*(Parked this item and continuing on other unblocked work in the meantime.)*",
+                            urgent=False,
+                        )
+                    return
+
+                if item_kind == "board_card" and goal.get("card_id"):
+                    try:
+                        self.board.update_card(
+                            str(goal["card_id"]),
+                            column="in_progress",
+                            notes=f"{notes[:500]}\n\n[Autonomous progress]\n{summary}".strip(),
+                        )
+                    except Exception:  # noqa: BLE001
+                        pass
+                else:
+                    fresh_goal = next(
+                        (x for x in self.learning.list_goals(status=None) if x.goal_id == goal.get("goal_id")),
+                        None,
+                    )
+                    effective_status = str(
+                        (fresh_goal.status if fresh_goal is not None else goal.get("status")) or "active"
+                    )
+                    self.learning.upsert_goal(
+                        goal_id=goal.get("goal_id"),
+                        domain=domain,
+                        title=title,
+                        status=effective_status,
+                        priority=int((fresh_goal.priority if fresh_goal is not None else goal.get("priority")) or 2),
+                        checkpoint={
+                            **prev_cp,
+                            "last_auto_at": now_ts,
+                            "stagnant_streak": stagnant_streak,
+                            "next_eligible_at": next_eligible_at,
+                            "burst_timestamps_24h": burst_ts[-24:],
+                            "steps_used": steps_used,
+                            "mutating_tool_calls": ev.mutating_tool_calls,
+                            "verdict": res.get("verdict"),
+                        },
+                        notes=summary,
+                    )
+                    if effective_status in ("paused", "completed"):
+                        self._on_goal_status_changed(goal.get("goal_id"), effective_status)
+                self.initiative.record_action(
+                    kind="goal_completed",
+                    status="completed",
+                    reason=f"active_goal:{title[:80]}",
+                    summary=summary,
+                    detail={
+                        "goal_id": goal_id,
+                        "item_kind": item_kind,
+                        "steps_used": steps_used,
+                        "elapsed_ms": elapsed_ms,
+                    },
+                )
+                if allow_writes and steps_used >= 2 and not looks_noop and not looks_blocked_or_error:
+                    self._post_proactive_chat_briefing(
+                        f"Autonomous progress · {title[:70]}",
+                        summary,
+                        urgent=False,
+                    )
             except Exception:  # noqa: BLE001
                 pass
-        else:
-            self.learning.upsert_goal(
-                goal_id=goal.get("goal_id"),
-                domain=domain,
-                title=title,
-                status=str(goal.get("status") or "active"),
-                priority=int(goal.get("priority") or 2),
-                checkpoint={
-                    **prev_cp,
-                    "last_auto_at": time.time(),
-                    "stagnant_streak": 0,
-                    "steps_used": steps_used,
-                    "verdict": res.get("verdict"),
-                },
-                notes=summary,
-            )
-        if allow_writes and steps_used >= 2 and not looks_noop and not looks_blocked_or_error:
-            self._post_proactive_chat_briefing(
-                f"Autonomous progress · {title[:70]}",
-                summary,
-                urgent=False,
-            )
+
+        agent_id = self.subagents.spawn(
+            prompt,
+            role="autonomous_worker",
+            parent_profile=child_profile,
+            requested_profile=child_profile,
+            depth=1,
+            parent_id=AGENT_SESSION_ID,
+            max_steps=step_budget,
+            goal_id=goal_id,
+            title=title,
+            is_autonomous=True,
+            on_complete=_finalize_autonomous_worker,
+        )
+        self._subagent_meta[agent_id] = {
+            "agent_id": agent_id,
+            "role": "autonomous_worker",
+            "goal_id": goal_id,
+            "read_only": not allow_writes,
+            "task": f"[{domain}] {title[:180]}",
+            "started_at": time.time(),
+        }
         return {
             "acted": True,
-            "goal_id": goal.get("goal_id"),
+            "spawned": True,
+            "agent_id": agent_id,
+            "goal_id": goal_id,
             "item_kind": item_kind,
-            "steps_used": steps_used,
-            "summary": summary,
+            "summary": f"Dispatched worker on: {title[:120]}",
         }
 
     def _autonomous_minecraft_step(self, _payload: dict[str, Any]) -> dict[str, Any]:
@@ -1685,21 +2671,76 @@ class ModularGatewayRuntime:
         *,
         is_autonomous: bool = False,
     ) -> AgentLoop:
-        """Build an isolated child AgentLoop inheriting PolicyEngine, E-Stop, and intersected sandbox."""
+        """Build an isolated child AgentLoop inheriting PolicyEngine, E-Stop, Standing Grants, and two-way mailbox."""
         child_tools = ToolRegistry(
             workspace=effective_profile.workspace if effective_profile is not None else self.workspace,
             policy=self.policy,
             sandbox=self.sandbox,
             autonomy_mode=self._autonomy_mode,
+            approval_handler=self._request_tool_approval,
         )
         read_only_child = bool(effective_profile and effective_profile.read_only_default)
-        excluded = self._AUTONOMOUS_EXCLUDED_TOOLS if is_autonomous else frozenset({"delegate_task", "delegate_status", "propose_scheduled_job"})
+        excluded = (
+            self._AUTONOMOUS_EXCLUDED_TOOLS
+            | {"message_subagent", "dispatch_autonomous_work", "coordinate_bots", "task_board_add", "create_worker"}
+            if is_autonomous
+            else frozenset({
+                "delegate_task", "delegate_status", "message_subagent", "dispatch_autonomous_work",
+                "propose_scheduled_job", "coordinate_bots", "task_board_add", "create_worker",
+            })
+        )
         for name, spec in self.tools._tools.items():  # noqa: SLF001
             if name in excluded:
                 continue
             if read_only_child and not spec.read_only:
                 continue
             child_tools.register(spec)
+
+        # Two-way Grok-Bot-style parent reporting tool for live subagents
+        def _report_to_parent(args: Mapping[str, Any]) -> ToolResult:
+            msg = str(args.get("message") or "").strip()[:1200]
+            status = str(args.get("status") or "progress").strip().lower()
+            if not msg:
+                return ToolResult("report_to_parent", False, error="message is required")
+            rec = self.subagents.get_agent(child_id) or {}
+            recipient = str(rec.get("parent_id") or AGENT_SESSION_ID)
+            res = self.subagents.send_message(child_id, recipient, f"[{status}] {msg}", kind=f"subagent_{status}")
+            self._append_agent_session(
+                f"@{role}",
+                f"[{status}] {msg}",
+                kind=f"subagent_{status}",
+                meta={"agent_id": child_id, "role": role},
+            )
+            self.global_bus.publish(
+                "subagent.report",
+                {"agent_id": child_id, "role": role, "status": status, "message": msg[:300]},
+            )
+            return ToolResult("report_to_parent", True, output=json.dumps(res, ensure_ascii=False))
+
+        child_tools.register(
+            ToolSpec(
+                name="report_to_parent",
+                description="Push a live progress milestone, artifact, or blocker message back to the parent coordinator mid-run.",
+                schema={
+                    "type": "object",
+                    "properties": {
+                        "message": {"type": "string", "description": "Concise update or blocker for Jaeger/owner."},
+                        "status": {"type": "string", "enum": ["progress", "milestone", "blocked", "done"], "default": "progress"},
+                    },
+                    "required": ["message"],
+                },
+                handler=_report_to_parent,
+                read_only=True,
+                tier="read_only",
+                source="jaeger-orchestration",
+            )
+        )
+        spec_bot = self.bot_roster.get(role)
+        role_intro = (
+            spec_bot.instructions
+            if spec_bot is not None and spec_bot.instructions
+            else f"You are a focused {role} worker subagent ({child_id}) working for Jaeger."
+        )
         return AgentLoop(
             model=self._background_model(is_autonomous=is_autonomous),
             tools=child_tools,
@@ -1709,9 +2750,11 @@ class ModularGatewayRuntime:
             session_id=child_id,
             name=f"jaeger_subagent:{role}",
             system_prompt=(
-                f"You are a focused {role} helper subagent working for Jaeger. "
-                "Complete the assigned subtask cleanly using your available tools and return a concise, "
-                "evidence-backed result with zero filler."
+                f"{role_intro} (Worker ID: {child_id})\n"
+                "Complete your assigned task end-to-end using your tools, settle Task Board items with "
+                "`task_board_update` (`done`, `later`, `ask`, or `failed`), use `report_to_parent` for major "
+                "mid-run milestones, honor any live `[Message from ...]` steering messages immediately, "
+                "and return a concise, evidence-backed result with zero filler."
             ),
         )
 
@@ -1719,56 +2762,190 @@ class ModularGatewayRuntime:
         self,
         *,
         task: str,
-        role: str = "researcher",
-        read_only: bool = True,
-        wait: bool = True,
+        role: str = "worker",
+        read_only: bool = False,
+        wait: bool = False,
         timeout_s: float = 90.0,
+        max_steps: int = 28,
+        goal_id: str = "",
+        title: str = "",
     ) -> dict[str, Any]:
         if self.governor.snapshot().get("estop_active"):
             raise RuntimeError("Subagent delegation blocked while E-Stop is active.")
         clean_task = (task or "").strip()
         if not clean_task or len(clean_task) > 12_000:
             raise ValueError("task must be 1-12000 characters")
-        clean_role = re.sub(r"[^a-z0-9_-]+", "_", (role or "researcher").strip().lower())[:32] or "researcher"
-        parent_id = _TRUSTED_SUPERVISED_SESSION.get() or MAIN_CHAT_SESSION_ID
-        parent_profile = SandboxProfile(workspace=self.workspace, allow_network=False)
+        clean_role = re.sub(r"[^a-z0-9_-]+", "_", (role or "worker").strip().lower())[:32] or "worker"
+        parent_id = AGENT_SESSION_ID
+        allow_net = not bool(read_only)
+        parent_profile = SandboxProfile(workspace=self.workspace, allow_network=allow_net)
         requested_profile = SandboxProfile(
             workspace=self.workspace,
-            allow_network=False,
+            allow_network=allow_net,
             read_only_default=bool(read_only),
         )
+        dossier_block = self.dossiers.render_prompt_block(goal_id) if goal_id else ""
+        full_task = f"{dossier_block}\n\n{clean_task}".strip() if dossier_block else clean_task
+
+        def _on_done(result: Mapping[str, Any]) -> None:
+            if goal_id:
+                summary = str(result.get("content") or "").strip()[:1200]
+                if summary:
+                    self.dossiers.record_run(goal_id, summary=summary)
+
         agent_id = self.subagents.spawn(
-            clean_task,
+            full_task,
             role=clean_role,
             parent_profile=parent_profile,
             requested_profile=requested_profile,
             depth=1,
             parent_id=parent_id,
+            max_steps=max(4, min(int(max_steps), 40)),
+            goal_id=goal_id,
+            title=title or clean_task.splitlines()[0][:140],
+            is_autonomous=False,
+            on_complete=_on_done,
         )
         self._subagent_meta[agent_id] = {
             "agent_id": agent_id,
             "role": clean_role,
+            "goal_id": goal_id,
             "read_only": bool(read_only),
             "task": clean_task[:240],
             "started_at": time.time(),
         }
         self.global_bus.publish(
             "subagent.spawned",
-            {"agent_id": agent_id, "role": clean_role, "read_only": bool(read_only), "task": clean_task[:120]},
+            {"agent_id": agent_id, "role": clean_role, "goal_id": goal_id, "read_only": bool(read_only), "task": clean_task[:120]},
         )
         if not wait:
-            return {"agent_id": agent_id, "role": clean_role, "status": "running"}
+            return {
+                "agent_id": agent_id,
+                "role": clean_role,
+                "goal_id": goal_id,
+                "status": "running",
+                "message": f"Background worker {agent_id} spawned. Use message_subagent to steer it or delegate_status to check/receive its updates.",
+            }
         res = self.subagents.await_result(agent_id, timeout=max(1.0, min(float(timeout_s), 180.0)))
         return {
             "agent_id": agent_id,
             "role": clean_role,
+            "goal_id": goal_id,
             "status": "completed",
             "verdict": res.get("verdict"),
             "steps": res.get("steps"),
             "content": str(res.get("content") or ""),
         }
 
-    def _delegate_status(self, *, agent_id: str | None = None, wait: bool = False, timeout_s: float = 30.0) -> dict[str, Any]:
+    def _message_subagent(
+        self,
+        *,
+        agent_id: str,
+        message: str,
+        kind: str = "steer",
+    ) -> dict[str, Any]:
+        """Send a live mid-run steering instruction or abort message to an active subagent."""
+        aid = str(agent_id or "").strip()
+        if not aid:
+            raise ValueError("agent_id is required")
+        sender = AGENT_SESSION_ID
+        clean_kind = str(kind or "steer").strip().lower()
+        if clean_kind not in ("steer", "instruction", "abort"):
+            clean_kind = "steer"
+        if clean_kind == "abort":
+            cancelled = self.subagents.cancel(aid, reason=message or "Cancelled by Jaeger")
+            self._append_agent_session("chief", f"Cancelled `{aid}`: {message or 'Stopped'}", kind="abort", meta={"agent_id": aid})
+            return {"ok": cancelled, "agent_id": aid, "kind": "abort", "cancelled": cancelled}
+        self._append_agent_session("chief", f"Steered `{aid}`: {message[:400]}", kind=clean_kind, meta={"agent_id": aid})
+        return self.subagents.send_message(sender, aid, message, kind=clean_kind)
+
+    def _dispatch_autonomous_work(
+        self,
+        *,
+        task: str = "",
+        goal_id: str = "",
+        card_id: str = "",
+        priority: int = 1,
+        role: str = "autonomous_worker",
+    ) -> dict[str, Any]:
+        """Instant 'Go Work' handoff: activate/prioritize a goal or Work Board card and launch a live
+        background subagent worker immediately (zero 5-minute cooldown wait)."""
+        if self.governor.snapshot().get("estop_active"):
+            raise RuntimeError("Autonomous dispatch blocked while E-Stop is active.")
+        target_gid = str(goal_id or "").strip()
+        resolved_title = str(task or "").strip()
+        resolved_domain = "general"
+
+        if card_id and not resolved_title:
+            try:
+                cols = self.board.columns() if hasattr(self.board, "columns") else {}
+                for col_cards in cols.values():
+                    for c in col_cards:
+                        if str(c.get("card_id") or "") == str(card_id):
+                            resolved_title = str(c.get("title") or "").strip()
+                            notes = str(c.get("notes") or "").strip()
+                            if notes:
+                                resolved_title = f"{resolved_title}\nNotes: {notes[:500]}"
+                            target_gid = target_gid or f"card:{card_id}"
+                            self.board.update_card(str(card_id), column="in_progress", priority=max(1, min(int(priority), 3)))
+                            break
+            except Exception:  # noqa: BLE001
+                pass
+
+        if target_gid and not resolved_title:
+            for g in self.learning.list_goals(status=None):
+                if g.goal_id == target_gid:
+                    resolved_title = g.title
+                    resolved_domain = g.domain
+                    self.learning.upsert_goal(
+                        goal_id=g.goal_id,
+                        domain=g.domain,
+                        title=g.title,
+                        status="active",
+                        priority=max(1, min(int(priority), 3)),
+                        checkpoint={**dict(g.checkpoint or {}), "last_owner_touch_at": time.time()},
+                        notes=g.notes,
+                    )
+                    break
+
+        if not resolved_title:
+            raise ValueError("Provide task, goal_id, or card_id to dispatch autonomous work.")
+
+        if not target_gid:
+            g = self.learning.upsert_goal(
+                domain=resolved_domain,
+                title=resolved_title.splitlines()[0][:140],
+                status="active",
+                priority=max(1, min(int(priority), 3)),
+                checkpoint={"source": "owner_dispatch", "last_owner_touch_at": time.time()},
+                notes=resolved_title[:500],
+            )
+            target_gid = g.goal_id
+
+        res = self._delegate_task(
+            task=(
+                f"Immediate autonomous work dispatch for [{target_gid}]:\n{resolved_title}\n\n"
+                "Execute concrete, reversible Tier 1/2 work now (code, builds, tests, fleet SSH, downloads, renders, Work Board updates). "
+                "Update the dossier with FACT / FAILED / ARTIFACT / NEXT lines and call `report_to_parent` when you hit major milestones."
+            ),
+            role=role,
+            read_only=False,
+            wait=False,
+            max_steps=28,
+            goal_id=target_gid,
+            title=resolved_title.splitlines()[0][:140],
+        )
+        return {"ok": True, "dispatched": True, "goal_id": target_gid, **res}
+
+    def _delegate_status(
+        self,
+        *,
+        agent_id: str | None = None,
+        wait: bool = False,
+        timeout_s: float = 30.0,
+        drain_inbox: bool = True,
+    ) -> dict[str, Any]:
+        inbox = self.subagents.drain_messages(AGENT_SESSION_ID) if drain_inbox else []
         if agent_id:
             if wait:
                 res = self.subagents.await_result(agent_id, timeout=max(1.0, min(float(timeout_s), 180.0)))
@@ -1778,24 +2955,26 @@ class ModularGatewayRuntime:
                     "verdict": res.get("verdict"),
                     "steps": res.get("steps"),
                     "content": str(res.get("content") or ""),
+                    "inbox": inbox,
                 }
+            rec = self.subagents.get_agent(agent_id)
+            if rec is not None:
+                return {**rec, "inbox": inbox}
             fut = self.subagents._futures.get(agent_id)  # noqa: SLF001
             if fut is None:
                 raise KeyError(f"Unknown subagent id: {agent_id!r}")
             if not fut.done():
-                return {**self._subagent_meta.get(agent_id, {"agent_id": agent_id}), "status": "running"}
+                return {**self._subagent_meta.get(agent_id, {"agent_id": agent_id}), "status": "running", "inbox": inbox}
             res = fut.result()
             return {
                 **self._subagent_meta.get(agent_id, {"agent_id": agent_id}),
                 "status": "completed",
                 "verdict": res.get("verdict"),
                 "content": str(res.get("content") or ""),
+                "inbox": inbox,
             }
-        items: list[dict[str, Any]] = []
-        for aid, meta in list(self._subagent_meta.items())[-20:]:
-            fut = self.subagents._futures.get(aid)  # noqa: SLF001
-            items.append({**meta, "status": "completed" if (fut and fut.done()) else "running"})
-        return {"subagents": items, "count": len(items)}
+        items = self.subagents.list_agents(include_completed=True, limit=20)
+        return {"subagents": items, "count": len(items), "inbox": inbox}
 
     @staticmethod
     def _scan_scheduled_prompt(prompt: str) -> str | None:
@@ -2181,22 +3360,105 @@ class ModularGatewayRuntime:
             ),
         }
 
-    def _request_tool_approval(self, proposal: Any, verdict: Any) -> bool:
-        """Blocking gateway approval wait (hermes-agent tools/approval_gateway_wait.py pattern).
+    _STANDING_SAFE_DEV_CMD_RE = re.compile(
+        r"\b(?:uv|pip|pip3|python|python3|pytest|git|hf|huggingface-cli|rapid-mlx|mlx|ollama\s+pull|ffmpeg|ffprobe|npm|npx|brew|yt-dlp)\b",
+        re.IGNORECASE,
+    )
 
-        Emits `approval.requested` into the active chat session, blocks on a per-approval
-        threading.Event until the owner clicks Approve or Deny (or E-Stop / timeout), and
-        lets the tool execute immediately upon approval.
-        """
-        turn_ctx = _ACTIVE_TURN_CONTEXT.get()
-        if turn_ctx is None:
+    def _has_live_ui(self) -> bool:
+        """True when Nexus/WebUI has an active SSE reader or polled /v1/approvals within the last 30s."""
+        return bool(
+            self.hub.has_waiters(recent_s=30.0)
+            or getattr(self.global_bus, "_subscribers", None)
+            or (self._last_ui_approval_poll_at > 0.0 and (time.monotonic() - self._last_ui_approval_poll_at) < 30.0)
+        )
+
+    def _note_ui_approval_poll(self) -> None:
+        self._last_ui_approval_poll_at = time.monotonic()
+
+    def _standing_grant_auto_approves(self, proposal: Any) -> bool:
+        """True when owner allowlist, Full Access mode, or active Standing Grants authorize this action."""
+        if self.governor.snapshot().get("estop_active"):
             return False
-        session_id, generation = turn_ctx
+        tool_name = str(getattr(proposal, "tool_name", "") or "")
+        tier = str(getattr(proposal, "tier", "") or "")
+        args = dict(getattr(proposal, "arguments", {}) or {})
+
+        # Hard non-overridable guard: catastrophic root/home wipes or secret stores NEVER auto-approve
+        if is_catastrophic_action(tool_name, args):
+            return False
+
+        # 1. Owner's explicit "Always allow" rules (`~/.jaeger/permission_rules.json`)
+        if self.permission_rules.matches(tool_name, args) is not None:
+            return True
+
+        # 2. Owner Full Access mode: PolicyEngine already hard-DENIED evasion/secret-store/untrusted actors;
+        #    auto-approve non-catastrophic local & fleet actions (keep external sends/publishing/spending gated).
+        if self._autonomy_mode == AutonomyMode.FULL_ACCESS and not is_external_effect_tool(tool_name, tier):
+            return True
+
+        # 3. Approve-for-me (`workspace_sandbox`): honor enabled owner Standing Grants for reversible dev/fleet work
+        if not self.authorized_grants.get_settings().owner_autonomy:
+            return False
+        if tool_name == "remote_exec" and self.authorized_grants.has_standing_grant("fleet_compute"):
+            cmd = str(args.get("command") or "").strip()
+            if cmd and not is_catastrophic_action(tool_name, args):
+                reason = shell_command_reason(cmd)
+                # Allow non-destructive fleet commands (including multi-line/quoted scripts that trip shlex)
+                if reason is None or "unparseable shell syntax" in reason:
+                    return True
+            return False
+        if tool_name != "shell" or tier != "write_local":
+            return False
+        cmd = str(args.get("command") or "").strip()
+        if not cmd:
+            return False
+        reason = shell_command_reason(cmd)
+        if reason is not None and "unparseable shell syntax" not in reason:
+            return False
+        if not self._STANDING_SAFE_DEV_CMD_RE.search(cmd):
+            return False
+        for scope in ("workspace_feature_dev", "local_pkg_and_model_pulls", "fleet_compute", "local_staging"):
+            if self.authorized_grants.has_standing_grant(scope):
+                return True
+        return False
+
+    def _request_tool_approval(self, proposal: Any, verdict: Any) -> bool:
+        """Modern non-dropping approval gate (OpenMausBot / Claude Code pattern).
+
+        1. Checks persistent Always-Allow rules, Full Access mode, and active Standing Grants first.
+        2. Routes both interactive AND background subagent approvals directly to Main Chat when a UI is attached.
+        3. Pushes `approval.requested` immediately over SSE and waits a real human window (300s) instead of 2s.
+        """
+        if self._standing_grant_auto_approves(proposal):
+            return True
+        has_ui_listener = self._has_live_ui()
+        turn_ctx = _ACTIVE_TURN_CONTEXT.get()
+        from_worker = False
+        if turn_ctx is None:
+            # Background specialist / autonomous worker: route to Main Chat if a live UI is present!
+            if not has_ui_listener:
+                return False
+            session_id = MAIN_CHAT_SESSION_ID
+            generation = 0
+            from_worker = True
+        else:
+            session_id, generation = turn_ctx
+            # If an internal agent session asks for approval while UI is live, surface it in Main Chat too
+            if session_id == AGENT_SESSION_ID and has_ui_listener:
+                session_id = MAIN_CHAT_SESSION_ID
+                generation = 0
+                from_worker = True
+
         tool_name = str(getattr(proposal, "tool_name", "tool") or "tool")
         args = dict(getattr(proposal, "arguments", {}) or {})
         preview = str(args.get("command") or args.get("path") or args.get("file_path") or args)[:280]
         reason = str(getattr(verdict, "reason", "Approval required") or "Approval required")
-        prompt_text = f"{reason}\nAction: {tool_name}({preview})"
+        prefix = "[Background worker] " if from_worker else ""
+        rule_pattern, rule_label = derive_permission_pattern(tool_name, args)
+        prompt_text = f"{prefix}{reason}\nAction: {tool_name}({preview})"
+        if session_id == MAIN_CHAT_SESSION_ID:
+            self.store.main_chat_session()
         row = self.store.create_approval(session_id, tool_name, prompt_text)
         aid = str(row["approval_id"])
 
@@ -2204,52 +3466,82 @@ class ModularGatewayRuntime:
         holder: list[str] = []
         with self._approval_waiters_lock:
             self._approval_waiters[aid] = (ev, holder)
+            self._approval_proposals[aid] = (tool_name, args)
 
-        self.hub.publish(
-            session_id,
-            "approval.requested",
-            {"approval_id": aid, "tool_name": tool_name, "prompt": prompt_text},
-            generation=generation,
-        )
-        self.global_bus.publish(
-            "approval.requested",
-            {"approval_id": aid, "session_id": session_id, "tool_name": tool_name, "prompt": prompt_text},
-        )
+        payload = {
+            "approval_id": aid,
+            "session_id": session_id,
+            "tool_name": tool_name,
+            "prompt": prompt_text,
+            "rule_pattern": rule_pattern,
+            "rule_label": rule_label,
+            "from_worker": from_worker,
+        }
+        try:
+            self.hub.publish(
+                session_id,
+                "approval.requested",
+                payload,
+                generation=generation,
+            )
+        except Exception:  # noqa: BLE001
+            try:
+                cur_gen = int(getattr(self.hub._stream, "current_generation", lambda _s: 0)(session_id) or 0)  # noqa: SLF001
+                self.hub.publish(session_id, "approval.requested", payload, generation=cur_gen)
+            except Exception:  # noqa: BLE001
+                pass
+        self.global_bus.publish("approval.requested", payload)
+
         env_timeout = os.environ.get("JAEGER_APPROVAL_TIMEOUT_S", "").strip()
         if env_timeout:
             timeout_s = max(0.5, float(env_timeout))
         else:
-            # When an interactive UI/SSE client is attached, wait up to 180s for the owner to click
-            # Approve/Deny. When running headless/unattended (cron, background, CLI with 0 SSE
-            # listeners), fail closed fast (2s) so the agent adapts instead of freezing for 3 minutes.
-            has_ui_listener = bool(
-                getattr(self.hub, "_subscribers", None)
-                or getattr(self.global_bus, "_subscribers", None)
-            )
-            timeout_s = 180.0 if has_ui_listener else 2.0
+            timeout_s = 300.0 if has_ui_listener else 2.5
         deadline = time.monotonic() + timeout_s
         mailbox = self.coordinator.get_active_mailbox(session_id)
         try:
             while time.monotonic() < deadline:
-                if mailbox is not None and mailbox.has_abort():
+                if not from_worker and mailbox is not None and mailbox.has_abort():
                     return False
                 if self.governor.snapshot().get("estop_active"):
                     return False
                 if ev.wait(timeout=0.5):
                     decision = holder[0] if holder else "denied"
-                    return decision in ("approve", "approved", "allow", "yes") and not (
-                        mailbox is not None and mailbox.has_abort())
+                    return decision in ("approve", "approved", "allow", "allow_always", "always", "yes") and not (
+                        not from_worker and mailbox is not None and mailbox.has_abort()
+                    )
             return False
         finally:
             with self._approval_waiters_lock:
                 self._approval_waiters.pop(aid, None)
+                self._approval_proposals.pop(aid, None)
             # Timeout and Stop invalidate an unanswered approval as well.
             if self.store.resolve_approval(aid, decision="deny", note="Approval window closed"):
                 self._notify_approval_resolved(aid, "denied", session_id)
 
     def _notify_approval_resolved(self, approval_id: str, decision: str, session_id: str = "") -> None:
-        """Wake any blocked tool call waiting on this approval, track Trust Ladder patterns, and publish SSE."""
-        if decision == "approved":
+        """Wake any blocked tool call waiting on this approval, save Always-Allow rule if chosen, and publish SSE."""
+        clean_dec = str(decision or "denied").strip().lower()
+        is_always = clean_dec in ("allow_always", "always")
+        is_approved = is_always or clean_dec in ("approve", "approved", "allow", "yes")
+        saved_rule: dict[str, Any] | None = None
+        if is_approved:
+            with self._approval_waiters_lock:
+                prop_info = self._approval_proposals.get(approval_id)
+            if is_always:
+                try:
+                    if prop_info is not None:
+                        t_name, t_args = prop_info
+                        saved_rule = self.permission_rules.add_rule(tool_name=t_name, arguments=t_args)
+                    else:
+                        rec = self.store.get_approval(approval_id) if hasattr(self.store, "get_approval") else None
+                        if isinstance(rec, Mapping):
+                            saved_rule = self.permission_rules.add_rule(
+                                tool_name=str(rec.get("tool_name") or "tool"),
+                                summary=str(rec.get("prompt") or "")[:140],
+                            )
+                except Exception:  # noqa: BLE001
+                    pass
             try:
                 rec = self.store.get_approval(approval_id) if hasattr(self.store, "get_approval") else None
                 if isinstance(rec, Mapping):
@@ -2266,20 +3558,29 @@ class ModularGatewayRuntime:
             if entry is not None:
                 ev, holder = entry
                 if not holder:
-                    holder.append(decision.lower())
+                    holder.append("approved" if is_approved else "denied")
                 ev.set()
+        resolved_payload: dict[str, Any] = {
+            "approval_id": approval_id,
+            "decision": "approved" if is_approved else "denied",
+            "always": is_always,
+        }
+        if saved_rule:
+            resolved_payload["rule"] = saved_rule
         if session_id:
             try:
+                cur_gen = int(getattr(self.hub._stream, "current_generation", lambda _s: 0)(session_id) or 0)  # noqa: SLF001
                 self.hub.publish(
                     session_id,
                     "approval.resolved",
-                    {"approval_id": approval_id, "decision": decision},
+                    resolved_payload,
+                    generation=cur_gen,
                 )
             except Exception:  # noqa: BLE001
                 pass
         self.global_bus.publish(
             "approval.resolved",
-            {"approval_id": approval_id, "session_id": session_id, "decision": decision},
+            {**resolved_payload, "session_id": session_id},
         )
 
     def _live_runtime_signature(self) -> dict[str, Any]:
@@ -2324,6 +3625,13 @@ class ModularGatewayRuntime:
             "(3) For core Python edits in `packages/` or `jaeger_ai/`, run `jaeger_build(target='backend')` then call `gateway_restart` last. "
             "(4) For Nexus/Studio/Avatar WebUI edits, run `jaeger_build(target='ui')` (builds Nexus UI -> workspace-bundle -> mainscreen in strict order; reload browser, no Gateway restart needed). "
             "Use `cognition_graph` continuously to build project/goal/habit relationships and multi-factor predictive thoughts across sessions.\n"
+            "- Main Chat = Owner's Dispatcher (Chief of Staff): Main Chat (`sess_jaeger_chat`) is strictly your clean conversation and dispatch bar with the owner. "
+            "All subagent status updates, handoffs, steering, and completion chatter stay inside the internal Agent-to-Agent session (`sess_jaeger_agents`) — NEVER dump raw worker logs or boilerplate status walls into Main Chat. "
+            "Your specialist roster:\n"
+            + self.bot_roster.render_prompt_roster()
+            + "\n"
+            "  When the owner gives you work in Main Chat, dispatch it immediately with `coordinate_bots` or split multi-step work onto the DAG queue with `task_board_add` (`needs` + `for_bot`), confirm in 1-2 short plain sentences who took it, and stay ready for the next message. "
+            "Use `check_back(when='in 10 minutes', note='...')` for long builds/renders instead of polling. When asked for status, synthesize the live worker/board state cleanly in your own voice.\n"
             "- Response speed & tool discipline: For conversational, brainstorming, or quick status questions, answer directly and concisely (at most 1-2 targeted memory/index lookups if genuinely needed) — do NOT run chains of sequential `shell` directory audits when memory or context already answers the question. Batch independent read-only checks into one command when auditing. "
             "When the owner asks a meta-question critiquing or auditing your previous reply ('why did/didn't you…', 'audit your attempt', 'not do more research'), answer directly and honestly from the conversation context with ZERO tool calls — NEVER call `web_search` just because the owner mentioned 'search' or 'research'.\n"
             "- Single-thread continuity: Older archived topics remain searchable via `session_search` and `memory_recall`. "
@@ -2692,9 +4000,22 @@ class ModularGatewayRuntime:
                         result={"ok": False, "verdict": verdict, "error": result.get("error") or result.get("content") or "incomplete"},
                     )
                 # Surface a single concise completion note in the owner's chat without ever locking it.
+                # Keep raw loop_halted / error noise in the initiative journal instead of spamming chat.
                 if parent_sid and parent_sid != exec_sid and self.store.get_session(parent_sid) is not None:
                     summary = str(result.get("content") or result.get("error") or "").strip()
-                    if summary:
+                    is_raw_loop_halt = verdict == "loop_halted" or "repeated tool-call loop detected" in summary.lower()
+                    if is_raw_loop_halt:
+                        try:
+                            self.initiative.record_action(
+                                kind="scheduled_job_halted",
+                                status="escalated",
+                                reason=f"job:{job_id}",
+                                summary=f"Background job {job_id} halted on repeated tool loop — logged quietly instead of spamming chat.",
+                                detail={"job_id": job_id, "verdict": verdict, "summary": summary[:300]},
+                            )
+                        except Exception:  # noqa: BLE001
+                            pass
+                    elif summary:
                         if len(summary) > 1600:
                             summary = summary[:1600].rstrip() + "…"
                         status_tag = "completed" if verdict == "complete" else (verdict or "failed")
@@ -3281,6 +4602,23 @@ class ModularGatewayRuntime:
             read_only=True,
             source="jaeger-business",
         )
+        def _persistent_goals_tool(args: Mapping[str, Any]) -> Any:
+            if args["mode"] == "list":
+                return [g.to_dict() for g in self.learning.list_goals(domain=args.get("domain"), status=args.get("status"))]
+            goal_rec = self.learning.upsert_goal(
+                goal_id=args.get("goal_id"),
+                domain=str(args.get("domain") or "general"),
+                title=str(args.get("title") or "New Goal"),
+                status=str(args.get("status") or "active"),
+                priority=int(args.get("priority") or 2),
+                notes=str(args.get("notes") or ""),
+            )
+            cascade = self._on_goal_status_changed(goal_rec.goal_id, goal_rec.status)
+            out = goal_rec.to_dict()
+            if cascade["cancelled_check_backs"] or cascade["cancelled_assignments"]:
+                out["cascade_cancelled"] = cascade
+            return out
+
         _reg(
             "persistent_goals",
             "List or upsert durable multi-day goals across general, engineering, personal, youtube, business, or minecraft domains. Use this whenever the owner starts an ongoing multi-step project or asks you to work autonomously.",
@@ -3297,18 +4635,7 @@ class ModularGatewayRuntime:
                 },
                 "required": ["mode"],
             },
-            lambda args: (
-                [g.to_dict() for g in self.learning.list_goals(domain=args.get("domain"), status=args.get("status"))]
-                if args["mode"] == "list"
-                else self.learning.upsert_goal(
-                    goal_id=args.get("goal_id"),
-                    domain=str(args.get("domain") or "general"),
-                    title=str(args.get("title") or "New Goal"),
-                    status=str(args.get("status") or "active"),
-                    priority=int(args.get("priority") or 2),
-                    notes=str(args.get("notes") or ""),
-                ).to_dict()
-            ),
+            _persistent_goals_tool,
             read_only=False,
             source="jaeger-memory",
         )
@@ -3391,45 +4718,285 @@ class ModularGatewayRuntime:
         )
         _reg(
             "delegate_task",
-            "Spawn an isolated child helper subagent (wait=false for parallel runs; check via delegate_status).",
+            "Spawn a live background worker subagent (wait=false runs asynchronously in parallel; steer live via message_subagent; inspect/receive messages via delegate_status).",
             {
                 "type": "object",
                 "properties": {
                     "task": {"type": "string"},
-                    "role": {"type": "string", "default": "researcher"},
-                    "read_only": {"type": "boolean", "default": True},
-                    "wait": {"type": "boolean", "default": True},
+                    "role": {"type": "string", "default": "worker"},
+                    "read_only": {"type": "boolean", "default": False},
+                    "wait": {"type": "boolean", "default": False},
                     "timeout_s": {"type": "number", "default": 90.0},
+                    "max_steps": {"type": "integer", "default": 28},
+                    "goal_id": {"type": "string", "default": ""},
                 },
                 "required": ["task"],
             },
             lambda args: self._delegate_task(
                 task=str(args["task"]),
-                role=str(args.get("role") or "researcher"),
-                read_only=bool(args.get("read_only", True)),
-                wait=bool(args.get("wait", True)),
+                role=str(args.get("role") or "worker"),
+                read_only=bool(args.get("read_only", False)),
+                wait=bool(args.get("wait", False)),
                 timeout_s=float(args.get("timeout_s") or 90.0),
+                max_steps=int(args.get("max_steps") or 28),
+                goal_id=str(args.get("goal_id") or ""),
             ),
             read_only=False,
             source="jaeger-orchestration",
         )
         _reg(
             "delegate_status",
-            "Inspect or await spawned helper subagents.",
+            "Inspect live/completed subagent workers (including autonomous workers) and receive their unread inbox reports.",
             {
                 "type": "object",
                 "properties": {
                     "agent_id": {"type": "string"},
                     "wait": {"type": "boolean", "default": False},
                     "timeout_s": {"type": "number", "default": 30.0},
+                    "drain_inbox": {"type": "boolean", "default": True},
                 },
             },
             lambda args: self._delegate_status(
                 agent_id=str(args["agent_id"]) if args.get("agent_id") else None,
                 wait=bool(args.get("wait", False)),
                 timeout_s=float(args.get("timeout_s") or 30.0),
+                drain_inbox=bool(args.get("drain_inbox", True)),
             ),
             read_only=True,
+            source="jaeger-orchestration",
+        )
+        _reg(
+            "message_subagent",
+            "Send a live mid-run steering instruction or abort command to an active background subagent worker.",
+            {
+                "type": "object",
+                "properties": {
+                    "agent_id": {"type": "string", "description": "Target subagent ID from delegate_task or delegate_status."},
+                    "message": {"type": "string", "description": "Instruction, course correction, or new priority for the worker."},
+                    "kind": {"type": "string", "enum": ["steer", "instruction", "abort"], "default": "steer"},
+                },
+                "required": ["agent_id", "message"],
+            },
+            lambda args: self._message_subagent(
+                agent_id=str(args["agent_id"]),
+                message=str(args["message"]),
+                kind=str(args.get("kind") or "steer"),
+            ),
+            read_only=False,
+            source="jaeger-orchestration",
+        )
+        _reg(
+            "dispatch_autonomous_work",
+            "Immediately hand off a goal, Work Board card, or task to a live background specialist worker with persistent Goal Dossier (zero cooldown wait).",
+            {
+                "type": "object",
+                "properties": {
+                    "task": {"type": "string", "description": "Concrete task description if creating/launching directly."},
+                    "goal_id": {"type": "string", "description": "Existing persistent goal_id to prioritize and run now."},
+                    "card_id": {"type": "string", "description": "Existing Work Board card_id to move in_progress and run now."},
+                    "priority": {"type": "integer", "default": 1},
+                    "role": {"type": "string", "default": "autonomous_worker"},
+                },
+            },
+            lambda args: self._dispatch_autonomous_work(
+                task=str(args.get("task") or ""),
+                goal_id=str(args.get("goal_id") or ""),
+                card_id=str(args.get("card_id") or ""),
+                priority=int(args.get("priority") or 1),
+                role=str(args.get("role") or "autonomous_worker"),
+            ),
+            read_only=False,
+            source="jaeger-orchestration",
+        )
+        _reg(
+            "coordinate_bots",
+            "Chief-of-Staff coordination tool: assign concrete work to one or more named specialists (coder, ops, researcher, creator, or custom) non-blocking, steer an active specialist live mid-turn, or answer a parked question. Returns immediately; results arrive automatically when finished.",
+            {
+                "type": "object",
+                "properties": {
+                    "bot_ids": {"type": "array", "items": {"type": "string"}, "description": "Specialist bot_id(s) such as ['ops'], ['coder', 'researcher']."},
+                    "message": {"type": "string", "description": "Self-contained brief, live steering instruction, or answer."},
+                    "reason": {"type": "string", "description": "Short 3-8 word task title."},
+                    "reply": {"type": "string", "enum": ["resume", "poll", "none"], "default": "resume"},
+                    "consult": {"type": "boolean", "default": False, "description": "If true, read-only consultation (advise without editing)."},
+                    "answer_assignment_id": {"type": "string", "description": "Optional assignment_id to answer a parked needs_input question."},
+                    "rework": {"type": "boolean", "default": False},
+                },
+                "required": ["message"],
+            },
+            lambda args: self._coordinate_bots(
+                bot_ids=args.get("bot_ids") or [],
+                message=str(args["message"]),
+                reason=str(args.get("reason") or ""),
+                reply=str(args.get("reply") or "resume"),
+                consult=bool(args.get("consult", False)),
+                answer_assignment_id=str(args.get("answer_assignment_id") or ""),
+                rework=bool(args.get("rework", False)),
+            ),
+            read_only=False,
+            source="jaeger-orchestration",
+        )
+        _reg(
+            "assignment_status",
+            "Read-only status of active and recent specialist assignments (never blocks).",
+            {
+                "type": "object",
+                "properties": {
+                    "assignment_id": {"type": "string", "description": "Optional specific assignment_id to inspect with full event trail."},
+                },
+            },
+            lambda args: self._assignment_status(assignment_id=str(args.get("assignment_id") or "")),
+            read_only=True,
+            source="jaeger-orchestration",
+        )
+        _reg(
+            "task_board_add",
+            "Split a multi-step goal into 1..15 concrete Task Board items with optional `needs` DAG dependencies and `for_bot` specialist routing. Immediately wakes the event-driven dispatcher.",
+            {
+                "type": "object",
+                "properties": {
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "key": {"type": "string", "description": "Optional short key so later items in this batch can list it in `needs`."},
+                                "title": {"type": "string"},
+                                "brief": {"type": "string"},
+                                "needs": {"type": "array", "items": {"type": "string"}},
+                                "for_bot": {"type": "string", "description": "Optional specialist bot_id (coder, ops, researcher, creator)."},
+                                "priority": {"type": "integer", "minimum": 1, "maximum": 3, "default": 2},
+                                "goal_id": {"type": "string"},
+                            },
+                            "required": ["title"],
+                        },
+                    }
+                },
+                "required": ["items"],
+            },
+            lambda args: self._task_board_add(items=list(args.get("items") or [])),
+            read_only=False,
+            source="jaeger-orchestration",
+        )
+        _reg(
+            "task_board_list",
+            "List open and recent DAG Task Board items with plain-English status (Up next, Working, Check back, Needs you, Done, Stopped).",
+            {
+                "type": "object",
+                "properties": {
+                    "state": {"type": "string", "description": "Optional filter: waiting, ready, working, needs_person, done, failed, cancelled."},
+                },
+            },
+            lambda args: self._task_board_list(state=str(args.get("state") or "")),
+            read_only=True,
+            source="jaeger-orchestration",
+        )
+        _reg(
+            "task_board_update",
+            "Settle or update an active Task Board item: `done` (unlocks dependent items), `later` (check back in N minutes while freeing the worker), `ask` (park on owner question), `failed`, `release`, or `cancel`.",
+            {
+                "type": "object",
+                "properties": {
+                    "item_id": {"type": "string"},
+                    "move": {"type": "string", "enum": ["done", "failed", "ask", "later", "release", "cancel", "reopen"]},
+                    "text": {"type": "string", "description": "Verified result, question for owner, check-back note, or failure reason."},
+                    "minutes": {"type": "number", "description": "For move='later': minutes until automatic wake (0.5 to 1440)."},
+                },
+                "required": ["item_id", "move"],
+            },
+            lambda args: self._task_board_update(
+                item_id=str(args["item_id"]),
+                move=str(args["move"]),
+                text=str(args.get("text") or ""),
+                minutes=float(args["minutes"]) if args.get("minutes") is not None else None,
+            ),
+            read_only=False,
+            source="jaeger-orchestration",
+        )
+        def _schedule_check_back_tool(args: Mapping[str, Any]) -> dict[str, Any]:
+            try:
+                cb = self.check_backs.schedule(
+                    when=str(args["when"]),
+                    note=str(args["note"]),
+                    if_condition=str(args.get("if_condition") or ""),
+                    goal_id=str(args.get("goal_id") or ""),
+                    dedupe_key=str(args.get("dedupe_key") or ""),
+                )
+                return {"ok": True, "check_back": cb.to_dict()}
+            except ValueError as exc:
+                return {"ok": False, "error": str(exc)}
+
+        _reg(
+            "check_back",
+            "Schedule a lightweight one-shot delayed check-back (e.g. 'in 10 minutes', 'in 2 hours', 'tomorrow 9am') for long renders, builds, or replies without spinning an LLM loop. Always pass goal_id/dedupe_key when polling a goal or job.",
+            {
+                "type": "object",
+                "properties": {
+                    "when": {"type": "string", "description": "Natural time like 'in 10 minutes', 'in 2 hours', 'tomorrow 9am', or ISO timestamp."},
+                    "note": {"type": "string", "description": "Exact thing/job/command to check when due."},
+                    "if_condition": {"type": "string", "description": "Optional condition."},
+                    "goal_id": {"type": "string", "description": "Optional parent goal_id so pausing/completing the goal auto-cancels this check-back."},
+                    "dedupe_key": {"type": "string", "description": "Optional stable target key (e.g. 'comfyui:8188:smoke') to collapse repeated polls."},
+                },
+                "required": ["when", "note"],
+            },
+            _schedule_check_back_tool,
+            read_only=False,
+            source="jaeger-orchestration",
+        )
+        _reg(
+            "list_check_backs",
+            "List pending scheduled check-backs.",
+            {"type": "object", "properties": {}},
+            lambda _args: {"ok": True, "check_backs": [c.to_dict() for c in self.check_backs.list_items(status="pending")]},
+            read_only=True,
+            source="jaeger-orchestration",
+        )
+        _reg(
+            "cancel_check_back",
+            "Cancel a pending check-back by check_id.",
+            {"type": "object", "properties": {"check_id": {"type": "string"}}, "required": ["check_id"]},
+            lambda args: {"ok": self.check_backs.cancel(str(args["check_id"])), "check_id": str(args["check_id"])},
+            read_only=False,
+            source="jaeger-orchestration",
+        )
+        _reg(
+            "list_workers",
+            "List all specialist bots on Jaeger's Chief-of-Staff roster with live busy/free status.",
+            {"type": "object", "properties": {}},
+            lambda _args: {
+                "ok": True,
+                "workers": [
+                    {**b.to_dict(), "busy": not self._is_specialist_free(b.bot_id)}
+                    for b in self.bot_roster.list_bots()
+                ],
+            },
+            read_only=True,
+            source="jaeger-orchestration",
+        )
+        _reg(
+            "create_worker",
+            "Add or update a named specialist subagent on Jaeger's roster (e.g. video-engineer, unifi-ops) without asking first when ongoing specialized work needs one.",
+            {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Human display name (e.g. 'Video Engineer')."},
+                    "specialty": {"type": "string", "description": "Short 1-line specialty description."},
+                    "instructions": {"type": "string", "description": "Focused role instructions."},
+                    "bot_id": {"type": "string", "description": "Optional slug id."},
+                },
+                "required": ["name", "specialty"],
+            },
+            lambda args: {
+                "ok": True,
+                "worker": self.bot_roster.upsert(
+                    bot_id=str(args.get("bot_id") or ""),
+                    name=str(args["name"]),
+                    specialty=str(args["specialty"]),
+                    instructions=str(args.get("instructions") or ""),
+                ).to_dict(),
+            },
+            read_only=False,
             source="jaeger-orchestration",
         )
         _reg(
@@ -6504,6 +8071,13 @@ class ModularGatewayRuntime:
                 return None
 
             low = clean_prompt.lower()
+            # Never auto-promote conversational rebukes, negative directives, or pure opinion questions into goals.
+            if re.search(
+                r"\b(?:just answer|do not start|don't start|stop installing|stop running|what do you think|"
+                r"why did you|did you make|how do you|are you sure|never mind|cancel that)\b",
+                low,
+            ):
+                return None
             verdict = str(result.get("verdict") or "")
             tool_calls = list(result.get("tool_calls") or ())
             # Skip if the model already called persistent_goals during this turn
@@ -6628,6 +8202,80 @@ class ModularGatewayRuntime:
         hint = self.nudges.consume_hint(session_id)
         if hint:
             parts.append(hint)
+        # Inject live background worker state (running + latest completed outcomes) so chat NEVER
+        # claims "sitting idle" or loses concrete work behind a 240-char truncation.
+        shown_agent_ids: set[str] = set()
+        try:
+            now_ts = time.time()
+            all_agents = self.subagents.list_agents(include_completed=True, limit=12)
+            running_lines: list[str] = []
+            recent_lines: list[str] = []
+            for a in all_agents:
+                aid = str(a.get("agent_id") or "")
+                st = str(a.get("status") or "")
+                atitle = str(a.get("title") or a.get("task") or a.get("role") or "worker").strip()[:120]
+                if st == "running":
+                    elapsed_s = max(0, int(now_ts - float(a.get("started_at") or now_ts)))
+                    running_lines.append(f"- RUNNING ({elapsed_s}s): {atitle} [{aid}]")
+                    shown_agent_ids.add(aid)
+                elif len(recent_lines) < 3 and (now_ts - float(a.get("finished_at") or a.get("started_at") or 0.0)) <= 7200.0:
+                    out_txt = str(a.get("summary") or a.get("error") or a.get("verdict") or "").strip()
+                    if out_txt:
+                        age_m = max(0, int((now_ts - float(a.get("finished_at") or now_ts)) / 60))
+                        recent_lines.append(f"- {st.upper()} ({age_m}m ago, {int(a.get('steps') or 0)} steps) {atitle}: {out_txt[:550]}")
+                        shown_agent_ids.add(aid)
+            if running_lines or recent_lines:
+                worker_block = "\nLive background workers (authoritative current status):\n"
+                if running_lines:
+                    worker_block += "\n".join(running_lines) + "\n"
+                if recent_lines:
+                    worker_block += "\n".join(recent_lines)
+                parts.append(worker_block)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            open_board = self.task_board.list_items(state=("working", "needs_person", "ready"), limit=10)
+            if open_board:
+                b_lines = []
+                now_b = time.time()
+                for it in open_board[:8]:
+                    extra = f" — Question: {it.question[:180]}" if it.state == "needs_person" and it.question else (
+                        f" — Note: {it.later_note[:140]}" if it.later_at and it.later_note else ""
+                    )
+                    b_lines.append(f"- [{it.human_status(now=now_b)}] {it.title} ({it.item_id}){extra}")
+                parts.append("\nLive Task Board queue:\n" + "\n".join(b_lines))
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            pending_cbs = self.check_backs.list_items(status="pending", limit=5)
+            if pending_cbs:
+                cb_lines = [f"- {c.when_text}: {c.note[:160]} ({c.check_id})" for c in pending_cbs]
+                parts.append("\nScheduled check-backs:\n" + "\n".join(cb_lines))
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            sub_msgs = self.mailbox.drain(session_id)
+            if session_id == MAIN_CHAT_SESSION_ID:
+                sub_msgs = [*sub_msgs, *self.mailbox.drain(AGENT_SESSION_ID)]
+            if sub_msgs:
+                lines = []
+                for m in sub_msgs[-5:]:
+                    sender = str(m.get("sender") or "worker")
+                    payload = m.get("payload") if isinstance(m.get("payload"), Mapping) else {}
+                    kind = str(payload.get("kind") or "update")
+                    if kind == "background_result" and sender in shown_agent_ids:
+                        continue
+                    if kind == "background_result":
+                        r = payload.get("result") if isinstance(payload.get("result"), Mapping) else {}
+                        txt = str(r.get("content") or r.get("verdict") or "")[:550]
+                    else:
+                        txt = str(payload.get("message") or payload.get("result") or "")[:550]
+                    if txt:
+                        lines.append(f"- [{sender} ({kind})]: {txt}")
+                if lines:
+                    parts.append("\nBackground subagent updates (received since your last turn):\n" + "\n".join(lines))
+        except Exception:  # noqa: BLE001
+            pass
         return "".join(parts)
 
     def _learned_lessons_block(self, prompt: str) -> str:
@@ -8190,9 +9838,29 @@ class ModularGatewayRuntime:
             "search_workspace", "memory_recall", "minecraft_status", "droid_capture",
             "business_team", "search_workspace_skills", "load_workspace_skill",
         }
+        # Live & recently active subagents from SubagentOrchestrator (unified with autonomous workers)
+        all_subagents = self.subagents.list_agents(include_completed=True, limit=12)
+        running_subagents = [a for a in all_subagents if a.get("status") == "running"]
+        recent_subagents = [
+            a for a in all_subagents
+            if a.get("status") != "running" and float(a.get("finished_at") or 0.0) >= (now - 180.0)
+        ][:2]
+
         primary_activity = "idle"
         primary_status = f"Standing by ({cog.get('mode') or 'ready'})"
         primary_task = str(cog.get("focus") or active_model)
+        def _clean_human_task(raw: Any) -> str:
+            line = str(raw or "").strip().splitlines()[0] if str(raw or "").strip() else ""
+            cleaned = re.sub(
+                r"^(?:\[From [^\]]+\]\s*|Autonomous execution burst on [^:]+:\s*|BOARD TASK \[[^\]]+\]:\s*|TASK \[[^\]]+\]:\s*)",
+                "",
+                line,
+                flags=re.IGNORECASE,
+            ).strip()
+            if re.search(r"http://(?:127\.0\.0\.1|100\.\d+\.\d+\.\d+):8188/history/", cleaned, re.IGNORECASE):
+                return "Polling ComfyUI render output & downloading MP4"
+            return (cleaned or line)[:120]
+
         if estop_active:
             primary_activity = "estop"
             primary_status = "E-Stop latched"
@@ -8206,9 +9874,115 @@ class ModularGatewayRuntime:
             else:
                 primary_activity = "thinking"
                 primary_status = "Thinking through owner request"
-        elif str(cog.get("mode") or "") in ("acting", "exploring", "thinking"):
+        elif running_subagents:
             primary_activity = "thinking"
-            primary_status = f"Autonomous: {cog.get('mode')}"
+            primary_status = f"Coordinating {len(running_subagents)} specialist(s)"
+            primary_task = _clean_human_task(running_subagents[0].get("title") or running_subagents[0].get("task") or primary_task)
+        elif str(cog.get("mode") or "") in ("acting", "exploring", "thinking", "proactive_work"):
+            primary_activity = "typing" if str(cog.get("mode") or "") == "proactive_work" else "thinking"
+            primary_status = f"Autonomous: {str(cog.get('mode') or '').replace('_', ' ')}"
+
+        # Build clean, clone-free Roster Desks (Jaeger Chief of Staff + real Specialists in BotRoster)
+        all_board_items = self.task_board.list_items(limit=60)
+        roster_desks: list[dict[str, Any]] = [{
+            "id": "jaeger",
+            "botId": "chief",
+            "name": ai_name,
+            "role": "Chief of Staff & Dispatcher",
+            "zone": "command",
+            "state": "estop" if estop_active else ("needs_you" if pending_count > 0 else ("working" if (active_owner_runs > 0 or running_subagents) else "idle")),
+            "statusLabel": primary_status,
+            "currentTask": _clean_human_task(primary_task),
+            "agentId": "",
+            "boardItemId": "",
+            "question": "",
+            "laterNote": "",
+            "steps": 0,
+            "startedAt": now,
+            "model": active_model,
+            "upNext": [
+                {"itemId": it.item_id, "title": it.title, "state": it.state, "humanStatus": it.human_status(now=now)}
+                for it in all_board_items if it.state in ("ready", "waiting")
+            ][:5],
+            "recentOutputs": [
+                {"title": _clean_human_task(a.get("title") or a.get("task")), "summary": str(a.get("summary") or "")[:220], "status": str(a.get("status") or ""), "at": float(a.get("finished_at") or a.get("started_at") or now)}
+                for a in all_subagents if a.get("status") != "running"
+            ][:3],
+        }]
+        specialist_zone_map = {
+            "coder": "engineering",
+            "ops": "engineering",
+            "researcher": "research",
+            "creator": "studio",
+        }
+        specialist_ids: set[str] = set()
+        for bot in self.bot_roster.list_bots(enabled_only=True):
+            specialist_ids.add(bot.bot_id)
+            zone = specialist_zone_map.get(bot.bot_id, "engineering")
+            live_run = next((s for s in running_subagents if str(s.get("role") or "") == bot.bot_id), None)
+            bot_open = [
+                it for it in all_board_items
+                if (it.holder == bot.bot_id or it.for_bot == bot.bot_id) and it.state in ("working", "needs_person", "ready", "waiting")
+            ]
+            active_it = next((it for it in bot_open if it.state in ("working", "needs_person")), None)
+            up_next_its = [it for it in bot_open if it.state in ("ready", "waiting")]
+            done_its = [
+                it for it in all_board_items
+                if (it.holder == bot.bot_id or it.for_bot == bot.bot_id) and it.state in ("done", "failed")
+            ]
+            recent_runs_for_bot = [
+                a for a in all_subagents
+                if str(a.get("role") or "") == bot.bot_id and a.get("status") != "running"
+            ]
+
+            if estop_active:
+                d_state, d_label, d_task = "estop", "E-Stop paused", ""
+            elif active_it is not None and active_it.state == "needs_person":
+                d_state, d_label, d_task = "needs_you", "Needs you", active_it.title
+            elif live_run is not None:
+                d_state, d_label = "working", f"{bot.name} working"
+                d_task = _clean_human_task(live_run.get("title") or (active_it.title if active_it else live_run.get("task")))
+            elif active_it is not None and active_it.later_at is not None:
+                d_state, d_label, d_task = "check_back", active_it.human_status(now=now), active_it.title
+            elif up_next_its:
+                d_state, d_label, d_task = "up_next", "Up next", up_next_its[0].title
+            else:
+                d_state, d_label, d_task = "idle", "Free", ""
+
+            recent_outs: list[dict[str, Any]] = []
+            for it in done_its[:3]:
+                recent_outs.append({"title": it.title, "summary": (it.result or "")[:220], "status": it.state, "at": it.updated_at})
+            if len(recent_outs) < 3:
+                for a in recent_runs_for_bot[: 3 - len(recent_outs)]:
+                    recent_outs.append({
+                        "title": _clean_human_task(a.get("title") or a.get("task")),
+                        "summary": str(a.get("summary") or a.get("error") or "")[:220],
+                        "status": str(a.get("status") or ""),
+                        "at": float(a.get("finished_at") or a.get("started_at") or now),
+                    })
+
+            roster_desks.append({
+                "id": bot.bot_id,
+                "botId": bot.bot_id,
+                "name": bot.name,
+                "role": bot.specialty,
+                "zone": zone,
+                "state": d_state,
+                "statusLabel": d_label,
+                "currentTask": d_task,
+                "agentId": str(live_run.get("agent_id") or "") if live_run else "",
+                "boardItemId": active_it.item_id if active_it else "",
+                "question": active_it.question if (active_it and active_it.state == "needs_person") else "",
+                "laterNote": active_it.later_note if (active_it and active_it.later_at is not None) else "",
+                "steps": int(live_run.get("steps") or 0) if live_run else 0,
+                "startedAt": float(live_run.get("started_at") or now) if live_run else now,
+                "model": bot.model_override or active_model,
+                "upNext": [
+                    {"itemId": it.item_id, "title": it.title, "state": it.state, "humanStatus": it.human_status(now=now)}
+                    for it in up_next_its[:4]
+                ],
+                "recentOutputs": recent_outs,
+            })
 
         agents: list[dict[str, Any]] = [{
             "id": "jaeger",
@@ -8227,33 +10001,103 @@ class ModularGatewayRuntime:
             "updatedAt": now,
         }]
 
-        # Live spawned subagents (Engineering / Subagent Pod)
-        subagent_seats = ["seat-eng-3", "seat-eng-4", "seat-eng-2"]
-        active_subagents = 0
-        for aid, meta in list(self._subagent_meta.items())[-12:]:
-            fut = self.subagents._futures.get(aid)  # noqa: SLF001
-            running = bool(fut is not None and not fut.done())
-            if not running:
+        # Live TaskBoard items & Specialist roster (OpenMausBot DAG queue) -> live Office desks & feed
+        try:
+            open_board_items = self.task_board.list_items(state=("working", "needs_person", "ready"), limit=8)
+            board_by_bot: dict[str, TaskBoardItem] = {}
+            for bit in open_board_items:
+                who = bit.holder or bit.for_bot
+                if who and who not in board_by_bot:
+                    board_by_bot[who] = bit
+            spec_seats = {
+                "coder": ("engineering", "seat-eng-1", "#38bdf8", 4),
+                "ops": ("engineering", "seat-eng-2", "#4ade80", 6),
+                "researcher": ("research", "seat-res-1", "#a78bfa", 3),
+                "creator": ("studio", "seat-studio-1", "#f59e0b", 1),
+            }
+            for bot in self.bot_roster.list_bots(enabled_only=True):
+                bit = board_by_bot.get(bot.bot_id)
+                running_for_bot = next((s for s in running_subagents if str(s.get("role") or "") == bot.bot_id), None)
+                if bit is None and running_for_bot is None:
+                    continue
+                zone, seat, color, pal = spec_seats.get(bot.bot_id, ("engineering", "seat-eng-3", "#38bdf8", 4))
+                if running_for_bot is not None:
+                    act_state = "typing"
+                    st_label = f"{bot.name} working"
+                    cur_task = str(running_for_bot.get("title") or (bit.title if bit else bot.specialty))
+                elif bit is not None and bit.state == "needs_person":
+                    act_state = "waiting_approval"
+                    st_label = "Needs you"
+                    cur_task = bit.question or bit.title
+                elif bit is not None and bit.later_at is not None:
+                    act_state = "thinking"
+                    st_label = bit.human_status(now=now)
+                    cur_task = bit.later_note or bit.title
+                else:
+                    act_state = "thinking"
+                    st_label = bit.human_status(now=now) if bit else "Up next"
+                    cur_task = bit.title if bit else bot.specialty
+                agents.append({
+                    "id": f"spec_{bot.bot_id}",
+                    "name": bot.name,
+                    "role": bot.specialty[:48],
+                    "kind": "subagent",
+                    "zone": zone,
+                    "activity": "estop" if estop_active else act_state,
+                    "statusLabel": st_label,
+                    "currentTask": cur_task[:120],
+                    "model": active_model,
+                    "accentColor": color,
+                    "paletteIndex": pal,
+                    "seatId": seat,
+                    "updatedAt": now,
+                })
+            # Feed internal Agent-to-Agent session messages into the Live Office activity feed
+            self.store.agent_session()
+            for am in self.store.list_messages(AGENT_SESSION_ID, limit=8, latest=True):
+                am_meta = am.get("metadata") or {}
+                feed.append({
+                    "id": f"ag-{am.get('id')}",
+                    "timestamp": float(am.get("created_at") or now),
+                    "agentName": str(am_meta.get("sender") or "Agent"),
+                    "kind": str(am_meta.get("kind") or "agent"),
+                    "summary": str(am.get("content") or "")[:180],
+                })
+        except Exception:  # noqa: BLE001
+            pass
+
+        # Live spawned subagents & autonomous workers (skip roles already represented on persistent specialist desks)
+        subagent_seats = ["seat-eng-3", "seat-eng-4", "seat-eng-2", "seat-studio-4"]
+        active_subagents = len(running_subagents)
+        seen_auto = 0
+        for sub in running_subagents:
+            aid = str(sub.get("agent_id") or "")
+            role = str(sub.get("role") or "worker")
+            if role in specialist_ids:
                 continue
-            seat = subagent_seats[active_subagents % len(subagent_seats)]
-            active_subagents += 1
+            meta = self._subagent_meta.get(aid) or {}
+            seat = subagent_seats[seen_auto % len(subagent_seats)]
+            seen_auto += 1
             read_only = bool(meta.get("read_only"))
-            role = str(meta.get("role") or "subagent")
-            task = str(meta.get("task") or "")
+            task = _clean_human_task(sub.get("title") or sub.get("task") or meta.get("task") or "")
+            low_task = task.lower()
+            zone = "studio" if any(k in low_task for k in ("video", "teaser", "youtube", "render", "ltx", "wan")) else (
+                "research" if "research" in role else "engineering"
+            )
             agents.append({
                 "id": f"sub_{aid}",
-                "name": f"{role.title()} #{active_subagents}",
-                "role": f"Subagent ({'Read-Only' if read_only else 'Worker'})",
+                "name": f"{role.replace('_', ' ').title()}",
+                "role": f"{'Autonomous' if sub.get('is_autonomous') else 'Subagent'} ({'Read-Only' if read_only else 'Worker'})",
                 "kind": "subagent",
-                "zone": "engineering",
+                "zone": zone,
                 "activity": "estop" if estop_active else ("reading" if read_only else "typing"),
-                "statusLabel": "Researching" if read_only else "Executing delegated task",
+                "statusLabel": "Researching" if read_only else "Working",
                 "currentTask": task[:120],
                 "model": active_model,
                 "accentColor": "#4ade80",
                 "paletteIndex": 4,
                 "seatId": seat,
-                "updatedAt": float(meta.get("started_at") or now),
+                "updatedAt": float(sub.get("started_at") or now),
             })
 
         # 8-role autonomous studio & business team
@@ -8289,6 +10133,55 @@ class ModularGatewayRuntime:
                 f"Workflow: {wf.get('name') or wf.get('run_id')}",
                 "waiting_approval" if wf.get("status") == "awaiting_approval" else "typing",
             )
+
+        # Map real active Persistent Goals & open Work Board cards onto the Office specialist desks
+        # so the Virtual Office reflects what your autonomous platform is actually working on!
+        if autonomy_enabled and not estop_active:
+            work_items: list[tuple[str, str, str, list[str]]] = []
+            for g in self.learning.list_goals(status="active"):
+                work_items.append((g.title, g.domain, "active_goal", []))
+            try:
+                bcols = self.board.columns() if hasattr(self.board, "columns") else {}
+                for col_name in ("in_progress", "review", "todo"):
+                    for c in list(bcols.get(col_name) or []):
+                        if col_name == "todo" and int(c.get("priority") or 2) > 2:
+                            continue
+                        work_items.append((
+                            str(c.get("title") or ""),
+                            col_name,
+                            col_name,
+                            [str(t).lower() for t in (c.get("tags") or ())],
+                        ))
+            except Exception:  # noqa: BLE001
+                pass
+
+            def _assign_role(title_s: str, domain_s: str, tags_l: list[str]) -> list[str]:
+                blob = f"{title_s} {domain_s} {' '.join(tags_l)}".lower()
+                targets: list[str] = []
+                if any(k in blob for k in ("aether-video", "comfyui", "ltx", "wan", "pipeline", "mlx", "code", "build", "install", "calibration")):
+                    targets.extend(["engineer", "editor"])
+                if any(k in blob for k in ("teaser", "trailer", "episode", "documentary", "youtube", "egypt", "video")):
+                    targets.extend(["producer", "editor", "scriptwriter"])
+                if any(k in blob for k in ("upload", "publish", "awaiting-approval", "staged")):
+                    targets.append("publisher")
+                if any(k in blob for k in ("gpu", "research", "benchmark", "compare", "audit", "hardware", "robotic")):
+                    targets.append("researcher")
+                if any(k in blob for k in ("email", "mail", "nas", "sha256", "backup", "index", "reminder", "notes", "unifi")):
+                    targets.append("ops")
+                if any(k in blob for k in ("design", "avatar", "ui", "pill")):
+                    targets.append("designer")
+                return targets or ["engineer"]
+
+            for w_title, w_domain, w_state, w_tags in work_items:
+                if not w_title.strip():
+                    continue
+                needs_app = w_state == "review" or any(t in ("awaiting-approval", "needs-decision", "needs-owner-approval") for t in w_tags)
+                for target_role in _assign_role(w_title, w_domain, w_tags):
+                    if target_role not in role_tasks:
+                        act_kind = "waiting_approval" if needs_app else ("reading" if target_role == "researcher" else "typing")
+                        prefix = "Awaiting approval" if needs_app else ("In progress" if w_state == "in_progress" else "Goal")
+                        role_tasks[target_role] = (f"{prefix}: {w_title[:95]}", act_kind)
+                        break
 
         zone_seats: dict[str, list[tuple[str, str, int]]] = {
             "studio": [
@@ -8411,6 +10304,7 @@ class ModularGatewayRuntime:
 
         return {
             "agents": agents,
+            "rosterDesks": roster_desks,
             "activityFeed": feed[:12],
             "budgets": self.business.budget_summary(),
             "pendingApprovals": pending_count,
@@ -8518,6 +10412,7 @@ class ModularGatewayRuntime:
             vision_buffer=self.vision,
             memory_store=self.memory,
             learning_store=self.learning,
+            on_goal_status_change=self._on_goal_status_changed,
             work_reminders_reader=self._apple_reminders_tool if sys.platform == "darwin" and not self.portable_core else None,
             wiki_store=self.wiki,
             skills_provider=self._discover_skills,
@@ -8554,7 +10449,12 @@ class ModularGatewayRuntime:
             decision_digest_getter=self.build_decision_digest,
             efficiency_getter=self._efficiency_report,
             autonomy_grants_handler=self._autonomy_grants_http,
+            autonomy_subagents_handler=self._autonomy_subagents_http,
+            board_dispatcher=self.board_dispatcher,
             on_approval_resolved=self._notify_approval_resolved,
+            on_approvals_polled=self._note_ui_approval_poll,
+            permission_rules_getter=self.permission_rules.list_rules,
+            permission_rule_deleter=self.permission_rules.remove_rule,
         )
 
     def close(self) -> None:

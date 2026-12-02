@@ -279,3 +279,270 @@ def test_per_task_model_routing_persistence_and_selection(tmp_path: Path) -> Non
         assert m_def is rt.model
     finally:
         rt.close()
+
+
+def test_nonblocking_autonomous_worker_saves_dossier_and_exposes_live_chat_context(tmp_path: Path) -> None:
+    """Non-blocking autonomous dispatch persists dossiers on completion and exposes full live status to chat."""
+    from jaeger_gateway.runtime import ModularGatewayRuntime
+
+    rt = ModularGatewayRuntime(workspace=tmp_path, state_dir=tmp_path / "state")
+    try:
+        goal = rt.learning.upsert_goal(
+            goal_id="goal_aether_test",
+            domain="engineering",
+            title="Build Aether-Video smoke render pipeline",
+            status="active",
+            priority=1,
+        )
+        captured: dict[str, object] = {}
+
+        def _fake_spawn(task, **kwargs):
+            captured["task"] = task
+            captured["kwargs"] = kwargs
+            aid = "sub_autonomous_worker_test0001"
+            rt.subagents._agents[aid] = {  # noqa: SLF001
+                "agent_id": aid,
+                "role": kwargs.get("role", "autonomous_worker"),
+                "title": kwargs.get("title", ""),
+                "task": task[:200],
+                "parent_id": kwargs.get("parent_id", "sess_jaeger_chat"),
+                "goal_id": kwargs.get("goal_id", ""),
+                "is_autonomous": True,
+                "status": "running",
+                "started_at": time.time() - 12.0,
+                "finished_at": None,
+                "steps": 0,
+                "verdict": "",
+                "summary": "",
+                "error": "",
+            }
+            return aid
+
+        rt.subagents.spawn = _fake_spawn  # type: ignore[method-assign]
+        out = rt._autonomous_goal_step({"goal": {**goal.to_dict(), "_item_kind": "goal"}})  # noqa: SLF001
+        assert out["acted"] is True
+        assert out["spawned"] is True
+        assert out["agent_id"] == "sub_autonomous_worker_test0001"
+
+        # While running: same goal_id is excluded from the queue AND live chat context shows it RUNNING
+        queued_ids = [item.get("goal_id") for item in rt._list_autonomous_work_items()]  # noqa: SLF001
+        assert "goal_aether_test" not in queued_ids
+        tail_running = rt._volatile_turn_tail("sess_jaeger_chat", "wyd")  # noqa: SLF001
+        assert "RUNNING" in tail_running
+        assert "Build Aether-Video smoke render pipeline" in tail_running
+
+        # On completion callback (even after >300s): dossier, goal notes, and journal MUST persist
+        long_summary = (
+            "**Built aether-video/pipeline.py and submitted live Wan 2.1 smoke render (PROMPT_ID 3414f342).**\n"
+            + ("x" * 260)
+            + "\nFACT: ComfyUI reachable via Tailscale 100.78.245.49:8188\n"
+            + "ARTIFACT: aether-video/pipeline.py\n"
+            + "NEXT: python3 aether-video/pipeline.py wait 3414f342"
+        )
+        on_complete = captured["kwargs"]["on_complete"]  # type: ignore[index]
+        rt.subagents._agents["sub_autonomous_worker_test0001"]["status"] = "completed"  # noqa: SLF001
+        rt.subagents._agents["sub_autonomous_worker_test0001"]["finished_at"] = time.time()  # noqa: SLF001
+        rt.subagents._agents["sub_autonomous_worker_test0001"]["steps"] = 14  # noqa: SLF001
+        rt.subagents._agents["sub_autonomous_worker_test0001"]["summary"] = long_summary[:600]  # noqa: SLF001
+        on_complete({"content": long_summary, "steps": 14, "verdict": "complete"})
+
+        dossier = rt.dossiers.load("goal_aether_test")
+        assert dossier.runs_count == 1
+        assert any("100.78.245.49" in f for f in dossier.verified_facts)
+        assert any("pipeline.py" in a for a in dossier.artifacts)
+        assert "3414f342" in dossier.next_action
+
+        tail_done = rt._volatile_turn_tail("sess_jaeger_chat", "wyd")  # noqa: SLF001
+        assert "PROMPT_ID 3414f342" in tail_done
+        assert "100.78.245.49" in tail_done
+    finally:
+        rt.close()
+
+
+def test_chief_of_staff_task_board_roster_and_check_backs_wired_in_gateway(tmp_path: Path) -> None:
+    """Gateway exposes Chief of Staff tools, DAG TaskBoard HTTP actions, specialist roster, and live chat visibility."""
+    from jaeger_gateway.runtime import ModularGatewayRuntime
+
+    rt = ModularGatewayRuntime(workspace=tmp_path, state_dir=tmp_path / "state")
+    try:
+        tool_names = {str(t.get("name")) for t in rt.tools.list_tools(limit=500)}
+        for expected in (
+            "coordinate_bots",
+            "assignment_status",
+            "task_board_add",
+            "task_board_list",
+            "task_board_update",
+            "check_back",
+            "list_check_backs",
+            "cancel_check_back",
+            "list_workers",
+            "create_worker",
+        ):
+            assert expected in tool_names, f"Missing tool: {expected}"
+
+        # Add DAG items through HTTP handler
+        add_res = rt._autonomy_subagents_http(  # noqa: SLF001
+            "board_add",
+            {
+                "items": [
+                    {"key": "s1", "title": "Submit Wan 2.1 smoke render", "for_bot": "ops", "priority": 1},
+                    {"key": "s2", "title": "Verify downloaded MP4", "needs": ["s1"], "for_bot": "coder", "priority": 1},
+                ]
+            },
+        )
+        assert add_res["ok"] is True
+        assert len(add_res["items"]) == 2
+        assert add_res["items"][0]["state"] == "ready"
+        assert add_res["items"][1]["state"] == "waiting"
+
+        # Add custom specialist + verify board_list exposes workers & items
+        w_res = rt._autonomy_subagents_http(  # noqa: SLF001
+            "workers_upsert",
+            {"name": "Video Engineer", "specialty": "Wan 2.1 and LTX-2.5 pipelines"},
+        )
+        assert w_res["ok"] is True
+        assert w_res["worker"]["bot_id"] == "video-engineer"
+
+        bl = rt._autonomy_subagents_http("board_list", {})  # noqa: SLF001
+        assert bl["ok"] is True
+        assert len(bl["items"]) == 2
+        assert any(w["bot_id"] == "video-engineer" for w in bl["workers"])
+
+        # Live chat tail surfaces open Task Board items & scheduled check-backs
+        rt.check_backs.schedule(when="in 10 minutes", note="Poll ComfyUI prompt 3414f342")
+        tail = rt._volatile_turn_tail("sess_jaeger_chat", "status")  # noqa: SLF001
+        assert "Submit Wan 2.1 smoke render" in tail
+        assert "Poll ComfyUI prompt 3414f342" in tail
+
+        # Subagent status briefings MUST route strictly to internal sess_jaeger_agents, NEVER into Main Chat!
+        from jaeger_gateway.store import AGENT_SESSION_ID, MAIN_CHAT_SESSION_ID
+
+        rt.store.main_chat_session()
+        before_main = len(rt.store.list_messages(MAIN_CHAT_SESSION_ID, limit=50))
+        posted = rt._post_proactive_chat_briefing("Autonomous progress · Aether", "Ops checked render.")  # noqa: SLF001
+        assert posted is True
+        after_main = len(rt.store.list_messages(MAIN_CHAT_SESSION_ID, limit=50))
+        assert after_main == before_main, "Subagent status leaked into Main Chat!"
+        # Also verify the merged master-chat query (`exclude_internal=True`) strictly excludes sess_jaeger_agents!
+        merged_main = rt.store.list_messages(None, limit=100, exclude_internal=True)
+        assert all(m.get("session_id") != AGENT_SESSION_ID for m in merged_main), "sess_jaeger_agents leaked into merged Main Chat!"
+        agent_msgs = rt.store.list_messages(AGENT_SESSION_ID, limit=20)
+        assert any("Ops checked render." in str(m.get("content") or "") for m in agent_msgs)
+    finally:
+        rt.close()
+
+
+def test_autonomy_hardening_dossier_untruncated_goal_completion_backoff_and_cascade(tmp_path: Path) -> None:
+    """Verify all 6 OpenMausBot autonomy hardening fixes end-to-end."""
+    from jaeger_gateway.runtime import ModularGatewayRuntime
+
+    rt = ModularGatewayRuntime(workspace=tmp_path, state_dir=tmp_path / "state")
+    try:
+        # 1. Dossier parses directives AFTER char 1200 and ignores garbage fragments
+        g1 = rt.learning.upsert_goal(
+            goal_id="goal_long_footer",
+            domain="engineering",
+            title="Long summary dossier test",
+            status="active",
+            priority=1,
+        )
+        captured: dict[str, object] = {}
+
+        def _fake_spawn(task, **kwargs):
+            captured["kwargs"] = kwargs
+            return "sub_test_hardening"
+
+        rt.subagents.spawn = _fake_spawn  # type: ignore[method-assign]
+        rt.check_backs.schedule(when="in 5 minutes", note="Poll render status", goal_id="goal_long_footer")
+        rt._autonomous_goal_step({"goal": {**g1.to_dict(), "_item_kind": "goal"}})  # noqa: SLF001
+
+        # Simulate worker marking goal completed during its run + footer past 1200 chars
+        rt.learning.upsert_goal(
+            goal_id="goal_long_footer",
+            domain="engineering",
+            title="Long summary dossier test",
+            status="completed",
+            priority=1,
+        )
+        on_complete = captured["kwargs"]["on_complete"]  # type: ignore[index]
+        long_reply = (
+            "**Completed full pipeline with 0 errors and fixed the error in SaveVideo.**\n"
+            + ("details " * 200)
+            + "\nFACT: Verified M4 Max MLX LTX-2.5 renders 5s clips in 3 minutes\n"
+            + "FACT: **\n"
+            + "ARTIFACT: aether-video/pipeline.py\n"
+            + "NEXT: Run Blender Eevee toon benchmark on macbook\n"
+        )
+        on_complete({
+            "content": long_reply,
+            "steps": 6,
+            "verdict": "complete",
+            "tool_calls": [{"tool": "edit_file", "ok": True}],
+        })
+
+        # Goal MUST stay completed (not overwritten back to active!) and its check-back MUST be cascade-cancelled
+        refreshed = next(g for g in rt.learning.list_goals(status=None) if g.goal_id == "goal_long_footer")
+        assert refreshed.status == "completed"
+        assert len(rt.check_backs.list_items(status="pending")) == 0
+
+        # Dossier captured footer past char 1200 AND rejected garbage "**"
+        dossier = rt.dossiers.load("goal_long_footer")
+        assert any("M4 Max MLX LTX-2.5" in f for f in dossier.verified_facts)
+        assert all(f != "**" for f in dossier.verified_facts)
+        assert "Blender Eevee toon" in dossier.next_action
+
+        # 2. Split-brain guard: goal with an active TaskBoard item is skipped by _list_autonomous_work_items
+        g2 = rt.learning.upsert_goal(
+            goal_id="goal_board_owned",
+            domain="engineering",
+            title="Board owned task",
+            status="active",
+            priority=1,
+        )
+        rt.task_board.add_batch([{"title": "Board owned item", "goal_id": g2.goal_id, "for_bot": "coder"}])
+        queued_ids = [it.get("goal_id") for it in rt._list_autonomous_work_items()]  # noqa: SLF001
+        assert "goal_board_owned" not in queued_ids
+
+        # 3. Per-goal backoff + daily burst cap exclude spinning goals from _list_autonomous_work_items
+        now_t = time.time()
+        rt.learning.upsert_goal(
+            goal_id="goal_backed_off",
+            domain="general",
+            title="Backed off goal",
+            status="active",
+            priority=1,
+            checkpoint={"next_eligible_at": now_t + 600.0},
+        )
+        rt.learning.upsert_goal(
+            goal_id="goal_capped_24h",
+            domain="general",
+            title="Daily capped goal",
+            status="active",
+            priority=1,
+            checkpoint={"burst_timestamps_24h": [now_t - i * 60.0 for i in range(12)]},
+        )
+        queued_ids2 = [it.get("goal_id") for it in rt._list_autonomous_work_items()]  # noqa: SLF001
+        assert "goal_backed_off" not in queued_ids2
+        assert "goal_capped_24h" not in queued_ids2
+
+        # 4. Read-only poll evidence detection
+        ev_poll = rt._extract_turn_evidence({  # noqa: SLF001
+            "content": "Queue still running",
+            "steps": 4,
+            "tool_calls": [
+                {"tool": "shell", "args": {"command": "curl -s http://127.0.0.1:8188/queue"}, "ok": True},
+                {"tool": "read_file", "args": {"path": "a.py"}, "ok": True},
+            ],
+        })
+        assert ev_poll.readonly_poll_only is True
+        assert ev_poll.mutating_tool_calls == 0
+
+        ev_edit = rt._extract_turn_evidence({  # noqa: SLF001
+            "content": "Fixed file",
+            "steps": 3,
+            "tool_calls": [{"tool": "edit_file", "args": {"path": "a.py"}, "ok": True}],
+        })
+        assert ev_edit.readonly_poll_only is False
+        assert ev_edit.mutating_tool_calls == 1
+    finally:
+        rt.close()

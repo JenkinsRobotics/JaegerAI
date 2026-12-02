@@ -144,6 +144,7 @@ def create_gateway_app(
     vision_buffer: Any = None,
     memory_store: Any = None,
     learning_store: Any = None,
+    on_goal_status_change: Callable[[str, str], dict[str, Any]] | None = None,
     work_reminders_reader: Callable[[Mapping[str, Any]], dict[str, Any]] | None = None,
     wiki_store: Any = None,
     skills_provider: Callable[[], list[dict[str, Any]]] | None = None,
@@ -168,7 +169,12 @@ def create_gateway_app(
     decision_digest_getter: Callable[[], dict[str, Any]] | None = None,
     efficiency_getter: Callable[[], dict[str, Any]] | None = None,
     autonomy_grants_handler: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
+    autonomy_subagents_handler: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
+    board_dispatcher: Any | None = None,
     on_approval_resolved: Callable[[str, str, str], None] | None = None,
+    on_approvals_polled: Callable[[], None] | None = None,
+    permission_rules_getter: Callable[[], list[dict[str, Any]]] | None = None,
+    permission_rule_deleter: Callable[[str], bool] | None = None,
 ) -> web.Application:
     """Create the standalone aiohttp Gateway + optional static WebUI application."""
     policy = auth or GatewayAuthPolicy(allow_loopback_unauthenticated=True)
@@ -1073,11 +1079,27 @@ def create_gateway_app(
         return resp
 
     async def list_approvals(request: web.Request) -> web.Response:
+        if on_approvals_polled is not None:
+            try:
+                on_approvals_polled()
+            except Exception:  # noqa: BLE001
+                pass
         sid = request.query.get("session_id")
         approvals = store.list_pending_approvals(session_id=sid)
         if not _owner_local_only(request):
             approvals = [row for row in approvals if row["tool_name"] != "schedule-proposal"]
         return web.json_response({"ok": True, "approvals": approvals})
+
+    async def list_permission_rules(_request: web.Request) -> web.Response:
+        rules = permission_rules_getter() if permission_rules_getter is not None else []
+        return web.json_response({"ok": True, "rules": rules, "count": len(rules)})
+
+    async def delete_permission_rule(request: web.Request) -> web.Response:
+        if permission_rule_deleter is None:
+            return web.json_response({"ok": False, "error": "permission rules unavailable"}, status=501)
+        rid = request.match_info["rule_id"]
+        ok = permission_rule_deleter(rid)
+        return web.json_response({"ok": ok, "rule_id": rid}, status=200 if ok else 404)
 
     async def resolve_approval(request: web.Request) -> web.Response:
         aid = request.match_info["approval_id"]
@@ -1094,17 +1116,19 @@ def create_gateway_app(
                 return web.json_response({"ok": False, "error": "decision must be approve or deny"}, status=400)
         else:
             body = await request.json()
-        decision = str(body.get("decision") or "deny")
-        note = str(body.get("note") or "")
-        row = store.resolve_approval(aid, decision=decision, note=note, allow_schedule_approval=owner_local)
+        raw_decision = str(body.get("decision") or "deny").strip().lower()
+        always = bool(body.get("always", False)) or raw_decision in ("allow_always", "always")
+        note = str(body.get("note") or ("approved_always" if always else ""))
+        row = store.resolve_approval(aid, decision=raw_decision, note=note, allow_schedule_approval=owner_local)
         if row is None:
             return web.json_response({"ok": False, "error": "approval not found or already resolved"}, status=404)
+        notify_dec = "allow_always" if (always and row.get("status") == "approved") else str(row.get("status") or raw_decision)
         if on_approval_resolved is not None:
             try:
-                on_approval_resolved(aid, str(row.get("status") or decision), str(row.get("session_id") or ""))
+                on_approval_resolved(aid, notify_dec, str(row.get("session_id") or ""))
             except Exception:  # noqa: BLE001
                 pass
-        return web.json_response({"ok": True, "approval": row})
+        return web.json_response({"ok": True, "approval": row, "always": always})
 
     async def list_tools(_request: web.Request) -> web.Response:
         items = tools_provider() if tools_provider is not None else []
@@ -3248,7 +3272,16 @@ def create_gateway_app(
             checkpoint=dict(body.get("checkpoint") or {}),
             notes=str(body.get("notes") or ""),
         )
-        return web.json_response({"ok": True, "goal": goal.to_dict()}, status=201)
+        cascade = None
+        if on_goal_status_change is not None and str(goal.status).lower() in ("paused", "completed"):
+            try:
+                cascade = on_goal_status_change(goal.goal_id, goal.status)
+            except Exception:  # noqa: BLE001
+                cascade = None
+        resp_body: dict[str, Any] = {"ok": True, "goal": goal.to_dict()}
+        if cascade:
+            resp_body["cascade_cancelled"] = cascade
+        return web.json_response(resp_body, status=201)
 
     async def list_facts(_request: web.Request) -> web.Response:
         if memory_store is None:
@@ -3396,6 +3429,104 @@ def create_gateway_app(
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
         return web.json_response(res, status=200 if res.get("ok") else 400)
 
+    async def autonomy_subagents_get(_request: web.Request) -> web.Response:
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "subagents unavailable"}, status=501)
+        return web.json_response(await asyncio.to_thread(autonomy_subagents_handler, "list", {}))
+
+    async def autonomy_dispatch_post(request: web.Request) -> web.Response:
+        if not _is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Autonomous dispatch requires owner access."}, status=403)
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "subagents unavailable"}, status=501)
+        body = await _strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        try:
+            res = await asyncio.to_thread(autonomy_subagents_handler, "dispatch", body)
+        except (ValueError, RuntimeError, PermissionError) as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        return web.json_response(res, status=200 if res.get("ok") else 400)
+
+    async def autonomy_subagent_message_post(request: web.Request) -> web.Response:
+        if not _is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Subagent steering requires owner access."}, status=403)
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "subagents unavailable"}, status=501)
+        body = await _strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        agent_id = request.match_info["agent_id"]
+        try:
+            res = await asyncio.to_thread(
+                autonomy_subagents_handler,
+                "message",
+                {**body, "agent_id": agent_id},
+            )
+        except (ValueError, KeyError, RuntimeError, PermissionError) as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        return web.json_response(res, status=200 if res.get("ok") else 400)
+
+    async def autonomy_board_get(_request: web.Request) -> web.Response:
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "task board unavailable"}, status=501)
+        return web.json_response(await asyncio.to_thread(autonomy_subagents_handler, "board_list", {}))
+
+    async def autonomy_board_add_post(request: web.Request) -> web.Response:
+        if not _is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Task board writes require owner access."}, status=403)
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "task board unavailable"}, status=501)
+        body = await _strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        res = await asyncio.to_thread(autonomy_subagents_handler, "board_add", body)
+        return web.json_response(res, status=201 if res.get("ok") else int(res.get("status") or 400))
+
+    async def autonomy_board_move_post(request: web.Request) -> web.Response:
+        if not _is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Task board updates require owner access."}, status=403)
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "task board unavailable"}, status=501)
+        body = await _strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        item_id = request.match_info["item_id"]
+        res = await asyncio.to_thread(autonomy_subagents_handler, "board_move", {**body, "item_id": item_id})
+        return web.json_response(res, status=200 if res.get("ok") else int(res.get("status") or 400))
+
+    async def autonomy_workers_post(request: web.Request) -> web.Response:
+        if not _is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Worker roster edits require owner access."}, status=403)
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "worker roster unavailable"}, status=501)
+        body = await _strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        res = await asyncio.to_thread(autonomy_subagents_handler, "workers_upsert", body)
+        return web.json_response(res, status=200 if res.get("ok") else int(res.get("status") or 400))
+
+    async def autonomy_assignment_message_post(request: web.Request) -> web.Response:
+        if not _is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Assignment messaging requires owner access."}, status=403)
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "assignments unavailable"}, status=501)
+        body = await _strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        aid = request.match_info["assignment_id"]
+        res = await asyncio.to_thread(autonomy_subagents_handler, "assignment_message", {**body, "assignment_id": aid})
+        return web.json_response(res, status=200 if res.get("ok") else int(res.get("status") or 400))
+
+    async def autonomy_check_back_cancel_post(request: web.Request) -> web.Response:
+        if not _is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Check-back cancel requires owner access."}, status=403)
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "check-backs unavailable"}, status=501)
+        cid = request.match_info["check_id"]
+        res = await asyncio.to_thread(autonomy_subagents_handler, "check_back_cancel", {"check_id": cid})
+        return web.json_response(res, status=200 if res.get("ok") else 400)
+
     app.router.add_get("/health", health)
     app.router.add_get("/v1/chat/session", main_chat_session)
     app.router.add_post("/v1/chat/session", main_chat_session)
@@ -3431,6 +3562,8 @@ def create_gateway_app(
     app.router.add_post("/v1/chat/completions", openai_chat_completions)
     app.router.add_get("/v1/approvals", list_approvals)
     app.router.add_post("/v1/approvals/{approval_id}/resolve", resolve_approval)
+    app.router.add_get("/v1/permissions/rules", list_permission_rules)
+    app.router.add_delete("/v1/permissions/rules/{rule_id}", delete_permission_rule)
     app.router.add_get("/v1/tools", list_tools)
     app.router.add_get("/v1/tools/catalog", tool_catalog)
     app.router.add_get("/v1/tools/source", tool_source)
@@ -3517,6 +3650,15 @@ def create_gateway_app(
     app.router.add_get("/v1/autonomy/digest", autonomy_digest)
     app.router.add_get("/v1/autonomy/grants", autonomy_grants_get)
     app.router.add_post("/v1/autonomy/grants", autonomy_grants_post)
+    app.router.add_get("/v1/autonomy/subagents", autonomy_subagents_get)
+    app.router.add_post("/v1/autonomy/dispatch", autonomy_dispatch_post)
+    app.router.add_post("/v1/autonomy/subagents/{agent_id}/message", autonomy_subagent_message_post)
+    app.router.add_get("/v1/autonomy/board", autonomy_board_get)
+    app.router.add_post("/v1/autonomy/board/items", autonomy_board_add_post)
+    app.router.add_post("/v1/autonomy/board/items/{item_id}/move", autonomy_board_move_post)
+    app.router.add_post("/v1/autonomy/workers", autonomy_workers_post)
+    app.router.add_post("/v1/autonomy/assignments/{assignment_id}/message", autonomy_assignment_message_post)
+    app.router.add_post("/v1/autonomy/check-backs/{check_id}/cancel", autonomy_check_back_cancel_post)
     app.router.add_post("/v1/system/idle-life", set_idle_life)
     app.router.add_post("/v1/system/estop", set_estop)
     app.router.add_get("/v1/cognition/state", get_cognition_state)
@@ -3675,6 +3817,15 @@ def create_gateway_app(
 
         app.on_startup.append(_start_cognition)
         app.on_cleanup.append(_stop_cognition)
+    if board_dispatcher is not None:
+        async def _start_board_dispatcher(_app: web.Application) -> None:
+            board_dispatcher.start()
+
+        async def _stop_board_dispatcher(_app: web.Application) -> None:
+            await board_dispatcher.stop()
+
+        app.on_startup.append(_start_board_dispatcher)
+        app.on_cleanup.append(_stop_board_dispatcher)
     if channel_ingress is not None:
         async def _start_ingress(_app: web.Application) -> None:
             channel_ingress.start()

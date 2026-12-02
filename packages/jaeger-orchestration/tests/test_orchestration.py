@@ -179,3 +179,58 @@ def test_deep_research_engine_and_ssrf_guard(tmp_path: Path) -> None:
     assert Path(rep.saved_dir, "report.html").is_file()
     saved = list_research_reports(tmp_path / "reports")
     assert len(saved) == 1 and saved[0]["report_id"] == rep.report_id
+
+
+def test_subagent_two_way_messaging_live_steering_and_registry(tmp_path: Path) -> None:
+    import threading
+    import time
+    from jaeger_orchestration import DurableMailbox, SubagentOrchestrator
+
+    class LiveMailbox:
+        def __init__(self) -> None:
+            self.steers: list[str] = []
+            self.aborts: list[str] = []
+
+        def post_steer(self, msg: str) -> None:
+            self.steers.append(msg)
+
+        def post_abort(self, msg: str) -> None:
+            self.aborts.append(msg)
+
+    started = threading.Event()
+    proceed = threading.Event()
+    captured_mb: list[LiveMailbox] = []
+
+    class FakeLoop:
+        def run_turn(self, prompt: str, *, max_steps: int = 20, mailbox=None):
+            if mailbox is not None:
+                captured_mb.append(mailbox)
+            started.set()
+            proceed.wait(timeout=3.0)
+            return {"verdict": "complete", "steps": 2, "content": f"done: {prompt[:40]} (steers={len(mailbox.steers) if mailbox else 0})"}
+
+    mb = DurableMailbox(tmp_path)
+    orch = SubagentOrchestrator(
+        loop_factory=lambda _cid, _role, _prof, **_kw: FakeLoop(),
+        mailbox=mb,
+        mailbox_factory=LiveMailbox,
+    )
+    try:
+        aid = orch.spawn("build teaser", role="video_worker", parent_id="sess_main", max_steps=28, goal_id="goal_1")
+        assert started.wait(timeout=2.0)
+        # Live mid-run steering message reaches the running subagent AND persists in mailbox
+        sent = orch.send_message("sess_main", aid, "prioritize LTX-2.5 calibration first", kind="steer")
+        assert sent["ok"] is True and sent["delivered_live"] is True
+        assert len(captured_mb) == 1 and "LTX-2.5" in captured_mb[0].steers[0]
+
+        proceed.set()
+        res = orch.await_result(aid, timeout=3.0)
+        assert res["verdict"] == "complete" and "steers=1" in res["content"]
+
+        # Parent inbox receives background completion automatically
+        inbox = orch.drain_messages("sess_main")
+        assert len(inbox) == 1 and inbox[0]["sender"] == aid
+        agents = orch.list_agents()
+        assert any(a["agent_id"] == aid and a["status"] == "completed" and a["goal_id"] == "goal_1" for a in agents)
+    finally:
+        orch.close()
