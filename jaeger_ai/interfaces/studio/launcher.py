@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import hashlib
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import venv
@@ -22,12 +23,20 @@ def launch(argv=None):
         if configured:
             raise RuntimeError('JAEGER_STUDIO_PYTHON does not point to an installed Python')
         print('Installing the Jaeger AI desktop environment…', flush=True)
-        venv.EnvBuilder(with_pip=True).create(env_dir)
+        uv_bin = shutil.which('uv')
+        if uv_bin:
+            subprocess.run([uv_bin, 'venv', '--python', '3.12', '--seed', str(env_dir)], check=True)
+        else:
+            venv.EnvBuilder(with_pip=True).create(env_dir)
     stamp = env_dir / 'studio-requirements.sha256'
     digest = hashlib.sha256((HERE / 'requirements.txt').read_bytes()).hexdigest()
     if not configured and (not stamp.is_file() or stamp.read_text() != digest):
         # An interrupted bootstrap must be repairable on the next launch.
-        subprocess.run([str(python), '-m', 'pip', 'install', '-r', str(HERE / 'requirements.txt')], check=True)
+        uv_bin = shutil.which('uv')
+        if uv_bin:
+            subprocess.run([uv_bin, 'pip', 'install', '--python', str(python), '-r', str(HERE / 'requirements.txt')], check=True)
+        else:
+            subprocess.run([str(python), '-m', 'pip', 'install', '-r', str(HERE / 'requirements.txt')], check=True)
         subprocess.run([str(python), '-m', 'playwright', 'install', 'chromium'], check=True)
         stamp.write_text(digest)
     subprocess.run([str(python), '-c', "import importlib.metadata as m; assert m.version('jaeger-agent') == '1.6.1', 'Jaeger AI Studio needs Agent 1.6.1'"], check=True)
