@@ -1468,17 +1468,11 @@ class GatewayStore:
                     or last_sig.get("sandbox") != sig.get("sandbox")
                 ):
                     roll_reason = "auto_mode_change"
-                elif (
-                    (last_sig.get("boot_commit") and sig.get("boot_commit") and last_sig.get("boot_commit") != sig.get("boot_commit"))
-                    or (
-                        last_sig.get("tools_visible_count") is not None
-                        and sig.get("tools_visible_count") is not None
-                        and int(last_sig["tools_visible_count"]) != int(sig["tools_visible_count"])
-                    )
-                ):
-                    roll_reason = "auto_runtime_upgrade"
                 elif idle_gap_s > 0 and prior_ts > 0 and (now - prior_ts) >= float(idle_gap_s):
                     roll_reason = "auto_idle_gap"
+                # Note: intentionally do NOT roll/wipe verbatim history on Gateway restarts or
+                # git commit upgrades (`boot_commit` / `tools_visible_count`); `_live_runtime_truth_block`
+                # already supersedes stale runtime assumptions without causing mid-conversation amnesia.
             elif active_prior_count >= max(1, int(legacy_rollover_threshold)):
                 roll_reason = "auto_legacy_rollover"
 

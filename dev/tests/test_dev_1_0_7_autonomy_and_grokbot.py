@@ -128,3 +128,42 @@ async def test_p1_bots_dm_and_artifacts_http_routes(tmp_path: Path) -> None:
             assert r_denied.status == 404
     finally:
         rt.close()
+
+
+def test_p0_runtime_upgrade_preserves_recent_verbatim_chat_history(tmp_path: Path) -> None:
+    """Gateway restarts / new git commits must NOT wipe recent verbatim chat history."""
+    rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path / "ws")
+    try:
+        sid = rt.store.main_chat_session()["session_id"]
+        rt.store.append_message(sid, "user", "Make sure my trip videos are safe on the NAS")
+        rt.store.append_message(sid, "assistant", "Checked — locating your trip videos now.")
+        sig_v1 = {
+            "autonomy_mode": "workspace_sandbox",
+            "sandbox": "macos_seatbelt",
+            "version": "1.0.6",
+            "boot_commit": "aaaa1111",
+            "tools_visible_count": 118,
+        }
+        s1 = rt.store.sync_single_thread_context(sid, runtime_signature=sig_v1, idle_gap_s=14400.0)
+        assert s1["auto_rolled"] is False
+        assert s1["reset_after_id"] == 0
+
+        # Simulate Gateway restart onto a newer commit with more tools: verbatim history MUST survive!
+        sig_v2 = {
+            "autonomy_mode": "workspace_sandbox",
+            "sandbox": "macos_seatbelt",
+            "version": "1.0.7",
+            "boot_commit": "bbbb2222",
+            "tools_visible_count": 120,
+        }
+        rt.store.append_message(sid, "user", "What did I just ask you to do?")
+        s2 = rt.store.sync_single_thread_context(
+            sid,
+            runtime_signature=sig_v2,
+            idle_gap_s=14400.0,
+            current_prompt="What did I just ask you to do?",
+        )
+        assert s2["auto_rolled"] is False
+        assert s2["reset_after_id"] == 0
+    finally:
+        rt.close()
