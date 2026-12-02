@@ -1,0 +1,25 @@
+/* NexusUI's look (December 2026) over this app's styles: neutral greys, rounder shapes, one quiet accent.
+ * Loaded last. app-shell/nexus-theme.css gives the colour and shape tokens their new values; the rules below replace
+ * the few places that had colours of their own. */
+@import "./app-shell/nexus-theme.css";
+
+.nx-sidebar { background: transparent; }
+:is(.operator-page, .robot-ui) button.primary { background: var(--aether-color-text); border-color: transparent; box-shadow: none; color: #111; font-weight: 500; }
+:is(.operator-page, .robot-ui) button.primary:hover:not(:disabled) { background: #fff; }
+:is(.operator-page, .robot-ui) dialog::backdrop { background: var(--aether-color-scrim); }
+/* The composer: one rounded field, a shade lighter than the page, with a white round button to send. */
+.operator-page .composer { border-radius: 22px; padding: 14px 16px 10px; background: var(--aether-color-bg-control); border: 1px solid var(--aether-color-border-subtle); box-shadow: none; }
+.operator-page .composer:focus-within { border-color: var(--aether-color-border-control); }
+.operator-page .composer-send { width: 34px; height: 34px; background: var(--aether-color-text); color: #111; }
+.operator-page .msg.user { background: var(--aether-color-bg-selected); }
+.operator-page .card { background: transparent; }
+/* A page's name is in the header strip; the page keeps it only for screen readers. */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* The sidebar is the shell's: the earlier blue selection, small caps captions and heavier rows give way to it. */
+.nx-sidebar .nx-row { border-radius: var(--aether-radius-row, 8px); font-weight: 400; }
+.nx-sidebar .nx-row[aria-current=page] { background: var(--aether-color-bg-selected); box-shadow: none; font-weight: 500; }
+.nx-sidebar .nx-caption { color: var(--aether-color-text-dim); font-size: 12px; letter-spacing: 0; }
+.nx-status { background: transparent; }
+/* The page is the shell's darker surface: pages do not paint a background of their own over it. */
+.nx-main > .operator-page, .nx-main .robot-ui { background: transparent; }
+.tray-empty { margin: 0; padding: 14px 18px; color: var(--aether-color-text-faint); font-size: 13px; }

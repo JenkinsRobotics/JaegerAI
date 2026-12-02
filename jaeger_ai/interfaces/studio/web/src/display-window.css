@@ -1,0 +1,6 @@
+/* A display window: the avatar view fills it, black behind. */
+.display-window { position: fixed; inset: 0; display: flex; background: #000; }
+.display-window > .pane-body { flex: 1; min-width: 0; min-height: 0; display: flex; }
+.display-window > p { margin: auto; color: var(--aether-color-text-dim); font-size: 13px; }
+.display-window .display-error { position: absolute; left: 12px; right: 12px; top: 12px; margin: 0; text-align: center; color: #ffb4a8; }
+.operator-page .avatar-float button[aria-pressed="true"] { background: var(--aether-color-text); color: #111; }

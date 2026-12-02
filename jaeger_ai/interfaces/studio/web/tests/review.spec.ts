@@ -1,0 +1,73 @@
+import { test, expect } from '@playwright/test';
+const headers={'X-Jaeger-Request':'1'};
+test('Agent space files and goals persist and use the shared workspace',async({page})=>{
+ await page.goto('/#workspace');
+ await page.getByRole('button',{name:'New file',exact:true}).click();
+ await page.getByLabel('Workspace file name').fill('notes/review.md');
+ await page.getByLabel('File contents').fill('# Review\nWork with the primary agent.');
+ await page.reload();await expect(page.getByLabel('File contents')).toHaveValue('# Review\nWork with the primary agent.');
+ await page.getByRole('button',{name:'Save file',exact:true}).click();
+ await expect(page.getByText('File saved to the agent workspace.')).toBeVisible();
+ await page.getByRole('button',{name:'Edit file',exact:true}).click();
+ await page.getByLabel('File contents').fill('# Review\nUpdated safely.');
+ await page.getByRole('button',{name:'Save file',exact:true}).click();
+ await expect(page.getByText('Updated safely.',{exact:true})).toBeVisible();
+ const download=page.waitForEvent('download');await page.getByRole('link',{name:'Download',exact:true}).click();
+ expect((await download).suggestedFilename()).toBe('review.md');
+ await page.getByRole('button',{name:'Ask agent',exact:true}).click();
+ await expect(page.getByLabel('Agent task')).toHaveValue(/workspace\/notes\/review.md/);
+ await page.getByRole('navigation',{name:'Agent space views'}).getByRole('button',{name:/^Goals/}).click();await page.getByRole('button',{name:'New goal',exact:true}).click();
+ await page.getByLabel('Goal title').fill('Deliver the reviewed plan');await page.getByLabel('Goal notes').fill('A file and reviewed next steps.');
+ await page.getByRole('button',{name:'Save goal',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Deliver the reviewed plan'})).toBeVisible();
+ await page.getByRole('button',{name:'Mark complete',exact:true}).click();
+ await expect(page.getByRole('button',{name:'Reopen goal',exact:true})).toBeVisible();
+ await page.reload();await page.getByRole('navigation',{name:'Agent space views'}).getByRole('button',{name:/^Goals/}).click();
+ await expect(page.getByRole('button',{name:'Reopen goal',exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'Reopen goal',exact:true}).click();await page.getByRole('button',{name:'Work on goal',exact:true}).click();
+ await expect(page.getByLabel('Task goal')).not.toHaveValue('');
+ await page.screenshot({path:'/tmp/jaeger-review-agent-space.png'});
+});
+test('closing and deleting active tabs, moving chats into empty groups, and tray persistence',async({page,request})=>{
+ const create=async(name:string)=>{const id=(await(await request.post('/api/topic',{headers,data:{}})).json()).session;await request.post('/api/conversation/update',{headers,data:{id,name}});return id;};
+ const a=await create('Review first'),b=await create('Review second');
+ await page.addInitScript(({a,b})=>localStorage.setItem('agent-chat-tabs',JSON.stringify([a,b])),{a,b});await page.goto('/');
+ await page.getByRole('button',{name:'Close the tab Review second',exact:true}).click();
+ await expect(page.getByRole('tab',{name:'Review second',exact:true})).toHaveCount(0);
+ await expect(page.getByRole('tab',{name:'Review first',exact:true})).toHaveAttribute('aria-selected','true');
+ await page.locator('.history-row').filter({hasText:'Review first'}).dragTo(page.locator('[data-group="pinned"]'));
+ await expect(page.locator('[data-group="pinned"]')).toContainText('Review first');
+ await request.post('/api/conversation/update',{headers,data:{id:b,folder:'Pinned'}});
+ await expect(page.locator('[data-group="folder:Pinned"]')).toBeVisible();
+ await page.locator('[data-group="pinned"] .history-row').filter({hasText:'Review first'}).dragTo(page.locator('[data-group="folder:Pinned"]'));
+ await expect(page.locator('[data-group="folder:Pinned"]')).toContainText('Review first');
+ await page.locator('[data-group="folder:Pinned"] .history-row').filter({hasText:'Review first'}).dragTo(page.locator('[data-group="recent"]'));
+ await expect(page.locator('[data-group="recent"]')).toContainText('Review first');
+ await request.post('/api/conversation/delete',{headers,data:{id:a}});
+ await expect(page.getByRole('tab',{name:'Review first',exact:true})).toHaveCount(0);
+ await page.getByRole('button',{name:'Show the bottom tray',exact:true}).click();await page.reload();
+ await expect(page.getByRole('region',{name:'Bottom tray',exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'Show section names',exact:true}).click();
+ await expect(page.getByRole('button',{name:'Chat section',exact:true})).not.toHaveAttribute('title');
+ await page.getByRole('button',{name:'New chat or view',exact:true}).click();await page.keyboard.press('Escape');await expect(page.locator('.nx-pop-top')).toHaveCount(0);
+});
+const pages=['chat','workspace','tasks','models','memory','tools','skills','integrations','device','voice','settings','instructions','helpers','appearance','menubar','avatars','editors','outputs','assets','perform','system','display-settings','goals','scheduled','scenes','sequences','bitmaps','settings-home','desktop-settings','preferences','runtime-settings','audio-settings','avatar-settings','data-settings','credentials','updates','diagnostics','shortcuts','config-integrations','config-tools','config-skills'];
+for(const width of [1440,1100,700]) test(`all pages fit and load at ${width}px`,async({page})=>{
+ const errors:string[]=[];page.on('pageerror',e=>errors.push(e.stack||e.message));await page.setViewportSize({width,height:980});
+ for(const name of pages){
+  await page.goto('/#'+name);await expect(page.locator('.nx-main')).toBeVisible();await expect(page.locator('.page-body')).toBeVisible();
+  await expect(page.locator('.nx-main').getByText(/^(Loading…|Loading workspace…|Reading device health…|Connecting…)$/)).toHaveCount(0);
+  await expect.poll(()=>page.locator('.nx-main button, .nx-main input, .nx-main select, .nx-main textarea, .nx-main a').count()).toBeGreaterThan(0);
+  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  const outside=await page.locator('.nx-main button, .nx-main input, .nx-main select, .nx-main textarea, .nx-main a').evaluateAll(elements=>elements.filter(el=>{const r=el.getBoundingClientRect();return r.width>0&&r.height>0&&r.y>=0&&r.y<innerHeight&&(r.left < -1||r.right > innerWidth+1);}).map(el=>el.getAttribute('aria-label')||el.textContent?.slice(0,60)));
+  expect(outside,`${name}: controls outside viewport`).toEqual([]);
+  if(['workspace','chat','models','display-settings','settings-home','perform','scheduled','runtime-settings','preferences'].includes(name))await page.screenshot({path:`/tmp/jaeger-review-${name}-${width}.png`});
+ }
+ expect(errors).toEqual([]);
+});
+test('Quick Ask inset header and composer fit and menus close with Escape',async({page})=>{
+ await page.setViewportSize({width:700,height:820});await page.goto('/?surface=quick&titlebar=inset');
+ await expect(page.locator('html')).toHaveClass(/nx-inset/);await expect(page.locator('.composer textarea')).toBeVisible();
+ await page.locator('.nx-menus button').last().click();await expect(page.getByRole('switch',{name:'Speak replies'})).toBeVisible();
+ await page.keyboard.press('Escape');await expect(page.locator('.nx-pop')).toHaveCount(0);await page.screenshot({path:'/tmp/jaeger-review-quick.png'});
+});

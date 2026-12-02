@@ -1,0 +1,93 @@
+{
+  "schema": "capsule-face-rig/v1",
+  "geometry": {
+    "shell_width": 396,
+    "shell_height": 496,
+    "eye_spread": 86,
+    "eye_width": 25,
+    "eye_height": 54,
+    "mouth_y": 18
+  },
+  "style": {
+    "shell_mode": "obsidian",
+    "framing": "auto",
+    "tint": [
+      95,
+      224,
+      208
+    ],
+    "accent": [
+      129,
+      140,
+      248
+    ],
+    "pixel_density": 0.35,
+    "waveform": true,
+    "glitch_degradation": true
+  },
+  "variants": {
+    "obsidian": {},
+    "pearl": {
+      "shell_mode": "pearl"
+    },
+    "ceramic": {
+      "shell_mode": "ceramic"
+    },
+    "screen": {
+      "pixel_density": 0,
+      "waveform": false
+    }
+  },
+  "actions": {
+    "clock": {
+      "kind": "clock",
+      "duration_ms": 5200
+    },
+    "full": {
+      "kind": "style",
+      "style": {
+        "framing": "full"
+      }
+    },
+    "close": {
+      "kind": "style",
+      "style": {
+        "framing": "close"
+      }
+    },
+    "auto": {
+      "kind": "style",
+      "style": {
+        "framing": "auto"
+      }
+    },
+    "smooth": {
+      "kind": "style",
+      "style": {
+        "pixel_density": 0
+      }
+    },
+    "matrix": {
+      "kind": "style",
+      "style": {
+        "pixel_density": 0.65
+      }
+    },
+    "wave_on": {
+      "kind": "style",
+      "style": {
+        "waveform": true
+      }
+    },
+    "wave_off": {
+      "kind": "style",
+      "style": {
+        "waveform": false
+      }
+    },
+    "reset": {
+      "kind": "reset"
+    }
+  },
+  "units": 1024
+}

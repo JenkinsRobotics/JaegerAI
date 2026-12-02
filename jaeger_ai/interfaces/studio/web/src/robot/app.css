@@ -1,0 +1,82 @@
+/* The shared screen's layout, on Aether's copied tokens (aether-tokens.css). */
+.robot-ui { --pane-gap: 10px; --chat-width: 720px; }
+.robot-ui * { box-sizing: border-box; }
+.robot-ui, .robot-ui, .robot-ui { height: 100%; margin: 0; }
+.robot-ui { background: var(--aether-color-bg-app); color: var(--aether-color-text); font: 14px/1.5 var(--aether-font-family); -webkit-font-smoothing: antialiased; }
+.robot-ui button { font: inherit; color: inherit; cursor: pointer; }
+.robot-ui .loading { display: grid; place-items: center; height: 100%; color: var(--aether-color-text-dim); }
+
+.robot-ui .mark { display: block; width: 100%; height: 100%; border-radius: 8px; background: linear-gradient(135deg, var(--aether-color-accent), var(--aether-color-part)); }   /* the brand mark (was the header's) */
+.robot-ui .nx-mark .mark { width: 28px; height: 28px; }
+.robot-ui .dot { display: inline-block; width: 8px; height: 8px; margin: 0 8px 0 10px; border-radius: 50%; background: var(--aether-color-text-faint); }
+.robot-ui .dot.ok { background: var(--aether-color-ok); }
+.robot-ui .dot.busy { background: var(--aether-color-accent); animation: pulse 1.2s infinite; }
+
+.robot-ui .nx-main > .panes, .robot-ui .page > .panes { height: 100%; }   /* the page fills the app shell's main area (app-shell/ replaced the header) */
+.robot-ui .panes { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: var(--pane-gap); padding: var(--pane-gap); min-height: 0; }
+.robot-ui .panes.with-stage { grid-template-columns: minmax(300px, 1fr) minmax(380px, 1.15fr) 340px; }
+.robot-ui .pane { min-height: 0; overflow: hidden; background: var(--aether-color-bg-panel); border: 1px solid var(--aether-color-border-subtle); border-radius: var(--aether-radius-panel); }
+.robot-ui .stage iframe, .robot-ui .tab-page { display: block; width: 100%; height: 100%; border: 0; background: var(--aether-viewport-bg-bottom); }
+
+/* The chat */
+.robot-ui .chat { display: grid; grid-template-rows: auto 1fr auto; height: 100%; }
+.robot-ui .chat-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 18px; border-bottom: 1px solid var(--aether-color-border-subtle); color: var(--aether-color-text-dim); font-size: 12px; }
+.robot-ui .chat-head b { color: var(--aether-color-text); font-size: 15px; }
+.robot-ui .ghost { background: transparent; border: 1px solid var(--aether-color-border-control); border-radius: var(--aether-radius-button); padding: 5px 12px; }
+.robot-ui .ghost:hover { background: var(--aether-color-bg-hover); }
+.robot-ui .messages { overflow-y: auto; padding: 24px 18px 8px; }
+.robot-ui .column { max-width: var(--chat-width); margin: 0 auto; display: flex; flex-direction: column; gap: 22px; }
+.robot-ui .msg { font-size: 15px; line-height: 1.65; }
+.robot-ui .msg .text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.robot-ui .msg.user { align-self: flex-end; max-width: 82%; }
+.robot-ui .msg.user .text { background: var(--aether-color-bg-inset); padding: 10px 16px; border-radius: 18px; }
+.robot-ui .msg.agent { position: relative; color: var(--aether-color-text); }
+.robot-ui .msg.note { align-self: center; font-size: 12px; color: var(--aether-color-error); }
+.robot-ui .caret { display: inline-block; width: 7px; height: 1.1em; margin-left: 2px; vertical-align: text-bottom; background: var(--aether-color-text-dim); animation: pulse 1s infinite; }
+.robot-ui .copy { opacity: 0; margin-top: 6px; background: transparent; border: 0; padding: 2px 0; color: var(--aether-color-text-faint); font-size: 12px; transition: opacity var(--aether-motion-fast); }
+.robot-ui .msg.agent:hover .copy { opacity: 1; }
+.robot-ui .tools { margin-bottom: 8px; font-size: 12px; color: var(--aether-color-text-dim); }
+.robot-ui .tools summary { cursor: pointer; display: inline-block; padding: 3px 10px; border: 1px solid var(--aether-color-border-subtle); border-radius: var(--aether-radius-pill); list-style: none; }
+.robot-ui .tools summary::-webkit-details-marker { display: none; }
+.robot-ui .tools ul { margin: 8px 0 0; padding: 10px 12px; list-style: none; background: var(--aether-color-bg-rail); border-radius: 8px; display: grid; gap: 4px; }
+.robot-ui .tools code { margin-left: 8px; font: 11px var(--aether-font-mono); color: var(--aether-color-text-faint); }
+.robot-ui .thinking { display: flex; align-items: center; gap: 4px; color: var(--aether-color-text-dim); font-size: 13px; }
+.robot-ui .thinking span { width: 6px; height: 6px; border-radius: 50%; background: var(--aether-color-text-dim); animation: pulse 1.2s infinite; }
+.robot-ui .thinking span:nth-child(2) { animation-delay: .2s; } .robot-ui .thinking span:nth-child(3) { animation-delay: .4s; margin-right: 6px; }
+.robot-ui .hello { margin: 12vh auto 0; text-align: center; }
+.robot-ui .hello h2 { margin: 0 0 6px; font-size: 22px; font-weight: 600; }
+.robot-ui .hello p { margin: 0 0 20px; color: var(--aether-color-text-dim); }
+.robot-ui .chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.robot-ui .chips button { background: var(--aether-color-bg-control); border: 1px solid var(--aether-color-border-subtle); border-radius: var(--aether-radius-pill); padding: 7px 14px; }
+.robot-ui .chips button:hover { background: var(--aether-color-bg-hover); }
+.robot-ui .composer-wrap { padding: 8px 18px 18px; }
+.robot-ui .composer { max-width: var(--chat-width); margin: 0 auto; background: var(--aether-color-bg-inset); border: 1px solid var(--aether-color-border-control); border-radius: 20px; padding: 12px 12px 10px 16px; }
+.robot-ui .composer:focus-within { border-color: var(--aether-color-border-control-hover); }
+.robot-ui .composer textarea { width: 100%; resize: none; border: 0; outline: 0; background: transparent; color: inherit; font: 15px/1.5 var(--aether-font-family); }
+.robot-ui .composer-row { display: flex; justify-content: space-between; align-items: center; margin-top: 6px; }
+.robot-ui .mic.on { background: var(--aether-color-accent); border-color: var(--aether-color-accent); color: #fff; }
+.robot-ui .send { width: 34px; height: 34px; border-radius: 50%; border: 0; background: var(--aether-color-accent); color: #fff; font-size: 17px; }
+.robot-ui .send:disabled { background: var(--aether-color-bg-control); color: var(--aether-color-text-faint); cursor: default; }
+.robot-ui .send.stop { font-size: 12px; }
+
+/* The side panel */
+.robot-ui .side { display: grid; grid-template-rows: auto 1fr; }
+.robot-ui .tabs { display: flex; gap: 4px; padding: 8px; border-bottom: 1px solid var(--aether-color-border-subtle); }
+.robot-ui .tabs button { flex: 1; background: transparent; border: 0; border-radius: var(--aether-radius-button); padding: 7px; color: var(--aether-color-text-dim); }
+.robot-ui .tabs button.on { background: var(--aether-color-bg-control); color: var(--aether-color-text); }
+.robot-ui .agentic { overflow-y: auto; padding: 14px 16px; }
+.robot-ui .agentic h3 { margin: 6px 0 10px; font-size: var(--aether-font-size-label); letter-spacing: var(--aether-font-letter-caps); text-transform: uppercase; color: var(--aether-color-text-dim); }
+.robot-ui .agentic dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0 0 20px; font-size: 13px; }
+.robot-ui .agentic dt { color: var(--aether-color-text-dim); }
+.robot-ui .agentic dd { margin: 0; overflow-wrap: anywhere; }
+.robot-ui .activity { margin: 0; padding: 0; list-style: none; font-size: 12px; display: grid; gap: 5px; }
+.robot-ui .activity time { color: var(--aether-color-text-faint); margin-right: 8px; font-family: var(--aether-font-mono); }
+.robot-ui .activity b { color: var(--aether-color-accent-icon); font-weight: 600; }
+.robot-ui .dim { color: var(--aether-color-text-faint); }
+
+@keyframes pulse { 50% { opacity: .35; } }
+@media (max-width: 980px) { .robot-ui .panes, .robot-ui .panes.with-stage { grid-template-columns: 1fr; grid-auto-rows: minmax(320px, auto); overflow-y: auto; } }
+
+/* One page at a time in the shell's main area. */
+.robot-ui .page[hidden] { display: none; }
+.robot-ui .page { height: 100%; }

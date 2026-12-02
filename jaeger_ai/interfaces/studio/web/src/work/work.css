@@ -1,0 +1,219 @@
+/* Work views share the app's macOS materials, focus behavior and accent. */
+.space-tabs {
+  flex-wrap: wrap;
+}
+.work-section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.work-section h3 {
+  font-size: 14px;
+  font-weight: 500;
+  margin: 0;
+}
+.work-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 12px;
+}
+.work-metrics > div {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 18px;
+  border-radius: 14px;
+  background: var(--aether-color-bg-panel);
+  border: 1px solid var(--aether-color-border-subtle);
+}
+.work-metrics b {
+  font-weight: 500;
+  font-size: 24px;
+  letter-spacing: -0.03em;
+}
+.work-metrics span {
+  font-size: 12px;
+  color: var(--dim);
+}
+.work-filters {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+}
+.work-filters > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.operator-page .work-filters button {
+  border: 0;
+  background: transparent;
+  color: var(--dim);
+}
+.operator-page .work-filters button[aria-pressed="true"] {
+  background: var(--aether-color-bg-selected);
+  color: var(--ink);
+}
+.kanban-board {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(185px, 1fr));
+  gap: 12px;
+  overflow-x: auto;
+  padding-bottom: 10px;
+  min-height: 210px;
+  max-width: 100%;
+}
+.kanban-column {
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--aether-color-bg-panel);
+  border: 1px solid var(--aether-color-border-subtle);
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  align-self: stretch;
+}
+.kanban-column h3 {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 2px 10px;
+}
+.operator-page .workspace .board-tile {
+  white-space: normal;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 7px;
+  text-align: left;
+  padding: 12px;
+  border-radius: 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  width: 100%;
+  background: var(--aether-color-bg-control);
+}
+.board-tile > * {
+  max-width: 100%;
+  white-space: normal;
+}
+.operator-page .board-tile[aria-pressed="true"] {
+  background: var(--aether-color-bg-selected);
+  border-color: var(--accent);
+}
+.board-tile-title {
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: left;
+}
+.board-tile small {
+  font-size: 11px;
+  text-align: left;
+}
+.board-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr));
+  gap: 10px;
+}
+.board-detail,
+.proposal-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px;
+  border: 1px solid var(--aether-color-border-subtle);
+  border-radius: 14px;
+  background: var(--aether-color-bg-panel);
+  overflow-wrap: anywhere;
+}
+.proposal-card > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.work-form-row {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.work-form-row > label {
+  flex: 1;
+  min-width: 140px;
+}
+.work-form-row :is(input, select) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+}
+.work-center .space-goal-form input {
+  box-sizing: border-box;
+  max-width: 100%;
+}
+.work-center .space-goal-form .toggle {
+  flex-direction: row;
+  align-items: center;
+}
+.cadence-goal {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  border-bottom: 1px solid var(--aether-color-border-subtle);
+  padding: 14px 0;
+  flex-wrap: wrap;
+}
+.cadence-goal > div {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  flex: 1;
+  min-width: 160px;
+  overflow-wrap: anywhere;
+}
+.cadence-goal b {
+  font-size: 13px;
+  font-weight: 500;
+}
+.work-center > section > form.workspace-actions input {
+  flex: 1;
+  min-width: 140px;
+}
+.capability-command {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+@container (max-width:980px) {
+  .kanban-board {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@container (max-width:600px) {
+  .kanban-board {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (max-width:480px) {
+  .work-filters {
+    gap: 8px;
+  }
+  .board-detail,
+  .proposal-card {
+    padding: 14px;
+  }
+  .work-section .workspace-actions {
+    align-items: stretch;
+  }
+  .work-metrics b {
+    font-size: 21px;
+  }
+}
+@container (max-width:360px) {
+  .kanban-board {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

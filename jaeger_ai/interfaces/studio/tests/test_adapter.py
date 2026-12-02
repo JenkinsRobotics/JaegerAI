@@ -1,0 +1,179 @@
+"""The released UI must drive one existing Gateway, without replaying local history."""
+from pathlib import Path
+from types import SimpleNamespace
+import json
+import threading
+from unittest.mock import Mock
+
+import pytest
+
+pytest.importorskip('jaeger_agent')
+from jaeger_ai.interfaces.studio.defaults import seed
+from jaeger_ai.interfaces.studio.gateway import GatewayError
+from jaeger_ai.interfaces.studio.history import GatewayHistory, turns
+from jaeger_ai.interfaces.studio.origins import refused
+from jaeger_ai.interfaces.studio.runtime import GatewayRuntime, SessionMap
+from jaeger_ai.interfaces.studio.model_state import ModelState
+
+
+class Gateway:
+    def __init__(self):
+        self.calls = []
+        self.frames = []
+    def call(self, method, path, body=None, **kwargs):
+        self.calls.append((method, path, body))
+        if path == '/v1/sessions':
+            return {'session': {'session_id': 'remote-session'}}
+        if path.endswith('/runs'):
+            self.rid = body['request_id']
+        if path.endswith('/steer'):
+            return {'steered': True, 'receipt_id': 'receipt'}
+        return {}
+    def events(self, session, cursor):
+        yield 1, 'text.delta', {'request_id': 'previous-run', 'delta': 'wrong'}
+        yield 2, 'text.delta', {'request_id': self.rid, 'delta': 'answer'}
+        for index, (kind, body) in enumerate(self.frames, 3):
+            yield index, kind, {**body, 'request_id': self.rid}
+        yield 100, 'run.completed', {'request_id': self.rid, 'content': 'answer', 'verdict': 'complete', 'usage': {'prompt_tokens': 12}}
+
+
+def runtime(tmp_path, gw=None):
+    gw = gw or Gateway()
+    store = SimpleNamespace(record=Mock())
+    return GatewayRuntime(config={'max_iterations': 100, 'max_tool_calls': 256, 'disabled_tools': ['shell']},
+                          gateway=gw, sessions=SessionMap(tmp_path / 'sessions.json', gw), store=store)
+
+
+def test_session_reuse_and_new_chat_do_not_send_transcript(tmp_path):
+    rt = runtime(tmp_path)
+    deltas = []
+    assert rt.run_turn('one', session_key='chat1', on_delta=deltas.append).text == 'answer'
+    rt.run_turn('two', session_key='chat1')
+    rt.run_turn('new', session_key='chat2')
+    assert deltas == ['answer']
+    created = [c for c in rt.gateway.calls if c[1] == '/v1/sessions']
+    assert len(created) == 2
+    runs = [c[2] for c in rt.gateway.calls if c[1].endswith('/runs')]
+    assert [p['prompt'] for p in runs] == ['one', 'two', 'new']
+    assert all('messages' not in p and 'max_iterations' not in p['client_controls'] for p in runs)
+    assert runs[0]['client_controls']['disabled_tools'] == ['shell']
+    assert SessionMap(tmp_path / 'sessions.json', rt.gateway).mapping == rt.sessions.mapping
+    assert rt.last_usage == {'prompt_tokens': 12}
+
+
+def test_tools_and_file_changes_reach_activity(tmp_path):
+    rt = runtime(tmp_path)
+    events = SimpleNamespace(tool_record=Mock(), activity=Mock())
+    rt.start(events=events)
+    change = {'path': 'demo.txt', 'diff': '+hello'}
+    rt.gateway.frames = [('tool.started', {'tool': 'write_file', 'call_id': 't', 'arguments': {'path': 'demo.txt'}}),
+                         ('tool.completed', {'tool': 'write_file', 'call_id': 't', 'output': 'saved', 'file_change': change})]
+    rt.run_turn('write', session_key='s')
+    assert events.tool_record.call_args_list[0].args[1]['arguments'] == {'path': 'demo.txt'}
+    assert events.tool_record.call_args_list[1].args[1]['files'] == [change]
+
+
+def test_steer_acknowledges_only_receipt_consumed_by_loop(tmp_path):
+    rt = runtime(tmp_path)
+    callback = Mock()
+    rt.active['s'] = ('remote-session', 'r')
+    assert rt.steer_with_receipt('change direction', session_key='s', on_applied=callback)
+    callback.assert_not_called()
+    rt.gateway.frames = [('steer.applied', {'receipt_id': 'receipt'}), ('steer.applied', {'receipt_id': 'receipt'})]
+    rt.run_turn('work', session_key='s')
+    callback.assert_called_once()
+    assert rt.receipts == {}
+    assert not rt.steer_with_receipt('later', session_key='s', on_applied=callback)
+
+
+def test_failed_session_creation_cleans_cancellation_and_records_error(tmp_path):
+    rt = runtime(tmp_path)
+    rt.gateway.call = Mock(side_effect=GatewayError('offline'))
+    with pytest.raises(GatewayError, match='offline'):
+        rt.run_turn('hello', session_key='s')
+    assert rt.cancellations == {} and rt.active == {}
+    assert rt.store.record.call_args.args[-2:] == ('failed', 'offline')
+
+
+def test_cancel_during_session_creation_prevents_submission(tmp_path):
+    rt = runtime(tmp_path)
+    original = rt.sessions.resolve
+    def resolve(key):
+        rt.interrupt(session_key=key)
+        return original(key)
+    rt.sessions.resolve = resolve
+    result = rt.run_turn('hello', session_key='s')
+    assert result.outcome == 'interrupted'
+    assert not any(c[1].endswith('/runs') for c in rt.gateway.calls)
+
+
+def test_history_pages_older_and_incremental_messages():
+    rows = [{'id': i, 'role': 'user' if i % 2 else 'assistant', 'content': str(i)} for i in range(1, 141)]
+    class Pages:
+        def call(self, method, path):
+            assert 'page=latest' in path
+            if 'after_id=' in path:
+                data = [r for r in rows if r['id'] > int(path.split('after_id=')[1])][:60]
+                return {'messages': data}
+            subset = [r for r in rows if r['id'] < int(path.split('before_id=')[1])] if 'before_id=' in path else rows
+            return {'messages': subset[-60:], 'has_older': len(subset) > 60}
+    history = GatewayHistory(Pages())
+    assert len(history.read('s')) == 140
+    rows += [{'id': 141, 'role': 'user', 'content': 'next'}, {'id': 142, 'role': 'assistant', 'content': 'done'}]
+    assert len(history.read('s')) == 142
+    assert len(turns(history.read('s'), 's')) == 71
+
+
+def test_new_workspace_defaults_to_pillbot_and_keeps_existing_preferences(tmp_path):
+    seed(tmp_path, Gateway())
+    saved = json.loads((tmp_path / 'operator.json').read_text())
+    assert saved['avatar']['pack'] == 'pill_bot'
+    assert saved['appearance']['menu_icon'] == 'pillbot'
+    saved['robot_name'] = 'My assistant'
+    (tmp_path / 'operator.json').write_text(json.dumps(saved))
+    seed(tmp_path, Gateway())
+    assert json.loads((tmp_path / 'operator.json').read_text())['robot_name'] == 'My assistant'
+
+
+def test_proxy_origins_are_explicit_and_cross_site_is_refused():
+    origins = {'https://example.test'}
+    assert not refused({'Host': '127.0.0.1:8798', 'Origin': 'https://example.test'}, 8798, origins)
+    assert not refused({'Host': 'example.test', 'Origin': 'https://example.test'}, 8798, origins)
+    assert refused({'Host': 'evil.test'}, 8798, origins)
+    assert refused({'Host': '127.0.0.1:8798', 'Origin': 'https://evil.test'}, 8798, origins)
+    assert refused({'Host': 'example.test', 'Sec-Fetch-Site': 'cross-site'}, 8798, origins)
+
+
+def test_every_upstream_foundation_file_was_imported():
+    root = Path(__file__).resolve().parents[1] / 'web'
+    manifest = json.loads((root / 'upstream.json').read_text())
+    assert manifest['tag'] == 'v1.5.1'
+    assert len(manifest['files']) >= 250
+    assert not [name for name in manifest['files'] if not (root / name).is_file()]
+
+
+def test_model_display_tracks_gateway_changes_without_model_discovery(monkeypatch):
+    clock = Mock(return_value=10)
+    monkeypatch.setattr('jaeger_ai.interfaces.studio.model_state.time.monotonic', clock)
+    gateway = Gateway()
+    gateway.call = Mock(return_value={'active': 'primary-a'})
+    state = ModelState(gateway)
+    assert state.read('saved') == 'primary-a'
+    assert state.read('saved') == 'primary-a'
+    gateway.call.assert_called_once_with('GET', '/v1/models/routing', timeout=1)
+    clock.return_value = 16
+    gateway.call.return_value = {'active': 'primary-b'}
+    assert state.read('saved') == 'primary-b'
+    clock.return_value = 22
+    gateway.call.side_effect = GatewayError('offline')
+    assert state.read('saved') == 'primary-b'
+    state.selected({'active': 'primary-c'}, 'fallback')
+    assert state.read('saved') == 'primary-c'
+
+
+def test_browser_activity_is_bound_to_the_operator_conversation(tmp_path):
+    rt = runtime(tmp_path)
+    rt.operator = SimpleNamespace(emit=Mock(), settings=SimpleNamespace(agent=SimpleNamespace(model=None)))
+    rt.gateway.frames = [('browser.open', {'url': 'https://example.test', 'session': 'remote-session'})]
+    rt.run_turn('browse', session_key='local-chat')
+    assert rt.operator.emit.call_args.args[2]['session'] == 'local-chat'

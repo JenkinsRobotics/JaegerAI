@@ -6124,12 +6124,18 @@ class ModularGatewayRuntime:
         hub: SessionEventHub,
         images: list[str] | None = None,
     ) -> Mapping[str, Any]:
-        goal_reply = self._chat_goal(session_id, prompt, images)
+        from .client_controls import ClientControls, ClientToolGate
+        client_controls = ClientControls.parse((ACTIVE_RUN_CONTEXT.get() or {}).get('client_controls'))
+        client_restricted = not client_controls.tools_enabled or client_controls.read_only_tools or bool(client_controls.disabled_tools)
+        goal_reply = None if client_restricted else self._chat_goal(session_id, prompt, images)
         if goal_reply is not None:
             hub.publish(session_id, "text.delta", {"delta": goal_reply["content"]}, generation=generation)
             return goal_reply
         self.governor.begin_owner_work(reason=f"session:{session_id}")
         turn_model, task_route = self._resolve_turn_model(prompt)
+        if client_controls.model:
+            turn_model = self._build_active_model(explicit_model_id=client_controls.model)
+            task_route = 'client'
         base_model = getattr(turn_model, "active_model", turn_model)
         model_id = getattr(base_model, "model_id", base_model.name)
         remote_ollama = isinstance(base_model, OllamaModel) and str(model_id).endswith((":cloud", "-cloud"))
@@ -6327,7 +6333,8 @@ class ModularGatewayRuntime:
                         mode_getter=lambda: self._agent_mode,
                     ),
                     _SseLoopMiddleware(session_id, generation, hub, global_bus=self.global_bus,
-                                       mailbox=self.coordinator.get_active_mailbox(session_id), model=self.model),
+                                       mailbox=self.coordinator.get_active_mailbox(session_id), model=turn_model),
+                    ClientToolGate(client_controls, turn_tools),
                 ],
                 session_id=session_id,
                 verify_after_edit=True,
@@ -6335,6 +6342,7 @@ class ModularGatewayRuntime:
                 workspace=turn_workspace,
                 system_prompt=(
                     layered_identity_prompt
+                    + ("\nOwner conversation instructions:\n" + client_controls.system_prompt if client_controls.system_prompt else "")
                     + {"low": "\nReasoning effort: low. Use a direct approach to the task.",
                        "medium": "",
                        "high": "\nReasoning effort: high. Examine alternatives and verify important assumptions before answering."}[self.routing.load().reasoning_effort]
@@ -6380,7 +6388,7 @@ class ModularGatewayRuntime:
                 return {"content": text, "verdict": "complete", "tool_calls": [], "self_health": report}
 
             # Direct model-free authorized slash commands (/find, /audit, /connect, /recover)
-            direct_rec = self._try_direct_authorized_command(prompt)
+            direct_rec = None if client_restricted else self._try_direct_authorized_command(prompt)
             if direct_rec is not None:
                 text = direct_rec.format_chat_report()
                 hub.publish(session_id, "text.delta", {"delta": text}, generation=generation)
@@ -6396,7 +6404,7 @@ class ModularGatewayRuntime:
                 )
                 return res_direct
 
-            turn_budget = self._turn_budget_profile()
+            turn_budget = client_controls.budget(self._turn_budget_profile())
             active_mailbox = self.coordinator.get_active_mailbox(session_id)
             turn_token = _ACTIVE_TURN_CONTEXT.set((session_id, generation))
             turn_started_mono = time.monotonic()
@@ -6428,7 +6436,7 @@ class ModularGatewayRuntime:
                 result["model_id"] = actual_model_id
             # Cloud provider refusal recovery: treat a provider refusal as a provider decision,
             # NOT a final verdict on a legitimate owner goal — continue locally via Gateway workflow!
-            recovered = self.authorized_tasks.recover_from_provider_refusal(
+            recovered = None if client_restricted else self.authorized_tasks.recover_from_provider_refusal(
                 prompt,
                 str(result.get("content") or ""),
                 tool_calls_count=len(result.get("tool_calls") or ()),
@@ -6446,13 +6454,15 @@ class ModularGatewayRuntime:
                 tool_calls=len(result.get("tool_calls") or ()),
                 verdict=str(result.get("verdict") or ""),
             )
-            self.reflector.schedule_reflection(
+            if not client_restricted:
+                self.reflector.schedule_reflection(
                 prompt=prompt,
                 result=result,
                 session_id=session_id,
                 source="owner_turn",
             )
-            self._maybe_auto_promote_goal(
+            if not client_restricted:
+                self._maybe_auto_promote_goal(
                 session_id=session_id,
                 prompt=prompt,
                 result=result,

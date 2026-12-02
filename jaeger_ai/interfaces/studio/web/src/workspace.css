@@ -1,0 +1,72 @@
+/* Agent space uses the shared Nexus materials and flat rows in either a page or a conversation pane. */
+.workspace {display:flex;flex-direction:column;gap:14px;flex:1;min-height:0;overflow:auto;padding:22px 24px;box-sizing:border-box;container-type:inline-size}
+.space-heading {display:flex;justify-content:space-between;align-items:center;gap:12px}
+.space-heading h2 {font-size:21px;font-weight:500;letter-spacing:-.02em;text-transform:none;margin:0;color:var(--ink)}
+.space-heading p {font-size:12px;color:var(--dim);margin:6px 0 0}
+.workspace button,.workspace a {font:400 13px var(--aether-font-family)}
+.operator-page .workspace button {border:1px solid var(--aether-color-border-subtle);border-radius:8px;background:var(--aether-color-bg-control);box-shadow:none;padding:7px 11px;cursor:pointer;white-space:nowrap}
+.operator-page .workspace button:disabled {opacity:.5;cursor:default}
+.workspace a {color:var(--ink);text-decoration:none;border-radius:6px;padding:6px}
+.workspace a:hover {background:var(--aether-color-bg-hover)}
+.workspace .nx-icon {width:17px;height:17px;flex:none}
+.space-tabs {display:flex;gap:6px;border-bottom:1px solid var(--aether-color-border-subtle);padding-bottom:12px}
+.operator-page .space-tabs button {border:0;background:transparent;color:var(--dim);display:flex;align-items:center;gap:8px;padding:7px 12px}
+.operator-page .space-tabs button[aria-current=page] {background:var(--aether-color-bg-selected);color:var(--ink)}
+.space-tabs small {opacity:.6;font-size:11px}
+.workspace-actions {display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.workspace-actions > :first-child {margin-right:auto}
+.workspace-actions h3 {font-size:13px;font-weight:500;margin:0}
+.workspace-actions input[type=search] {flex:1;min-width:140px;border-radius:999px}
+.workspace .workspace-actions select {min-width:0;max-width:100%;flex:1}
+.workspace-file {display:flex;align-items:center;gap:6px;padding:10px 0;border-bottom:1px solid var(--aether-color-border-subtle)}
+.operator-page .workspace-file button {border:0;background:transparent;padding:6px;display:flex;align-items:center}
+.operator-page .workspace-file-name {min-width:0;flex:1;text-align:left;gap:12px;white-space:normal}
+.workspace-file-name span {min-width:0;overflow-wrap:anywhere}
+.workspace-file-name small {display:block;color:var(--dim);font-size:11px;margin-top:5px}
+.workspace-file a {display:grid;place-items:center}
+.workspace-folder {display:flex;align-items:center;gap:10px;margin-top:auto;padding-top:16px;font-size:11px;color:var(--dim)}
+.workspace-folder span {min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;flex:1}
+.workspace small,.workspace-note {color:var(--dim);font-size:12px;line-height:1.5}
+.workspace-note {margin:0}
+.workspace-feedback {font-size:13px;padding:9px 12px;border-radius:8px;background:var(--aether-color-bg-selected);margin:0;overflow-wrap:anywhere}
+.workspace-feedback.error {color:var(--hot)}
+.space-empty {display:flex;align-items:center;flex-direction:column;justify-content:center;gap:12px;text-align:center;padding:35px 10px;flex:1}
+.space-empty > .nx-icon {width:32px;height:32px;color:var(--dim)}
+.space-empty h3 {font-size:18px;font-weight:400;margin:0}
+.space-empty p {font-size:13px;line-height:1.6;color:var(--dim);max-width:380px;margin:0}
+.workspace-bar {display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px}
+.workspace-bar > span {flex:1;overflow-wrap:anywhere;min-width:80px}
+.workspace-bar button:first-child {display:grid;place-items:center;padding:5px}
+.workspace-editor,.space-request,.space-goal-form {display:flex;flex-direction:column;gap:12px}
+.workspace-editor {min-height:300px;flex:1}
+.workspace :is(.workspace-editor,.space-request,.space-goal-form) label {display:flex;flex-direction:column;gap:8px;font-size:13px}
+.workspace textarea {width:100%;box-sizing:border-box;resize:vertical;min-height:100px;font:13px/1.6 var(--aether-font-family);padding:12px}
+.workspace-editor > textarea {flex:1;min-height:260px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.workspace-preview {flex:1;overflow:auto;min-height:100px}
+.workspace-preview pre {white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace}
+.space-request,.space-goal-form {padding:16px;border-radius:14px;border:1px solid var(--aether-color-border-subtle);background:var(--aether-color-bg-panel)}
+.work-task {border-bottom:1px solid var(--aether-color-border-subtle)}
+.work-task > summary {display:flex;align-items:center;gap:12px;padding:14px 0;cursor:pointer;list-style:none}
+.work-task > summary::before {content:'›';color:var(--dim)}
+.work-task[open] > summary::before {transform:rotate(90deg)}
+.work-task-text {display:flex;flex-direction:column;gap:5px;min-width:0;flex:1}
+.work-task-text b {font-size:13px;font-weight:400;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.work-task-text small {font-size:11px}
+.work-status {border-radius:999px;padding:3px 8px;background:var(--aether-color-bg-control);font-size:11px;color:var(--dim);white-space:nowrap;align-self:flex-start}
+.work-status[data-status=running],.work-status[data-status=active] {color:var(--accent)}
+.work-status[data-status=completed] {color:var(--aether-color-ok)}
+.work-status[data-status=failed],.work-status[data-status=interrupted] {color:var(--hot)}
+.work-task-detail {display:flex;flex-direction:column;gap:12px;padding:0 8px 16px 20px;font-size:13px;overflow-wrap:anywhere}
+.work-prompt {white-space:pre-wrap;color:var(--dim);font-size:12px;line-height:1.5;margin:0}
+.space-goal {padding:18px 0;border-bottom:1px solid var(--aether-color-border-subtle);display:flex;flex-direction:column;gap:12px}
+.space-goal > header {display:flex;align-items:center;gap:14px}
+.space-goal h3 {font-size:16px;font-weight:500;margin:0;flex:1;overflow-wrap:anywhere}
+.space-goal > p {white-space:pre-wrap;font-size:13px;line-height:1.6;color:var(--dim);margin:0;overflow-wrap:anywhere}
+.goal-tasks > summary {font-size:12px;color:var(--dim);padding:5px 0}
+@container (max-width:360px) {
+ .workspace-actions {gap:8px}
+ .workspace-file {gap:2px}
+ .work-task > summary {flex-wrap:wrap}
+ .work-status {margin-left:16px}
+}
+@media(max-width:760px) {.workspace {padding:16px} .workspace-editor > textarea {min-height:220px}}

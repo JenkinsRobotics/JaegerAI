@@ -870,6 +870,7 @@ class AgentLoop:
                                 "usage": dict(usage_totals),
                             }
                         ctx.messages.append({"role": "user", "content": f"[STEER] {m.content}"})
+                        m.acknowledge()
 
                 ctx.step = step
                 ctx.messages = self._compact(ctx.messages)
@@ -901,6 +902,8 @@ class AgentLoop:
                             return {"verdict": TurnVerdict.LOOP_HALTED.value, "content": f"Aborted: {message.content}",
                                     "steps": step, "messages": ctx.messages, "usage": dict(usage_totals)}
                         ctx.messages.append({"role": "user", "content": f"[STEER] {message.content}"})
+                        if step < total_steps:
+                            message.acknowledge()
                     if incoming and step < total_steps:
                         continue
                 content = str(resp.get("content") or "")

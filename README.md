@@ -15,6 +15,14 @@
 
 ---
 
+## Development: 1.0.6
+
+The `dev-1.0.6` branch uses the complete Jaeger Agent 1.5.1 UI foundation with
+JaegerAI's existing Gateway, Office, work, media and settings modules. The app and
+menu bar are **Jaeger AI**, and new Studio workspaces start with **Pill-Bot**.
+See the [migration architecture, launch instructions and verification notes](jaeger_ai/interfaces/studio/README.md).
+The packaged-release instructions below describe the existing release track.
+
 ## What is JaegerAI?
 
 Most AI tools are just a blank chat box in a browser tab that forgets you the moment you close it. **JaegerAI** is a full desktop AI workspace that runs right on your own machine:

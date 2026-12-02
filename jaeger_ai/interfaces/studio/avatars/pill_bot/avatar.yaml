@@ -1,0 +1,103 @@
+schema: avatar/v1
+avatar: pill_bot
+name: Pill-Bot
+version: 1.0.0
+description: 'JaegerAI Nexus Pill-Bot: shaded capsule, expressive face, five-vowel
+  speech, waveform and clock. Includes face-only screen output.'
+default_profile: default
+default_representation: obsidian
+profiles:
+  default:
+    character:
+      name: Pill-Bot
+      description: The JaegerAI Nexus capsule avatar, driven by the host agent.
+      identity:
+        role: persistent local-first personal AI companion
+        voice_tone: calm, warm, direct, evidence-seeking
+        voice_id: af_heart
+      prompt:
+        custom_instructions: ''
+      author: Jenkins Robotics
+      license: Apache-2.0
+    source: jaeger_ai
+    card: card.png
+representations:
+  obsidian:
+    name: Pill-Bot · Obsidian
+    source: jaeger_ai
+    format: avatar/rig-v1
+    root: .
+    presentation:
+      kind: rig
+      render:
+        adapter: pillbot
+        preset: obsidian
+        asset: rigs/capsule.json
+      defaults:
+        tag: Nexus capsule · shaded vector
+        library: true
+        kokoro: af_heart
+  pearl:
+    name: Pill-Bot · Pearl
+    source: jaeger_ai
+    format: avatar/rig-v1
+    root: .
+    presentation:
+      kind: rig
+      render:
+        adapter: pillbot
+        preset: pearl
+        asset: rigs/capsule.json
+      defaults:
+        tag: Nexus capsule · shaded vector
+        library: true
+        kokoro: af_heart
+  ceramic:
+    name: Pill-Bot · Ceramic
+    source: jaeger_ai
+    format: avatar/rig-v1
+    root: .
+    presentation:
+      kind: rig
+      render:
+        adapter: pillbot
+        preset: ceramic
+        asset: rigs/capsule.json
+      defaults:
+        tag: Nexus capsule · shaded vector
+        library: true
+        kokoro: af_heart
+  screen:
+    name: Pill-Bot · Face screen
+    source: jaeger_ai
+    format: avatar/rig-v1
+    root: .
+    presentation:
+      kind: rig
+      render:
+        adapter: pillbot
+        preset: screen
+        asset: rigs/capsule.json
+      defaults:
+        tag: Face-only output
+        library: true
+        kokoro: af_heart
+      controls:
+        actions:
+        - clock
+        - smooth
+        - matrix
+        - reset
+sources:
+  jaeger_ai:
+    repository: https://github.com/JenkinsRobotics/JaegerAI
+    commit: 822a3437d4bb908af27959e53a7a5e92ffa0a2b6
+    path: jaeger_ai/interfaces/nexus
+    working_tree_modified: false
+    declared_license: Apache-2.0
+    repository_license: sources/jaeger_ai/REPOSITORY_LICENSE
+    files:
+      sources/jaeger_ai/REPOSITORY_LICENSE: c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
+      sources/jaeger_ai/avatar.yaml: 29f84765b90f7fca1b2b0ef47d3e398c1ab8a1cdf335f8820cb5fb891abf00c7
+      sources/jaeger_ai/pillbot.test.ts: b87c970cbb63fa2435f794aa6af15db5bb06383c7c1f611a4cffd807c7dfb1a2
+      sources/jaeger_ai/pillbot.ts: e98f3cadf768c73a51348a478fbc3f0d4bbb7682df70824540c2cea41313ef0b

@@ -1,0 +1,214 @@
+.device-dashboard {
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 12px 4px 30px;
+}
+.device-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+.operator-page .device-dashboard h2 {
+  text-transform: none;
+  letter-spacing: normal;
+  color: var(--aether-color-text);
+  font-weight: 500;
+  font-size: 17px;
+  margin: 0;
+}
+.operator-page .device-heading h2 {
+  font-size: 24px;
+  overflow-wrap: anywhere;
+}
+.device-heading p,
+.system-section > p {
+  color: var(--aether-color-text-dim);
+  font-size: 13px;
+  line-height: 1.6;
+  margin: 8px 0 18px;
+}
+.device-state {
+  padding: 5px 10px;
+  border: 1px solid var(--aether-color-border);
+  border-radius: 999px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.device-overview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  font-size: 12px;
+  color: var(--aether-color-text-dim);
+  margin: 6px 0 24px;
+}
+.device-overview b,
+.system-facts b {
+  font-weight: 500;
+  color: var(--aether-color-text);
+  margin-left: 6px;
+  overflow-wrap: anywhere;
+}
+.device-overview [data-pressure="elevated"],
+.device-overview [data-pressure="high"] {
+  color: var(--aether-color-warn, #e7b35c);
+}
+.device-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0 0 22px;
+  border-bottom: 1px solid var(--aether-color-border);
+  padding-bottom: 8px;
+}
+.device-tabs button {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  font-size: 13px;
+}
+.device-tabs button[aria-selected="true"] {
+  background: var(--aether-color-bg-control);
+  border-color: var(--aether-color-border-control);
+}
+.system-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 14px;
+}
+.system-metric {
+  padding: 17px;
+  background: var(--aether-color-bg-panel);
+  border: 1px solid var(--aether-color-border);
+  border-radius: 12px;
+  min-width: 0;
+}
+.system-metric header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--aether-color-text-dim);
+}
+.system-metric strong {
+  font-size: 19px;
+  color: var(--aether-color-text);
+  font-weight: 500;
+}
+.system-trend {
+  width: 100%;
+  height: 44px;
+  display: block;
+  margin: 16px 0 8px;
+  color: var(--aether-color-accent);
+}
+.system-metric small {
+  color: var(--aether-color-text-dim);
+  font-size: 11px;
+}
+.system-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 22px;
+  margin: 20px 0 30px;
+  font-size: 12px;
+  color: var(--aether-color-text-dim);
+}
+.system-section {
+  margin: 22px 0 0;
+  padding: 20px;
+  border: 1px solid var(--aether-color-border);
+  border-radius: 12px;
+}
+.system-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.device-dashboard table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.device-dashboard th {
+  text-align: left;
+  font-weight: 500;
+  color: var(--aether-color-text-dim);
+}
+.device-dashboard th,
+.device-dashboard td {
+  padding: 9px 8px;
+  border-bottom: 1px solid var(--aether-color-border-subtle);
+  white-space: nowrap;
+}
+.device-dashboard td:first-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.device-dashboard td small {
+  display: block;
+  color: var(--aether-color-text-dim);
+  margin-top: 3px;
+}
+.system-section .system-footnote {
+  font-size: 11px;
+  margin: 15px 0 0;
+}
+.device-rows {
+  margin-top: 14px;
+}
+.device-rows > div {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--aether-color-border-subtle);
+  font-size: 13px;
+}
+.device-rows b {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.device-rows span {
+  color: var(--aether-color-text-dim);
+}
+.device-facts {
+  font-size: 13px;
+  margin-bottom: 0;
+}
+.device-facts > div {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--aether-color-border-subtle);
+}
+.device-facts dt {
+  color: var(--aether-color-text-dim);
+}
+.device-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.device-actions > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 16px 0;
+}
+.device-actions p:last-child {
+  margin-bottom: 0;
+}
+@media (max-width: 760px) {
+  .system-section {
+    padding: 15px;
+  }
+  .device-facts > div {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+}

@@ -1,0 +1,54 @@
+/* Pack demo: a toolbar, then the stage beside a tabbed panel (Animate, Assets, Looks). */
+.robot-ui .demo { height: 100%; display: flex; flex-direction: column; min-width: 0; padding: 18px 22px 22px; font-size: 13px; }
+.robot-ui .demo small, .robot-ui .demo-dim { color: var(--aether-color-text-dim); }
+.robot-ui .demo-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 14px; }
+.robot-ui .demo-bar label { display: flex; align-items: center; gap: 6px; color: var(--aether-color-text-dim); }
+.robot-ui .demo-bar select { max-width: 220px; padding: 5px 8px; font: inherit; color: var(--aether-color-text); background: transparent; border: 1px solid var(--aether-color-border-control); border-radius: var(--aether-radius-button); }
+.robot-ui .demo-bar .ghost { margin-left: auto; }
+.robot-ui .demo-body { flex: 1; min-height: min(560px, 100%); display: flex; gap: 12px; }
+.robot-ui:has(> .demo) { height: 100%; }
+.robot-ui .demo-stage { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; background: var(--aether-color-bg-panel); border: 1px solid var(--aether-color-border-subtle); border-radius: var(--aether-radius-panel); overflow: hidden; }
+.robot-ui .demo-stage iframe { flex: 1; width: 100%; min-height: 0; border: 0; background: #000; }
+.robot-ui .demo-stage > .demo-dim { flex: 1; display: grid; place-items: center; margin: 0; padding: 20px; text-align: center; }
+.robot-ui .demo-status { margin: 0 0 10px; min-height: 18px; font-size: 12px; color: var(--aether-color-text-dim); }
+.robot-ui .demo-side { flex: none; width: 340px; display: flex; flex-direction: column; min-height: 0; background: var(--aether-color-bg-panel); border: 1px solid var(--aether-color-border-subtle); border-radius: var(--aether-radius-panel); }
+.robot-ui .demo-tabs { display: flex; gap: 4px; padding: 8px 10px; border-bottom: 1px solid var(--aether-color-border-subtle); }
+.robot-ui .demo-tabs button { padding: 5px 12px; background: transparent; border: 0; border-radius: 8px; color: var(--aether-color-text-dim); }
+.robot-ui .demo-tabs button:hover, .robot-ui .demo-tabs [aria-selected=true] { background: var(--aether-color-bg-hover); color: var(--aether-color-text); }
+.robot-ui .demo-pane { flex: 1; min-height: 0; overflow-y: auto; padding: 14px; }
+.robot-ui .demo h4 { margin: 0 0 8px; font-size: 12px; font-weight: 500; color: var(--aether-color-text-dim); }
+.robot-ui .demo-animate { display: grid; gap: 18px; }
+.robot-ui .demo-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.robot-ui .demo-buttons button { padding: 4px 11px; font-size: 12.5px; background: transparent; border: 1px solid var(--aether-color-border-control); border-radius: 999px; text-transform: capitalize; }
+.robot-ui .demo-buttons button:hover { background: var(--aether-color-bg-hover); }
+.robot-ui .demo-buttons [aria-pressed=true] { border-color: var(--aether-color-accent); background: color-mix(in srgb, var(--aether-color-accent) 16%, transparent); }
+.robot-ui .demo-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.robot-ui .demo-row input[type=range] { flex: 1; accent-color: var(--aether-color-accent); }
+.robot-ui .demo-row output { width: 34px; text-align: right; color: var(--aether-color-text-dim); font-variant-numeric: tabular-nums; }
+.robot-ui .demo-gaze { display: grid; place-items: center; height: 110px; font-size: 12px; color: var(--aether-color-text-dim); border: 1px dashed var(--aether-color-border-control); border-radius: 10px; cursor: crosshair; touch-action: none; }
+
+.robot-ui .demo-files { display: grid; gap: 10px; }
+.robot-ui .demo-files .demo-dim { margin: 0; font-size: 12px; }
+.robot-ui .demo-files summary { padding: 4px 0; cursor: pointer; overflow-wrap: anywhere; }
+.robot-ui .demo-files ul, .robot-ui .demo-checks ul { margin: 0; padding: 0; list-style: none; }
+.robot-ui .demo-files li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 3px 0 3px 12px; }
+.robot-ui .demo-files li > :first-child { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 2px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; background: transparent; border: 0; border-radius: 6px; }
+.robot-ui .demo-files li button:hover, .robot-ui .demo-files li [aria-pressed=true] { background: var(--aether-color-bg-hover); }
+.robot-ui .demo-files li img { flex: none; width: 24px; height: 24px; object-fit: cover; border-radius: 4px; }
+.robot-ui .demo-files li small { flex: none; font-size: 11px; }
+.robot-ui .demo-preview { margin: 0; padding: 8px; background: var(--nx-surface, #131416); border-radius: 10px; }
+.robot-ui .demo-preview :is(img, video) { display: block; max-width: 100%; max-height: 260px; margin: 0 auto; border-radius: 6px; }
+.robot-ui .demo-preview audio { width: 100%; }
+.robot-ui .demo-preview pre { max-height: 260px; margin: 0; overflow: auto; font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.robot-ui .demo-preview figcaption { margin-top: 6px; font-size: 11px; color: var(--aether-color-text-dim); overflow-wrap: anywhere; }
+
+.robot-ui .demo-checks dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0 0 12px; }
+.robot-ui .demo-checks dt { color: var(--aether-color-text-dim); }
+.robot-ui .demo-checks dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+.robot-ui .demo-checks li { display: flex; align-items: flex-start; gap: 10px; padding: 10px 0; border-top: 1px solid var(--aether-color-border-subtle); }
+.robot-ui .demo-checks li > div { flex: 1; display: grid; gap: 2px; min-width: 0; }
+.robot-ui .demo-checks li small { font-size: 11.5px; }
+.robot-ui .demo-checks .ok { color: #58c98b; } .robot-ui .demo-checks .bad { color: #e0a14a; }
+.robot-ui .demo-checks .ghost { flex: none; padding: 3px 10px; font-size: 12px; }
+.robot-ui .demo-checks .ghost:disabled { color: var(--aether-color-accent); border-color: var(--aether-color-accent); cursor: default; }
+@media (max-width: 860px) { .robot-ui .demo-body { flex-direction: column; overflow-y: auto; } .robot-ui .demo-stage { flex: none; height: 360px; } .robot-ui .demo-side { width: auto; flex: none; max-height: none; } .robot-ui .demo-pane { overflow: visible; } }

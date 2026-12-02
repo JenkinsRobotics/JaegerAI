@@ -25,6 +25,8 @@ import { createSentenceStreamer, startVoiceConversation, type VoiceConversationH
 import { BesideChat, BrowserPane, type BrowserTarget } from './BrowserPane.tsx';
 import { AppShell, type ShellSection } from './app-shell/AppShell.tsx';
 import './chat-focus.css';
+import './foundation.css';
+if (new URLSearchParams(location.search).has('foundation')) document.documentElement.dataset.foundation = 'true';
 
 const speaker = voice();   // her voice: each reply's sound, played here; the face's mouth follows its loudness
 type Seen = { at: string; kind: string; text: string };
@@ -411,7 +413,9 @@ function useAgent() {
 function applyAppearance() {
   const get = (key: string) => localStorage.getItem('jaeger.webui.' + key) || '';
   const root = document.documentElement;
-  const mode = get('mode') || 'System';
+  const params = new URLSearchParams(location.search);
+  const hostTheme = params.has('foundation') ? params.get('theme') : null;
+  const mode = hostTheme === 'dark' ? 'Dark' : hostTheme === 'light' ? 'Light' : hostTheme === 'system' ? 'System' : get('mode') || 'System';
   const isLight = mode === 'Light' || (mode === 'System' && matchMedia('(prefers-color-scheme: light)').matches);
   root.dataset.light = String(isLight);
   const accents: Record<string,string> = {White: '#dedee4', Blue: '#3589ff', Green: '#25855e'};

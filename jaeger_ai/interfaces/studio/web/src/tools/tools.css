@@ -1,0 +1,216 @@
+/* A compact macOS catalogue, using the same materials as Settings. */
+.tools-page {
+  width: 100%;
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 22px 10px 40px;
+}
+.tools-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24px;
+  margin-bottom: 26px;
+}
+.tools-heading p {
+  margin: 6px 0 0;
+  color: var(--aether-color-text-dim);
+}
+.tools-heading .tools-title {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 400;
+  color: var(--aether-color-text);
+}
+.tools-heading > button {
+  flex: none;
+}
+.tools-policy {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 30px;
+  padding: 16px;
+  border: 1px solid var(--aether-color-border);
+  border-radius: 12px;
+  background: var(--aether-color-bg-panel);
+}
+.tools-policy .toggle {
+  margin: 0;
+  font-size: 13px;
+}
+.tools-filters {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin: 26px 0;
+}
+.tools-filters label {
+  display: grid;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--aether-color-text-dim);
+}
+.tools-filters label:first-child {
+  flex: 1 1 240px;
+}
+.tools-filters input,
+.tools-filters select {
+  width: 100%;
+}
+.tools-page h2 {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 18px;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: normal;
+  color: var(--aether-color-text);
+  margin: 0 0 22px;
+}
+.tools-count {
+  color: var(--aether-color-text-dim);
+  font-size: 12px;
+  font-weight: 400;
+}
+.tools-group {
+  margin: 0 0 24px;
+}
+.tools-group h3 {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.tools-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  border: 1px solid var(--aether-color-border);
+  border-radius: 12px;
+  background: var(--aether-color-bg-panel);
+}
+.tool-row {
+  position: relative;
+  min-width: 0;
+}
+.tool-row + .tool-row {
+  border-top: 1px solid var(--aether-color-border-subtle);
+}
+.tool-row summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 13px 64px 13px 16px;
+  min-height: 46px;
+  list-style: none;
+}
+.tool-row summary::-webkit-details-marker {
+  display: none;
+}
+.tool-row summary::before {
+  content: "›";
+  font-size: 17px;
+  line-height: 16px;
+  color: var(--aether-color-text-dim);
+  transition: transform 0.12s;
+}
+.tool-row details[open] > summary::before {
+  transform: rotate(90deg);
+}
+.tool-row summary:hover {
+  background: var(--aether-color-bg-hover);
+}
+.tool-row summary code {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.tool-source,
+.tool-state {
+  color: var(--aether-color-text-dim);
+  font-size: 11px;
+}
+.tool-access {
+  padding: 2px 8px;
+  border: 1px solid var(--aether-color-border);
+  border-radius: 999px;
+  background: var(--aether-color-bg-inset);
+  color: var(--aether-color-text-dim);
+  font-size: 10px;
+  white-space: nowrap;
+}
+.tool-switch {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+}
+.tool-switch .toggle {
+  margin: 0;
+  padding: 0;
+}
+.tool-switch .toggle > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.tool-description {
+  padding: 0 26px 16px 38px;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  color: var(--aether-color-text-dim);
+}
+.tool-description p {
+  margin: 6px 0 12px;
+}
+.tool-description dl {
+  margin: 12px 0 0;
+}
+.tool-description dl > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.tool-description dt {
+  font-weight: 500;
+  color: var(--aether-color-text);
+}
+.tool-description dd {
+  margin: 0;
+}
+.tools-empty {
+  padding: 24px 0;
+  color: var(--aether-color-text-dim);
+}
+@media (max-width: 760px) {
+  .tools-page {
+    padding: 4px 0 24px;
+  }
+  .tools-heading {
+    flex-wrap: wrap;
+    gap: 14px;
+  }
+  .tools-filters label {
+    flex: 1 1 150px;
+    min-width: 0;
+  }
+  .tool-description {
+    padding-left: 20px;
+    padding-right: 20px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tool-row summary::before {
+    transition: none;
+  }
+}

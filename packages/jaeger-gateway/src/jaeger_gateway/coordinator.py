@@ -5,6 +5,7 @@ from __future__ import annotations
 import inspect
 import threading
 import time
+import uuid
 from collections import deque
 from concurrent.futures import Future
 from contextvars import ContextVar
@@ -36,6 +37,7 @@ class _QueuedRun:
     character_id: str | None = None
     agent_id: str | None = None
     embodiment: str | None = None
+    client_controls: dict[str, Any] = field(default_factory=dict)
 
 
 class RunCoordinator:
@@ -114,7 +116,7 @@ class RunCoordinator:
         except Exception:  # noqa: BLE001
             pass
 
-    def steer(self, session_id: str, prompt: str) -> dict[str, Any]:
+    def steer(self, session_id: str, prompt: str, *, existing_only: bool = False) -> dict[str, Any]:
         """Inject a live STEER message into the running turn's TurnMailbox.
 
         If no run is currently active for ``session_id``, seamlessly submits a
@@ -129,6 +131,8 @@ class RunCoordinator:
             active_gen = self._active_generations.get(session_id, 0)
             is_active = session_id in self._active_sessions and mailbox is not None
         if not is_active or mailbox is None:
+            if existing_only:
+                return {"ok": True, "steered": False, "mode": "idle", "session_id": session_id}
             rid, _fut = self.submit(session_id, cleaned, multitask_strategy="enqueue")
             return {
                 "ok": True,
@@ -137,6 +141,17 @@ class RunCoordinator:
                 "request_id": rid,
                 "session_id": session_id,
             }
+        if existing_only:
+            receipt = uuid.uuid4().hex
+            def applied():
+                self._store.append_message(session_id, "user", cleaned,
+                    metadata={"steered": True, "parent_request_id": active_rid, "receipt_id": receipt})
+                self._hub.publish(session_id, "steer.applied", {
+                    "request_id": active_rid, "receipt_id": receipt, "prompt": cleaned,
+                }, generation=active_gen)
+            mailbox.post(cleaned, priority=MailPriority.STEER, sender="owner", on_applied=applied)
+            return {"ok": True, "steered": True, "receipt_id": receipt, "session_id": session_id,
+                    "active_request_id": active_rid}
         mailbox.steer(cleaned, sender="owner")
         msg_id = self._store.append_message(
             session_id,
@@ -250,6 +265,7 @@ class RunCoordinator:
         character_id: str | None = None,
         agent_id: str | None = None,
         embodiment: str | None = None,
+        client_controls: dict[str, Any] | None = None,
     ) -> tuple[str, Future[Mapping[str, Any]]]:
         """Admit a request idempotently with LangGraph-style multitask strategy (enqueue|reject|interrupt)."""
         strat = (multitask_strategy or "enqueue").strip().lower()
@@ -294,6 +310,7 @@ class RunCoordinator:
             character_id=character_id,
             agent_id=agent_id,
             embodiment=embodiment,
+            client_controls=dict(client_controls or {}),
         )
         with self._doorbell:
             self._queues.setdefault(session_id, deque()).append(item)
@@ -346,6 +363,7 @@ class RunCoordinator:
                 "character_id": item.character_id,
                 "agent_id": item.agent_id,
                 "embodiment": item.embodiment,
+                "client_controls": item.client_controls,
                 "image_attachments": [dict(img) for img in item.image_attachments],
                 "outbound_media": [],
             }
@@ -399,6 +417,7 @@ class RunCoordinator:
             completed_payload: dict[str, Any] = {
                 "request_id": item.request_id,
                 "verdict": result.get("verdict", "complete"),
+                "usage": result.get("usage") or {},
                 "content": content,
                 "queue_remaining": len(next_q),
                 "queue": next_q,

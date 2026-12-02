@@ -108,6 +108,10 @@ class Monitors:
         self._told: dict[str, float] = {}
         self._last_pressure_notify: float = 0.0
         self._last_pressure_level: str = 'nominal'
+        self._stop = threading.Event()
+
+    def stop(self):
+        self._stop.set()
 
     def start(self):
         threading.Thread(target=self._health_loop, daemon=True).start()
@@ -116,7 +120,7 @@ class Monitors:
         return self
 
     def _health_loop(self):
-        while True:
+        while not self._stop.is_set():
             st, h = self.gw.call('GET', '/health', timeout=3)
             self.health = h if st == 200 else {}
             self.webui = webui_up(self.webui_url)
@@ -126,10 +130,10 @@ class Monitors:
             else:
                 self.droid = {}
             self.on_change()
-            time.sleep(10)
+            self._stop.wait(10)
 
     def _task_loop(self):
-        while True:
+        while not self._stop.is_set():
             st, j = self.gw.call('GET', '/v1/live/tasks', timeout=3)
             if st in (404, 405, 410, 501):   # Swift stops polling for good on an unsupported route
                 self.tasks = {'state': 'unsupported', 'running': [], 'recent': []}
@@ -139,21 +143,21 @@ class Monitors:
                 self.tasks = {'state': 'ok', 'running': j.get('running') or [], 'recent': (j.get('recent') or [])[:3]}
                 self._notify(self.tasks)
                 self.on_change()
-            time.sleep(1.5)
+            self._stop.wait(1.5)
 
     def _sysmon_loop(self):
-        while True:
+        while not self._stop.is_set():
             st, j = self.gw.call('GET', '/v1/system/monitor', timeout=3)
             if st == 200 and isinstance(j, dict) and j.get('current'):
                 self.sysmon = j
                 self._notify_pressure(j)
                 self.on_change()
-                time.sleep(3.0)
+                self._stop.wait(3.0)
             else:
                 if st in (404, 405, 501):
-                    time.sleep(15.0)
+                    self._stop.wait(15.0)
                 else:
-                    time.sleep(5.0)
+                    self._stop.wait(5.0)
 
     def _notify_pressure(self, data: dict):
         cur = data.get('current') or {}

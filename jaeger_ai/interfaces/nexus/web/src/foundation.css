@@ -1,0 +1,33 @@
+/* In the unified app, Studio owns navigation; this document owns the live stage. */
+html[data-foundation="true"] .nx-app { grid-template-columns: minmax(0, 1fr); }
+html[data-foundation="true"] .nx-sidebar { display: none !important; }
+html[data-foundation="true"] .nx-main { grid-column: 1; }
+html[data-foundation="true"] { --aether-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+@media (max-width: 760px) {
+  html[data-foundation="true"] :is(input, textarea, select) { font-size: 16px; }
+}
+html[data-foundation="true"] :is(.nx-drawer-toggle, .nx-drawer-shade, .nx-nav-switch) { display: none !important; }
+html[data-foundation="true"] .nx-app .workspace-topbar {
+  padding-inline: 8px;
+  flex-wrap: wrap;
+  overflow: visible;
+}
+@media (max-width: 560px) {
+  html[data-foundation="true"] .workspace-topbar .avatar-position {
+    order: 2;
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  html[data-foundation="true"] .avatar-position select { min-width: 0; max-width: 65%; }
+  html[data-foundation="true"] .composer-row { flex-wrap: wrap; justify-content: flex-start; }
+  html[data-foundation="true"] .compose-controls { display: contents; }
+  html[data-foundation="true"] .compose-model {
+    flex: 1 1 100%;
+    order: -1;
+    max-width: 100%;
+    justify-content: flex-start;
+    margin-inline: 0;
+  }
+  html[data-foundation="true"] .composer-row .send { margin-inline-start: auto; }
+  html[data-foundation="true"] .nx-status { display: none; }
+}

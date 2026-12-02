@@ -1,0 +1,250 @@
+.robot-ui .character-workspace {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  max-width: 1200px;
+  width: 100%;
+  margin: auto;
+  padding: 18px 26px;
+  box-sizing: border-box;
+}
+.robot-ui .character-workspace > header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 16px;
+}
+.robot-ui .character-workspace > header > span {
+  flex: 1;
+}
+.robot-ui .character-workspace button {
+  border-radius: 8px;
+  font-size: 13px;
+}
+.robot-ui .character-workspace > [role="alert"] {
+  color: var(--aether-color-danger, #f88);
+}
+.robot-ui .character-heading {
+  display: flex;
+  gap: 20px;
+  align-items: center;
+  padding: 12px 0 24px;
+}
+.robot-ui .character-heading img {
+  width: 88px;
+  height: 100px;
+  border-radius: 12px;
+  object-fit: cover;
+}
+.robot-ui .character-heading > div {
+  flex: 1;
+  min-width: 0;
+}
+.robot-ui .character-heading h1 {
+  font-size: 28px;
+  font-weight: 600;
+  margin: 0 0 8px;
+}
+.robot-ui .character-heading p {
+  margin: 0 0 8px;
+}
+.robot-ui .character-heading small,
+.robot-ui .character-hint,
+.robot-ui .character-facts dt {
+  color: var(--aether-color-text-dim);
+}
+.robot-ui .character-tabs {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--aether-color-border-subtle);
+}
+.robot-ui .character-tabs button {
+  background: transparent;
+  border: 0;
+  padding: 8px 12px;
+}
+.robot-ui .character-tabs [aria-selected="true"] {
+  background: var(--aether-color-bg-hover);
+  color: var(--aether-color-accent);
+}
+.robot-ui .character-content {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 24px 4px 24px 0;
+}
+.robot-ui .character-content h3 {
+  font-size: 14px;
+  margin: 24px 0 16px;
+}
+.robot-ui .character-profile {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-bottom: 24px;
+}
+.robot-ui .character-fields {
+  display: grid;
+  gap: 20px;
+  max-width: 900px;
+}
+.robot-ui .character-field {
+  display: grid;
+  gap: 9px;
+  font-size: 13px;
+}
+.robot-ui .character-field :is(input, textarea, select) {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 9px 12px;
+  border: 1px solid var(--aether-color-border-control);
+  border-radius: 8px;
+  background: var(--aether-color-bg-panel);
+  color: var(--aether-color-text);
+  font: inherit;
+}
+.robot-ui .character-field textarea {
+  resize: vertical;
+  line-height: 1.55;
+  min-height: 70px;
+}
+.robot-ui .character-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+}
+.robot-ui .character-facts {
+  display: grid;
+  grid-template-columns: 150px 1fr;
+  gap: 12px;
+  padding: 12px 0 24px;
+  font-size: 13px;
+}
+.robot-ui .character-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.robot-ui .character-trait {
+  display: grid;
+  grid-template-columns: 180px minmax(80px, 1fr) 44px;
+  gap: 20px;
+  align-items: center;
+  min-height: 38px;
+  font-size: 13px;
+}
+.robot-ui .character-trait :is(input, meter) {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--aether-color-accent);
+}
+.robot-ui .character-trait meter {
+  height: 12px;
+}
+.robot-ui .character-trait meter::-webkit-meter-optimum-value {
+  background: var(--aether-color-accent);
+}
+.robot-ui .character-trait output {
+  text-align: right;
+  color: var(--aether-color-text-dim);
+}
+.robot-ui .character-apply {
+  border-top: 1px solid var(--aether-color-border-subtle);
+  margin-top: 28px;
+  padding-top: 8px;
+}
+.robot-ui .character-apply label {
+  display: block;
+  margin: 16px 0;
+}
+.robot-ui .character-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.robot-ui .character-preview {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(220px, 1fr);
+  gap: 24px;
+  margin-top: 24px;
+}
+.robot-ui .character-preview iframe {
+  width: 100%;
+  aspect-ratio: 1;
+  border: 0;
+  border-radius: 12px;
+  background: #000;
+}
+.robot-ui .character-fields details {
+  border-top: 1px solid var(--aether-color-border-subtle);
+  padding-top: 16px;
+}
+.robot-ui .character-fields pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.robot-ui .character-field .character-json {
+  font:
+    12px/1.5 ui-monospace,
+    monospace;
+  min-height: 240px;
+}
+@media (max-width: 760px) {
+  .robot-ui .character-workspace {
+    padding: 12px;
+  }
+  .robot-ui .character-heading {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .robot-ui .character-heading h1 {
+    font-size: 22px;
+  }
+  .robot-ui .character-heading img {
+    width: 60px;
+    height: 70px;
+  }
+  .robot-ui .character-pair,
+  .robot-ui .character-preview {
+    grid-template-columns: 1fr;
+  }
+  .robot-ui .character-trait {
+    grid-template-columns: 120px minmax(50px, 1fr) 30px;
+    gap: 8px;
+  }
+  .robot-ui .character-profile {
+    flex-wrap: wrap;
+  }
+  .robot-ui .character-workspace > header {
+    flex-wrap: wrap;
+  }
+}
+
+.robot-ui .character-picker {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+  min-width: 0;
+  max-width: 420px;
+}
+.robot-ui .character-picker select {
+  flex: 1;
+  min-width: 0;
+  width: 240px;
+  max-width: 100%;
+}
+.robot-ui .character-profile {
+  white-space: nowrap;
+}
+.robot-ui .character-profile select {
+  min-width: 0;
+  max-width: 400px;
+}
+.robot-ui .character-empty {
+  padding: 28px;
+  color: var(--aether-color-text-dim);
+}

@@ -1,0 +1,172 @@
+/* Shared Mac materials; evidence stays readable in a narrow side pane. */
+.activity-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 4px 0 16px;
+}
+.activity-filters input {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+.activity-filters select {
+  max-width: 100%;
+}
+.activity .activity-steps {
+  margin-left: 3px;
+  padding-left: 10px;
+}
+.activity .activity-step {
+  min-width: 0;
+}
+.activity .activity-step > summary {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.activity-step-icon {
+  margin-right: 6px;
+  font-family: ui-monospace, monospace;
+}
+.activity .activity-step > summary small {
+  display: block;
+  margin-left: 17px;
+  font-size: 10px;
+}
+.activity-tool[data-status="failed"] > summary small,
+.activity-error,
+.diff-removed {
+  color: var(--aether-color-danger, #f58b82);
+}
+.activity-tool[data-status="running"] > summary small {
+  color: var(--aether-color-accent);
+}
+.activity-tool-body {
+  padding-top: 10px;
+  min-width: 0;
+}
+.activity-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+  color: var(--aether-color-text-dim);
+  font-size: 10px;
+  margin-bottom: 10px;
+}
+.activity-tool-body p {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.activity-code,
+.activity-file {
+  border: 1px solid var(--aether-color-border);
+  border-radius: 8px;
+  overflow: hidden;
+  margin: 8px 0;
+  min-width: 0;
+}
+.activity-code header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  background: var(--aether-color-bg-control);
+  padding: 6px 8px;
+  font-size: 10px;
+  color: var(--aether-color-text-dim);
+}
+.activity .activity-copy {
+  padding: 2px 5px;
+  min-height: 22px;
+  font-size: 10px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--aether-color-text-dim);
+}
+.activity .activity-code pre {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  max-height: 300px;
+  overflow: auto;
+  padding: 10px;
+  font-size: 11px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--aether-color-bg-panel);
+}
+.activity-file > summary {
+  padding: 8px;
+  background: var(--aether-color-bg-control);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.activity-file > summary small {
+  display: block;
+  margin-left: 14px;
+  font-size: 10px;
+}
+.activity .activity-file b {
+  font-size: 10px;
+}
+.activity .activity-file .diff-added {
+  color: #7dce9b;
+}
+.activity .activity-file .diff-removed {
+  color: #f58b82;
+}
+.activity-diff {
+  max-height: 340px;
+  overflow: auto;
+  background: var(--aether-color-bg-panel);
+  font:
+    11px/1.65 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+}
+.diff-line {
+  display: grid;
+  grid-template-columns: 28px 28px minmax(max-content, 1fr);
+  width: max-content;
+  min-width: 100%;
+  padding-right: 8px;
+}
+.diff-line > span {
+  color: var(--aether-color-text-dim);
+  text-align: right;
+  padding-right: 6px;
+  user-select: none;
+}
+.diff-line code {
+  white-space: pre;
+}
+.diff-line.add {
+  background: #55b97820;
+  border-left: 2px solid #7dce9b;
+}
+.diff-line.remove {
+  background: #ee776b22;
+  border-left: 2px solid #f58b82;
+}
+.diff-line.meta {
+  color: var(--aether-color-text-dim);
+}
+.diff-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  padding: 2px 6px;
+}
+.activity-file > p {
+  padding: 0 8px;
+  font-size: 11px;
+  color: var(--aether-color-text-dim);
+}
+.activity-raw {
+  margin-top: 12px;
+}
+.activity-raw > summary {
+  font-size: 11px;
+  color: var(--aether-color-text-dim);
+}

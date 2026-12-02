@@ -1,0 +1,107 @@
+.command-completion {
+  position: absolute;
+  z-index: 40;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 8px);
+  max-height: min(340px, 45vh);
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--aether-color-border, #45484d);
+  border-radius: 14px;
+  background: var(--aether-color-surface, #252729);
+  box-shadow: 0 12px 30px #0005;
+  text-align: left;
+}
+.command-completion button[role="option"] {
+  display: grid;
+  grid-template-columns: minmax(95px, 0.8fr) minmax(0, 1.5fr);
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  border-radius: 8px;
+  font: inherit;
+  color: inherit;
+  white-space: normal;
+  box-shadow: none;
+  transition: none;
+}
+.command-completion button[role="option"][aria-selected="true"] {
+  background: var(--aether-color-accent, #397ef5);
+  color: white;
+}
+.command-completion button span {
+  overflow-wrap: anywhere;
+}
+.command-completion button span:last-child,
+.command-completion small {
+  font-size: 12px;
+  opacity: 0.75;
+}
+.command-result {
+  margin: 8px 16px;
+  padding: 10px 14px;
+  border: 1px solid var(--aether-color-border, #45484d);
+  border-radius: 12px;
+  max-height: min(290px, 35vh);
+  overflow: auto;
+  flex-shrink: 0;
+  background: var(--aether-color-surface, #252729);
+  color: var(--aether-color-text, #eee);
+}
+.command-result header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.command-result header button {
+  background: transparent;
+  border: 0;
+  color: inherit;
+  padding: 2px 8px;
+}
+.command-result pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.6;
+  margin: 8px 0 0;
+}
+.command-actions {
+  display: grid;
+  gap: 4px;
+  margin-top: 8px;
+}
+.command-actions button {
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.composer-command-hint {
+  color: var(--aether-color-text-dim, #aaa);
+  font-size: 11px;
+  margin: 0 0 4px;
+}
+.rich-tui form {
+  position: relative;
+}
+.rich-tui .command-completion {
+  left: 16px;
+  right: 16px;
+}
+.rich-command-controls {
+  position: relative;
+  margin: 6px 16px;
+}
+.rich-command-controls .chat-controls {
+  display: flex;
+}
+.rich-command-controls .chat-popover {
+  bottom: 100%;
+}

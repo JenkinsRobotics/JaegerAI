@@ -1,0 +1,29 @@
+/* Shared product surfaces use Studio's neutral Mac palette and system typography. */
+:root[data-foundation="true"] {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --jg-bg: #f6f6f6 !important; --jg-surface: #fff; --jg-surface-elevated: #fff;
+  --jg-surface-subtle: #eee; --jg-border: #ddd; --jg-text-primary: #222 !important;
+  --jg-text: #222 !important; --jg-text-secondary: #686868; --jg-accent: #0a84ff !important;
+  --jg-glass-card: var(--jg-surface); --jg-glass-sidebar: var(--jg-surface-subtle);
+  color-scheme: light;
+}
+:root[data-foundation="true"][data-theme="dark"] {
+  --jg-bg: #111315 !important; --jg-surface: #1d1f21; --jg-surface-elevated: #282a2c;
+  --jg-surface-subtle: #232527; --jg-border: #333638; --jg-text-primary: #eee !important;
+  --jg-text: #eee !important; --jg-text-secondary: #9c9fa1;
+  color-scheme: dark;
+}
+[data-foundation="true"] .jg-ushell { min-height: 100dvh; background: var(--jg-bg); }
+[data-foundation="true"] .jg-card { box-shadow: none; border-radius: 12px; }
+[data-foundation="true"] :is(button,input,select,textarea) { font-family: inherit; }
+[data-foundation="true"] .jg-workspace-page { max-width: none; width: 100%; min-width: 0; }
+@media(max-width:760px) {
+  [data-foundation="true"] .jg-content { padding: 16px; min-width: 0; }
+  [data-foundation="true"] :is(.jg-settings-layout,.jg-mh-grid,.jg-cards-grid) { grid-template-columns: minmax(0,1fr); }
+  [data-foundation="true"] :is(input,textarea,select) { font-size: 16px; max-width: 100%; }
+  [data-foundation="true"] .jg-card { min-width: 0; }
+  [data-foundation="true"] table { display: block; max-width: 100%; overflow-x: auto; }
+}
+@media(pointer:coarse) {
+  [data-foundation="true"] button { min-height: 44px; }
+}

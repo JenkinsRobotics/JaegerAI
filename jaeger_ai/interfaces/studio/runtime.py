@@ -1,0 +1,227 @@
+"""AgentRuntime adapter: submit to the existing JaegerAI loop, never load a model.
+
+Operator IDs are mapped to Gateway sessions durably. Operator's transcript is a
+display cache; it is never sent back as model history. Cancellation and steering
+go to the same coordinator that handles Office, CLI and the previous screen.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import threading
+import time
+from urllib.parse import quote
+import uuid
+
+from jaeger_agent.core.contracts import TurnResult
+
+from .gateway import Gateway, GatewayError
+
+
+class SessionMap:
+    def __init__(self, path: Path, gateway: Gateway, workspace=None):
+        self.path, self.gateway, self.lock = path, gateway, threading.RLock()
+        self.workspace = str(workspace or path.parent / "workspace")
+        self.mapping = json.loads(path.read_text()) if path.exists() else {}
+
+    def resolve(self, key):
+        with self.lock:
+            if key not in self.mapping:
+                result = self.gateway.call("POST", "/v1/sessions", {
+                    "title": "New chat", "workspace": self.workspace, "metadata": {"source": "jaeger-ai-studio", "operator_id": key},
+                })
+                self.mapping[key] = result["session"]["session_id"]
+                self.save()
+            return self.mapping[key]
+
+    def save(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self.path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(self.mapping, indent=2) + "\n")
+        temporary.replace(self.path)
+
+
+class GatewayRuntime:
+    helpers = None  # JaegerAI's persistent/default workers are exposed in Office.
+
+    def __init__(self, *, config, gateway, sessions, store, operator=None):
+        self.config, self.gateway, self.sessions, self.store = config, gateway, sessions, store
+        self.operator = operator
+        self.last_usage = {}
+        self.events = None
+        self.active = {}
+        self.cancellations = {}
+        self.receipts = {}
+        self.lock = threading.RLock()
+        self.closed = threading.Event()
+
+    def start(self, *, events=None, **_):
+        self.events = events or self.events
+
+    def warmup(self, **_):
+        deadline = time.monotonic() + 20
+        while True:
+            try:
+                state = self.gateway.call("GET", "/health", timeout=3)
+                break
+            except GatewayError:
+                if self.closed.is_set() or time.monotonic() >= deadline:
+                    raise
+                self.closed.wait(.5)
+        if state.get('studio_contract') != 1:
+            raise GatewayError('This Gateway predates the new UI contract. Restart Jaeger AI from dev-1.0.6 before sending work.')
+        if self.operator:
+            self.operator.import_sessions()
+
+    def health(self):
+        return {"provider": "JaegerAI Gateway", "model": self.config.get("model", "")}
+
+    def run_turn(self, text, *, session_key, on_delta=None, images=None, system_prompt=None):
+        cancelled = threading.Event()
+        with self.lock:
+            self.cancellations[session_key] = cancelled
+        request_id = uuid.uuid4().hex
+        result = TurnResult(outcome="failed", error="Gateway stream ended before a result")
+        try:
+            session = self.sessions.resolve(session_key)
+            path = "/v1/sessions/" + quote(session, safe="")
+            payload = {"prompt": text, "request_id": request_id, "multitask_strategy": "enqueue",
+                       "client_controls": {key: self.config[key] for key in ("tools_enabled", "read_only_tools", "disabled_tools", "system_prompt", "max_iterations", "max_tool_calls", "helpers_enabled") if key in self.config}}
+            controls = payload['client_controls']
+            if self.operator and self.config.get('model') != self.operator.settings.agent.model:
+                controls['model'] = self.config.get('model', '')
+            if system_prompt:
+                controls['system_prompt'] = '\n\n'.join(filter(None, [controls.get('system_prompt'), system_prompt]))
+            if controls.get('max_iterations') == 100:
+                controls.pop('max_iterations')
+            if controls.get('max_tool_calls') == 256:
+                controls.pop('max_tool_calls')
+            if images:
+                payload["images"] = images
+            with self.lock:
+                if self.closed.is_set() or cancelled.is_set():
+                    result = TurnResult(outcome="interrupted")
+                    return result
+                self.gateway.call("POST", path + "/runs", payload)
+                self.active[session_key] = (session, request_id)
+            cursor, failures, checked = 0, 0, time.monotonic()
+            while not self.closed.is_set():
+                try:
+                    for seq, event, envelope in self.gateway.events(session, cursor):
+                        if self.closed.is_set():
+                            result = TurnResult(outcome="interrupted")
+                            return result
+                        cursor = max(cursor, seq)
+                        data = envelope.get("payload", envelope)
+                        if event == "heartbeat" and time.monotonic() - checked > 10:
+                            checked = time.monotonic()
+                            durable = self.gateway.call("GET", path + "/runs/" + request_id)
+                            if durable.get("status") in {"completed", "failed", "cancelled"}:
+                                data = durable.get("result") or {}
+                                data["request_id"] = request_id
+                                event = "run." + durable["status"]
+                        rid = data.get("request_id") or envelope.get("request_id")
+                        # Ignore replayed history and other clients' work in the same session.
+                        if rid != request_id:
+                            continue
+                        failures = 0
+                        if event == "text.delta" and on_delta:
+                            on_delta(data.get("delta", ""))
+                        elif event == "thinking.delta" and self.events:
+                            self.events.activity("thinking", data.get("delta", ""))
+                        elif event == "steer.applied":
+                            with self.lock:
+                                callback = self.receipts.pop(data.get("receipt_id"), None)
+                            if callback:
+                                callback()
+                        elif event == 'browser.open' and self.operator:
+                            self.operator.emit('browser', data.get('url', ''), {**data, 'session': session_key})
+                        elif event == 'step.thinking' and self.events:
+                            self.events.activity('thinking', 'Thinking…')
+                        elif event.startswith("tool."):
+                            self._tool(event, data)
+                        elif event == "run.completed":
+                            result = TurnResult(text=data.get("content") or data.get("final_text") or "",
+                                                error=data.get("error") or ("Gateway stopped before completion: " + data["verdict"] if data.get("verdict") in {"error", "budget_exhausted"} else None),
+                                                outcome={"failed": "failed", "aborted": "interrupted", "cancelled": "interrupted", "interrupted": "interrupted", "loop_halted": "interrupted", "budget_exhausted": "failed", "error": "failed"}.get(data.get("verdict"), "completed"), usage=data.get("usage") or {})
+                            return result
+                        elif event in {"run.failed", "run.cancelled"}:
+                            result = TurnResult(error=data.get("error") if event == "run.failed" else None,
+                                                outcome="failed" if event == "run.failed" else "interrupted")
+                            return result
+                    failures += 1
+                except (OSError, ValueError):
+                    failures += 1
+                if failures >= 3:
+                    raise GatewayError("Lost the Gateway event stream. The work may still be running; inspect Office before retrying.")
+                self.closed.wait(min(failures, 3))
+            result = TurnResult(outcome="interrupted")
+            return result
+        except Exception as exc:
+            result = TurnResult(outcome="failed", error=str(exc))
+            raise
+        finally:
+            with self.lock:
+                self.active.pop(session_key, None)
+                self.cancellations.pop(session_key, None)
+                self.receipts.clear()
+            self.last_usage = result.usage
+            self.store.record(session_key, text, result.text, result.outcome, result.error)
+
+    def _tool(self, event, data):
+        if not self.events:
+            return
+        record = {"phase": "start" if event == "tool.started" else "result",
+                  "call_id": data.get("call_id"), "arguments": data.get("arguments"),
+                  "result": data.get("output"), "ok": event != "tool.failed",
+                  "detail": data.get("error", ""), "elapsed_s": (data.get("duration_ms") or 0) / 1000}
+        if data.get("file_change"):
+            record["files"] = [data["file_change"]]
+        self.events.tool_record(data.get("tool") or "tool", record)
+
+    def run_multimodal_turn(self, content, *, text, session_key, on_delta=None, system_prompt=None, **_):
+        images = []
+        for part in content if isinstance(content, list) else []:
+            if part.get("type") == "image_url":
+                image = part.get("image_url", {})
+                url = image.get("url", "") if isinstance(image, dict) else image
+                if url.startswith("data:") and "," in url:
+                    images.append(url.split(",", 1)[1])
+        return self.run_turn(text, session_key=session_key, on_delta=on_delta, images=images, system_prompt=system_prompt)
+
+    def steer_with_receipt(self, text, *, session_key, on_applied=None):
+        with self.lock:
+            active = self.active.get(session_key)
+            if not active:
+                return False
+            result = self.gateway.call("POST", f"/v1/sessions/{quote(active[0], safe='')}/steer",
+                                       {"prompt": text, "existing_only": True})
+            receipt = result.get("receipt_id")
+            if result.get("steered") and receipt:
+                self.receipts[receipt] = on_applied
+                return True
+            return False
+
+    def interrupt(self, *, session_key):
+        with self.lock:
+            cancelled = self.cancellations.get(session_key)
+            if cancelled:
+                cancelled.set()
+            active = self.active.get(session_key)
+            if active:
+                self.gateway.call("POST", f"/v1/sessions/{quote(active[0], safe='')}/cancel",
+                                  {"reason": "Stopped by owner in Jaeger AI"})
+
+    def clear_session(self, session):
+        with self.sessions.lock:
+            target = self.sessions.mapping.get(session)
+            if target:
+                self.gateway.call("DELETE", "/v1/sessions/" + quote(target, safe=""))
+                del self.sessions.mapping[session]
+                self.sessions.save()
+
+    def context_detail(self, session):
+        return {"provider": "JaegerAI Gateway", "session": self.sessions.resolve(session), "usage": self.last_usage}
+
+    def close(self):
+        self.closed.set()

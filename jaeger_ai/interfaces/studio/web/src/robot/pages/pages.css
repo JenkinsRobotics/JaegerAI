@@ -1,0 +1,32 @@
+/* What the tool pages share: a scrolling page with a heading, a note line, lists and plain controls. */
+.robot-ui .tool-page { height: 100%; overflow-y: auto; padding: 22px 26px; }
+.robot-ui .tool-page > header h2 { margin: 0 0 4px; font-size: 20px; }
+.robot-ui .tool-page > header p { margin: 0 0 14px; color: var(--aether-color-text-dim); }
+.robot-ui .tool-page .note { margin: 0 0 12px; color: var(--aether-color-warn, #e5a23c); }
+.robot-ui .tool-page .note.ok { color: var(--aether-color-ok, #4ec98a); }
+.robot-ui .tool-page .panel { padding: 14px 16px; margin-bottom: 14px; background: var(--aether-color-bg-panel); border: 1px solid var(--aether-color-border-subtle); border-radius: var(--aether-radius-panel); }
+.robot-ui .tool-page .panel h3 { margin: 0 0 8px; font-size: 15px; }
+.robot-ui .tool-page .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.robot-ui .tool-page select, .robot-ui .tool-page input, .robot-ui .tool-page textarea { padding: 7px 10px; font: inherit; color: var(--aether-color-text); background: var(--aether-color-bg-app); border: 1px solid var(--aether-color-border-control); border-radius: var(--aether-radius-button); }
+.robot-ui .tool-page textarea { width: 100%; min-height: 320px; font: 13px/1.5 ui-monospace, Menlo, monospace; resize: vertical; tab-size: 2; }
+.robot-ui .tool-page .primary { padding: 7px 16px; color: #fff; background: var(--aether-color-accent); border: 0; border-radius: var(--aether-radius-button); }
+.robot-ui .tool-page .primary:disabled { opacity: .55; cursor: default; }
+.robot-ui .tool-page .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.robot-ui .tool-page .chips button { padding: 4px 12px; background: transparent; border: 1px solid var(--aether-color-border-control); border-radius: 999px; }
+.robot-ui .tool-page .chips button.on { color: #fff; background: var(--aether-color-accent); border-color: var(--aether-color-accent); }
+.robot-ui .tool-page .files { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+.robot-ui .tool-page .file { display: grid; gap: 6px; padding: 10px; text-align: left; background: var(--aether-color-bg-panel); border: 1px solid var(--aether-color-border-subtle); border-radius: var(--aether-radius-panel); }
+.robot-ui .tool-page .file img { width: 100%; aspect-ratio: 1; object-fit: contain; background: #000; border-radius: 6px; image-rendering: pixelated; }
+.robot-ui .tool-page .file b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: capitalize; }
+.robot-ui .tool-page .file small, .robot-ui .tool-page dt { color: var(--aether-color-text-dim); }
+.robot-ui .tool-page dl { display: grid; grid-template-columns: 110px 1fr; gap: 4px 12px; margin: 0; }
+.robot-ui .tool-page dd { margin: 0; overflow-wrap: anywhere; }
+.robot-ui .split { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 14px; align-items: start; }
+.robot-ui .split .list { display: grid; gap: 2px; max-height: 70vh; overflow-y: auto; }
+.robot-ui .split .list button { padding: 6px 10px; text-align: left; background: transparent; border: 0; border-radius: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.robot-ui .split .list button:hover { background: var(--aether-color-bg-hover); }
+.robot-ui .split .list button.on { background: var(--aether-color-accent); color: #fff; }
+.robot-ui .split .list small { display: block; opacity: .7; font-size: 11px; }
+.robot-ui .pixels { display: grid; gap: 1px; width: max-content; max-width: 100%; overflow: auto; padding: 6px; background: var(--aether-color-border-subtle); border-radius: 6px; touch-action: none; }
+.robot-ui .pixels i { width: var(--cell, 14px); height: var(--cell, 14px); background: #0b0d16; }
+.robot-ui .pixels i.on { background: #f4f6fb; }

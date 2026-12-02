@@ -79,7 +79,7 @@ def _handoff_existing_instance(port: int, open_link: str | None = None) -> bool:
     return True
 
 
-def main(argv=None):
+def legacy_main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument('--browser', '--headless', dest='browser', action='store_true', help='run headless WebUI only without opening a Mac window or menu-bar icon')
     p.add_argument('--window', action='store_true', help='force native Mac app window + menu-bar icon even if headless is saved in settings')
@@ -138,7 +138,7 @@ def main(argv=None):
     except KeyboardInterrupt:
         pass
     finally:
-        bridge.close(); screen.stop()
+        mon.stop(); bridge.close(); screen.stop()
         if bridge.voice: bridge.voice.close()
         supervisor.stop_all(stop_adopted_gateway=True)
 
@@ -209,6 +209,15 @@ def run_window(screen, actions):
         except Exception as exc:  # noqa: BLE001
             print(f'WKWebView check error: {exc}', flush=True)
     webview.start(started, private_mode=False)
+
+
+def main(argv=None):
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    if '--legacy' in arguments:
+        arguments.remove('--legacy')
+        return legacy_main(arguments)
+    from ..studio.launcher import launch
+    return launch(arguments)
 
 
 if __name__ == '__main__':

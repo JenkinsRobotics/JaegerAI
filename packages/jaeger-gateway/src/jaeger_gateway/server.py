@@ -237,6 +237,7 @@ def create_gateway_app(
             "ok": True,
             "status": "ok",
             "service": "jaeger-gateway",
+            "studio_contract": 1,
             "architecture": "modular-standalone",
             "all_green": True,
             "uptime_s": round(time.time() - started_at, 1),
@@ -294,6 +295,22 @@ def create_gateway_app(
             metadata=body.get("metadata") if isinstance(body.get("metadata"), dict) else None,
         )
         return web.json_response({"ok": True, "session": sess}, status=201)
+
+    async def rename_session(request: web.Request) -> web.Response:
+        sid = request.match_info["session_id"]
+        guard = _external_session_guard(request, sid)
+        if guard is not None:
+            return guard
+        body = await _strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        title = body.get("title")
+        if set(body) != {"title"} or not isinstance(title, str) or not title.strip() or len(title) > 200:
+            return web.json_response({"error": "Provide a title between 1 and 200 characters"}, status=400)
+        session = store.rename_session(sid, title.strip())
+        if session is None:
+            return web.json_response({"error": "session not found"}, status=404)
+        return web.json_response({"ok": True, "session": session})
 
     async def delete_session(request: web.Request) -> web.Response:
         sid = request.match_info["session_id"]
@@ -666,6 +683,11 @@ def create_gateway_app(
                 else:
                     attachment_blocks.append(header)
             prompt = f"{prompt}\n\n" + "\n\n".join(attachment_blocks)
+        from .client_controls import ClientControls
+        try:
+            ClientControls.parse(body.get("client_controls"))
+        except ValueError as error:
+            return web.json_response({"ok": False, "error": str(error)}, status=400)
         req_id = body.get("request_id")
         strategy = str(body.get("multitask_strategy") or "enqueue")
         if strategy.strip().lower() == "steer":
@@ -683,6 +705,7 @@ def create_gateway_app(
                 character_id=character_id,
                 agent_id=agent_id,
                 embodiment=embodiment,
+                client_controls=body.get("client_controls"),
             )
         except (RequestConflictError, RuntimeError) as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=409)
@@ -707,6 +730,16 @@ def create_gateway_app(
             },
             status=202,
         )
+
+    async def get_session_run(request: web.Request) -> web.Response:
+        sid = request.match_info["session_id"]
+        guard = _external_session_guard(request, sid)
+        if guard is not None:
+            return guard
+        row = store.get_request(request.match_info["request_id"])
+        if row is None or row["session_id"] != sid:
+            return web.json_response({"error": "Run not found"}, status=404)
+        return web.json_response({"ok": True, **row})
 
     async def get_session_queue(request: web.Request) -> web.Response:
         sid = request.match_info["session_id"]
@@ -754,7 +787,7 @@ def create_gateway_app(
         prompt = str(body.get("prompt") or "").strip()
         if not prompt:
             return web.json_response({"ok": False, "error": "prompt is required"}, status=400)
-        res = coordinator.steer(sid, prompt)
+        res = coordinator.steer(sid, prompt, existing_only=body.get("existing_only") is True)
         return web.json_response(res, status=202)
 
     async def cancel_queued_run(request: web.Request) -> web.Response:
@@ -3372,12 +3405,14 @@ def create_gateway_app(
     app.router.add_post("/v1/sessions", create_session)
     app.router.add_delete("/v1/sessions/{session_id}", delete_session)
     app.router.add_post("/v1/sessions/{session_id}/reset", reset_session)
+    app.router.add_patch("/v1/sessions/{session_id}", rename_session)
     app.router.add_get("/v1/sessions/{session_id}/messages", list_messages)
     app.router.add_get("/v1/sessions/{session_id}/checkpoints", get_checkpoints)
     app.router.add_post("/v1/sessions/{session_id}/checkpoints/sync", sync_checkpoints)
     app.router.add_post("/v1/sessions/{session_id}/checkpoints/pin", pin_checkpoint)
     app.router.add_post("/v1/sessions/{session_id}/runs", submit_run)
     app.router.add_get("/v1/sessions/{session_id}/queue", get_session_queue)
+    app.router.add_get("/v1/sessions/{session_id}/runs/{request_id}", get_session_run)
     app.router.add_get("/v1/live/tasks", list_live_tasks)
     app.router.add_delete("/v1/sessions/{session_id}/queue/{request_id}", cancel_queued_run)
     app.router.add_post("/v1/sessions/{session_id}/queue/{request_id}/steer", promote_queued_run)

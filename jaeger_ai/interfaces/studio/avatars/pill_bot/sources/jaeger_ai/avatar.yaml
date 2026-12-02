@@ -1,0 +1,39 @@
+schema: avatar/v1
+avatar: jaeger
+name: Jaeger
+version: 1.0.4
+description: JaegerAI built-in 3D Pill-Bot default companion anchor with auto Light/Dark shading, AffectEngine PAD+FACS micro-LED face, Kokoro 5-vowel sync, and live harmonic voice wave.
+default_profile: default
+default_representation: pillbot_default
+profiles:
+  default:
+    character:
+      name: Jaeger
+      description: Default companion avatar pack for the JaegerAI platform (personalized via identity.json).
+      identity:
+        role: persistent local-first personal AI companion
+        voice_tone: calm, warm, direct, evidence-seeking
+        voice_id: af_heart
+      prompt:
+        custom_instructions: ""
+      author: Jenkins Robotics
+      license: Apache-2.0
+representations:
+  pillbot_default:
+    format: avatar/screen-face-v1
+    presentation:
+      kind: flat
+      render:
+        adapter: pillbot-3d
+        renderer: pillbot
+        style:
+          renderer: pillbot
+          shell_mode: auto
+          eye: pill
+          mouth: wave
+          tint: [95, 224, 208]
+          tint_mix: 0.6
+          accent: [129, 140, 248]
+          pixel_density: 0.35
+          waveform: true
+          glitch_degradation: true

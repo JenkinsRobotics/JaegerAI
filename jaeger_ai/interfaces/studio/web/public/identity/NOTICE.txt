@@ -1,0 +1,8 @@
+Jaeger identity assets — Jenkins Robotics, Apache-2.0.
+Copied from JenkinsRobotics/JaegerAI v1.0.5, commit 62e524d15fd41b23af668e2e9b982c768bfa8fe4.
+legacy-app.png: packages/jaeger-ui-kit/assets/icons/jaeger_app_icon_128.png
+legacy-app.icns and legacy-menu*.png: jaeger_ai/interfaces/macos-shell/Resources/
+shield-app.png: jaeger_ai/interfaces/ui/public/jaeger-icon-512.png
+Both original designs are retained; selecting one does not delete the other.
+
+Rich TUI banner and terminal appearance preserved from Mochi archive/mochi-v4/mochi/interfaces/{tui,pyside6/rich_tui}, Jenkins Robotics, Apache-2.0. The new view uses the JaegerAgent operator transport.

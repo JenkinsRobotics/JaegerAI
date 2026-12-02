@@ -1,0 +1,18 @@
+.settings-feedback {padding:12px 0;overflow-wrap:anywhere}.settings-feedback button{margin-left:10px}
+.settings-fields{margin-top:32px}.setting-row{display:flex;justify-content:space-between;align-items:center;gap:24px;padding:18px 0;border-bottom:1px solid var(--aether-color-border)}
+.setting-row>div{min-width:0}.setting-row label{font-weight:500}.setting-row p{margin:5px 0 0;color:var(--aether-color-text-dim);font-size:13px;line-height:1.5}.setting-row>input:not([type=checkbox]),.setting-row>select{width:220px;min-width:100px;flex-shrink:0}.setting-row>input[type=number]{width:110px}.setting-row>input[type=checkbox]{flex-shrink:0;accent-color:var(--aether-color-accent)}
+.settings-search{width:100%;margin:20px 0}.settings-links{list-style:none;padding:0;margin:8px 0 30px}.settings-links a{display:flex;align-items:center;gap:12px;padding:14px 8px;border-bottom:1px solid var(--aether-color-border);color:inherit;text-decoration:none;border-radius:6px}.settings-links a:hover{background:var(--aether-color-bg-hover)}.settings-links a>span{flex:1;min-width:0}.settings-links small{display:block;color:var(--aether-color-text-dim);margin-top:5px;line-height:1.4}.settings-links .nx-icon{flex:none}.settings-page pre{white-space:pre-wrap;overflow-wrap:anywhere}.settings-page .settings-section{margin:32px 0}.settings-section h2{font-size:15px;font-weight:500}.settings-section p{color:var(--aether-color-text-dim);line-height:1.5}.settings-section .setting-row>span{overflow-wrap:anywhere;text-align:right}.settings-section .setting-row>input{max-width:60%}.settings-buttons{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}.settings-json{width:100%;min-height:200px;resize:vertical}.settings-check{display:flex;gap:12px;padding:10px 0;border-bottom:1px solid var(--aether-color-border)}.settings-check small{display:block;color:var(--aether-color-text-dim);overflow-wrap:anywhere}.settings-check>span:first-child{flex:none}
+.nx-panel-search{margin:4px 12px 12px;width:calc(100% - 24px);min-width:0;padding:8px 10px;border-radius:8px;background:var(--aether-color-bg-control);border:1px solid var(--aether-color-border-control);color:var(--aether-color-text)}
+@media(max-width:1000px){.setting-row{flex-wrap:wrap;gap:12px}.setting-row>div{flex-basis:100%}.setting-row>input:not([type=checkbox]),.setting-row>select{width:100%;min-width:0;max-width:100%}.setting-row:has(>input[type=checkbox])>div{flex-basis:calc(100% - 60px)}}
+
+/* Shared operational controls keep the Settings navigation and do not offer unrelated work tabs. */
+.settings-surface{display:contents}
+.page-body:has(> .settings-surface > .settings-page){padding:0}
+.settings-surface .space-tabs{display:none}
+.menu-design-preview { margin-top: 16px; max-width: 390px; }
+.menu-icon-preview { display: flex; align-items: center; gap: 9px; width: fit-content; padding: 7px 12px; margin: 0 0 10px auto; border-radius: 8px; background: var(--aether-color-bg-control); font-size: 12px; }
+.menu-icon-preview img { width: 18px; height: 18px; object-fit: contain; }
+.classic-menu-preview { padding: 8px; border: 1px solid var(--aether-color-border-control); border-radius: 10px; background: var(--aether-color-bg-panel); box-shadow: 0 8px 22px #0003; font-size: 13px; }
+.classic-menu-preview > div { padding: 5px 9px; }
+.settings-page .classic-menu-preview p { border: 0; padding: 4px 9px; font-size: 12px; overflow-wrap: anywhere; }
+.classic-menu-preview hr { border: 0; border-top: 1px solid var(--aether-color-border); margin: 5px; }

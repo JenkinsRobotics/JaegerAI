@@ -238,7 +238,7 @@ type WorkspaceView = typeof workspaceNavigation[number]["id"];
 
 function readWorkspaceView(): WorkspaceView {
   if (typeof window === "undefined") return "chat";
-  const path = window.location.pathname.replace(/\/+$/, "") || "/";
+  const path = window.location.pathname.replace(/^\/ai(?=\/|$)/, "").replace(/\/+$/, "") || "/";
   if (path === "/library" && new URLSearchParams(window.location.search).get("section") === "knowledge") return "memory";
   return workspaceNavigation.find((item) => item.path === path
     || ("aliases" in item && item.aliases.some((alias) => path === alias)))?.id ?? "chat";
@@ -314,7 +314,7 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
   const [highlightedTopicId, setHighlightedTopicId] = useState<number>();
   const setDest = (view: WorkspaceView) => {
     const path = workspaceNavigation.find((item) => item.id === view)!.path;
-    if (readWorkspaceView() !== view) window.history.pushState(null, "", path);
+    if (readWorkspaceView() !== view) window.history.pushState(null, "", (new URLSearchParams(location.search).has("foundation") ? "/ai" : "") + path + location.search);
     setView(view);
     if (isCompactViewport()) setLeftSidebarOpen(false);
   };
@@ -324,11 +324,19 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
-  const [mode,setMode] = useSetting("mode");
+  const [mode,setStoredMode] = useSetting("mode");
+  const setMode: typeof setStoredMode = next => {
+    setStoredMode(next);
+    if (new URLSearchParams(location.search).has('foundation')) {
+      window.parent.postMessage({type:'jaeger-ai-theme', theme:next === 'System' ? 'system' : next.toLowerCase()}, location.origin);
+    }
+  };
   const [systemDark,setSystemDark] = useState(() =>
     typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: dark)").matches : true,
   );
-  const theme = mode === "System" ? (systemDark ? "dark" : "light") : mode.toLowerCase();
+  const hostTheme = new URLSearchParams(location.search).has("foundation") ? new URLSearchParams(location.search).get("theme") : null;
+  const theme = hostTheme === "dark" || hostTheme === "light" ? hostTheme
+    : mode === "System" || hostTheme === "system" ? (systemDark ? "dark" : "light") : mode.toLowerCase();
   const [background] = useSetting("background"), [foreground] = useSetting("foreground");
   const [accent] = useSetting("accent"), [font] = useSetting("font");
   const [sendShortcut] = useSetting("sendShortcut"), [contextUsage] = useSetting("contextUsage");
@@ -1565,7 +1573,7 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
 
   return (
     <div
-      className="jg-ushell" data-embedded={baseUrl === "/workspace-api" || undefined} data-destination={dest}
+      className="jg-ushell" data-foundation={new URLSearchParams(location.search).has("foundation") || undefined} data-embedded={baseUrl === "/workspace-api" || undefined} data-destination={dest}
       data-testid="jaeger-modular-app"
       data-left-open={leftSidebarOpen ? "true" : "false"}
       data-right-open={rightSidebarOpen ? "true" : "false"}

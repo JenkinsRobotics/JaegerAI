@@ -1,0 +1,166 @@
+"""Serve the full released Operator API and JaegerAI feature modules together."""
+from __future__ import annotations
+
+import json
+import mimetypes
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
+from urllib.request import urlopen
+
+from jaeger_agent.ui import host as foundation
+
+
+class Handler(foundation.Handler):
+    def trusted(self, mutation=False):
+        from .origins import refused
+        why = refused(self.headers, self.server.server_port, self.server.allowed_origins)
+        if not why and mutation and (self.headers.get('X-Jaeger-Request') != '1' or
+                self.headers.get('Content-Type', '').split(';')[0] != 'application/json'):
+            why = 'Expected a Jaeger JSON request'
+        if why:
+            self.reply(403, {'error': why})
+            return False
+        return True
+
+    def _gateway_path(self):
+        path = urlsplit(self.path).path
+        if path.startswith('/experience/'):
+            return self.path.removeprefix('/experience')
+        if path.startswith(('/agent/', '/shell/', '/composer/', '/avatars/')):
+            return self.path
+        if path.startswith("/workspace-api/"):
+            return self.path.removeprefix("/workspace-api")
+        if path.startswith("/v1/"):
+            return self.path
+        return None
+
+    def route(self, method, path, body):
+        if method == 'POST' and path == '/api/product/open-link':
+            from ..nexus.shell import deep_link
+            destination = deep_link(body.get('link', ''))
+            if destination is None:
+                raise ValueError('Invalid Jaeger link')
+            if destination['target'] == 'conversation':
+                self.app.open_gateway_conversation(destination['session_id'])
+                page = 'chat'
+            else:
+                self.server.live.url()
+                self.server.live.screen.pending = destination
+                page = 'ai-live'
+            self.route_reply(200, {'page': page})
+            return True
+        from .routes import answer
+        found = answer(self.app, method, path, body)
+        if found is not None:
+            self.route_reply(*found)
+            return True
+        return super().route(method, path, body)
+
+    def _proxy(self, method):
+        path = self._gateway_path()
+        if path is None:
+            return False
+        if not self.trusted():
+            return True
+        # Standard feature clients also upload images/audio and send empty POSTs.
+        # Browser writes still require a verified same origin, not a forgeable form.
+        if method != 'GET' and not self.headers.get('Origin'):
+            self.reply(403, {'error': 'Same-origin workspace request required'})
+            return True
+        try:
+            length = int(self.headers.get('Content-Length') or 0)
+            if not 0 <= length <= 40 * 1024 * 1024:
+                raise ValueError()
+        except ValueError:
+            self.reply(413, {'error': 'Invalid request size'})
+            return True
+        live = self.path.startswith(('/experience/', '/agent/', '/shell/', '/composer/', '/avatars/'))
+        from .gateway import Gateway
+        target = Gateway(self.server.live.url(), token='') if live else self.app.gateway
+        request = target.request(method, path)
+        if method != 'GET':
+            request.data = self.rfile.read(length) if length else None
+        for key in ('Content-Type', 'Accept', 'Range', 'Last-Event-ID', 'X-Jaeger'):
+            if key in self.headers:
+                request.add_header(key, self.headers[key])
+        # The upstream source editor checks these too. Only translate them after
+        # the local origin guard succeeds; never forward a caller's credentials.
+        request.add_header('Origin', target.url)
+        request.add_header('Sec-Fetch-Site', 'same-origin')
+        try:
+            response = urlopen(request, timeout=600)
+        except HTTPError as error:
+            response = error
+        except OSError:
+            self.reply(502, {'error': 'JaegerAI Gateway is unavailable'})
+            return True
+        with response:
+            self.send_response(response.status)
+            for key in ('Content-Type', 'Content-Length', 'Content-Range', 'Cache-Control', 'Content-Disposition'):
+                if response.headers.get(key) is not None:
+                    self.send_header(key, response.headers[key])
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            self.end_headers()
+            try:
+                while chunk := response.read1(65536):
+                    self.wfile.write(chunk)
+                    self.wfile.flush()
+            except OSError:
+                pass
+            self.close_connection = True
+        return True
+
+    def _features(self):
+        path = urlsplit(self.path).path
+        if path == "/ai" or path.startswith("/ai/"):
+            file = self.server.feature_dist / "index.html"
+        elif path.startswith("/workspace-bundle/"):
+            file = (self.server.feature_dist / path.removeprefix("/workspace-bundle/")).resolve()
+            if not file.is_relative_to(self.server.feature_dist.resolve()):
+                self.reply(403, {"error": "Invalid asset path"})
+                return True
+        else:
+            return False
+        if not self.trusted():
+            return True
+        if not file.is_file():
+            self.reply(503, {"error": "Build JaegerAI feature pages with jaeger open --build"})
+        else:
+            self.reply(200, file.read_bytes(), mimetypes.guess_type(file.name)[0] or "application/octet-stream")
+        return True
+
+    def do_GET(self):
+        if self._proxy("GET") or self._features():
+            return
+        return super().do_GET()
+
+    def do_POST(self):
+        if not self._proxy("POST"):
+            return super().do_POST()
+
+    def do_PUT(self):
+        if not self._proxy("PUT"):
+            self.reply(404, {"error": "Unknown API"})
+
+    def do_PATCH(self):
+        if not self._proxy("PATCH"):
+            self.reply(404, {"error": "Unknown API"})
+
+    def do_DELETE(self):
+        if not self._proxy("DELETE"):
+            self.reply(404, {"error": "Unknown API"})
+
+
+def create_server(operator, *, port, dist, feature_dist):
+    foundation.STATIC = Path(dist)
+    server = foundation.create_server(operator, port)
+    server.RequestHandlerClass = Handler
+    from .origins import configured
+    server.allowed_origins = configured()
+    server.feature_dist = Path(feature_dist)
+    from .live import LiveExperience
+    server.live = LiveExperience(operator.gateway)
+    server.screen.config.update(title="Jaeger AI", name=operator.settings.robot_name,
+                                product="jaeger-ai", foundation_version="1.5.1")
+    return server

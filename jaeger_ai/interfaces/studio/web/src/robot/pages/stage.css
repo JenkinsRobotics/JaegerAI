@@ -1,0 +1,13 @@
+/* Under the home stage */
+.robot-ui .pane.stage { display: grid; grid-template-rows: minmax(0, 1fr) auto; }
+.robot-ui .stage-controls { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--aether-color-border-subtle); max-height: 42%; overflow-y: auto; }
+.robot-ui .stage-controls .doing { display: flex; align-items: center; gap: 8px; }
+.robot-ui .stage-controls .doing b { text-transform: capitalize; }
+.robot-ui .stage-controls .doing span { flex: 1; color: var(--aether-color-text-dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.robot-ui .stage-controls .doing .dot { margin: 0; }
+.robot-ui .stage-controls .tell { display: flex; flex-wrap: wrap; gap: 6px; flex: none; }
+.robot-ui .stage-controls > * { flex: none; }
+.robot-ui .stage-controls .tell button { padding: 3px 9px; font-size: 12px; background: transparent; border: 1px solid var(--aether-color-border-control); border-radius: 999px; }
+.robot-ui .stage-controls .tell button:hover { background: var(--aether-color-bg-hover); }
+.robot-ui .stage-controls .tell button.on { color: #fff; background: var(--aether-color-accent); border-color: var(--aether-color-accent); }
+.robot-ui .stage-controls .note { margin: 0; font-size: 12px; color: var(--aether-color-warn, #e5a23c); }

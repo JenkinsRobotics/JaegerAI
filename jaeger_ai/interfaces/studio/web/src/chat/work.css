@@ -1,0 +1,120 @@
+.chat-work {
+  flex: none;
+  margin: 4px 0 10px;
+  font-size: 12px;
+  min-width: 0;
+}
+.chat-work-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--aether-color-text-dim);
+  overflow-wrap: anywhere;
+  margin: 8px 2px;
+}
+.chat-work-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--aether-color-text-dim);
+  flex: none;
+}
+.chat-work-dot[data-active="true"] {
+  background: var(--aether-color-accent);
+  animation: work-pulse 1.5s ease-in-out infinite;
+}
+@keyframes work-pulse {
+  50% {
+    opacity: 0.4;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-work-dot[data-active="true"] {
+    animation: none;
+  }
+}
+.chat-queue {
+  border: 1px solid var(--aether-color-border-subtle);
+  border-radius: 12px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.chat-queue header {
+  padding: 8px 12px;
+  color: var(--aether-color-text-dim);
+}
+.chat-queue-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--aether-color-border-subtle);
+}
+.chat-queue-row > span {
+  flex: 1 1 160px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chat-queue-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.operator-page .chat-queue-row textarea {
+  width: 100%;
+  min-height: 70px;
+}
+.chat-queue-row p {
+  width: 100%;
+  color: var(--aether-color-error);
+  margin: 0;
+}
+.operator-page .chat-work button {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 3px 6px;
+  font-size: 11px;
+  color: var(--aether-color-text-dim);
+}
+.operator-page .chat-work button:hover {
+  background: var(--aether-color-bg-hover);
+}
+.chat-change-summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  color: var(--aether-color-text-dim);
+  margin: 8px 0;
+}
+.chat-change-summary b {
+  font-weight: 400;
+}
+.chat-change-summary .diff-added {
+  color: #7dce9b;
+}
+.chat-steers {
+  margin: 8px 0;
+  color: var(--aether-color-text-dim);
+}
+.chat-steers p {
+  overflow-wrap: anywhere;
+  padding-left: 12px;
+}
+.operator-page .composer-steer {
+  padding: 4px 7px;
+  font-size: 12px;
+  background: transparent;
+  border: 0;
+}
+@media (max-width: 700px) {
+  .operator-page .composer-footer {
+    flex-wrap: wrap;
+  }
+}
+.chat-queue-actions { max-width: 100%; }
+.chat-queue-actions small { white-space: normal; overflow-wrap: anywhere; }

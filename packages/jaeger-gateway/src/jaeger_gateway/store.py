@@ -1073,6 +1073,12 @@ class GatewayStore:
             "updated_at": row["updated_at"],
         }
 
+    def rename_session(self, session_id: str, title: str) -> dict[str, Any] | None:
+        with self._lock, self._connect() as conn:
+            conn.execute("UPDATE sessions SET title = ?, updated_at = ? WHERE session_id = ?",
+                         (title, time.time(), session_id))
+        return self.get_session(session_id)
+
     def list_sessions(self, *, limit: int = 50) -> list[dict[str, Any]]:
         with self._lock, self._connect() as conn:
             rows = conn.execute(

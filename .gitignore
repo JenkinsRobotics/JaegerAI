@@ -172,3 +172,9 @@ packages/jaeger-agent/.build/
 /data/character_cards/
 *.character-card.json
 !/examples/character-cards/*.character-card.json
+
+# Generated Studio dependencies, tests and build artifacts
+jaeger_ai/interfaces/studio/web/node_modules/
+jaeger_ai/interfaces/studio/web/test-results/
+jaeger_ai/interfaces/studio/web/playwright-report/
+jaeger_ai/interfaces/studio/web/dist/

@@ -1,0 +1,193 @@
+/* Portrait cards use the app's surfaces and accent; artwork stays legible in either theme. */
+.robot-ui .pack-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
+  gap: 20px;
+  align-items: start;
+}
+.robot-ui .pack-card {
+  overflow: hidden;
+  min-width: 0;
+  padding: 0;
+  border: 1px solid var(--aether-color-border-control);
+  border-radius: 16px;
+  background: var(--aether-color-bg-panel);
+  transition: border-color 0.15s;
+}
+.robot-ui .pack-card:hover {
+  border-color: var(--aether-color-text-dim);
+}
+.robot-ui .pack-card:is([data-selected="true"], [data-active="true"]) {
+  border-color: var(--aether-color-accent);
+}
+.robot-ui .pack-card-select {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 300px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--aether-color-bg-panel);
+  color: #f7f9ff;
+  text-align: left;
+  cursor: pointer;
+}
+.robot-ui .pack-card-select:hover {
+  background: var(--aether-color-bg-panel);
+}
+.robot-ui .pack-art {
+  position: absolute;
+  inset: 0;
+  display: block;
+  overflow: hidden;
+}
+.robot-ui .pack-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 30%;
+}
+.robot-ui .pack-art::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    #080d1720 0%,
+    transparent 30%,
+    #080d172b 48%,
+    #080d17dc 80%,
+    #080d17 100%
+  );
+}
+.robot-ui .pack-art-fallback {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(
+    ellipse at 30% 15%,
+    color-mix(in srgb, var(--aether-color-accent) 30%, #192334),
+    #10151d 85%
+  );
+}
+.robot-ui .pack-art-fallback .nx-icon {
+  width: 95px;
+  height: 95px;
+  opacity: 0.3;
+}
+.robot-ui .pack-art-fallback b {
+  position: absolute;
+  font-size: 52px;
+  font-weight: 500;
+}
+.robot-ui .pack-card-badges {
+  position: absolute;
+  inset: 12px 12px auto;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 600;
+}
+.robot-ui .pack-card-badges > span {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #0b111dbe;
+  color: #fff;
+  backdrop-filter: blur(12px);
+}
+.robot-ui .pack-card-badges .pack-active-badge {
+  background: var(--aether-color-accent);
+  color: #fff;
+}
+.robot-ui .pack-card-identity {
+  position: absolute;
+  inset: auto 16px 14px;
+  display: grid;
+  gap: 6px;
+}
+.robot-ui .pack-card-identity > b {
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.5px;
+  line-height: 1.15;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.robot-ui .pack-card-identity > span {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #d2d9e5;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  min-height: 36px;
+  white-space: normal;
+}
+.robot-ui .pack-card-footer {
+  padding: 0 14px 14px;
+  background: var(--aether-color-bg-panel);
+}
+.robot-ui .pack-card-traits {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  height: 56px;
+  box-sizing: border-box;
+  padding: 10px 0 12px;
+  margin: 0;
+}
+.robot-ui .pack-card-traits dt {
+  color: var(--aether-color-text-dim);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.robot-ui .pack-card-traits dd {
+  margin: 3px 0 0;
+  font-size: 16px;
+  line-height: 1;
+  font-weight: 650;
+}
+.robot-ui .pack-card-actions {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr;
+  gap: 8px;
+}
+.robot-ui .pack-card-actions button {
+  min-width: 0;
+  padding: 9px 5px;
+  font-size: 12px;
+  font-weight: 550;
+  border-radius: 9px;
+  white-space: nowrap;
+}
+.robot-ui .pack-card-actions .pack-card-activate {
+  background: var(--aether-color-accent);
+  border-color: transparent;
+  color: #fff;
+}
+.robot-ui .pack-card-actions .pack-card-activate:disabled {
+  opacity: 0.55;
+}
+.robot-ui .pack-card[data-active="true"] .pack-card-activate {
+  opacity: 1;
+  color: var(--aether-color-accent);
+  background: color-mix(in srgb, var(--aether-color-accent) 12%, transparent);
+}
+.robot-ui .pack-card-open {
+  background: var(--aether-color-bg-panel);
+  border: 1px solid var(--aether-color-border-control);
+}
+@media (prefers-reduced-motion: reduce) {
+  .robot-ui .pack-card {
+    transition: none;
+  }
+}

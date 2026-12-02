@@ -1,0 +1,66 @@
+/* The chat window is the same shell as the main window, with only the conversation in it and the panel floating
+ * until it is docked. These rules are the conversation itself in that small window, and the chats list in the
+ * shell's Chat panel. */
+.operator-page .chat-body {position:relative}
+.quick-chat.operator-page {height:100%;display:flex;flex-direction:column;min-height:0;overflow:hidden;background:transparent}
+.nx-head-title .chat-title {color:var(--dim)}
+.chat-status {display:inline-flex;align-items:center;gap:6px;margin-left:12px;font-size:11px;font-weight:400;color:var(--aether-color-text-faint)}
+.chat-status i {width:6px;height:6px;border-radius:50%;background:var(--dim)}
+.chat-status i[data-ready=true] {background:var(--aether-color-ok)}
+.quick-chat .page-body {padding:0;min-height:0;flex:1}
+.quick-chat .conversation-grid {display:flex;height:100%;gap:0}
+.quick-chat .conversation.card {border:0;border-radius:0;box-shadow:none;padding:0;gap:0;min-width:0;background:transparent}
+.quick-chat .conversation-actions {flex:none;padding:8px 22px 0;gap:12px}
+.quick-chat .conversation-actions:not(:has(*)) {display:none}
+.quick-chat .conversation .messages {padding:12px 28px;scroll-padding-bottom:20px}
+.quick-chat .messages > .exchange {max-width:720px;margin:0 auto 28px}
+.quick-chat .empty {min-height:180px;padding:16px}
+.quick-chat .empty .hero-mark {width:44px;color:var(--dim);opacity:.6;margin-bottom:14px}
+.quick-chat .empty h2 {font-size:24px;font-weight:400;margin:0 0 6px;letter-spacing:-.01em}
+.quick-chat .empty p {font-size:13px;color:var(--dim)}
+.quick-chat .composer {width:calc(100% - 48px);max-width:720px;align-self:center;margin:0 24px 20px;box-sizing:border-box}
+.conversation-actions .nx-icon {width:18px;height:18px}
+
+/* The chats, in the Chat panel under its pages. */
+.conversation-history {display:flex;flex-direction:column;gap:6px;min-height:0;margin-top:2px}
+.conversation-history header {display:flex;align-items:center;justify-content:space-between;padding:0 8px;font-size:12px;color:var(--dim)}
+.conversation-history header strong {font-weight:500}
+.conversation-history button {border:0;box-shadow:none;background:transparent;border-radius:8px;text-align:left;font:400 13px var(--aether-font-family);color:var(--aether-color-text);cursor:pointer}
+.conversation-history button:hover:not(:disabled) {background:var(--aether-color-bg-hover)}
+.conversation-history button:disabled {opacity:.5;cursor:default}
+.conversation-history header button {display:grid;place-items:center;padding:4px;color:var(--dim)}
+.conversation-history .nx-icon {width:17px;height:17px}
+.conversation-history .history-new {display:flex;align-items:center;gap:8px;height:34px;padding:0 8px}
+.conversation-history input[type=search] {height:32px;box-sizing:border-box;width:100%;padding:0 10px;border-radius:10px;background:var(--aether-color-bg-control);border:1px solid var(--aether-color-border-subtle);color:var(--aether-color-text);font:13px var(--aether-font-family)}
+.conversation-history .history-caption {font-size:12px;color:var(--dim);padding:4px 8px 0}
+.conversation-history nav {display:flex;flex-direction:column;gap:10px;overflow:auto;min-height:0}
+.conversation-history nav .history-open {display:flex;align-items:center;gap:10px;min-height:34px;padding:0 8px;flex:1;min-width:0}
+.conversation-history nav .history-open span {flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.conversation-history nav .history-open small {font-size:11px;color:var(--aether-color-text-faint);white-space:nowrap}
+.conversation-history nav .history-row:has([aria-current=page]) {background:var(--aether-color-bg-selected);color:var(--aether-color-text-on-selected)}
+.conversation-history nav .history-row:has([aria-current=page]) .history-open:hover {background:transparent}
+.conversation-history .dim {padding:0 8px;font-size:12px;color:var(--dim)}
+@media(max-width:760px) {
+  .quick-chat .conversation .messages {padding:10px 18px}
+  .quick-chat .composer {width:calc(100% - 28px);margin:0 14px 14px}
+}
+@media(max-width:480px) {
+  .quick-chat .chat-controls .composer-model {max-width:110px}
+  .quick-chat .composer {padding:12px 8px 8px 12px}
+  .quick-chat .composer-send {width:32px;height:32px;flex:none}
+  .quick-chat .composer-footer {gap:3px}
+}
+/* A chat's row: its name, and a "…" that shows when the row is pointed at. Groups have a caption a chat can be dropped on. */
+.conversation-history .history-group {display:flex;flex-direction:column;gap:2px}
+.conversation-history .history-row {display:flex;align-items:center;border-radius:8px;min-height:34px}
+.conversation-history .history-row:hover {background:var(--aether-color-bg-hover)}
+.conversation-history .history-row .history-more {flex:none;width:26px;height:26px;margin-right:4px;padding:0;text-align:center;color:var(--aether-color-text-dim);opacity:0}
+.conversation-history .history-row:hover .history-more, .conversation-history .history-more:focus-visible, .conversation-history .history-more[aria-expanded=true] {opacity:1}
+.conversation-history .history-row:hover .history-open small {display:none}
+.conversation-history .history-row form {flex:1;min-width:0;padding:2px 4px}
+.conversation-history .history-row input, .chat-menu input {width:100%;height:28px;box-sizing:border-box;padding:0 8px;border-radius:6px;border:1px solid var(--aether-color-border-focus);background:var(--aether-color-bg-control);color:var(--aether-color-text);font:13px var(--aether-font-family)}
+.chat-menu.nx-pop {position:fixed;bottom:auto;width:224px;z-index:60}
+.chat-menu .nx-row {height:30px;min-height:30px}
+.chat-menu form {padding:2px 4px}
+.chat-menu input {border-color:transparent}
+.chat-menu .chat-delete {color:var(--aether-color-error)}

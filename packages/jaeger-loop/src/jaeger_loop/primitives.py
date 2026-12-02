@@ -16,7 +16,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 from enum import Enum, IntEnum
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 from .backstop import (
     MAX_IDENTICAL_CALLS,
@@ -202,6 +202,11 @@ class MailboxMessage:
     sender: str = "user"
     timestamp: float = field(default_factory=time.time)
     metadata: Mapping[str, Any] = field(default_factory=dict)
+    on_applied: Callable[[], None] | None = field(default=None, repr=False, compare=False)
+
+    def acknowledge(self) -> None:
+        if self.on_applied is not None:
+            self.on_applied()
 
 
 class TurnMailbox:
@@ -219,12 +224,14 @@ class TurnMailbox:
         priority: MailPriority = MailPriority.NORMAL,
         sender: str = "user",
         metadata: Mapping[str, Any] | None = None,
+        on_applied: Callable[[], None] | None = None,
     ) -> MailboxMessage:
         msg = MailboxMessage(
             priority=priority,
             content=content,
             sender=sender,
             metadata=dict(metadata or {}),
+            on_applied=on_applied,
         )
         with self._lock:
             self._seq += 1

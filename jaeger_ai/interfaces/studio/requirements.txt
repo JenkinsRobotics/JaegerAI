@@ -1,0 +1,10 @@
+# Isolated client environment: never install these over JaegerAI's Gateway packages.
+jaeger-os @ git+https://github.com/JenkinsRobotics/JaegerOS.git@949edcd828e998ca912d4933f6e8666632140130
+jaeger-agent[desktop] @ git+https://github.com/JenkinsRobotics/jaeger-module-agent.git@29f50b68866a01e0425f23252d0112f81f25f300
+jaeger-kokoro-tts @ git+https://github.com/JenkinsRobotics/jaeger-module-kokoro.git@6a93d1b766af8adc2a9bffc40b10f2d764970232
+jaeger-whisper-stt @ git+https://github.com/JenkinsRobotics/jaeger-module-whisper.git@a4254f45591b8bc548ea11f52d9a613cd579c958
+jaeger-animation @ git+https://github.com/JenkinsRobotics/jaeger-module-animation.git@24ca67d97615fa442e3c0801c216eca85f1cc7dc
+scipy>=1.11
+soundfile>=0.12
+onnxruntime>=1.17
+playwright==1.62.0

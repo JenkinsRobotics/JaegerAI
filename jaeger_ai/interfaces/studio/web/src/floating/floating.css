@@ -1,0 +1,173 @@
+html:has(.floating-input),
+body:has(.floating-input) {
+  background: transparent;
+  overflow: hidden;
+}
+.floating-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 112px;
+  max-height: 620px;
+  overflow: auto;
+  padding: 0 16px 12px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--aether-color-surface, var(--panel));
+  color: var(--ink);
+  font-size: 13px;
+}
+.floating-inset {
+  height: 12px;
+}
+.floating-input form {
+  display: block;
+  margin: 0;
+}
+.floating-input-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.floating-input-row .agent-profile-icon {
+  width: 25px;
+  height: 25px;
+  flex-shrink: 0;
+  font-size: 11px;
+}
+.floating-input-row textarea {
+  flex: 1;
+  min-width: 0;
+  height: 42px;
+  max-height: 130px;
+  resize: none;
+  padding: 11px 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  font: inherit;
+  color: inherit;
+  line-height: 20px;
+}
+.floating-input-row textarea:focus {
+  outline: none;
+  box-shadow: none;
+}
+.floating-input-row:focus-within {
+  border-radius: 8px;
+}
+.floating-input-row select {
+  width: auto;
+  max-width: 125px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 6px 3px;
+  font-size: 12px;
+  color: inherit;
+}
+.floating-input button {
+  font: inherit;
+  cursor: pointer;
+}
+.floating-input button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+.floating-input .floating-send {
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: var(--accent);
+  color: white;
+  font-size: 23px;
+  font-weight: 600;
+}
+.floating-input .floating-dismiss {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 3px;
+  color: var(--dim);
+  font-size: 20px;
+}
+.floating-input .command-completion {
+  position: static;
+  max-height: 260px;
+  margin-top: 10px;
+  box-shadow: none;
+}
+.floating-input .command-result {
+  margin: 10px 0 0;
+  max-height: 260px;
+}
+.floating-controls.operator-page .chat-popover {
+  position: static;
+  max-height: 320px;
+  width: 100%;
+  margin-top: 10px;
+  box-shadow: none;
+  grid-column: 1 / -1;
+  order: 1;
+}
+.floating-controls.operator-page {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto auto auto;
+  align-items: center;
+  gap: 4px;
+  height: auto;
+  overflow: visible;
+  margin-top: 8px;
+}
+.floating-controls .chat-controls {
+  display: contents;
+}
+.floating-controls .chat-controls .composer-model {
+  max-width: 100%;
+  min-width: 0;
+  margin-left: auto;
+  font-size: 11px;
+}
+.floating-controls .chat-controls .composer-access {
+  font-size: 11px;
+}
+.floating-controls .composer-icon,
+.floating-controls .composer-send {
+  width: 30px;
+  height: 30px;
+  padding: 6px;
+  flex-shrink: 0;
+}
+.floating-error {
+  color: var(--hot);
+  margin: 10px 0 0;
+  overflow-wrap: anywhere;
+}
+.floating-hint {
+  font-size: 11px;
+  color: var(--dim);
+  margin: 8px 0 0;
+}
+.floating-input :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+@media (max-width: 500px) {
+  .floating-input {
+    padding: 0 10px 10px;
+  }
+  .floating-input-row {
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .floating-input-row textarea {
+    flex-basis: calc(100% - 40px);
+  }
+  .floating-input-row select {
+    margin-left: 31px;
+    margin-right: auto;
+  }
+}

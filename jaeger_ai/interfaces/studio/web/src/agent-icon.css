@@ -1,0 +1,27 @@
+.agent-profile-icon {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  overflow: hidden;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--aether-color-accent, #5b8fff) 20%, var(--aether-color-bg-panel));
+  color: var(--aether-color-text);
+  font: 600 11px/1 system-ui, sans-serif;
+}
+.agent-profile-icon img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+}
+.agent-profile-icon img.is-loaded { opacity: 1; }
+.nx-menu-icon > .nx-icon { width: 100%; height: 100%; }
+.agent-profile-preview { display: flex; align-items: center; gap: 14px; margin: 12px 0 22px; }
+.agent-profile-preview .agent-profile-icon { width: 52px; height: 52px; font-size: 20px; }
+.agent-profile-preview p { margin: 5px 0 0; }
+.nx-pop-head.agent-profile-heading { display: flex; align-items: center; gap: 8px; }

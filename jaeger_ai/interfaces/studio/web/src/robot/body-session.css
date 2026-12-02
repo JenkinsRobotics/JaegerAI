@@ -1,0 +1,6 @@
+/* Body-host capability adapter; colors and controls come from the shared theme. */
+.avatar-view { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.avatar-view > iframe { border: 0; width: 100%; min-height: 120px; flex: 1; }
+.avatar-view .stage-controls { flex: 0 0 auto; max-height: 35%; overflow: auto; }
+.sidebar-note { color: var(--aether-color-text-dim); padding: 8px 14px; font-size: 12px; line-height: 1.5; }
+.agent-initials { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--aether-color-bg-control); }

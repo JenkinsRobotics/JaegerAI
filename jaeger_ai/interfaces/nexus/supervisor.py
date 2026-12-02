@@ -32,6 +32,9 @@ MAX_LOG_BYTES = 10 * 1024 * 1024  # 10 MB
 
 
 def _venv_python() -> str:
+    explicit = os.environ.get('JAEGER_GATEWAY_PYTHON')
+    if explicit and Path(explicit).is_file():
+        return explicit
     env_venv = os.environ.get('JAEGER_VENV')
     candidates = [
         Path(env_venv) / 'bin/python' if env_venv else None,
@@ -152,13 +155,14 @@ class StackSupervisor:
             env = {
                 **base_env,
                 'PYTHONDONTWRITEBYTECODE': '1',
+                'PYTHONPATH': os.pathsep.join([str(REPO_ROOT), *[str(p) for p in sorted((REPO_ROOT / 'packages').glob('*/src'))]]),
                 'PYTHONUNBUFFERED': '1',
                 'JAEGER_INSTALL_ROOT': str(REPO_ROOT),
                 'JAEGER_STATE_DIR': str(STATE_DIR),
                 'JAEGER_STATE_HOME': str(STATE_DIR),
                 'JAEGER_RUNTIME_MODE': os.environ.get('JAEGER_RUNTIME_MODE', 'owner'),
                 'JAEGER_GATEWAY_HOST': '127.0.0.1',
-                'JAEGER_GATEWAY_PORT': '33418',
+                'JAEGER_GATEWAY_PORT': str(gw_port),
                 'JAEGER_WEBUI_HOST': '127.0.0.1',
                 'JAEGER_WEBUI_URL': 'http://127.0.0.1:8790',
                 'HF_HUB_OFFLINE': '1',

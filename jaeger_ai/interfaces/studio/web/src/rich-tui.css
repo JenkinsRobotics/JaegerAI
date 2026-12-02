@@ -1,0 +1,18 @@
+/* Preserved Rich TUI palette. This optional legacy surface intentionally keeps
+   its original terminal appearance; the main app uses the Nexus design tokens. */
+.rich-tui {height:100vh;display:flex;flex-direction:column;background:#0b0e14;color:#dde2ea;font:13px "SF Mono",Menlo,Consolas,monospace;}
+.rich-tui > header {padding:8px 16px;background:#131720;color:#888f9c;border-bottom:1px solid #21344a;}
+.rich-tui > header span {float:right;}
+.rich-tui main {flex:1;overflow:auto;padding:6px 16px;}
+.rich-tui pre {white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.5;}
+.rich-tui .rich-banner {color:#3aa0ff;font-size:clamp(6px,1.7vw,14px);line-height:1.12;font-weight:bold;white-space:pre;overflow-wrap:normal;}
+.rich-tagline {color:#888f9c;font-weight:bold;margin-top:0;}
+.rich-user {color:#3aa0ff;white-space:pre-wrap;}
+.rich-tui main section {border-top:1px solid #21344a;padding:8px 0;}
+.rich-tui small,.rich-tui footer {color:#888f9c;}
+.rich-tui footer {padding:4px 16px;border-top:1px solid #21344a;background:#131720;min-height:22px;}
+.rich-tui footer button {float:right;}
+.rich-tui form {display:flex;gap:8px;padding:8px 12px 12px;align-items:center;}
+.rich-tui form > span {color:#3aa0ff;font-size:20px;}
+.rich-tui form > input {flex:1;min-width:0;background:#131720;color:#dde2ea;border:1px solid #21344a;border-radius:8px;padding:9px 12px;font:inherit;}
+.rich-tui > form > button,.rich-tui > footer > button {background:#3aa0ff;color:white;border:0;border-radius:8px;padding:8px 16px;font-weight:600;}

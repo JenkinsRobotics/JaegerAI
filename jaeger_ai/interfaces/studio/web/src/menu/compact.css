@@ -1,0 +1,82 @@
+.menu-surface.compact-menu {
+  padding: 14px;
+  gap: 12px;
+  background: var(--aether-color-surface, var(--panel));
+  border-radius: 16px;
+}
+.compact-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.compact-head .agent-profile-icon {
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  font-size: 15px;
+}
+.compact-identity {
+  flex: 1;
+  min-width: 0;
+}
+.compact-identity strong {
+  font-size: 14px;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.compact-identity small {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--dim);
+  margin-top: 4px;
+  text-transform: capitalize;
+}
+.compact-head button,
+.compact-actions button {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 6px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  border-radius: 7px;
+  color: var(--dim);
+}
+.compact-head button > svg,
+.compact-actions .nx-icon {
+  width: 18px;
+  height: 18px;
+}
+.compact-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--aether-color-bg-control, var(--panel2));
+}
+.compact-actions > span {
+  flex: 1;
+}
+.compact-power {
+  display: grid;
+  gap: 3px;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.compact-power button {
+  border: 0;
+  background: transparent;
+  padding: 7px 9px;
+  text-align: left;
+  border-radius: 7px;
+}

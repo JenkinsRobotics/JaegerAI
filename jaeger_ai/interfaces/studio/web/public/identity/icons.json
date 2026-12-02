@@ -1,0 +1,6 @@
+[
+  {"id":"legacy","name":"Original ribbon","provider":"asset","slots":["app","menu"],"asset":"legacy-app.png","menu_asset":"legacy-menu.png","inactive_asset":"legacy-menu-off.png"},
+  {"id":"shield","name":"Jaeger shield","provider":"asset","slots":["app","menu"],"asset":"shield-app.png"},
+  {"id":"pillbot","name":"Nexus Pill-Bot","provider":"pillbot","slots":["menu"]},
+  {"id":"avatar","name":"Current avatar","provider":"avatar","slots":["app","menu"]}
+]

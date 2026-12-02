@@ -1,0 +1,28 @@
+/* Settings pages: one column, flat rows. The name and its explanation on the left, the control on the right. */
+.page-body:has(> .settings-page) { padding: 0; }
+.settings-page { position: relative; width: 100%; max-width: 730px; margin: 0 auto; padding: 52px 40px 60px; box-sizing: border-box; }
+.settings-page > header { margin-bottom: 8px; padding-right: 220px; }
+.settings-page > header p { margin: 6px 0 0; color: var(--aether-color-text-dim); font-size: 14px; }
+.settings-page > header .settings-title { margin: 0; color: var(--aether-color-text); font-size: 26px; font-weight: 400; letter-spacing: -.01em; }
+/* The page's own buttons (save) sit at the top right, beside the title. */
+.settings-page > :is(.page-actions, .toolbar) { position: absolute; top: 56px; right: 40px; margin: 0; }
+.settings-page :is(.cards-grid, .card-grid, .form-grid) { display: block; }
+.operator-page .settings-page .card { margin: 36px 0 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.settings-page .card > h2 { margin: 0; padding-bottom: 14px; font-size: 14px; font-weight: 500; border-bottom: 1px solid var(--aether-color-border); }
+.settings-page .card p { margin: 0; padding: 12px 0; color: var(--aether-color-text-dim); font-size: 13px; line-height: 1.5; border-bottom: 1px solid var(--aether-color-border-subtle); }
+.settings-page .field { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 28px; row-gap: 2px; margin: 0; padding: 14px 0;
+  border-bottom: 1px solid var(--aether-color-border-subtle); font-size: 13px; }
+.settings-page .field > label { grid-column: 1; color: var(--aether-color-text); font-weight: 500; }
+.settings-page .field > small { grid-column: 1; grid-row: 2; color: var(--aether-color-text-dim); font-size: 13px; }
+.settings-page .field > :not(label):not(small) { grid-column: 2; grid-row: 1 / span 2; }
+.operator-page .settings-page .field > :is(input, select) { width: 260px; }
+.operator-page .settings-page .field > textarea { width: 360px; }
+.operator-page .settings-page .field > input[type=number] { width: 110px; }
+.settings-page .toggle { display: flex; flex-direction: row-reverse; justify-content: space-between; align-items: center; gap: 28px; margin: 0; padding: 14px 0;
+  border-bottom: 1px solid var(--aether-color-border-subtle); font-size: 13px; font-weight: 500; }
+.settings-page .menu-preview { width: 100%; }
+@media (max-width: 760px) { .settings-page { padding: 28px 18px 40px; } .settings-page > header { padding-right: 0; } .settings-page > :is(.page-actions, .toolbar) { position: static; margin: 12px 0 0; }
+  .settings-page .field { grid-template-columns: minmax(0, 1fr); } .settings-page .field > :not(label):not(small) { grid-column: 1; grid-row: auto; }
+  .operator-page .settings-page .field > :is(input, select, textarea) { width: 100%; } }
+.operator-page .settings-page .card > h2 { text-transform: none; letter-spacing: 0; color: var(--aether-color-text); }
+.settings-page .field:not(:has(> small)) > label { grid-row: 1 / span 2; }
