@@ -121,6 +121,7 @@ from jaeger_models import (
     build_default_model,
     build_static_risk_card,
     check_upstream_jev_release,
+    clear_llamacpp_scorer_cache,
     discover_jev_gguf,
     discover_local_models,
     estimate_model_pricing,
@@ -1544,15 +1545,16 @@ class ModularGatewayRuntime:
             if ok:
                 ok_tools += 1
                 is_mutating = tname not in readonly_names
+                t_args = c.get("args") if isinstance(c.get("args"), Mapping) else (c.get("arguments") if isinstance(c.get("arguments"), Mapping) else {})
                 if tname in outward_names:
                     outward.append(tname)
                 elif tname in ("shell", "remote_exec"):
-                    cmd = str((c.get("args") or {}).get("command") or "")
+                    cmd = str(t_args.get("command") or "")
                     if re.search(r"\bgit\s+push\b", cmd):
                         outward.append("git push")
                     if readonly_shell_re.match(cmd) and not re.search(r"\s(?:-X\s*(?:POST|PUT|DELETE|PATCH)|-d\b|--data|>>?|mv\b|rm\b|cp\b|mkdir\b|sed\s+-i|pytest\b)", cmd):
                         is_mutating = False
-                elif tname == "persistent_goals" and str((c.get("args") or {}).get("mode") or "") == "list":
+                elif tname == "persistent_goals" and str(t_args.get("mode") or "") == "list":
                     is_mutating = False
                 if is_mutating:
                     mutating_tools += 1
@@ -1752,6 +1754,25 @@ class ModularGatewayRuntime:
                     error=str(res.get("error") or ""),
                 )
                 asg = settled.get("assignment") or {}
+                if full_content or needs_q:
+                    dm_text = (
+                        f"Needs your input on **{item.title}**:\n{needs_q}"
+                        if needs_q
+                        else f"Finished **{item.title}** ({ev.ok_tool_calls} tool calls):\n{summary}"
+                    )
+                    self._append_bot_dm_message(
+                        bot_id,
+                        "assistant",
+                        dm_text,
+                        meta={
+                            "assignment_id": assignment_id,
+                            "board_item_id": item.item_id,
+                            "goal_id": item.goal_id,
+                            "status": str(asg.get("status") or verdict),
+                            "needs_input": bool(needs_q),
+                            "ok_tool_calls": ev.ok_tool_calls,
+                        },
+                    )
                 if item.goal_id and full_content:
                     self.dossiers.record_run(item.goal_id, title=item.title, domain=bot_id, summary=full_content)
                     try:
@@ -1921,6 +1942,24 @@ class ModularGatewayRuntime:
                     error=str(res.get("error") or ""),
                 )
                 asg = settled.get("assignment") or {}
+                if full_content or needs_q:
+                    dm_text = (
+                        f"Needs your input on **{rec.title}**:\n{needs_q}"
+                        if needs_q
+                        else summary
+                    )
+                    self._append_bot_dm_message(
+                        rec.assignee,
+                        "assistant",
+                        dm_text,
+                        meta={
+                            "assignment_id": assignment_id,
+                            "goal_id": rec.goal_id,
+                            "status": str(asg.get("status") or verdict),
+                            "needs_input": bool(needs_q),
+                            "ok_tool_calls": ev.ok_tool_calls,
+                        },
+                    )
                 if asg.get("status") == "queued" and asg.get("outcome") == "continue":
                     self._run_assignment_worker(assignment_id)
             except Exception:  # noqa: BLE001
@@ -1949,6 +1988,7 @@ class ModularGatewayRuntime:
         self._subagent_meta[agent_id] = {
             "agent_id": agent_id,
             "role": rec.assignee,
+            "goal_id": rec.goal_id or rec.assignment_id,
             "assignment_id": assignment_id,
             "read_only": read_only,
             "task": f"[@{rec.assignee}] {rec.title[:180]}",
@@ -2694,7 +2734,29 @@ class ModularGatewayRuntime:
                 continue
             if read_only_child and not spec.read_only:
                 continue
+            if name == "check_back":
+                orig_handler = spec.handler
+
+                def _bound_check_back(args: Mapping[str, Any], _orig: Any = orig_handler) -> ToolResult:
+                    bound = dict(args or {})
+                    if not str(bound.get("goal_id") or "").strip():
+                        meta = self._subagent_meta.get(child_id) or {}
+                        rec = self.subagents.get_agent(child_id) or {}
+                        inferred_goal = str(meta.get("goal_id") or rec.get("goal_id") or "").strip()
+                        if inferred_goal:
+                            bound["goal_id"] = inferred_goal
+                    return _orig(bound)
+
+                child_tools.register(replace(spec, handler=_bound_check_back))
+                continue
             child_tools.register(spec)
+
+        safe_role_slug = re.sub(r"[^a-zA-Z0-9._-]+", "_", (role or "worker").strip().lower()).strip("._-") or "worker"
+        scratch_dir = self.state_dir / "agent-workspaces" / safe_role_slug
+        try:
+            scratch_dir.mkdir(parents=True, exist_ok=True)
+        except Exception:  # noqa: BLE001
+            pass
 
         # Two-way Grok-Bot-style parent reporting tool for live subagents
         def _report_to_parent(args: Mapping[str, Any]) -> ToolResult:
@@ -2751,6 +2813,8 @@ class ModularGatewayRuntime:
             name=f"jaeger_subagent:{role}",
             system_prompt=(
                 f"{role_intro} (Worker ID: {child_id})\n"
+                f"Scratch workspace: put ALL temporary, probe, diagnostic, or one-off scripts in `{scratch_dir}` — "
+                "NEVER create `tmp_*.py`, `.wtest*`, or scratch files in the repository root.\n"
                 "Complete your assigned task end-to-end using your tools, settle Task Board items with "
                 "`task_board_update` (`done`, `later`, `ask`, or `failed`), use `report_to_parent` for major "
                 "mid-run milestones, honor any live `[Message from ...]` steering messages immediately, "
@@ -3636,8 +3700,9 @@ class ModularGatewayRuntime:
             "Your specialist roster:\n"
             + self.bot_roster.render_prompt_roster()
             + "\n"
-            "  When the owner gives you work in Main Chat, dispatch it immediately with `coordinate_bots` or split multi-step work onto the DAG queue with `task_board_add` (`needs` + `for_bot`), confirm in 1-2 short plain sentences who took it, and stay ready for the next message. "
-            "Use `check_back(when='in 10 minutes', note='...')` for long builds/renders instead of polling. When asked for status, synthesize the live worker/board state cleanly in your own voice.\n"
+            "  When the owner gives you multi-step coding, research, ops, or creative work in Main Chat, dispatch it immediately (do NOT run multi-minute tool chains inline in Main Chat) with `coordinate_bots` or split dependencies onto the DAG queue with `task_board_add` (`needs` + `for_bot`). "
+            "Confirm in 1–2 short plain sentences who took it (e.g., 'On it — handed to @coder and @creator; I'll ping you when ready.') and end your turn immediately so the chat stays snappy. "
+            "Use `check_back(when='in 10 minutes', note='...')` for long builds/renders instead of polling. When work finishes or when asked for status, deliver a crisp, executive summary with file links/outcomes in your own voice.\n"
             "- Response speed & tool discipline: For conversational, brainstorming, or quick status questions, answer directly and concisely (at most 1-2 targeted memory/index lookups if genuinely needed) — do NOT run chains of sequential `shell` directory audits when memory or context already answers the question. Batch independent read-only checks into one command when auditing. "
             "When the owner asks a meta-question critiquing or auditing your previous reply ('why did/didn't you…', 'audit your attempt', 'not do more research'), answer directly and honestly from the conversation context with ZERO tool calls — NEVER call `web_search` just because the owner mentioned 'search' or 'research'.\n"
             "- Single-thread continuity: Older archived topics remain searchable via `session_search` and `memory_recall`. "
@@ -10323,6 +10388,330 @@ class ModularGatewayRuntime:
             "updatedAt": now,
         }
 
+    def _ensure_bot_dm_session(self, bot_id: str) -> str:
+        clean = re.sub(r"[^a-zA-Z0-9._-]+", "_", str(bot_id or "").strip().lower()).strip("._-") or "worker"
+        sid = f"sess_bot_{clean}"
+        if self.store.get_session(sid) is None:
+            bot = self.bot_roster.get(clean)
+            label = bot.name if bot is not None else f"@{clean}"
+            self.store.create_session(
+                title=f"Direct Chat · {label}",
+                session_id=sid,
+                metadata={"kind": "bot_dm", "bot_id": clean, "internal": True},
+            )
+        return sid
+
+    def _append_bot_dm_message(
+        self,
+        bot_id: str,
+        role: str,
+        body: str,
+        *,
+        meta: Mapping[str, Any] | None = None,
+    ) -> int | None:
+        clean_body = str(body or "").strip()
+        if not clean_body:
+            return None
+        try:
+            clean_bot = re.sub(r"[^a-zA-Z0-9._-]+", "_", str(bot_id or "").strip().lower()).strip("._-") or "worker"
+            sid = self._ensure_bot_dm_session(clean_bot)
+            msg_id = self.store.append_message(
+                sid,
+                "user" if role == "user" else "assistant",
+                clean_body,
+                metadata={"source": "bot_dm", "bot_id": clean_bot, **dict(meta or {})},
+            )
+            self.global_bus.publish(
+                "bot.dm",
+                {
+                    "bot_id": clean_bot,
+                    "session_id": sid,
+                    "message_id": msg_id,
+                    "role": role,
+                    "preview": clean_body[:240],
+                },
+            )
+            return msg_id
+        except Exception:  # noqa: BLE001
+            return None
+
+    def list_bots_status(self) -> dict[str, Any]:
+        """Return all specialist bots with live presence (working/waiting/idle), pending questions, and last DM preview."""
+        running_agents = [
+            a for a in self.subagents.list_agents(include_completed=False, limit=40)
+            if a.get("status") == "running"
+        ]
+        all_assignments = self.assignments.list_assignments(limit=60)
+        bot_colors = {
+            "coder": "#38bdf8",
+            "ops": "#f59e0b",
+            "researcher": "#a855f7",
+            "creator": "#ec4899",
+        }
+        bots_out: list[dict[str, Any]] = []
+        for bot in self.bot_roster.list_bots(enabled_only=True):
+            live = next((a for a in running_agents if str(a.get("role") or "") == bot.bot_id), None)
+            bot_asgs = [a for a in all_assignments if a.assignee == bot.bot_id]
+            waiting = [a for a in bot_asgs if a.status == "needs_person"]
+            sid = f"sess_bot_{bot.bot_id}"
+            last_msg = None
+            msg_count = 0
+            if self.store.get_session(sid) is not None:
+                msgs = self.store.list_messages(sid, limit=200, latest=True)
+                msg_count = len(msgs)
+                if msgs:
+                    last_msg = msgs[-1]
+            specialty_text = str(getattr(bot, "specialty", "") or "").strip()
+            if waiting:
+                presence = "waiting"
+                status_line = f"Waiting on you: {(waiting[0].question or waiting[0].title)[:90]}"
+            elif live is not None:
+                meta = self._subagent_meta.get(str(live.get("agent_id") or "")) or {}
+                presence = "working"
+                status_line = str(meta.get("task") or live.get("title") or "Working…")[:90]
+            else:
+                presence = "idle"
+                status_line = (specialty_text or "Ready")[:90]
+            bots_out.append({
+                "bot_id": bot.bot_id,
+                "name": bot.name,
+                "role": specialty_text or bot.name,
+                "color": bot_colors.get(bot.bot_id, "#6366f1"),
+                "specialties": [p.strip() for p in re.split(r"[,;/]+", specialty_text) if p.strip()],
+                "presence": presence,
+                "status_line": status_line,
+                "running_agent_id": str(live.get("agent_id") or "") if live else "",
+                "pending_questions": [
+                    {
+                        "assignment_id": w.assignment_id,
+                        "title": w.title,
+                        "question": w.question,
+                        "updated_at": w.updated_at,
+                    }
+                    for w in waiting[:5]
+                ],
+                "waiting_count": len(waiting),
+                "message_count": msg_count,
+                "last_message": str((last_msg or {}).get("content") or "")[:160],
+                "last_activity_at": float((last_msg or {}).get("created_at") or (bot_asgs[0].updated_at if bot_asgs else 0.0)),
+            })
+        return {"ok": True, "bots": bots_out, "count": len(bots_out)}
+
+    def get_bot_messages(self, bot_id: str, *, limit: int = 80) -> dict[str, Any]:
+        """Return direct 1-on-1 DM thread and live assignment state for a specialist bot."""
+        bot = self.bot_roster.get(bot_id)
+        if bot is None:
+            return {"ok": False, "error": f"Unknown bot '{bot_id}'"}
+        sid = self._ensure_bot_dm_session(bot.bot_id)
+        messages = self.store.list_messages(sid, limit=max(1, min(int(limit), 200)), latest=True)
+        assignments = [a.to_dict() for a in self.assignments.list_assignments(limit=40) if a.assignee == bot.bot_id][:15]
+        live = next(
+            (
+                a for a in self.subagents.list_agents(include_completed=False, limit=40)
+                if a.get("status") == "running" and str(a.get("role") or "") == bot.bot_id
+            ),
+            None,
+        )
+        bot_colors = {
+            "coder": "#38bdf8",
+            "ops": "#f59e0b",
+            "researcher": "#a855f7",
+            "creator": "#ec4899",
+        }
+        specialty_text = str(getattr(bot, "specialty", "") or "").strip()
+        return {
+            "ok": True,
+            "bot": {
+                "bot_id": bot.bot_id,
+                "name": bot.name,
+                "role": specialty_text or bot.name,
+                "color": bot_colors.get(bot.bot_id, "#6366f1"),
+                "specialties": [p.strip() for p in re.split(r"[,;/]+", specialty_text) if p.strip()],
+            },
+            "session_id": sid,
+            "messages": messages,
+            "assignments": assignments,
+            "running": live,
+        }
+
+    def send_bot_dm(self, bot_id: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+        """Send a direct 1-on-1 message to a specialist bot (answering a waiting question or dispatching/steering work)."""
+        bot = self.bot_roster.get(bot_id)
+        if bot is None:
+            return {"ok": False, "error": f"Unknown bot '{bot_id}'"}
+        msg = str(payload.get("message") or "").strip()
+        if not msg:
+            return {"ok": False, "error": "message is required"}
+        mode = str(payload.get("mode") or "work").strip().lower()
+        explicit_aid = str(payload.get("assignment_id") or "").strip()
+        sid = self._ensure_bot_dm_session(bot.bot_id)
+        user_msg_id = self._append_bot_dm_message(bot.bot_id, "user", msg, meta={"mode": mode})
+
+        target_aid = explicit_aid
+        if not target_aid:
+            waiting = [
+                a for a in self.assignments.list_assignments(limit=30)
+                if a.assignee == bot.bot_id and a.status == "needs_person"
+            ]
+            if waiting:
+                target_aid = waiting[0].assignment_id
+        if target_aid:
+            ans = self.assignments.answer_question(target_aid, msg, answered_by="owner")
+            if ans.get("ok"):
+                run_res = self._run_assignment_worker(target_aid)
+                return {
+                    "ok": True,
+                    "bot_id": bot.bot_id,
+                    "session_id": sid,
+                    "message_id": user_msg_id,
+                    "action": "answered_question",
+                    "assignment_id": target_aid,
+                    "dispatch": run_res,
+                }
+
+        dispatch = self._coordinate_bots(
+            bot_ids=[bot.bot_id],
+            message=msg,
+            reason=str(payload.get("title") or msg.splitlines()[0][:100]),
+            consult=(mode == "consult"),
+            rework=bool(payload.get("rework", False)),
+        )
+        return {
+            "ok": bool(dispatch.get("ok", True)),
+            "bot_id": bot.bot_id,
+            "session_id": sid,
+            "message_id": user_msg_id,
+            "action": "dispatched",
+            "dispatch": dispatch,
+        }
+
+    def resolve_artifact_file(self, raw_path: str) -> Path | None:
+        """Fail-closed resolver for Library artifact downloads/previews (restricted to workspace or state_dir)."""
+        candidate = str(raw_path or "").strip()
+        if not candidate:
+            return None
+        try:
+            p = Path(candidate).expanduser()
+            if not p.is_absolute():
+                p = self.workspace / p
+            resolved = p.resolve()
+        except Exception:  # noqa: BLE001
+            return None
+        if not resolved.is_file():
+            return None
+        blocked_names = {".env", "id_rsa", "id_ed25519", "secrets.json", "secrets.env"}
+        blocked_exts = {".db", ".sqlite", ".sqlite3", ".wal", ".shm", ".pem", ".key", ".p12"}
+        if resolved.name.lower() in blocked_names or resolved.suffix.lower() in blocked_exts:
+            return None
+        if ".git" in resolved.parts:
+            return None
+        allowed_roots = [self.workspace.resolve(), self.state_dir.resolve()]
+        if not any(resolved == root or root in resolved.parents for root in allowed_roots):
+            return None
+        return resolved
+
+    def list_artifacts(self, *, category: str = "", limit: int = 120) -> dict[str, Any]:
+        """Aggregate deliverables (videos, images, audio, reports, drafts) from dossiers, assignments, and output dirs."""
+        from urllib.parse import quote
+
+        ext_cat = {
+            ".mp4": "video", ".mov": "video", ".webm": "video", ".mkv": "video",
+            ".png": "image", ".jpg": "image", ".jpeg": "image", ".webp": "image", ".gif": "image", ".svg": "image",
+            ".wav": "audio", ".mp3": "audio", ".m4a": "audio", ".ogg": "audio", ".flac": "audio",
+            ".md": "report", ".html": "report", ".txt": "report", ".pdf": "document", ".pptx": "document",
+            ".json": "data", ".csv": "data",
+        }
+        items_by_path: dict[str, dict[str, Any]] = {}
+
+        def _add_path(raw: str, *, source: str, bot_id: str = "", goal_id: str = "", label: str = "") -> None:
+            resolved = self.resolve_artifact_file(raw)
+            if resolved is None:
+                return
+            key = str(resolved)
+            cat = ext_cat.get(resolved.suffix.lower(), "document")
+            if category and cat != category.strip().lower():
+                return
+            try:
+                st = resolved.stat()
+            except OSError:
+                return
+            try:
+                rel = str(resolved.relative_to(self.workspace.resolve()))
+            except ValueError:
+                try:
+                    rel = f"~/.jaeger/{resolved.relative_to(self.state_dir.resolve())}"
+                except ValueError:
+                    rel = resolved.name
+            existing = items_by_path.get(key)
+            if existing is not None:
+                if bot_id and not existing["bot_id"]:
+                    existing["bot_id"] = bot_id
+                if goal_id and not existing["goal_id"]:
+                    existing["goal_id"] = goal_id
+                return
+            items_by_path[key] = {
+                "id": uuid.uuid5(uuid.NAMESPACE_URL, key).hex[:12],
+                "name": label or resolved.name,
+                "filename": resolved.name,
+                "path": key,
+                "rel_path": rel,
+                "category": cat,
+                "ext": resolved.suffix.lower().lstrip("."),
+                "size_bytes": int(st.st_size),
+                "mtime": float(st.st_mtime),
+                "source": source,
+                "bot_id": bot_id,
+                "goal_id": goal_id,
+                "preview_url": f"/v1/artifacts/file?path={quote(key, safe='')}",
+            }
+
+        dossier_dir = self.state_dir / "goal-state"
+        if dossier_dir.is_dir():
+            for fp in sorted(dossier_dir.glob("*.json"))[:60]:
+                try:
+                    raw = json.loads(fp.read_text(encoding="utf-8"))
+                    if not isinstance(raw, Mapping):
+                        continue
+                    gid = str(raw.get("goal_id") or fp.stem)
+                    for art in raw.get("artifacts") or []:
+                        _add_path(str(art), source="dossier", goal_id=gid)
+                except Exception:  # noqa: BLE001
+                    continue
+
+        for asg in self.assignments.list_assignments(limit=60):
+            ev = asg.evidence if isinstance(asg.evidence, Mapping) else {}
+            for art in ev.get("artifacts") or []:
+                _add_path(str(art), source="assignment", bot_id=asg.assignee, goal_id=asg.goal_id)
+
+        scan_dirs = [
+            (self.workspace / "aether-video", "aether-video"),
+            (self.workspace / "temp_files", "temp_files"),
+            (self.state_dir / "reports", "reports"),
+            (self.state_dir / "artifacts", "artifacts"),
+        ]
+        for root, src_label in scan_dirs:
+            if not root.is_dir():
+                continue
+            try:
+                for p in root.rglob("*"):
+                    if not p.is_file():
+                        continue
+                    if any(part.startswith(".") or part in ("node_modules", "__pycache__", "venv") for part in p.parts):
+                        continue
+                    if len(p.relative_to(root).parts) > 3:
+                        continue
+                    if p.suffix.lower() not in ext_cat:
+                        continue
+                    _add_path(str(p), source=src_label)
+            except Exception:  # noqa: BLE001
+                continue
+
+        ordered = sorted(items_by_path.values(), key=lambda x: x["mtime"], reverse=True)[: max(1, min(int(limit), 250))]
+        counts: dict[str, int] = {}
+        for it in ordered:
+            counts[it["category"]] = counts.get(it["category"], 0) + 1
+        return {"ok": True, "artifacts": ordered, "count": len(ordered), "counts": counts}
+
     def build_app(
         self,
         *,
@@ -10461,6 +10850,11 @@ class ModularGatewayRuntime:
             on_approvals_polled=self._note_ui_approval_poll,
             permission_rules_getter=self.permission_rules.list_rules,
             permission_rule_deleter=self.permission_rules.remove_rule,
+            bots_status_getter=self.list_bots_status,
+            bot_messages_getter=self.get_bot_messages,
+            bot_dm_sender=self.send_bot_dm,
+            artifacts_getter=self.list_artifacts,
+            artifact_file_resolver=self.resolve_artifact_file,
         )
 
     def close(self) -> None:
@@ -10485,6 +10879,10 @@ class ModularGatewayRuntime:
             self.subagents.close()
         self.mcp.close()
         self.coordinator.close()
+        try:
+            clear_llamacpp_scorer_cache()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 async def serve_modular_gateway(

@@ -175,6 +175,11 @@ def create_gateway_app(
     on_approvals_polled: Callable[[], None] | None = None,
     permission_rules_getter: Callable[[], list[dict[str, Any]]] | None = None,
     permission_rule_deleter: Callable[[str], bool] | None = None,
+    bots_status_getter: Callable[[], dict[str, Any]] | None = None,
+    bot_messages_getter: Callable[..., dict[str, Any]] | None = None,
+    bot_dm_sender: Callable[[str, Mapping[str, Any]], dict[str, Any]] | None = None,
+    artifacts_getter: Callable[..., dict[str, Any]] | None = None,
+    artifact_file_resolver: Callable[[str], Path | None] | None = None,
 ) -> web.Application:
     """Create the standalone aiohttp Gateway + optional static WebUI application."""
     policy = auth or GatewayAuthPolicy(allow_loopback_unauthenticated=True)
@@ -1100,6 +1105,52 @@ def create_gateway_app(
         rid = request.match_info["rule_id"]
         ok = permission_rule_deleter(rid)
         return web.json_response({"ok": ok, "rule_id": rid}, status=200 if ok else 404)
+
+    async def list_bots_route(_request: web.Request) -> web.Response:
+        if bots_status_getter is None:
+            return web.json_response({"ok": True, "bots": [], "count": 0})
+        return web.json_response(bots_status_getter())
+
+    async def get_bot_messages_route(request: web.Request) -> web.Response:
+        if bot_messages_getter is None:
+            return web.json_response({"ok": False, "error": "bot messages unavailable"}, status=501)
+        bot_id = request.match_info["bot_id"]
+        try:
+            limit = int(request.query.get("limit") or "80")
+        except ValueError:
+            limit = 80
+        res = bot_messages_getter(bot_id, limit=limit)
+        return web.json_response(res, status=200 if res.get("ok") else 404)
+
+    async def send_bot_dm_route(request: web.Request) -> web.Response:
+        if bot_dm_sender is None:
+            return web.json_response({"ok": False, "error": "bot dm unavailable"}, status=501)
+        bot_id = request.match_info["bot_id"]
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001
+            body = {}
+        res = bot_dm_sender(bot_id, body if isinstance(body, Mapping) else {})
+        return web.json_response(res, status=200 if res.get("ok") else 400)
+
+    async def list_artifacts_route(request: web.Request) -> web.Response:
+        if artifacts_getter is None:
+            return web.json_response({"ok": True, "artifacts": [], "count": 0, "counts": {}})
+        category = str(request.query.get("category") or "").strip()
+        try:
+            limit = int(request.query.get("limit") or "120")
+        except ValueError:
+            limit = 120
+        return web.json_response(artifacts_getter(category=category, limit=limit))
+
+    async def get_artifact_file_route(request: web.Request) -> web.StreamResponse:
+        if artifact_file_resolver is None:
+            return web.json_response({"ok": False, "error": "artifacts unavailable"}, status=501)
+        raw_path = str(request.query.get("path") or "").strip()
+        resolved = artifact_file_resolver(raw_path)
+        if resolved is None:
+            return web.json_response({"ok": False, "error": "artifact not found or forbidden"}, status=404)
+        return web.FileResponse(resolved)
 
     async def resolve_approval(request: web.Request) -> web.Response:
         aid = request.match_info["approval_id"]
@@ -3564,6 +3615,11 @@ def create_gateway_app(
     app.router.add_post("/v1/approvals/{approval_id}/resolve", resolve_approval)
     app.router.add_get("/v1/permissions/rules", list_permission_rules)
     app.router.add_delete("/v1/permissions/rules/{rule_id}", delete_permission_rule)
+    app.router.add_get("/v1/bots", list_bots_route)
+    app.router.add_get("/v1/bots/{bot_id}/messages", get_bot_messages_route)
+    app.router.add_post("/v1/bots/{bot_id}/chat", send_bot_dm_route)
+    app.router.add_get("/v1/artifacts", list_artifacts_route)
+    app.router.add_get("/v1/artifacts/file", get_artifact_file_route)
     app.router.add_get("/v1/tools", list_tools)
     app.router.add_get("/v1/tools/catalog", tool_catalog)
     app.router.add_get("/v1/tools/source", tool_source)

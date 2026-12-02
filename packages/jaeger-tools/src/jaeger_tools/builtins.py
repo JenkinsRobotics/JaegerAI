@@ -652,11 +652,25 @@ def register_builtin_tools(
     if include_macos and platform.system() == "Darwin":
         try:
             from jaeger_macos import (
-                MAIL_RESOLVER_AS,
                 escape_applescript,
-                resolve_mailbox_call,
                 run_applescript,
             )
+
+            def _mailbox_ref(account: str, mailbox: str) -> str:
+                """Direct nested mailbox reference that compiles under osascript.
+
+                ``mailbox "leaf" of mailbox "parent" of account "acct"`` — the
+                pattern proven to work in ``_list_mailboxes``. Slash-separated
+                paths build nested references for Gmail-style trees.
+                """
+                acc = escape_applescript(account)
+                parts = [p.strip() for p in (mailbox or "INBOX").replace("\\", "/").split("/") if p.strip()]
+                if not parts:
+                    parts = ["INBOX"]
+                ref = f'account "{acc}"'
+                for part in parts:
+                    ref = f'mailbox "{escape_applescript(part)}" of {ref}'
+                return ref
 
             def _list_mailboxes(_args: Mapping[str, Any]) -> ToolResult:
                 script = '''
@@ -692,6 +706,57 @@ def register_builtin_tools(
                 tags=("mail", "macos", "email"),
             ))
 
+            def _list_mail(args: Mapping[str, Any]) -> ToolResult:
+                account = str(args.get("account") or "").strip()
+                mailbox = str(args.get("mailbox") or "INBOX").strip() or "INBOX"
+                limit = max(1, min(int(args.get("limit") or 50), 200))
+                unread_only = bool(args.get("unread_only") or False)
+                if not account:
+                    return ToolResult("list_mail", False, error="account is required (see list_mailboxes)")
+                mb_ref = _mailbox_ref(account, mailbox)
+                unread_filter = " whose read status is false" if unread_only else ""
+                script = f'''
+                tell application "Mail"
+                    set src to {mb_ref}
+                    set msgs to (messages of src{unread_filter})
+                    set n to count of msgs
+                    if n > {limit} then set n to {limit}
+                    set out to ""
+                    repeat with i from 1 to n
+                        set m to item i of msgs
+                        set out to out & (id of m as string) & "|" & (read status of m as string) & "|" & (sender of m as string) & "|" & (subject of m as string) & "|" & (date received of m as string) & linefeed
+                    end repeat
+                    return out
+                end tell
+                '''
+                res = run_applescript(script, timeout_seconds=60.0, target="mail")
+                ok = bool(res.get("ok"))
+                return ToolResult(
+                    "list_mail",
+                    ok,
+                    output=str(res.get("raw_output") or ""),
+                    error=None if ok else str(res.get("error") or "AppleScript failed"),
+                )
+
+            _add(ToolSpec(
+                name="list_mail",
+                description="List messages (id|read|sender|subject|date per line) in one Apple Mail mailbox of one account. Use list_mailboxes for exact account/mailbox names.",
+                schema={
+                    "type": "object",
+                    "properties": {
+                        "account": {"type": "string"},
+                        "mailbox": {"type": "string"},
+                        "limit": {"type": "integer"},
+                        "unread_only": {"type": "boolean"},
+                    },
+                    "required": ["account"],
+                },
+                handler=_list_mail,
+                tier="read_only",
+                read_only=True,
+                tags=("mail", "macos", "email", "read"),
+            ))
+
             def _batch_move_mail(args: Mapping[str, Any]) -> ToolResult:
                 account = str(args.get("account") or "").strip()
                 src_mb = str(args.get("source_mailbox") or "INBOX").strip()
@@ -699,14 +764,13 @@ def register_builtin_tools(
                 ids = [str(i).strip() for i in (args.get("message_ids") or []) if str(i).strip().isdigit()]
                 if not account or not ids:
                     return ToolResult("batch_move_mail", False, error="account and numeric message_ids are required")
-                src_call = resolve_mailbox_call("src", account, src_mb)
-                dst_call = resolve_mailbox_call("dst", account, dst_mb)
+                src_ref = _mailbox_ref(account, src_mb)
+                dst_ref = _mailbox_ref(account, dst_mb)
                 id_csv = ", ".join(ids)
                 script = f'''
-                {MAIL_RESOLVER_AS}
                 tell application "Mail"
-                    {src_call}
-                    {dst_call}
+                    set src to {src_ref}
+                    set dst to {dst_ref}
                     set movedCount to 0
                     set idList to {{{id_csv}}}
                     set allIds to id of messages of src

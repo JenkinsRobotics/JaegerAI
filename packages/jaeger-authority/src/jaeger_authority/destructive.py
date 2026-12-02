@@ -416,6 +416,12 @@ def _windows_shell_reason(command: str) -> str | None:
     return None
 
 
+_UNSAFE_MACOS_EXEC_RE = re.compile(
+    r"(?:/System/Applications/Mail\.app/Contents/MacOS/Mail\b|\bsandbox_check\b)",
+    re.IGNORECASE,
+)
+
+
 def shell_command_reason(command: str, depth: int = 0) -> str | None:
     """Return a non-empty reason if a shell command is destructive or unverifiable."""
     if depth > 4:
@@ -423,6 +429,8 @@ def shell_command_reason(command: str, depth: int = 0) -> str | None:
     text = str(command or "").strip()
     if not text:
         return None
+    if _UNSAFE_MACOS_EXEC_RE.search(text):
+        return "direct signed macOS app binary or private sandbox_check FFI call crashes under Seatbelt (use native Jaeger tools instead)"
 
     shell_only, heredocs = _strip_heredoc_bodies(text)
 

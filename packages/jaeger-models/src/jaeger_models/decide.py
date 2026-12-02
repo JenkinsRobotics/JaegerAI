@@ -1286,17 +1286,32 @@ def peek_cached_llamacpp_scorer(model_path: str | Path) -> LlamaCppScorer | None
 
 
 def clear_llamacpp_scorer_cache(model_path: str | Path | None = None) -> None:
-    """Close and evict cached ``LlamaCppScorer`` instances."""
+    """Close and evict cached ``LlamaCppScorer`` instances (prevents ggml-metal exit SIGABRT)."""
+    import gc
+
     with _SCORER_CACHE_LOCK:
         if model_path is None:
-            for s in _SCORER_CACHE.values():
-                s.close()
+            for s in list(_SCORER_CACHE.values()):
+                try:
+                    s.close()
+                except Exception:
+                    pass
             _SCORER_CACHE.clear()
+            gc.collect()
             return
         key = str(Path(model_path).expanduser().resolve())
         old = _SCORER_CACHE.pop(key, None)
         if old is not None:
-            old.close()
+            try:
+                old.close()
+            except Exception:
+                pass
+            gc.collect()
+
+
+import atexit as _atexit  # noqa: E402
+
+_atexit.register(clear_llamacpp_scorer_cache)
 
 
 # --- decide -----------------------------------------------------------------

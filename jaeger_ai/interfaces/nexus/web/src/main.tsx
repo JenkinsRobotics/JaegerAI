@@ -1,4 +1,4 @@
-import { Activity, Bot, Brain, Building2, Clapperboard, Cpu, Laptop, MessageSquare, Mic, MicOff, PhoneOff, Plug, Radio, Rss, ScrollText, Server, SlidersHorizontal, Sparkles, Users, Video, VolumeX, Workflow, Wrench } from 'lucide-react';
+import { Activity, Bot, Brain, Building2, Clapperboard, Cpu, FolderOpen, Laptop, MessageSquare, Mic, MicOff, PhoneOff, Plug, Radio, Rss, ScrollText, Server, ShieldCheck, SlidersHorizontal, Sparkles, Users, Video, VolumeX, Workflow, Wrench } from 'lucide-react';
 // Jaeger AI's NexusUI screen, copied from Omni's, in the NexusUI app shell (app-shell/: Aether Studio's sidebar, no header).
 // Chat: the avatar (the face it wears: Jaeger Avatar's flat face in Jaeger's own frozen look, or a pack's VRM such as
 // Vita, speaking with Jaeger Agent's Kokoro voice) beside the chat, which runs on the Gateway. The other pages are the Swift app's native surfaces (INVENTORY.md).
@@ -13,6 +13,9 @@ import { recordClip } from './mic.ts';
 import { empty, onEvent, prependHistory, sent, type AgentEvent, type Chat as ChatState } from './chat.ts';
 import { useRunState } from './RunControls';
 import { Chat } from './Chat.tsx';
+import { BotChat, type BotContact } from './BotChat.tsx';
+import { Library } from './Library.tsx';
+import { PermissionRules } from './PermissionRules.tsx';
 import { LiveChatDock } from './LiveChatDock.tsx';
 import { Settings, Shell } from './Shell.tsx';
 import { Work } from './Work.tsx';
@@ -39,6 +42,7 @@ const SECTIONS: (Omit<ShellSection, 'items'> & { items: Destination[] })[] = [
   { id: 'workspace', title: 'Workspace', items: [
     { id: 'chat', label: 'Chat', icon: <MessageSquare strokeWidth={1.8} /> },
     { id: 'office', label: 'Office', icon: <Building2 strokeWidth={1.8} /> },
+    { id: 'library', label: 'Library', icon: <FolderOpen strokeWidth={1.8} /> },
     { id: 'logs', label: 'Logs', icon: <ScrollText strokeWidth={1.8} /> },
   ] },
   { id: 'media', title: 'Media', items: [
@@ -61,6 +65,7 @@ const MAC_TABS: Destination[] = [
 ];
 const SETTINGS_TABS: Destination[] = [
   { id: 'workspace', label: 'General', icon: <SlidersHorizontal size={14} strokeWidth={1.8} />, path: '/settings' },
+  { id: 'permissions', label: 'Permissions', icon: <ShieldCheck size={14} strokeWidth={1.8} /> },
   { id: 'mac', label: 'Mac App', icon: <Laptop size={14} strokeWidth={1.8} /> },
   { id: 'models', label: 'Models', icon: <Cpu size={14} strokeWidth={1.8} />, path: '/models' },
   { id: 'integrations', label: 'Integrations', icon: <Plug size={14} strokeWidth={1.8} />, path: '/integrations' },
@@ -476,7 +481,16 @@ function App() {
   const openBeside = (url: string) => { setBrowserTarget({url, request:++request.current}); setBrowserOpen(true); };
   const [worn, setWorn] = useState('');
   const [charChoices, setCharChoices] = useState<Array<{ id: string; name: string; kind: 'flat' | 'vrm' | 'image'; model?: string; card?: string }>>([]);
+  const [botContacts, setBotContacts] = useState<BotContact[]>([]);
   const [sysSummary, setSysSummary] = useState<{ cpu: number; gpu: number; ram: number; swap: number; pressure: string; vrmFps: number } | null>(null);
+  const loadBots = () => {
+    fetch('/v1/bots')
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => {
+        if (d?.ok && Array.isArray(d.bots)) setBotContacts(d.bots as BotContact[]);
+      })
+      .catch(() => undefined);
+  };
   const a = useAgent();
   const run = useRunState(h?.session);
   const session = h?.session;
@@ -566,6 +580,7 @@ function App() {
   useEffect(() => {
     const tick = () => {
       health().then(setH);
+      loadBots();
       fetch('/v1/system/monitor').then(r => r.ok ? r.json() : null).then(d => {
         const cur = d?.current;
         if (cur) setSysSummary({
@@ -694,7 +709,10 @@ function App() {
   const activeOfficeTab = OFFICE_TABS.find(t => t.id === officeTab) ?? OFFICE_TABS[0];
   const activeMacTab = MAC_TABS.find(t => t.id === macTab) ?? MAC_TABS[0];
   const activeSettingsTab = SETTINGS_TABS.find(t => t.id === settingsTab) ?? SETTINGS_TABS[0];
+  const activeBotId = page.startsWith('bot:') ? page.slice(4) : '';
   const body = page === 'chat' ? <>{stage}<section className="pane">{chat}</section></>
+    : activeBotId ? <section className="pane"><BotChat botId={activeBotId} onRefreshContacts={loadBots} /></section>
+    : page === 'library' ? <section className="pane page"><Library /></section>
     : page === 'office' ? <section className="pane">
         <div className="nx-workspace-settings">
           <nav className="nx-settings-tabs" aria-label="Office sections">
@@ -755,9 +773,11 @@ function App() {
               </button>
             ))}
           </nav>
-          {activeSettingsTab.path
-            ? <iframe key={activeSettingsTab.id} className="tab-page" title={activeSettingsTab.label} src={activeSettingsTab.path + '?nexus=1'} />
-            : <div className="nx-settings-scroll"><Settings /></div>}
+          {activeSettingsTab.id === 'permissions'
+            ? <div className="nx-settings-scroll"><PermissionRules /></div>
+            : activeSettingsTab.path
+              ? <iframe key={activeSettingsTab.id} className="tab-page" title={activeSettingsTab.label} src={activeSettingsTab.path + '?nexus=1'} />
+              : <div className="nx-settings-scroll"><Settings /></div>}
         </div>
       </section>
     : destination?.path ? <section className="pane">
@@ -766,8 +786,23 @@ function App() {
     : <section className="pane page"><Shell webui={location.origin} only={page} /></section>;
 
   const up = h?.ready ? 'connected' as const : 'offline' as const;
+  const teamSection: ShellSection | null = botContacts.length
+    ? {
+        id: 'team',
+        title: 'Team',
+        items: botContacts.map(b => ({
+          id: `bot:${b.bot_id}`,
+          label: `@${b.bot_id}`,
+          icon: <span className={`bot-nav-dot presence-${b.presence}`} style={{ '--bot-color': b.color } as React.CSSProperties} />,
+          badge: b.waiting_count > 0 ? b.waiting_count : b.presence === 'working' ? '●' : undefined,
+        })),
+      }
+    : null;
+  const sidebarSections: ShellSection[] = teamSection
+    ? [SECTIONS[0], teamSection, ...SECTIONS.slice(1)]
+    : SECTIONS;
   return (
-    <AppShell id="jaeger-ai" brand={{ name: 'Jaeger', suffix: 'AI', mark: 'jaeger-mark.svg' }} sections={SECTIONS} current={page} onSelect={setPage}
+    <AppShell id="jaeger-ai" brand={{ name: 'Jaeger', suffix: 'AI', mark: 'jaeger-mark.svg' }} sections={sidebarSections} current={page} onSelect={setPage}
       settings={{ id: 'settings', label: 'Settings', icon: 'settings' }}
       profile={{ name: face.name, detail: h?.brain ?? 'Connecting…', avatar: face.kind === 'vrm' && face.card ? face.card : 'jaeger-mark.svg', connection: up }}
       status={{

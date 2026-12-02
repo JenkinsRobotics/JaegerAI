@@ -980,6 +980,7 @@ class AgentLoop:
                         "steps": step,
                         "checkpoint_id": cp_id,
                         "messages": ctx.messages,
+                        "tool_calls": list(ctx.tool_history),
                         "usage": dict(usage_totals),
                     }
 
@@ -1080,6 +1081,7 @@ class AgentLoop:
                         "content": content,
                         "steps": step,
                         "messages": ctx.messages,
+                        "tool_calls": list(ctx.tool_history),
                         "usage": dict(usage_totals),
                     }
 
@@ -1115,6 +1117,7 @@ class AgentLoop:
                         "content": content,
                         "steps": step,
                         "messages": ctx.messages,
+                        "tool_calls": list(ctx.tool_history),
                         "usage": dict(usage_totals),
                     }
 
@@ -1125,6 +1128,7 @@ class AgentLoop:
                         "content": "Halted: repeated tool-call loop detected.",
                         "steps": step,
                         "messages": ctx.messages,
+                        "tool_calls": list(ctx.tool_history),
                         "usage": dict(usage_totals),
                     }
 
@@ -1159,6 +1163,7 @@ class AgentLoop:
                 "content": content,
                 "steps": total_steps,
                 "messages": ctx.messages,
+                "tool_calls": list(ctx.tool_history),
                 "usage": dict(usage_totals),
             }
         finally:
