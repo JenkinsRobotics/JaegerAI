@@ -17,6 +17,7 @@ import { LiveChatDock } from './LiveChatDock.tsx';
 import { Settings, Shell } from './Shell.tsx';
 import { Work } from './Work.tsx';
 import { Logs } from './Logs.tsx';
+import { LiveOffice } from './LiveOffice.tsx';
 import { Stage } from './Stage.tsx';
 import type { AvatarAffectEvent } from './avatarDriver.ts';
 import type { PillBotHudKind, PillBotHudOverlay } from './face/pillbot.ts';
@@ -46,7 +47,7 @@ const SECTIONS: (Omit<ShellSection, 'items'> & { items: Destination[] })[] = [
   ] },
 ];
 const OFFICE_TABS: Destination[] = [
-  { id: 'office', label: 'Live Office', icon: <Building2 size={14} strokeWidth={1.8} />, path: '/office' },
+  { id: 'office', label: 'Live Office', icon: <Building2 size={14} strokeWidth={1.8} /> },
   { id: 'work', label: 'Work & Queue', icon: <Workflow size={14} strokeWidth={1.8} /> },
   { id: 'characters', label: 'Characters & Team', icon: <Users size={14} strokeWidth={1.8} />, path: '/characters' },
 ];
@@ -691,7 +692,13 @@ function App() {
               </button>
             ))}
           </nav>
-          {activeOfficeTab.id === 'work' ? (
+          {activeOfficeTab.id === 'office' ? (
+            <LiveOffice
+              onOpenChat={() => setPage('chat')}
+              onOpenWork={() => setOfficeTab('work')}
+              onOpenLogs={() => setPage('logs')}
+            />
+          ) : activeOfficeTab.id === 'work' ? (
             <div className="nx-settings-scroll">
               <Work session={session}
                 canJump={id => a.chat.messages.some(message => message.id === id && message.role === 'user')}

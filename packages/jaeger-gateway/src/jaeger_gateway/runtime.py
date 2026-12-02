@@ -9586,6 +9586,16 @@ class ModularGatewayRuntime:
         primary_activity = "idle"
         primary_status = f"Standing by ({cog.get('mode') or 'ready'})"
         primary_task = str(cog.get("focus") or active_model)
+        def _clean_human_task(raw: Any) -> str:
+            line = str(raw or "").strip().splitlines()[0] if str(raw or "").strip() else ""
+            cleaned = re.sub(
+                r"^(?:\[From [^\]]+\]\s*|Autonomous execution burst on [^:]+:\s*|BOARD TASK \[[^\]]+\]:\s*|TASK \[[^\]]+\]:\s*)",
+                "",
+                line,
+                flags=re.IGNORECASE,
+            ).strip()
+            return (cleaned or line)[:120]
+
         if estop_active:
             primary_activity = "estop"
             primary_status = "E-Stop latched"
@@ -9601,11 +9611,113 @@ class ModularGatewayRuntime:
                 primary_status = "Thinking through owner request"
         elif running_subagents:
             primary_activity = "thinking"
-            primary_status = f"Orchestrating {len(running_subagents)} live worker(s)"
-            primary_task = str(running_subagents[0].get("task") or primary_task)
+            primary_status = f"Coordinating {len(running_subagents)} specialist(s)"
+            primary_task = _clean_human_task(running_subagents[0].get("title") or running_subagents[0].get("task") or primary_task)
         elif str(cog.get("mode") or "") in ("acting", "exploring", "thinking", "proactive_work"):
             primary_activity = "typing" if str(cog.get("mode") or "") == "proactive_work" else "thinking"
             primary_status = f"Autonomous: {str(cog.get('mode') or '').replace('_', ' ')}"
+
+        # Build clean, clone-free Roster Desks (Jaeger Chief of Staff + real Specialists in BotRoster)
+        all_board_items = self.task_board.list_items(limit=60)
+        roster_desks: list[dict[str, Any]] = [{
+            "id": "jaeger",
+            "botId": "chief",
+            "name": ai_name,
+            "role": "Chief of Staff & Dispatcher",
+            "zone": "command",
+            "state": "estop" if estop_active else ("needs_you" if pending_count > 0 else ("working" if (active_owner_runs > 0 or running_subagents) else "idle")),
+            "statusLabel": primary_status,
+            "currentTask": _clean_human_task(primary_task),
+            "agentId": "",
+            "boardItemId": "",
+            "question": "",
+            "laterNote": "",
+            "steps": 0,
+            "startedAt": now,
+            "model": active_model,
+            "upNext": [
+                {"itemId": it.item_id, "title": it.title, "state": it.state, "humanStatus": it.human_status(now=now)}
+                for it in all_board_items if it.state in ("ready", "waiting")
+            ][:5],
+            "recentOutputs": [
+                {"title": _clean_human_task(a.get("title") or a.get("task")), "summary": str(a.get("summary") or "")[:220], "status": str(a.get("status") or ""), "at": float(a.get("finished_at") or a.get("started_at") or now)}
+                for a in all_subagents if a.get("status") != "running"
+            ][:3],
+        }]
+        specialist_zone_map = {
+            "coder": "engineering",
+            "ops": "engineering",
+            "researcher": "research",
+            "creator": "studio",
+        }
+        specialist_ids: set[str] = set()
+        for bot in self.bot_roster.list_bots(enabled_only=True):
+            specialist_ids.add(bot.bot_id)
+            zone = specialist_zone_map.get(bot.bot_id, "engineering")
+            live_run = next((s for s in running_subagents if str(s.get("role") or "") == bot.bot_id), None)
+            bot_open = [
+                it for it in all_board_items
+                if (it.holder == bot.bot_id or it.for_bot == bot.bot_id) and it.state in ("working", "needs_person", "ready", "waiting")
+            ]
+            active_it = next((it for it in bot_open if it.state in ("working", "needs_person")), None)
+            up_next_its = [it for it in bot_open if it.state in ("ready", "waiting")]
+            done_its = [
+                it for it in all_board_items
+                if (it.holder == bot.bot_id or it.for_bot == bot.bot_id) and it.state in ("done", "failed")
+            ]
+            recent_runs_for_bot = [
+                a for a in all_subagents
+                if str(a.get("role") or "") == bot.bot_id and a.get("status") != "running"
+            ]
+
+            if estop_active:
+                d_state, d_label, d_task = "estop", "E-Stop paused", ""
+            elif active_it is not None and active_it.state == "needs_person":
+                d_state, d_label, d_task = "needs_you", "Needs you", active_it.title
+            elif live_run is not None:
+                d_state, d_label = "working", f"{bot.name} working"
+                d_task = _clean_human_task(live_run.get("title") or (active_it.title if active_it else live_run.get("task")))
+            elif active_it is not None and active_it.later_at is not None:
+                d_state, d_label, d_task = "check_back", active_it.human_status(now=now), active_it.title
+            elif up_next_its:
+                d_state, d_label, d_task = "up_next", "Up next", up_next_its[0].title
+            else:
+                d_state, d_label, d_task = "idle", "Free", ""
+
+            recent_outs: list[dict[str, Any]] = []
+            for it in done_its[:3]:
+                recent_outs.append({"title": it.title, "summary": (it.result or "")[:220], "status": it.state, "at": it.updated_at})
+            if len(recent_outs) < 3:
+                for a in recent_runs_for_bot[: 3 - len(recent_outs)]:
+                    recent_outs.append({
+                        "title": _clean_human_task(a.get("title") or a.get("task")),
+                        "summary": str(a.get("summary") or a.get("error") or "")[:220],
+                        "status": str(a.get("status") or ""),
+                        "at": float(a.get("finished_at") or a.get("started_at") or now),
+                    })
+
+            roster_desks.append({
+                "id": bot.bot_id,
+                "botId": bot.bot_id,
+                "name": bot.name,
+                "role": bot.specialty,
+                "zone": zone,
+                "state": d_state,
+                "statusLabel": d_label,
+                "currentTask": d_task,
+                "agentId": str(live_run.get("agent_id") or "") if live_run else "",
+                "boardItemId": active_it.item_id if active_it else "",
+                "question": active_it.question if (active_it and active_it.state == "needs_person") else "",
+                "laterNote": active_it.later_note if (active_it and active_it.later_at is not None) else "",
+                "steps": int(live_run.get("steps") or 0) if live_run else 0,
+                "startedAt": float(live_run.get("started_at") or now) if live_run else now,
+                "model": bot.model_override or active_model,
+                "upNext": [
+                    {"itemId": it.item_id, "title": it.title, "state": it.state, "humanStatus": it.human_status(now=now)}
+                    for it in up_next_its[:4]
+                ],
+                "recentOutputs": recent_outs,
+            })
 
         agents: list[dict[str, Any]] = [{
             "id": "jaeger",
@@ -9689,34 +9801,35 @@ class ModularGatewayRuntime:
         except Exception:  # noqa: BLE001
             pass
 
-        # Live spawned subagents & autonomous workers (routed to matching zone pods)
+        # Live spawned subagents & autonomous workers (skip roles already represented on persistent specialist desks)
         subagent_seats = ["seat-eng-3", "seat-eng-4", "seat-eng-2", "seat-studio-4"]
-        active_subagents = 0
-        for sub in [*running_subagents, *recent_subagents]:
+        active_subagents = len(running_subagents)
+        seen_auto = 0
+        for sub in running_subagents:
             aid = str(sub.get("agent_id") or "")
-            is_running = sub.get("status") == "running"
+            role = str(sub.get("role") or "worker")
+            if role in specialist_ids:
+                continue
             meta = self._subagent_meta.get(aid) or {}
-            seat = subagent_seats[active_subagents % len(subagent_seats)]
-            if is_running:
-                active_subagents += 1
+            seat = subagent_seats[seen_auto % len(subagent_seats)]
+            seen_auto += 1
             read_only = bool(meta.get("read_only"))
-            role = str(sub.get("role") or meta.get("role") or "worker")
-            task = str(sub.get("title") or sub.get("task") or meta.get("task") or "")
+            task = _clean_human_task(sub.get("title") or sub.get("task") or meta.get("task") or "")
             low_task = task.lower()
             zone = "studio" if any(k in low_task for k in ("video", "teaser", "youtube", "render", "ltx", "wan")) else (
                 "research" if "research" in role else "engineering"
             )
             agents.append({
                 "id": f"sub_{aid}",
-                "name": f"{role.replace('_', ' ').title()} #{len(agents)}",
+                "name": f"{role.replace('_', ' ').title()}",
                 "role": f"{'Autonomous' if sub.get('is_autonomous') else 'Subagent'} ({'Read-Only' if read_only else 'Worker'})",
                 "kind": "subagent",
                 "zone": zone,
-                "activity": "estop" if estop_active else (("reading" if read_only else "typing") if is_running else "thinking"),
-                "statusLabel": ("Researching" if read_only else "Executing live burst") if is_running else f"Finished ({sub.get('steps', 0)} steps)",
+                "activity": "estop" if estop_active else ("reading" if read_only else "typing"),
+                "statusLabel": "Researching" if read_only else "Working",
                 "currentTask": task[:120],
                 "model": active_model,
-                "accentColor": "#4ade80" if is_running else "#38bdf8",
+                "accentColor": "#4ade80",
                 "paletteIndex": 4,
                 "seatId": seat,
                 "updatedAt": float(sub.get("started_at") or now),
@@ -9926,6 +10039,7 @@ class ModularGatewayRuntime:
 
         return {
             "agents": agents,
+            "rosterDesks": roster_desks,
             "activityFeed": feed[:12],
             "budgets": self.business.budget_summary(),
             "pendingApprovals": pending_count,
