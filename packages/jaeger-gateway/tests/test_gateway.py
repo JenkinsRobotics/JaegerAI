@@ -1,6 +1,7 @@
 """Standalone tests for jaeger-gateway (auth, WAL store, single-fiber coordinator, fenced SSE, HTTP)."""
 
 from __future__ import annotations
+from typing import Any
 
 import time
 from pathlib import Path

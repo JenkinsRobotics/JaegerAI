@@ -1,5 +1,6 @@
 """Tests for smart dynamic checkpoints, full chat history pagination, and live clock HUD."""
 from __future__ import annotations
+from pathlib import Path
 
 from jaeger_ai.interfaces.nexus import gateway as nexus_gw
 from jaeger_gateway.checkpoints import build_heuristic_checkpoints, merge_ai_checkpoints
