@@ -1,14 +1,15 @@
-// High-detail Retina Live Office — adaptive across Mac, iPad, iPad Duo (Split View), and iPhone.
-// Zero low-res pixelation, zero clone clutter: 1 persistent desk for Jaeger + each real specialist.
+// High-craft 3D Isometric AI Headquarters + Modular Live Widget Dashboard.
+// Optimized across Mac, iPad, iPad Duo (Split View / Stage Manager), and iPhone.
 import { useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   Bot,
   CheckCircle2,
   Clock,
-  Code2,
-  Compass,
   Cpu,
-  Film,
+  Layers,
+  LayoutGrid,
+  MapPin,
   Maximize2,
   MessageSquare,
   Pause,
@@ -16,8 +17,6 @@ import {
   Plus,
   ScrollText,
   Send,
-  Server,
-  Sparkles,
   Square,
   X,
   ZoomIn,
@@ -59,8 +58,17 @@ type RosterDesk = {
   recentOutputs: RecentOutput[];
 };
 
+type ActivityItem = {
+  id: string;
+  timestamp: number;
+  agentName: string;
+  kind: string;
+  summary: string;
+};
+
 type OfficePayload = {
   rosterDesks?: RosterDesk[];
+  activityFeed?: ActivityItem[];
   activeSubagents?: number;
   pendingApprovals?: number;
   estopActive?: boolean;
@@ -71,6 +79,54 @@ type OfficePayload = {
   updatedAt?: number;
 };
 
+type SysMonSnapshot = {
+  current?: {
+    cpu_pct?: number;
+    gpu_utilization_pct?: number;
+    ram_used_pct?: number;
+    ram_used_gb?: number;
+    ram_total_gb?: number;
+    swap_used_gb?: number;
+    pressure_level?: string;
+  };
+};
+
+type ViewMode = 'hq' | 'widgets' | 'split';
+
+/** Exact pin coordinates over the 16:9 3D isometric AI HQ floorplan (./office/hq-floorplan.jpg). */
+const FLOOR_PINS: Record<string, { x: number; y: number; room: string }> = {
+  jaeger: { x: 35, y: 24, room: 'Command HQ' },
+  chief: { x: 35, y: 24, room: 'Command HQ' },
+  coder: { x: 63, y: 21, room: 'Coding Lab' },
+  ops: { x: 80, y: 34, room: 'GPU & Fleet Ops' },
+  researcher: { x: 34, y: 63, room: 'Research Library' },
+  creator: { x: 70, y: 63, room: 'Media Studio' },
+};
+
+const ROOM_ART: Record<string, string> = {
+  jaeger: './office/room-chief.jpg',
+  chief: './office/room-chief.jpg',
+  coder: './office/room-coder.jpg',
+  ops: './office/room-ops.jpg',
+  researcher: './office/room-researcher.jpg',
+  creator: './office/room-creator.jpg',
+};
+
+function artFor(botId: string): string {
+  return ROOM_ART[botId] || './office/room-coder.jpg';
+}
+
+function pinFor(desk: RosterDesk, idx: number): { x: number; y: number; room: string } {
+  if (FLOOR_PINS[desk.id]) return FLOOR_PINS[desk.id];
+  if (FLOOR_PINS[desk.botId]) return FLOOR_PINS[desk.botId];
+  const fallback = [
+    { x: 52, y: 45, room: 'Studio Bay' },
+    { x: 48, y: 78, room: 'Lab Pod' },
+    { x: 82, y: 72, room: 'Annex' },
+  ];
+  return fallback[idx % fallback.length];
+}
+
 function relTime(ts?: number): string {
   if (!ts) return '—';
   const diff = Math.max(0, Math.round(Date.now() / 1000 - ts));
@@ -80,98 +136,27 @@ function relTime(ts?: number): string {
   return `${Math.floor(diff / 86400)}d ago`;
 }
 
-function SpecialistGlyph({ botId, size = 18 }: { botId: string; size?: number }) {
-  if (botId === 'chief' || botId === 'jaeger') return <Sparkles size={size} strokeWidth={1.9} aria-hidden="true" />;
-  if (botId === 'coder') return <Code2 size={size} strokeWidth={1.9} aria-hidden="true" />;
-  if (botId === 'ops') return <Server size={size} strokeWidth={1.9} aria-hidden="true" />;
-  if (botId === 'researcher') return <Compass size={size} strokeWidth={1.9} aria-hidden="true" />;
-  if (botId === 'creator') return <Film size={size} strokeWidth={1.9} aria-hidden="true" />;
-  return <Bot size={size} strokeWidth={1.9} aria-hidden="true" />;
-}
-
-/** Crisp Retina vector workstation graphic: dual glass displays, architectural desk, live activity telemetry. */
-function WorkstationSvg({ state, botId }: { state: RosterDesk['state']; botId: string }) {
-  const active = state === 'working';
-  const checkBack = state === 'check_back';
-  const needsYou = state === 'needs_you';
-  const isChief = botId === 'chief';
+/** Crisp SVG activity sparkline for specialist widgets (OpenClaw dashboard feel). */
+function ActivitySpark({ state, steps, recentCount }: { state: RosterDesk['state']; steps: number; recentCount: number }) {
+  const pts = useMemo(() => {
+    const base = state === 'working' ? [26, 48, 38, 66, 58, 84, 78, 92] :
+      state === 'check_back' ? [34, 52, 46, 50, 44, 56, 48, 52] :
+      state === 'needs_you' ? [30, 60, 74, 82, 70, 72, 68, 70] :
+      recentCount > 0 ? [18, 42, 60, 48, 30, 22, 18, 16] : [14, 14, 16, 15, 14, 15, 14, 14];
+    const bump = Math.min(14, steps);
+    return base.map((v, i) => {
+      const x = (i / (base.length - 1)) * 100;
+      const y = 24 - Math.min(22, ((v + (i === base.length - 1 ? bump : 0)) / 100) * 21);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    }).join(' ');
+  }, [state, steps, recentCount]);
   return (
-    <svg className="lo-desk-svg" viewBox="0 0 220 92" fill="none" aria-hidden="true">
-      {/* Ambient desk halo when active */}
-      {(active || needsYou || checkBack) && (
-        <ellipse
-          cx="110"
-          cy="48"
-          rx="86"
-          ry="34"
-          className={`lo-svg-halo state-${state}`}
-        />
-      )}
-      {/* Architectural desk surface */}
-      <rect x="20" y="54" width="180" height="28" rx="8" className="lo-svg-desk" />
-      <rect x="26" y="59" width="168" height="18" rx="5" className="lo-svg-mat" />
-
-      {/* Left / Primary Monitor */}
-      <rect x={isChief ? 44 : 36} y="14" width={isChief ? 132 : 76} height="38" rx="6" className={`lo-svg-screen state-${state}`} />
-      <rect x={isChief ? 98 : 68} y="52" width="12" height="5" rx="1.5" className="lo-svg-stand" />
-      {/* Right Secondary Monitor (specialists) */}
-      {!isChief && (
-        <>
-          <rect x="118" y="16" width="66" height="36" rx="6" className={`lo-svg-screen state-${state}`} />
-          <rect x="145" y="52" width="12" height="5" rx="1.5" className="lo-svg-stand" />
-        </>
-      )}
-
-      {/* Live vector screen detail: telemetry bars / waveform / check-back arc */}
-      {active && (
-        <g className="lo-svg-activity">
-          <rect x={isChief ? 56 : 45} y="23" width="32" height="3.5" rx="1.75" className="lo-svg-line-accent" />
-          <rect x={isChief ? 56 : 45} y="30" width="48" height="3" rx="1.5" className="lo-svg-line-dim" />
-          <rect x={isChief ? 56 : 45} y="37" width="38" height="3" rx="1.5" className="lo-svg-line-accent" />
-          {!isChief ? (
-            <>
-              <rect x="127" y="25" width="22" height="3" rx="1.5" className="lo-svg-line-accent" />
-              <rect x="127" y="32" width="42" height="3" rx="1.5" className="lo-svg-line-dim" />
-              <rect x="127" y="39" width="30" height="3" rx="1.5" className="lo-svg-line-dim" />
-            </>
-          ) : (
-            <>
-              <circle cx="144" cy="33" r="9" className="lo-svg-ring" />
-              <circle cx="144" cy="33" r="3.5" className="lo-svg-dot-accent" />
-            </>
-          )}
-        </g>
-      )}
-      {checkBack && (
-        <g>
-          <circle cx={isChief ? 110 : 74} cy="33" r="8" className="lo-svg-ring" />
-          <path d={isChief ? 'M110 28V33L114 35' : 'M74 28V33L78 35'} className="lo-svg-stroke-accent" strokeWidth="2" strokeLinecap="round" />
-        </g>
-      )}
-      {needsYou && (
-        <g>
-          <circle cx={isChief ? 110 : 74} cy="33" r="8.5" className="lo-svg-ring-warn" />
-          <rect x={isChief ? 108.8 : 72.8} y="28" width="2.4" height="6" rx="1.2" className="lo-svg-dot-warn" />
-          <circle cx={isChief ? 110 : 74} cy="37.2" r="1.4" className="lo-svg-dot-warn" />
-        </g>
-      )}
-      {state === 'idle' || state === 'up_next' ? (
-        <rect x={isChief ? 96 : 62} y="32" width="24" height="2.5" rx="1.25" className="lo-svg-line-idle" />
-      ) : null}
-
-      {/* Minimal keyboard + trackpad silhouette */}
-      <rect x="78" y="64" width="46" height="8" rx="2.5" className="lo-svg-kbd" />
-      <rect x="130" y="64" width="14" height="8" rx="2.5" className="lo-svg-kbd" />
+    <svg className={`lo-spark state-${state}`} viewBox="0 0 100 26" preserveAspectRatio="none" aria-hidden="true">
+      <polygon points={`0,26 ${pts} 100,26`} className="lo-spark-fill" />
+      <polyline points={pts} className="lo-spark-line" />
     </svg>
   );
 }
-
-const ZONE_META: { id: RosterDesk['zone']; title: string; subtitle: string }[] = [
-  { id: 'command', title: 'Command HQ', subtitle: 'Chief of Staff & Dispatch' },
-  { id: 'engineering', title: 'Engineering & Fleet', subtitle: 'Code, SSH, GPU & Builds' },
-  { id: 'research', title: 'Research Lab', subtitle: 'Analysis, Docs & Audits' },
-  { id: 'studio', title: 'Media Studio', subtitle: 'Video Pipelines & Drafts' },
-];
 
 export function LiveOffice({
   onOpenChat,
@@ -182,7 +167,9 @@ export function LiveOffice({
   onOpenWork: () => void;
   onOpenLogs: () => void;
 }) {
+  const [viewMode, setViewMode] = useState<ViewMode>('split');
   const [office, setOffice] = useState<OfficePayload | null>(null);
+  const [sysmon, setSysmon] = useState<SysMonSnapshot | null>(null);
   const [selectedId, setSelectedId] = useState<string>('jaeger');
   const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
   const [zoom, setZoom] = useState<number>(1);
@@ -200,16 +187,14 @@ export function LiveOffice({
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
-      try {
-        const r = await fetch('/v1/office/state', { signal: controller.signal, cache: 'no-store' });
-        if (r.ok) {
-          const data = (await r.json()) as OfficePayload;
-          if (!controller.signal.aborted) setOffice(data);
-        }
-      } catch {
-        // ignore transient poll errors
-      }
-      if (!controller.signal.aborted) timer = setTimeout(poll, 3500);
+      const [offRes, monRes] = await Promise.allSettled([
+        fetch('/v1/office/state', { signal: controller.signal, cache: 'no-store' }).then(r => (r.ok ? r.json() : null)),
+        fetch('/v1/system/monitor', { signal: controller.signal, cache: 'no-store' }).then(r => (r.ok ? r.json() : null)),
+      ]);
+      if (controller.signal.aborted) return;
+      if (offRes.status === 'fulfilled' && offRes.value) setOffice(offRes.value as OfficePayload);
+      if (monRes.status === 'fulfilled' && monRes.value) setSysmon(monRes.value as SysMonSnapshot);
+      timer = setTimeout(poll, 3500);
     };
     void poll();
     return () => { controller.abort(); clearTimeout(timer); };
@@ -221,7 +206,7 @@ export function LiveOffice({
     [desks, selectedId],
   );
 
-  // Desktop keyboard shortcuts: 1..9 switch specialist, Esc closes drawers
+  // Keyboard shortcuts on Mac: 1..5 select specialist, Esc closes sheet/drawer
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
@@ -232,18 +217,18 @@ export function LiveOffice({
         return;
       }
       const num = Number(e.key);
-      if (num >= 1 && num <= desks.length) {
-        setSelectedId(desks[num - 1].id);
-      }
+      if (num >= 1 && num <= desks.length) setSelectedId(desks[num - 1].id);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [desks]);
 
-  const workingCount = desks.filter(d => d.state === 'working').length;
+  const workingDesks = desks.filter(d => d.state === 'working');
   const needsCount = desks.filter(d => d.state === 'needs_you').length;
   const checkBackCount = desks.filter(d => d.state === 'check_back').length;
-  const upNextCount = desks.reduce((acc, d) => acc + (d.id === 'jaeger' ? d.upNext.length : 0), 0);
+  const chiefDesk = desks.find(d => d.id === 'jaeger');
+  const upNextAll = chiefDesk?.upNext || [];
+  const feedItems = office?.activityFeed || [];
 
   function selectDesk(desk: RosterDesk) {
     setSelectedId(desk.id);
@@ -333,20 +318,205 @@ export function LiveOffice({
     }
   }
 
+  const curSys = sysmon?.current;
+  const chiefPin = FLOOR_PINS.jaeger;
+
+  /** 3D Isometric HQ Stage Widget with live animated data links & frosted-glass agent pins. */
+  const hqStageWidget = (
+    <section className="lo-widget lo-hq-widget" aria-label="3D Isometric AI Headquarters">
+      <div className="lo-widget-head">
+        <div className="lo-widget-title">
+          <MapPin size={15} aria-hidden="true" />
+          <span>3D Studio HQ</span>
+          <span className="lo-muted-tag">Live Isometric Diorama</span>
+        </div>
+        <div className="lo-zoom-inline">
+          <button type="button" className="lo-icon-btn" aria-label="Zoom out" onClick={() => setZoom(z => Math.max(0.9, Number((z - 0.1).toFixed(2))))}>
+            <ZoomOut size={14} aria-hidden="true" />
+          </button>
+          <button type="button" className="lo-zoom-label" onClick={() => setZoom(1)}>{Math.round(zoom * 100)}%</button>
+          <button type="button" className="lo-icon-btn" aria-label="Zoom in" onClick={() => setZoom(z => Math.min(1.3, Number((z + 0.1).toFixed(2))))}>
+            <ZoomIn size={14} aria-hidden="true" />
+          </button>
+          <button type="button" className="lo-icon-btn" aria-label="Reset zoom" onClick={() => setZoom(1)}>
+            <Maximize2 size={13} aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+
+      <div className="lo-hq-frame">
+        <div className="lo-hq-stage" style={{ transform: zoom !== 1 ? `scale(${zoom})` : undefined }}>
+          <img
+            src="./office/hq-floorplan.jpg"
+            alt="Jaeger AI 3D Isometric Robotics and Software Headquarters"
+            className="lo-hq-img"
+            draggable={false}
+          />
+
+          {/* Live animated coordination links from Command HQ (Jaeger) to active specialists */}
+          <svg className="lo-hq-links" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+            {desks.map((d, i) => {
+              if (d.id === 'jaeger' || (d.state !== 'working' && d.state !== 'needs_you')) return null;
+              const p = pinFor(d, i);
+              const mx = (chiefPin.x + p.x) / 2;
+              const my = Math.min(chiefPin.y, p.y) - 6;
+              return (
+                <path
+                  key={d.id}
+                  d={`M ${chiefPin.x} ${chiefPin.y} Q ${mx} ${my} ${p.x} ${p.y}`}
+                  className={`lo-hq-beam state-${d.state}`}
+                />
+              );
+            })}
+          </svg>
+
+          {/* Interactive Frosted-Glass Floating Desk Pin Widgets */}
+          {desks.map((desk, i) => {
+            const p = pinFor(desk, i);
+            const isSel = selected?.id === desk.id;
+            return (
+              <button
+                key={desk.id}
+                type="button"
+                style={{ left: `${p.x}%`, top: `${p.y}%` }}
+                className={`lo-pin state-${desk.state}${isSel ? ' selected' : ''}`}
+                onClick={() => selectDesk(desk)}
+              >
+                <span className={`lo-dot state-${desk.state}`} aria-hidden="true" />
+                <span className="lo-pin-text">
+                  <strong>{desk.name}</strong>
+                  <span>{desk.statusLabel}</span>
+                </span>
+                {desk.currentTask && desk.state !== 'idle' && (
+                  <span className="lo-pin-task">{desk.currentTask}</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </section>
+  );
+
+  /** Modular Bento Widget Grid (Specialist 3D Lab Widgets + Telemetry + Queue + Live Bus). */
+  const widgetDeck = (
+    <section className="lo-bento-grid" aria-label="Live specialist and telemetry widgets">
+      {/* 1 Rich 3D Lab Widget per Real Specialist */}
+      {desks.map(desk => {
+        const isSel = selected?.id === desk.id;
+        return (
+          <article
+            key={desk.id}
+            className={`lo-widget lo-agent-widget state-${desk.state}${isSel ? ' selected' : ''}`}
+            onClick={() => selectDesk(desk)}
+            role="button"
+            tabIndex={0}
+            onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectDesk(desk); } }}
+          >
+            <div className="lo-lab-hero">
+              <img src={artFor(desk.botId)} alt={`${desk.name} 3D workstation`} loading="lazy" />
+              <div className="lo-lab-scrim" />
+              <span className={`lo-pill overlay state-${desk.state}`}>
+                <span className={`lo-dot state-${desk.state}`} aria-hidden="true" />
+                {desk.statusLabel}
+              </span>
+              <div className="lo-lab-caption">
+                <strong>{desk.name}</strong>
+                <span>{FLOOR_PINS[desk.botId]?.room || desk.role.split(',')[0]}</span>
+              </div>
+            </div>
+
+            <div className="lo-agent-widget-body">
+              <div className="lo-agent-metrics">
+                <span className="lo-metric-chip"><Cpu size={11} aria-hidden="true" /> {desk.model || 'JEV'}</span>
+                {desk.steps > 0 && <span className="lo-metric-chip">{desk.steps} steps</span>}
+                {desk.upNext.length > 0 && <span className="lo-metric-chip">{desk.upNext.length} queued</span>}
+              </div>
+
+              <p className={`lo-widget-task${desk.currentTask ? '' : ' idle'}`}>
+                {desk.currentTask || 'Standing by — tap to assign a task'}
+              </p>
+
+              <ActivitySpark state={desk.state} steps={desk.steps} recentCount={desk.recentOutputs.length} />
+            </div>
+          </article>
+        );
+      })}
+
+      {/* Live Mac & Fleet Telemetry Widget */}
+      <article className="lo-widget lo-sys-widget">
+        <div className="lo-widget-head">
+          <div className="lo-widget-title">
+            <Activity size={15} aria-hidden="true" />
+            <span>Host &amp; Fleet Pulse</span>
+          </div>
+          <span className="lo-muted-tag">{curSys?.pressure_level || 'live'}</span>
+        </div>
+        <div className="lo-meter-stack">
+          <div className="lo-meter-row">
+            <span>CPU</span>
+            <div className="lo-meter-bar"><div style={{ width: `${Math.min(100, Math.round(curSys?.cpu_pct || 0))}%` }} /></div>
+            <b>{Math.round(curSys?.cpu_pct || 0)}%</b>
+          </div>
+          <div className="lo-meter-row">
+            <span>Apple GPU</span>
+            <div className="lo-meter-bar"><div style={{ width: `${Math.min(100, Math.round(curSys?.gpu_utilization_pct || 0))}%` }} /></div>
+            <b>{Math.round(curSys?.gpu_utilization_pct || 0)}%</b>
+          </div>
+          <div className="lo-meter-row">
+            <span>Unified RAM</span>
+            <div className="lo-meter-bar"><div style={{ width: `${Math.min(100, Math.round(curSys?.ram_used_pct || 0))}%` }} /></div>
+            <b>{Math.round(curSys?.ram_used_pct || 0)}%</b>
+          </div>
+        </div>
+        <div className="lo-env-row">
+          <span className="lo-metric-chip">Droid: {office?.droidAwake ? 'Awake' : 'Parked'}</span>
+          <span className="lo-metric-chip">Minecraft: {office?.minecraftConnected ? 'Live' : 'Standby'}</span>
+          {curSys?.swap_used_gb !== undefined && (
+            <span className="lo-metric-chip">Swap {curSys.swap_used_gb.toFixed(1)}G</span>
+          )}
+        </div>
+      </article>
+
+      {/* Live Queue & Internal Bus Widget */}
+      <article className="lo-widget lo-feed-widget">
+        <div className="lo-widget-head">
+          <div className="lo-widget-title">
+            <ScrollText size={15} aria-hidden="true" />
+            <span>Live Studio Feed</span>
+          </div>
+          <button type="button" className="lo-link-btn" onClick={onOpenLogs}>All Logs →</button>
+        </div>
+        {feedItems.length === 0 ? (
+          <p className="lo-empty">Quiet studio — dispatches and specialist completions stream here.</p>
+        ) : (
+          <ul className="lo-mini-feed">
+            {feedItems.slice(0, 5).map(ev => (
+              <li key={ev.id}>
+                <span className="lo-feed-who">{ev.agentName}</span>
+                <span className="lo-feed-txt">{ev.summary}</span>
+                <time>{relTime(ev.timestamp)}</time>
+              </li>
+            ))}
+          </ul>
+        )}
+      </article>
+    </section>
+  );
+
+  /** Contextual 3D Lab Inspector (persistent right rail on Mac, slide-over on iPad/iPad Duo, bottom sheet on iPhone). */
   const inspectorBody = selected ? (
     <div className="lo-inspector-inner">
       <div className="lo-inspector-sheet-handle" aria-hidden="true" />
       <div className="lo-inspector-head">
-        <div>
-          <span className="lo-eyebrow">Specialist Roster ({desks.length})</span>
-        </div>
+        <span className="lo-eyebrow">Specialist Inspector</span>
         <button type="button" className="lo-icon-btn lo-close-drawer" aria-label="Close inspector" onClick={() => setDrawerOpen(false)}>
           <X size={16} aria-hidden="true" />
         </button>
       </div>
 
-      {/* Compact 5-row Roster Rail (zero 23-pill wall) */}
-      <div className="lo-roster-list" role="listbox" aria-label="Select agent">
+      {/* Compact 5-row Roster Rail */}
+      <div className="lo-roster-list" role="listbox" aria-label="Select specialist">
         {desks.map((d, idx) => (
           <button
             key={d.id}
@@ -364,121 +534,114 @@ export function LiveOffice({
         ))}
       </div>
 
-      {/* Selected Specialist Detail Card */}
+      {/* High-Res 3D Lab Hero Card inside Inspector */}
       <div className="lo-detail-card">
-        <div className="lo-detail-title-row">
-          <div className={`lo-avatar-badge state-${selected.state}`}>
-            <SpecialistGlyph botId={selected.botId} size={18} />
-          </div>
-          <div className="lo-detail-titles">
+        <div className="lo-inspector-hero">
+          <img src={artFor(selected.botId)} alt={`${selected.name} lab`} />
+          <div className="lo-lab-scrim" />
+          <span className={`lo-pill overlay state-${selected.state}`}>
+            <span className={`lo-dot state-${selected.state}`} aria-hidden="true" />
+            {selected.statusLabel}
+          </span>
+          <div className="lo-lab-caption">
             <h3>{selected.name}</h3>
             <p>{selected.role}</p>
           </div>
-          <span className={`lo-pill state-${selected.state}`}>{selected.statusLabel}</span>
         </div>
 
-        <div className="lo-meta-chips">
-          <span><Cpu size={12} aria-hidden="true" /> {selected.model || 'JEV Hybrid'}</span>
-          {selected.steps > 0 && <span>{selected.steps} steps</span>}
-          {selected.state === 'working' && <span>started {relTime(selected.startedAt)}</span>}
-        </div>
-
-        {selected.currentTask && (
-          <div className="lo-current-box">
-            <span className="lo-eyebrow">Current Focus</span>
-            <p>{selected.currentTask}</p>
+        <div className="lo-detail-body">
+          <div className="lo-meta-chips">
+            <span><Cpu size={12} aria-hidden="true" /> {selected.model || 'JEV Hybrid'}</span>
+            {selected.steps > 0 && <span>{selected.steps} steps</span>}
+            {selected.state === 'working' && <span>active {relTime(selected.startedAt)}</span>}
           </div>
-        )}
 
-        {selected.laterNote && (
-          <div className="lo-current-box">
-            <span className="lo-eyebrow"><Clock size={11} aria-hidden="true" /> Scheduled Check-Back</span>
-            <p>{selected.laterNote}</p>
-          </div>
-        )}
-
-        {/* Contextual Action Controls */}
-        {selected.state === 'needs_you' && selected.boardItemId && (
-          <form
-            className="lo-action-form needs-you"
-            onSubmit={e => { e.preventDefault(); void answerBlocked(); }}
-          >
-            <span className="lo-eyebrow">Question for You</span>
-            <p className="lo-question-text">{selected.question || 'Input needed to continue.'}</p>
-            <div className="lo-inline-row">
-              <input
-                aria-label={`Answer ${selected.name}`}
-                placeholder="Type your answer to resume…"
-                value={answerText}
-                onChange={e => setAnswerText(e.target.value)}
-              />
-              <button type="submit" className="lo-btn primary" disabled={busy || !answerText.trim()}>
-                <Send size={13} aria-hidden="true" /> Answer
-              </button>
+          {selected.currentTask && (
+            <div className="lo-current-box">
+              <span className="lo-eyebrow">Current Focus</span>
+              <p>{selected.currentTask}</p>
             </div>
-          </form>
-        )}
-
-        {selected.state === 'working' && selected.agentId && (
-          <form
-            className="lo-action-form"
-            onSubmit={e => { e.preventDefault(); void steerActive('steer'); }}
-          >
-            <span className="lo-eyebrow">Live Mid-Run Steering</span>
-            <div className="lo-inline-row">
-              <input
-                aria-label={`Steer ${selected.name}`}
-                placeholder={`Steer ${selected.name} mid-run…`}
-                value={steerText}
-                onChange={e => setSteerText(e.target.value)}
-              />
-              <button type="submit" className="lo-btn" disabled={busy || !steerText.trim()}>
-                <Send size={13} aria-hidden="true" /> Steer
-              </button>
-              <button type="button" className="lo-btn danger" aria-label={`Stop ${selected.name}`} onClick={() => void steerActive('abort')}>
-                <Square size={12} aria-hidden="true" />
-              </button>
-            </div>
-          </form>
-        )}
-
-        {selected.botId !== 'chief' && selected.state !== 'working' && selected.state !== 'needs_you' && (
-          <form
-            className="lo-action-form"
-            onSubmit={e => { e.preventDefault(); void submitTask(assignText, selected.botId); }}
-          >
-            <span className="lo-eyebrow">Assign Directly to {selected.name}</span>
-            <div className="lo-inline-row">
-              <input
-                aria-label={`Assign task to ${selected.name}`}
-                placeholder={`Give ${selected.name} a task…`}
-                value={assignText}
-                onChange={e => setAssignText(e.target.value)}
-              />
-              <button type="submit" className="lo-btn primary" disabled={busy || !assignText.trim()}>
-                <Plus size={13} aria-hidden="true" /> Run
-              </button>
-            </div>
-          </form>
-        )}
-
-        <div className="lo-footer-actions">
-          {selected.botId === 'chief' ? (
-            <button type="button" className="lo-btn primary" onClick={onOpenChat}>
-              <MessageSquare size={13} aria-hidden="true" /> Open Chat
-            </button>
-          ) : (
-            <button type="button" className="lo-btn" onClick={onOpenWork}>
-              Full Queue
-            </button>
           )}
-          <button type="button" className="lo-btn" onClick={onOpenLogs}>
-            <ScrollText size={13} aria-hidden="true" /> Agent Logs
-          </button>
+
+          {selected.laterNote && (
+            <div className="lo-current-box">
+              <span className="lo-eyebrow"><Clock size={11} aria-hidden="true" /> Scheduled Check-Back</span>
+              <p>{selected.laterNote}</p>
+            </div>
+          )}
+
+          {selected.state === 'needs_you' && selected.boardItemId && (
+            <form className="lo-action-form needs-you" onSubmit={e => { e.preventDefault(); void answerBlocked(); }}>
+              <span className="lo-eyebrow">Question for You</span>
+              <p className="lo-question-text">{selected.question || 'Input needed to continue.'}</p>
+              <div className="lo-inline-row">
+                <input
+                  aria-label={`Answer ${selected.name}`}
+                  placeholder="Type your answer to resume…"
+                  value={answerText}
+                  onChange={e => setAnswerText(e.target.value)}
+                />
+                <button type="submit" className="lo-btn primary" disabled={busy || !answerText.trim()}>
+                  <Send size={13} aria-hidden="true" /> Answer
+                </button>
+              </div>
+            </form>
+          )}
+
+          {selected.state === 'working' && selected.agentId && (
+            <form className="lo-action-form" onSubmit={e => { e.preventDefault(); void steerActive('steer'); }}>
+              <span className="lo-eyebrow">Live Mid-Run Steering</span>
+              <div className="lo-inline-row">
+                <input
+                  aria-label={`Steer ${selected.name}`}
+                  placeholder={`Steer ${selected.name} mid-run…`}
+                  value={steerText}
+                  onChange={e => setSteerText(e.target.value)}
+                />
+                <button type="submit" className="lo-btn" disabled={busy || !steerText.trim()}>
+                  <Send size={13} aria-hidden="true" /> Steer
+                </button>
+                <button type="button" className="lo-btn danger" aria-label={`Stop ${selected.name}`} onClick={() => void steerActive('abort')}>
+                  <Square size={12} aria-hidden="true" />
+                </button>
+              </div>
+            </form>
+          )}
+
+          {selected.botId !== 'chief' && selected.state !== 'working' && selected.state !== 'needs_you' && (
+            <form className="lo-action-form" onSubmit={e => { e.preventDefault(); void submitTask(assignText, selected.botId); }}>
+              <span className="lo-eyebrow">Assign Directly to {selected.name}</span>
+              <div className="lo-inline-row">
+                <input
+                  aria-label={`Assign task to ${selected.name}`}
+                  placeholder={`Give ${selected.name} a task…`}
+                  value={assignText}
+                  onChange={e => setAssignText(e.target.value)}
+                />
+                <button type="submit" className="lo-btn primary" disabled={busy || !assignText.trim()}>
+                  <Plus size={13} aria-hidden="true" /> Run
+                </button>
+              </div>
+            </form>
+          )}
+
+          <div className="lo-footer-actions">
+            {selected.botId === 'chief' ? (
+              <button type="button" className="lo-btn primary" onClick={onOpenChat}>
+                <MessageSquare size={13} aria-hidden="true" /> Open Chat
+              </button>
+            ) : (
+              <button type="button" className="lo-btn" onClick={onOpenWork}>
+                <Bot size={13} aria-hidden="true" /> Full Queue
+              </button>
+            )}
+            <button type="button" className="lo-btn" onClick={onOpenLogs}>
+              <ScrollText size={13} aria-hidden="true" /> Agent Logs
+            </button>
+          </div>
         </div>
       </div>
 
-      {/* Up Next */}
       {selected.upNext.length > 0 && (
         <div className="lo-sub-list">
           <span className="lo-eyebrow">Up Next ({selected.upNext.length})</span>
@@ -493,10 +656,9 @@ export function LiveOffice({
         </div>
       )}
 
-      {/* Recent Results */}
       {selected.recentOutputs.length > 0 && (
         <div className="lo-sub-list">
-          <span className="lo-eyebrow">Recent Work</span>
+          <span className="lo-eyebrow">Recent Verified Work</span>
           <ul>
             {selected.recentOutputs.map((out, i) => (
               <li key={i} className="lo-recent-item">
@@ -520,20 +682,27 @@ export function LiveOffice({
 
   return (
     <div className="lo-shell">
-      {/* Single calm top command strip */}
+      {/* Calm Command Strip with View Switcher (3D HQ · Split · Widgets) */}
       <header className="lo-topbar">
         <div className="lo-summary-pills">
-          <span className={`lo-summary-chip${workingCount > 0 ? ' live' : ''}`}>
-            <span className={`lo-dot ${workingCount > 0 ? 'state-working' : 'state-idle'}`} aria-hidden="true" />
-            {workingCount} working
+          <div className="lo-seg" role="tablist" aria-label="Office view mode">
+            <button type="button" role="tab" aria-selected={viewMode === 'split'} className={viewMode === 'split' ? 'on' : ''} onClick={() => setViewMode('split')}>
+              <Layers size={13} aria-hidden="true" /> Studio + Widgets
+            </button>
+            <button type="button" role="tab" aria-selected={viewMode === 'hq'} className={viewMode === 'hq' ? 'on' : ''} onClick={() => setViewMode('hq')}>
+              <MapPin size={13} aria-hidden="true" /> 3D HQ
+            </button>
+            <button type="button" role="tab" aria-selected={viewMode === 'widgets'} className={viewMode === 'widgets' ? 'on' : ''} onClick={() => setViewMode('widgets')}>
+              <LayoutGrid size={13} aria-hidden="true" /> Widgets
+            </button>
+          </div>
+          <span className={`lo-summary-chip${workingDesks.length > 0 ? ' live' : ''}`}>
+            <span className={`lo-dot ${workingDesks.length > 0 ? 'state-working' : 'state-idle'}`} aria-hidden="true" />
+            {workingDesks.length} working
           </span>
-          {needsCount > 0 && (
-            <span className="lo-summary-chip warn">{needsCount} needs you</span>
-          )}
-          {checkBackCount > 0 && (
-            <span className="lo-summary-chip">{checkBackCount} check-back</span>
-          )}
-          <span className="lo-summary-chip">{upNextCount} up next</span>
+          {needsCount > 0 && <span className="lo-summary-chip warn">{needsCount} needs you</span>}
+          {checkBackCount > 0 && <span className="lo-summary-chip">{checkBackCount} check-back</span>}
+          <span className="lo-summary-chip">{upNextAll.length} up next</span>
         </div>
 
         <div className="lo-top-actions">
@@ -549,10 +718,7 @@ export function LiveOffice({
       {notice && <div className="lo-toast" role="status">{notice}</div>}
 
       {quickTaskOpen && (
-        <form
-          className="lo-quick-bar"
-          onSubmit={e => { e.preventDefault(); void submitTask(quickTaskText, quickTaskBot); }}
-        >
+        <form className="lo-quick-bar" onSubmit={e => { e.preventDefault(); void submitTask(quickTaskText, quickTaskBot); }}>
           <input
             autoFocus
             aria-label="New task title"
@@ -574,93 +740,14 @@ export function LiveOffice({
         </form>
       )}
 
-      {/* Main split: Architectural Floorplan (left) + Responsive Actionable Inspector (right / drawer / bottom sheet) */}
       <div className="lo-main">
-        <section className="lo-floor-viewport" aria-label="Live studio floorplan">
-          <div
-            className="lo-floor-canvas"
-            style={{ transform: zoom !== 1 ? `scale(${zoom})` : undefined }}
-          >
-            <div className="lo-zones-grid">
-              {ZONE_META.map(zone => {
-                const zoneDesks = desks.filter(d => d.zone === zone.id);
-                return (
-                  <div key={zone.id} className={`lo-zone zone-${zone.id}`}>
-                    <div className="lo-zone-head">
-                      <span className="lo-zone-title">{zone.title}</span>
-                      <span className="lo-zone-sub">{zone.subtitle}</span>
-                    </div>
-                    <div className="lo-desks-wrap">
-                      {zoneDesks.length === 0 ? (
-                        <div className="lo-desk-empty">Open studio bay</div>
-                      ) : (
-                        zoneDesks.map(desk => (
-                          <button
-                            key={desk.id}
-                            type="button"
-                            className={`lo-desk-card state-${desk.state}${selected?.id === desk.id ? ' selected' : ''}`}
-                            onClick={() => selectDesk(desk)}
-                          >
-                            <div className="lo-desk-top">
-                              <div className={`lo-avatar-badge sm state-${desk.state}`}>
-                                <SpecialistGlyph botId={desk.botId} size={15} />
-                              </div>
-                              <div className="lo-desk-id">
-                                <strong>{desk.name}</strong>
-                                <span>{desk.role.split(',')[0]}</span>
-                              </div>
-                              <span className={`lo-pill sm state-${desk.state}`}>
-                                <span className={`lo-dot state-${desk.state}`} aria-hidden="true" />
-                                {desk.statusLabel}
-                              </span>
-                            </div>
+        <div className="lo-canvas-scroll">
+          {(viewMode === 'hq' || viewMode === 'split') && hqStageWidget}
+          {(viewMode === 'widgets' || viewMode === 'split') && widgetDeck}
+        </div>
 
-                            <WorkstationSvg state={desk.state} botId={desk.botId} />
-
-                            <div className="lo-desk-foot">
-                              {desk.currentTask ? (
-                                <p className="lo-desk-task">{desk.currentTask}</p>
-                              ) : (
-                                <p className="lo-desk-task idle">Ready for assignment</p>
-                              )}
-                            </div>
-                          </button>
-                        ))
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Floating bottom-left zoom pill & bottom-right hardware telemetry (Mac & iPad) */}
-          <div className="lo-floor-controls">
-            <div className="lo-zoom-pill">
-              <button type="button" className="lo-icon-btn" aria-label="Zoom out" onClick={() => setZoom(z => Math.max(0.8, Number((z - 0.1).toFixed(2))))}>
-                <ZoomOut size={14} aria-hidden="true" />
-              </button>
-              <button type="button" className="lo-zoom-label" onClick={() => setZoom(1)}>
-                {Math.round(zoom * 100)}%
-              </button>
-              <button type="button" className="lo-icon-btn" aria-label="Zoom in" onClick={() => setZoom(z => Math.min(1.25, Number((z + 0.1).toFixed(2))))}>
-                <ZoomIn size={14} aria-hidden="true" />
-              </button>
-              <button type="button" className="lo-icon-btn" aria-label="Fit floorplan" onClick={() => setZoom(1)}>
-                <Maximize2 size={13} aria-hidden="true" />
-              </button>
-            </div>
-            <div className="lo-env-pill">
-              <span>Droid: {office?.droidAwake ? 'Awake' : 'Parked'}</span>
-              <span>·</span>
-              <span>Minecraft: {office?.minecraftConnected ? 'Live' : 'Standby'}</span>
-            </div>
-          </div>
-        </section>
-
-        {/* Inspector: Persistent right rail on Mac, slide-over drawer on iPad/iPad Duo, bottom sheet on iPhone */}
         {drawerOpen && <div className="lo-backdrop" onClick={() => setDrawerOpen(false)} aria-hidden="true" />}
-        <aside className={`lo-inspector${drawerOpen ? ' open' : ''}`} aria-label="Agent inspector">
+        <aside className={`lo-inspector${drawerOpen ? ' open' : ''}`} aria-label="Specialist inspector">
           {inspectorBody}
         </aside>
       </div>

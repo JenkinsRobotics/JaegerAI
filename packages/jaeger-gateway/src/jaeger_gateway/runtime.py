@@ -9594,6 +9594,8 @@ class ModularGatewayRuntime:
                 line,
                 flags=re.IGNORECASE,
             ).strip()
+            if re.search(r"http://(?:127\.0\.0\.1|100\.\d+\.\d+\.\d+):8188/history/", cleaned, re.IGNORECASE):
+                return "Polling ComfyUI render output & downloading MP4"
             return (cleaned or line)[:120]
 
         if estop_active:

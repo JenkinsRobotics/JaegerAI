@@ -1,5 +1,6 @@
-/* High-craft Retina Architectural Live Office — Mac, iPad, iPad Duo (Split View), and iPhone.
- * Uses strictly --aether-color-* tokens (zero raw hex literals) for Daylight + Midnight skins. */
+/* 3D Isometric AI Headquarters + Modular Live Widget Dashboard
+ * Responsive across Mac (>=1120px), iPad / iPad Duo (680-1119px), and iPhone (<680px).
+ * Zero raw hex/rgb literals — 100% --aether-color-* tokens for Daylight + Midnight skins. */
 
 .lo-shell {
   container-type: inline-size;
@@ -12,14 +13,14 @@
   color: var(--aether-color-text);
 }
 
-/* Single calm top command bar */
+/* Calm top command bar */
 .lo-topbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 10px 18px;
+  padding: 10px 16px;
   border-bottom: 1px solid var(--aether-color-border-subtle);
   background: var(--aether-color-bg-panel);
   flex: none;
@@ -30,6 +31,38 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+
+/* Segmented view switcher (Studio + Widgets · 3D HQ · Widgets) */
+.lo-seg {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 999px;
+  border: 1px solid var(--aether-color-border-subtle);
+  background: var(--aether-color-bg-rail);
+  gap: 2px;
+}
+
+.lo-seg button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 0;
+  background: transparent;
+  color: var(--aether-color-text-dim);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.lo-seg button.on {
+  background: var(--aether-color-bg-panel);
+  color: var(--aether-color-text);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--aether-color-text) 10%, transparent);
 }
 
 .lo-summary-chip {
@@ -58,11 +91,7 @@
   background: color-mix(in srgb, var(--aether-color-accent) 16%, var(--aether-color-bg-rail));
 }
 
-.lo-top-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
+.lo-top-actions { display: flex; align-items: center; gap: 8px; }
 
 .lo-btn {
   display: inline-flex;
@@ -84,24 +113,30 @@
 
 .lo-btn:hover { background: var(--aether-color-bg-panel); }
 .lo-btn:disabled { opacity: 0.45; cursor: default; }
-
 .lo-btn.primary {
   background: var(--aether-color-text);
   color: var(--aether-color-bg-panel);
   border-color: var(--aether-color-text);
 }
+.lo-btn.danger { color: var(--aether-color-text-dim); }
 
-.lo-btn.danger {
-  border-color: var(--aether-color-border-control);
-  color: var(--aether-color-text-dim);
+.lo-link-btn {
+  border: 0;
+  background: transparent;
+  color: var(--aether-color-accent);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  padding: 2px 4px;
 }
 
 .lo-icon-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   border-radius: 999px;
   border: 1px solid transparent;
   background: transparent;
@@ -109,13 +144,10 @@
   cursor: pointer;
 }
 
-.lo-icon-btn:hover {
-  background: var(--aether-color-bg-rail);
-  color: var(--aether-color-text);
-}
+.lo-icon-btn:hover { background: var(--aether-color-bg-rail); color: var(--aether-color-text); }
 
 .lo-toast {
-  padding: 8px 18px;
+  padding: 8px 16px;
   font-size: 12.5px;
   color: var(--aether-color-text);
   background: color-mix(in srgb, var(--aether-color-accent) 12%, var(--aether-color-bg-panel));
@@ -128,7 +160,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 10px 18px;
+  padding: 10px 16px;
   border-bottom: 1px solid var(--aether-color-border-subtle);
   background: var(--aether-color-bg-rail);
   flex: none;
@@ -158,175 +190,370 @@
   font-size: 12.5px;
 }
 
-/* Main Desktop Split: Architectural Studio Floor (left) + Persistent Inspector (right) */
+/* Main Split (Mac Desktop >= 1120px) */
 .lo-main {
   position: relative;
   flex: 1 1 auto;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 352px;
+  grid-template-columns: minmax(0, 1fr) 364px;
   overflow: hidden;
 }
 
-.lo-floor-viewport {
-  position: relative;
+.lo-canvas-scroll {
   min-width: 0;
   min-height: 0;
-  overflow: auto;
-  padding: 18px 20px 64px;
-  background-image: radial-gradient(color-mix(in srgb, var(--aether-color-text-dim) 20%, transparent) 1px, transparent 1px);
-  background-size: 20px 20px;
-}
-
-.lo-floor-canvas {
-  transform-origin: top left;
-  transition: transform 140ms ease;
-}
-
-.lo-zones-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
-  max-width: 1120px;
-  margin-inline: auto;
-}
-
-/* Architectural Studio Rooms */
-.lo-zone {
-  border-radius: 16px;
-  border: 1px solid var(--aether-color-border-subtle);
-  background: color-mix(in srgb, var(--aether-color-bg-panel) 92%, transparent);
-  backdrop-filter: blur(8px);
-  padding: 14px;
+  overflow-y: auto;
+  padding: 16px 18px 28px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--aether-color-text) 5%, transparent);
+  gap: 16px;
 }
 
-.lo-zone-head {
+/* Shared Modular Widget Surface */
+.lo-widget {
+  border-radius: 16px;
+  border: 1px solid var(--aether-color-border-subtle);
+  background: var(--aether-color-bg-panel);
+  overflow: hidden;
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--aether-color-text) 5%, transparent);
+}
+
+.lo-widget-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--aether-color-border-subtle);
 }
 
-.lo-zone-title {
+.lo-widget-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
   font-size: 13px;
   font-weight: 600;
   letter-spacing: -0.01em;
-  color: var(--aether-color-text);
 }
 
-.lo-zone-sub {
-  font-size: 11.5px;
+.lo-muted-tag {
+  font-size: 11px;
+  font-weight: 500;
   color: var(--aether-color-text-dim);
-}
-
-.lo-desks-wrap {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-  gap: 10px;
-}
-
-.lo-desk-empty {
-  padding: 24px 12px;
-  border-radius: 12px;
-  border: 1px dashed var(--aether-color-border-subtle);
-  text-align: center;
-  font-size: 12px;
-  color: var(--aether-color-text-dim);
-}
-
-/* High-detail Workstation Card */
-.lo-desk-card {
-  text-align: start;
-  padding: 12px;
-  border-radius: 14px;
-  border: 1px solid var(--aether-color-border-subtle);
+  padding: 2px 8px;
+  border-radius: 999px;
   background: var(--aether-color-bg-rail);
-  color: inherit;
+  border: 1px solid var(--aether-color-border-subtle);
+}
+
+.lo-zoom-inline { display: inline-flex; align-items: center; gap: 2px; }
+.lo-zoom-label {
+  border: 0;
+  background: transparent;
+  color: var(--aether-color-text);
   font: inherit;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  padding: 0 4px;
   cursor: pointer;
+}
+
+/* 3D Isometric HQ Stage */
+.lo-hq-frame {
+  position: relative;
+  overflow: auto;
+  background: var(--aether-color-bg-rail);
+}
+
+.lo-hq-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  transform-origin: center center;
+  transition: transform 160ms ease;
+  user-select: none;
+}
+
+.lo-hq-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.lo-hq-links {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.lo-hq-beam {
+  fill: none;
+  stroke: var(--aether-color-accent);
+  stroke-width: 0.45;
+  stroke-dasharray: 1.6 1.2;
+  stroke-linecap: round;
+  opacity: 0.92;
+  animation: lo-dash 1.4s linear infinite;
+}
+
+@keyframes lo-dash {
+  to { stroke-dashoffset: -5.6; }
+}
+
+/* Floating Frosted-Glass Specialist Pin Widgets over 3D Diorama */
+.lo-pin {
+  position: absolute;
+  transform: translate(-50%, -50%);
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  transition: border-color 120ms ease, transform 120ms ease, box-shadow 120ms ease;
+  align-items: flex-start;
+  gap: 2px;
+  max-width: 188px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--aether-color-border-control) 80%, transparent);
+  background: color-mix(in srgb, var(--aether-color-bg-panel) 88%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: var(--aether-color-text);
+  font: inherit;
+  cursor: pointer;
+  box-shadow: 0 6px 20px color-mix(in srgb, var(--aether-color-text) 16%, transparent);
+  transition: transform 130ms ease, border-color 130ms ease, box-shadow 130ms ease;
+  text-align: start;
 }
 
-.lo-desk-card:hover {
+.lo-pin:hover {
+  transform: translate(-50%, -54%);
+  border-color: var(--aether-color-accent);
+}
+
+.lo-pin.selected {
+  border-color: var(--aether-color-accent);
+  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--aether-color-accent) 32%, transparent),
+              0 8px 24px color-mix(in srgb, var(--aether-color-text) 20%, transparent);
+}
+
+.lo-pin.state-working,
+.lo-pin.state-needs_you {
+  border-color: color-mix(in srgb, var(--aether-color-accent) 70%, transparent);
+}
+
+.lo-pin-text {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.2;
+}
+
+.lo-pin-text strong { font-weight: 600; }
+.lo-pin-text span { color: var(--aether-color-text-dim); font-size: 11px; white-space: nowrap; }
+
+.lo-pin-task {
+  font-size: 10.5px;
+  color: var(--aether-color-text-dim);
+  max-width: 164px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Modular Bento Widget Grid (Specialist 3D Lab Cards + Telemetry + Feed) */
+.lo-bento-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(256px, 1fr));
+  gap: 14px;
+}
+
+.lo-agent-widget {
+  display: flex;
+  flex-direction: column;
+  cursor: pointer;
+  transition: transform 130ms ease, border-color 130ms ease, box-shadow 130ms ease;
+}
+
+.lo-agent-widget:hover {
+  transform: translateY(-2px);
   border-color: var(--aether-color-border-control);
-  transform: translateY(-1px);
 }
 
-.lo-desk-card.selected {
+.lo-agent-widget.selected {
   border-color: var(--aether-color-accent);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--aether-color-accent) 22%, transparent);
 }
 
-.lo-desk-card.state-working {
-  border-color: color-mix(in srgb, var(--aether-color-accent) 55%, var(--aether-color-border-subtle));
-  background: color-mix(in srgb, var(--aether-color-accent) 5%, var(--aether-color-bg-rail));
+.lo-lab-hero, .lo-inspector-hero {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: var(--aether-color-bg-rail);
 }
 
-.lo-desk-card.state-needs_you {
-  border-color: var(--aether-color-accent);
-  background: color-mix(in srgb, var(--aether-color-accent) 9%, var(--aether-color-bg-rail));
+.lo-lab-hero img, .lo-inspector-hero img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
-.lo-desk-top {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
+.lo-lab-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to top,
+    color-mix(in srgb, var(--aether-color-bg-canvas, var(--aether-color-bg-panel)) 92%, transparent) 0%,
+    color-mix(in srgb, var(--aether-color-bg-canvas, var(--aether-color-bg-panel)) 22%, transparent) 48%,
+    transparent 100%
+  );
 }
 
-.lo-desk-id {
+.lo-pill.overlay {
+  position: absolute;
+  top: 10px;
+  inset-inline-end: 10px;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  background: color-mix(in srgb, var(--aether-color-bg-panel) 86%, transparent);
+}
+
+.lo-lab-caption {
+  position: absolute;
+  inset-inline: 12px;
+  bottom: 10px;
   display: flex;
   flex-direction: column;
-  min-width: 0;
+  gap: 1px;
+}
+
+.lo-lab-caption strong, .lo-lab-caption h3 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--aether-color-text);
+}
+
+.lo-lab-caption span, .lo-lab-caption p {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--aether-color-text-dim);
+}
+
+.lo-agent-widget-body {
+  padding: 11px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   flex: 1 1 auto;
 }
 
-.lo-desk-id strong {
-  font-size: 13.5px;
-  font-weight: 600;
-  line-height: 1.2;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.lo-agent-metrics, .lo-env-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
-.lo-desk-id span {
-  font-size: 11px;
-  color: var(--aether-color-text-dim);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.lo-avatar-badge {
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
+.lo-metric-chip {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  flex: none;
-  border: 1px solid var(--aether-color-border-subtle);
-  background: var(--aether-color-bg-panel);
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
   color: var(--aether-color-text-dim);
+  background: var(--aether-color-bg-rail);
+  border: 1px solid var(--aether-color-border-subtle);
 }
 
-.lo-avatar-badge.sm { width: 28px; height: 28px; border-radius: 8px; }
-.lo-avatar-badge.state-working,
-.lo-avatar-badge.state-needs_you {
-  color: var(--aether-color-accent);
-  border-color: color-mix(in srgb, var(--aether-color-accent) 45%, var(--aether-color-border-subtle));
-  background: color-mix(in srgb, var(--aether-color-accent) 12%, var(--aether-color-bg-panel));
+.lo-widget-task {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.38;
+  color: var(--aether-color-text);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  min-height: 34px;
 }
 
-/* Status dots & pills */
+.lo-widget-task.idle { color: var(--aether-color-text-dim); }
+
+/* OpenClaw-style live sparklines */
+.lo-spark { width: 100%; height: 24px; display: block; margin-top: auto; }
+.lo-spark-fill { fill: color-mix(in srgb, var(--aether-color-accent) 14%, transparent); }
+.lo-spark-line { fill: none; stroke: var(--aether-color-accent); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.lo-spark.state-idle .lo-spark-fill { fill: color-mix(in srgb, var(--aether-color-text-dim) 10%, transparent); }
+.lo-spark.state-idle .lo-spark-line { stroke: var(--aether-color-text-dim); opacity: 0.45; }
+
+/* Host & Fleet Telemetry Widget */
+.lo-sys-widget, .lo-feed-widget {
+  display: flex;
+  flex-direction: column;
+}
+
+.lo-meter-stack {
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.lo-meter-row {
+  display: grid;
+  grid-template-columns: 78px minmax(0, 1fr) 36px;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.lo-meter-row span { color: var(--aether-color-text-dim); }
+.lo-meter-row b { text-align: end; font-weight: 600; }
+.lo-meter-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--aether-color-bg-rail);
+  overflow: hidden;
+}
+.lo-meter-bar > div {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--aether-color-accent);
+  transition: width 300ms ease;
+}
+
+.lo-sys-widget .lo-env-row { padding: 0 14px 12px; margin-top: auto; }
+
+/* Live Mini Studio Feed Widget */
+.lo-mini-feed {
+  list-style: none;
+  margin: 0;
+  padding: 10px 14px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lo-mini-feed li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 7px;
+  font-size: 12px;
+}
+
+.lo-feed-who { font-weight: 600; white-space: nowrap; }
+.lo-feed-txt { color: var(--aether-color-text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lo-mini-feed time { font-size: 11px; color: var(--aether-color-text-dim); white-space: nowrap; }
+
+/* Status Dots & Pills */
 .lo-dot {
   width: 7px;
   height: 7px;
@@ -339,7 +566,7 @@
 .lo-dot.state-working {
   background: var(--aether-color-accent);
   opacity: 1;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--aether-color-accent) 24%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--aether-color-accent) 26%, transparent);
   animation: lo-pulse 2s ease-in-out infinite;
 }
 
@@ -347,11 +574,11 @@
 .lo-dot.state-up_next,
 .lo-dot.state-needs_you {
   background: var(--aether-color-accent);
-  opacity: 0.9;
+  opacity: 0.92;
 }
 
 @keyframes lo-pulse {
-  0%, 100% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--aether-color-accent) 26%, transparent); }
+  0%, 100% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--aether-color-accent) 28%, transparent); }
   50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--aether-color-accent) 10%, transparent); }
 }
 
@@ -367,138 +594,15 @@
   border: 1px solid var(--aether-color-border-subtle);
   background: var(--aether-color-bg-panel);
   white-space: nowrap;
-  flex: none;
 }
 
 .lo-pill.state-working,
 .lo-pill.state-needs_you {
   color: var(--aether-color-text);
-  border-color: color-mix(in srgb, var(--aether-color-accent) 50%, var(--aether-color-border-subtle));
-  background: color-mix(in srgb, var(--aether-color-accent) 12%, var(--aether-color-bg-panel));
+  border-color: color-mix(in srgb, var(--aether-color-accent) 55%, var(--aether-color-border-subtle));
 }
 
-/* Crisp Vector Workstation SVG styling */
-.lo-desk-svg {
-  width: 100%;
-  height: auto;
-  display: block;
-}
-
-.lo-svg-halo.state-working,
-.lo-svg-halo.state-check_back {
-  fill: color-mix(in srgb, var(--aether-color-accent) 14%, transparent);
-}
-
-.lo-svg-halo.state-needs_you {
-  fill: color-mix(in srgb, var(--aether-color-accent) 20%, transparent);
-}
-
-.lo-svg-desk {
-  fill: var(--aether-color-bg-panel);
-  stroke: var(--aether-color-border-control);
-  stroke-width: 1.25;
-}
-
-.lo-svg-mat {
-  fill: color-mix(in srgb, var(--aether-color-text) 4%, var(--aether-color-bg-rail));
-}
-
-.lo-svg-stand {
-  fill: var(--aether-color-border-control);
-}
-
-.lo-svg-kbd {
-  fill: color-mix(in srgb, var(--aether-color-text-dim) 28%, transparent);
-}
-
-.lo-svg-screen {
-  fill: color-mix(in srgb, var(--aether-color-text) 6%, var(--aether-color-bg-panel));
-  stroke: var(--aether-color-border-control);
-  stroke-width: 1.3;
-}
-
-.lo-svg-screen.state-working {
-  fill: color-mix(in srgb, var(--aether-color-accent) 14%, var(--aether-color-bg-panel));
-  stroke: color-mix(in srgb, var(--aether-color-accent) 70%, var(--aether-color-border-control));
-}
-
-.lo-svg-screen.state-needs_you {
-  fill: color-mix(in srgb, var(--aether-color-accent) 18%, var(--aether-color-bg-panel));
-  stroke: var(--aether-color-accent);
-}
-
-.lo-svg-screen.state-check_back {
-  fill: color-mix(in srgb, var(--aether-color-accent) 9%, var(--aether-color-bg-panel));
-  stroke: color-mix(in srgb, var(--aether-color-accent) 45%, var(--aether-color-border-control));
-}
-
-.lo-svg-line-accent { fill: var(--aether-color-accent); opacity: 0.9; }
-.lo-svg-line-dim { fill: var(--aether-color-text-dim); opacity: 0.35; }
-.lo-svg-line-idle { fill: var(--aether-color-text-dim); opacity: 0.25; }
-.lo-svg-ring { stroke: var(--aether-color-accent); stroke-width: 1.6; opacity: 0.85; }
-.lo-svg-ring-warn { stroke: var(--aether-color-accent); stroke-width: 1.8; }
-.lo-svg-dot-accent, .lo-svg-dot-warn { fill: var(--aether-color-accent); }
-.lo-svg-stroke-accent { stroke: var(--aether-color-accent); }
-
-.lo-desk-foot {
-  min-height: 28px;
-  display: flex;
-  align-items: center;
-}
-
-.lo-desk-task {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.35;
-  color: var(--aether-color-text);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.lo-desk-task.idle { color: var(--aether-color-text-dim); }
-
-/* Floating bottom floor controls */
-.lo-floor-controls {
-  position: sticky;
-  bottom: 0;
-  margin-top: 14px;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  pointer-events: none;
-}
-
-.lo-zoom-pill, .lo-env-pill {
-  pointer-events: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--aether-color-border-subtle);
-  background: color-mix(in srgb, var(--aether-color-bg-panel) 92%, transparent);
-  backdrop-filter: blur(10px);
-  font-size: 11.5px;
-  color: var(--aether-color-text-dim);
-}
-
-.lo-env-pill { padding: 6px 12px; gap: 7px; }
-.lo-zoom-label {
-  border: 0;
-  background: transparent;
-  color: var(--aether-color-text);
-  font: inherit;
-  font-size: 11.5px;
-  font-variant-numeric: tabular-nums;
-  padding: 0 4px;
-  cursor: pointer;
-}
-
-/* Right-hand Actionable Inspector */
+/* Right-hand Actionable 3D Lab Inspector */
 .lo-inspector {
   border-inline-start: 1px solid var(--aether-color-border-subtle);
   background: var(--aether-color-bg-panel);
@@ -507,21 +611,14 @@
 }
 
 .lo-inspector-inner {
-  padding: 14px 16px max(20px, env(safe-area-inset-bottom));
+  padding: 14px 16px max(22px, env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
   gap: 14px;
 }
 
-.lo-inspector-sheet-handle { display: none; }
-.lo-close-drawer { display: none; }
-.lo-backdrop { display: none; }
-
-.lo-inspector-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
+.lo-inspector-sheet-handle, .lo-close-drawer, .lo-backdrop { display: none; }
+.lo-inspector-head { display: flex; align-items: center; justify-content: space-between; }
 
 .lo-eyebrow {
   display: inline-flex;
@@ -534,12 +631,7 @@
   color: var(--aether-color-text-dim);
 }
 
-.lo-roster-list {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
+.lo-roster-list { display: flex; flex-direction: column; gap: 3px; }
 .lo-roster-row {
   display: flex;
   align-items: center;
@@ -576,24 +668,18 @@
 }
 
 .lo-detail-card {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 14px;
   border-radius: 14px;
   border: 1px solid var(--aether-color-border-subtle);
   background: var(--aether-color-bg-rail);
+  overflow: hidden;
 }
 
-.lo-detail-title-row {
+.lo-detail-body {
+  padding: 12px 14px 14px;
   display: flex;
-  align-items: center;
-  gap: 10px;
+  flex-direction: column;
+  gap: 11px;
 }
-
-.lo-detail-titles { flex: 1 1 auto; min-width: 0; }
-.lo-detail-titles h3 { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.25; }
-.lo-detail-titles p { margin: 2px 0 0; font-size: 12px; color: var(--aether-color-text-dim); }
 
 .lo-meta-chips {
   display: flex;
@@ -602,7 +688,6 @@
   font-size: 11.5px;
   color: var(--aether-color-text-dim);
 }
-
 .lo-meta-chips span { display: inline-flex; align-items: center; gap: 4px; }
 
 .lo-current-box {
@@ -614,7 +699,6 @@
   background: var(--aether-color-bg-panel);
   border: 1px solid var(--aether-color-border-subtle);
 }
-
 .lo-current-box p { margin: 0; font-size: 12.5px; line-height: 1.4; }
 
 .lo-action-form { display: flex; flex-direction: column; gap: 6px; }
@@ -626,12 +710,7 @@
 }
 
 .lo-question-text { margin: 0; font-size: 12.5px; line-height: 1.4; }
-
-.lo-inline-row {
-  display: flex;
-  gap: 6px;
-}
-
+.lo-inline-row { display: flex; gap: 6px; }
 .lo-inline-row input {
   flex: 1 1 auto;
   min-width: 0;
@@ -645,22 +724,11 @@
   font-size: 12.5px;
 }
 
-.lo-footer-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
+.lo-footer-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
 .lo-sub-list { display: flex; flex-direction: column; gap: 6px; }
 .lo-sub-list ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.lo-sub-list li {
-  display: flex;
-  align-items: flex-start;
-  gap: 7px;
-  font-size: 12.5px;
-  line-height: 1.35;
-}
-
+.lo-sub-list li { display: flex; align-items: flex-start; gap: 7px; font-size: 12.5px; line-height: 1.35; }
 .lo-recent-item {
   flex-direction: column;
   gap: 3px !important;
@@ -669,71 +737,59 @@
   background: var(--aether-color-bg-rail);
   border: 1px solid var(--aether-color-border-subtle);
 }
-
-.lo-recent-top {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  font-size: 12px;
-}
-
+.lo-recent-top { display: flex; align-items: center; gap: 6px; width: 100%; font-size: 12px; }
 .lo-recent-top strong { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .lo-recent-top time { font-size: 11px; color: var(--aether-color-text-dim); flex: none; }
 .lo-recent-item p { margin: 0; font-size: 11.5px; color: var(--aether-color-text-dim); line-height: 1.35; }
-.lo-empty { color: var(--aether-color-text-dim); font-size: 13px; margin: 0; }
+.lo-empty { color: var(--aether-color-text-dim); font-size: 13px; margin: 0; padding: 12px 14px; }
 
-/* ── iPad Landscape / iPad Duo / Split View (< 1060px container) ── */
-@container office-shell (width < 1060px) {
-  .lo-main {
-    grid-template-columns: minmax(0, 1fr);
-  }
+/* ── iPad Landscape / iPad Duo / Split View (< 1120px container) ── */
+@container office-shell (width < 1120px) {
+  .lo-main { grid-template-columns: minmax(0, 1fr); }
   .lo-kbd { display: none; }
   .lo-close-drawer { display: inline-flex; }
   .lo-backdrop {
     display: block;
     position: absolute;
     inset: 0;
-    background: color-mix(in srgb, var(--aether-color-text) 28%, transparent);
-    backdrop-filter: blur(2px);
+    background: color-mix(in srgb, var(--aether-color-text) 32%, transparent);
+    backdrop-filter: blur(3px);
     z-index: 20;
   }
   .lo-inspector {
     position: absolute;
     inset-block: 0;
     inset-inline-end: 0;
-    width: min(380px, 90%);
+    width: min(390px, 92%);
     z-index: 30;
-    transform: translateX(102%);
+    transform: translateX(103%);
     transition: transform 180ms ease;
-    box-shadow: -8px 0 28px color-mix(in srgb, var(--aether-color-text) 16%, transparent);
+    box-shadow: -10px 0 32px color-mix(in srgb, var(--aether-color-text) 18%, transparent);
   }
-  .lo-inspector.open {
-    transform: translateX(0);
-  }
+  .lo-inspector.open { transform: translateX(0); }
 }
 
-/* ── iPhone & Narrow Split (< 680px container) -> Tactile iOS Studio Deck + Bottom Sheet ── */
+/* ── iPhone & Narrow iPad Split (< 680px container) ── */
 @container office-shell (width < 680px) {
-  .lo-topbar { padding: 10px 12px; }
-  .lo-floor-viewport { padding: 12px 12px 24px; background-size: 16px 16px; }
-  .lo-zones-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; }
-  .lo-desks-wrap { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
-  .lo-zoom-pill { display: none; }
+  .lo-topbar { padding: 10px 12px; gap: 8px; }
+  .lo-canvas-scroll { padding: 12px 12px 28px; gap: 12px; }
+  .lo-bento-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .lo-zoom-inline { display: none; }
+  /* Compact clean pins on mobile 3D diorama */
+  .lo-pin { padding: 4px 7px; border-radius: 999px; max-width: 116px; }
+  .lo-pin-text span, .lo-pin-task { display: none; }
   .lo-inspector {
     inset-inline: 0;
     inset-block-start: auto;
     inset-block-end: 0;
     width: 100%;
-    max-height: 82%;
+    max-height: 85%;
     border-inline-start: 0;
     border-top: 1px solid var(--aether-color-border-control);
-    border-radius: 18px 18px 0 0;
-    transform: translateY(104%);
+    border-radius: 20px 20px 0 0;
+    transform: translateY(105%);
   }
-  .lo-inspector.open {
-    transform: translateY(0);
-  }
+  .lo-inspector.open { transform: translateY(0); }
   .lo-inspector-sheet-handle {
     display: block;
     width: 38px;
@@ -749,14 +805,11 @@
   .lo-btn, .lo-roster-row, .lo-inline-row input, .lo-quick-bar input, .lo-quick-bar select {
     min-height: 44px;
   }
-  .lo-icon-btn {
-    width: 40px;
-    height: 40px;
-  }
+  .lo-seg button { min-height: 36px; }
+  .lo-icon-btn { width: 38px; height: 38px; }
 }
 
-/* Reduced motion */
 @media (prefers-reduced-motion: reduce) {
-  .lo-dot.state-working { animation: none; }
-  .lo-desk-card, .lo-floor-canvas, .lo-inspector { transition: none; }
+  .lo-dot.state-working, .lo-hq-beam { animation: none; }
+  .lo-pin, .lo-agent-widget, .lo-hq-stage, .lo-inspector { transition: none; }
 }
