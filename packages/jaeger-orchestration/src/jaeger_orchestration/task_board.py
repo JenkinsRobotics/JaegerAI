@@ -756,9 +756,41 @@ class CheckBackItem:
     status: str = "pending"  # pending | fired | cancelled
     created_at: float = 0.0
     fired_at: float | None = None
+    goal_id: str = ""
+    dedupe_key: str = ""
+    attempt: int = 1
+    max_attempts: int = 5
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+_HEX_OR_UUID_RE = re.compile(r"\b[0-9a-f]{7,}\b|\b[0-9a-f]{8}-[0-9a-f-]{27}\b", re.IGNORECASE)
+_URL_HOST_RE = re.compile(r"https?://([a-zA-Z0-9._-]+(?::\d+)?)(/[a-zA-Z0-9._/-]*)?", re.IGNORECASE)
+_NUM_TOKEN_RE = re.compile(r"#?\b\d+\b")
+_POLL_PREFIX_RE = re.compile(r"^(?:re-?poll|final\s+poll|poll|check(?:\s+back)?|re-?run|verify|watch)\b[:\s-]*", re.IGNORECASE)
+_BACKOFF_FLOORS_S: tuple[float, ...] = (30.0, 300.0, 900.0, 1800.0, 3600.0)
+
+
+def _compute_check_back_key(note: str, *, goal_id: str = "", dedupe_key: str = "") -> str:
+    """Build a stable semantic dedupe key so rephrased polls of the same target collapse together."""
+    if dedupe_key and dedupe_key.strip():
+        return " ".join(dedupe_key.lower().split())[:120]
+    raw = str(note or "").strip()
+    urls = _URL_HOST_RE.findall(raw)
+    if urls:
+        host, path = urls[0]
+        base_path = "/" + "/".join(seg for seg in (path or "").split("/")[:2] if seg and not _HEX_OR_UUID_RE.fullmatch(seg))
+        prefix = f"goal:{goal_id.strip().lower()}|" if goal_id.strip() else ""
+        return f"{prefix}url:{host.lower()}{base_path.lower()}"[:120]
+    cleaned = _POLL_PREFIX_RE.sub("", raw)
+    cleaned = _HEX_OR_UUID_RE.sub("<id>", cleaned)
+    cleaned = _NUM_TOKEN_RE.sub("<n>", cleaned)
+    tokens = re.findall(r"[a-z0-9_./:-]{3,}", cleaned.lower())
+    stem = " ".join(tokens[:8]) or " ".join(raw.lower().split())[:80]
+    if goal_id.strip():
+        return f"goal:{goal_id.strip().lower()}|{stem}"[:120]
+    return stem[:120]
 
 
 _REL_RE = re.compile(
@@ -848,11 +880,27 @@ class CheckBackStore:
                     if_condition TEXT NOT NULL DEFAULT '',
                     status TEXT NOT NULL DEFAULT 'pending',
                     created_at REAL NOT NULL,
-                    fired_at REAL
+                    fired_at REAL,
+                    goal_id TEXT NOT NULL DEFAULT '',
+                    dedupe_key TEXT NOT NULL DEFAULT '',
+                    attempt INTEGER NOT NULL DEFAULT 1,
+                    max_attempts INTEGER NOT NULL DEFAULT 5
                 );
                 CREATE INDEX IF NOT EXISTS idx_check_backs_due ON check_backs(status, due_at ASC);
                 """
             )
+            cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(check_backs)").fetchall()}
+            migrations = (
+                ("goal_id", "TEXT NOT NULL DEFAULT ''"),
+                ("dedupe_key", "TEXT NOT NULL DEFAULT ''"),
+                ("attempt", "INTEGER NOT NULL DEFAULT 1"),
+                ("max_attempts", "INTEGER NOT NULL DEFAULT 5"),
+            )
+            for col_name, col_def in migrations:
+                if col_name not in cols:
+                    conn.execute(f"ALTER TABLE check_backs ADD COLUMN {col_name} {col_def}")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_check_backs_goal ON check_backs(goal_id, status)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_check_backs_key ON check_backs(dedupe_key, status, fired_at DESC)")
 
     def schedule(
         self,
@@ -861,6 +909,9 @@ class CheckBackStore:
         note: str,
         session_id: str = "sess_jaeger_chat",
         if_condition: str = "",
+        goal_id: str = "",
+        dedupe_key: str = "",
+        max_attempts: int = 5,
         now: float | None = None,
     ) -> CheckBackItem:
         clean_note = str(note or "").strip()[:1000]
@@ -868,34 +919,79 @@ class CheckBackStore:
             raise ValueError("note is required for check_back")
         t = now if now is not None else time.time()
         due_at = parse_check_back_when(when, now=t)
+        clean_goal = str(goal_id or "").strip()[:100]
+        dkey = _compute_check_back_key(clean_note, goal_id=clean_goal, dedupe_key=dedupe_key)
+        cap = max(1, min(int(max_attempts or 5), 10))
         cid = f"cb_{uuid.uuid4().hex[:8]}"
         with self._lock, self._connect() as conn:
-            # Dedupe identical pending check-backs (prevents runaway check_back loops on repeated polls)
-            norm_key = " ".join(clean_note.lower().split())[:180]
+            # 1. Semantic dedupe against any existing pending check-back targeting the same resource/goal
             for existing in conn.execute("SELECT * FROM check_backs WHERE status = 'pending'").fetchall():
-                ex_key = " ".join(str(existing["note"] or "").lower().split())[:180]
-                if ex_key == norm_key:
+                ex_dkey = str(existing["dedupe_key"] or "").strip() or _compute_check_back_key(
+                    str(existing["note"] or ""),
+                    goal_id=str(existing["goal_id"] or ""),
+                )
+                if ex_dkey == dkey:
+                    ex_attempt = max(1, int(existing["attempt"] or 1))
+                    floor_s = _BACKOFF_FLOORS_S[min(ex_attempt - 1, len(_BACKOFF_FLOORS_S) - 1)]
+                    eff_due = max(due_at, t + floor_s)
                     conn.execute(
-                        "UPDATE check_backs SET when_text = ?, due_at = ?, if_condition = ? WHERE check_id = ?",
-                        (str(when).strip()[:80], due_at, str(if_condition or "")[:300], str(existing["check_id"])),
+                        """UPDATE check_backs
+                           SET when_text = ?, due_at = ?, note = ?, if_condition = ?,
+                               goal_id = COALESCE(NULLIF(?, ''), goal_id), dedupe_key = ?
+                           WHERE check_id = ?""",
+                        (str(when).strip()[:80], eff_due, clean_note, str(if_condition or "")[:300], clean_goal, dkey, str(existing["check_id"])),
                     )
                     row = conn.execute("SELECT * FROM check_backs WHERE check_id = ?", (str(existing["check_id"]),)).fetchone()
                     return self._row_to_item(row)
+
+            # 2. Chain retry cap & exponential backoff over recent fired check-backs (last 2 hours)
+            window_start = t - 7200.0
+            recent_fired = int(
+                conn.execute(
+                    """SELECT COUNT(*) AS c FROM check_backs
+                       WHERE status = 'fired' AND fired_at >= ? AND dedupe_key = ?""",
+                    (window_start, dkey),
+                ).fetchone()["c"]
+            )
+            attempt = recent_fired + 1
+            if attempt > cap:
+                raise ValueError(
+                    f"Check-back chain cap reached ({cap} attempts in 2h for '{dkey[:60]}'). "
+                    "Escalate to owner or pause the goal instead of polling again."
+                )
+            floor_s = _BACKOFF_FLOORS_S[min(attempt - 1, len(_BACKOFF_FLOORS_S) - 1)]
+            eff_due = max(due_at, t + floor_s)
+
             pending = int(
                 conn.execute("SELECT COUNT(*) AS c FROM check_backs WHERE status = 'pending'").fetchone()["c"]
             )
-            if pending >= 50:
-                raise ValueError("At most 50 pending check-backs are allowed.")
+            if pending >= 15:
+                raise ValueError("At most 15 pending check-backs are allowed.")
             conn.execute(
-                """INSERT INTO check_backs(check_id, session_id, when_text, due_at, note, if_condition, status, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)""",
-                (cid, str(session_id or "sess_jaeger_chat"), str(when).strip()[:80], due_at, clean_note, str(if_condition or "")[:300], t),
+                """INSERT INTO check_backs(
+                       check_id, session_id, when_text, due_at, note, if_condition,
+                       status, created_at, goal_id, dedupe_key, attempt, max_attempts
+                   ) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)""",
+                (
+                    cid,
+                    str(session_id or "sess_jaeger_chat"),
+                    str(when).strip()[:80],
+                    eff_due,
+                    clean_note,
+                    str(if_condition or "")[:300],
+                    t,
+                    clean_goal,
+                    dkey,
+                    attempt,
+                    cap,
+                ),
             )
             row = conn.execute("SELECT * FROM check_backs WHERE check_id = ?", (cid,)).fetchone()
         return self._row_to_item(row)
 
     @staticmethod
     def _row_to_item(row: sqlite3.Row) -> CheckBackItem:
+        keys = set(row.keys())
         return CheckBackItem(
             check_id=str(row["check_id"]),
             session_id=str(row["session_id"]),
@@ -906,6 +1002,10 @@ class CheckBackStore:
             status=str(row["status"]),
             created_at=float(row["created_at"]),
             fired_at=float(row["fired_at"]) if row["fired_at"] is not None else None,
+            goal_id=str(row["goal_id"]) if "goal_id" in keys and row["goal_id"] is not None else "",
+            dedupe_key=str(row["dedupe_key"]) if "dedupe_key" in keys and row["dedupe_key"] is not None else "",
+            attempt=int(row["attempt"]) if "attempt" in keys and row["attempt"] is not None else 1,
+            max_attempts=int(row["max_attempts"]) if "max_attempts" in keys and row["max_attempts"] is not None else 5,
         )
 
     def claim_due(self, *, now: float | None = None, limit: int = 5) -> list[CheckBackItem]:
@@ -934,6 +1034,24 @@ class CheckBackStore:
                 (check_id,),
             )
             return cur.rowcount > 0
+
+    def cancel_for_goal(self, goal_id: str) -> int:
+        """Cancel all pending check-backs linked to a goal_id."""
+        clean = str(goal_id or "").strip()
+        if not clean:
+            return 0
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE check_backs SET status = 'cancelled' WHERE status = 'pending' AND goal_id = ?",
+                (clean,),
+            )
+            return int(cur.rowcount or 0)
+
+    def cancel_all_pending(self) -> int:
+        """Cancel every pending check-back (used by emergency stop / owner halt)."""
+        with self._lock, self._connect() as conn:
+            cur = conn.execute("UPDATE check_backs SET status = 'cancelled' WHERE status = 'pending'")
+            return int(cur.rowcount or 0)
 
     def list_items(self, *, status: str | None = "pending", limit: int = 30) -> list[CheckBackItem]:
         with self._lock, self._connect() as conn:

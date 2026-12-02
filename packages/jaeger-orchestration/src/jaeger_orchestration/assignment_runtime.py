@@ -48,6 +48,8 @@ class TurnEvidence:
 
     ok_tool_calls: int = 0
     failed_tool_calls: int = 0
+    mutating_tool_calls: int = 0
+    readonly_poll_only: bool = False
     errors: list[str] = field(default_factory=list)
     artifacts: list[str] = field(default_factory=list)
     outward_actions: list[str] = field(default_factory=list)
@@ -63,6 +65,8 @@ class TurnEvidence:
         return cls(
             ok_tool_calls=int(d.get("ok_tool_calls") or 0),
             failed_tool_calls=int(d.get("failed_tool_calls") or 0),
+            mutating_tool_calls=int(d.get("mutating_tool_calls") or 0),
+            readonly_poll_only=bool(d.get("readonly_poll_only", False)),
             errors=[str(x)[:240] for x in (d.get("errors") or []) if str(x).strip()][:10],
             artifacts=[str(x)[:240] for x in (d.get("artifacts") or []) if str(x).strip()][:15],
             outward_actions=[str(x)[:120] for x in (d.get("outward_actions") or []) if str(x).strip()][:20],
@@ -497,7 +501,8 @@ class AssignmentRuntime:
             # 3. Continuation (hit step cap before finishing) -> apply OpenMausBot progress loop guard!
             elif hit_step_cap or verdict == "budget_exhausted":
                 continuations = cur.continuations + 1
-                no_progress = cur.no_progress_streak + 1 if ev.ok_tool_calls == 0 else 0
+                made_real_progress = (ev.ok_tool_calls > 0 and not ev.readonly_poll_only) or bool(ev.artifacts)
+                no_progress = 0 if made_real_progress else cur.no_progress_streak + 1
                 err_sig = ev.errors[-1].strip()[:180] if ev.errors else ""
                 if err_sig and err_sig == cur.last_error_text:
                     same_err = cur.same_error_streak + 1
@@ -508,7 +513,10 @@ class AssignmentRuntime:
 
                 stall_reason = ""
                 if no_progress >= 2:
-                    stall_reason = f"Stopped after {no_progress} continuations without successful tool progress."
+                    if ev.readonly_poll_only and ev.ok_tool_calls > 0:
+                        stall_reason = f"Stopped after {no_progress} read-only polling continuations without state change."
+                    else:
+                        stall_reason = f"Stopped after {no_progress} continuations without successful tool progress."
                 elif same_err >= 3:
                     stall_reason = f"Stopped after {same_err} identical errors: {err_sig}"
                 elif continuations > self._max_continuations:
@@ -677,6 +685,24 @@ class AssignmentRuntime:
             except Exception:  # noqa: BLE001
                 pass
         return {"ok": True, "cancelled_ids": cancelled_ids, "assignment": rec.to_dict()}
+
+    def cancel_for_goal(self, goal_id: str, *, reason: str = "Goal paused or completed") -> list[str]:
+        """Cancel all non-terminal assignments linked to a goal_id."""
+        clean = str(goal_id or "").strip()
+        if not clean:
+            return []
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """SELECT assignment_id FROM assignments
+                   WHERE goal_id = ? AND status NOT IN ('completed', 'failed', 'cancelled')""",
+                (clean,),
+            ).fetchall()
+        cancelled: list[str] = []
+        for row in rows:
+            res = self.cancel(str(row["assignment_id"]), reason=reason)
+            if res.get("ok"):
+                cancelled.extend(str(cid) for cid in (res.get("cancelled_ids") or []))
+        return cancelled
 
     def reconcile_on_boot(self) -> dict[str, Any]:
         """OpenMausBot §5 restart policy: rerun clean cut turns once; never rerun outward-acted turns."""

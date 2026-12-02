@@ -711,10 +711,46 @@ button { font: inherit; color: inherit; cursor: pointer; }
   border: 0; border-radius: 12px; padding: 6px 10px; font: inherit; color: inherit;
   background: var(--aether-color-bg-hover);
 }
-.nx-run-controls { max-width: var(--chat-width); margin: auto; max-height: 28vh; overflow: auto; scrollbar-width: thin; }
-.nx-decision,.nx-queued { padding: 8px 12px; overflow-wrap: anywhere; }
-.nx-decision button { text-transform: capitalize; margin-inline-end: 6px; }
-.nx-queued { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.nx-run-controls { max-width: var(--chat-width); margin: auto; max-height: 36vh; overflow: auto; scrollbar-width: thin; }
+.nx-decision {
+  margin: 0 0 10px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, #f59e0b 55%, var(--aether-color-border));
+  background: color-mix(in srgb, #f59e0b 10%, var(--aether-color-bg-panel));
+  overflow-wrap: anywhere;
+  box-shadow: 0 6px 20px #00000028;
+}
+.nx-decision-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin-bottom: 6px; font-size: 13px;
+}
+.nx-decision-badge {
+  font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px;
+  background: color-mix(in srgb, #f59e0b 22%, transparent);
+  color: #f59e0b;
+}
+.nx-decision-prompt {
+  margin: 0 0 10px; font-size: 12.5px; line-height: 1.45; white-space: pre-wrap;
+  opacity: 0.92;
+}
+.nx-decision-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.nx-decision button {
+  margin: 0; padding: 6px 12px; border-radius: 10px; font-size: 12.5px; font-weight: 600; cursor: pointer;
+}
+.nx-decision .nx-btn-approve {
+  background: #2563eb; color: #fff;
+}
+.nx-decision .nx-btn-always {
+  background: color-mix(in srgb, #10b981 20%, var(--aether-color-bg-hover));
+  border: 1px solid color-mix(in srgb, #10b981 55%, transparent);
+  color: #10b981;
+}
+.nx-decision .nx-btn-deny {
+  background: color-mix(in srgb, #ef4444 14%, var(--aether-color-bg-hover));
+  color: #ef4444;
+}
+.nx-queued { padding: 8px 12px; overflow-wrap: anywhere; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .compose-model { max-width: min(44vw, 15rem); font-size: 12px; }
 .compose-pop.right { width: min(15rem, calc(100% - 20px)); box-sizing: border-box; scrollbar-width: thin; }
 .menu-models button { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 13px; }

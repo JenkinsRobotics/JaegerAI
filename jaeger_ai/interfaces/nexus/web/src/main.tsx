@@ -119,6 +119,7 @@ function useAgent() {
   const actionSeq = useRef(0);
   const [historyReady, setHistoryReady] = useState(false);
   const [historyRevision, setHistoryRevision] = useState(0);
+  const [approvalSeq, setApprovalSeq] = useState(0);
   const stopMic = useRef<(() => Promise<string>) | null>(null);
   useEffect(() => listen((e: AgentEvent & { pcm?: string; rate?: number; move?: string; gesture?: string; emotion?: string; clip?: string; characterId?: string; url?: string; kind?: string; title?: string; value?: string; unit?: string; detail?: string; durationMs?: number; accent?: [number, number, number]; action?: string; awake?: boolean | null; sleeping?: boolean; camera?: string; estopLatched?: boolean; tracking?: boolean; scanning?: boolean; liveVision?: boolean; pose?: Record<string, unknown>; label?: string; frameId?: number; question?: string; ts?: number } & Partial<AvatarAffectEvent>) => {
     if (['user', 'done', 'reset'].includes(e.event ?? '')) clearStop();
@@ -210,6 +211,9 @@ function useAgent() {
     if (e.event === 'done' && liveVoiceRef.current) {
       toolsRunningRef.current = false;
       if (!ttsSpeakingRef.current && !speaker.playing()) setVoicePhase('listening');
+    }
+    if (e.event === 'approval') {
+      setApprovalSeq(n => n + 1);
     }
     if (e.event === 'character' && e.characterId) {
       setSwitchedCharacter(e.characterId);
@@ -361,7 +365,7 @@ function useAgent() {
     }
   };
   return {
-    chat, seen, mic, mood, avatarAction, avatarAffect, avatarHud, cameraState, visionObs, liveVoice, setLiveVoice, voicePhase, voiceMuted, voiceLevel, voiceError, toggleVoiceMute, interruptVoice, loadingOlder, loadOlder, switchedCharacter, browserCommand, send, historyReady, historyRevision, pendingPics, dropPic: (i: number) => setPendingPics(p => p.filter((_, k) => k !== i)),
+    chat, seen, mic, mood, avatarAction, avatarAffect, avatarHud, cameraState, visionObs, liveVoice, setLiveVoice, voicePhase, voiceMuted, voiceLevel, voiceError, toggleVoiceMute, interruptVoice, loadingOlder, loadOlder, switchedCharacter, browserCommand, send, historyReady, historyRevision, approvalSeq, pendingPics, dropPic: (i: number) => setPendingPics(p => p.filter((_, k) => k !== i)),
     stopNotice,
     stop: async () => {
       speaker.stop();
@@ -471,6 +475,9 @@ function App() {
   const a = useAgent();
   const run = useRunState(h?.session);
   const session = h?.session;
+  useEffect(() => {
+    if (a.approvalSeq > 0) run.refresh();
+  }, [a.approvalSeq]);
   const [topic, setTopic] = useState<TopicBoundary | null>(null);
   const [topicPending, setTopicPending] = useState(false);
   const [topicError, setTopicError] = useState('');

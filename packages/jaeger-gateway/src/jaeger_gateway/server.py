@@ -144,6 +144,7 @@ def create_gateway_app(
     vision_buffer: Any = None,
     memory_store: Any = None,
     learning_store: Any = None,
+    on_goal_status_change: Callable[[str, str], dict[str, Any]] | None = None,
     work_reminders_reader: Callable[[Mapping[str, Any]], dict[str, Any]] | None = None,
     wiki_store: Any = None,
     skills_provider: Callable[[], list[dict[str, Any]]] | None = None,
@@ -171,6 +172,9 @@ def create_gateway_app(
     autonomy_subagents_handler: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
     board_dispatcher: Any | None = None,
     on_approval_resolved: Callable[[str, str, str], None] | None = None,
+    on_approvals_polled: Callable[[], None] | None = None,
+    permission_rules_getter: Callable[[], list[dict[str, Any]]] | None = None,
+    permission_rule_deleter: Callable[[str], bool] | None = None,
 ) -> web.Application:
     """Create the standalone aiohttp Gateway + optional static WebUI application."""
     policy = auth or GatewayAuthPolicy(allow_loopback_unauthenticated=True)
@@ -1042,11 +1046,27 @@ def create_gateway_app(
         return resp
 
     async def list_approvals(request: web.Request) -> web.Response:
+        if on_approvals_polled is not None:
+            try:
+                on_approvals_polled()
+            except Exception:  # noqa: BLE001
+                pass
         sid = request.query.get("session_id")
         approvals = store.list_pending_approvals(session_id=sid)
         if not _owner_local_only(request):
             approvals = [row for row in approvals if row["tool_name"] != "schedule-proposal"]
         return web.json_response({"ok": True, "approvals": approvals})
+
+    async def list_permission_rules(_request: web.Request) -> web.Response:
+        rules = permission_rules_getter() if permission_rules_getter is not None else []
+        return web.json_response({"ok": True, "rules": rules, "count": len(rules)})
+
+    async def delete_permission_rule(request: web.Request) -> web.Response:
+        if permission_rule_deleter is None:
+            return web.json_response({"ok": False, "error": "permission rules unavailable"}, status=501)
+        rid = request.match_info["rule_id"]
+        ok = permission_rule_deleter(rid)
+        return web.json_response({"ok": ok, "rule_id": rid}, status=200 if ok else 404)
 
     async def resolve_approval(request: web.Request) -> web.Response:
         aid = request.match_info["approval_id"]
@@ -1063,17 +1083,19 @@ def create_gateway_app(
                 return web.json_response({"ok": False, "error": "decision must be approve or deny"}, status=400)
         else:
             body = await request.json()
-        decision = str(body.get("decision") or "deny")
-        note = str(body.get("note") or "")
-        row = store.resolve_approval(aid, decision=decision, note=note, allow_schedule_approval=owner_local)
+        raw_decision = str(body.get("decision") or "deny").strip().lower()
+        always = bool(body.get("always", False)) or raw_decision in ("allow_always", "always")
+        note = str(body.get("note") or ("approved_always" if always else ""))
+        row = store.resolve_approval(aid, decision=raw_decision, note=note, allow_schedule_approval=owner_local)
         if row is None:
             return web.json_response({"ok": False, "error": "approval not found or already resolved"}, status=404)
+        notify_dec = "allow_always" if (always and row.get("status") == "approved") else str(row.get("status") or raw_decision)
         if on_approval_resolved is not None:
             try:
-                on_approval_resolved(aid, str(row.get("status") or decision), str(row.get("session_id") or ""))
+                on_approval_resolved(aid, notify_dec, str(row.get("session_id") or ""))
             except Exception:  # noqa: BLE001
                 pass
-        return web.json_response({"ok": True, "approval": row})
+        return web.json_response({"ok": True, "approval": row, "always": always})
 
     async def list_tools(_request: web.Request) -> web.Response:
         items = tools_provider() if tools_provider is not None else []
@@ -3217,7 +3239,16 @@ def create_gateway_app(
             checkpoint=dict(body.get("checkpoint") or {}),
             notes=str(body.get("notes") or ""),
         )
-        return web.json_response({"ok": True, "goal": goal.to_dict()}, status=201)
+        cascade = None
+        if on_goal_status_change is not None and str(goal.status).lower() in ("paused", "completed"):
+            try:
+                cascade = on_goal_status_change(goal.goal_id, goal.status)
+            except Exception:  # noqa: BLE001
+                cascade = None
+        resp_body: dict[str, Any] = {"ok": True, "goal": goal.to_dict()}
+        if cascade:
+            resp_body["cascade_cancelled"] = cascade
+        return web.json_response(resp_body, status=201)
 
     async def list_facts(_request: web.Request) -> web.Response:
         if memory_store is None:
@@ -3496,6 +3527,8 @@ def create_gateway_app(
     app.router.add_post("/v1/chat/completions", openai_chat_completions)
     app.router.add_get("/v1/approvals", list_approvals)
     app.router.add_post("/v1/approvals/{approval_id}/resolve", resolve_approval)
+    app.router.add_get("/v1/permissions/rules", list_permission_rules)
+    app.router.add_delete("/v1/permissions/rules/{rule_id}", delete_permission_rule)
     app.router.add_get("/v1/tools", list_tools)
     app.router.add_get("/v1/tools/catalog", tool_catalog)
     app.router.add_get("/v1/tools/source", tool_source)

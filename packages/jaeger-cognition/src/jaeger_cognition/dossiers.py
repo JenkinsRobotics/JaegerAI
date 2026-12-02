@@ -26,11 +26,29 @@ _MAX_FAILED = 10
 _MAX_ARTIFACTS = 15
 
 
+_JUNK_ENTRY_RE = re.compile(r"^(?:none|n/a|na|null|nil|nothing|tbd|todo|\*+|_+|-+|`+)$", re.IGNORECASE)
+
+
+def _clean_dossier_line(raw: Any, *, max_len: int = 260, min_alnum: int = 8) -> str:
+    """Strip broken markdown edges and reject truncated/noise dossier fragments."""
+    text = " ".join(str(raw or "").split()).strip()
+    if not text:
+        return ""
+    # Strip stray leading/trailing markdown emphasis or unmatched backticks
+    text = text.strip("*_` ").strip()
+    if not text or _JUNK_ENTRY_RE.fullmatch(text):
+        return ""
+    alnum_count = sum(1 for ch in text if ch.isalnum())
+    if alnum_count < min_alnum:
+        return ""
+    return text[:max_len]
+
+
 def _dedupe_capped(items: list[str], new_items: list[str], *, limit: int) -> list[str]:
     out: list[str] = []
     seen: set[str] = set()
     for raw in [*items, *new_items]:
-        clean = " ".join(str(raw or "").split()).strip()[:260]
+        clean = _clean_dossier_line(raw, max_len=260, min_alnum=8)
         if not clean:
             continue
         key = clean.lower()[:90]
@@ -53,19 +71,27 @@ def parse_dossier_updates(text: str) -> dict[str, Any]:
             continue
         m_fact = re.match(r"^(?:\*\*)?FACT(?:\*\*)?\s*:\s*(.+)$", line, re.IGNORECASE)
         if m_fact:
-            facts.append(m_fact.group(1).strip())
+            val = _clean_dossier_line(m_fact.group(1), max_len=260, min_alnum=8)
+            if val:
+                facts.append(val)
             continue
         m_fail = re.match(r"^(?:\*\*)?FAILED(?:\*\*)?\s*:\s*(.+)$", line, re.IGNORECASE)
         if m_fail:
-            failed.append(m_fail.group(1).strip())
+            val = _clean_dossier_line(m_fail.group(1), max_len=260, min_alnum=8)
+            if val:
+                failed.append(val)
             continue
         m_art = re.match(r"^(?:\*\*)?ARTIFACT(?:\*\*)?\s*:\s*(.+)$", line, re.IGNORECASE)
         if m_art:
-            artifacts.append(m_art.group(1).strip())
+            val = _clean_dossier_line(m_art.group(1), max_len=260, min_alnum=5)
+            if val:
+                artifacts.append(val)
             continue
         m_next = re.match(r"^(?:\*\*)?(?:NEXT|NEXT_ACTION|Next step)(?:\*\*)?\s*:\s*(.+)$", line, re.IGNORECASE)
         if m_next:
-            next_action = m_next.group(1).strip()[:320]
+            val = _clean_dossier_line(m_next.group(1), max_len=320, min_alnum=10)
+            if val:
+                next_action = val
     return {
         "facts": facts,
         "failed": failed,
@@ -96,10 +122,10 @@ class GoalDossier:
             goal_id=str(data.get("goal_id") or fallback_id),
             title=str(data.get("title") or ""),
             domain=str(data.get("domain") or "general"),
-            verified_facts=[str(x) for x in (data.get("verified_facts") or []) if str(x).strip()][-_MAX_FACTS:],
-            failed_approaches=[str(x) for x in (data.get("failed_approaches") or []) if str(x).strip()][-_MAX_FAILED:],
-            next_action=str(data.get("next_action") or "")[:320],
-            artifacts=[str(x) for x in (data.get("artifacts") or []) if str(x).strip()][-_MAX_ARTIFACTS:],
+            verified_facts=_dedupe_capped([], list(data.get("verified_facts") or []), limit=_MAX_FACTS),
+            failed_approaches=_dedupe_capped([], list(data.get("failed_approaches") or []), limit=_MAX_FAILED),
+            next_action=_clean_dossier_line(data.get("next_action") or "", max_len=320, min_alnum=10),
+            artifacts=_dedupe_capped([], list(data.get("artifacts") or []), limit=_MAX_ARTIFACTS),
             runs_count=int(data.get("runs_count") or 0),
             last_run_at=float(data.get("last_run_at") or 0.0),
             last_summary=str(data.get("last_summary") or "")[:600],
@@ -164,7 +190,9 @@ class GoalDossierStore:
             d.failed_approaches = _dedupe_capped(d.failed_approaches, [*(extra_failed or []), *parsed["failed"]], limit=_MAX_FAILED)
             d.artifacts = _dedupe_capped(d.artifacts, [*(extra_artifacts or []), *parsed["artifacts"]], limit=_MAX_ARTIFACTS)
             if next_action is not None and next_action.strip():
-                d.next_action = next_action.strip()[:320]
+                cleaned_next = _clean_dossier_line(next_action, max_len=320, min_alnum=10)
+                if cleaned_next:
+                    d.next_action = cleaned_next
             elif parsed["next_action"]:
                 d.next_action = parsed["next_action"]
             d.runs_count += 1
@@ -172,6 +200,22 @@ class GoalDossierStore:
             if summary.strip():
                 d.last_summary = summary.strip()[:600]
             return self.save(d)
+
+    def sanitize_all(self) -> int:
+        """Reload and re-save every persisted dossier so legacy truncated/noise entries are cleaned."""
+        cleaned = 0
+        with self._lock:
+            for path in sorted(self._dir.glob("*.json")):
+                try:
+                    raw = json.loads(path.read_text(encoding="utf-8"))
+                    if not isinstance(raw, Mapping):
+                        continue
+                    d = GoalDossier.from_dict(raw, fallback_id=path.stem)
+                    self.save(d)
+                    cleaned += 1
+                except (OSError, json.JSONDecodeError):
+                    continue
+        return cleaned
 
     def render_prompt_block(self, goal_id: str, *, title: str = "", domain: str = "general") -> str:
         d = self.load(goal_id, title=title, domain=domain)

@@ -430,3 +430,119 @@ def test_chief_of_staff_task_board_roster_and_check_backs_wired_in_gateway(tmp_p
         assert any("Ops checked render." in str(m.get("content") or "") for m in agent_msgs)
     finally:
         rt.close()
+
+
+def test_autonomy_hardening_dossier_untruncated_goal_completion_backoff_and_cascade(tmp_path: Path) -> None:
+    """Verify all 6 OpenMausBot autonomy hardening fixes end-to-end."""
+    from jaeger_gateway.runtime import ModularGatewayRuntime
+
+    rt = ModularGatewayRuntime(workspace=tmp_path, state_dir=tmp_path / "state")
+    try:
+        # 1. Dossier parses directives AFTER char 1200 and ignores garbage fragments
+        g1 = rt.learning.upsert_goal(
+            goal_id="goal_long_footer",
+            domain="engineering",
+            title="Long summary dossier test",
+            status="active",
+            priority=1,
+        )
+        captured: dict[str, object] = {}
+
+        def _fake_spawn(task, **kwargs):
+            captured["kwargs"] = kwargs
+            return "sub_test_hardening"
+
+        rt.subagents.spawn = _fake_spawn  # type: ignore[method-assign]
+        rt.check_backs.schedule(when="in 5 minutes", note="Poll render status", goal_id="goal_long_footer")
+        rt._autonomous_goal_step({"goal": {**g1.to_dict(), "_item_kind": "goal"}})  # noqa: SLF001
+
+        # Simulate worker marking goal completed during its run + footer past 1200 chars
+        rt.learning.upsert_goal(
+            goal_id="goal_long_footer",
+            domain="engineering",
+            title="Long summary dossier test",
+            status="completed",
+            priority=1,
+        )
+        on_complete = captured["kwargs"]["on_complete"]  # type: ignore[index]
+        long_reply = (
+            "**Completed full pipeline with 0 errors and fixed the error in SaveVideo.**\n"
+            + ("details " * 200)
+            + "\nFACT: Verified M4 Max MLX LTX-2.5 renders 5s clips in 3 minutes\n"
+            + "FACT: **\n"
+            + "ARTIFACT: aether-video/pipeline.py\n"
+            + "NEXT: Run Blender Eevee toon benchmark on macbook\n"
+        )
+        on_complete({
+            "content": long_reply,
+            "steps": 6,
+            "verdict": "complete",
+            "tool_calls": [{"tool": "edit_file", "ok": True}],
+        })
+
+        # Goal MUST stay completed (not overwritten back to active!) and its check-back MUST be cascade-cancelled
+        refreshed = next(g for g in rt.learning.list_goals(status=None) if g.goal_id == "goal_long_footer")
+        assert refreshed.status == "completed"
+        assert len(rt.check_backs.list_items(status="pending")) == 0
+
+        # Dossier captured footer past char 1200 AND rejected garbage "**"
+        dossier = rt.dossiers.load("goal_long_footer")
+        assert any("M4 Max MLX LTX-2.5" in f for f in dossier.verified_facts)
+        assert all(f != "**" for f in dossier.verified_facts)
+        assert "Blender Eevee toon" in dossier.next_action
+
+        # 2. Split-brain guard: goal with an active TaskBoard item is skipped by _list_autonomous_work_items
+        g2 = rt.learning.upsert_goal(
+            goal_id="goal_board_owned",
+            domain="engineering",
+            title="Board owned task",
+            status="active",
+            priority=1,
+        )
+        rt.task_board.add_batch([{"title": "Board owned item", "goal_id": g2.goal_id, "for_bot": "coder"}])
+        queued_ids = [it.get("goal_id") for it in rt._list_autonomous_work_items()]  # noqa: SLF001
+        assert "goal_board_owned" not in queued_ids
+
+        # 3. Per-goal backoff + daily burst cap exclude spinning goals from _list_autonomous_work_items
+        now_t = time.time()
+        rt.learning.upsert_goal(
+            goal_id="goal_backed_off",
+            domain="general",
+            title="Backed off goal",
+            status="active",
+            priority=1,
+            checkpoint={"next_eligible_at": now_t + 600.0},
+        )
+        rt.learning.upsert_goal(
+            goal_id="goal_capped_24h",
+            domain="general",
+            title="Daily capped goal",
+            status="active",
+            priority=1,
+            checkpoint={"burst_timestamps_24h": [now_t - i * 60.0 for i in range(12)]},
+        )
+        queued_ids2 = [it.get("goal_id") for it in rt._list_autonomous_work_items()]  # noqa: SLF001
+        assert "goal_backed_off" not in queued_ids2
+        assert "goal_capped_24h" not in queued_ids2
+
+        # 4. Read-only poll evidence detection
+        ev_poll = rt._extract_turn_evidence({  # noqa: SLF001
+            "content": "Queue still running",
+            "steps": 4,
+            "tool_calls": [
+                {"tool": "shell", "args": {"command": "curl -s http://127.0.0.1:8188/queue"}, "ok": True},
+                {"tool": "read_file", "args": {"path": "a.py"}, "ok": True},
+            ],
+        })
+        assert ev_poll.readonly_poll_only is True
+        assert ev_poll.mutating_tool_calls == 0
+
+        ev_edit = rt._extract_turn_evidence({  # noqa: SLF001
+            "content": "Fixed file",
+            "steps": 3,
+            "tool_calls": [{"tool": "edit_file", "args": {"path": "a.py"}, "ok": True}],
+        })
+        assert ev_edit.readonly_poll_only is False
+        assert ev_edit.mutating_tool_calls == 1
+    finally:
+        rt.close()

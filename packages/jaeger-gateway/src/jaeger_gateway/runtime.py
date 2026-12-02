@@ -208,6 +208,12 @@ from jaeger_youtube.data_api import latest_playlist_video
 from .auth import GatewayAuthPolicy
 from .authorized_tasks import AuthorizedGrantStore, AuthorizedTaskEngine
 from .browser_manager import BrowserWorkerManager
+from .permissions import (
+    OwnerPermissionAllowlist,
+    derive_permission_pattern,
+    is_catastrophic_action,
+    is_external_effect_tool,
+)
 from .coordinator import ACTIVE_RUN_CONTEXT, OWNER_SCHEDULE_PROPOSAL_ALLOWED, RunCoordinator
 from .global_events import GlobalEventBus
 from .server import create_gateway_app
@@ -653,6 +659,9 @@ class ModularGatewayRuntime:
         self.pty = None if portable_core else PtySessionManager(self.workspace, sandbox=self.sandbox)
         self._approval_waiters_lock = threading.Lock()
         self._approval_waiters: dict[str, tuple[threading.Event, list[str]]] = {}
+        self._approval_proposals: dict[str, tuple[str, dict[str, Any]]] = {}
+        self._last_ui_approval_poll_at: float = 0.0
+        self.permission_rules = OwnerPermissionAllowlist(self.state_dir)
         self.tools = ToolRegistry(
             workspace=self.workspace,
             policy=self.policy,
@@ -1137,10 +1146,30 @@ class ModularGatewayRuntime:
 
         items: list[dict[str, Any]] = []
         seen_titles: set[str] = set()
+        now_ts = time.time()
+        # Exclude any goal that already has an active/ready TaskBoard item (prevents split-brain double dispatch)
+        board_owned_goals: set[str] = set()
+        try:
+            for bi in self.task_board.list_items(limit=60):
+                if bi.goal_id and bi.state in ("ready", "working"):
+                    board_owned_goals.add(str(bi.goal_id))
+        except Exception:  # noqa: BLE001
+            pass
+
         for g in self.learning.list_goals(status="active"):
             d = g.to_dict()
             gid = str(d.get("goal_id") or "")
-            if gid and gid in running_goal_ids:
+            if gid and (gid in running_goal_ids or gid in board_owned_goals):
+                continue
+            cp = d.get("checkpoint") if isinstance(d.get("checkpoint"), Mapping) else {}
+            next_eligible = float(cp.get("next_eligible_at") or 0.0)
+            if next_eligible > now_ts:
+                continue
+            recent_bursts = [
+                float(ts) for ts in (cp.get("burst_timestamps_24h") or [])
+                if isinstance(ts, (int, float)) and (now_ts - float(ts)) < 86400.0
+            ]
+            if len(recent_bursts) >= 12:
                 continue
             d["_item_kind"] = "goal"
             items.append(d)
@@ -1485,16 +1514,28 @@ class ModularGatewayRuntime:
 
     @staticmethod
     def _extract_turn_evidence(res: Mapping[str, Any], *, model_id: str = "") -> TurnEvidence:
-        """Extract harness-verified tool counts, errors, artifacts, and outward actions from a turn result."""
+        """Extract harness-verified tool counts, mutating vs read-only progress, errors, artifacts, and outward actions."""
         calls = res.get("tool_calls") or []
         ok_tools = 0
         failed_tools = 0
+        mutating_tools = 0
         errors: list[str] = []
         outward: list[str] = []
         outward_names = frozenset({
             "send_email", "email_send", "channel_send", "youtube_publish", "social_post",
             "spend_money", "record_business_spend",
         })
+        readonly_names = frozenset({
+            "read_file", "list_dir", "glob", "grep", "search_workspace", "web_search", "fetch_url",
+            "list_mailboxes", "list_check_backs", "list_workers", "task_board_list", "assignment_status",
+            "memory_recall", "memory_search", "business_team", "list_files", "find_files", "check_back",
+        })
+        readonly_shell_re = re.compile(
+            r"^\s*(?:curl\s+(?:-s\s+)?(?:--max-time\s+\S+\s+)?(?:http|['\"]http)|ls\b|ps\b|cat\b|head\b|tail\b|"
+            r"grep\b|rg\b|find\b|stat\b|wc\b|pwd\b|echo\b|git\s+(?:status|log|diff|show|branch)\b|"
+            r"python3?\s+.*(?:status|inspect_q|poll_aether))",
+            re.IGNORECASE,
+        )
         for c in calls:
             if not isinstance(c, Mapping):
                 continue
@@ -1502,12 +1543,19 @@ class ModularGatewayRuntime:
             ok = bool(c.get("ok", True)) and not c.get("error")
             if ok:
                 ok_tools += 1
+                is_mutating = tname not in readonly_names
                 if tname in outward_names:
                     outward.append(tname)
                 elif tname in ("shell", "remote_exec"):
                     cmd = str((c.get("args") or {}).get("command") or "")
                     if re.search(r"\bgit\s+push\b", cmd):
                         outward.append("git push")
+                    if readonly_shell_re.match(cmd) and not re.search(r"\s(?:-X\s*(?:POST|PUT|DELETE|PATCH)|-d\b|--data|>>?|mv\b|rm\b|cp\b|mkdir\b|sed\s+-i|pytest\b)", cmd):
+                        is_mutating = False
+                elif tname == "persistent_goals" and str((c.get("args") or {}).get("mode") or "") == "list":
+                    is_mutating = False
+                if is_mutating:
+                    mutating_tools += 1
             else:
                 failed_tools += 1
                 err_txt = str(c.get("error") or c.get("output") or f"{tname} failed").strip()[:220]
@@ -1518,16 +1566,38 @@ class ModularGatewayRuntime:
         for line in content.splitlines():
             m = re.match(r"^\s*[-*•]?\s*(?:\*\*)?ARTIFACT(?:\*\*)?\s*:\s*(.+)$", line, re.IGNORECASE)
             if m:
-                artifacts.append(m.group(1).strip()[:220])
+                art = m.group(1).strip().strip("*_` ")[:220]
+                if art and art.lower() not in ("none", "n/a", "null"):
+                    artifacts.append(art)
+        readonly_poll_only = ok_tools > 0 and mutating_tools == 0 and not artifacts
         return TurnEvidence(
             ok_tool_calls=ok_tools,
             failed_tool_calls=failed_tools,
+            mutating_tool_calls=mutating_tools,
+            readonly_poll_only=readonly_poll_only,
             errors=errors[:10],
             artifacts=artifacts[:15],
             outward_actions=outward[:10],
             steps=int(res.get("steps") or 0),
             model_id=model_id,
         )
+
+    def _on_goal_status_changed(self, goal_id: str | None, status: str) -> dict[str, Any]:
+        """Cascade-cancel pending check-backs and queued assignments whenever a goal is paused or completed."""
+        gid = str(goal_id or "").strip()
+        clean_status = str(status or "").strip().lower()
+        if not gid or clean_status not in ("paused", "completed"):
+            return {"cancelled_check_backs": 0, "cancelled_assignments": 0}
+        cb_cnt = self.check_backs.cancel_for_goal(gid)
+        asg_ids = self.assignments.cancel_for_goal(gid, reason=f"Goal {gid} marked {clean_status}")
+        if cb_cnt or asg_ids:
+            self._append_agent_session(
+                "dispatcher",
+                f"Cascade-stopped goal `{gid}` ({clean_status}): cancelled {cb_cnt} check-back(s) and {len(asg_ids)} assignment(s).",
+                kind="cascade_cancel",
+                meta={"goal_id": gid, "status": clean_status, "cancelled_check_backs": cb_cnt, "cancelled_assignments": len(asg_ids)},
+            )
+        return {"cancelled_check_backs": cb_cnt, "cancelled_assignments": len(asg_ids)}
 
     def _is_specialist_free(self, bot_id: str) -> bool:
         for a in self.subagents.list_agents(include_completed=False, limit=24):
@@ -1663,11 +1733,12 @@ class ModularGatewayRuntime:
                 bg_model_id = getattr(getattr(bg_model, "primary", bg_model), "model_id", getattr(bg_model, "name", bot_id))
                 self._record_turn_telemetry(model_id=str(bg_model_id), prompt=prompt[:400], result=res, elapsed_ms=elapsed_ms)
                 ev = self._extract_turn_evidence(res, model_id=str(bg_model_id))
-                summary = str(res.get("content") or "").strip()[:1500]
+                full_content = str(res.get("content") or "").strip()
+                summary = full_content[:1500]
                 verdict = str(res.get("verdict") or "complete").strip().lower()
                 hit_cap = verdict == "budget_exhausted"
                 needs_q = ""
-                m_q = re.search(r"(?:NEEDS_OWNER_DECISION|NEEDS INPUT)\s*:\s*(.+)", summary, re.IGNORECASE)
+                m_q = re.search(r"(?:NEEDS_OWNER_DECISION|NEEDS INPUT)\s*:\s*(.+)", full_content, re.IGNORECASE)
                 if m_q:
                     needs_q = m_q.group(1).strip()[:500]
 
@@ -1681,8 +1752,8 @@ class ModularGatewayRuntime:
                     error=str(res.get("error") or ""),
                 )
                 asg = settled.get("assignment") or {}
-                if item.goal_id and summary:
-                    self.dossiers.record_run(item.goal_id, title=item.title, domain=bot_id, summary=summary)
+                if item.goal_id and full_content:
+                    self.dossiers.record_run(item.goal_id, title=item.title, domain=bot_id, summary=full_content)
                     try:
                         g = next((x for x in self.learning.list_goals(status=None) if x.goal_id == item.goal_id), None)
                         if g is not None:
@@ -1825,17 +1896,20 @@ class ModularGatewayRuntime:
         )
         t0 = time.monotonic()
 
+        is_auto_origin = rec.origin in ("board", "routine", "check_back")
+
         def _on_complete(result: Mapping[str, Any]) -> None:
             try:
                 res = dict(result or {})
                 elapsed_ms = int((time.monotonic() - t0) * 1000)
-                bg_model = self._background_model(is_autonomous=False)
+                bg_model = self._background_model(is_autonomous=is_auto_origin)
                 bg_model_id = getattr(getattr(bg_model, "primary", bg_model), "model_id", getattr(bg_model, "name", rec.assignee))
                 self._record_turn_telemetry(model_id=str(bg_model_id), prompt=prompt[:400], result=res, elapsed_ms=elapsed_ms)
                 ev = self._extract_turn_evidence(res, model_id=str(bg_model_id))
-                summary = str(res.get("content") or "").strip()[:2000]
+                full_content = str(res.get("content") or "").strip()
+                summary = full_content[:2000]
                 verdict = str(res.get("verdict") or "complete").strip().lower()
-                m_q = re.search(r"(?:NEEDS_OWNER_DECISION|NEEDS INPUT)\s*:\s*(.+)", summary, re.IGNORECASE)
+                m_q = re.search(r"(?:NEEDS_OWNER_DECISION|NEEDS INPUT)\s*:\s*(.+)", full_content, re.IGNORECASE)
                 needs_q = m_q.group(1).strip()[:500] if m_q else ""
                 settled = self.assignments.record_execution_end(
                     assignment_id,
@@ -1859,10 +1933,10 @@ class ModularGatewayRuntime:
             requested_profile=child_profile,
             depth=max(1, rec.depth),
             parent_id=AGENT_SESSION_ID,
-            max_steps=8 if read_only else 20,
+            max_steps=8 if read_only else (12 if rec.origin == "check_back" else 20),
             goal_id=rec.goal_id or rec.assignment_id,
             title=rec.title,
-            is_autonomous=(rec.origin in ("board", "routine")),
+            is_autonomous=is_auto_origin,
             on_complete=_on_complete,
         )
         self._append_agent_session(
@@ -1887,30 +1961,65 @@ class ModularGatewayRuntime:
         if self.governor.snapshot().get("estop_active"):
             return {"acted": False}
         fired_any = False
-        for cb in self.check_backs.claim_due(limit=3):
-            bot = self.bot_roster.pick_best_bot(cb.note)
-            enq = self.assignments.enqueue(
-                assignee=bot.bot_id,
-                title=f"Check-back: {cb.note[:100]}",
-                brief=f"Scheduled check-back (set for '{cb.when_text}'): {cb.note}" + (f"\nCondition: {cb.if_condition}" if cb.if_condition else ""),
-                requester=cb.session_id,
-                origin="check_back",
-                reply="resume",
-            )
-            if enq.get("ok"):
-                self._run_assignment_worker(str(enq["assignment"]["assignment_id"]))
-                fired_any = True
+        running_agents = [
+            a for a in self.subagents.list_agents(include_completed=False, limit=24)
+            if a.get("status") == "running"
+        ]
+        running_cnt = len(running_agents)
+        running_auto = sum(1 for a in running_agents if a.get("is_autonomous"))
+        auto_enabled = bool(self.initiative.get_config().get("enabled", True))
+
+        # Respect global worker and autonomous concurrency budgets BEFORE claiming due check-backs!
+        cb_slots = min(2, max(0, 2 - running_auto), max(0, 3 - running_cnt)) if auto_enabled else 0
+        if cb_slots > 0:
+            inactive_goals = {
+                g.goal_id for g in self.learning.list_goals(status=None)
+                if str(g.status or "").lower() in ("paused", "completed")
+            }
+            for cb in self.check_backs.claim_due(limit=cb_slots):
+                if cb.goal_id and cb.goal_id in inactive_goals:
+                    continue
+                bot = self.bot_roster.pick_best_bot(cb.note)
+                attempt_note = (
+                    f"\n[Check-back attempt {cb.attempt}/{cb.max_attempts}. "
+                    + (
+                        "THIS IS THE FINAL ATTEMPT — do NOT schedule another check_back; summarize status or escalate with NEEDS INPUT.]"
+                        if cb.attempt >= cb.max_attempts
+                        else "Only schedule another check_back if real progress occurred; pass goal_id/dedupe_key.]"
+                    )
+                )
+                enq = self.assignments.enqueue(
+                    assignee=bot.bot_id,
+                    title=f"Check-back: {cb.note[:100]}",
+                    brief=(
+                        f"Scheduled check-back (set for '{cb.when_text}'): {cb.note}"
+                        + (f"\nCondition: {cb.if_condition}" if cb.if_condition else "")
+                        + attempt_note
+                    ),
+                    requester=cb.session_id,
+                    origin="check_back",
+                    reply="resume",
+                    goal_id=cb.goal_id,
+                )
+                if enq.get("ok"):
+                    self._run_assignment_worker(str(enq["assignment"]["assignment_id"]))
+                    running_cnt += 1
+                    running_auto += 1
+                    fired_any = True
 
         # Dispatch any standalone queued assignments (e.g. rerun after restart)
-        running_cnt = sum(1 for a in self.subagents.list_agents(include_completed=False, limit=24) if a.get("status") == "running")
         for asg in self.assignments.list_assignments(status="queued", limit=4):
             if asg.board_item_id:
                 continue  # TaskBoardDispatcher owns board items
             if running_cnt >= 3:
                 break
+            if asg.origin in ("board", "routine", "check_back") and (not auto_enabled or running_auto >= 2):
+                continue
             if self._is_specialist_free(asg.assignee):
                 self._run_assignment_worker(asg.assignment_id)
                 running_cnt += 1
+                if asg.origin in ("board", "routine", "check_back"):
+                    running_auto += 1
                 fired_any = True
 
         # Also poke TaskBoardDispatcher cleanly so ready/later items never stall
@@ -2126,36 +2235,56 @@ class ModularGatewayRuntime:
                     result=res,
                     elapsed_ms=elapsed_ms,
                 )
-                summary = str(res.get("content") or "").strip()[:1200]
-                if not summary:
+                full_content = str(res.get("content") or "").strip()
+                if not full_content:
                     return
-                self.dossiers.record_run(goal_id, title=title, domain=domain, summary=summary)
+                summary = full_content[:1200]
+                # Parse dossier directives on FULL untruncated content BEFORE slicing for display!
+                self.dossiers.record_run(goal_id, title=title, domain=domain, summary=full_content)
+                ev = self._extract_turn_evidence(res, model_id=str(bg_model_id))
                 steps_used = int(res.get("steps") or 0)
                 needs_decision = (
-                    summary.upper().startswith("NEEDS_OWNER_DECISION:")
-                    or "NEEDS_OWNER_DECISION:" in summary.upper()
+                    full_content.upper().startswith("NEEDS_OWNER_DECISION:")
+                    or "NEEDS_OWNER_DECISION:" in full_content.upper()
                 )
                 looks_noop = bool(
                     re.search(
                         r"\b(?:read-only check complete|re-inspection passed|still intact|no writes made)\b",
-                        summary,
+                        full_content,
                         re.IGNORECASE,
                     )
                 )
+                # Only flag real blockers/errors (avoid false positives on "fixed the error", "0 errors", "no failed tests")
                 looks_blocked_or_error = bool(
                     re.search(
-                        r"\b(?:blocked|not found|does not exist|no such file|unable to|failed to|cannot proceed|missing path|permission denied|error:)\b",
+                        r"(?<!no\s)(?<!zero\s)(?<!0\s)(?<!without\s)(?<!fixed\s)(?<!fixed the\s)\b(?:blocked|cannot proceed|unable to|failed to|permission denied|missing path)\b",
                         summary,
                         re.IGNORECASE,
                     )
                 )
+                now_ts = time.time()
                 prev_cp = dict(goal.get("checkpoint") or {})
+                burst_ts = [
+                    float(ts) for ts in (prev_cp.get("burst_timestamps_24h") or [])
+                    if isinstance(ts, (int, float)) and (now_ts - float(ts)) < 86400.0
+                ]
+                burst_ts.append(now_ts)
                 overlap = text_overlap_ratio(notes, summary)
                 stagnant_streak = int(prev_cp.get("stagnant_streak") or 0)
-                if needs_decision or looks_blocked_or_error or (notes and overlap >= 0.55) or (looks_noop and steps_used <= 2):
+                readonly_no_progress = bool(ev.readonly_poll_only and not ev.artifacts)
+                if (
+                    needs_decision
+                    or looks_blocked_or_error
+                    or readonly_no_progress
+                    or (notes and overlap >= 0.55)
+                    or (looks_noop and steps_used <= 2)
+                ):
                     stagnant_streak += 1
                 else:
                     stagnant_streak = 0
+
+                backoff_s = (300.0, 900.0, 2700.0)[min(stagnant_streak - 1, 2)] if stagnant_streak > 0 else 0.0
+                next_eligible_at = (now_ts + backoff_s) if backoff_s > 0.0 else 0.0
 
                 if needs_decision or stagnant_streak >= 2:
                     if item_kind == "board_card" and goal.get("card_id"):
@@ -2179,13 +2308,16 @@ class ModularGatewayRuntime:
                             priority=int(goal.get("priority") or 2),
                             checkpoint={
                                 **prev_cp,
-                                "last_auto_at": time.time(),
+                                "last_auto_at": now_ts,
                                 "stagnant_streak": stagnant_streak,
+                                "next_eligible_at": next_eligible_at,
+                                "burst_timestamps_24h": burst_ts[-24:],
                                 "needs_owner_decision": True,
                                 "verdict": "needs_decision" if needs_decision else "stagnated_escalated",
                             },
                             notes=summary,
                         )
+                        self._on_goal_status_changed(goal.get("goal_id"), "paused")
                         try:
                             self.board.create_card(
                                 title=f"[Goal Needs Decision] {title[:140]}",
@@ -2224,21 +2356,33 @@ class ModularGatewayRuntime:
                     except Exception:  # noqa: BLE001
                         pass
                 else:
+                    fresh_goal = next(
+                        (x for x in self.learning.list_goals(status=None) if x.goal_id == goal.get("goal_id")),
+                        None,
+                    )
+                    effective_status = str(
+                        (fresh_goal.status if fresh_goal is not None else goal.get("status")) or "active"
+                    )
                     self.learning.upsert_goal(
                         goal_id=goal.get("goal_id"),
                         domain=domain,
                         title=title,
-                        status=str(goal.get("status") or "active"),
-                        priority=int(goal.get("priority") or 2),
+                        status=effective_status,
+                        priority=int((fresh_goal.priority if fresh_goal is not None else goal.get("priority")) or 2),
                         checkpoint={
                             **prev_cp,
-                            "last_auto_at": time.time(),
-                            "stagnant_streak": 0,
+                            "last_auto_at": now_ts,
+                            "stagnant_streak": stagnant_streak,
+                            "next_eligible_at": next_eligible_at,
+                            "burst_timestamps_24h": burst_ts[-24:],
                             "steps_used": steps_used,
+                            "mutating_tool_calls": ev.mutating_tool_calls,
                             "verdict": res.get("verdict"),
                         },
                         notes=summary,
                     )
+                    if effective_status in ("paused", "completed"):
+                        self._on_goal_status_changed(goal.get("goal_id"), effective_status)
                 self.initiative.record_action(
                     kind="goal_completed",
                     status="completed",
@@ -3221,18 +3365,56 @@ class ModularGatewayRuntime:
         re.IGNORECASE,
     )
 
+    def _has_live_ui(self) -> bool:
+        """True when Nexus/WebUI has an active SSE reader or polled /v1/approvals within the last 30s."""
+        return bool(
+            self.hub.has_waiters(recent_s=30.0)
+            or getattr(self.global_bus, "_subscribers", None)
+            or (self._last_ui_approval_poll_at > 0.0 and (time.monotonic() - self._last_ui_approval_poll_at) < 30.0)
+        )
+
+    def _note_ui_approval_poll(self) -> None:
+        self._last_ui_approval_poll_at = time.monotonic()
+
     def _standing_grant_auto_approves(self, proposal: Any) -> bool:
-        """True when an active owner Standing Grant covers a strictly non-destructive reversible dev/pull command."""
+        """True when owner allowlist, Full Access mode, or active Standing Grants authorize this action."""
         if self.governor.snapshot().get("estop_active"):
-            return False
-        if not self.authorized_grants.get_settings().owner_autonomy:
             return False
         tool_name = str(getattr(proposal, "tool_name", "") or "")
         tier = str(getattr(proposal, "tier", "") or "")
+        args = dict(getattr(proposal, "arguments", {}) or {})
+
+        # Hard non-overridable guard: catastrophic root/home wipes or secret stores NEVER auto-approve
+        if is_catastrophic_action(tool_name, args):
+            return False
+
+        # 1. Owner's explicit "Always allow" rules (`~/.jaeger/permission_rules.json`)
+        if self.permission_rules.matches(tool_name, args) is not None:
+            return True
+
+        # 2. Owner Full Access mode: PolicyEngine already hard-DENIED evasion/secret-store/untrusted actors;
+        #    auto-approve non-catastrophic local & fleet actions (keep external sends/publishing/spending gated).
+        if self._autonomy_mode == AutonomyMode.FULL_ACCESS and not is_external_effect_tool(tool_name, tier):
+            return True
+
+        # 3. Approve-for-me (`workspace_sandbox`): honor enabled owner Standing Grants for reversible dev/fleet work
+        if not self.authorized_grants.get_settings().owner_autonomy:
+            return False
+        if tool_name == "remote_exec" and self.authorized_grants.has_standing_grant("fleet_compute"):
+            cmd = str(args.get("command") or "").strip()
+            if cmd and not is_catastrophic_action(tool_name, args):
+                reason = shell_command_reason(cmd)
+                # Allow non-destructive fleet commands (including multi-line/quoted scripts that trip shlex)
+                if reason is None or "unparseable shell syntax" in reason:
+                    return True
+            return False
         if tool_name != "shell" or tier != "write_local":
             return False
-        cmd = str((getattr(proposal, "arguments", {}) or {}).get("command") or "").strip()
-        if not cmd or shell_command_reason(cmd) is not None:
+        cmd = str(args.get("command") or "").strip()
+        if not cmd:
+            return False
+        reason = shell_command_reason(cmd)
+        if reason is not None and "unparseable shell syntax" not in reason:
             return False
         if not self._STANDING_SAFE_DEV_CMD_RE.search(cmd):
             return False
@@ -3242,23 +3424,41 @@ class ModularGatewayRuntime:
         return False
 
     def _request_tool_approval(self, proposal: Any, verdict: Any) -> bool:
-        """Blocking gateway approval wait (hermes-agent tools/approval_gateway_wait.py pattern).
+        """Modern non-dropping approval gate (OpenMausBot / Claude Code pattern).
 
-        Checks enabled reversible owner Standing Grants first (so non-destructive local dev/model
-        pulls don't stall when the owner is away), otherwise emits `approval.requested` into the
-        active chat session and blocks until Approve/Deny/E-Stop/timeout.
+        1. Checks persistent Always-Allow rules, Full Access mode, and active Standing Grants first.
+        2. Routes both interactive AND background subagent approvals directly to Main Chat when a UI is attached.
+        3. Pushes `approval.requested` immediately over SSE and waits a real human window (300s) instead of 2s.
         """
         if self._standing_grant_auto_approves(proposal):
             return True
+        has_ui_listener = self._has_live_ui()
         turn_ctx = _ACTIVE_TURN_CONTEXT.get()
+        from_worker = False
         if turn_ctx is None:
-            return False
-        session_id, generation = turn_ctx
+            # Background specialist / autonomous worker: route to Main Chat if a live UI is present!
+            if not has_ui_listener:
+                return False
+            session_id = MAIN_CHAT_SESSION_ID
+            generation = 0
+            from_worker = True
+        else:
+            session_id, generation = turn_ctx
+            # If an internal agent session asks for approval while UI is live, surface it in Main Chat too
+            if session_id == AGENT_SESSION_ID and has_ui_listener:
+                session_id = MAIN_CHAT_SESSION_ID
+                generation = 0
+                from_worker = True
+
         tool_name = str(getattr(proposal, "tool_name", "tool") or "tool")
         args = dict(getattr(proposal, "arguments", {}) or {})
         preview = str(args.get("command") or args.get("path") or args.get("file_path") or args)[:280]
         reason = str(getattr(verdict, "reason", "Approval required") or "Approval required")
-        prompt_text = f"{reason}\nAction: {tool_name}({preview})"
+        prefix = "[Background worker] " if from_worker else ""
+        rule_pattern, rule_label = derive_permission_pattern(tool_name, args)
+        prompt_text = f"{prefix}{reason}\nAction: {tool_name}({preview})"
+        if session_id == MAIN_CHAT_SESSION_ID:
+            self.store.main_chat_session()
         row = self.store.create_approval(session_id, tool_name, prompt_text)
         aid = str(row["approval_id"])
 
@@ -3266,52 +3466,82 @@ class ModularGatewayRuntime:
         holder: list[str] = []
         with self._approval_waiters_lock:
             self._approval_waiters[aid] = (ev, holder)
+            self._approval_proposals[aid] = (tool_name, args)
 
-        self.hub.publish(
-            session_id,
-            "approval.requested",
-            {"approval_id": aid, "tool_name": tool_name, "prompt": prompt_text},
-            generation=generation,
-        )
-        self.global_bus.publish(
-            "approval.requested",
-            {"approval_id": aid, "session_id": session_id, "tool_name": tool_name, "prompt": prompt_text},
-        )
+        payload = {
+            "approval_id": aid,
+            "session_id": session_id,
+            "tool_name": tool_name,
+            "prompt": prompt_text,
+            "rule_pattern": rule_pattern,
+            "rule_label": rule_label,
+            "from_worker": from_worker,
+        }
+        try:
+            self.hub.publish(
+                session_id,
+                "approval.requested",
+                payload,
+                generation=generation,
+            )
+        except Exception:  # noqa: BLE001
+            try:
+                cur_gen = int(getattr(self.hub._stream, "current_generation", lambda _s: 0)(session_id) or 0)  # noqa: SLF001
+                self.hub.publish(session_id, "approval.requested", payload, generation=cur_gen)
+            except Exception:  # noqa: BLE001
+                pass
+        self.global_bus.publish("approval.requested", payload)
+
         env_timeout = os.environ.get("JAEGER_APPROVAL_TIMEOUT_S", "").strip()
         if env_timeout:
             timeout_s = max(0.5, float(env_timeout))
         else:
-            # When an interactive UI/SSE client is attached, wait up to 180s for the owner to click
-            # Approve/Deny. When running headless/unattended (cron, background, CLI with 0 SSE
-            # listeners), fail closed fast (2s) so the agent adapts instead of freezing for 3 minutes.
-            has_ui_listener = bool(
-                getattr(self.hub, "_subscribers", None)
-                or getattr(self.global_bus, "_subscribers", None)
-            )
-            timeout_s = 180.0 if has_ui_listener else 2.0
+            timeout_s = 300.0 if has_ui_listener else 2.5
         deadline = time.monotonic() + timeout_s
         mailbox = self.coordinator.get_active_mailbox(session_id)
         try:
             while time.monotonic() < deadline:
-                if mailbox is not None and mailbox.has_abort():
+                if not from_worker and mailbox is not None and mailbox.has_abort():
                     return False
                 if self.governor.snapshot().get("estop_active"):
                     return False
                 if ev.wait(timeout=0.5):
                     decision = holder[0] if holder else "denied"
-                    return decision in ("approve", "approved", "allow", "yes") and not (
-                        mailbox is not None and mailbox.has_abort())
+                    return decision in ("approve", "approved", "allow", "allow_always", "always", "yes") and not (
+                        not from_worker and mailbox is not None and mailbox.has_abort()
+                    )
             return False
         finally:
             with self._approval_waiters_lock:
                 self._approval_waiters.pop(aid, None)
+                self._approval_proposals.pop(aid, None)
             # Timeout and Stop invalidate an unanswered approval as well.
             if self.store.resolve_approval(aid, decision="deny", note="Approval window closed"):
                 self._notify_approval_resolved(aid, "denied", session_id)
 
     def _notify_approval_resolved(self, approval_id: str, decision: str, session_id: str = "") -> None:
-        """Wake any blocked tool call waiting on this approval, track Trust Ladder patterns, and publish SSE."""
-        if decision == "approved":
+        """Wake any blocked tool call waiting on this approval, save Always-Allow rule if chosen, and publish SSE."""
+        clean_dec = str(decision or "denied").strip().lower()
+        is_always = clean_dec in ("allow_always", "always")
+        is_approved = is_always or clean_dec in ("approve", "approved", "allow", "yes")
+        saved_rule: dict[str, Any] | None = None
+        if is_approved:
+            with self._approval_waiters_lock:
+                prop_info = self._approval_proposals.get(approval_id)
+            if is_always:
+                try:
+                    if prop_info is not None:
+                        t_name, t_args = prop_info
+                        saved_rule = self.permission_rules.add_rule(tool_name=t_name, arguments=t_args)
+                    else:
+                        rec = self.store.get_approval(approval_id) if hasattr(self.store, "get_approval") else None
+                        if isinstance(rec, Mapping):
+                            saved_rule = self.permission_rules.add_rule(
+                                tool_name=str(rec.get("tool_name") or "tool"),
+                                summary=str(rec.get("prompt") or "")[:140],
+                            )
+                except Exception:  # noqa: BLE001
+                    pass
             try:
                 rec = self.store.get_approval(approval_id) if hasattr(self.store, "get_approval") else None
                 if isinstance(rec, Mapping):
@@ -3328,20 +3558,29 @@ class ModularGatewayRuntime:
             if entry is not None:
                 ev, holder = entry
                 if not holder:
-                    holder.append(decision.lower())
+                    holder.append("approved" if is_approved else "denied")
                 ev.set()
+        resolved_payload: dict[str, Any] = {
+            "approval_id": approval_id,
+            "decision": "approved" if is_approved else "denied",
+            "always": is_always,
+        }
+        if saved_rule:
+            resolved_payload["rule"] = saved_rule
         if session_id:
             try:
+                cur_gen = int(getattr(self.hub._stream, "current_generation", lambda _s: 0)(session_id) or 0)  # noqa: SLF001
                 self.hub.publish(
                     session_id,
                     "approval.resolved",
-                    {"approval_id": approval_id, "decision": decision},
+                    resolved_payload,
+                    generation=cur_gen,
                 )
             except Exception:  # noqa: BLE001
                 pass
         self.global_bus.publish(
             "approval.resolved",
-            {"approval_id": approval_id, "session_id": session_id, "decision": decision},
+            {**resolved_payload, "session_id": session_id},
         )
 
     def _live_runtime_signature(self) -> dict[str, Any]:
@@ -4363,6 +4602,23 @@ class ModularGatewayRuntime:
             read_only=True,
             source="jaeger-business",
         )
+        def _persistent_goals_tool(args: Mapping[str, Any]) -> Any:
+            if args["mode"] == "list":
+                return [g.to_dict() for g in self.learning.list_goals(domain=args.get("domain"), status=args.get("status"))]
+            goal_rec = self.learning.upsert_goal(
+                goal_id=args.get("goal_id"),
+                domain=str(args.get("domain") or "general"),
+                title=str(args.get("title") or "New Goal"),
+                status=str(args.get("status") or "active"),
+                priority=int(args.get("priority") or 2),
+                notes=str(args.get("notes") or ""),
+            )
+            cascade = self._on_goal_status_changed(goal_rec.goal_id, goal_rec.status)
+            out = goal_rec.to_dict()
+            if cascade["cancelled_check_backs"] or cascade["cancelled_assignments"]:
+                out["cascade_cancelled"] = cascade
+            return out
+
         _reg(
             "persistent_goals",
             "List or upsert durable multi-day goals across general, engineering, personal, youtube, business, or minecraft domains. Use this whenever the owner starts an ongoing multi-step project or asks you to work autonomously.",
@@ -4379,18 +4635,7 @@ class ModularGatewayRuntime:
                 },
                 "required": ["mode"],
             },
-            lambda args: (
-                [g.to_dict() for g in self.learning.list_goals(domain=args.get("domain"), status=args.get("status"))]
-                if args["mode"] == "list"
-                else self.learning.upsert_goal(
-                    goal_id=args.get("goal_id"),
-                    domain=str(args.get("domain") or "general"),
-                    title=str(args.get("title") or "New Goal"),
-                    status=str(args.get("status") or "active"),
-                    priority=int(args.get("priority") or 2),
-                    notes=str(args.get("notes") or ""),
-                ).to_dict()
-            ),
+            _persistent_goals_tool,
             read_only=False,
             source="jaeger-memory",
         )
@@ -4668,26 +4913,34 @@ class ModularGatewayRuntime:
             read_only=False,
             source="jaeger-orchestration",
         )
+        def _schedule_check_back_tool(args: Mapping[str, Any]) -> dict[str, Any]:
+            try:
+                cb = self.check_backs.schedule(
+                    when=str(args["when"]),
+                    note=str(args["note"]),
+                    if_condition=str(args.get("if_condition") or ""),
+                    goal_id=str(args.get("goal_id") or ""),
+                    dedupe_key=str(args.get("dedupe_key") or ""),
+                )
+                return {"ok": True, "check_back": cb.to_dict()}
+            except ValueError as exc:
+                return {"ok": False, "error": str(exc)}
+
         _reg(
             "check_back",
-            "Schedule a lightweight one-shot delayed check-back (e.g. 'in 10 minutes', 'in 2 hours', 'tomorrow 9am') for long renders, builds, or replies without spinning an LLM loop.",
+            "Schedule a lightweight one-shot delayed check-back (e.g. 'in 10 minutes', 'in 2 hours', 'tomorrow 9am') for long renders, builds, or replies without spinning an LLM loop. Always pass goal_id/dedupe_key when polling a goal or job.",
             {
                 "type": "object",
                 "properties": {
                     "when": {"type": "string", "description": "Natural time like 'in 10 minutes', 'in 2 hours', 'tomorrow 9am', or ISO timestamp."},
                     "note": {"type": "string", "description": "Exact thing/job/command to check when due."},
                     "if_condition": {"type": "string", "description": "Optional condition."},
+                    "goal_id": {"type": "string", "description": "Optional parent goal_id so pausing/completing the goal auto-cancels this check-back."},
+                    "dedupe_key": {"type": "string", "description": "Optional stable target key (e.g. 'comfyui:8188:smoke') to collapse repeated polls."},
                 },
                 "required": ["when", "note"],
             },
-            lambda args: {
-                "ok": True,
-                "check_back": self.check_backs.schedule(
-                    when=str(args["when"]),
-                    note=str(args["note"]),
-                    if_condition=str(args.get("if_condition") or ""),
-                ).to_dict(),
-            },
+            _schedule_check_back_tool,
             read_only=False,
             source="jaeger-orchestration",
         )
@@ -10149,6 +10402,7 @@ class ModularGatewayRuntime:
             vision_buffer=self.vision,
             memory_store=self.memory,
             learning_store=self.learning,
+            on_goal_status_change=self._on_goal_status_changed,
             work_reminders_reader=self._apple_reminders_tool if sys.platform == "darwin" and not self.portable_core else None,
             wiki_store=self.wiki,
             skills_provider=self._discover_skills,
@@ -10188,6 +10442,9 @@ class ModularGatewayRuntime:
             autonomy_subagents_handler=self._autonomy_subagents_http,
             board_dispatcher=self.board_dispatcher,
             on_approval_resolved=self._notify_approval_resolved,
+            on_approvals_polled=self._note_ui_approval_poll,
+            permission_rules_getter=self.permission_rules.list_rules,
+            permission_rule_deleter=self.permission_rules.remove_rule,
         )
 
     def close(self) -> None:

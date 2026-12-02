@@ -2139,7 +2139,7 @@ class GatewayStore:
         self, approval_id: str, *, decision: str, note: str = "", allow_schedule_approval: bool = False,
     ) -> dict[str, Any] | None:
         now = time.time()
-        status = "approved" if decision.lower() in ("approve", "approved", "allow", "yes") else "denied"
+        status = "approved" if decision.lower() in ("approve", "approved", "allow", "allow_always", "always", "yes") else "denied"
         with self._lock, self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(

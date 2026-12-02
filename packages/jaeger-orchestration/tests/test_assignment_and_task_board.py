@@ -208,3 +208,92 @@ def test_check_back_store_and_bot_roster(tmp_path: Path) -> None:
     custom = roster.upsert(name="Video Engineer", specialty="Wan 2.1 and LTX-2.5 pipelines")
     assert custom.bot_id == "video-engineer"
     assert roster.get("video-engineer") is not None
+
+
+def test_check_back_semantic_dedupe_chain_cap_backoff_and_goal_cancel(tmp_path: Path) -> None:
+    now = 1_800_000_000.0
+    cb = CheckBackStore(tmp_path)
+
+    # Rephrased polls against the same ComfyUI endpoint collapse onto ONE pending check-back
+    c1 = cb.schedule(
+        when="in 2 minutes",
+        note="Poll http://127.0.0.1:8188/history/26d94616-5702-4949-a1a1-45b783779dc2 pending #257",
+        goal_id="aether_video_build",
+        now=now,
+    )
+    c2 = cb.schedule(
+        when="in 3 minutes",
+        note="Re-poll http://127.0.0.1:8188/history/7417b046-4db8-4933-bc1e-0ee9fa13c51d pending #258, #261",
+        goal_id="aether_video_build",
+        now=now + 5.0,
+    )
+    assert c2.check_id == c1.check_id
+    assert len(cb.list_items(status="pending")) == 1
+
+    # Chain cap + exponential backoff: firing 3 times (max_attempts=3) blocks the 4th re-schedule
+    t = now
+    for attempt_idx in range(1, 4):
+        item = cb.schedule(
+            when="in 1 minute",
+            note=f"Poll http://127.0.0.1:8188/queue attempt {attempt_idx}",
+            goal_id="g_cap",
+            max_attempts=3,
+            now=t,
+        )
+        assert item.attempt == attempt_idx
+        if attempt_idx == 2:
+            assert item.due_at >= t + 300.0  # >= 5m backoff floor
+        if attempt_idx == 3:
+            assert item.due_at >= t + 900.0  # >= 15m backoff floor
+        t = item.due_at + 1.0
+        fired = cb.claim_due(now=t, limit=5)
+        assert any(f.check_id == item.check_id for f in fired)
+
+    with pytest.raises(ValueError, match="chain cap reached"):
+        cb.schedule(
+            when="in 1 minute",
+            note="Poll http://127.0.0.1:8188/queue attempt 4",
+            goal_id="g_cap",
+            max_attempts=3,
+            now=t + 1.0,
+        )
+
+    # Goal cascade cancellation cancels all pending check-backs for that goal
+    cb.schedule(when="in 10 minutes", note="Watch rack render", goal_id="g_stop", now=t)
+    assert cb.cancel_for_goal("g_stop") == 1
+    assert cb.cancel_for_goal("g_stop") == 0
+
+
+def test_assignment_runtime_readonly_poll_stall_and_goal_cancel(tmp_path: Path) -> None:
+    rt = AssignmentRuntime(tmp_path, max_continuations=5)
+    a = rt.enqueue(assignee="ops", title="Poll dead queue", brief="curl queue", goal_id="g_poll")["assignment"]
+
+    # Two read-only polling continuations stall even though ok_tool_calls > 0
+    rt.start_execution(a["assignment_id"])
+    r1 = rt.record_execution_end(
+        a["assignment_id"],
+        verdict="budget_exhausted",
+        content="Queue still running #56",
+        evidence=TurnEvidence(ok_tool_calls=6, mutating_tool_calls=0, readonly_poll_only=True, steps=10),
+        hit_step_cap=True,
+    )
+    assert r1["assignment"]["status"] == "queued"
+    assert r1["assignment"]["no_progress_streak"] == 1
+
+    rt.start_execution(a["assignment_id"])
+    r2 = rt.record_execution_end(
+        a["assignment_id"],
+        verdict="budget_exhausted",
+        content="Queue still running #56",
+        evidence=TurnEvidence(ok_tool_calls=6, mutating_tool_calls=0, readonly_poll_only=True, steps=10),
+        hit_step_cap=True,
+    )
+    assert r2["assignment"]["status"] == "failed"
+    assert r2["assignment"]["outcome"] == "stalled"
+    assert "read-only polling" in r2["assignment"]["outcome_detail"]
+
+    # cancel_for_goal cancels active queued assignments linked to a goal
+    q = rt.enqueue(assignee="coder", title="Queued work", brief="Do thing", goal_id="g_cancel")["assignment"]
+    cancelled = rt.cancel_for_goal("g_cancel", reason="Goal paused")
+    assert q["assignment_id"] in cancelled
+    assert rt.get(q["assignment_id"]).status == "cancelled"
