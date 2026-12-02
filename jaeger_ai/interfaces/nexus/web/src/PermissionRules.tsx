@@ -3,8 +3,10 @@ import { RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
 
 type PermissionRule = {
   rule_id: string;
-  tool: string;
+  tool_name?: string;
+  tool?: string;
   pattern: string;
+  label?: string;
   note?: string;
   created_at?: number;
 };
@@ -90,12 +92,12 @@ export function PermissionRules() {
               <div key={rule.rule_id} className="perm-rule-row">
                 <div className="perm-rule-main">
                   <div className="perm-rule-top">
-                    <span className="perm-tool-badge">{rule.tool}</span>
+                    <span className="perm-tool-badge">{rule.tool_name || rule.tool || 'tool'}</span>
                     <code className="perm-pattern">{rule.pattern}</code>
                   </div>
                   <div className="perm-rule-meta">
                     <span>Saved {fmtDate(rule.created_at)}</span>
-                    {rule.note ? <span>· {rule.note}</span> : null}
+                    {rule.label || rule.note ? <span>· {rule.label || rule.note}</span> : null}
                   </div>
                 </div>
                 <button
