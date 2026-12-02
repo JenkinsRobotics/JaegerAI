@@ -1,6 +1,16 @@
 import {describe, it, expect} from 'vitest';
-import {extendSections, productPage, enginePages} from './registry';
+import {extendSections, productPage, productURL, enginePages} from './registry';
 describe('JaegerAI composition', () => {
+  it('opens the new live Office, assignments and logs without the old shell', () => {
+    for (const [id, view] of [['ai-office','office'],['ai-assignments','assignments'],['ai-logs','logs']]) {
+      const url = new URL(productURL(id, 'dark'), location.origin);
+      expect(url.pathname).toBe('/experience/');
+      expect(url.searchParams.get('view')).toBe(view);
+      expect(url.searchParams.get('foundation')).toBe('1');
+    }
+    expect(productPage('ai-roster').path).toBe('/office');
+    expect(enginePages.integrations).toBeUndefined(); // Native 1.6 messaging remains configurable.
+  });
   it('retains every foundation section and adds Office and Studio', () => {
     const base=['chat','space','customize','animatronics','robot','settings'].map(id=>({id,title:id,icon:'folder',items:[{id:id+'-original',label:id,icon:'folder'}]}));
     const extended=extendSections(base);

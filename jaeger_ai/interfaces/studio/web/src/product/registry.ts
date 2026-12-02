@@ -1,8 +1,11 @@
-/** JaegerAI additions. Every Agent 1.5.1 route remains in the base navigation. */
+/** JaegerAI additions. Every Agent 1.6.0 route remains in the base navigation. */
 import type {ShellSection} from '../app-shell/AppShell';
 
 export const productPages = {
-  'ai-office': {title: 'Office', path: '/office'},
+  'ai-office': {title: 'Live Office', path: '/experience/?view=office'},
+  'ai-assignments': {title: 'Assignments & autonomy', path: '/experience/?view=assignments'},
+  'ai-logs': {title: 'Agent logs', path: '/experience/?view=logs'},
+  'ai-roster': {title: 'Team & budgets', path: '/office'},
   'ai-agents': {title: 'Default agents & characters', path: '/characters'},
   'ai-work': {title: 'Projects & workflows', path: '/tasks'},
   'ai-goals': {title: 'Persistent goals', path: '/goals'},
@@ -34,7 +37,7 @@ export function extendSections(base: ShellSection[]): ShellSection[] {
   add('customize',[item('ai-integrations','plug','JaegerAI Gateway'),item('ai-tools','wrench','JaegerAI Gateway'),item('ai-skills','sparkles','JaegerAI Gateway')]);
   add('robot',[item('ai-droid','hardware')]);
   add('settings',[item('ai-settings','settings','JaegerAI'),item('ai-models','hardware','JaegerAI'),item('ai-integrations','plug','JaegerAI')].map(row=>({...row,id:row.id+'-settings'})));
-  sections.splice(2,0,{id:'office',title:'Office',icon:'workflow',items:[item('ai-office','workflow'),item('ai-agents','character')]});
+  sections.splice(2,0,{id:'office',title:'Office',icon:'workflow',items:[item('ai-office','workflow'),item('ai-assignments','tasks'),item('ai-logs','history'),item('ai-roster','brain'),item('ai-agents','character')]});
   const at = sections.findIndex(s=>s.id==='animatronics');
   sections.splice(at,0,{id:'studio',title:'Studio',icon:'film',divider:true,items:[item('ai-feed','history'),item('ai-creator','film'),item('ai-youtube','play'),item('ai-studio','edit'),item('ai-media','folder')]});
   return sections;
@@ -50,6 +53,15 @@ export function productPage(id: string) {
 /** Engine-owned screens use JaegerAI's authoritative controls under the same shell. */
 export const enginePages: Record<string, ProductPageId> = {
   models: 'ai-models', 'runtime-settings': 'ai-models', credentials: 'ai-models',
-  integrations: 'ai-integrations', skills: 'ai-skills',
-  helpers: 'ai-office', subagents: 'ai-office', cadence: 'ai-work',
+  skills: 'ai-skills',
+  helpers: 'ai-assignments', subagents: 'ai-office',
 };
+
+export function productURL(page: string, theme: string) {
+  const feature = productPage(page);
+  const url = new URL(feature.path.startsWith('/experience/') ? feature.path : '/ai' + feature.path, location.origin);
+  url.searchParams.set('nexus', '1');
+  url.searchParams.set('foundation', '1');
+  url.searchParams.set('theme', theme);
+  return url.pathname + url.search;
+}

@@ -1,12 +1,11 @@
 import { useState } from "react";
 import { api } from "../api";
-import { ReplyMarkdown } from "../ReplyMarkdown";
 import { CardEditor, ProjectIntake } from "./CardEditor";
-import { TaskReceipt } from "./TaskReceipt";
+import { BoardDetails } from "./BoardDetails";
+import { categoryNames } from "./categories";
 import {
   columns,
   running,
-  when,
   type Card,
   type Work,
   type BoardData,
@@ -31,12 +30,17 @@ export function WorkBoard({
     [filter, setFilter] = useState("all"),
     [find, setFind] = useState("");
   const [selected, setSelected] = useState(""),
+    [category, setCategory] = useState("all"),
     [editing, setEditing] = useState<Partial<Card> | null>(null),
     [project, setProject] = useState(false);
   const end = new Date();
   end.setHours(23, 59, 59, 999);
-  const cards = data.cards.filter(
+  const allItems = data.items || data.cards;
+  const cards = allItems.filter(
     (c) =>
+      (category === "all" ||
+        (c.category || (c.source === "deepthink" ? "deepthink" : "board")) ===
+          category) &&
       (filter === "all" ||
         (filter === "today"
           ? c.column !== "done" &&
@@ -47,8 +51,10 @@ export function WorkBoard({
         .toLowerCase()
         .includes(find.toLowerCase()),
   );
-  const card = data.cards.find((c) => c.id === selected),
-    task = card && work.tasks.find((t) => t.id === card.request_id);
+  const card = allItems.find((c) => c.id === selected),
+    task =
+      card &&
+      (card.receipt || work.tasks.find((t) => t.id === card.request_id));
   const active = (c: Card) =>
     !!c.request_id &&
     work.tasks.some(
@@ -76,13 +82,14 @@ export function WorkBoard({
         setEditing(null);
         setProject(false);
       }}
-      draggable={!busy && !active(c) && c.source !== "deepthink"}
+      draggable={!busy && !c.readonly && !active(c) && c.source !== "deepthink"}
       onDragStart={(e) =>
         e.dataTransfer.setData("application/x-jaeger-card", c.id)
       }
     >
       <span className="board-tile-title">{c.title}</span>
       <small>
+        {c.category ? `${categoryNames[c.category] || c.category} · ` : ""}
         {c.priority === "high" ? "High priority · " : ""}
         {c.source === "deepthink"
           ? "Deep Think proposal"
@@ -134,6 +141,21 @@ export function WorkBoard({
         </button>
       </div>
       <div className="work-filters">
+        <label>
+          Work type{" "}
+          <select
+            aria-label="Work type"
+            value={category}
+            onChange={(e) => setCategory(e.target.value)}
+          >
+            <option value="all">All work</option>
+            {Object.entries(categoryNames).map(([id, label]) => (
+              <option key={id} value={id}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
         <div role="group" aria-label="Filter board">
           {[
             ["all", "All work"],
@@ -170,7 +192,8 @@ export function WorkBoard({
       <p className="workspace-note">
         {data.cards.length} cards ·{" "}
         {data.cards.filter((c) => c.review_required).length} awaiting review.
-        Moving a card plans work; Assign task starts the agent.
+        Assign task starts work now. Automatic pickup only runs enabled cards in
+        Next.
       </p>
       {editing && (
         <CardEditor
@@ -224,107 +247,25 @@ export function WorkBoard({
           )}
         </div>
       )}
-      {!data.cards.length && (
+      <p className="workspace-note">
+        Goals, board cards, Deep Think, schedules and active work share this
+        view. Run history includes the latest 500 receipts. Each item keeps its
+        original controls and source.
+      </p>
+      {!allItems.length && (
         <p className="workspace-note">
           Capture an idea in Inbox, move planned work to Next, then assign it to
           the primary agent.
         </p>
       )}
       {card && !editing && !project && (
-        <section className="board-detail" aria-label="Selected card">
-          <header className="workspace-actions">
-            <h3>{card.title}</h3>
-            <button onClick={() => setSelected("")}>Close details</button>
-          </header>
-          <p className="work-prompt">
-            {card.description || "No instructions added."}
-          </p>
-          {card.notes && <p className="work-prompt">{card.notes}</p>}
-          <small>
-            {card.source} · Updated {when(card.updated_at)} · {card.attempts}{" "}
-            assigned runs
-          </small>
-          {card.source === "deepthink" ? (
-            <a href="#proposals">Review in Proposals</a>
-          ) : (
-            <div className="workspace-actions">
-              <label>
-                Column{" "}
-                <select
-                  aria-label="Move card to"
-                  value={card.column}
-                  disabled={busy || active(card)}
-                  onChange={(e) => move(card.id, e.target.value)}
-                >
-                  {columns.map(([id, label]) => (
-                    <option key={id} value={id}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <button
-                disabled={busy || active(card)}
-                onClick={() => setEditing(card)}
-              >
-                Edit card
-              </button>
-              <button
-                disabled={
-                  busy ||
-                  active(card) ||
-                  card.column === "done" ||
-                  !["ready", "working"].includes(work.state.status)
-                }
-                onClick={() =>
-                  void act(async () => {
-                    await api("/api/work/cards/run", {
-                      id: card.id,
-                      session: work.state.session,
-                    });
-                    await refresh();
-                  })
-                }
-              >
-                Assign task
-              </button>
-              <button
-                disabled={busy || active(card)}
-                onClick={() => {
-                  if (
-                    window.confirm(
-                      `Delete “${card.title}”? Task receipts will be kept.`,
-                    )
-                  )
-                    void act(async () => {
-                      await api("/api/work/cards/delete", { id: card.id });
-                      setSelected("");
-                      await refresh();
-                    });
-                }}
-              >
-                Delete card
-              </button>
-            </div>
-          )}
-          {card.review_required && (
-            <p className="workspace-feedback">
-              The run ended. Review its result, then move the card to Done or
-              Next.
-            </p>
-          )}
-          {task ? (
-            <TaskReceipt {...{ task, work, busy, act, refresh }} />
-          ) : card.result ? (
-            <ReplyMarkdown text={card.result} streaming={false} />
-          ) : (
-            <p className="workspace-note">
-              {card.request_id
-                ? "Task receipt is outside recent history. The saved card result will appear when available."
-                : "No agent task has been assigned to this card."}
-            </p>
-          )}
-        </section>
+        <BoardDetails
+          {...{ card, task, work, busy, act, refresh, move }}
+          reviews={data.reviews}
+          active={active(card)}
+          onClose={() => setSelected("")}
+          onEdit={() => setEditing(card)}
+        />
       )}
     </section>
   );

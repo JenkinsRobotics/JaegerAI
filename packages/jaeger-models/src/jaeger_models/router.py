@@ -342,7 +342,7 @@ class JevRoutedModel:
         has_tools = bool(kwargs.get("tools"))
 
         prompt_text = self._extract_last_user_prompt(messages)
-        route_key = (prompt_text, task_kind, sensitive, force_cloud, force_local, complexity)
+        route_key = (prompt_text, task_kind, sensitive, force_cloud, force_local, complexity, is_autonomous, has_tools)
 
         # Lightweight local models handle quick non-tool responses (and fail-closed sensitive turns),
         # while cloud models handle tool orchestration, autonomous workers, and multi-turn chats so

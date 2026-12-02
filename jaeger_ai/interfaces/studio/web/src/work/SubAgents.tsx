@@ -48,7 +48,7 @@ export function SubAgents({
       <div className="workspace-actions">
         <p className="workspace-note">
           {work.helpers_enabled
-            ? "The primary agent creates temporary, read-only helpers for delegated work."
+            ? "The primary agent creates bounded helpers for research and isolated file work."
             : "Sub-agents are disabled in this runtime."}
         </p>
         <a href="#helpers">Sub-agent settings</a>
@@ -81,7 +81,8 @@ export function SubAgents({
               : "No matching sub-agent assignments"}
           </h3>
           <p>
-            Ask the primary agent to delegate a research or reading task. Its
+            Ask the primary agent to delegate a research or build task. Enable
+            isolated worker files in Sub-agent settings for build tasks. Its
             helpers appear here as they are created.
           </p>
           <a href="#tasks">Assign work to the primary agent</a>

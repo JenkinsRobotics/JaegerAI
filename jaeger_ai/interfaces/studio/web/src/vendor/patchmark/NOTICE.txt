@@ -1,0 +1,3 @@
+Patchmark from Jenkins Robotics JaegerAI v1.0.5, commit 822a3437d4bb908af27959e53a7a5e92ffa0a2b6.
+Source: packages/jaeger-ui-kit/src/patchmark. Apache-2.0.
+Copied without modification so the standalone Agent bundle needs no JaegerAI checkout.

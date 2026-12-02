@@ -26,6 +26,36 @@ export function useConnections({
       setOriginal(settings.integrations);
     }
   }, [settings.integrations]); // preserve an unsaved edit across polling
+  useEffect(() => {
+    let active = true;
+    const timer = window.setInterval(() => {
+      void api<Connection[]>("/api/integrations")
+        .then((rows) => {
+          if (active) setHealth(rows);
+        })
+        .catch(() => {
+          if (active)
+            setHealth((rows) =>
+              rows.map((c) => ({
+                ...c,
+                connected: false,
+                error: "Connection status unavailable",
+                listener: c.listener
+                  ? {
+                      ...c.listener,
+                      state: "Connection lost",
+                      error: "Could not refresh listener status",
+                    }
+                  : undefined,
+              })),
+            );
+        });
+    }, 4000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
   const dirty = JSON.stringify(draft) !== JSON.stringify(original);
   const run = (fn: () => Promise<void>, message: string) =>
     act(async () => {
@@ -64,6 +94,9 @@ export function useConnections({
         enabled: false,
         allowed_tools: [],
         allowed_channels: [],
+        allowed_users: [],
+        receive_messages: false,
+        remote_tools: false,
         allowed_targets: p.allowed_targets || [],
         allowed_services: [],
         timeout_s: 20,

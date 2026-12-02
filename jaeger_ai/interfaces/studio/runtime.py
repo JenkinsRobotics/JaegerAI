@@ -14,6 +14,8 @@ from urllib.parse import quote
 import uuid
 
 from jaeger_agent.core.contracts import TurnResult
+from jaeger_agent.core.runtime_store import TASK_CONTEXT
+from .checkpoints import GatewayCheckpoint, continuation_evidence
 
 from .gateway import Gateway, GatewayError
 
@@ -80,9 +82,10 @@ class GatewayRuntime:
         cancelled = threading.Event()
         with self.lock:
             self.cancellations[session_key] = cancelled
-        request_id = uuid.uuid4().hex
+        request_id = (TASK_CONTEXT.get() or {}).get('id') or uuid.uuid4().hex
         result = TurnResult(outcome="failed", error="Gateway stream ended before a result")
         try:
+            checkpoint = GatewayCheckpoint(self.store, request_id, text)
             session = self.sessions.resolve(session_key)
             path = "/v1/sessions/" + quote(session, safe="")
             payload = {"prompt": text, "request_id": request_id, "multitask_strategy": "enqueue",
@@ -92,6 +95,9 @@ class GatewayRuntime:
                 controls['model'] = self.config.get('model', '')
             if system_prompt:
                 controls['system_prompt'] = '\n\n'.join(filter(None, [controls.get('system_prompt'), system_prompt]))
+            evidence = continuation_evidence(self.store, session_key)
+            if evidence:
+                controls['system_prompt'] = controls.get('system_prompt', '')[:24000] + evidence
             if controls.get('max_iterations') == 100:
                 controls.pop('max_iterations')
             if controls.get('max_tool_calls') == 256:
@@ -124,6 +130,7 @@ class GatewayRuntime:
                         # Ignore replayed history and other clients' work in the same session.
                         if rid != request_id:
                             continue
+                        checkpoint.event(event, data)
                         failures = 0
                         if event == "text.delta" and on_delta:
                             on_delta(data.get("delta", ""))

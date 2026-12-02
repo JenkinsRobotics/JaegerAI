@@ -1,0 +1,43 @@
+import { test, expect } from '@playwright/test';
+
+test('the full foundation drives Gateway tool work and retains inline activity after reload', async ({page}) => {
+  await page.goto('/#chat');
+  await expect(page.getByRole('status').filter({hasText:'Ready'})).toBeVisible({timeout: 30000});
+  await page.getByLabel('Message the agent').fill('Create release-evidence.txt with the release check result');
+  await page.getByLabel('Message the agent').press('Enter');
+  await expect(page.locator('.msg.assistant').filter({hasText: 'Created release-evidence.txt'})).toBeVisible({timeout: 30000});
+  await expect(page.locator('.inline-activity')).toContainText('1 tool call');
+  await page.reload();
+  await expect(page.locator('.inline-activity')).toContainText('1 tool call');
+  const state = await (await page.request.get('/api/state')).json();
+  expect(state.foundation_version).toBe('1.6.0');
+  expect(state.product_version).toBe('1.0.6');
+});
+
+for (const [name, width, height] of [['desktop',1440,980],['tablet',820,1180],['phone',390,844]] as const) {
+  test(`${name}: Office, assignments, logs and the foundation controls stay usable`, async ({page}) => {
+    await page.setViewportSize({width, height});
+    const errors: string[] = [];
+    page.on('pageerror', e => errors.push(e.message));
+    for (const [route, text] of [['ai-office','Live Office'],['ai-assignments','Assignments & autonomy'],['ai-logs','Agent logs']]) {
+      await page.goto('/#' + route);
+      const frame = page.frameLocator(`iframe[title="${text}"]`);
+      await expect(frame.locator('.foundation-view')).toBeVisible();
+      await expect(frame.locator('body')).not.toContainText('Opening');
+      await expect.poll(async () => page.frames()[1]?.evaluate(() => document.body.innerText.length) || 0).toBeGreaterThan(100);
+      const overflow = await frame.locator('body').evaluate(el => el.scrollWidth > innerWidth + 2);
+      expect(overflow, route + ' overflows horizontally').toBe(false);
+      if (route === 'ai-office') {
+        await expect(frame.locator('img').first()).toBeVisible();
+        await expect.poll(async () => frame.locator('img').first().evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+        await page.screenshot({path: `/tmp/jaeger-ai-1.0.6-office-${name}.png`});
+      }
+    }
+    for (const route of ['board','efficiency','integrations','preferences','permissions','avatars','character']) {
+      await page.goto('/#' + route);
+      await expect(page.locator('.nx-main')).toBeVisible();
+      expect(await page.locator('body').evaluate(el => el.scrollWidth > innerWidth + 2), route).toBe(false);
+    }
+    expect(errors).toEqual([]);
+  });
+}

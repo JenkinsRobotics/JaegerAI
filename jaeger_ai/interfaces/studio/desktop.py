@@ -10,6 +10,7 @@ def run(args):
         'ai-creator', 'ai-youtube', 'ai-studio', 'ai-media', 'ai-memory', 'ai-models',
         'ai-tools', 'ai-skills', 'ai-integrations', 'ai-droid', 'ai-chat', 'ai-settings',
         'ai-settings-settings', 'ai-models-settings', 'ai-integrations-settings',
+        'ai-assignments', 'ai-logs', 'ai-roster',
     })
     if sys.platform == 'darwin':
         from .native import install_product_menu

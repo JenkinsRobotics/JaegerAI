@@ -19,6 +19,8 @@ import { ChatWelcome } from "./chat/ChatWelcome";
 import { BodySession } from "./robot/BodySession";
 import type { Config as BodyConfig } from "./robot/agent";
 import { LiveWork } from "./chat/LiveWork";
+import { InlineActivity } from './chat/InlineActivity';
+import { Efficiency } from './work/Efficiency';
 import { ChatTabs } from "./ChatTabs";
 import { ContextMenu, ContextRing, contextUsed } from "./ContextMenu";
 import { ConversationHistory, type ConversationSummary } from "./ConversationHistory";
@@ -275,6 +277,7 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
               <div key={t.id} className="exchange">
                 <div className="msg user">{t.user}</div>
                 <div className="user-actions"><MessageActions text={t.user} onEdit={() => { setDraft(t.user); setEditing(true); document.querySelector<HTMLTextAreaElement>('.composer textarea')?.focus(); }} /></div>
+                {settings?.app?.show_chat_activity && <InlineActivity events={feed} requestId={t.request_id}/>}
                 <div className="msg assistant">
                   <ReplyMarkdown text={t.answer || t.error || "Turn ended without a spoken reply."} streaming={false} />
                   <GatewayMedia items={t.media || []} />
@@ -286,6 +289,7 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
             {pending && (
               <div className="exchange">
                 <div className="msg user">{pending.user}</div>
+                {settings?.app?.show_chat_activity && <InlineActivity events={feed} requestId={pending.id}/>}
                 <div className="msg assistant">
                   {pending.answer && <ReplyMarkdown text={pending.answer} streaming />}
                 </div>
@@ -314,6 +318,7 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
       ]} />;
     })();
   if (page === "workspace") content = <Panes id="workspace" panes={[{ id: "workspace", title: "Workspace", content: <Workspace tick={`${state.status}${state.queued}`} /> }]} />;
+  if (page === 'efficiency') content = <Efficiency/>;
 
   if (page === "tasks") content = <Panes id="tasks" panes={[{ id: "tasks", title: "Tasks", content: <Workspace key="tasks" tick={`${state.status}${state.queued}`} initialTab="tasks" /> }]} />;
   if (page === "board" || page === "subagents" || page === "cadence" || page === "proposals") content = <WorkCenter view={page} tick={`${state.status}${state.queued}`} />;
@@ -328,8 +333,12 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
   if (isSettingsRoute(route)) content = <SettingsSurface>{content}</SettingsSurface>;
   const sections = extendSections(buildSections((close, floating) => <ConversationHistory conversations={conversations} selected={state.session} busy={chatBusy} floating={floating} onChanged={setConversations}
     onSelect={id => { close(); void changeChat(id); }} onNew={() => { close(); void changeChat(); }} onClose={close} />));
-  if (page in enginePages) content = <ProductPage page={enginePages[page]} theme={settings?.app?.theme} />;
-  if (page in productTitles) content = <ProductPage page={page} theme={settings?.app?.theme} />;
+  const navigateProduct = (target: string, text?: string) => {
+    if (text) setDraft(draftRef.current ? draftRef.current + '\n\n' + text : text);
+    setPage(target);
+  };
+  if (page in enginePages) content = <ProductPage page={enginePages[page]} theme={settings?.app?.theme} onNavigate={navigateProduct} />;
+  if (page in productTitles) content = <ProductPage page={page} theme={settings?.app?.theme} onNavigate={navigateProduct} />;
   const brand = { name: "Jaeger", suffix: "AI", mark: `/api/identity/app.png?icon=${settings?.appearance.app_icon || "legacy"}` };
   const newChat = () => { if (!chatBusy) void changeChat(); };
   useEffect(() => {

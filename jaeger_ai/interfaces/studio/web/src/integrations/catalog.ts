@@ -41,11 +41,15 @@ export function rows(
       transport: c.transport || "streamable_http",
       status: dirty
         ? "Unsaved changes"
-        : h?.error
-          ? "Connection failed"
-          : h?.connected
-            ? "Tested successfully"
-            : "Not tested",
+        : c.enabled && c.receive_messages && h?.listener
+          ? h.listener.paused
+            ? "Chat paused"
+            : h.listener.state
+          : h?.error
+            ? "Connection failed"
+            : h?.connected
+              ? "Tested successfully"
+              : "Not tested",
       grants: c.allowed_tools.length,
       index,
       enabled: c.enabled,
@@ -71,6 +75,7 @@ export const transportName = (transport: string) =>
       streamable_http: "HTTP MCP",
       stdio: "Local MCP",
       discord: "Discord bot",
+      telegram: "Telegram bot",
       slack: "Slack bot",
       homeassistant: "Home Assistant",
       fal: "fal.ai",

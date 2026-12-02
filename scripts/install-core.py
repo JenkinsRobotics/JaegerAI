@@ -29,7 +29,9 @@ def main() -> None:
     subprocess.run([str(python), "-m", "pip", "check"], check=True)
     invoke = "& " if sys.platform == "win32" else ""
     print(f'Run: {invoke}"{python}" -m jaeger_ai core')
-    print("Open: http://127.0.0.1:8790")
+    print(f'New Jaeger AI UI: {invoke}"{python}" -m jaeger_ai open')
+    print("The first Studio launch installs its isolated desktop dependencies; source checkout and Node are not required.")
+    print("Previous WebUI remains available: http://127.0.0.1:8790")
 
 
 if __name__ == "__main__":

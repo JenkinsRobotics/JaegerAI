@@ -38,7 +38,7 @@ def _gateway_url() -> str:
 
 
 def _webui_url() -> str:
-    if (REPO_ROOT / "jaeger_ai/interfaces/nexus/web/package.json").is_file():
+    if _has_studio():
         return f"http://127.0.0.1:{int(os.environ.get('JAEGER_NEXUS_PORT') or 8798)}"
     host = os.environ.get("JAEGER_GATEWAY_HOST") or "127.0.0.1"
     port = os.environ.get("JAEGER_WEBUI_PORT") or "8790"
@@ -47,11 +47,11 @@ def _webui_url() -> str:
 
 def _open_webui() -> int:
     url = _webui_url()
-    if (REPO_ROOT / "jaeger_ai/interfaces/nexus/web/package.json").is_file():
+    if _has_studio():
         def ready() -> bool:
             try:
                 with urllib.request.urlopen(url + "/ui/config", timeout=1) as response:
-                    return isinstance(json.load(response).get("faces"), list)
+                    return json.load(response).get("product") == "jaeger-ai"
             except (OSError, ValueError, AttributeError):
                 return False
 
@@ -61,7 +61,8 @@ def _open_webui() -> int:
             with log.open("ab") as output:
                 proc = subprocess.Popen(
                     [sys.executable, "-B", "-m", "jaeger_ai.interfaces.nexus",
-                     "--gateway", _gateway_url(), "--port", url.rsplit(":", 1)[1]],
+                     "--gateway", _gateway_url(), "--port", url.rsplit(":", 1)[1],
+                     *([] if sys.platform == 'darwin' else ['--browser'])],
                     cwd=REPO_ROOT, stdin=subprocess.DEVNULL, stdout=output, stderr=output,
                     start_new_session=True,
                 )
@@ -75,11 +76,19 @@ def _open_webui() -> int:
             else:
                 print(f"Nexus is still starting. See {log}", file=sys.stderr)
                 return 1
-            print(f"Started Jaeger Mac app ({url})")
+            if sys.platform != "darwin":
+                webbrowser.open(url)
+            print(f"Started Jaeger AI ({url})")
             return 0
     webbrowser.open(url)
     print(f"Opened {url}")
     return 0
+
+
+def _has_studio() -> bool:
+    package = Path(__file__).resolve().parent
+    return ((package / 'interfaces/studio/web/package.json').is_file()
+            or (package / 'assets/studio-ui/dist/index.html').is_file())
 
 
 def _api_json(method: str, path: str, body: dict[str, Any] | None = None, *, timeout: float = 10.0) -> dict[str, Any]:

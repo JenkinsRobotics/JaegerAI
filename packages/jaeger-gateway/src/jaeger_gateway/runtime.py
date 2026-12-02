@@ -3392,6 +3392,12 @@ class ModularGatewayRuntime:
         if self.permission_rules.matches(tool_name, args) is not None:
             return True
 
+        # Full Access is not an explicit grant to destroy non-scratch data.
+        # Keep the canonical classifier ahead of implicit mode-based approval.
+        from jaeger_authority.destructive import destructive_reason
+        if destructive_reason(tool_name, args):
+            return False
+
         # 2. Owner Full Access mode: PolicyEngine already hard-DENIED evasion/secret-store/untrusted actors;
         #    auto-approve non-catastrophic local & fleet actions (keep external sends/publishing/spending gated).
         if self._autonomy_mode == AutonomyMode.FULL_ACCESS and not is_external_effect_tool(tool_name, tier):

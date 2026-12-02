@@ -37,6 +37,8 @@ class AIOperator(Operator):
         known = set(self.session_map.mapping.values())
         for session in sessions:
             sid = session["session_id"]
+            if sid == 'sess_jaeger_agents':
+                continue  # Internal specialist discussions live in Office / Logs.
             if sid in known:
                 continue
             key = "gateway-" + sid
@@ -122,5 +124,5 @@ class AIOperator(Operator):
     def snapshot(self):
         result = super().snapshot()
         result['model'] = self.model_state.read(result['model'])
-        result.update(provider="Gateway", product="jaeger-ai", product_version="1.0.6", foundation_version="1.5.1")
+        result.update(provider="Gateway", product="jaeger-ai", product_version="1.0.6", foundation_version="1.6.0")
         return result

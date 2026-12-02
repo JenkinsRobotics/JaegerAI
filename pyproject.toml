@@ -69,14 +69,16 @@ jaeger = "jaeger_ai.cli:main"
 include-package-data = false
 
 [tool.setuptools.package-data]
-jaeger_ai = ["assets/shared-ui/*", "assets/shared-ui/**/*"]
+jaeger_ai = ["assets/shared-ui/*", "assets/shared-ui/**/*", "assets/studio-ui/**/*",
+    "interfaces/studio/requirements.txt", "interfaces/studio/avatars/**/*",
+    "interfaces/studio/web/upstream.json", "interfaces/nexus/avatars/**/*", "interfaces/nexus/look.json"]
 
 [tool.setuptools.dynamic]
 version = { attr = "jaeger_ai.__version__" }
 
 [tool.setuptools.packages.find]
 include = ["jaeger_ai*"]
-exclude = ["jaeger_ai.__pycache__", "jaeger_ai.*.__pycache__", "jaeger_ai.interfaces.nexus*"]
+exclude = ["jaeger_ai.__pycache__", "jaeger_ai.*.__pycache__", "*.node_modules*", "*.tests*"]
 namespaces = true
 
 [tool.pytest.ini_options]

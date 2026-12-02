@@ -90,7 +90,7 @@ def test_open_replaces_reconnecting_clients_with_history_without_reset():
     events = bridge.listen()
     assert events.get_nowait() == {'event': 'history', 'messages': []}
     bridge._open(None)
-    assert events.get_nowait() == {'event': 'history', 'messages': [
+    assert events.get_nowait() == {'event': 'history', 'hasOlder': False, 'messages': [
         {'id': 7, 'role': 'user', 'open': False, 'tools': [], 'text': 'Keep this conversation'},
     ]}
     assert events.empty()

@@ -21,16 +21,25 @@ export type AgentSettings = {
   context_protection: boolean;
   persist_sessions: boolean;
   helpers_enabled: boolean;
+  helper_workspace_writes?: boolean;
+  helper_auto_followup?: boolean;
   helper_workers: number;
   helper_timeout_s: number;
   disabled_tools: string[];
 };
 export type Connection = {
-  transport?: "streamable_http" | "stdio" | "discord" | "slack" | "homeassistant" | "fal";
+  transport?: "streamable_http" | "stdio" | "discord" | "telegram" | "slack" | "homeassistant" | "fal";
   preset?: string;
   command?: string;
   args?: string[];
   allowed_channels?: string[];
+  allowed_users?: string[];
+  receive_messages?: boolean;
+  remote_tools?: boolean;
+  remote_approvals?: boolean;
+  progress_notifications?: boolean;
+  credential_configured?: boolean;
+  listener?: { deliveries?: import("./integrations/DeliveryReceipts").Delivery[]; state: string; error: string; paused?: boolean; waiting_for?: string; counts: Record<string, number>; latest?: { status: string; error: string; request_id: string } | null };
   allowed_targets?: string[];
   allowed_services?: string[];
   name: string;
@@ -91,6 +100,7 @@ export type ChatMedia = {kind: string; url: string; gateway_url?: string; title?
 export type Turn = {
   media?: ChatMedia[];
   id: number;
+  request_id?: string;
   user: string;
   answer: string;
   outcome: string;

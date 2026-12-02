@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shutil
@@ -49,6 +50,11 @@ def build(output: Path) -> Path:
         scratch = Path(temp)
         stage = scratch / "source"
         stage_tracked_sources(REPO, stage)
+        foundation = stage / "jaeger_ai/interfaces/studio/web"
+        inventory = json.loads((foundation / "upstream.json").read_text())["files"]
+        missing = [name for name in inventory if not (foundation / name).is_file()]
+        if missing:
+            raise RuntimeError(f"Incomplete Agent foundation source: {missing}")
         subprocess.run([
             sys.executable, "-B", str(stage / "jaeger_ai/interfaces/ui/scripts/build-external.py"),
             "--output-root", str(scratch / "ui"),
@@ -58,6 +64,19 @@ def build(output: Path) -> Path:
             raise ValueError("A built WebUI with index.html and JavaScript assets is required.")
 
         shutil.copytree(ui_dist, stage / "jaeger_ai/assets/shared-ui")
+
+        # Ship the complete new shell and both Gateway feature documents, not
+        # just the previous browser UI. Builds remain in this temporary stage.
+        studio_build = scratch / "studio"
+        subprocess.run([
+            sys.executable, "-B", "-c",
+            "from jaeger_ai.interfaces.studio.build import build; build()",
+        ], cwd=stage, env={**os.environ, "PYTHONPATH": str(stage),
+                          "JAEGER_STUDIO_CACHE": str(studio_build)}, check=True)
+        for name in ("dist", "features", "live"):
+            if not (studio_build / name / "index.html").is_file():
+                raise RuntimeError(f"Missing Studio document: {name}")
+        shutil.copytree(studio_build, stage / "jaeger_ai/assets/studio-ui")
 
         # The portable distribution includes the pure-Python Gateway modules,
         # not the native Kokoro/Whisper engines or the macOS application.
@@ -82,6 +101,9 @@ def build(output: Path) -> Path:
                 f.startswith(prefix + "assets/") and f.endswith(".js") for f in paths
             ):
                 raise RuntimeError("Core wheel is missing its WebUI.")
+            for name in ("dist", "features", "live"):
+                if f"jaeger_ai/assets/studio-ui/{name}/index.html" not in paths:
+                    raise RuntimeError(f"Release wheel is missing Studio {name}")
 
         version = re.fullmatch(r"jaeger_ai-(.+)-py3-none-any\.whl", root_wheel.name)
         if version is None:

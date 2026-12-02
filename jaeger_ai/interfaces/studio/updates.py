@@ -8,7 +8,7 @@ REPOSITORY = 'https://github.com/JenkinsRobotics/JaegerAI'
 
 
 def info(check=False):
-    result = {'version': __version__, 'foundation_version': '1.5.1', 'repository': REPOSITORY,
+    result = {'version': __version__, 'foundation_version': '1.6.0', 'repository': REPOSITORY,
               'releases': REPOSITORY + '/releases'}
     def git(*args):
         return subprocess.run(['git', '-C', str(ROOT), *args], check=True, capture_output=True,

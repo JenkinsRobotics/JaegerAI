@@ -5,6 +5,7 @@ import { WorkBoard } from "./WorkBoard";
 import { SubAgents } from "./SubAgents";
 import { Autonomy } from "./Autonomy";
 import { Proposals } from "./Proposals";
+import { CurrentWork } from "./CurrentWork";
 import type { Work, BoardData } from "./types";
 export function WorkCenter({
   view,
@@ -16,6 +17,7 @@ export function WorkCenter({
   const [work, setWork] = useState<Work | null>(null),
     [data, setData] = useState<BoardData | null>(null);
   const [error, setError] = useState(""),
+    [loadError, setLoadError] = useState(""),
     [busy, setBusy] = useState(false);
   const sequence = useRef(0);
   const refresh = useCallback(async () => {
@@ -30,18 +32,18 @@ export function WorkCenter({
     if (w.status === "fulfilled") setWork(w.value);
     if (b.status === "fulfilled") setData(b.value);
     const failure = [w, b].find((result) => result.status === "rejected");
+    setLoadError(failure?.status === "rejected" ? String(failure.reason) : "");
     if (failure?.status === "rejected") throw failure.reason;
   }, [view]);
   useEffect(() => {
-    let live = true,
-      inFlight = false;
+    let inFlight = false;
     const load = async () => {
       if (inFlight) return;
       inFlight = true;
       try {
         await refresh();
-      } catch (e) {
-        if (live) setError((e as Error).message);
+      } catch {
+        // refresh records connection failures separately from action feedback.
       } finally {
         inFlight = false;
       }
@@ -49,7 +51,6 @@ export function WorkCenter({
     void load();
     const timer = setInterval(load, 2500);
     return () => {
-      live = false;
       ++sequence.current;
       clearInterval(timer);
     };
@@ -71,11 +72,7 @@ export function WorkCenter({
       <header className="space-heading">
         <div>
           <h2>Agent space</h2>
-          <p>
-            {work
-              ? `${work.state.robot_name} · ${work.state.status}`
-              : "Loading work…"}
-          </p>
+          <p>{work ? work.state.robot_name : "Loading work…"}</p>
         </div>
         <button
           aria-label="Refresh Agent space"
@@ -86,9 +83,10 @@ export function WorkCenter({
         </button>
       </header>
       <WorkTabs current={view} />
-      {error && (
+      <CurrentWork current={work?.current} disconnected={!!loadError} />
+      {(error || loadError) && (
         <p role="alert" className="workspace-feedback error">
-          {error}
+          {error || loadError}
         </p>
       )}
       {view === "subagents" && work && (

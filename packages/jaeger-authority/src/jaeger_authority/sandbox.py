@@ -111,7 +111,7 @@ class MacOsSeatbeltSandbox:
                 "; Permit loopback-only sockets & local IPC for local tests (e.g. aiohttp TestServer)",
                 '(allow network-bind (local ip "localhost:*"))',
                 '(allow network-inbound (local ip "localhost:*"))',
-                '(allow network-outbound (local ip "localhost:*"))',
+                '(allow network-outbound (remote ip "localhost:*"))',
                 "(allow network* (local unix))",
             ])
 

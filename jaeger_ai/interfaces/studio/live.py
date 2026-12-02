@@ -4,7 +4,7 @@ It is a presentation client of the same Gateway, not another agent runtime.
 The new shell keeps the entire live experience available during refinement.
 """
 import threading
-from .build import CACHE
+from .build import LIVE
 
 
 class LiveExperience:
@@ -13,17 +13,14 @@ class LiveExperience:
         self.lock = threading.Lock()
         self.screen = None
 
-    def url(self):
+    def url(self, *, voice=False):
         with self.lock:
             if self.screen is None:
                 from ..nexus import faces, serve, shell
                 from ..nexus.gateway import Bridge, Gateway
-                serve.SCREEN = CACHE / 'live'
+                serve.SCREEN = LIVE
                 gw = Gateway(self.gateway.url)
                 bridge = Bridge(gw)
-                if not self.no_voice:
-                    from ..nexus.voice import Voice
-                    bridge.voice = Voice().start()
                 bridge.start()
                 monitor = shell.Monitors(gw).start()
                 actions = shell.Actions(gw, monitor, bridge)
@@ -34,6 +31,9 @@ class LiveExperience:
                 }, 0).start()
                 # Loading a view must not switch the user's active character.
                 self.monitor = monitor
+            if voice and not self.no_voice and not self.screen.bridge.voice:
+                from ..nexus.voice import Voice
+                self.screen.bridge.voice = Voice().start()
             return self.screen.url.rstrip('/')
 
     def close(self):

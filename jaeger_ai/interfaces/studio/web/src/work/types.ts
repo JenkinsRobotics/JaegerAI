@@ -1,4 +1,5 @@
 import type { State } from "../types";
+import type { CurrentStatus } from "./CurrentWork";
 export type Task = {
   id: string;
   task: string;
@@ -18,6 +19,7 @@ export type Goal = {
   status: string;
 };
 export type Work = {
+  current?: CurrentStatus;
   state: State;
   tasks: Task[];
   goals: Goal[];
@@ -33,6 +35,11 @@ export type Card = {
   column: string;
   priority: string;
   source: string;
+  category?: string;
+  readonly?: boolean;
+  target?: string;
+  receipt?: Task;
+  auto_run?: boolean;
   created_by: string;
   tags: string[];
   notes: string;
@@ -48,6 +55,7 @@ export type Card = {
 export type Cadence = {
   config: {
     enabled: boolean;
+    dispatch_ready?: boolean;
     cooldown_s: number;
     max_actions_per_hour: number;
     steps_per_goal: number;
@@ -81,7 +89,18 @@ export type DeepThink = {
   actions_last_hour: number;
 };
 export type BoardData = {
+  reviews?: Record<string, boolean>;
   cards: Card[];
+  items?: Card[];
+  dispatch?: {
+    waiting_for: string;
+    error: string;
+    ready_cards_enabled: boolean;
+    schedules_enabled: boolean;
+    goals_enabled: boolean;
+    deepthink_enabled: boolean;
+    policy: string;
+  };
   cadence: Cadence;
   deepthink?: DeepThink;
 };

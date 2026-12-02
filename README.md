@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.0.3-0A84FF?style=for-the-badge" alt="Version 1.0.3">
+  <img src="https://img.shields.io/badge/version-1.0.6-0A84FF?style=for-the-badge" alt="Version 1.0.6">
   <img src="https://img.shields.io/badge/license-Apache--2.0-2EA44F?style=for-the-badge" alt="Apache-2.0">
   <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-5B8DEF?style=for-the-badge" alt="macOS | Linux | Windows">
   <img src="https://img.shields.io/badge/python-3.11--3.12-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.11-3.12">
@@ -15,13 +15,14 @@
 
 ---
 
-## Development: 1.0.6
+## Version 1.0.6
 
-The `dev-1.0.6` branch uses the complete Jaeger Agent 1.5.1 UI foundation with
+Jaeger AI 1.0.6 uses the complete Jaeger Agent 1.6.0 UI foundation with
 JaegerAI's existing Gateway, Office, work, media and settings modules. The app and
 menu bar are **Jaeger AI**, and new Studio workspaces start with **Pill-Bot**.
 See the [migration architecture, launch instructions and verification notes](jaeger_ai/interfaces/studio/README.md).
-The packaged-release instructions below describe the existing release track.
+The portable bundle includes the new shell, Live Office and existing feature views.
+See the [1.0.6 release notes](dev/docs/RELEASE_1.0.6.md) for the integration and validation scope.
 
 ## What is JaegerAI?
 
@@ -66,7 +67,7 @@ Choose the track that fits you best:
 | **Linux (x64 / arm64)** | `python3 install-core.py` |
 | **Windows (x64 PowerShell)** | `py -3.12 install-core.py` |
 
-3. Run the launch command printed at the end of installation, then open **http://127.0.0.1:8790** and select any local (Ollama / llama.cpp) or cloud model.
+3. Run the Gateway command printed at the end of installation, then run the printed `jaeger_ai open` command for the new Studio UI. Its first launch installs the isolated desktop dependencies. The previous browser UI remains available at **http://127.0.0.1:8790**. Select your local (Ollama / llama.cpp) or cloud model in Models.
 
 > **Privacy by design:** Every Core install starts fresh with a neutral profile and isolated local storage in `~/.jaeger/core`. Set `JAEGER_WORKSPACE` to point Jaeger at any folder you want it to work in.
 

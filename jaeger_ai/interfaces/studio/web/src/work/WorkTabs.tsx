@@ -1,5 +1,6 @@
 export const workViews = [
   ["board", "Work board"],
+  ["efficiency", "Agent OEE"],
   ["workspace", "Files"],
   ["tasks", "Tasks"],
   ["goals", "Goals"],

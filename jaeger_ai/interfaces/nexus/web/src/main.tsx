@@ -28,6 +28,7 @@ import { BesideChat, BrowserPane, type BrowserTarget } from './BrowserPane.tsx';
 import { AppShell, type ShellSection } from './app-shell/AppShell.tsx';
 import './chat-focus.css';
 import './foundation.css';
+import { FoundationView, foundationView } from './FoundationView';
 if (new URLSearchParams(location.search).has('foundation')) document.documentElement.dataset.foundation = 'true';
 
 const speaker = voice();   // her voice: each reply's sound, played here; the face's mouth follows its loudness
@@ -883,4 +884,5 @@ function App() {
   );
 }
 
-createRoot(document.getElementById('root')!).render(<App />);
+const embeddedView = foundationView(location.search);
+createRoot(document.getElementById('root')!).render(embeddedView ? <FoundationView view={embeddedView} /> : <App />);

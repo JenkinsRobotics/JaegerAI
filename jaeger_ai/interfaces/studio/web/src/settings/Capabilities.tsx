@@ -6,7 +6,7 @@ const capabilities:Capability[]=[
   {title:'Workspace files and deliverables',status:'Available',page:'workspace',detail:'Browse, edit, download and ask the agent about files in its working folder.'},
   {title:'Kanban and project work',status:'Available',page:'board',detail:'The shared board: Inbox, Next, In progress, Waiting and Done. List and Today views, priorities, due dates, sources and reviewed results.'},
   {title:'Primary tasks and history',status:'Available',page:'tasks',detail:'Assign work, inspect execution results, stop tasks and reopen their conversation.'},
-  {title:'Sub-agents',status:'Available',page:'subagents',detail:'Actual active, running and queued helpers, assignments, parent tasks, results and cancellation. Helpers are bounded and read-only.'},
+  {title:'Sub-agents',status:'Available',page:'subagents',detail:'Actual active, running and queued helpers, assignments, parent tasks, results and cancellation. Helpers are bounded; optional private file work is reviewed before publication.'},
   {title:'Goals and automatic steps',status:'Available',page:'cadence',detail:'Persistent goals and opt-in idle progression with cooldowns, hourly budgets, per-goal step limits and review after failure.'},
   {title:'Scheduled work',status:'Available',page:'scheduled',detail:'One-time and cron schedules, pause/resume and cancellation. Dispatch uses the primary queue while this app is open and idle.'},
   {title:'Deep Think and skill improvement',status:'Available',page:'proposals',detail:'Staged plans, execution, receipt checks and one informed retry on the primary queue. Optional idle processing and temporary model selection. Skill review requires a new revision; model-weight training is not provided.'},

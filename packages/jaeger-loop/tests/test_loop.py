@@ -481,6 +481,9 @@ def test_agent_loop_resolves_tool_alias_and_nudges_read_stall(tmp_path: Path) ->
 
 def test_agent_loop_stops_tool_use_after_successful_targeted_test(tmp_path: Path) -> None:
     """Once an edited file passes its targeted test, the loop synthesizes instead of exploring again."""
+    (tmp_path / 'test_verified.py').write_text(
+        'import unittest\nclass Verified(unittest.TestCase):\n    def test_result(self):\n        self.assertEqual(2 + 2, 4)\n'
+    )
     bus = EventBus()
     seen_events: list[str] = []
     bus.subscribe("*", lambda ev: seen_events.append(ev.event_type))

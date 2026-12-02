@@ -5,7 +5,7 @@ import json
 import mimetypes
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
 from urllib.request import urlopen
 
 from jaeger_agent.ui import host as foundation
@@ -77,7 +77,8 @@ class Handler(foundation.Handler):
             return True
         live = self.path.startswith(('/experience/', '/agent/', '/shell/', '/composer/', '/avatars/'))
         from .gateway import Gateway
-        target = Gateway(self.server.live.url(), token='') if live else self.app.gateway
+        wants_voice = urlsplit(self.path).path == '/experience/' and not parse_qs(urlsplit(self.path).query).get('view')
+        target = Gateway(self.server.live.url(voice=wants_voice), token='') if live else self.app.gateway
         request = target.request(method, path)
         if method != 'GET':
             request.data = self.rfile.read(length) if length else None
@@ -162,5 +163,5 @@ def create_server(operator, *, port, dist, feature_dist):
     from .live import LiveExperience
     server.live = LiveExperience(operator.gateway)
     server.screen.config.update(title="Jaeger AI", name=operator.settings.robot_name,
-                                product="jaeger-ai", foundation_version="1.5.1")
+                                product="jaeger-ai", foundation_version="1.6.0")
     return server

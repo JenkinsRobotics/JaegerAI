@@ -16,8 +16,8 @@ def launch(argv=None):
     # The caller belongs to JaegerAI's Gateway environment. Do not install Agent
     # audio/hardware packages over its standalone package workspace.
     configured = os.environ.get('JAEGER_STUDIO_PYTHON')
-    env_dir = Path.home() / '.jaeger/venvs/studio-agent-1.5.1'
-    python = Path(configured) if configured else env_dir / 'bin/python'
+    env_dir = Path.home() / '.jaeger/venvs/studio-agent-1.6.0'
+    python = Path(configured) if configured else env_dir / ('Scripts/python.exe' if sys.platform == 'win32' else 'bin/python')
     if not python.is_file():
         if configured:
             raise RuntimeError('JAEGER_STUDIO_PYTHON does not point to an installed Python')
@@ -30,7 +30,7 @@ def launch(argv=None):
         subprocess.run([str(python), '-m', 'pip', 'install', '-r', str(HERE / 'requirements.txt')], check=True)
         subprocess.run([str(python), '-m', 'playwright', 'install', 'chromium'], check=True)
         stamp.write_text(digest)
-    subprocess.run([str(python), '-c', "import importlib.metadata as m; assert m.version('jaeger-agent') == '1.5.1', 'Jaeger AI Studio needs Agent 1.5.1'"], check=True)
+    subprocess.run([str(python), '-c', "import importlib.metadata as m; assert m.version('jaeger-agent') == '1.6.0', 'Jaeger AI Studio needs Agent 1.6.0'"], check=True)
     env = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1', 'JAEGER_GATEWAY_PYTHON': sys.executable,
            'PYTHONPATH': str(ROOT)}
     env.pop('PYTHONHOME', None)

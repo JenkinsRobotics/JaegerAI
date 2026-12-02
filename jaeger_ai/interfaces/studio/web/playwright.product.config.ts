@@ -1,0 +1,12 @@
+import { defineConfig } from '@playwright/test';
+const port = Number(process.env.STUDIO_TEST_PORT || 18797);
+export default defineConfig({
+  testDir: './product-tests', workers: 1, timeout: 60000,
+  outputDir: process.env.STUDIO_TEST_RESULTS || '/tmp/jaeger-ai-1.0.6-browser-results',
+  use: {baseURL: `http://127.0.0.1:${port}`, viewport: {width: 1440, height: 980},
+    launchOptions: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? {executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE} : {}},
+  webServer: {
+    command: `${process.env.AGENT_PYTHON || 'python3'} -B -m jaeger_ai.interfaces.studio.tests.e2e_host`,
+    cwd: '../../../..', url: `http://127.0.0.1:${port}/health`, reuseExistingServer: false, timeout: 30000,
+  },
+});

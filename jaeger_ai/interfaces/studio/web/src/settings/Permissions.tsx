@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { SettingsPage } from "../SettingsPage";
+import { PermissionRules } from '../product/PermissionRules';
 type Policy = {
   host_mode: string;
   tools_enabled: boolean;
@@ -30,6 +31,7 @@ export function Permissions() {
       hint="Control access for the primary agent and its connected tools."
     >
       {error && <p role="alert">{error}</p>}
+      <PermissionRules />
       <section className="settings-section">
         <h2>Current access</h2>
         <p>Host policy: {policy?.host_mode || "Loading…"}</p>

@@ -102,6 +102,7 @@ export function Autonomy({
     });
   return (
     <section className="work-section">
+      <section className="settings-section"><h3>Ready-card pickup</h3><label className="toggle"><input type="checkbox" role="switch" checked={!!cadence.config.dispatch_ready} disabled={busy} onChange={e=>change('/api/work/cadence',{dispatch_ready:e.target.checked})}/><span>Run enabled cards while idle</span></label><p>Only cards marked “Allow automatic pickup” in Next are eligible. Paused goals, review holds and active work are respected. Pickup has its own budget at the hourly limit below and rotates with scheduled work, goal steps and Deep Think.</p></section>
       <div className="workspace-actions">
         <h3>Goal cadence · {cadence.config.enabled ? "Enabled" : "Paused"}</h3>
         <button

@@ -614,7 +614,7 @@ def test_windows_drive_path_rejected_on_posix_local_file_tools(tmp_path: Path) -
     if os.name == "nt":
         return
     reg = ToolRegistry(workspace=tmp_path)
-    register_builtin_tools(reg)
+    register_builtin_tools(reg, workspace=tmp_path)
     res = reg.execute("write_file", {"path": r"D:\aether-video\scripts\fix_wf.py", "content": "print(1)\n"})
     assert not res.ok
     assert "remote_exec" in (res.error or "")

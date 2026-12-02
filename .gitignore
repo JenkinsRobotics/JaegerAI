@@ -178,3 +178,8 @@ jaeger_ai/interfaces/studio/web/node_modules/
 jaeger_ai/interfaces/studio/web/test-results/
 jaeger_ai/interfaces/studio/web/playwright-report/
 jaeger_ai/interfaces/studio/web/dist/
+
+# Agent foundation ships this reviewed Markdown parser and its license.
+!jaeger_ai/interfaces/studio/web/src/vendor/
+!jaeger_ai/interfaces/studio/web/src/vendor/patchmark/
+!jaeger_ai/interfaces/studio/web/src/vendor/patchmark/**

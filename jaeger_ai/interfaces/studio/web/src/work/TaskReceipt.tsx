@@ -1,3 +1,5 @@
+import { TaskRecovery } from "./TaskRecovery";
+import { HelperArtifacts } from "./HelperArtifacts";
 import { api } from "../api";
 import { ReplyMarkdown } from "../ReplyMarkdown";
 import { type Task, type Work, type Act, running, when } from "./types";
@@ -55,6 +57,13 @@ export function TaskReceipt({
               : "No result was recorded."}
           </p>
         )}
+        {!running(task) && task.kind === "helper" && (
+          <HelperArtifacts id={task.id} {...{ busy, act }} />
+        )}
+        {["failed", "interrupted", "incomplete"].includes(task.status) &&
+          ["primary", "scheduled", "helper_followup"].includes(task.kind) && (
+            <TaskRecovery id={task.id} {...{ busy, act, refresh }} />
+          )}
         <small>
           Task {task.id.slice(0, 8)} · Updated{" "}
           {when(task.updated || task.created)}
@@ -73,7 +82,7 @@ export function TaskReceipt({
               Stop task
             </button>
           )}
-          {task.session && (
+          {task.session && !/^(telegram|discord):/.test(task.session) && (
             <button
               disabled={busy || work.tasks.some(running)}
               onClick={() =>

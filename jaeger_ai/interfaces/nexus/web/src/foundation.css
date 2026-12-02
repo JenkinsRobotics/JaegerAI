@@ -1,4 +1,7 @@
 /* In the unified app, Studio owns navigation; this document owns the live stage. */
+.foundation-view { height: 100dvh; min-width: 0; overflow: auto; padding: 16px; box-sizing: border-box; background: var(--aether-color-bg, #111214); color: var(--aether-color-text, #ececee); }
+.foundation-view > .lo { min-height: 100%; }
+@media (max-width: 560px) { .foundation-view { padding: 8px; } }
 html[data-foundation="true"] .nx-app { grid-template-columns: minmax(0, 1fr); }
 html[data-foundation="true"] .nx-sidebar { display: none !important; }
 html[data-foundation="true"] .nx-main { grid-column: 1; }

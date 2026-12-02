@@ -1,0 +1,68 @@
+"""Isolated release fixture: real Gateway, Operator and HTTP servers; replay inference."""
+import asyncio
+import os
+from pathlib import Path
+import signal
+import sys
+import tempfile
+import threading
+
+
+async def serve(root):
+    # Use this checkout's standalone packages, never a second installed engine.
+    repo = Path(__file__).resolve().parents[4]
+    sys.path[:0] = [str(p) for p in (repo / 'packages').glob('*/src')]
+    from aiohttp import web
+    from jaeger_gateway import ModularGatewayRuntime
+    from jaeger_models import ReplayModel
+    from jaeger_ai.interfaces.studio.defaults import seed, PROJECT
+    from jaeger_ai.interfaces.studio.gateway import Gateway
+    from jaeger_ai.interfaces.studio.operator import AIOperator
+    from jaeger_ai.interfaces.studio.host import create_server
+    from jaeger_ai.interfaces.studio.build import DIST, FEATURES
+    from jaeger_agent.ui.settings import load, save
+
+    runtime = ModularGatewayRuntime(state_dir=root / 'gateway', workspace=root / 'workspace')
+    runtime.model = ReplayModel([
+        {'content': '', 'tool_calls': [{'id': 'release-write', 'name': 'write_file',
+            'arguments': {'path': 'release-evidence.txt', 'content': 'Studio 1.0.6 end-to-end'}}]},
+        {'content': 'Created release-evidence.txt through the existing Gateway.'},
+    ])
+    runner = web.AppRunner(runtime.build_app())
+    await runner.setup()
+    site = web.TCPSite(runner, '127.0.0.1', 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+    gateway = Gateway(f'http://127.0.0.1:{port}', token='')
+    await asyncio.to_thread(seed, root / 'studio', gateway)
+    settings = load(root / 'studio/operator.json')
+    settings.avatar.enabled = False
+    settings.app.show_chat_activity = True
+    save(root / 'studio/operator.json', settings)
+    operator = AIOperator(root / 'studio', gateway, project=PROJECT, background=True)
+    server = create_server(operator, port=int(os.environ.get('STUDIO_TEST_PORT', '18797')), dist=DIST, feature_dist=FEATURES)
+    server.live.no_voice = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    operator.start()
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(sig, stop.set)
+    print(f'Studio test host ready: {server.server_port}', flush=True)
+    try:
+        await stop.wait()
+    finally:
+        await asyncio.to_thread(server.shutdown)
+        await asyncio.to_thread(server.live.close)
+        await asyncio.to_thread(operator.close)
+        server.server_close()
+        await runner.cleanup()
+        runtime.close()
+
+
+if __name__ == '__main__':
+    with tempfile.TemporaryDirectory(prefix='jaeger-ai-1.0.6-') as path:
+        os.environ['JAEGER_STATE_DIR'] = path
+        os.environ['JAEGER_NO_ATTACH'] = '1'
+        os.environ['JAEGER_TEST_HEADLESS'] = '1'
+        asyncio.run(serve(Path(path)))

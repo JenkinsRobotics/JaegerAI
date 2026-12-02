@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.0.6",
   "type": "module",
-  "description": "Complete Agent 1.5.1 operator UI with JaegerAI product extensions",
+  "description": "Complete Agent 1.6.0 operator UI with JaegerAI product extensions",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

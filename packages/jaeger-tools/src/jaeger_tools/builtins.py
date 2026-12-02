@@ -456,13 +456,15 @@ def register_builtin_tools(
             if "DARWIN_USER_TEMP_DIR" not in ln
         ]
         stderr_clean = "\n".join(stderr_lines).strip()
-        out = ((proc.stdout or "").rstrip() + (("\n" + stderr_clean) if stderr_clean else "")).strip()[:16_000]
+        out = (proc.stdout or "").strip()[:16_000]
+        if proc.returncode and stderr_clean:
+            out = (out + "\n" + stderr_clean).strip()[:16_000]
         return ToolResult(
             "execute_code",
             proc.returncode == 0,
             output=out,
             error=None if proc.returncode == 0 else f"exit code {proc.returncode}",
-            metadata={"returncode": proc.returncode},
+            metadata={"returncode": proc.returncode, "stderr": stderr_clean[:16_000]},
         )
 
     if include_process_tools:

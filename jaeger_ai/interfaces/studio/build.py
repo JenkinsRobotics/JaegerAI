@@ -7,8 +7,11 @@ import subprocess
 
 HERE = Path(__file__).resolve().parent
 CACHE = Path(os.environ.get('JAEGER_STUDIO_CACHE', Path.home() / '.cache/jaeger/studio-ui'))
-DIST = CACHE / 'dist'
-FEATURES = CACHE / 'features'
+BUNDLED = HERE.parents[1] / 'assets/studio-ui'
+OUTPUT = BUNDLED if (BUNDLED / 'dist/index.html').is_file() else CACHE
+DIST = OUTPUT / 'dist'
+FEATURES = OUTPUT / 'features'
+LIVE = OUTPUT / 'live'
 
 
 def fingerprint(source):
@@ -25,6 +28,10 @@ def fingerprint(source):
 
 
 def build(force=False):
+    if OUTPUT == BUNDLED:
+        if not all((BUNDLED / name / 'index.html').is_file() for name in ('dist', 'features', 'live')):
+            raise RuntimeError('The installed Studio bundle is incomplete; reinstall Jaeger AI.')
+        return  # Installed releases need no Node.js or source tree.
     npm = shutil.which('npm')
     for source, target, args in (
         (HERE.parent / 'nexus/web', CACHE / 'live', ['run', 'build', '--', '--base', '/experience/', '--outDir', str(CACHE / 'live'), '--emptyOutDir']),

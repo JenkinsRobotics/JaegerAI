@@ -397,7 +397,7 @@ _WIN_SHELL_PREFIX = re.compile(
     re.IGNORECASE,
 )
 _WIN_DESTRUCTIVE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"\bremove-item\b.*\b(-recurse|-force)\b", re.IGNORECASE), "PowerShell Remove-Item -Recurse/-Force"),
+    (re.compile(r"\bremove-item\b.*\s-(?:recurse|force)\b", re.IGNORECASE), "PowerShell Remove-Item -Recurse/-Force"),
     (re.compile(r"\b(?:del|erase)\b.*\s/[sfq]", re.IGNORECASE), "Windows del with recursive/force flag"),
     (re.compile(r"\b(?:rd|rmdir)\b.*\s/s\b", re.IGNORECASE), "Windows rmdir /s deletes directory trees"),
     (re.compile(r"\b(?:format-volume|clear-disk|diskpart|cipher\s+/w|vssadmin\s+delete|bcdedit)\b", re.IGNORECASE), "destructive Windows disk/system command"),

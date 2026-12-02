@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
 import type { CatalogTool, Connection } from "../types";
+import { CommaList } from "./CommaList";
+import { MessagingSettings } from "./MessagingSettings";
+import { SetupGuide } from "./SetupGuide";
 import { transportName } from "./catalog";
 import { api } from "../api";
 import { Badge, Card, Field, Toggle } from "../operator-pages/controls";
@@ -14,39 +17,6 @@ type Props = {
   test: () => void;
   error: (text: string) => void;
 };
-const words = (s: string) =>
-  s
-    .split(",")
-    .map((x) => x.trim())
-    .filter(Boolean);
-function CommaList({
-  label,
-  values,
-  change,
-}: {
-  label: string;
-  values: string[];
-  change: (values: string[]) => void;
-}) {
-  const [text, setText] = useState(values.join(", "));
-  const signature = JSON.stringify(values);
-  useEffect(() => {
-    setText((t) =>
-      JSON.stringify(words(t)) === signature ? t : values.join(", "),
-    );
-  }, [signature]);
-  return (
-    <Field label={label}>
-      <input
-        value={text}
-        onChange={(e) => {
-          setText(e.target.value);
-          change(words(e.target.value));
-        }}
-      />
-    </Field>
-  );
-}
 export function ConnectionCard({
   connection: c,
   health,
@@ -110,6 +80,9 @@ export function ConnectionCard({
                 args: [],
                 allowed_tools: [],
                 allowed_channels: [],
+                allowed_users: [],
+                receive_messages: false,
+                remote_tools: false,
               })
             }
           >
@@ -159,6 +132,7 @@ export function ConnectionCard({
             </p>
           </>
         )}
+        <SetupGuide transport={transport} />
         <Field label="Credential environment variable">
           <input
             placeholder="Optional for MCP"
@@ -168,6 +142,13 @@ export function ConnectionCard({
         </Field>
         {c.token_env && (
           <div className="connection-secret">
+            {!dirty && health && (
+              <p className="muted">
+                {health.credential_configured
+                  ? "Credential available"
+                  : "Credential not configured"}
+              </p>
+            )}
             <Field label="Replace credential">
               <input
                 type="password"
@@ -186,11 +167,23 @@ export function ConnectionCard({
             {notice && <p role="status">{notice}</p>}
           </div>
         )}
-        {["discord", "slack"].includes(transport) && (
+        {["discord", "telegram", "slack"].includes(transport) && (
           <CommaList
-            label="Allowed channel IDs (comma-separated)"
+            label={
+              transport === "telegram"
+                ? "Allowed chat IDs (comma-separated)"
+                : "Allowed channel IDs (comma-separated)"
+            }
             values={c.allowed_channels || []}
             change={(allowed_channels) => change({ allowed_channels })}
+          />
+        )}
+        {["telegram", "discord"].includes(transport) && (
+          <MessagingSettings
+            connection={c}
+            health={health}
+            change={change}
+            dirty={dirty}
           />
         )}
         {["homeassistant", "fal"].includes(transport) && (

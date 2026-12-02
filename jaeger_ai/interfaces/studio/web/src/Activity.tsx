@@ -1,6 +1,5 @@
 import { useMemo, useState } from "react";
-import { ToolRow } from "./activity/ToolRow";
-import { Code } from "./activity/Details";
+import { StepList } from "./activity/StepList";
 import {
   matches,
   turns,
@@ -74,20 +73,8 @@ export function Activity({ events }: { events: ActivityEvent[] }) {
                   {files ? ` · ${files} ${files === 1 ? "file" : "files"}` : ""}
                 </small>
               </summary>
-              <div className="activity-steps">
-                {turn.visible.map((step) =>
-                  step.kind === "tool" ? (
-                    <ToolRow key={step.id} step={step} />
-                  ) : (
-                    <details
-                      className="activity-step activity-note"
-                      key={step.id}
-                    >
-                      <summary>{step.label}</summary>
-                      <Code label={step.label} value={step.text} />
-                    </details>
-                  ),
-                )}
+              <div>
+                <StepList steps={turn.visible}/>
                 {!turn.steps.length && (
                   <p className="dim">
                     {turn.status === "In progress"

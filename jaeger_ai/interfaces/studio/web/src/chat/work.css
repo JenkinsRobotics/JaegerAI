@@ -118,3 +118,6 @@
 }
 .chat-queue-actions { max-width: 100%; }
 .chat-queue-actions small { white-space: normal; overflow-wrap: anywhere; }
+.inline-activity { margin: 8px 0 16px; padding: 10px 12px; border: 1px solid var(--aether-color-border-subtle, #ffffff18); border-radius: 12px; min-width: 0; }
+.inline-activity > summary { cursor: pointer; font-size: 12px; color: var(--aether-color-text-dim, #999); }
+.inline-activity .activity-steps { margin-top: 12px; }

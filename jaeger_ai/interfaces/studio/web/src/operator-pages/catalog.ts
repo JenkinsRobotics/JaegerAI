@@ -5,7 +5,7 @@ export const TITLES: Record<string, string> = {
   "settings-home": "Settings", goals: "Goals", scheduled: "Scheduled tasks", scenes: "Scenes & interactions", sequences: "Motion sequences", bitmaps: "Bitmap editor",
   ...Object.fromEntries(PAGES.map(p => [p.id, p.label])),
   chat: "Conversation",
-  tasks: "Tasks", board: "Work board", subagents: "Sub-agents", cadence: "Autonomy", proposals: "Proposals",
+  efficiency: "Agent OEE", tasks: "Tasks", board: "Work board", subagents: "Sub-agents", cadence: "Autonomy", proposals: "Proposals",
   device: "This robot",
   models: "Models",
   memory: "Memory",
@@ -25,7 +25,7 @@ for (const [alias,target] of Object.entries(SETTINGS_ALIASES)) {
 }
 export const HINTS: Record<string, string> = {
   instructions: "What the agent is told at the start of every conversation.",
-  helpers: "Temporary helpers the agent may hand read-only work to.",
+  helpers: "Bounded helpers for research and optional private file work.",
   menubar: "The icon in the macOS menu bar and what it opens.",
   models: "Choose where the robot thinks and how much work each turn can do.",
   voice: "Configure the robot’s speech and hearing.",

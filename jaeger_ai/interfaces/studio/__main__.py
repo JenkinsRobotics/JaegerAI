@@ -1,4 +1,4 @@
-"""Jaeger AI desktop, powered by the full Agent 1.5.1 interface and the existing Gateway."""
+"""Jaeger AI desktop, powered by the full Agent 1.6.0 interface and the existing Gateway."""
 from __future__ import annotations
 
 import argparse

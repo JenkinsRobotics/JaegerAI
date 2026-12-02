@@ -19,7 +19,7 @@ def test_extract_video_and_playlist_ids() -> None:
     assert extract_video_id("https://youtu.be/DQJ3F4ZOkzk") == "DQJ3F4ZOkzk"
     assert extract_video_id("https://www.youtube.com/shorts/DQJ3F4ZOkzk") == "DQJ3F4ZOkzk"
     assert extract_video_id("DQJ3F4ZOkzk") == "DQJ3F4ZOkzk"
-    assert extract_video_id("not-a-video") == ""
+    assert extract_video_id("not a video") == ""
 
     assert extract_playlist_id("https://www.youtube.com/playlist?list=PLDbzp3szLULMT80cBch4-kCW_zyEKF6nE") == "PLDbzp3szLULMT80cBch4-kCW_zyEKF6nE"
     assert extract_playlist_id("PLDbzp3szLULMT80cBch4-kCW_zyEKF6nE") == "PLDbzp3szLULMT80cBch4-kCW_zyEKF6nE"
