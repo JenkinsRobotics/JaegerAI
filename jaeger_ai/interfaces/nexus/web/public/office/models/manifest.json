@@ -1,0 +1,20 @@
+{
+  "format": "gltf/2.0",
+  "rooms": [
+    "chief",
+    "coder",
+    "ops",
+    "researcher",
+    "creator"
+  ],
+  "robot": "shared-robot.glb",
+  "clips": [
+    "walk",
+    "type",
+    "read",
+    "think",
+    "rest"
+  ],
+  "source": "src/office/",
+  "palette": "Specialist accent colors are applied by the shared rig."
+}

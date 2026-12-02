@@ -1,4 +1,4 @@
-"""Jaeger AI desktop, powered by the full Agent 1.6.0 interface and the existing Gateway."""
+"""Jaeger AI desktop, powered by the full Agent 1.6.1 interface and the existing Gateway."""
 from __future__ import annotations
 
 import argparse
@@ -22,6 +22,8 @@ def serve(args):
     seed(args.state_dir, gateway)
     operator = AIOperator(args.state_dir, gateway, project=PROJECT)
     server = create_server(operator, port=args.port, dist=DIST, feature_dist=FEATURES)
+    from .updates import manager as update_manager
+    update_manager(operator).automatic()
     server.live.no_voice = args.no_voice
     threading.Thread(target=server.serve_forever, daemon=True, name='studio-http').start()
     def terminate(*_):

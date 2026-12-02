@@ -147,8 +147,8 @@ def test_proxy_origins_are_explicit_and_cross_site_is_refused():
 def test_every_upstream_foundation_file_was_imported():
     root = Path(__file__).resolve().parents[1] / 'web'
     manifest = json.loads((root / 'upstream.json').read_text())
-    assert manifest['version'] == '1.6.0'
-    assert manifest['commit'] == '62b6c058d10af8240e67d0e972155bfec89b244c'
+    assert manifest['version'] == '1.6.1'
+    assert manifest['commit'] == '0bcdea137ffae8166531c63e59c592adb6585b62'
     assert len(manifest['files']) >= 250
     assert not [name for name in manifest['files'] if not (root / name).is_file()]
 

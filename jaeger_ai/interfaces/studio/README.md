@@ -1,16 +1,16 @@
 # Jaeger AI Studio — 1.0.6
 
-This branch makes the complete Jaeger Agent **1.6.0 interface** the Jaeger AI
+This branch makes the complete Jaeger Agent **1.6.1 interface** the Jaeger AI
 application shell. The application and menu bar are named **Jaeger AI**. A fresh
 Studio workspace uses **Pill-Bot / Obsidian**; an existing Studio workspace keeps
 its saved avatar and appearance choices.
 
 ## Boundaries
 
-- `web/` contains every source file from the Agent 1.6.0 UI. `web/upstream.json`
+- `web/` contains every source file from the Agent 1.6.1 UI. `web/upstream.json`
   records the source commit and hashes; product composition lives under
   `web/src/product/`. The pinned foundation commit is
-  `62b6c058d10af8240e67d0e972155bfec89b244c`.
+  `0bcdea137ffae8166531c63e59c592adb6585b62`.
 - The pinned Python Operator supplies chat tabs, queue/steering, activity,
   avatar packs, output displays, scenes, files, and native windows. It is installed
   in an isolated client environment. No Agent inference implementation was copied.
@@ -59,7 +59,7 @@ From an installed JaegerAI Gateway environment, in this checkout:
 python -m jaeger_ai.interfaces.nexus --window
 ```
 
-The launcher creates `~/.jaeger/venvs/studio-agent-1.6.0`, installs the pinned
+The launcher creates `~/.jaeger/venvs/studio-agent-1.6.1`, installs the pinned
 supporting modules, builds the three frontend bundles under
 `~/.cache/jaeger/studio-ui`, and starts the product UI. Node/npm are needed for
 source builds; installed Core bundles contain all three built documents and need no Node.js. An existing compatible UI interpreter can be selected with
@@ -108,3 +108,36 @@ Live Telegram/Discord accounts remain untested because no credentials were
 configured and the owner deferred those checks. Cloud accounts, physical robots,
 macOS microphone/camera consent and native menu interaction require their actual
 host and permissions. Browser coverage does not certify those integrations.
+
+
+## Release checks and update ownership (Agent foundation 1.6.1)
+
+The shared Settings → Updates page now uses Jaeger AI's own stable release tags,
+running product version, quiet update marker and persisted automatic-check opt-out.
+It never offers an independent update of the pinned Agent dependency. Crafted
+requests to the Agent install endpoint are rejected by the Jaeger AI adapter.
+The new foundation is pinned to Agent 1.6.1 (`0bcdea137ffae8166531c63e59c592adb6585b62`)
+in the isolated Studio launcher, requirements, CI and source inventory.
+
+Jaeger AI is a **managed product**: Gateway and Studio use different environments,
+and a released Core archive contains the product and its first-party wheels.
+The product therefore still requires an explicit complete-product update. For a
+Core install, extract the new `jaeger-core-*.zip`, close its owned app/services,
+then run that bundle's `install-core.py --venv /path/to/existing/core-venv` and
+reopen through that environment's `python -m jaeger_ai open`. This retains external
+state and lets the launcher prepare the new pinned Studio environment. Source
+checkouts are updated through Git and rebuilt; installed Applications bundles
+must be rebuilt with their own installer. Do not run Agent's pip updater against
+any of these pins.
+
+This change does **not** claim a one-click whole-Jaeger-AI update or a qualified
+AI bundle rollback. That requires a product installer that coordinates its
+Gateway, desktop environment and release assets. The Agent 1.6.1 native
+transaction/restart was verified separately; no personal Lilith data or running
+Gateway was changed for this integration.
+
+
+Verification for the update integration: 21 Studio/backend tests, 77 Studio UI
+unit tests, TypeScript/production build and `git diff --check` passed. Builds and
+test state stayed outside the repository. No Jaeger AI release tag was created;
+these changes are on `dev-1.0.7`.

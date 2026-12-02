@@ -10,7 +10,7 @@ test('the full foundation drives Gateway tool work and retains inline activity a
   await page.reload();
   await expect(page.locator('.inline-activity')).toContainText('1 tool call');
   const state = await (await page.request.get('/api/state')).json();
-  expect(state.foundation_version).toBe('1.6.0');
+  expect(state.foundation_version).toBe('1.6.1');
   expect(state.product_version).toBe('1.0.6');
 });
 
@@ -28,9 +28,10 @@ for (const [name, width, height] of [['desktop',1440,980],['tablet',820,1180],['
       const overflow = await frame.locator('body').evaluate(el => el.scrollWidth > innerWidth + 2);
       expect(overflow, route + ' overflows horizontally').toBe(false);
       if (route === 'ai-office') {
-        await expect(frame.locator('img').first()).toBeVisible();
-        await expect.poll(async () => frame.locator('img').first().evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
-        await page.screenshot({path: `/tmp/jaeger-ai-1.0.6-office-${name}.png`});
+        await expect(frame.locator('.office-scene-canvas[data-ready=\"true\"]').first()).toBeVisible();
+        const clippedControls=await frame.locator('.lo-topbar button,.lo-topbar select').evaluateAll(els=>els.filter(el=>{const r=el.getBoundingClientRect();return r.left<0||r.right>innerWidth+1;}).length);
+        expect(clippedControls).toBe(0);
+        await page.screenshot({path: `/tmp/jaeger-ai-animated-office-${name}.png`});
       }
     }
     for (const route of ['board','efficiency','integrations','preferences','permissions','avatars','character']) {

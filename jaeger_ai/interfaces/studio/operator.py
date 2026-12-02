@@ -124,5 +124,5 @@ class AIOperator(Operator):
     def snapshot(self):
         result = super().snapshot()
         result['model'] = self.model_state.read(result['model'])
-        result.update(provider="Gateway", product="jaeger-ai", product_version="1.0.6", foundation_version="1.6.0")
+        result.update(provider="Gateway", product="jaeger-ai", product_version="1.0.6", foundation_version="1.6.1")
         return result

@@ -8,9 +8,11 @@ def answer(app, method, path, body):
     if method == 'POST' and path in {'/api/work/recovery', '/api/work/recovery/continue'}:
         from .checkpoints import recovery
         return 200, recovery(app, body.get('id'), resume=path.endswith('/continue'), review=body.get('review', ''))
-    if (path == '/api/updates' and method == 'GET') or (path == '/api/updates/check' and method == 'POST'):
-        from .updates import info
-        return 200, info(check=method == 'POST')
+    if path.startswith('/api/updates'):
+        from .updates import answer as update_answer
+        result = update_answer(app, method, path, body)
+        if result is not None:
+            return result
     if path == '/api/memory':
         if method == 'GET':
             facts = gateway.call('GET', '/v1/memory/facts')['facts']
