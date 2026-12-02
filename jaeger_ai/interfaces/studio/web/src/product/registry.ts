@@ -1,4 +1,4 @@
-/** JaegerAI additions. Every Agent 1.6.0 route remains in the base navigation. */
+/** JaegerAI additions. Every Agent 1.6.1 route remains in the base navigation. */
 import type {ShellSection} from '../app-shell/AppShell';
 
 export const productPages = {

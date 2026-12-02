@@ -130,7 +130,7 @@ jobs:
           # No inference engine or audio device is used by these contract tests.
           python -m pip install --no-deps \
             'jaeger-os @ git+https://github.com/JenkinsRobotics/JaegerOS.git@949edcd828e998ca912d4933f6e8666632140130' \
-            'jaeger-agent @ git+https://github.com/JenkinsRobotics/jaeger-module-agent.git@62b6c058d10af8240e67d0e972155bfec89b244c'
+            'jaeger-agent @ git+https://github.com/JenkinsRobotics/jaeger-module-agent.git@0bcdea137ffae8166531c63e59c592adb6585b62'
       - name: Test the client adapter and foundation
         run: |
           python -m pytest --confcutdir=jaeger_ai/interfaces/studio/tests jaeger_ai/interfaces/studio/tests -q

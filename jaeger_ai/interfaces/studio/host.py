@@ -163,5 +163,5 @@ def create_server(operator, *, port, dist, feature_dist):
     from .live import LiveExperience
     server.live = LiveExperience(operator.gateway)
     server.screen.config.update(title="Jaeger AI", name=operator.settings.robot_name,
-                                product="jaeger-ai", foundation_version="1.6.0")
+                                product="jaeger-ai", foundation_version="1.6.1")
     return server

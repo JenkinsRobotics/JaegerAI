@@ -1,6 +1,6 @@
 {
   "repository": "https://github.com/JenkinsRobotics/jaeger-module-agent",
-  "commit": "62b6c058d10af8240e67d0e972155bfec89b244c",
+  "commit": "0bcdea137ffae8166531c63e59c592adb6585b62",
   "files": {
     "index.html": "fd8eac472201e20329bdb126a04223f5401c1905711f9e4330f47981aec20741",
     "package-lock.json": "8f87dfe46caa7909ca95f15abff4a43cc6ec225cdd43e75354ebeab65e30382c",
@@ -200,12 +200,12 @@
     "src/settings/Embodiment.tsx": "12e5ce3bd56bed4047a16b4383aae80b6523e9b1e37f907b5b021693e228eb36",
     "src/settings/InstanceBackups.tsx": "1545ff4e0ef4596713bd2c2086210bcf8c99ab9fabe46fd22d478f2f5105a54b",
     "src/settings/LegacyUpgrade.tsx": "1387880437c6c51f48cb9762f7e071ffa24b87207da7d741db7e30a70cde8296",
-    "src/settings/Maintenance.tsx": "8bac6cd450c03c69408f7590d12f5e4d26c36c833d1f58f23e7cda3c027af604",
+    "src/settings/Maintenance.tsx": "0439d069e556aaf85bdeb4726d435020f571bde67056adff1c3170062220f4e8",
     "src/settings/MenuPreview.tsx": "49437ef80ce0b99d954a31a7887c266af3bbec72c7c38dabe403505f876d555d",
     "src/settings/Permissions.tsx": "62a5c6364824f9e47308b6cf29a4883be22ba774ca52a07784973958e98bf450",
     "src/settings/SchemaSettings.tsx": "1d59ddb0ff6dd3de49f05704e799602d8c3e046b57ba3136c833f5fd6d896cba",
-    "src/settings/SettingsHome.tsx": "87601fc09cc9686b315cbc3d2cd73f0983b1f42662d93a5671107cddfe2e47cb",
-    "src/settings/SettingsRoutes.tsx": "8f67c2766d5e7f11a74f3abbf08b53db939968dcd6e3f42a57e6a64a742a0033",
+    "src/settings/SettingsHome.tsx": "83e06627746681786951c680c942a5cd15efdfc495084cb840d60bafcca67c14",
+    "src/settings/SettingsRoutes.tsx": "cdcd8c1b6d6a025e3b71101ae76466c7fa14b15f8563e00f3e5ec0fb8678cbb1",
     "src/settings/SettingsSurface.tsx": "8b7b51a2b78cc889bf2e57c090fa11fdd74235b241bfea1b6e58662fe979c1fc",
     "src/settings/Shortcuts.tsx": "20cb32fae8ebfe7f3955c9843dd80303a7a9f7eecb76aee1c8888464ce075dcc",
     "src/settings/about.css": "032e6e70388adbe90ef801d2135295ba7b40915047cdfac4af6f33d2f6bd57b5",
@@ -279,7 +279,10 @@
     "tests/work-observability.spec.ts": "1bb4c2b3d2e64821a754af7c742289c43aa403e8c381f45439559fd1bc4a146e",
     "tests/work.spec.ts": "19fda70850dbfd16d06a49c7ef9bd70bbc4c9c7920e5cecb623dedf0c93b3a69",
     "tsconfig.json": "641b513f344879837e534e0af05f78b756209e34921f67d863a5b1c4a6113732",
-    "vite.config.ts": "41d903f26079c39b92bb9e656c3a5d2fda83db9038a95a3d738ec5c9a3763324"
+    "vite.config.ts": "41d903f26079c39b92bb9e656c3a5d2fda83db9038a95a3d738ec5c9a3763324",
+    "src/settings/Updates.tsx": "677bc067074a5eaf7afb636ee3d359dd84cdeb99a1c27375823386251d061640",
+    "src/settings/Updates.test.tsx": "80aa6b3e1fb8c876b7e67def582e7895368e939e7bf6a168bbc94642efc45b1a",
+    "src/settings/UpdateNotice.tsx": "a53e522b7d2f86a1c3f7eb32d80fdc45c9e4da572d708a8520276cf858f14cf6"
   },
-  "version": "1.6.0"
+  "version": "1.6.1"
 }

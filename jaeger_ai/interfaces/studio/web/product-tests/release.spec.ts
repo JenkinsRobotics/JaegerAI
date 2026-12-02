@@ -10,7 +10,7 @@ test('the full foundation drives Gateway tool work and retains inline activity a
   await page.reload();
   await expect(page.locator('.inline-activity')).toContainText('1 tool call');
   const state = await (await page.request.get('/api/state')).json();
-  expect(state.foundation_version).toBe('1.6.0');
+  expect(state.foundation_version).toBe('1.6.1');
   expect(state.product_version).toBe('1.0.6');
 });
 
