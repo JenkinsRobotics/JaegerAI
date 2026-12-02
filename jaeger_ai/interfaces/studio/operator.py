@@ -37,8 +37,11 @@ class AIOperator(Operator):
         known = set(self.session_map.mapping.values())
         for session in sessions:
             sid = session["session_id"]
-            if sid == 'sess_jaeger_agents':
-                continue  # Internal specialist discussions live in Office / Logs.
+            if (
+                sid in {"sess_jaeger_agents", "sess_jaeger_test"}
+                or sid.startswith(("sess_bot_", "sess_job_", "sess_subagent_", "sess_auto_", "sess_agent_"))
+            ):
+                continue  # Internal specialist/bot/diagnostic sessions stay out of the main chat list.
             if sid in known:
                 continue
             key = "gateway-" + sid

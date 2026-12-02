@@ -134,11 +134,65 @@ class Handler(foundation.Handler):
     def do_GET(self):
         if self._proxy("GET") or self._features():
             return
+        path = urlsplit(self.path).path
+        if path in {'/api/workspace', '/api/workspace/work', '/api/workspace/file', '/api/workspace/download'}:
+            if not self.trusted():
+                return
+            from .routes import answer, read_workspace_file, resolve_workspace_download
+            if path in {'/api/workspace', '/api/workspace/work'}:
+                found = answer(self.app, 'GET', path, {})
+                if found is not None:
+                    self.route_reply(*found)
+                    return
+            elif path == '/api/workspace/file':
+                rel = parse_qs(urlsplit(self.path).query).get('path', [''])[0]
+                try:
+                    self.reply(200, read_workspace_file(self.app, rel))
+                except FileNotFoundError as exc:
+                    self.reply(404, {'error': str(exc)})
+                return
+            elif path == '/api/workspace/download':
+                rel = parse_qs(urlsplit(self.path).query).get('path', [''])[0]
+                target = resolve_workspace_download(self.app, rel)
+                if target is None:
+                    self.reply(404, {'error': 'File not found'})
+                    return
+                data = target.read_bytes()
+                ctype = mimetypes.guess_type(target.name)[0] or 'application/octet-stream'
+                self.send_response(200)
+                self.send_header('Content-Type', ctype)
+                self.send_header('Content-Length', str(len(data)))
+                self.send_header('Content-Disposition', f'attachment; filename="{target.name}"')
+                self.send_header('X-Content-Type-Options', 'nosniff')
+                self.end_headers()
+                self.wfile.write(data)
+                return
         return super().do_GET()
 
     def do_POST(self):
-        if not self._proxy("POST"):
-            return super().do_POST()
+        if self._proxy("POST"):
+            return
+        path = urlsplit(self.path).path
+        if path in {'/api/workspace/goals', '/api/workspace/goals/run'}:
+            if not self.trusted(mutation=True):
+                return
+            try:
+                length = int(self.headers.get('Content-Length') or 0)
+                raw = self.rfile.read(length) if length else b'{}'
+                body = json.loads(raw.decode('utf-8')) if raw else {}
+            except Exception:  # noqa: BLE001
+                self.reply(400, {'error': 'Invalid JSON'})
+                return
+            from .routes import answer
+            try:
+                found = answer(self.app, 'POST', path, body if isinstance(body, dict) else {})
+                if found is not None:
+                    self.route_reply(*found)
+                    return
+            except Exception as exc:  # noqa: BLE001
+                self.reply(400, {'error': str(exc)})
+                return
+        return super().do_POST()
 
     def do_PUT(self):
         if not self._proxy("PUT"):

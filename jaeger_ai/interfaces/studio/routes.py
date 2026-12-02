@@ -1,6 +1,318 @@
-"""Translate shared UI contracts to Gateway-owned memory and approval state."""
+"""Translate shared UI contracts to Gateway-owned memory, workspace, goals, tasks, and approval state."""
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+import time
 from urllib.parse import quote
+
 from .gateway import GatewayError
+
+_MAX_PREVIEW_BYTES = 200_000
+
+
+def _local_workspace_files(workspace_dir: Path) -> list[dict]:
+    files: list[dict] = []
+    if not workspace_dir.is_dir():
+        return files
+    for p in sorted(workspace_dir.rglob('*')):
+        if not p.is_file() or any(part.startswith('.') for part in p.relative_to(workspace_dir).parts):
+            continue
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        files.append({
+            'path': p.relative_to(workspace_dir).as_posix(),
+            'size': int(st.st_size),
+            'modified': float(st.st_mtime),
+        })
+    return files
+
+
+def _gateway_workspace_listing(app) -> dict:
+    """Merge Studio's local workspace files with live Gateway deliverables/artifacts."""
+    workspace_dir = Path(app.layout.workspace_dir)
+    folder = str(workspace_dir)
+    merged: dict[str, dict] = {}
+    for row in _local_workspace_files(workspace_dir):
+        merged[row['path']] = row
+    try:
+        health = app.gateway.call('GET', '/health')
+        if isinstance(health, dict) and health.get('workspace'):
+            folder = str(health['workspace'])
+    except GatewayError:
+        pass
+    try:
+        art_resp = app.gateway.call('GET', '/v1/artifacts?limit=150')
+        for item in art_resp.get('artifacts') or []:
+            rel = str(item.get('rel_path') or item.get('filename') or '').strip()
+            if not rel or rel in merged:
+                continue
+            merged[rel] = {
+                'path': rel,
+                'size': int(item.get('size_bytes') or 0),
+                'modified': float(item.get('mtime') or 0.0),
+            }
+    except GatewayError:
+        pass
+    ordered = sorted(merged.values(), key=lambda r: float(r.get('modified') or 0.0), reverse=True)
+    return {'folder': folder, 'files': ordered}
+
+
+def _resolve_gateway_artifact_path(app, rel_path: str) -> Path | None:
+    clean = str(rel_path or '').strip()
+    if not clean:
+        return None
+    # 1. Check Studio's own local workspace first
+    ws = Path(app.layout.workspace_dir).resolve()
+    try:
+        cand = (ws / clean).resolve()
+        if cand.is_file() and cand.is_relative_to(ws):
+            return cand
+    except OSError:
+        pass
+    # 2. Match against live Gateway /v1/artifacts (already fail-closed on Gateway)
+    try:
+        art_resp = app.gateway.call('GET', '/v1/artifacts?limit=200')
+        for item in art_resp.get('artifacts') or []:
+            if str(item.get('rel_path') or '') == clean or str(item.get('path') or '') == clean:
+                p = Path(str(item.get('path') or '')).resolve()
+                if p.is_file():
+                    return p
+    except GatewayError:
+        pass
+    return None
+
+
+def read_workspace_file(app, rel_path: str) -> dict:
+    resolved = _resolve_gateway_artifact_path(app, rel_path)
+    if resolved is None:
+        raise FileNotFoundError(f'File not found: {rel_path}')
+    raw = resolved.read_bytes()
+    rev = hashlib.sha256(raw).hexdigest()[:16]
+    ext = resolved.suffix.lower()
+    if ext in {'.mp4', '.mov', '.webm', '.mkv', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.wav', '.mp3', '.m4a', '.pdf', '.pptx'}:
+        return {
+            'path': rel_path,
+            'text': f'[{ext.lstrip(".").upper()} media/binary artifact · {len(raw):,} bytes]\nUse the Download button above to open or save this file.',
+            'cut': True,
+            'revision': rev,
+        }
+    cut = len(raw) > _MAX_PREVIEW_BYTES
+    text = raw[:_MAX_PREVIEW_BYTES].decode('utf-8', errors='replace')
+    return {'path': rel_path, 'text': text, 'cut': cut, 'revision': rev}
+
+
+def resolve_workspace_download(app, rel_path: str) -> Path | None:
+    return _resolve_gateway_artifact_path(app, rel_path)
+
+
+def _map_goal_status(raw_status: str) -> str:
+    st = str(raw_status or 'active').strip().lower()
+    if st in {'active', 'in_progress', 'running'}:
+        return 'active'
+    if st in {'paused', 'hold', 'on_hold'}:
+        return 'paused'
+    if st in {'completed', 'done'}:
+        return 'completed'
+    return 'planned'
+
+
+def _map_board_state(raw_state: str) -> str:
+    st = str(raw_state or '').strip().lower()
+    if st in {'working', 'running', 'in_progress'}:
+        return 'running'
+    if st in {'done', 'completed'}:
+        return 'completed'
+    if st in {'failed', 'error'}:
+        return 'failed'
+    if st in {'stopped', 'cancelled'}:
+        return 'interrupted'
+    return 'queued'
+
+
+def _gateway_work_snapshot(app) -> dict:
+    """Build Studio's native `/api/workspace/work` view backed by live Gateway goals, board, and subagents."""
+    state = app.snapshot()
+    try:
+        local_tasks = list(app.store.tasks(limit=30))
+    except Exception:  # noqa: BLE001
+        local_tasks = []
+
+    goals: list[dict] = []
+    try:
+        g_resp = app.gateway.call('GET', '/v1/memory/goals')
+        for g in g_resp.get('goals') or []:
+            gid = str(g.get('goal_id') or '').strip()
+            if not gid:
+                continue
+            domain = str(g.get('domain') or 'general').strip()
+            notes = str(g.get('notes') or '').strip()
+            desc = f'[{domain}] {notes}' if notes else f'Domain: {domain}'
+            goals.append({
+                'id': gid,
+                'title': str(g.get('title') or gid),
+                'description': desc,
+                'status': _map_goal_status(str(g.get('status') or 'active')),
+                'domain': domain,
+                'priority': int(g.get('priority') or 2),
+                'updated_at': float(g.get('updated_at') or 0.0),
+            })
+    except GatewayError:
+        pass
+
+    gw_tasks: list[dict] = []
+    seen_ids: set[str] = set()
+
+    # 1. Live DAG Task Board items (autonomy/board)
+    try:
+        b_resp = app.gateway.call('GET', '/v1/autonomy/board')
+        for it in (b_resp.get('items') or [])[:40]:
+            tid = str(it.get('item_id') or '').strip()
+            if not tid or tid in seen_ids:
+                continue
+            seen_ids.add(tid)
+            bot = str(it.get('for_bot') or 'worker').strip()
+            gw_tasks.append({
+                'id': tid,
+                'parent': 'autonomy',
+                'task': f'[@{bot}] {str(it.get("title") or tid)}',
+                'status': _map_board_state(str(it.get('state') or 'open')),
+                'result': str(it.get('result') or it.get('question') or it.get('later_note') or '')[:1200],
+                'created': float(it.get('created_at') or 0.0),
+                'updated': float(it.get('updated_at') or 0.0),
+                'kind': 'helper',
+                'session': state.get('session') or 'robot',
+                'goal_id': str(it.get('goal_id') or ''),
+                'parent_task': '',
+                'work_id': tid,
+                'work_source': 'task_board',
+            })
+    except GatewayError:
+        pass
+
+    # 2. Live Kanban cards (/v1/board)
+    try:
+        k_resp = app.gateway.call('GET', '/v1/board')
+        cols = k_resp.get('columns') or {}
+        if isinstance(cols, dict):
+            for col_name, cards in cols.items():
+                if not isinstance(cards, list):
+                    continue
+                for card in cards[:20]:
+                    cid = str(card.get('card_id') or '').strip()
+                    if not cid or cid in seen_ids:
+                        continue
+                    seen_ids.add(cid)
+                    gw_tasks.append({
+                        'id': cid,
+                        'parent': 'board',
+                        'task': f'[{col_name}] {str(card.get("title") or cid)}',
+                        'status': _map_board_state(col_name),
+                        'result': str(card.get('description') or '')[:1200],
+                        'created': float(card.get('created_at') or 0.0),
+                        'updated': float(card.get('updated_at') or 0.0),
+                        'kind': 'helper',
+                        'session': state.get('session') or 'robot',
+                        'goal_id': str(card.get('goal_id') or ''),
+                        'parent_task': '',
+                        'work_id': cid,
+                        'work_source': 'kanban',
+                    })
+    except GatewayError:
+        pass
+
+    # 3. Live running subagents
+    running_helpers = 0
+    try:
+        s_resp = app.gateway.call('GET', '/v1/autonomy/subagents')
+        for sa in (s_resp.get('subagents') or [])[:20]:
+            aid = str(sa.get('agent_id') or '').strip()
+            st = str(sa.get('status') or '').lower()
+            if st == 'running':
+                running_helpers += 1
+            if not aid or aid in seen_ids:
+                continue
+            seen_ids.add(aid)
+            role = str(sa.get('role') or 'worker')
+            gw_tasks.append({
+                'id': aid,
+                'parent': 'subagent',
+                'task': f'[@{role}] {str(sa.get("title") or sa.get("task") or aid)[:140]}',
+                'status': _map_board_state(st),
+                'result': str(sa.get('summary') or '')[:1000],
+                'created': float(sa.get('started_at') or 0.0),
+                'updated': float(sa.get('finished_at') or sa.get('started_at') or 0.0),
+                'kind': 'helper',
+                'session': state.get('session') or 'robot',
+                'goal_id': str(sa.get('goal_id') or ''),
+                'parent_task': '',
+                'work_id': aid,
+                'work_source': 'subagent',
+            })
+    except GatewayError:
+        pass
+
+    all_tasks = sorted(
+        gw_tasks + [t for t in local_tasks if str(t.get('id') or '') not in seen_ids],
+        key=lambda t: float(t.get('updated') or t.get('created') or 0.0),
+        reverse=True,
+    )
+
+    counts = {'queued': 0, 'running': 0, 'completed': 0, 'failed': 0, 'interrupted': 0, 'incomplete': 0}
+    for t in gw_tasks:
+        st = str(t.get('status') or 'queued')
+        counts[st] = counts.get(st, 0) + 1
+    active_cnt = max(running_helpers, counts.get('running', 0))
+    active_goals = [g for g in goals if g['status'] == 'active']
+    current = {
+        'state': 'working' if active_cnt else 'standby',
+        'label': f'{active_cnt} specialist{"s" if active_cnt != 1 else ""} active' if active_cnt else f'{len(active_goals)} active goal{"s" if len(active_goals) != 1 else ""}',
+        'detail': f'{len(goals)} goals · {len(gw_tasks)} board/agent tasks synced from Gateway',
+        'queued': counts.get('queued', 0),
+        'helpers': active_cnt,
+    }
+    return {
+        'state': state,
+        'current': current,
+        'tasks': all_tasks[:80],
+        'goals': goals,
+        'helper_counts': counts,
+        'helpers_enabled': True,
+        'helper_limit': 4,
+        'helper_active': active_cnt,
+    }
+
+
+def _upsert_gateway_goal(app, body: dict) -> dict:
+    gid = str(body.get('id') or body.get('goal_id') or '').strip()
+    existing: dict = {}
+    if gid:
+        try:
+            for g in app.gateway.call('GET', '/v1/memory/goals').get('goals') or []:
+                if str(g.get('goal_id') or '') == gid:
+                    existing = g
+                    break
+        except GatewayError:
+            pass
+    title = str(body.get('title') or existing.get('title') or '').strip()
+    if not title:
+        raise ValueError('A goal title is required')
+    raw_status = str(body.get('status') or existing.get('status') or 'active').strip().lower()
+    gw_status = 'active' if raw_status == 'planned' else raw_status
+    notes = str(body.get('description') if body.get('description') is not None else (existing.get('notes') or '')).strip()
+    domain = str(body.get('domain') or existing.get('domain') or 'general').strip()
+    priority = int(body.get('priority') or existing.get('priority') or 2)
+    payload = {
+        'goal_id': gid or f'goal_{int(time.time())}',
+        'title': title,
+        'status': gw_status,
+        'domain': domain,
+        'priority': priority,
+        'notes': notes,
+    }
+    return app.gateway.call('POST', '/v1/memory/goals', payload)
 
 
 def answer(app, method, path, body):
@@ -13,6 +325,26 @@ def answer(app, method, path, body):
         result = update_answer(app, method, path, body)
         if result is not None:
             return result
+    if path == '/api/workspace' and method == 'GET':
+        return 200, _gateway_workspace_listing(app)
+    if path == '/api/workspace/work' and method == 'GET':
+        return 200, _gateway_work_snapshot(app)
+    if path == '/api/workspace/goals' and method == 'POST':
+        return 200, _upsert_gateway_goal(app, body if isinstance(body, dict) else {})
+    if path == '/api/workspace/goals/run' and method == 'POST':
+        gid = str((body or {}).get('id') or '').strip()
+        instr = str((body or {}).get('instruction') or '').strip()
+        goal_title = gid
+        try:
+            for g in gateway.call('GET', '/v1/memory/goals').get('goals') or []:
+                if str(g.get('goal_id') or '') == gid:
+                    goal_title = str(g.get('title') or gid)
+                    break
+        except GatewayError:
+            pass
+        prompt = f'Work on goal "{goal_title}" ({gid}).' + (f' {instr}' if instr else ' Take the next concrete step and report progress.')
+        rid = app.submit(prompt, session=(body or {}).get('session'))
+        return 200, {'ok': True, 'request_id': rid}
     if path == '/api/memory':
         if method == 'GET':
             facts = gateway.call('GET', '/v1/memory/facts')['facts']
