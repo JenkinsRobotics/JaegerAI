@@ -95,7 +95,44 @@
 
   .hero {
     padding: 96px 0 72px;
-    position: relative;
+    position: relative; overflow: hidden;
+  }
+  /* The hero background of the Jaeger site template: drifting grid, glows, scan line and points of light. */
+  .hero .wrap { position: relative; z-index: 2; }
+  .hero-bg { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 0; }
+  .hero-bg::before {
+    content: ""; position: absolute; inset: -40px;
+    background-image:
+      linear-gradient(rgba(88,166,255,0.07) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(88,166,255,0.07) 1px, transparent 1px);
+    background-size: 48px 48px;
+    mask-image: radial-gradient(ellipse at center, #000 30%, transparent 78%);
+    -webkit-mask-image: radial-gradient(ellipse at center, #000 30%, transparent 78%);
+    animation: grid-drift 32s linear infinite;
+  }
+  @keyframes grid-drift { from { transform: translate(0, 0); } to { transform: translate(48px, 48px); } }
+  .hero-bg .orb { position: absolute; width: 540px; height: 540px; border-radius: 50%; filter: blur(80px); opacity: 0.55; will-change: transform; }
+  .hero-bg .orb.one { background: radial-gradient(circle, rgba(88,166,255,0.55), transparent 70%); top: -180px; left: -120px; animation: orb-float-1 22s ease-in-out infinite; }
+  .hero-bg .orb.two { background: radial-gradient(circle, rgba(31,111,235,0.5), transparent 70%); bottom: -200px; right: -120px; animation: orb-float-2 28s ease-in-out infinite; }
+  .hero-bg .orb.three { width: 320px; height: 320px; background: radial-gradient(circle, rgba(121,192,255,0.35), transparent 70%); top: 30%; left: 50%; transform: translate(-50%, -50%); animation: orb-pulse 9s ease-in-out infinite; }
+  @keyframes orb-float-1 { 0%, 100% { transform: translate(0, 0) scale(1); } 50% { transform: translate(140px, 80px) scale(1.12); } }
+  @keyframes orb-float-2 { 0%, 100% { transform: translate(0, 0) scale(1); } 50% { transform: translate(-100px, -60px) scale(1.08); } }
+  @keyframes orb-pulse { 0%, 100% { opacity: 0.32; transform: translate(-50%, -50%) scale(1); } 50% { opacity: 0.55; transform: translate(-50%, -50%) scale(1.18); } }
+  .hero-bg .scan {
+    position: absolute; left: 0; right: 0; height: 180px;
+    background: linear-gradient(180deg, transparent 0%, rgba(88,166,255,0.10) 50%, transparent 100%);
+    animation: scan-sweep 14s linear infinite; will-change: transform;
+  }
+  @keyframes scan-sweep { 0% { transform: translateY(-100%); opacity: 0; } 8% { opacity: 1; } 92% { opacity: 1; } 100% { transform: translateY(110vh); opacity: 0; } }
+  .hero-bg .dot { position: absolute; width: 4px; height: 4px; border-radius: 50%; background: var(--accent2); box-shadow: 0 0 8px var(--accent2); opacity: 0.7; }
+  .hero-bg .dot.a { top: 22%; left: 14%; animation: dot-drift 13s ease-in-out infinite; }
+  .hero-bg .dot.b { top: 70%; left: 22%; animation: dot-drift 17s ease-in-out infinite reverse; }
+  .hero-bg .dot.c { top: 30%; right: 18%; animation: dot-drift 19s ease-in-out infinite; }
+  .hero-bg .dot.d { top: 78%; right: 12%; animation: dot-drift 15s ease-in-out infinite reverse; }
+  .hero-bg .dot.e { top: 12%; left: 52%; animation: dot-drift 21s ease-in-out infinite; }
+  @keyframes dot-drift { 0%, 100% { transform: translate(0, 0); opacity: 0.5; } 50% { transform: translate(20px, -16px); opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) {
+    .hero-bg::before, .hero-bg .orb, .hero-bg .scan, .hero-bg .dot { animation: none !important; }
   }
   .eyebrow {
     display: inline-flex; align-items: center; gap: 8px;
@@ -264,6 +301,17 @@
 </nav>
 
 <header class="hero">
+  <div class="hero-bg" aria-hidden="true">
+    <div class="orb one"></div>
+    <div class="orb two"></div>
+    <div class="orb three"></div>
+    <div class="scan"></div>
+    <div class="dot a"></div>
+    <div class="dot b"></div>
+    <div class="dot c"></div>
+    <div class="dot d"></div>
+    <div class="dot e"></div>
+  </div>
   <div class="wrap">
     <div class="eyebrow">Apache-2.0 · macOS (Apple Silicon &amp; Intel) · Linux · Windows x64</div>
     <h1>A persistent, modular cognitive platform — <span class="grad">built to run locally on your machine.</span></h1>
