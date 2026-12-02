@@ -1,0 +1,133 @@
+.office-scene {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 160px;
+  background: var(--aether-color-bg-rail);
+}
+.office-scene-canvas {
+  width: 100%;
+  height: 100%;
+  min-height: inherit;
+}
+.office-scene-canvas canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: pointer;
+}
+.office-scene-fallback {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.office-scene-legend {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  right: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.office-scene-legend button {
+  display: grid;
+  gap: 2px;
+  text-align: left;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--aether-color-border-control);
+  background: color-mix(in srgb, var(--aether-color-bg-panel) 94%, transparent);
+  color: var(--aether-color-text);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.office-scene-legend span {
+  color: var(--aether-color-text-dim);
+  font-size: 10px;
+}
+.office-scene-note {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  border-radius: 6px;
+  background: var(--aether-color-bg-panel);
+  color: var(--aether-color-text-dim);
+  padding: 4px 8px;
+  font-size: 10px;
+}
+.lo-motion {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--aether-color-text-dim);
+}
+.lo-motion select {
+  max-width: 120px;
+  font: inherit;
+  color: var(--aether-color-text);
+  background: var(--aether-color-bg-rail);
+  border: 1px solid var(--aether-color-border-control);
+  border-radius: 9px;
+  padding: 5px;
+}
+.lo-scene-status {
+  font-size: 11px;
+  color: var(--aether-color-text-dim);
+  margin: 0 0 8px;
+}
+.lo-connection-note {
+  padding: 8px 16px;
+  margin: 0;
+  color: var(--aether-color-text);
+  border-bottom: 1px solid var(--aether-color-border-subtle);
+  font-size: 12px;
+}
+.lo-hq-widget .lo-hq-frame {
+  height: clamp(340px, 46vw, 620px);
+}
+.lo-hq-widget .lo-hq-stage {
+  height: 100%;
+  aspect-ratio: auto;
+}
+@container office-shell (max-width: 680px) {
+  .lo-hq-widget .lo-hq-frame {
+    height: 400px;
+  }
+  .office-scene-legend {
+    bottom: 6px;
+    left: 6px;
+    right: 6px;
+    gap: 4px;
+  }
+  .office-scene-legend button {
+    padding: 4px 6px;
+  }
+}
+
+.lo-hq-widget {
+  flex-shrink: 0;
+}
+.lo-lab-hero .office-scene,
+.lo-inspector-hero .office-scene {
+  position: absolute;
+  inset: 0;
+  min-height: 0;
+}
+
+.lo-top-actions {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.lo-bento-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+}
+@container office-shell (max-width:680px) {
+  .lo-hq-widget .lo-hq-frame {
+    height: 320px;
+  }
+}
