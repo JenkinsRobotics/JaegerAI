@@ -81,6 +81,18 @@ def check(bundle: Path, python: Path | None = None) -> None:
                 cwd=work, check=True,
             )
             python = work / "venv" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+        subprocess.run([str(python), "-I", "-B", "-c", """
+from jaeger_ai.interfaces.studio.build import build, OUTPUT, BUNDLED
+from jaeger_ai.cli import _has_studio
+build()
+assert OUTPUT == BUNDLED, 'An installed release must use its bundled UI'
+assert _has_studio(), 'The new shell is not discoverable from the installed CLI'
+assert all((OUTPUT / part / 'index.html').is_file() for part in ('dist', 'features', 'live'))
+from pathlib import Path
+from jaeger_ai.interfaces import studio
+assert (Path(studio.__file__).parent / 'requirements.txt').is_file()
+assert (Path(studio.__file__).parent / 'avatars/pill_bot/avatar.yaml').is_file()
+"""], cwd=work, check=True)
         workspace = work / "workspace"
         workspace.mkdir()
         (workspace / "portable-proof.txt").write_text(marker, encoding="utf-8")
