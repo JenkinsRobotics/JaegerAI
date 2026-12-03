@@ -18,8 +18,11 @@ between 3D, Pixel, and Illustrated without changing the selected agent.
 
 The original images are unchanged. See the [task-frame art notes and prompts](../jaeger_ai/interfaces/nexus/web/src/office/illustration-art.md).
 
-For a separate visual direction that is not loaded by the app, see the
-[Observatory Command Office concept references](office-concepts/observatory-command/README.md).
+See the [Observatory Command Office concept references](office-concepts/observatory-command/README.md)
+for the optional theme pilot. In Live Office, **Theme → Observatory Command**
+keeps the same agent roster and active work. It swaps the floor dressing and
+lighting in 3D and Pixel, and uses different artwork in Illustrated. Only
+Researcher gets a different character design in this pilot.
 
 ## 3D models and the connected floor
 

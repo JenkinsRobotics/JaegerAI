@@ -31,6 +31,7 @@ import {
 import { LABELS, type ActorMotion } from './office/behavior';
 import { makeFloor, orderFor, selectHandoff, type OfficePresence, type TablePosition } from './office/floor';
 import { renderStyleOf, type RenderStyle } from './office/illustration';
+import { hasObservatoryOfficer, OFFICE_THEMES, officeThemeOf, type OfficeTheme } from './office/theme';
 
 type QueuePreview = {
   itemId: string;
@@ -142,6 +143,10 @@ export function LiveOffice({
     try { return renderStyleOf(localStorage.getItem('jaeger.office.render-style')); }
     catch { return 'standard'; }
   });
+  const [theme, setTheme] = useState<OfficeTheme>(() => {
+    try { return officeThemeOf(localStorage.getItem('jaeger.office.theme')); }
+    catch { return 'studio'; }
+  });
   const motions = useRef(new Map<string, ActorMotion>());
   const [office, setOffice] = useState<OfficePayload | null>(null);
   const [lastSeen, setLastSeen] = useState(0);
@@ -198,7 +203,7 @@ export function LiveOffice({
   const rosterKey = JSON.stringify(desks.map((desk) => desk.id).sort());
   const floor = useMemo(() => makeFloor(JSON.parse(rosterKey) as string[], tablePosition), [rosterKey, tablePosition]);
   const handoff = connected ? selectHandoff(sceneDesks, office?.officePresence ?? {}, Date.now() / 1000) : undefined;
-  const sceneOptions = { style: renderStyle, rules: config.rules, motions: motions.current, floor, handoff };
+  const sceneOptions = { style: renderStyle, theme, rules: config.rules, motions: motions.current, floor, handoff };
   useEffect(() => {
     const activeKeys = new Set(desks.map((d) => JSON.stringify([d.id, d.botId])));
     for (const key of motions.current.keys()) if (!activeKeys.has(key)) motions.current.delete(key);
@@ -336,7 +341,7 @@ export function LiveOffice({
         <div className="lo-widget-title">
           <MapPin size={15} aria-hidden="true" />
           <span>Office floor plan</span>
-          <span className="lo-muted-tag">{renderStyle === 'illustrated' ? 'Original room art' : 'Connected floor'}</span>
+          <span className="lo-muted-tag">{theme === 'observatory' ? OFFICE_THEMES[theme].label : renderStyle === 'illustrated' ? 'Original room art' : 'Connected floor'}</span>
         </div>
         {renderStyle !== 'illustrated' && <label className="lo-motion">Meeting table
           <select value={tablePosition} onChange={(event) => {
@@ -518,7 +523,7 @@ export function LiveOffice({
           </span>
           <div className="lo-lab-caption">
             <h3>{selected.name}</h3>
-            <p>{ROOM_NAMES[selected.botId] || selected.role}</p>
+            <p>{hasObservatoryOfficer(theme, selected.botId) ? 'Observatory archivist' : ROOM_NAMES[selected.botId] || selected.role}</p>
           </div>
         </div>
 
@@ -703,6 +708,15 @@ export function LiveOffice({
               <option value="standard">3D</option>
               <option value="illustrated">Illustrated (2D)</option>
               <option value="pixel">Pixel</option>
+            </select>
+          </label>
+          <label className="lo-motion lo-theme-select">Theme
+            <select aria-label="Office theme" value={theme} onChange={(event) => {
+              const next = officeThemeOf(event.target.value);
+              setTheme(next);
+              try { localStorage.setItem('jaeger.office.theme', next); } catch { /* storage unavailable */ }
+            }}>
+              {Object.entries(OFFICE_THEMES).map(([id, item]) => <option key={id} value={id}>{item.label}</option>)}
             </select>
           </label>
           <details ref={settings} className="lo-office-settings">

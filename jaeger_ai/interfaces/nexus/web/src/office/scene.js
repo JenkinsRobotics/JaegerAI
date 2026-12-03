@@ -6,6 +6,8 @@ import { initialFloorPose, orderFor } from './floor.ts';
 import { buildFloorGeometry } from './floorGeometry.js';
 import { materials, palette } from './primitives.js';
 import { buildRobot } from './robot.js';
+import { buildObservatoryOfficer } from './observatoryOfficer.js';
+import { hasObservatoryOfficer } from './theme.ts';
 import { disposeMaterials } from './assets.js';
 
 export class OfficeScene {
@@ -19,6 +21,7 @@ export class OfficeScene {
       selectedId,
       mode = 'auto',
       style = 'standard',
+      theme = 'studio',
       rules = {},
       motions = new Map(),
       onSelect = (_id) => {},
@@ -40,7 +43,7 @@ export class OfficeScene {
     this.frame = 0;
     this.last = 0;
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0xc8ccc8);
+    this.scene.background = new THREE.Color(theme === 'observatory' ? 0x202a39 : 0xc8ccc8);
     this.camera = compact
       ? new THREE.PerspectiveCamera(36, 1, 0.1, 100)
       : new THREE.OrthographicCamera(-4, 4, 3, -3, 0.1, 120);
@@ -64,8 +67,8 @@ export class OfficeScene {
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.domElement.setAttribute('aria-hidden', 'true');
     element.appendChild(this.renderer.domElement);
-    this.scene.add(new THREE.HemisphereLight(0xe8f6ff, 0x756b5b, 0.45));
-    const light = new THREE.DirectionalLight(0xffecd3, 3.5);
+    this.scene.add(new THREE.HemisphereLight(0xe8f6ff, 0x756b5b, theme === 'observatory' ? 0.34 : 0.45));
+    const light = new THREE.DirectionalLight(theme === 'observatory' ? 0xffd7a4 : 0xffecd3, theme === 'observatory' ? 2.6 : 3.5);
     light.position.set(3, 12, 8);
     light.castShadow = true;
     light.shadow.mapSize.set(compact ? 1024 : 1024, compact ? 1024 : 1024);
@@ -86,7 +89,7 @@ export class OfficeScene {
     const mat = materials();
     this.actors = new Map();
     this.ownedMaterials = new Set();
-    this.geometry = buildFloorGeometry(floor, mat);
+    this.geometry = buildFloorGeometry(floor, mat, theme);
     this.scene.add(this.geometry.root);
     if (!compact) {
       this.selection = new THREE.Mesh(
@@ -98,7 +101,7 @@ export class OfficeScene {
       this.scene.add(this.selection);
     }
     desks.forEach((desk) => {
-      const robot = buildRobot(palette(desk.botId), mat);
+      const robot = hasObservatoryOfficer(theme, desk.botId) ? buildObservatoryOfficer(mat) : buildRobot(palette(desk.botId), mat);
       this.scene.add(robot.group);
       robot.group.traverse((obj) => {
         obj.userData.deskId = desk.id;

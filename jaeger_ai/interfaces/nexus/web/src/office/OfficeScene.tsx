@@ -3,9 +3,14 @@ import type { MotionMode, SceneDesk } from './useSceneDesks.ts';
 import { LABELS, type ActorMotion, type MotionRules } from './behavior.ts';
 import type { FloorPlan, Handoff } from './floor.ts';
 import { HQ_ART, illustrationFor, type RenderStyle } from './illustration.ts';
+import { ARCHIVIST_FRAME, hasObservatoryOfficer, OFFICE_THEMES, type OfficeTheme } from './theme.ts';
 import './scene.css';
 
-function RoomFrame({ desk }: { desk: SceneDesk }) {
+function RoomFrame({ desk, theme }: { desk: SceneDesk; theme: OfficeTheme }) {
+  if (hasObservatoryOfficer(theme, desk.botId)) {
+    return <img className="office-scene-art observatory-portrait" src={ARCHIVIST_FRAME} alt="" data-frame="archivist"
+      loading="lazy" decoding="async" />;
+  }
   const { src, original, frame } = illustrationFor(desk.botId, desk.sceneAction);
   return <img className="office-scene-art" src={src} alt="" data-frame={frame} loading="lazy" decoding="async"
     onError={(event) => {
@@ -18,6 +23,7 @@ export function OfficeScene({
   desks,
   mode,
   style,
+  theme,
   rules,
   motions,
   floor,
@@ -29,6 +35,7 @@ export function OfficeScene({
   desks: SceneDesk[];
   mode: MotionMode;
   style: RenderStyle;
+  theme: OfficeTheme;
   rules: MotionRules;
   motions: Map<string, ActorMotion>;
   floor: FloorPlan;
@@ -39,8 +46,8 @@ export function OfficeScene({
 }) {
   const host = useRef<HTMLDivElement>(null);
   const instance = useRef<import('./scene.js').OfficeScene | null>(null);
-  const current = useRef({ desks, mode, style, rules, floor, handoff, onSelect, selectedId });
-  current.current = { desks, mode, style, rules, floor, handoff, onSelect, selectedId };
+  const current = useRef({ desks, mode, style, theme, rules, floor, handoff, onSelect, selectedId });
+  current.current = { desks, mode, style, theme, rules, floor, handoff, onSelect, selectedId };
   const [failed, setFailed] = useState(false);
   const [ready, setReady] = useState(false);
   const ids = desks.map((d) => `${d.id}:${d.botId}`).join('|');
@@ -103,28 +110,29 @@ export function OfficeScene({
       instance.current?.dispose();
       instance.current = null;
     };
-  }, [ids, roster, compact, motions, illustrated]);
+  }, [ids, roster, compact, motions, illustrated, theme]);
   useEffect(() => {
     if (!illustrated) instance.current?.update(desks, mode, style, rules, floor, handoff, selectedId);
   }, [desks, mode, style, rules, floor, handoff, illustrated, selectedId]);
   const summary = desks.map((d) => `${d.name}: ${LABELS[d.sceneAction]}`).join('; ');
   if (illustrated) {
     return (
-      <div className={`office-scene${compact ? ' compact' : ''}`} data-motion={mode} data-style="illustrated">
+      <div className={`office-scene${compact ? ' compact' : ''}`} data-motion={mode} data-style="illustrated" data-theme={theme}>
         {compact ? (
           <div className="office-illustrated-room" role="img" aria-label={summary || 'Office illustration'}>
-            {desks[0] ? <RoomFrame desk={desks[0]} /> : <img className="office-scene-art" src={HQ_ART} alt="" />}
+            {desks[0] ? <RoomFrame desk={desks[0]} theme={theme} /> : <img className="office-scene-art" src={HQ_ART} alt="" />}
           </div>
         ) : (
           <div className="office-illustrated-room overview">
-            <img className="office-scene-art" src={HQ_ART} alt="Original Office overview" decoding="async" />
+            <img className="office-scene-art" src={OFFICE_THEMES[theme].overview}
+              alt={theme === 'observatory' ? 'Observatory Command overview' : 'Original Office overview'} decoding="async" />
           </div>
         )}
       </div>
     );
   }
   return (
-    <div className={`office-scene${compact ? ' compact' : ''}`} data-motion={mode} data-style={style}>
+    <div className={`office-scene${compact ? ' compact' : ''}`} data-motion={mode} data-style={style} data-theme={theme}>
       <div ref={host} className="office-scene-canvas" role="img" aria-label={summary || 'Office scene loading'} />
       {(!ready || failed) && <div className="office-scene-status" role="status">
         {failed ? '3D unavailable. Choose Illustrated to view room art.' : desks.length ? 'Loading 3D scene…' : 'Connecting to Office…'}

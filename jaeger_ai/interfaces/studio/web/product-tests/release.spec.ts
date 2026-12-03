@@ -43,8 +43,23 @@ for (const [name, width, height] of [['desktop',1440,980],['tablet',820,1180],['
         const scene = frame.locator('.office-scene-canvas').first();
         await scene.scrollIntoViewIfNeeded();
         await expect(scene).toHaveAttribute('data-ready', 'true', { timeout: 30000 });
-        const clippedControls=await frame.locator('.lo-topbar button,.lo-topbar select').evaluateAll(els=>els.filter(el=>{const r=el.getBoundingClientRect();return r.left<0||r.right>innerWidth+1;}).length);
-        expect(clippedControls).toBe(0);
+        const clippedControls = await frame.locator('.lo-topbar button,.lo-topbar select,.lo-topbar summary').evaluateAll(els =>
+          els.flatMap(el => {
+            const box = el.getBoundingClientRect();
+            return box.width && (box.left < 0 || box.right > innerWidth + 1)
+              ? [{ control: el.getAttribute('aria-label') || el.textContent?.trim(), right: box.right, width: innerWidth }]
+              : [];
+          }),
+        );
+        expect(clippedControls).toEqual([]);
+        await frame.getByText('Settings', { exact: true }).click();
+        await expect(frame.getByLabel('Office motion')).toBeVisible();
+        const settingsFit = await frame.locator('.lo-settings-panel').evaluate(panel => {
+          const r = panel.getBoundingClientRect();
+          return r.left >= 0 && r.right <= innerWidth + 1;
+        });
+        expect(settingsFit).toBe(true);
+        await frame.getByText('Settings', { exact: true }).click();
         await page.screenshot({path: `/tmp/jaeger-ai-animated-office-${name}.png`});
       }
     }

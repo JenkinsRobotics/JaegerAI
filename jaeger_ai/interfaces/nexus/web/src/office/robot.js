@@ -1,6 +1,7 @@
 /** One rounded, articulated robot asset; only accent materials vary by specialist. */
 import * as THREE from 'three';
 import { box, sphere, cylinder, tube } from './primitives.js';
+import { bindOfficePose } from './poseRig.js';
 export function buildRobot(accent, mat) {
   const root = new THREE.Group(),
     body = new THREE.Group(),
@@ -134,54 +135,6 @@ export function buildRobot(accent, mat) {
       mat(accent, 0.7),
     );
   }
-  function update(pose, t, reduced) {
-    root.position.set(pose.x, 0, pose.z);
-    root.rotation.y = pose.facing;
-    const moving = pose.walking && !reduced,
-      frozen = ['offline', 'stopped'].includes(pose.action),
-      sleeping = pose.action === 'sleeping' && pose.seated && !moving,
-      typing = pose.action === 'typing' && pose.seated,
-      reading = pose.action === 'researching' && !moving;
-    body.position.set(0, pose.seated ? 0.035 : 0, 0);
-    body.rotation.set(0, 0, 0);
-    head.rotation.set(sleeping ? 0.22 : 0, pose.seated && pose.facing > 2 ? 1.85 : 0.22, 0);
-    if (sleeping) body.rotation.x = -0.12;
-    else if (moving) body.position.y += Math.abs(Math.sin(t * 8)) * 0.035;
-    else if (!reduced && !frozen) {
-      body.position.y += Math.sin(t * 1.8) * 0.008;
-      if (pose.action === 'thinking' || pose.action === 'meeting') head.rotation.z = Math.sin(t * 1.1) * 0.065;
-    }
-    eyes.forEach((e) => (e.scale.y = sleeping ? 0.12 : frozen ? 0.5 : 1));
-    marks.visible = sleeping;
-    marks.children.forEach((m, i) => {
-      m.position.y = 1.8 + i * 0.18 + (reduced ? 0 : ((t * 0.2) % 1) * 0.1);
-    });
-    book.visible = reading;
-    arms.forEach((arm, i) => {
-      arm.rotation.set(
-        moving
-          ? Math.sin(t * 8 + i * Math.PI) * 0.4
-          : typing
-            ? -1.42 + (reduced ? 0 : Math.sin(t * 10 + i * 2) * 0.045)
-            : reading
-              ? -1.4
-              : sleeping
-                ? -0.55
-                : 0,
-        0,
-        0,
-      );
-      if (pose.action === 'waiting' && !moving && i === 1) arm.rotation.z = -0.4;
-      if (pose.action === 'meeting' && !moving && i === 1) arm.rotation.x = reduced ? -0.35 : -0.37 + Math.sin(t * 3.1) * 0.25;
-    });
-    legs.forEach((leg, i) => {
-      leg.rotation.x = pose.seated ? -1.08 : moving ? Math.sin(t * 8 + i * Math.PI) * 0.4 : 0;
-      leg.getObjectByName(i === 0 ? 'Knee_L' : 'Knee_R').rotation.x = pose.seated
-        ? 1.08
-        : moving
-          ? Math.max(0, -Math.sin(t * 8 + i * Math.PI)) * 0.35
-          : 0;
-    });
-  }
+  const update = bindOfficePose({ root, body, head, eyes, marks, book, arms, legs });
   return { group: root, update };
 }

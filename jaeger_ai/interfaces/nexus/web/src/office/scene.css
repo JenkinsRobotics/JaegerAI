@@ -40,6 +40,14 @@
   object-fit: cover;
 }
 .office-illustrated-room.overview .office-scene-art { object-fit: contain; }
+.office-scene[data-theme='observatory'] .office-illustrated-room { position: relative; overflow: hidden; }
+.office-scene .office-illustrated-room .office-scene-art.observatory-portrait {
+  position: absolute;
+  inset: 0 auto auto 50%;
+  transform: translateX(-50%);
+  width: 265%;
+  height: auto;
+}
 .office-scene.compact { min-height: 0; }
 
 .lo-motion {
@@ -57,6 +65,18 @@
   border: 1px solid var(--aether-color-border-control);
   border-radius: 9px;
   padding: 5px;
+}
+.lo-theme-select select { max-width: 178px; }
+@container office-shell (width < 440px) {
+  .lo-top-actions > .lo-motion {
+    min-width: 0;
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+  .lo-top-actions > .lo-motion select {
+    min-width: 0;
+    max-width: min(116px, 100%);
+  }
 }
 .lo-motion-editor {
   padding: 8px 12px;

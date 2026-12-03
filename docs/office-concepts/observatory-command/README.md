@@ -1,7 +1,10 @@
 # Observatory Command Office
 
-Two 2D concept references for an alternate-history Live Office style. These
-are design references only. The app does not load them.
+Two 2D concept references for an alternate-history Live Office style.
+The optional **Observatory Command** pilot uses compressed copies of this art
+in its Illustrated overview and Researcher card. The 3D and Pixel views use
+the same floor and motion rules as Studio, with different lighting, furniture
+details, and the original archivist character for one existing agent.
 
 ## Command office
 

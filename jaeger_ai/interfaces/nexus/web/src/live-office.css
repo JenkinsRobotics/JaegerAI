@@ -45,12 +45,14 @@
 .lo-office-settings > summary { list-style: none; }
 .lo-office-settings > summary::-webkit-details-marker { display: none; }
 .lo-office-settings[open] > summary { border-color: var(--aether-color-accent); }
+.lo-office-settings:not([open]) > .lo-settings-panel { display: none; }
 .lo-settings-panel {
   position: absolute;
   inset-inline-end: 12px;
   top: calc(100% + 6px);
   display: grid;
   width: min(410px, calc(100cqw - 24px));
+  box-sizing: border-box;
   gap: 10px;
   padding: 12px;
   border-radius: 12px;

@@ -1,11 +1,21 @@
 import * as THREE from 'three';
 import { box } from './primitives.js';
+import { dressObservatory } from './observatoryGeometry.js';
+
+const OBSERVATORY_TINTS = new Map([
+  [0x9aaca9, 0x42474f], [0x36565d, 0x83786a], [0x718491, 0x77604d], [0x9d856c, 0x663d39],
+  [0x678983, 0x525b60], [0x808698, 0x4b4862], [0x778b87, 0x535358], [0x418da2, 0xd18337],
+  [0x31535c, 0x3a3341], [0x637b83, 0x5a5356],
+]);
 
 /** Built geometry follows the very same footprints used by the walking grid. */
-export function buildFloorGeometry(floor, mat) {
+export function buildFloorGeometry(floor, mat, theme = 'studio') {
+  const observatory = theme === 'observatory';
   const root = new THREE.Group();
   const { left, right, top, bottom } = floor.bounds;
-  const b = (parent, w, h, d, x, y, z, color, r = 0) => box(parent, mat, w, h, d, x, y, z, color, 0, r);
+  const b = (parent, w, h, d, x, y, z, color, r = 0) => box(parent, mat, w, h, d, x, y, z,
+    observatory ? (OBSERVATORY_TINTS.get(color) ?? color) : color, 0, r);
+  const timber = observatory ? mat(0x77604f) : mat.wood;
   const floorWidth = right - left + 0.5;
   const depth = bottom - top + 0.5;
   b(root, floorWidth, 0.16, depth, 0, -0.1, (top + bottom) / 2, 0x9aaca9);
@@ -25,7 +35,7 @@ export function buildFloorGeometry(floor, mat) {
     canvas.height = 64;
     const context = canvas.getContext('2d');
     if (!context) continue;
-    context.fillStyle = '#223b40';
+    context.fillStyle = observatory ? '#392d30' : '#223b40';
     context.fillRect(0, 0, 256, 64);
     context.fillStyle = '#e6f1ea';
     context.font = '600 28px system-ui';
@@ -48,7 +58,7 @@ export function buildFloorGeometry(floor, mat) {
     const p = (w, h, d, x, y, z, color, r) => b(g, w, h, d, x, y, z, color, r);
     switch (f.kind) {
       case 'workstation': {
-        p(f.width, 0.12, f.depth, 0, 0.96, 0, mat.wood, 0.03);
+        p(f.width, 0.12, f.depth, 0, 0.96, 0, timber, 0.03);
         for (const x of [-0.62, 0.62]) p(0.07, 0.9, 0.52, x, 0.45, 0, 0x333f46);
         p(0.11, 0.23, 0.11, 0, 1.1, 0.16, 0x253340);
         p(0.79, 0.46, 0.09, 0, 1.37, 0.16, 0x182a37, 0.03);
@@ -63,8 +73,8 @@ export function buildFloorGeometry(floor, mat) {
         break;
       }
       case 'shelves':
-        p(f.width, 1.5, 0.14, 0, 0.75, -0.23, mat.wood);
-        for (const y of [0.17, 0.63, 1.09, 1.51]) p(f.width, 0.09, f.depth, 0, y, 0, mat.wood);
+        p(f.width, 1.5, 0.14, 0, 0.75, -0.23, timber);
+        for (const y of [0.17, 0.63, 1.09, 1.51]) p(f.width, 0.09, f.depth, 0, y, 0, timber);
         for (let i = 0; i < 30; i++) p(0.12, 0.26 + (i % 4) * 0.03, 0.28, (i % 10 - 4.5) * 0.33, 0.35 + Math.floor(i / 10) * 0.46, 0, [0xa04e47, 0x416f79, 0xc29d4f, 0x44625c][i % 4]);
         break;
       case 'sofa':
@@ -73,7 +83,7 @@ export function buildFloorGeometry(floor, mat) {
         for (const x of [-0.78, 0, 0.78]) p(0.75, 0.14, 0.56, x, 0.52, 0.06, 0x4a9380, 0.06);
         break;
       case 'bed':
-        p(f.width, 0.44, f.depth, 0, 0.24, 0, mat.wood, 0.04);
+        p(f.width, 0.44, f.depth, 0, 0.24, 0, timber, 0.04);
         p(1.26, 0.17, 1.65, 0, 0.53, 0, 0xc3caa9, 0.07);
         p(0.93, 0.16, 0.39, 0, 0.65, 0.55, 0xe2e2c8, 0.07);
         p(1.21, 0.08, 1.02, 0, 0.65, -0.29, 0x526080, 0.04);
@@ -81,13 +91,15 @@ export function buildFloorGeometry(floor, mat) {
         break;
       case 'table':
         table = g;
-        p(f.width, 0.12, f.depth, 0, 0.9, 0, mat.wood, 0.1);
+        p(f.width, 0.12, f.depth, 0, 0.9, 0, timber, 0.1);
         p(0.36, 0.85, 0.42, 0, 0.43, 0, 0x454b53);
-        p(0.32, 0.04, 0.36, 0.25, 0.98, 0.15, 0x466574, 0.02);
+        if (observatory) p(1.24, 0.026, 0.84, 0, 0.972, 0, mat(0xb65b20, 0.72), 0.01);
+        else p(0.32, 0.04, 0.36, 0.25, 0.98, 0.15, 0x466574, 0.02);
         break;
       default:
         p(f.width, 1.18, f.depth, 0, 0.58, 0, 0x637b83, 0.02);
     }
   }
+  if (observatory) dressObservatory(root, floor, table, mat, b);
   return { root, table, screens };
 }
