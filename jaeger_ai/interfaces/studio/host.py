@@ -36,6 +36,16 @@ class Handler(foundation.Handler):
         return None
 
     def route(self, method, path, body):
+        if method == 'POST' and path == '/api/chat/clipboard':
+            origin = urlsplit(self.headers.get('Origin', ''))
+            host = urlsplit('//' + self.headers.get('Host', ''))
+            if (origin.hostname not in {'localhost', '127.0.0.1', '::1'}
+                    or origin.netloc != host.netloc
+                    or self.client_address[0] not in {'127.0.0.1', '::1'}):
+                raise ValueError('Native clipboard is available only to local Studio windows')
+            from ..nexus.shell import clipboard_read
+            self.route_reply(200, clipboard_read())
+            return True
         if method == 'POST' and path == '/api/product/open-link':
             from ..nexus.shell import deep_link
             destination = deep_link(body.get('link', ''))
@@ -173,11 +183,14 @@ class Handler(foundation.Handler):
         if self._proxy("POST"):
             return
         path = urlsplit(self.path).path
-        if path in {'/api/workspace/goals', '/api/workspace/goals/run'}:
+        if path in {'/api/workspace/goals', '/api/workspace/goals/run', '/api/chat/attachments'}:
             if not self.trusted(mutation=True):
                 return
             try:
                 length = int(self.headers.get('Content-Length') or 0)
+                if not 0 < length <= (34_000_000 if path == '/api/chat/attachments' else 256_000):
+                    self.reply(413, {'error': 'Invalid request size'})
+                    return
                 raw = self.rfile.read(length) if length else b'{}'
                 body = json.loads(raw.decode('utf-8')) if raw else {}
             except Exception:  # noqa: BLE001

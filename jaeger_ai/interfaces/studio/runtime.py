@@ -71,7 +71,7 @@ class GatewayRuntime:
                     raise
                 self.closed.wait(.5)
         if state.get('studio_contract') != 1:
-            raise GatewayError('This Gateway predates the new UI contract. Restart Jaeger AI from dev-1.0.6 before sending work.')
+            raise GatewayError('This Gateway predates the Studio contract. Restart the Gateway from the same Jaeger AI build as Studio.')
         if self.operator:
             self.operator.import_sessions()
 
@@ -83,6 +83,9 @@ class GatewayRuntime:
         with self.lock:
             self.cancellations[session_key] = cancelled
         request_id = (TASK_CONTEXT.get() or {}).get('id') or uuid.uuid4().hex
+        if self.operator and hasattr(self.operator, 'chat_images'):
+            with self.operator.lock:
+                images = images or self.operator.chat_images.pop(request_id, None)
         result = TurnResult(outcome="failed", error="Gateway stream ended before a result")
         try:
             checkpoint = GatewayCheckpoint(self.store, request_id, text)
@@ -145,6 +148,24 @@ class GatewayRuntime:
                             self.operator.emit('browser', data.get('url', ''), {**data, 'session': session_key})
                         elif event == 'step.thinking' and self.events:
                             self.events.activity('thinking', 'Thinking…')
+                        elif event == 'avatar.action' and self.operator:
+                            # The Gateway remains authoritative for model-requested avatar
+                            # actions. Studio owns only the selected presentation body, so
+                            # translate the durable event into that body's public controls.
+                            # Presentation failures must never fail the agent's actual turn.
+                            try:
+                                emotion = str(data.get('emotion') or '').strip()
+                                move = str(data.get('move') or '').strip()
+                                gesture = str(data.get('gesture') or '').strip()
+                                clip = str(data.get('clip') or '').strip()
+                                if emotion:
+                                    self.operator.avatar.control('emotion', emotion)
+                                for action in dict.fromkeys(filter(None, (move, gesture))):
+                                    self.operator.avatar.control('act', action)
+                                if clip:
+                                    self.operator.avatar.control('clip', clip)
+                            except Exception:  # noqa: BLE001
+                                pass
                         elif event.startswith("tool."):
                             self._tool(event, data)
                         elif event == "run.completed":

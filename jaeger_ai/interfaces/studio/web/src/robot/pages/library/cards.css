@@ -132,6 +132,9 @@
   padding: 0 14px 14px;
   background: var(--aether-color-bg-panel);
 }
+.robot-ui .pack-card-looks { display: flex; gap: 5px; overflow-x: auto; padding: 10px 0 0; }
+.robot-ui .pack-card-looks button { flex: none; padding: 4px 7px; border-radius: 999px; color: var(--aether-color-text-dim); background: var(--aether-color-bg-inset); font-size: 10px; }
+.robot-ui .pack-card-looks button[aria-pressed="true"] { color: var(--aether-color-accent); border-color: var(--aether-color-accent); }
 .robot-ui .pack-card-traits {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

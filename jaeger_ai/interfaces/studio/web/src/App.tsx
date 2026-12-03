@@ -15,6 +15,7 @@ import { AgentIcon } from "./AgentIcon";
 import { Avatar } from "./Avatar";
 import { type ChatMenu } from "./ChatControls";
 import { Composer } from "./chat/Composer";
+import { useCheckpoints, useNextPrompt } from "./chat/useChatParity";
 import { ChatWelcome } from "./chat/ChatWelcome";
 import { BodySession } from "./robot/BodySession";
 import type { Config as BodyConfig } from "./robot/agent";
@@ -108,6 +109,16 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
   const sendingRef = useRef(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [predictions, setPredictions] = useState(() => localStorage.getItem("jaeger.webui.predictions") !== "off");
+  const imagesBySession = useRef(new Map<string, { name: string; url: string }[]>());
+  const [images, setImages] = useState<{ name: string; url: string }[]>([]);
+  const checkpoints = useCheckpoints(state.session, history.at(-1)?.id, !compact && route === "chat", setError);
+  const suggestion = useNextPrompt(state.session, history.at(-1)?.answer || "", state.status === "ready" && !pending && route === "chat", predictions);
+  const changeImages = (next: typeof images) => {
+    if (next.length) imagesBySession.current.set(sessionRef.current, next);
+    else imagesBySession.current.delete(sessionRef.current);
+    setImages(next);
+  };
 
   const bottom = useRef<HTMLDivElement>(null);
   const act = async (fn: () => Promise<unknown>, message = "") => {
@@ -129,6 +140,7 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
       const initialDraft = sessionRef.current ? '' : draftRef.current;
       if (sessionRef.current) drafts.current.set(sessionRef.current, draftRef.current);
       sessionRef.current = session;
+      setImages(imagesBySession.current.get(session) ?? []);
       setDraft(drafts.current.get(session) ?? initialDraft);
       setPending(null); setEditing(false); setChatMenu(""); setError(""); setNotice("");
     }
@@ -212,14 +224,20 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
 
   const send = (steer?: boolean) => {
     if(parseCommand(draft)){void commands.run(draft);return;}
-    if (sendingRef.current || !draft.trim() || !["ready", "working"].includes(state.status)) return;
+    if (sendingRef.current || (!draft.trim() && !images.length) || !["ready", "working"].includes(state.status)) return;
     sendingRef.current = true; setSending(true);
     const text = draft;
     void act(async () => {
-      const steering = steer ?? (state.status==='working' && commands.busyMode==='steer');
-      const result = await api<{ delivery?: string }>(steering ? '/api/chat/steer' : '/api/chat', { text:messageText(text), session: state.session });
+      const steering = !images.length && (steer ?? (state.status==='working' && commands.busyMode==='steer'));
+      const result = await api<{ delivery?: string }>(images.length ? '/api/chat/attachments' : steering ? '/api/chat/steer' : '/api/chat', {
+        text: messageText(text), session: state.session,
+        ...(images.length ? { images: images.map(image => image.url.split(",", 2)[1]) } : {}),
+      });
       commands.remember(text);
-      if (draftRef.current === text) setDraft("");
+      if (sessionRef.current === state.session) {
+        if (draftRef.current === text) setDraft("");
+        if (images.length) changeImages([]);
+      }
       setEditing(false);
       if (steering && result.delivery === 'queued') setNotice('The active turn ended; your message is queued as a follow-up.');
       await refresh();
@@ -269,14 +287,23 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
           <div className="conversation-actions">
             {state.status === "stopped" && <button onClick={() => act(() => api("/api/start", {}))}>Start agent</button>}
           </div>
+          {!compact && history.length > 0 && <details className="studio-checkpoints">
+            <summary>Chat checkpoints ({checkpoints.current.length})</summary>
+            <button type="button" disabled={checkpoints.busy || chatBusy} onClick={() => void checkpoints.change("refresh")}>Refresh smart checkpoints</button>
+            <ul>{checkpoints.current.map(c => <li key={c.id}><button type="button" title={c.summary} onClick={() => {
+              const turn = history.find(t => t.id === c.message_id || t.user_message_ids?.includes(c.message_id));
+              if (turn && turn.id > commands.hiddenBefore) document.getElementById(`studio-turn-${turn.id}`)?.scrollIntoView({ block: "start" });
+            }}>{c.pinned ? "★ " : ""}{c.title}</button></li>)}</ul>
+          </details>}
           <div className="messages" role="log" aria-label="Conversation">
             {!history.length && !pending && (
               <ChatWelcome />
             )}
             {history.filter(t=>t.id>commands.hiddenBefore).map((t) => (
-              <div key={t.id} className="exchange">
+              <div key={t.id} id={`studio-turn-${t.id}`} className="exchange">
                 <div className="msg user">{t.user}</div>
                 <div className="user-actions"><MessageActions text={t.user} onEdit={() => { setDraft(t.user); setEditing(true); document.querySelector<HTMLTextAreaElement>('.composer textarea')?.focus(); }} /></div>
+                {!compact && t.user_message_ids?.[0] && <button className="checkpoint-pin" type="button" disabled={checkpoints.busy} aria-pressed={checkpoints.current.some(c => c.message_id === t.user_message_ids?.[0] && c.pinned)} onClick={() => void checkpoints.change("pin", t.user_message_ids?.[0])}>Pin checkpoint</button>}
                 {settings?.app?.show_chat_activity && <InlineActivity events={feed} requestId={t.request_id}/>}
                 <div className="msg assistant">
                   <ReplyMarkdown text={t.answer || t.error || "Turn ended without a spoken reply."} streaming={false} />
@@ -300,6 +327,8 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
           <CommandResult result={commands.result} busy={commands.busy} onAction={commands.action} onClose={commands.dismiss}/>
           <LiveWork state={state} events={feed} onQueue={updateQueue} onDetails={() => { setActivityVisible(true); localStorage.setItem('agent-activity-visible', '1'); }} />
           <Composer draft={draft} setDraft={setDraft} editing={editing} cancelEdit={() => { setEditing(false); setDraft(''); }}
+            key={state.session} images={images} onImages={changeImages} suggestion={suggestion} predictions={predictions}
+            togglePredictions={() => { localStorage.setItem("jaeger.webui.predictions", predictions ? "off" : "on"); setPredictions(!predictions); }}
             state={state} settings={settings} menu={chatMenu} setMenu={setChatMenu} busy={chatBusy} sending={sending} send={send}
             commandBusy={commands.busy} busyMode={commands.busyMode} recall={commands.recall}
             stop={() => void act(() => api('/api/stop', {}))} onSaved={(next, current) => { setSettings(next); setState(current); }}

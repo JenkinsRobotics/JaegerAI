@@ -6,6 +6,7 @@ import signal
 import sys
 import tempfile
 import threading
+from unittest.mock import patch
 
 
 async def serve(root):
@@ -34,7 +35,22 @@ async def serve(root):
     await site.start()
     port = site._server.sockets[0].getsockname()[1]
     gateway = Gateway(f'http://127.0.0.1:{port}', token='')
-    await asyncio.to_thread(seed, root / 'studio', gateway)
+    with patch('jaeger_ai.interfaces.studio.defaults._avatar_source_dirs', return_value=[(PROJECT / 'avatars', False)]):
+        await asyncio.to_thread(seed, root / 'studio', gateway)
+    # Exercise multiple alternatives without depending on saved personal cards
+    # or sibling checkouts on the machine running the test.
+    import shutil
+    import yaml
+    library = root / 'studio' / 'avatars'
+    sample = library / 'migration_sample'
+    shutil.copytree(library / 'pill_bot', sample)
+    manifest = sample / 'avatar.yaml'
+    pack = yaml.safe_load(manifest.read_text())
+    rig = pack['representations']['obsidian']
+    pack.update(avatar='migration_sample', name='Migration Sample', default_representation='sample_3d',
+                representations={'card': {'format': 'character/v1', 'root': '.', 'presentation': {
+                    'kind': 'clip_set', 'render': {'adapter': 'image', 'asset': 'card.png'}}}, 'sample_3d': rig})
+    manifest.write_text(yaml.safe_dump(pack), encoding='utf-8')
     settings = load(root / 'studio/operator.json')
     settings.avatar.enabled = False
     settings.app.show_chat_activity = True

@@ -23,6 +23,26 @@
 .operator-page .message-actions button { border: 0; background: transparent; color: var(--dim); padding: 4px 6px; font-size: 11px; }
 .user-actions { align-self: flex-end; margin-top: -12px; }
 .operator-page .composer { position: relative; flex-shrink: 0; }
+.spell-coach { margin: 0 0 10px; padding: 9px 11px; display: grid; gap: 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel2); font-size: 12px; }
+.spell-coach-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.spell-coach-head span { display: flex; align-items: center; gap: 7px; }
+.spell-coach-head small, .spell-pill small { color: var(--dim); }
+.spell-coach-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.operator-page .spell-pill { display: inline-flex; align-items: center; overflow: hidden; border: 1px solid var(--line); border-radius: 9px; }
+.operator-page .spell-pill > :is(button,span) { min-height: 28px; padding: 4px 7px; border: 0; border-right: 1px solid var(--line); border-radius: 0; background: transparent; font-size: 11px; }
+.operator-page .spell-pill > :last-child { border-right: 0; }
+.spell-pill-main { display: inline-flex; align-items: center; gap: 5px; }
+.spell-pill-main del { color: var(--aether-color-error, #ff6b6b); }
+.spell-word mark { padding: 0; background: color-mix(in srgb, var(--accent) 22%, transparent); color: inherit; }
+.spell-coach-note { color: var(--aether-color-ok, #34d399); }
+.operator-page .spell-toggle { width: auto; min-width: 38px; padding: 0 5px; color: var(--dim); font-size: 10px; font-weight: 700; letter-spacing: .03em; }
+.operator-page .spell-toggle.on { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.studio-checkpoints { border-bottom: 1px solid var(--line); padding: 6px; }
+.studio-checkpoints ul { max-height: 10rem; overflow: auto; margin-block: 4px; }
+.studio-image-drafts { display: flex; gap: 8px; flex-wrap: wrap; }
+.studio-image-drafts img { width: 54px; height: 54px; object-fit: contain; vertical-align: middle; }
+.studio-clipboard pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 8rem; overflow: auto; }
+.operator-page .composer-footer { flex-wrap: wrap; }
 .chat-controls { display: flex; flex: 1; min-width: 0; gap: 6px; align-items: center; }
 .chat-controls .composer-model { margin-left: auto; max-width: 280px; text-align: right; padding: 5px 2px; }
 .chat-runtime { display: inline-flex; border: 1px solid var(--line); padding: 2px 5px; border-radius: 10px; font-size: 10px; }

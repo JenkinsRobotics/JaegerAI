@@ -1,8 +1,9 @@
-import React from "react";
+import React, { useState } from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ReplyMarkdown } from "./ReplyMarkdown";
 import { ChatControls } from "./ChatControls";
+import { useSpellingCoach } from "./chat/SpellingCoach";
 import type { Settings, State } from "./App";
 afterEach(() => {cleanup(); vi.unstubAllGlobals();});
 
@@ -30,4 +31,24 @@ test("chat speech changes use the inline endpoint and leave conversation navigat
   expect(JSON.parse(calls.find(c=>c.body)!.body!)).toEqual({voice:{speak_replies:false}});
   expect(navigate).not.toHaveBeenCalled();
   expect(screen.getByRole('dialog',{name:'Chat voice'})).toBeTruthy();
+});
+
+function CoachHarness() {
+  const [draft, setDraft] = useState("fix the charicter");
+  const coach = useSpellingCoach(draft, setDraft);
+  return <div>{coach.panel}<textarea aria-label="Draft" value={draft} onChange={(event) => setDraft(event.target.value)} {...coach.inputProps}/><button onClick={coach.toggle}>ABC</button></div>;
+}
+
+test("Studio spelling coach restores suggestions and applies a correction", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => ({
+    ok: true,
+    json: async () => ({ issues: [{
+      word: "charicter", start: 8, end: 17, suggestions: ["character"], tip: "'a' instead of 'i'",
+      options: [{ word: "character", tip: "'a' instead of 'i'", segments: [{ text: "character", kind: "fix" }] }],
+    }] }),
+  })));
+  render(<CoachHarness/>);
+  await waitFor(() => expect(screen.getByRole("region", { name: "Spelling Coach" })).toBeTruthy(), { timeout: 1500 });
+  fireEvent.click(screen.getByText("character").closest("button")!);
+  expect((screen.getByLabelText("Draft") as HTMLTextAreaElement).value).toBe("fix the character");
 });

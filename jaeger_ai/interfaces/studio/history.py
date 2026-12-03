@@ -13,6 +13,7 @@ def turns(records, session):
         elif row['role'] == 'assistant':
             meta = row.get('metadata') or {}
             result.append({'id': row['id'], 'session': session,
+                           'user_message_ids': [item['id'] for item in pending],
                            'request_id': meta.get('request_id', ''),
                            'user': '\n\n'.join(item['content'] for item in pending),
                            'answer': row['content'], 'media': meta.get('media', []), 'created': row.get('created_at', 0),

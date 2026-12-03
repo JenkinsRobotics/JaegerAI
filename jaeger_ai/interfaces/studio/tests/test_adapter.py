@@ -3,7 +3,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import json
 import threading
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import pytest
 
@@ -14,6 +14,8 @@ from jaeger_ai.interfaces.studio.history import GatewayHistory, turns
 from jaeger_ai.interfaces.studio.origins import refused
 from jaeger_ai.interfaces.studio.runtime import GatewayRuntime, SessionMap
 from jaeger_ai.interfaces.studio.model_state import ModelState
+from jaeger_ai.interfaces.studio.routes import answer as route_answer
+from jaeger_ai.interfaces.studio.runtime import TASK_CONTEXT
 
 
 class Gateway:
@@ -71,6 +73,50 @@ def test_tools_and_file_changes_reach_activity(tmp_path):
     rt.run_turn('write', session_key='s')
     assert events.tool_record.call_args_list[0].args[1]['arguments'] == {'path': 'demo.txt'}
     assert events.tool_record.call_args_list[1].args[1]['files'] == [change]
+
+
+def test_gateway_avatar_actions_reach_the_selected_studio_body(tmp_path):
+    rt = runtime(tmp_path)
+    avatar = SimpleNamespace(control=Mock())
+    rt.operator = SimpleNamespace(
+        avatar=avatar,
+        settings=SimpleNamespace(agent=SimpleNamespace(model=None)),
+    )
+    rt.gateway.frames = [
+        ('avatar.action', {'move': 'hop', 'gesture': 'wave', 'emotion': 'happy'}),
+    ]
+    rt.run_turn('move', session_key='s')
+    assert avatar.control.call_args_list == [
+        call('emotion', 'happy'),
+        call('act', 'hop'),
+        call('act', 'wave'),
+    ]
+
+
+def test_studio_restores_local_spelling_coach_routes(monkeypatch):
+    monkeypatch.setattr('jaeger_ai.interfaces.nexus.spellcheck.check_text', lambda text: {'ok': True, 'issues': [{'word': text}]})
+    monkeypatch.setattr('jaeger_ai.interfaces.nexus.spellcheck.learn_word', lambda word: {'ok': True, 'word': word})
+    app = SimpleNamespace(gateway=Mock())
+    assert route_answer(app, 'POST', '/api/spellcheck', {'text': 'charicter'}) == (200, {'ok': True, 'issues': [{'word': 'charicter'}]})
+    assert route_answer(app, 'POST', '/api/spellcheck/learn', {'word': 'Jaeger'}) == (200, {'ok': True, 'word': 'Jaeger'})
+    app.gateway.assert_not_called()
+
+
+def test_image_payload_is_bound_to_the_submitted_operator_request(tmp_path):
+    rt = runtime(tmp_path)
+    rt.operator = SimpleNamespace(
+        lock=threading.RLock(), chat_images={'image-turn': ['base64-image'], 'other-turn': ['private']},
+        settings=SimpleNamespace(agent=SimpleNamespace(model=None)),
+    )
+    token = TASK_CONTEXT.set({'id': 'image-turn'})
+    try:
+        rt.run_turn('Describe the image', session_key='s')
+    finally:
+        TASK_CONTEXT.reset(token)
+    submitted = next(body for _, path, body in rt.gateway.calls if path.endswith('/runs'))
+    assert submitted['images'] == ['base64-image']
+    assert submitted['request_id'] == 'image-turn'
+    assert rt.operator.chat_images == {'other-turn': ['private']}
 
 
 def test_steer_acknowledges_only_receipt_consumed_by_loop(tmp_path):

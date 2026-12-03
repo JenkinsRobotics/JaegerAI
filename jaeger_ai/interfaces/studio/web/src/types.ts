@@ -98,6 +98,7 @@ export type State = {
 export type QueuedMessage = { id: string; text: string; delivery: 'queued' | 'steering' };
 export type ChatMedia = {kind: string; url: string; gateway_url?: string; title?: string; caption?: string};
 export type Turn = {
+  user_message_ids?: number[];
   media?: ChatMedia[];
   id: number;
   request_id?: string;

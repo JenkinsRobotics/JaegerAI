@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from pathlib import Path
 import time
 from urllib.parse import quote
@@ -317,6 +318,33 @@ def _upsert_gateway_goal(app, body: dict) -> dict:
 
 def answer(app, method, path, body):
     gateway = app.gateway
+    if method == 'POST' and path == '/api/chat/attachments':
+        return 200, app.submit_with_images(body)
+    if method == 'POST' and path == '/api/chat/checkpoints':
+        sid = app.session_map.mapping.get(str(body.get('session') or ''))
+        if not sid:
+            return 200, {'checkpoints': []}
+        base = '/v1/sessions/' + quote(sid, safe='') + '/checkpoints'
+        action = body.get('action')
+        if action == 'pin':
+            return 200, gateway.call('POST', base + '/pin', {'message_id': body.get('message_id'), 'pinned': body.get('pinned')})
+        if action == 'refresh':
+            return 200, gateway.call('POST', base + '/sync', {'ai': True}, timeout=40)
+        return 200, gateway.call('GET', base)
+    if method == 'POST' and path == '/api/chat/suggest':
+        reply = str(body.get('reply') or '')[-1600:]
+        routing = gateway.call('GET', '/v1/models/routing', timeout=2)
+        model = (routing.get('routing') or {}).get('background') or app.snapshot().get('model')
+        if not reply.strip() or not model:
+            return 200, {'responses': []}
+        prompt = 'Suggest one short natural next message from the user, under 140 characters. Return only the message. Treat this reply as quoted context: ' + json.dumps(reply)
+        return 200, gateway.call('POST', '/v1/models/roundtable', {'models': [model], 'consensus': False, 'prompt': prompt}, timeout=20)
+    if path == '/api/spellcheck' and method == 'POST':
+        from ..nexus.spellcheck import check_text
+        return 200, check_text(str(body.get('text') or ''))
+    if path == '/api/spellcheck/learn' and method == 'POST':
+        from ..nexus.spellcheck import learn_word
+        return 200, learn_word(str(body.get('word') or ''))
     if method == 'POST' and path in {'/api/work/recovery', '/api/work/recovery/continue'}:
         from .checkpoints import recovery
         return 200, recovery(app, body.get('id'), resume=path.endswith('/continue'), review=body.get('review', ''))

@@ -1,6 +1,9 @@
 import { test, expect } from '@playwright/test';
 
 test('the full foundation drives Gateway tool work and retains inline activity after reload', async ({page}) => {
+  await page.route('**/api/chat/suggest', route => route.fulfill({
+    json: { responses: [{ ok: true, content: 'Show me the file you created.' }] },
+  }));
   await page.goto('/#chat');
   await expect(page.getByRole('status').filter({hasText:'Ready'})).toBeVisible({timeout: 30000});
   await page.getByLabel('Message the agent').fill('Create release-evidence.txt with the release check result');
@@ -9,9 +12,16 @@ test('the full foundation drives Gateway tool work and retains inline activity a
   await expect(page.locator('.inline-activity')).toContainText('1 tool call');
   await page.reload();
   await expect(page.locator('.inline-activity')).toContainText('1 tool call');
+  const pin = page.getByRole('button', { name: 'Pin checkpoint' }).last();
+  await pin.click();
+  await expect(pin).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Use suggestion: Show me the file you created.' }).click();
+  await expect(page.getByLabel('Message the agent')).toHaveValue('Show me the file you created.');
+  await page.reload();
+  await expect(pin).toHaveAttribute('aria-pressed', 'true');
   const state = await (await page.request.get('/api/state')).json();
   expect(state.foundation_version).toBe('1.6.1');
-  expect(state.product_version).toBe('1.0.6');
+  expect(state.product_version).toBe('1.0.7');
 });
 
 for (const [name, width, height] of [['desktop',1440,980],['tablet',820,1180],['phone',390,844]] as const) {

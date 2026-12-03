@@ -1,6 +1,6 @@
 /** Portrait cards keep identity, authored traits and actions together. */
 import { Icon } from "../../../app-shell/AppShell";
-import { cardUrl, defaultLook, type Shelf } from "../../packs";
+import { cardUrl, defaultLook, kindOf, type Shelf } from "../../packs";
 import type { ActivateAvatar } from "../../usePackLibrary";
 import "./cards.css";
 
@@ -81,6 +81,20 @@ export function PackGallery({
               </span>
             </button>
             <div className="pack-card-footer">
+              {p.looks.some(look => look.key) && <div className="pack-card-looks" role="group" aria-label={`${p.name} appearances`}>
+                {p.looks.filter(look => look.key).map((candidate) => {
+                  const name = `${candidate.pack}/${candidate.key}`;
+                  const activeLook = worn === name;
+                  return <button
+                    type="button"
+                    key={candidate.key}
+                    aria-pressed={activeLook}
+                    disabled={changing || !candidate.body}
+                    title={candidate.reason || `Use ${candidate.key.replaceAll("_", " ")}`}
+                    onClick={() => void onActivate(candidate)}
+                  >{kindOf(candidate).toUpperCase()} · {candidate.key.replaceAll("_", " ")}</button>;
+                })}
+              </div>}
               <dl className="pack-card-traits" aria-label="Character traits">
                 {(p.traits ?? []).map((t) => (
                   <div

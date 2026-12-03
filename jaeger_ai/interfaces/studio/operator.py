@@ -3,9 +3,13 @@ from __future__ import annotations
 
 from pathlib import Path
 from urllib.parse import quote
+import base64
+import binascii
+import uuid
 
 from jaeger_agent.ui.service import Operator
 from jaeger_agent.ui import settings as operator_settings
+from jaeger_ai import __version__
 
 from .runtime import GatewayRuntime, SessionMap
 from .history import GatewayHistory, turns
@@ -21,6 +25,7 @@ class AIOperator(Operator):
         from .preferences import configure_login
         login_item.configure = configure_login
         self.gateway = gateway
+        self.chat_images = {}
         self.model_state = ModelState(gateway)
         self.gateway_history = GatewayHistory(gateway)
         self.session_map = SessionMap(Path(root) / "gateway-sessions.json", gateway)
@@ -30,6 +35,36 @@ class AIOperator(Operator):
     def _gateway_runtime(self, *, config):
         return GatewayRuntime(config=config, gateway=self.gateway, sessions=self.session_map,
                               store=self.store, operator=self)
+
+    def submit_with_images(self, body):
+        from jaeger_agent.ui import operator_jobs
+        images = body.get('images')
+        if not isinstance(images, list) or not 1 <= len(images) <= 6:
+            raise ValueError('Attach one to six JPEG or PNG images')
+        for image in images:
+            if not isinstance(image, str) or len(image) > 5_592_408:
+                raise ValueError('Each image must be 4 MiB or smaller')
+            try:
+                raw = base64.b64decode(image, validate=True)
+            except binascii.Error as exc:
+                raise ValueError('Invalid image encoding') from exc
+            if len(raw) > 4 * 1024 * 1024 or not raw.startswith((b'\xff\xd8\xff', b'\x89PNG\r\n\x1a\n')):
+                raise ValueError('Attach JPEG or PNG images of at most 4 MiB')
+        text = body.get('text')
+        if not isinstance(text, str) or not body.get('session'):
+            raise ValueError('Expected a message and its conversation')
+        rid = uuid.uuid4().hex
+        with self.lock:
+            if self.status != 'ready' or self.requests:
+                raise ValueError('Wait for the active turn to finish before sending images')
+            self.chat_images.clear()
+            self.chat_images[rid] = images
+            try:
+                return operator_jobs.submit(self, text.strip() or 'Please inspect the attached images.',
+                                            session=body['session'], request_id=rid)
+            except Exception:
+                self.chat_images.pop(rid, None)
+                raise
 
     def import_sessions(self):
         """Adopt existing Gateway conversations without resetting or copying context."""
@@ -127,5 +162,5 @@ class AIOperator(Operator):
     def snapshot(self):
         result = super().snapshot()
         result['model'] = self.model_state.read(result['model'])
-        result.update(provider="Gateway", product="jaeger-ai", product_version="1.0.6", foundation_version="1.6.1")
+        result.update(provider="Gateway", product="jaeger-ai", product_version=__version__, foundation_version="1.6.1")
         return result
