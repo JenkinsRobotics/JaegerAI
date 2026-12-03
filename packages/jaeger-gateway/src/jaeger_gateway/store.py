@@ -88,6 +88,13 @@ class GatewayStore:
             conn.executescript(WORK_REVIEW_SCHEMA)
             conn.executescript(
                 """
+                CREATE TABLE IF NOT EXISTS office_presets (
+                    id TEXT PRIMARY KEY,
+                    document_json TEXT NOT NULL,
+                    active INTEGER NOT NULL DEFAULT 0 CHECK(active IN (0, 1))
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS office_one_active_preset
+                    ON office_presets(active) WHERE active = 1;
                 CREATE TABLE IF NOT EXISTS sessions (
                     session_id TEXT PRIMARY KEY,
                     title TEXT NOT NULL,
@@ -1166,6 +1173,62 @@ class GatewayStore:
                 seen.add(key)
                 merged.append(text[:160])
         return merged[-cap:]
+
+    def office_presets(self) -> dict[str, Any]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute("SELECT id, document_json, active FROM office_presets ORDER BY id").fetchall()
+        return {
+            "active_id": next((row["id"] for row in rows if row["active"]), None),
+            "presets": [{"id": row["id"], **json.loads(row["document_json"])} for row in rows],
+        }
+
+    def active_office_preset_id(self) -> str | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT id FROM office_presets WHERE active = 1").fetchone()
+        return row["id"] if row is not None else None
+
+    def office_preset(self, preset_id: str) -> dict[str, Any] | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT document_json FROM office_presets WHERE id = ?", (preset_id,)).fetchone()
+        return json.loads(row["document_json"]) if row is not None else None
+
+    def save_office_preset(self, preset_id: str, document: dict[str, Any], *, draft_only: bool = False) -> dict[str, Any]:
+        from .office_presets import key, parse_preset
+
+        key(preset_id)
+        preset = parse_preset(document)
+        encoded = json.dumps(preset, allow_nan=False, ensure_ascii=False, separators=(",", ":"))
+        if len(encoded.encode("utf-8")) > 131072:
+            raise ValueError("Office preset exceeds 128 KiB")
+        with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            exists = conn.execute("SELECT active FROM office_presets WHERE id = ?", (preset_id,)).fetchone()
+            if draft_only and exists is not None and exists["active"]:
+                raise ValueError("Save under a new ID to draft changes to the active Office")
+            if exists is None and conn.execute("SELECT COUNT(*) FROM office_presets").fetchone()[0] >= 32:
+                raise ValueError("The Office supports up to 32 saved presets")
+            conn.execute(
+                "INSERT INTO office_presets(id, document_json) VALUES (?, ?) "
+                "ON CONFLICT(id) DO UPDATE SET document_json = excluded.document_json",
+                (preset_id, encoded),
+            )
+        return {"id": preset_id, **preset}
+
+    def select_office_preset(self, preset_id: str | None) -> bool:
+        from .office_presets import key
+
+        if preset_id is not None:
+            key(preset_id)
+        with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if preset_id is not None and conn.execute(
+                "SELECT 1 FROM office_presets WHERE id = ?", (preset_id,)
+            ).fetchone() is None:
+                return False
+            conn.execute("UPDATE office_presets SET active = 0 WHERE active = 1")
+            if preset_id is not None:
+                conn.execute("UPDATE office_presets SET active = 1 WHERE id = ?", (preset_id,))
+        return True
 
     def get_session_checkpoints(self, session_id: str) -> dict[str, Any]:
         """Return persisted smart checkpoints for `session_id`, bootstrapping from SQLite history if needed."""
@@ -2291,6 +2354,35 @@ class GatewayStore:
                 (to_agent.strip(),),
             ).fetchone()
         return int(row["n"]) if row else 0
+
+    def office_message_presence(self, roster_ids: set[str], now: float) -> dict[str, Any]:
+        """Read inbox counts and corroborated handoffs without exposing message bodies."""
+        if not roster_ids:
+            return {"unread": {}, "handoffs": []}
+        # A reply or a recipient's substantive acknowledgement proves two-way activity.
+        with self._lock, self._connect() as conn:
+            unread = conn.execute(
+                "SELECT to_agent, COUNT(*) AS count FROM agent_messages WHERE status = 'unread' GROUP BY to_agent"
+            ).fetchall()
+            rows = conn.execute(
+                """SELECT m.message_id, m.from_agent, m.to_agent, m.created_at AS at
+                   FROM agent_messages m JOIN agent_messages origin ON origin.message_id = m.reply_to
+                   WHERE m.created_at >= ? AND origin.from_agent = m.to_agent AND origin.to_agent = m.from_agent
+                   UNION ALL
+                   SELECT message_id, from_agent, to_agent, acked_at AS at FROM agent_messages
+                   WHERE acked_at >= ? AND acked_by = to_agent AND reply_body <> ''
+                   ORDER BY at DESC LIMIT 40""",
+                (now - 40, now - 40),
+            ).fetchall()
+        seen = set()
+        handoffs = []
+        for row in rows:
+            pair = tuple(sorted((row["from_agent"], row["to_agent"])))
+            if pair[0] == pair[1] or pair in seen or not roster_ids.issuperset(pair):
+                continue
+            seen.add(pair)
+            handoffs.append({"id": row["message_id"], "participants": list(pair), "expiresAt": row["at"] + 40})
+        return {"unread": {row["to_agent"]: row["count"] for row in unread if row["to_agent"] in roster_ids}, "handoffs": handoffs}
 
     def ack_agent_message(
         self,

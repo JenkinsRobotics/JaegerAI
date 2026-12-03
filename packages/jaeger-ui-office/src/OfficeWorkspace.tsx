@@ -5,6 +5,7 @@ import type { OfficeAgentActivity, OfficeAgentRecord, OfficeSnapshot } from "./t
 
 export interface OfficeWorkspaceProps {
   baseUrl: string;
+  showFloorplan?: boolean;
   onOpenChat?: () => void;
   onOpenWorkflows?: () => void;
   onOpenDroid?: () => void;
@@ -27,13 +28,14 @@ const IS_TEST =
 
 export function OfficeWorkspace({
   baseUrl,
+  showFloorplan = true,
   onOpenChat,
   onOpenWorkflows,
   onOpenDroid,
 }: OfficeWorkspaceProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<OfficeEngine | null>(null);
-  if (!engineRef.current) engineRef.current = new OfficeEngine();
+  if (showFloorplan && !engineRef.current) engineRef.current = new OfficeEngine();
 
   const [snapshot, setSnapshot] = useState<OfficeSnapshot>({
     agents: [],
@@ -180,7 +182,7 @@ export function OfficeWorkspace({
 
     rafId = window.requestAnimationFrame(frame);
     return () => window.cancelAnimationFrame(rafId);
-  }, [zoom, pan, reducedMotion]);
+  }, [zoom, pan, reducedMotion, showFloorplan]);
 
   const selectedAgent: OfficeAgentRecord | null = useMemo(() => {
     if (selectedId) {
@@ -253,7 +255,7 @@ export function OfficeWorkspace({
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-          <strong style={{ fontSize: 15 }}>Jaeger Virtual Office</strong>
+          <strong style={{ fontSize: 15 }}>{showFloorplan ? "Jaeger Virtual Office" : "Team & budgets"}</strong>
           <span className="jg-pill">{snapshot.agents.length} roster</span>
           <span className="jg-pill">{activeWorkersCount} active</span>
           {sseLive && <span className="jg-pill">Realtime SSE</span>}
@@ -271,6 +273,7 @@ export function OfficeWorkspace({
           {snapshot.estopActive && <span className="jg-pill">E-STOP ACTIVE</span>}
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+          {showFloorplan && <>
           <button
             type="button"
             className="jg-btn-ghost"
@@ -298,6 +301,7 @@ export function OfficeWorkspace({
           >
             +
           </button>
+          </>}
           <button
             type="button"
             className={showMcPeek ? "jg-btn jg-btn-primary" : "jg-btn-ghost"}
@@ -306,14 +310,14 @@ export function OfficeWorkspace({
           >
             {showMcPeek ? "Hide MC Peek" : "Minecraft Peek"}
           </button>
-          <button
+          {showFloorplan && <button
             type="button"
             className="jg-btn-ghost"
             aria-pressed={reducedMotion}
             onClick={() => setReducedMotion((v) => !v)}
           >
             {reducedMotion ? "Resume Motion" : "Reduced Motion"}
-          </button>
+          </button>}
           <button type="button" className="jg-btn" onClick={() => void triggerAutonomousStep()}>
             Run Step
           </button>
@@ -324,12 +328,12 @@ export function OfficeWorkspace({
       <div
         style={{
           display: "grid",
-          gridTemplateColumns: "minmax(0, 1fr) minmax(260px, 320px)",
+          gridTemplateColumns: showFloorplan ? "minmax(0, 1fr) minmax(260px, 320px)" : "minmax(0, 1fr)",
           gap: 12,
           alignItems: "stretch",
         }}
       >
-        <div
+        {showFloorplan && <div
           className="jg-card"
           style={{
             padding: 0,
@@ -408,7 +412,7 @@ export function OfficeWorkspace({
               Droid: {snapshot.droidAwake ? "Awake" : "Parked"} · Minecraft: {snapshot.minecraftConnected ? "Connected" : "Offline"}
             </span>
           </div>
-        </div>
+        </div>}
 
         {/* Right Inspector Drawer */}
         <div className="jg-card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>

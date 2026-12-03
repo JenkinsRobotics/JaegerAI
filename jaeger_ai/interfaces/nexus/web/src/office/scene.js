@@ -1,21 +1,12 @@
 /** One disposable, capped renderer per visible scene. No models or inference. */
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { layoutFor } from './layouts.js';
 import { ActorMotion } from './behavior.ts';
-import { buildRoom } from './room.js';
+import { initialFloorPose, orderFor } from './floor.ts';
+import { buildFloorGeometry } from './floorGeometry.js';
 import { materials, palette } from './primitives.js';
 import { buildRobot } from './robot.js';
-import { loadRoom, disposeObject, disposeMaterials } from './assets.js';
-import { roomShading } from './shading.js';
-export async function prepareRooms(desks) {
-  return Promise.all(desks.map((d) => loadRoom(d.botId).catch(() => null)));
-}
-export function disposeRooms(rooms) {
-  rooms.forEach((room) => {
-    if (room) disposeObject(room.group);
-  });
-}
+import { disposeMaterials } from './assets.js';
 
 export class OfficeScene {
   constructor(
@@ -23,8 +14,13 @@ export class OfficeScene {
     desks,
     {
       compact = false,
-      roomAssets = /** @type {Awaited<ReturnType<typeof prepareRooms>>} */ ([]),
+      floor,
+      handoff,
+      selectedId,
       mode = 'auto',
+      style = 'standard',
+      rules = {},
+      motions = new Map(),
       onSelect = (_id) => {},
       onError = () => {},
     } = {},
@@ -34,15 +30,19 @@ export class OfficeScene {
     this.compact = compact;
     this.onSelect = onSelect;
     this.mode = mode;
+    this.style = style;
+    this.rules = rules;
+    this.floor = floor;
+    this.handoff = handoff;
+    this.selectedId = selectedId;
     this.visible = true;
     this.disposed = false;
     this.frame = 0;
     this.last = 0;
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0xc8ccc8);
-    this.layout = layoutFor(desks[0]?.botId);
     this.camera = compact
-      ? new THREE.PerspectiveCamera(this.layout.fov, 1, 0.1, 100)
+      ? new THREE.PerspectiveCamera(36, 1, 0.1, 100)
       : new THREE.OrthographicCamera(-4, 4, 3, -3, 0.1, 120);
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -69,7 +69,7 @@ export class OfficeScene {
     light.position.set(3, 12, 8);
     light.castShadow = true;
     light.shadow.mapSize.set(compact ? 1024 : 1024, compact ? 1024 : 1024);
-    const extent = compact ? 5 : 15;
+    const extent = Math.max(13, floor.bounds.bottom + 3);
     Object.assign(light.shadow.camera, {
       left: -extent,
       right: extent,
@@ -86,41 +86,48 @@ export class OfficeScene {
     const mat = materials();
     this.actors = new Map();
     this.ownedMaterials = new Set();
-    const cols = compact ? 1 : Math.min(3, Math.ceil(Math.sqrt(desks.length)));
-    const rows = Math.ceil(desks.length / cols);
-    this.width = cols * 6.6;
-    this.depth = rows * 5.6;
-    desks.forEach((desk, i) => {
-      const room = roomAssets[i] || buildRoom(palette(desk.botId), mat, desk.botId),
-        robot = buildRobot(palette(desk.botId), mat);
-      room.group.position.set(((i % cols) - (cols - 1) / 2) * 6.6, 0, (Math.floor(i / cols) - (rows - 1) / 2) * 5.6);
-      room.group.add(robot.group);
-      this.scene.add(room.group);
-      room.group.traverse((obj) => {
+    this.geometry = buildFloorGeometry(floor, mat);
+    this.scene.add(this.geometry.root);
+    if (!compact) {
+      this.selection = new THREE.Mesh(
+        new THREE.RingGeometry(0.54, 0.6, 36),
+        new THREE.MeshBasicMaterial({ color: 0x35c7d7, transparent: true, opacity: 0.84, depthWrite: false }),
+      );
+      this.selection.rotation.x = -Math.PI / 2;
+      this.selection.visible = false;
+      this.scene.add(this.selection);
+    }
+    desks.forEach((desk) => {
+      const robot = buildRobot(palette(desk.botId), mat);
+      this.scene.add(robot.group);
+      robot.group.traverse((obj) => {
         obj.userData.deskId = desk.id;
         if (obj.isMesh) {
           obj.castShadow = !obj.material.transparent;
           obj.receiveShadow = true;
         }
       });
-      const actor = { room, robot, motion: new ActorMotion(layoutFor(desk.botId)) };
+      const key = JSON.stringify([desk.id, desk.botId]);
+      let motion = motions.get(key);
+      if (!motion) {
+        motion = new ActorMotion();
+        motion.pose = initialFloorPose(floor, desk.id);
+        motions.set(key, motion);
+      }
+      robot.group.position.set(motion.pose.x, 0, motion.pose.z);
+      const actor = { robot, motion };
       this.actors.set(desk.id, actor);
-      room.group.traverse((obj) => {
-        if (obj.material) this.ownedMaterials.add(obj.material);
-      });
     });
-    this.shading = compact ? roomShading(this.renderer, this.scene, this.camera) : null;
     this.reduced = matchMedia('(prefers-reduced-motion: reduce)');
     this.resize = () => {
       const { width, height } = element.getBoundingClientRect();
       if (!width || !height) return;
+      const ratio = this.style === 'pixel' ? 0.3 : Math.min(devicePixelRatio || 1, compact ? 1.5 : 1.25);
+      if (ratio !== this.renderer.getPixelRatio()) this.renderer.setPixelRatio(ratio);
       this.renderer.setSize(width, height, false);
-      this.shading?.resize(width, height);
       const aspect = width / height;
       if (this.compact) {
         this.camera.aspect = aspect;
-        this.camera.position.set(...this.layout.camera);
-        this.camera.lookAt(...this.layout.target);
         this.camera.updateProjectionMatrix();
         this.draw(true);
         return;
@@ -186,31 +193,48 @@ export class OfficeScene {
   limited() {
     return this.mode === 'off' || this.mode === 'reduced' || (this.mode === 'auto' && this.reduced.matches);
   }
-  update(desks, mode) {
+  update(desks, mode, style, rules, floor, handoff, selectedId) {
     this.desks = desks;
     this.mode = mode;
-    this.draw(true);
+    this.rules = rules;
+    this.floor = floor;
+    this.handoff = handoff;
+    this.selectedId = selectedId;
+    if (this.geometry.table) this.geometry.table.position.x = floor.table.x;
+    if (style !== this.style) {
+      this.style = style;
+      this.resize();
+    }
     this.start();
   }
   draw(force = false, stamp = performance.now()) {
     if (this.disposed) return;
     const reduced = this.limited(),
-      elapsed = stamp / 1000,
-      dt = this.last ? Math.min((stamp - this.last) / 1000, 0.1) : 0.033;
+      elapsed = stamp / 1000;
     if (!force && stamp - this.last < 1000 / (this.compact ? 12 : 24)) return;
     this.last = stamp;
-    this.desks.forEach((desk, i) => {
+    this.desks.forEach((desk) => {
       const actor = this.actors.get(desk.id);
       if (!actor) return;
-      const pose = actor.motion.update(desk.sceneAction, elapsed, dt, reduced);
-      actor.robot.update(pose, elapsed + i * 1.33, reduced);
-      if (actor.room.screen)
-        actor.room.screen.material.emissiveIntensity = ['sleeping', 'offline', 'stopped'].includes(desk.sceneAction)
-          ? 0.04
-          : 0.25;
+      const order = orderFor(this.floor, desk, this.rules, this.handoff);
+      const pose = actor.motion.advanceOnFloor(desk.sceneAction, elapsed, reduced, this.floor, order);
+      actor.robot.update(pose, elapsed, reduced);
+      const screen = this.geometry.screens.get(desk.id);
+      if (screen) screen.material.emissiveIntensity = !pose.walking && pose.action === 'typing' ? 0.6 : 0.06;
     });
-    if (this.shading) this.shading.draw();
-    else this.renderer.render(this.scene, this.camera);
+    if (this.selection) {
+      const pose = this.actors.get(this.selectedId)?.motion.pose;
+      this.selection.visible = Boolean(pose);
+      if (pose) this.selection.position.set(pose.x, 0.044, pose.z);
+    }
+    if (this.compact) {
+      const pose = this.actors.values().next().value?.motion.pose;
+      if (pose) {
+        this.camera.position.set(pose.x - 3.65, 3.25, pose.z - 4.1);
+        this.camera.lookAt(pose.x, 0.95, pose.z);
+      }
+    }
+    this.renderer.render(this.scene, this.camera);
     this.element.dataset.ready = 'true';
   }
   needsAnimation() {
@@ -218,7 +242,7 @@ export class OfficeScene {
       (a) =>
         a.motion.pose.walking ||
         a.motion.inTransit ||
-        ['typing', 'researching', 'thinking', 'waiting', 'sleeping'].includes(a.motion.action),
+        ['typing', 'researching', 'thinking', 'waiting', 'sleeping', 'meeting'].includes(a.motion.pose.action),
     );
   }
   start() {
@@ -253,7 +277,6 @@ export class OfficeScene {
     geometries.forEach((g) => g.dispose());
     disposeMaterials(mats);
     this.environment.dispose();
-    this.shading?.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
     this.renderer.domElement.remove();

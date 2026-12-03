@@ -124,6 +124,7 @@ def create_gateway_app(
     avatar_store: Any = None,
     business_store: Any = None,
     office_provider: Callable[[], dict[str, Any]] | None = None,
+    office_asset_resolver: Callable[[str], Path] | None = None,
     global_bus: Any = None,
     awareness_provider: Callable[[], dict[str, Any]] | None = None,
     youtube_store: Any = None,
@@ -2317,14 +2318,63 @@ def create_gateway_app(
             "global_event_seq": global_bus.latest_seq() if global_bus is not None else 0,
         })
 
+    async def get_office_presets(_request: web.Request) -> web.Response:
+        return web.json_response({"ok": True, **await asyncio.to_thread(store.office_presets)})
+
+    async def get_office_asset(request: web.Request) -> web.StreamResponse:
+        document = await asyncio.to_thread(store.office_preset, request.match_info["preset_id"])
+        filename = (document or {}).get("assets", {}).get(request.match_info["asset_id"])
+        if not filename or office_asset_resolver is None:
+            return web.json_response({"ok": False, "error": "Office asset not found"}, status=404)
+        try:
+            path = await asyncio.to_thread(office_asset_resolver, filename)
+        except (OSError, ValueError, RecursionError):
+            return web.json_response({"ok": False, "error": "Office asset unavailable or invalid"}, status=404)
+        mime = "image/png" if path.suffix.lower() == ".png" else "model/gltf-binary"
+        return web.FileResponse(path, headers={"Content-Type": mime, "X-Content-Type-Options": "nosniff"})
+
+    async def write_office_preset(request: web.Request) -> web.Response:
+        if not _is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Office preset edits require the owner"}, status=403)
+        if request.content_type != "application/json":
+            return web.json_response({"ok": False, "error": "application/json body required"}, status=400)
+        raw = bytearray()
+        async for chunk in request.content.iter_chunked(8192):
+            raw.extend(chunk)
+            if len(raw) > 131072:
+                return web.json_response({"ok": False, "error": "Office preset exceeds 128 KiB"}, status=413)
+        try:
+            body = json.loads(raw)
+            if request.method == "POST":
+                if not isinstance(body, dict) or body.keys() != {"id"}:
+                    raise ValueError("Expected an id, or null to use the built-in Office")
+                if not await asyncio.to_thread(store.select_office_preset, body["id"]):
+                    return web.json_response({"ok": False, "error": "Office preset not found"}, status=404)
+                return web.json_response({"ok": True, "active_id": body["id"]})
+            from .office_presets import parse_preset
+
+            preset = parse_preset(body)
+            for filename in set(preset["assets"].values()):
+                if office_asset_resolver is None:
+                    raise ValueError("Office asset authoring unavailable")
+                await asyncio.to_thread(office_asset_resolver, filename)
+            preset = await asyncio.to_thread(store.save_office_preset, request.match_info["preset_id"], preset)
+            return web.json_response({"ok": True, "preset": preset})
+        except OSError:
+            return web.json_response({"ok": False, "error": "Office asset not found in workspace/office-assets"}, status=400)
+        except (ValueError, RecursionError) as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
     async def get_office_state(_request: web.Request) -> web.Response:
+        preset_id = await asyncio.to_thread(store.active_office_preset_id)
         if office_provider is not None:
-            return web.json_response({"ok": True, **office_provider()})
+            return web.json_response({"ok": True, **office_provider(), "activePresetId": preset_id})
         now = time.time()
         return web.json_response({
             "ok": True,
             "agents": [],
             "activityFeed": [],
+            "activePresetId": preset_id,
             "budgets": business_store.budget_summary() if business_store is not None else {},
             "pendingApprovals": len(store.list_pending_approvals()),
             "activeSubagents": 0,
@@ -3737,6 +3787,10 @@ def create_gateway_app(
     app.router.add_get("/v1/events/recent", list_recent_global_events)
     app.router.add_get("/v1/cognition/awareness", get_cognition_awareness)
     app.router.add_get("/v1/office/state", get_office_state)
+    app.router.add_get("/v1/office/presets", get_office_presets)
+    app.router.add_get("/v1/office/presets/{preset_id}/assets/{asset_id}", get_office_asset)
+    app.router.add_put("/v1/office/presets/{preset_id}", write_office_preset)
+    app.router.add_post("/v1/office/presets/activate", write_office_preset)
     app.router.add_get("/v1/business/team", get_business_team)
     app.router.add_post("/v1/business/projects", create_business_project)
     app.router.add_post("/v1/business/spend", record_business_spend)

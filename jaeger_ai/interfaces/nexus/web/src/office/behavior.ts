@@ -1,3 +1,5 @@
+import type { FloorOrder, FloorPlan } from './floor.ts';
+
 /** Visual state only. A resting character never pauses or starts agent work. */
 export type Desk = {
   id: string;
@@ -19,6 +21,8 @@ export type Action =
   | 'queued'
   | 'idle'
   | 'sleeping'
+  | 'dreaming'
+  | 'meeting'
   | 'stopped'
   | 'offline';
 export type Pose = {
@@ -37,7 +41,9 @@ export const LABELS: Record<Action, string> = {
   waiting: 'Waiting for you',
   queued: 'Ready for queued work',
   idle: 'Standing by',
-  sleeping: 'Resting · available',
+  sleeping: 'Idle · on break',
+  dreaming: 'AutoDream running',
+  meeting: 'Agent handoff',
   stopped: 'Stopped',
   offline: 'Connection lost',
 };
@@ -58,6 +64,7 @@ export function actionFor(desk: Desk, idleMs: number, connected: boolean): Actio
       return 'researching';
     return 'typing';
   }
+  if (desk.activity === 'dreaming') return 'dreaming';
   return idleMs >= REST_AFTER_MS ? 'sleeping' : 'idle';
 }
 // Floor-level destinations and the shared clear aisle. All times are seconds.
@@ -67,6 +74,48 @@ export const STATIONS = {
   rest: { x: 1.75, z: 0.25, facing: Math.PI },
   front: { x: 0.6, z: 1.25, facing: 0 },
 };
+export const TRIGGERS = {
+  idle: 'Idle',
+  queued: 'Work queued',
+  working: 'Working',
+  reading: 'Reading or researching',
+  thinking: 'Thinking',
+  waiting: 'Waiting for approval',
+  resting: 'Resting',
+  dreaming: 'AutoDream running',
+  meeting: 'Agent handoff',
+} as const;
+export type Trigger = keyof typeof TRIGGERS;
+const TRIGGER_FOR: Partial<Record<Action, Trigger>> = {
+  idle: 'idle', queued: 'queued', typing: 'working', researching: 'reading',
+  thinking: 'thinking', waiting: 'waiting', sleeping: 'resting',
+  dreaming: 'dreaming', meeting: 'meeting',
+};
+type Clip = { station: keyof typeof STATIONS | 'library' | 'lounge' | 'quiet'; action: Action; speed?: number; seated?: boolean };
+export const CLIPS = {
+  'type-at-desk': { label: 'Walk to desk and type', station: 'desk', action: 'typing' },
+  'read-at-desk': { label: 'Walk to desk and read', station: 'desk', action: 'researching' },
+  'read-at-shelf': { label: 'Walk to shelf and read', station: 'shelf', action: 'researching' },
+  'think-at-desk': { label: 'Walk to desk and think', station: 'desk', action: 'thinking' },
+  'rest-at-desk': { label: 'Walk to desk and rest', station: 'desk', action: 'sleeping' },
+  'stay-seated': { label: 'Sit at the desk', station: 'desk', action: 'idle' },
+  'wait-at-front': { label: 'Walk to front and signal', station: 'front', action: 'waiting' },
+  'slow-walk-to-front': { label: 'Walk slowly to front and stand', station: 'front', action: 'idle', speed: 0.7 },
+  'stand-at-desk': { label: 'Walk to desk and stand', station: 'desk', action: 'idle', seated: false },
+  'read-in-library': { label: 'Read in the library', station: 'library', action: 'researching' },
+  'break-in-lounge': { label: 'Visit the break room', station: 'lounge', action: 'idle' },
+  'sleep-in-quiet-room': { label: 'Sleep in the quiet room', station: 'quiet', action: 'sleeping' },
+} as const satisfies Record<string, Clip & { label: string }>;
+export type MotionMap = Partial<Record<Trigger, string>>;
+export type MotionRules = { motion?: MotionMap; agent_motion?: Record<string, MotionMap> };
+export function motionClip(rules: MotionRules, desk: Pick<Desk, 'id' | 'botId'>, action: Action): string | undefined {
+  const trigger = TRIGGER_FOR[action];
+  if (!trigger) return;
+  const ids = [rules.agent_motion?.[desk.id]?.[trigger], rules.agent_motion?.[desk.botId]?.[trigger], rules.motion?.[trigger]]
+    .map((id) => id === 'type' ? 'type-at-desk' : id);
+  return ids.find((id) => id && Object.hasOwn(CLIPS, id));
+}
+
 export class ActorMotion {
   stations: typeof STATIONS;
   aisle: number;
@@ -96,17 +145,71 @@ export class ActorMotion {
   private path: { x: number; z: number }[] = [];
   private facing = Math.PI;
   private standUntil = 0;
+  private lastTick: number | undefined;
+  private floorIntent = '';
+  floorDestination = 'desk';
+  advanceOnFloor(action: Action, now: number, reduced: boolean, floor: FloorPlan, order: FloorOrder): Pose {
+    const dt = Math.min(0.1, Math.max(0, now - (this.lastTick ?? now)));
+    this.lastTick = Math.max(this.lastTick ?? now, now);
+    this.action = action;
+    if (action === 'offline' || action === 'stopped') {
+      this.path = [];
+      this.floorIntent = '';
+      return (this.pose = { ...this.pose, action, walking: false });
+    }
+    const intent = JSON.stringify([floor.revision, order, reduced]);
+    if (intent !== this.floorIntent) {
+      this.floorIntent = intent;
+      const path = floor.route(this.pose, order.spot);
+      if (path === null) {
+        this.path = [];
+        this.floorDestination = 'unavailable';
+        return (this.pose = { ...this.pose, action: 'idle', walking: false });
+      }
+      this.path = path;
+      this.floorDestination = order.destination;
+    }
+    if (this.floorDestination === 'unavailable') return this.pose;
+    if (reduced) this.path = [];
+    let left = dt * order.speed;
+    let { x, z, facing } = this.pose;
+    while (this.path.length && left > 0) {
+      const next = this.path[0];
+      const dx = next.x - x, dz = next.z - z, distance = Math.hypot(dx, dz);
+      if (distance > 0) facing = Math.atan2(dx, dz);
+      const step = Math.min(left, distance);
+      if (distance <= step) {
+        ({ x, z } = next);
+        this.path.shift();
+      } else {
+        x += dx * step / distance;
+        z += dz * step / distance;
+      }
+      left -= step;
+    }
+    return (this.pose = this.path.length
+      ? { x, z, facing, action: 'idle', walking: true, seated: false }
+      : { ...order.spot, action: order.visual, walking: false });
+  }
   get inTransit() {
     return this.path.length > 0;
   }
-  update(action: Action, now: number, dt: number, reduced = false): Pose {
+  // Several cameras may observe the same actor on the same animation frame.
+  advance(action: Action, now: number, reduced = false, clip?: string): Pose {
+    const dt = this.lastTick === undefined ? 0 : Math.max(0, now - this.lastTick);
+    this.lastTick = Math.max(now, this.lastTick ?? now);
+    return this.update(action, now, dt, reduced, clip);
+  }
+  update(action: Action, now: number, dt: number, reduced = false, clip?: string): Pose {
     if (action !== this.action) {
       this.action = action;
       this.since = now;
     }
     // Research is represented as shelf visits followed by reading at the desk.
-    const station =
-      action === 'sleeping'
+    const custom: Clip | undefined = clip && Object.hasOwn(CLIPS, clip) ? CLIPS[clip as keyof typeof CLIPS] : undefined;
+    const localStation = custom?.station === 'library' ? 'shelf' : custom?.station === 'lounge' || custom?.station === 'quiet' ? 'rest' : custom?.station;
+    const station = localStation ??
+      (action === 'sleeping'
         ? 'rest'
         : action === 'researching' && (now - this.since) % 26 < 12
           ? 'shelf'
@@ -114,7 +217,7 @@ export class ActorMotion {
             ? 'front'
             : action === 'idle'
               ? this.standby
-              : 'desk';
+              : 'desk');
     if (action === 'offline' || action === 'stopped') {
       this.path = [];
       this.destination = '';
@@ -122,6 +225,8 @@ export class ActorMotion {
       return this.pose;
     }
     const target = this.stations[station as keyof typeof STATIONS];
+    const seated = custom?.seated ?? (station === 'desk' || (station === 'rest' && this.stations.rest === this.stations.desk));
+    const visualAction = custom?.action ?? action;
     if (station !== this.destination) {
       this.destination = station;
       this.facing = target.facing;
@@ -136,9 +241,9 @@ export class ActorMotion {
       this.path = [];
       this.pose = {
         ...target,
-        action,
+        action: visualAction,
         walking: false,
-        seated: station === 'desk' || (station === 'rest' && this.stations.rest === this.stations.desk),
+        seated,
       };
       return this.pose;
     }
@@ -149,8 +254,8 @@ export class ActorMotion {
       const dx = next.x - x,
         dz = next.z - z,
         distance = Math.hypot(dx, dz),
-        step = Math.min(dt, 0.1) * 1.7;
-      facing = Math.atan2(dx, dz);
+        step = Math.min(dt, 0.1) * (custom?.speed ?? 1.7);
+      if (distance > 0) facing = Math.atan2(dx, dz);
       if (distance <= step) {
         x = next.x;
         z = next.z;
@@ -165,10 +270,9 @@ export class ActorMotion {
       x,
       z,
       facing,
-      action,
+      action: visualAction,
       walking,
-      seated:
-        !this.path.length && (station === 'desk' || (station === 'rest' && this.stations.rest === this.stations.desk)),
+      seated: !this.path.length && seated,
     };
     return this.pose;
   }

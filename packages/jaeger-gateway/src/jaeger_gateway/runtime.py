@@ -5996,6 +5996,45 @@ class ModularGatewayRuntime:
             read_only=False,
             source="jaeger-orchestration",
         )
+        from .office_presets import authoring_capabilities
+
+        _reg(
+            "office_authoring_capabilities",
+            "Discover whether Blender is installed before attempting to author Office assets. This only checks availability; it does not launch or install software.",
+            {"type": "object", "properties": {}, "additionalProperties": False},
+            lambda _args: authoring_capabilities(),
+            read_only=True,
+        )
+        _reg(
+            "office_preset_list",
+            "Read saved Office presentation presets. For real agent roles or task rules, inspect the existing team and autonomy surfaces instead.",
+            {"type": "object", "properties": {}, "additionalProperties": False},
+            lambda _args: self.store.office_presets(),
+            read_only=True,
+        )
+        _reg(
+            "office_preset_draft",
+            "Save a draft Office design requested in chat. This does not activate it, render it, or change actual agent behavior, tools or permissions. "
+            "Use version 1, name, default_view ('2d' or '3d'), and views. Put motion and agent_motion at the top level so both render styles share them. "
+            "Each view can contain theme, layout and seats. The live render style does not select a layout or simulation. "
+            "For 2d layout use cols/rows/tiles and furniture [{id, asset, col, row}]. For 3d use scene, optional camera {position,target}, "
+            "and placements keyed by ID with asset, position and optional rotation (radians). Use asset IDs, not paths or URLs. "
+            "Map idle, queued, working, reading, thinking, waiting, resting, dreaming or meeting to supported visual clips: "
+            "type-at-desk, read-at-desk, read-at-shelf, think-at-desk, rest-at-desk, stay-seated, wait-at-front, slow-walk-to-front, stand-at-desk. "
+            "Connected-floor clips also include read-in-library, break-in-lounge, sleep-in-quiet-room. "
+            "Use agent_motion keyed by Office roster ID for individual overrides. Offline and stopped always freeze. "
+            "If asked to make new artwork, check office_authoring_capabilities and use existing approved workspace tools to author assets, including Blender when available, "
+            "and export a self-contained GLB for 3D or PNG for 2D under the Gateway workspace's office-assets directory. "
+            "Add assets as an object mapping logical asset IDs to filenames without directories. Report the actual artifact path separately "
+            "and do not claim a new asset or draft is wired into the live view until verified.",
+            {
+                "type": "object",
+                "properties": {"id": {"type": "string"}, "preset": {"type": "object"}},
+                "required": ["id", "preset"],
+                "additionalProperties": False,
+            },
+            self._draft_office_preset,
+        )
         _reg(
             "avatar_packs",
             "Discover installed canonical avatar/v1 packs across ~/.jaeger, JaegerAvatar, and Omni V2. Read-only.",
@@ -6564,6 +6603,19 @@ class ModularGatewayRuntime:
             "agents": [a.to_dict() for a in BUILTIN_SPECIALIST_AGENTS],
             "office_team": self.business.list_team(include_disabled=True),
         }
+
+    def _resolve_office_asset(self, filename: str) -> Path:
+        from .office_presets import inspect_office_asset
+
+        return inspect_office_asset(self.workspace, filename)
+
+    def _draft_office_preset(self, args: Mapping[str, Any]) -> dict[str, Any]:
+        from .office_presets import parse_preset
+
+        preset = parse_preset(args["preset"])
+        for filename in set(preset["assets"].values()):
+            self._resolve_office_asset(filename)
+        return {"active": False, "preset": self.store.save_office_preset(args["id"], preset, draft_only=True)}
 
     def _upsert_office_agent(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         role = self.business.upsert_role(dict(payload))
@@ -9945,6 +9997,9 @@ class ModularGatewayRuntime:
             primary_activity = "thinking"
             primary_status = f"Coordinating {len(running_subagents)} specialist(s)"
             primary_task = _clean_human_task(running_subagents[0].get("title") or running_subagents[0].get("task") or primary_task)
+        elif self.autodream.active:
+            primary_activity = "dreaming"
+            primary_status = "AutoDream running"
         elif str(cog.get("mode") or "") in ("acting", "exploring", "thinking", "proactive_work"):
             primary_activity = "typing" if str(cog.get("mode") or "") == "proactive_work" else "thinking"
             primary_status = f"Autonomous: {str(cog.get('mode') or '').replace('_', ' ')}"
@@ -10088,8 +10143,17 @@ class ModularGatewayRuntime:
                 if bit is None and running_for_bot is None:
                     continue
                 zone, seat, color, pal = spec_seats.get(bot.bot_id, ("engineering", "seat-eng-3", "#38bdf8", 4))
+                tool = ""
                 if running_for_bot is not None:
-                    act_state = "typing"
+                    # Keep the specialist's last observed tool activity briefly instead of
+                    # guessing from its role when there is fresh evidence from the real run.
+                    aid = str(running_for_bot.get("agent_id") or "")
+                    latest = next((
+                        ev for ev in reversed(self.events.history(aid))
+                        if ev.event_type == "tool.result" and ev.payload.get("ok") and now - ev.timestamp <= 18
+                    ), None)
+                    tool = str(latest.payload.get("tool") or "") if latest else ""
+                    act_state = "reading" if tool in read_tools else "typing"
                     st_label = f"{bot.name} working"
                     cur_task = str(running_for_bot.get("title") or (bit.title if bit else bot.specialty))
                 elif bit is not None and bit.state == "needs_person":
@@ -10112,6 +10176,7 @@ class ModularGatewayRuntime:
                     "zone": zone,
                     "activity": "estop" if estop_active else act_state,
                     "statusLabel": st_label,
+                    "currentTool": tool or None,
                     "currentTask": cur_task[:120],
                     "model": active_model,
                     "accentColor": color,
@@ -10372,6 +10437,7 @@ class ModularGatewayRuntime:
         return {
             "agents": agents,
             "rosterDesks": roster_desks,
+            "officePresence": self.store.office_message_presence({desk["id"] for desk in roster_desks}, now),
             "activityFeed": feed[:12],
             "budgets": self.business.budget_summary(),
             "pendingApprovals": pending_count,
@@ -10779,6 +10845,7 @@ class ModularGatewayRuntime:
             avatar_store=self.avatars,
             business_store=self.business,
             office_provider=self._office_state,
+            office_asset_resolver=self._resolve_office_asset,
             global_bus=self.global_bus,
             awareness_provider=self._awareness_state,
             youtube_store=self.youtube,

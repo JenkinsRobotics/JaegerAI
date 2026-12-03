@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { actionFor, ActorMotion, REST_AFTER_MS, STATIONS, type Desk } from './behavior.ts';
+import { actionFor, ActorMotion, motionClip, REST_AFTER_MS, STATIONS, type Desk } from './behavior.ts';
 const desk: Desk = {
   id: 'coder',
   botId: 'coder',
@@ -66,6 +66,33 @@ test('reduced motion jumps to the correct pose, disconnect freezes position', ()
   const offline = actor.update('offline', 20, 0.05);
   assert.equal(offline.x, resting.x);
   assert.equal(offline.walking, false);
+});
+
+test('visual rules match the real trigger and prefer specific agents without changing their state', () => {
+  const rules = {
+    motion: { working: 'type-at-desk' },
+    agent_motion: { coder: { working: 'slow-walk-to-front', reading: 'read-at-desk' } },
+  };
+  const actor = new ActorMotion();
+  const work = actionFor({ ...desk, state: 'working' }, 0, true);
+  assert.equal(motionClip(rules, desk, 'researching'), 'read-at-desk');
+  assert.equal(motionClip(rules, { id: 'ops', botId: 'ops' }, work), 'type-at-desk');
+  const pose = actor.advance(work, 1, true, motionClip(rules, desk, work));
+  assert.equal(pose.x, STATIONS.front.x);
+  assert.equal(pose.action, 'idle');
+  assert.equal(actor.action, 'typing');
+  assert.equal(motionClip(rules, desk, 'offline'), undefined);
+  assert.equal(actor.advance('stopped', 2, true, 'type-at-desk').action, 'stopped');
+  assert.equal(actor.pose.x, STATIONS.front.x);
+});
+
+test('a second camera on the same tick does not double-step the actor', () => {
+  const actor = new ActorMotion();
+  actor.advance('idle', 0);
+  actor.advance('waiting', 1);
+  const pose = actor.advance('waiting', 2);
+  const second = actor.advance('waiting', 2);
+  assert.deepEqual(second, pose);
 });
 
 test('each specialist uses its own stations and wakes in place from the chair', async () => {

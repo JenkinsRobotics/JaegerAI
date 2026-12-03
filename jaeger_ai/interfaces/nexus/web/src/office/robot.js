@@ -149,7 +149,7 @@ export function buildRobot(accent, mat) {
     else if (moving) body.position.y += Math.abs(Math.sin(t * 8)) * 0.035;
     else if (!reduced && !frozen) {
       body.position.y += Math.sin(t * 1.8) * 0.008;
-      if (pose.action === 'thinking') head.rotation.z = Math.sin(t * 0.7) * 0.04;
+      if (pose.action === 'thinking' || pose.action === 'meeting') head.rotation.z = Math.sin(t * 1.1) * 0.065;
     }
     eyes.forEach((e) => (e.scale.y = sleeping ? 0.12 : frozen ? 0.5 : 1));
     marks.visible = sleeping;
@@ -172,6 +172,7 @@ export function buildRobot(accent, mat) {
         0,
       );
       if (pose.action === 'waiting' && !moving && i === 1) arm.rotation.z = -0.4;
+      if (pose.action === 'meeting' && !moving && i === 1) arm.rotation.x = reduced ? -0.35 : -0.37 + Math.sin(t * 3.1) * 0.25;
     });
     legs.forEach((leg, i) => {
       leg.rotation.x = pose.seated ? -1.08 : moving ? Math.sin(t * 8 + i * Math.PI) * 0.4 : 0;

@@ -113,7 +113,14 @@ class AutoDreamEngine:
         self._skill_saver = skill_saver
         self._board_card_creator = board_card_creator
         self._lock = threading.RLock()
+        self._activity_lock = threading.Lock()
+        self._active_cycles = 0
         self._init_db()
+
+    @property
+    def active(self) -> bool:
+        with self._activity_lock:
+            return self._active_cycles > 0
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self._db), timeout=10.0)
@@ -415,6 +422,21 @@ class AutoDreamEngine:
         synthesis_context: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Run one safe, bounded AutoDream maintenance & self-improvement cycle."""
+        with self._activity_lock:
+            self._active_cycles += 1
+        try:
+            return self._run_cycle(checkpoints=checkpoints, facts=facts, synthesis_context=synthesis_context)
+        finally:
+            with self._activity_lock:
+                self._active_cycles -= 1
+
+    def _run_cycle(
+        self,
+        *,
+        checkpoints: Sequence[Mapping[str, Any]],
+        facts: Sequence[Mapping[str, Any]],
+        synthesis_context: Mapping[str, Any] | None,
+    ) -> dict[str, Any]:
         pruned = 0
         if self._learning is not None and hasattr(self._learning, "consolidate"):
             try:

@@ -43,7 +43,7 @@ Everything in JaegerAI is organized into six focused spaces plus a unified **Set
 |---|---|
 | **Chat** | One continuous, searchable conversation with streamed replies, neural Read Aloud, live tool activity, and a built-in right-hand Browser pane. |
 | **Work** | Turn goals into structured action using PARA organization, a local Kanban board, multi-day goals, and automatic reminders. |
-| **Office** | See your AI team at work in a live 2D Virtual Office, and customize **Characters & Team** with custom personas, 2D portraits, or 3D `.vrm` avatars. |
+| **Office** | See the floor plan and a selected agent together in 3D, Pixel, or Illustrated. Browse the [Office assets and agent roles](docs/office-assets.md). |
 | **Feed** | Your calm, chronological, algorithm-free feed (YouTube channels without Shorts clutter, Substack, Reddit, RSS/Atom) with 1-click sidebar playback and Research Briefs. |
 | **Creator** | Plan and track multi-platform content projects linked to your Work goals, hand off timelines (`.otio`) to external editors, and keep publishing fail-closed behind your approval. |
 | **This Mac** | Live zero-sudo Apple Silicon system monitor (GPU, CPU, RAM, swap, thermals + 1-click memory relief), Droid / embodiment controls, and live Activity & Stack management. |

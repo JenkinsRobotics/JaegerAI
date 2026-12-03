@@ -1,14 +1,10 @@
-// High-craft 3D Isometric AI Headquarters + Modular Live Widget Dashboard.
-// Optimized across Mac, iPad, iPad Duo (Split View / Stage Manager), and iPhone.
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   Bot,
   CheckCircle2,
   Clock,
   Cpu,
-  Layers,
-  LayoutGrid,
   MapPin,
   Maximize2,
   MessageSquare,
@@ -17,6 +13,7 @@ import {
   Plus,
   ScrollText,
   Send,
+  Settings2,
   Square,
   X,
   ZoomIn,
@@ -24,13 +21,16 @@ import {
 } from 'lucide-react';
 import './live-office.css';
 import { OfficeScene } from './office/OfficeScene';
+import { OfficeMotionEditor, useOfficeCustomization } from './office/OfficeCustomization';
 import {
   useSceneDesks,
   useOfficeMotion,
   type Activity as SceneActivity,
   type MotionMode,
 } from './office/useSceneDesks';
-import { LABELS } from './office/behavior';
+import { LABELS, type ActorMotion } from './office/behavior';
+import { makeFloor, orderFor, selectHandoff, type OfficePresence, type TablePosition } from './office/floor';
+import { renderStyleOf, type RenderStyle } from './office/illustration';
 
 type QueuePreview = {
   itemId: string;
@@ -75,6 +75,8 @@ type ActivityItem = {
 };
 
 type OfficePayload = {
+  officePresence?: OfficePresence;
+  activePresetId?: string | null;
   agents?: SceneActivity[];
   rosterDesks?: RosterDesk[];
   activityFeed?: ActivityItem[];
@@ -100,9 +102,7 @@ type SysMonSnapshot = {
   };
 };
 
-type ViewMode = 'hq' | 'widgets' | 'split';
-
-/** Room names shared by headquarters, specialist cards and inspector. */
+/** Specialist room names and current activity destinations are separate labels. */
 const ROOM_NAMES: Record<string, string> = {
   jaeger: 'Command HQ',
   chief: 'Command HQ',
@@ -111,19 +111,10 @@ const ROOM_NAMES: Record<string, string> = {
   researcher: 'Research Library',
   creator: 'Media Studio',
 };
-
-const ROOM_ART: Record<string, string> = {
-  jaeger: './office/room-chief.jpg',
-  chief: './office/room-chief.jpg',
-  coder: './office/room-coder.jpg',
-  ops: './office/room-ops.jpg',
-  researcher: './office/room-researcher.jpg',
-  creator: './office/room-creator.jpg',
+const DESTINATION_NAMES: Record<string, string> = {
+  desk: 'Workstation', library: 'Library', lounge: 'Break room', quiet: 'Quiet room',
+  meeting: 'Meeting table', front: 'Desk entrance', rest: 'Break room', shelf: 'Library',
 };
-
-function artFor(botId: string): string {
-  return ROOM_ART[botId] || './office/room-coder.jpg';
-}
 
 function relTime(ts?: number): string {
   if (!ts) return '—';
@@ -143,13 +134,24 @@ export function LiveOffice({
   onOpenWork: () => void;
   onOpenLogs: () => void;
 }) {
-  const [viewMode, setViewMode] = useState<ViewMode>('widgets');
+  const [tablePosition, setTablePosition] = useState<TablePosition>(() => {
+    try { return localStorage.getItem('jaeger.office.meeting-table') === 'east' ? 'east' : 'center'; }
+    catch { return 'center'; }
+  });
+  const [renderStyle, setRenderStyle] = useState<RenderStyle>(() => {
+    try { return renderStyleOf(localStorage.getItem('jaeger.office.render-style')); }
+    catch { return 'standard'; }
+  });
+  const motions = useRef(new Map<string, ActorMotion>());
   const [office, setOffice] = useState<OfficePayload | null>(null);
   const [lastSeen, setLastSeen] = useState(0);
   const [motion, setMotion] = useOfficeMotion();
   const [sysmon, setSysmon] = useState<SysMonSnapshot | null>(null);
-  const [selectedId, setSelectedId] = useState<string>('jaeger');
-  const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
+  const [selectedId, setSelectedId] = useState<string>(() => {
+    try { return localStorage.getItem('jaeger.office.selected-agent') || 'jaeger'; }
+    catch { return 'jaeger'; }
+  });
+  const settings = useRef<HTMLDetailsElement>(null);
   const [zoom, setZoom] = useState<number>(1);
   const [quickTaskOpen, setQuickTaskOpen] = useState<boolean>(false);
   const [quickTaskText, setQuickTaskText] = useState<string>('');
@@ -192,24 +194,43 @@ export function LiveOffice({
 
   const desks = useMemo<RosterDesk[]>(() => office?.rosterDesks || [], [office]);
   const { sceneDesks, connected } = useSceneDesks(desks, office?.agents, lastSeen);
+  const config = useOfficeCustomization(office?.activePresetId, connected);
+  const rosterKey = JSON.stringify(desks.map((desk) => desk.id).sort());
+  const floor = useMemo(() => makeFloor(JSON.parse(rosterKey) as string[], tablePosition), [rosterKey, tablePosition]);
+  const handoff = connected ? selectHandoff(sceneDesks, office?.officePresence ?? {}, Date.now() / 1000) : undefined;
+  const sceneOptions = { style: renderStyle, rules: config.rules, motions: motions.current, floor, handoff };
+  useEffect(() => {
+    const activeKeys = new Set(desks.map((d) => JSON.stringify([d.id, d.botId])));
+    for (const key of motions.current.keys()) if (!activeKeys.has(key)) motions.current.delete(key);
+  }, [desks]);
   const selected = useMemo(() => desks.find((d) => d.id === selectedId) || desks[0] || null, [desks, selectedId]);
 
-  // Keyboard shortcuts on Mac: 1..5 select specialist, Esc closes sheet/drawer
+  const selectDesk = useCallback((desk: RosterDesk) => {
+    setSelectedId(desk.id);
+    try { localStorage.setItem('jaeger.office.selected-agent', desk.id); } catch { /* storage unavailable */ }
+    setSteerText('');
+    setAnswerText('');
+    setAssignText('');
+  }, []);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (e.key === 'Escape') {
-        setDrawerOpen(false);
+        if (settings.current?.open) {
+          settings.current.open = false;
+          settings.current.querySelector('summary')?.focus();
+        }
         setQuickTaskOpen(false);
         return;
       }
       const num = Number(e.key);
-      if (num >= 1 && num <= desks.length) setSelectedId(desks[num - 1].id);
+      if (!e.metaKey && !e.ctrlKey && !e.altKey && num >= 1 && num <= Math.min(desks.length, 9)) selectDesk(desks[num - 1]);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [desks]);
+  }, [desks, selectDesk]);
 
   const workingDesks = sceneDesks.filter((d) => ['typing', 'thinking', 'researching'].includes(d.sceneAction));
   const needsCount = desks.filter((d) => d.state === 'needs_you').length;
@@ -217,14 +238,6 @@ export function LiveOffice({
   const chiefDesk = desks.find((d) => d.id === 'jaeger');
   const upNextAll = chiefDesk?.upNext || [];
   const feedItems = office?.activityFeed || [];
-
-  function selectDesk(desk: RosterDesk) {
-    setSelectedId(desk.id);
-    setDrawerOpen(true);
-    setSteerText('');
-    setAnswerText('');
-    setAssignText('');
-  }
 
   async function toggleAutonomy() {
     if (busy || !office) return;
@@ -316,16 +329,26 @@ export function LiveOffice({
 
   const curSys = sysmon?.current;
 
-  /** 3D Isometric HQ Stage Widget with live animated data links & frosted-glass agent pins. */
+  /** Shared floor stays mounted independently of the selected agent. */
   const hqStageWidget = (
-    <section className="lo-widget lo-hq-widget" aria-label="3D Isometric AI Headquarters">
+    <section className="lo-widget lo-hq-widget" aria-label="Office floor plan">
       <div className="lo-widget-head">
         <div className="lo-widget-title">
           <MapPin size={15} aria-hidden="true" />
-          <span>3D Studio HQ</span>
-          <span className="lo-muted-tag">Office overview</span>
+          <span>Office floor plan</span>
+          <span className="lo-muted-tag">{renderStyle === 'illustrated' ? 'Original room art' : 'Connected floor'}</span>
         </div>
-        <div className="lo-zoom-inline">
+        {renderStyle !== 'illustrated' && <label className="lo-motion">Meeting table
+          <select value={tablePosition} onChange={(event) => {
+            const next = event.target.value === 'east' ? 'east' : 'center';
+            setTablePosition(next);
+            try { localStorage.setItem('jaeger.office.meeting-table', next); } catch { /* storage unavailable */ }
+          }}>
+            <option value="center">Center</option>
+            <option value="east">East alcove</option>
+          </select>
+        </label>}
+        {renderStyle !== 'illustrated' && <div className="lo-zoom-inline">
           <button
             type="button"
             className="lo-icon-btn"
@@ -348,15 +371,16 @@ export function LiveOffice({
           <button type="button" className="lo-icon-btn" aria-label="Reset zoom" onClick={() => setZoom(1)}>
             <Maximize2 size={13} aria-hidden="true" />
           </button>
-        </div>
+        </div>}
       </div>
 
       <div className="lo-hq-frame">
-        <div className="lo-hq-stage" style={{ transform: zoom !== 1 ? `scale(${zoom})` : undefined }}>
+        <div className="lo-hq-stage" style={{ transform: renderStyle !== 'illustrated' && zoom !== 1 ? `scale(${zoom})` : undefined }}>
           <OfficeScene
+            {...sceneOptions}
             desks={sceneDesks}
             mode={motion}
-            fallback="./office/hq-floorplan.jpg"
+            selectedId={selected?.id}
             onSelect={(id) => {
               const desk = desks.find((d) => d.id === id);
               if (desk) selectDesk(desk);
@@ -367,68 +391,34 @@ export function LiveOffice({
     </section>
   );
 
-  /** Modular Bento Widget Grid (Specialist 3D Lab Widgets + Telemetry + Queue + Live Bus). */
-  const widgetDeck = (
-    <section className="lo-bento-grid" aria-label="Live specialist and telemetry widgets">
-      {/* 1 Rich 3D Lab Widget per Real Specialist */}
-      {desks.map((desk) => {
-        const isSel = selected?.id === desk.id;
-        return (
-          <article
-            key={desk.id}
-            className={`lo-widget lo-agent-widget state-${desk.state}${isSel ? ' selected' : ''}`}
-            onClick={() => selectDesk(desk)}
-            role="button"
-            tabIndex={0}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                selectDesk(desk);
-              }
-            }}
-          >
-            <div className="lo-lab-hero">
-              <OfficeScene
-                desks={sceneDesks.filter((d) => d.id === desk.id)}
-                mode={motion}
-                compact
-                fallback={artFor(desk.botId)}
-              />
-              <div className="lo-lab-scrim" />
-              <span className={`lo-pill overlay state-${desk.state}`}>
-                <span className={`lo-dot state-${desk.state}`} aria-hidden="true" />
-                {LABELS[sceneDesks.find((d) => d.id === desk.id)?.sceneAction || 'offline']}
+  const agentStrip = (
+    <section className="lo-agents" aria-label="Office agents">
+      <h2>Agents</h2>
+      <div className="lo-agent-strip">
+        {desks.map((desk, idx) => {
+          const sceneDesk = sceneDesks.find((item) => item.id === desk.id);
+          const action = sceneDesk?.sceneAction ?? 'offline';
+          const destination = connected && !['offline', 'stopped'].includes(action) && sceneDesk
+            ? DESTINATION_NAMES[orderFor(floor, sceneDesk, config.rules, handoff).destination] : undefined;
+          const unread = connected ? office?.officePresence?.unread?.[desk.id] : undefined;
+          return (
+            <button key={desk.id} type="button" onClick={() => selectDesk(desk)} aria-pressed={desk.id === selected?.id}
+              className="lo-agent-choice" data-action={action}>
+              <span className="lo-agent-choice-name"><span className={`lo-dot state-${desk.state}`} aria-hidden="true" />
+                <strong>{desk.name}</strong>{idx < 9 && <kbd className="lo-kbd" aria-hidden="true">{idx + 1}</kbd>}
               </span>
-              <div className="lo-lab-caption">
-                <strong>{desk.name}</strong>
-                <span>{ROOM_NAMES[desk.botId] || desk.role.split(',')[0]}</span>
-              </div>
-            </div>
+              <small>{LABELS[action]}</small>
+              {(destination || unread) && <small>{[destination, unread ? `${unread} unread` : ''].filter(Boolean).join(' · ')}</small>}
+            </button>
+          );
+        })}
+        {!desks.length && <p className="lo-empty">Connecting to the agent roster…</p>}
+      </div>
+    </section>
+  );
 
-            <div className="lo-agent-widget-body">
-              <div className="lo-agent-metrics">
-                <span className="lo-metric-chip">
-                  <Cpu size={11} aria-hidden="true" /> {desk.model || 'JEV'}
-                </span>
-                {desk.steps > 0 && <span className="lo-metric-chip">{desk.steps} steps</span>}
-                {desk.upNext.length > 0 && <span className="lo-metric-chip">{desk.upNext.length} queued</span>}
-              </div>
-
-              <p className={`lo-widget-task${desk.currentTask ? '' : ' idle'}`}>
-                {desk.currentTask || 'Standing by — tap to assign a task'}
-              </p>
-
-              <p className="lo-scene-status">
-                {LABELS[sceneDesks.find((d) => d.id === desk.id)?.sceneAction || 'offline']}
-              </p>
-              <span className="lo-muted-tag">
-                {desk.steps} reported steps · {desk.recentOutputs.length} recent results
-              </span>
-            </div>
-          </article>
-        );
-      })}
-
+  const telemetry = (
+    <div className="lo-office-telemetry">
       {/* Live Mac & Fleet Telemetry Widget */}
       <article className="lo-widget lo-sys-widget">
         <div className="lo-widget-head">
@@ -507,65 +497,33 @@ export function LiveOffice({
           </ul>
         )}
       </article>
-    </section>
+    </div>
   );
 
-  /** Contextual 3D Lab Inspector (persistent right rail on Mac, slide-over on iPad/iPad Duo, bottom sheet on iPhone). */
   const inspectorBody = selected ? (
-    <div className="lo-inspector-inner">
-      <div className="lo-inspector-sheet-handle" aria-hidden="true" />
-      <div className="lo-inspector-head">
-        <span className="lo-eyebrow">Specialist Inspector</span>
-        <button
-          type="button"
-          className="lo-icon-btn lo-close-drawer"
-          aria-label="Close inspector"
-          onClick={() => setDrawerOpen(false)}
-        >
-          <X size={16} aria-hidden="true" />
-        </button>
-      </div>
-
-      {/* Compact 5-row Roster Rail */}
-      <div className="lo-roster-list" role="listbox" aria-label="Select specialist">
-        {desks.map((d, idx) => (
-          <button
-            key={d.id}
-            type="button"
-            role="option"
-            aria-selected={d.id === selected.id}
-            className={`lo-roster-row${d.id === selected.id ? ' on' : ''}`}
-            onClick={() => selectDesk(d)}
-          >
-            <span className={`lo-dot state-${d.state}`} aria-hidden="true" />
-            <span className="lo-roster-name">{d.name}</span>
-            <span className="lo-roster-state">{d.statusLabel}</span>
-            <kbd className="lo-kbd">{idx + 1}</kbd>
-          </button>
-        ))}
-      </div>
-
-      {/* High-Res 3D Lab Hero Card inside Inspector */}
+    <div className="lo-inspector-inner" data-agent={selected.id}>
+      <h2 className="lo-inspector-title">Selected agent</h2>
       <div className="lo-detail-card">
         <div className="lo-inspector-hero">
           <OfficeScene
+            {...sceneOptions}
             desks={sceneDesks.filter((d) => d.id === selected.id)}
             mode={motion}
             compact
-            fallback={artFor(selected.botId)}
           />
           <div className="lo-lab-scrim" />
           <span className={`lo-pill overlay state-${selected.state}`}>
             <span className={`lo-dot state-${selected.state}`} aria-hidden="true" />
-            {selected.statusLabel}
+            {LABELS[sceneDesks.find((desk) => desk.id === selected.id)?.sceneAction ?? 'offline']}
           </span>
           <div className="lo-lab-caption">
             <h3>{selected.name}</h3>
-            <p>{selected.role}</p>
+            <p>{ROOM_NAMES[selected.botId] || selected.role}</p>
           </div>
         </div>
 
         <div className="lo-detail-body">
+          {ROOM_NAMES[selected.botId] && selected.role && <p className="lo-selected-role">{selected.role}</p>}
           <div className="lo-meta-chips">
             <span>
               <Cpu size={12} aria-hidden="true" /> {selected.model || 'JEV Hybrid'}
@@ -574,12 +532,10 @@ export function LiveOffice({
             {selected.state === 'working' && <span>active {relTime(selected.startedAt)}</span>}
           </div>
 
-          {selected.currentTask && (
-            <div className="lo-current-box">
-              <span className="lo-eyebrow">Current Focus</span>
-              <p>{selected.currentTask}</p>
-            </div>
-          )}
+          <div className="lo-current-box">
+            <span className="lo-eyebrow">Current Focus</span>
+            <p>{selected.currentTask || 'No active task'}</p>
+          </div>
 
           {selected.laterNote && (
             <div className="lo-current-box">
@@ -725,38 +681,9 @@ export function LiveOffice({
 
   return (
     <div className="lo-shell">
-      {/* Calm Command Strip with View Switcher (3D HQ · Split · Widgets) */}
       <header className="lo-topbar">
         <div className="lo-summary-pills">
-          <div className="lo-seg" role="tablist" aria-label="Office view mode">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={viewMode === 'split'}
-              className={viewMode === 'split' ? 'on' : ''}
-              onClick={() => setViewMode('split')}
-            >
-              <Layers size={13} aria-hidden="true" /> Rooms + HQ
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={viewMode === 'hq'}
-              className={viewMode === 'hq' ? 'on' : ''}
-              onClick={() => setViewMode('hq')}
-            >
-              <MapPin size={13} aria-hidden="true" /> 3D HQ
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={viewMode === 'widgets'}
-              className={viewMode === 'widgets' ? 'on' : ''}
-              onClick={() => setViewMode('widgets')}
-            >
-              <LayoutGrid size={13} aria-hidden="true" /> Agent rooms
-            </button>
-          </div>
+          <h1 className="lo-workspace-title">Live Office</h1>
           <span className={`lo-summary-chip${workingDesks.length > 0 ? ' live' : ''}`}>
             <span className={`lo-dot ${workingDesks.length > 0 ? 'state-working' : 'state-idle'}`} aria-hidden="true" />
             {workingDesks.length} working
@@ -767,28 +694,37 @@ export function LiveOffice({
         </div>
 
         <div className="lo-top-actions">
-          <label
-            className="lo-motion"
-            title="Scene animation only. Idle characters rest after one minute; new work wakes them immediately."
-          >
-            Motion{' '}
-            <select aria-label="Office motion" value={motion} onChange={(e) => setMotion(e.target.value as MotionMode)}>
-              <option value="auto">Automatic</option>
-              <option value="reduced">Reduced</option>
-              <option value="off">Off</option>
+          <label className="lo-motion">View
+            <select aria-label="Render style" value={renderStyle} onChange={(e) => {
+              const style = renderStyleOf(e.target.value);
+              setRenderStyle(style);
+              try { localStorage.setItem('jaeger.office.render-style', style); } catch { /* storage unavailable */ }
+            }}>
+              <option value="standard">3D</option>
+              <option value="illustrated">Illustrated (2D)</option>
+              <option value="pixel">Pixel</option>
             </select>
           </label>
-          <button type="button" className="lo-btn" disabled={busy || !office} onClick={() => void toggleAutonomy()}>
-            {office?.autonomyEnabled ? (
-              <>
-                <Pause size={13} aria-hidden="true" /> Pause
-              </>
-            ) : (
-              <>
-                <Play size={13} aria-hidden="true" /> Resume
-              </>
-            )}
-          </button>
+          <details ref={settings} className="lo-office-settings">
+            <summary className="lo-btn"><Settings2 size={14} aria-hidden="true" /> Settings</summary>
+            <div className="lo-settings-panel">
+              <div className="lo-settings-row">
+                <label className="lo-motion">Motion
+                  <select aria-label="Office motion" value={motion} onChange={(e) => setMotion(e.target.value as MotionMode)}>
+                    <option value="auto">Automatic</option>
+                    <option value="reduced">Reduced</option>
+                    <option value="off">Off</option>
+                  </select>
+                </label>
+                <button type="button" className="lo-btn" disabled={busy || !office} onClick={() => void toggleAutonomy()}>
+                  {office?.autonomyEnabled
+                    ? <><Pause size={13} aria-hidden="true" /> Pause autonomy</>
+                    : <><Play size={13} aria-hidden="true" /> Resume autonomy</>}
+                </button>
+              </div>
+              <OfficeMotionEditor desks={desks} config={config} />
+            </div>
+          </details>
           <button type="button" className="lo-btn primary" onClick={() => setQuickTaskOpen((v) => !v)}>
             <Plus size={14} aria-hidden="true" /> New Task
           </button>
@@ -842,15 +778,19 @@ export function LiveOffice({
       )}
 
       <div className="lo-main">
-        <div className="lo-canvas-scroll">
-          {(viewMode === 'hq' || viewMode === 'split') && hqStageWidget}
-          {(viewMode === 'widgets' || viewMode === 'split') && widgetDeck}
+        <div className="lo-office-workspace">
+          <div className="lo-office-stage">
+            {hqStageWidget}
+            {agentStrip}
+          </div>
+          <aside className="lo-inspector lo-widget" aria-label="Selected agent">
+            {inspectorBody}
+          </aside>
         </div>
-
-        {drawerOpen && <div className="lo-backdrop" onClick={() => setDrawerOpen(false)} aria-hidden="true" />}
-        <aside className={`lo-inspector${drawerOpen ? ' open' : ''}`} aria-label="Specialist inspector">
-          {inspectorBody}
-        </aside>
+        <details className="lo-office-extras lo-widget">
+          <summary>Activity &amp; system</summary>
+          {telemetry}
+        </details>
       </div>
     </div>
   );

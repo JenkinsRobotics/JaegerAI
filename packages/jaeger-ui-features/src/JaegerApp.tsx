@@ -2431,6 +2431,7 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
         {dest === "office" && (
           <OfficeWorkspace
             baseUrl={baseUrl}
+            showFloorplan={!new URLSearchParams(location.search).has("foundation")}
             onOpenChat={() => setDest("chat")}
             onOpenWorkflows={() => setDest("tasks")}
             onOpenDroid={() => setDest("droid")}

@@ -2,10 +2,13 @@
 import asyncio
 import os
 from pathlib import Path
+import re
 import signal
 import sys
 import tempfile
 import threading
+import time
+from uuid import uuid4
 from unittest.mock import patch
 
 
@@ -15,7 +18,7 @@ async def serve(root):
     sys.path[:0] = [str(p) for p in (repo / 'packages').glob('*/src')]
     from aiohttp import web
     from jaeger_gateway import ModularGatewayRuntime
-    from jaeger_models import ReplayModel
+    from jaeger_models import CallableModel, ReplayModel
     from jaeger_ai.interfaces.studio.defaults import seed, PROJECT
     from jaeger_ai.interfaces.studio.gateway import Gateway
     from jaeger_ai.interfaces.studio.operator import AIOperator
@@ -29,6 +32,27 @@ async def serve(root):
             'arguments': {'path': 'release-evidence.txt', 'content': 'Studio 1.0.6 end-to-end'}}]},
         {'content': 'Created release-evidence.txt through the existing Gateway.'},
     ])
+    (root / 'workspace').mkdir(exist_ok=True)
+    (root / 'workspace' / 'office-brief.txt').write_text(
+        f'Office acceptance receipt: OBSERVATORY-{uuid4().hex}\n', encoding='utf-8',
+    )
+
+    def research_replay(messages, _kwargs):
+        # Let the real child AgentLoop invoke read_file. The receipt is not
+        # presented in the prompt or available to the model until the tool runs.
+        tool_messages = [str(m.get('content') or '') for m in messages if m.get('role') == 'tool']
+        for content in tool_messages:
+            match = re.search(r'OBSERVATORY-[0-9a-f]{32}', content)
+            if match:
+                time.sleep(8)  # Keep the genuine tool-backed run visible during UI polling.
+                return {'content': f'Verified the Office brief. Receipt {match[0]}.'}
+        if tool_messages:
+            raise RuntimeError('Office research replay did not receive the file receipt.')
+        return {'content': '', 'tool_calls': [{'id': 'office-read', 'name': 'read_file',
+            'arguments': {'path': 'office-brief.txt'}}]}
+
+    research_model = CallableModel('local/mlx-qwen3-coder', research_replay)
+    runtime._background_model = lambda **_kwargs: research_model
     runner = web.AppRunner(runtime.build_app())
     await runner.setup()
     site = web.TCPSite(runner, '127.0.0.1', 0)

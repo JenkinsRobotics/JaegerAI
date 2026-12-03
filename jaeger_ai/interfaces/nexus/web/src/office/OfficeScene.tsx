@@ -1,29 +1,53 @@
 import { useEffect, useRef, useState } from 'react';
 import type { MotionMode, SceneDesk } from './useSceneDesks.ts';
-import { LABELS } from './behavior.ts';
+import { LABELS, type ActorMotion, type MotionRules } from './behavior.ts';
+import type { FloorPlan, Handoff } from './floor.ts';
+import { HQ_ART, illustrationFor, type RenderStyle } from './illustration.ts';
 import './scene.css';
+
+function RoomFrame({ desk }: { desk: SceneDesk }) {
+  const { src, original, frame } = illustrationFor(desk.botId, desk.sceneAction);
+  return <img className="office-scene-art" src={src} alt="" data-frame={frame} loading="lazy" decoding="async"
+    onError={(event) => {
+      const image = event.currentTarget;
+      if (image.getAttribute('src') !== original) image.src = original;
+    }} />;
+}
 
 export function OfficeScene({
   desks,
   mode,
+  style,
+  rules,
+  motions,
+  floor,
+  handoff,
+  selectedId,
   compact = false,
-  fallback,
   onSelect,
 }: {
   desks: SceneDesk[];
   mode: MotionMode;
+  style: RenderStyle;
+  rules: MotionRules;
+  motions: Map<string, ActorMotion>;
+  floor: FloorPlan;
+  handoff?: Handoff;
+  selectedId?: string;
   compact?: boolean;
-  fallback: string;
   onSelect?: (id: string) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const instance = useRef<import('./scene.js').OfficeScene | null>(null);
-  const current = useRef({ desks, mode, onSelect });
-  current.current = { desks, mode, onSelect };
+  const current = useRef({ desks, mode, style, rules, floor, handoff, onSelect, selectedId });
+  current.current = { desks, mode, style, rules, floor, handoff, onSelect, selectedId };
   const [failed, setFailed] = useState(false);
   const [ready, setReady] = useState(false);
   const ids = desks.map((d) => `${d.id}:${d.botId}`).join('|');
+  const roster = JSON.stringify([...floor.desk.keys()]);
+  const illustrated = style === 'illustrated';
   useEffect(() => {
+    if (illustrated) return;
     let live = true;
     setFailed(false);
     setReady(false);
@@ -44,18 +68,13 @@ export function OfficeScene({
         setFailed(false);
         const attempt = ++generation;
         void import('./scene.js')
-          .then(async ({ OfficeScene: Scene, prepareRooms, disposeRooms }) => {
+          .then(({ OfficeScene: Scene }) => {
             if (!live || attempt !== generation || !host.current || !current.current.desks.length) return;
-            const rooms = await prepareRooms(current.current.desks);
-            if (!live || attempt !== generation || !host.current) {
-              disposeRooms(rooms);
-              return;
-            }
             try {
               instance.current = new Scene(host.current, current.current.desks, {
                 compact,
-                roomAssets: rooms,
-                mode: current.current.mode,
+                ...current.current,
+                motions,
                 onSelect: (id: string) => current.current.onSelect?.(id),
                 onError: () => {
                   if (live) {
@@ -65,10 +84,8 @@ export function OfficeScene({
                   }
                 },
               });
-              instance.current.update(current.current.desks, current.current.mode);
               setReady(true);
             } catch (error) {
-              disposeRooms(rooms);
               console.warn('Office 3D initialization failed', error);
               if (live && attempt === generation) setFailed(true);
             }
@@ -86,30 +103,32 @@ export function OfficeScene({
       instance.current?.dispose();
       instance.current = null;
     };
-  }, [ids, compact]);
+  }, [ids, roster, compact, motions, illustrated]);
   useEffect(() => {
-    instance.current?.update(desks, mode);
-  }, [desks, mode]);
+    if (!illustrated) instance.current?.update(desks, mode, style, rules, floor, handoff, selectedId);
+  }, [desks, mode, style, rules, floor, handoff, illustrated, selectedId]);
   const summary = desks.map((d) => `${d.name}: ${LABELS[d.sceneAction]}`).join('; ');
+  if (illustrated) {
+    return (
+      <div className={`office-scene${compact ? ' compact' : ''}`} data-motion={mode} data-style="illustrated">
+        {compact ? (
+          <div className="office-illustrated-room" role="img" aria-label={summary || 'Office illustration'}>
+            {desks[0] ? <RoomFrame desk={desks[0]} /> : <img className="office-scene-art" src={HQ_ART} alt="" />}
+          </div>
+        ) : (
+          <div className="office-illustrated-room overview">
+            <img className="office-scene-art" src={HQ_ART} alt="Original Office overview" decoding="async" />
+          </div>
+        )}
+      </div>
+    );
+  }
   return (
-    <div className={`office-scene${compact ? ' compact' : ''}`} data-motion={mode}>
+    <div className={`office-scene${compact ? ' compact' : ''}`} data-motion={mode} data-style={style}>
       <div ref={host} className="office-scene-canvas" role="img" aria-label={summary || 'Office scene loading'} />
-      {(!ready || failed) && (
-        <>
-          <img src={fallback} alt="Office illustration" loading="lazy" className="office-scene-fallback" />
-          <span className="office-scene-note">{failed ? 'Static preview · 3D unavailable' : 'Loading 3D room…'}</span>
-        </>
-      )}
-      {!compact && (
-        <div className="office-scene-legend" aria-label="Agent scene activity">
-          {desks.map((d) => (
-            <button key={d.id} type="button" onClick={() => onSelect?.(d.id)} data-action={d.sceneAction}>
-              <strong>{d.name}</strong>
-              <span>{LABELS[d.sceneAction]}</span>
-            </button>
-          ))}
-        </div>
-      )}
+      {(!ready || failed) && <div className="office-scene-status" role="status">
+        {failed ? '3D unavailable. Choose Illustrated to view room art.' : desks.length ? 'Loading 3D scene…' : 'Connecting to Office…'}
+      </div>}
     </div>
   );
 }

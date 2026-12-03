@@ -1,0 +1,93 @@
+import * as THREE from 'three';
+import { box } from './primitives.js';
+
+/** Built geometry follows the very same footprints used by the walking grid. */
+export function buildFloorGeometry(floor, mat) {
+  const root = new THREE.Group();
+  const { left, right, top, bottom } = floor.bounds;
+  const b = (parent, w, h, d, x, y, z, color, r = 0) => box(parent, mat, w, h, d, x, y, z, color, 0, r);
+  const floorWidth = right - left + 0.5;
+  const depth = bottom - top + 0.5;
+  b(root, floorWidth, 0.16, depth, 0, -0.1, (top + bottom) / 2, 0x9aaca9);
+  b(root, floorWidth, 0.75, 0.15, 0, 0.35, top - 0.32, 0x36565d);
+  b(root, 0.15, 0.75, depth, left - 0.32, 0.35, (top + bottom) / 2, 0x36565d);
+  for (const [x, z, w, d, tint] of [
+    [-6, -3.75, 5, 3.2, 0x718491], [0, -3, 7.7, 3.75, 0x9d856c],
+    [6.25, -3.5, 4.35, 3.9, 0x678983], [6.75, 2.95, 3.6, 4, 0x808698],
+    [-2, 3.5, 12.5, 2.8, 0x778b87],
+  ]) b(root, w, 0.025, d, x, -0.005, z, tint);
+  for (const [label, x, z] of [
+    ['Library', -6, -1.55], ['Meeting', 0, -1.55], ['Break room', 6.25, -1.55],
+    ['Quiet room', 6.75, 1.25], ['Workstations', -2, 1.85],
+  ]) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 64;
+    const context = canvas.getContext('2d');
+    if (!context) continue;
+    context.fillStyle = '#223b40';
+    context.fillRect(0, 0, 256, 64);
+    context.fillStyle = '#e6f1ea';
+    context.font = '600 28px system-ui';
+    context.textAlign = 'center';
+    context.textBaseline = 'middle';
+    context.fillText(label, 128, 32);
+    const map = new THREE.CanvasTexture(canvas);
+    map.colorSpace = THREE.SRGBColorSpace;
+    const plate = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 0.55), new THREE.MeshBasicMaterial({ map }));
+    plate.rotation.x = -Math.PI / 2;
+    plate.position.set(x, 0.022, z);
+    root.add(plate);
+  }
+  let table;
+  const screens = new Map();
+  for (const f of floor.fixtures) {
+    const g = new THREE.Group();
+    g.position.set(f.x, 0, f.z);
+    root.add(g);
+    const p = (w, h, d, x, y, z, color, r) => b(g, w, h, d, x, y, z, color, r);
+    switch (f.kind) {
+      case 'workstation': {
+        p(f.width, 0.12, f.depth, 0, 0.96, 0, mat.wood, 0.03);
+        for (const x of [-0.62, 0.62]) p(0.07, 0.9, 0.52, x, 0.45, 0, 0x333f46);
+        p(0.11, 0.23, 0.11, 0, 1.1, 0.16, 0x253340);
+        p(0.79, 0.46, 0.09, 0, 1.37, 0.16, 0x182a37, 0.03);
+        const screen = p(0.72, 0.39, 0.015, 0, 1.37, 0.108, 0x418da2);
+        screen.material = screen.material.clone();
+        screens.set(f.id, screen);
+        p(0.49, 0.03, 0.15, 0, 1.03, -0.18, 0x2b4147, 0.01);
+        p(0.56, 0.11, 0.52, 0, 0.46, -1, 0x31535c, 0.04);
+        p(0.54, 0.55, 0.11, 0, 0.69, -1.24, 0x31535c, 0.04);
+        p(0.23, 0.42, 0.23, 0, 0.21, -1, 0x365157);
+        g.traverse((object) => { object.userData.deskId = f.id; });
+        break;
+      }
+      case 'shelves':
+        p(f.width, 1.5, 0.14, 0, 0.75, -0.23, mat.wood);
+        for (const y of [0.17, 0.63, 1.09, 1.51]) p(f.width, 0.09, f.depth, 0, y, 0, mat.wood);
+        for (let i = 0; i < 30; i++) p(0.12, 0.26 + (i % 4) * 0.03, 0.28, (i % 10 - 4.5) * 0.33, 0.35 + Math.floor(i / 10) * 0.46, 0, [0xa04e47, 0x416f79, 0xc29d4f, 0x44625c][i % 4]);
+        break;
+      case 'sofa':
+        p(f.width, 0.48, f.depth, 0, 0.26, 0, 0x2c675e, 0.1);
+        p(f.width, 0.72, 0.18, 0, 0.55, -0.29, 0x347b6e, 0.08);
+        for (const x of [-0.78, 0, 0.78]) p(0.75, 0.14, 0.56, x, 0.52, 0.06, 0x4a9380, 0.06);
+        break;
+      case 'bed':
+        p(f.width, 0.44, f.depth, 0, 0.24, 0, mat.wood, 0.04);
+        p(1.26, 0.17, 1.65, 0, 0.53, 0, 0xc3caa9, 0.07);
+        p(0.93, 0.16, 0.39, 0, 0.65, 0.55, 0xe2e2c8, 0.07);
+        p(1.21, 0.08, 1.02, 0, 0.65, -0.29, 0x526080, 0.04);
+        p(0.62, 0.45, 0.5, -0.25, 0.23, -1.25, 0x526080, 0.04);
+        break;
+      case 'table':
+        table = g;
+        p(f.width, 0.12, f.depth, 0, 0.9, 0, mat.wood, 0.1);
+        p(0.36, 0.85, 0.42, 0, 0.43, 0, 0x454b53);
+        p(0.32, 0.04, 0.36, 0.25, 0.98, 0.15, 0x466574, 0.02);
+        break;
+      default:
+        p(f.width, 1.18, f.depth, 0, 0.58, 0, 0x637b83, 0.02);
+    }
+  }
+  return { root, table, screens };
+}
