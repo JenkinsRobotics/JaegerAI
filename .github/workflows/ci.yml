@@ -126,11 +126,12 @@ jobs:
           node-version: "22.23.2"
       - name: Install headless client and Gateway test dependencies
         run: |
-          python -m pip install aiohttp httpx mcp pydantic pyyaml pytest pytest-asyncio croniter requests jinja2 psutil numpy platformdirs msgspec pyzmq rich
+          python -m pip install aiohttp httpx mcp pydantic pyyaml pytest pytest-asyncio croniter requests jinja2 psutil numpy platformdirs msgspec pyzmq rich pillow
           # No inference engine or audio device is used by these contract tests.
           python -m pip install --no-deps \
             'jaeger-os @ git+https://github.com/JenkinsRobotics/JaegerOS.git@949edcd828e998ca912d4933f6e8666632140130' \
-            'jaeger-agent @ git+https://github.com/JenkinsRobotics/jaeger-module-agent.git@0bcdea137ffae8166531c63e59c592adb6585b62'
+            'jaeger-agent @ git+https://github.com/JenkinsRobotics/jaeger-module-agent.git@0bcdea137ffae8166531c63e59c592adb6585b62' \
+            'jaeger-animation @ git+https://github.com/JenkinsRobotics/jaeger-module-animation.git@24ca67d97615fa442e3c0801c216eca85f1cc7dc'
       - name: Test the client adapter and foundation
         run: |
           python -m pytest --confcutdir=jaeger_ai/interfaces/studio/tests jaeger_ai/interfaces/studio/tests -q
@@ -145,7 +146,7 @@ jobs:
         run: |
           python -c 'from jaeger_ai.interfaces.studio.build import build; build()'
           cd jaeger_ai/interfaces/studio/web
-          npx playwright install --with-deps chromium
+          npx playwright install --with-deps --only-shell chromium
           npm run e2e -- --config playwright.product.config.ts
 
   macos-shell:

@@ -27,6 +27,8 @@ test('the full foundation drives Gateway tool work and retains inline activity a
 for (const [name, width, height] of [['desktop',1440,980],['tablet',820,1180],['phone',390,844]] as const) {
   test(`${name}: Office, assignments, logs and the foundation controls stay usable`, async ({page}) => {
     await page.setViewportSize({width, height});
+    // Keep responsive coverage independent of continuous software-GPU animation.
+    await page.addInitScript(() => localStorage.setItem('jaeger.office.motion', 'off'));
     const errors: string[] = [];
     page.on('pageerror', e => errors.push(e.message));
     for (const [route, text] of [['ai-office','Live Office'],['ai-assignments','Assignments & autonomy'],['ai-logs','Agent logs']]) {
@@ -38,7 +40,9 @@ for (const [name, width, height] of [['desktop',1440,980],['tablet',820,1180],['
       const overflow = await frame.locator('body').evaluate(el => el.scrollWidth > innerWidth + 2);
       expect(overflow, route + ' overflows horizontally').toBe(false);
       if (route === 'ai-office') {
-        await expect(frame.locator('.office-scene-canvas[data-ready=\"true\"]').first()).toBeVisible();
+        const scene = frame.locator('.office-scene-canvas').first();
+        await scene.scrollIntoViewIfNeeded();
+        await expect(scene).toHaveAttribute('data-ready', 'true', { timeout: 30000 });
         const clippedControls=await frame.locator('.lo-topbar button,.lo-topbar select').evaluateAll(els=>els.filter(el=>{const r=el.getBoundingClientRect();return r.left<0||r.right>innerWidth+1;}).length);
         expect(clippedControls).toBe(0);
         await page.screenshot({path: `/tmp/jaeger-ai-animated-office-${name}.png`});
