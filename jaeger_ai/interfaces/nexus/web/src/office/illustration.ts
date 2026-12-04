@@ -1,6 +1,6 @@
 import type { Action } from './behavior.ts';
 
-export type RenderStyle = 'standard' | 'pixel' | 'illustrated';
+export type RenderStyle = 'standard' | 'pixel' | 'illustrated' | 'sprites';
 export const HQ_ART = './office/hq-floorplan.jpg';
 
 const ORIGINAL = {
@@ -20,7 +20,7 @@ const READING: Record<Character, string> = {
 };
 
 export function renderStyleOf(value: string | null): RenderStyle {
-  return value === 'pixel' || value === 'illustrated' ? value : 'standard';
+  return value === 'pixel' || value === 'illustrated' || value === 'sprites' ? value : 'standard';
 }
 
 export function illustrationFor(botId: string, action: Action) {

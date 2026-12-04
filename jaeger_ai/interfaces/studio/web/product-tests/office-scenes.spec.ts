@@ -219,7 +219,7 @@ test('a failed 3D renderer never substitutes 2D art unless the user selects it',
   });
   await page.goto('/#ai-office');
   const frame = page.frameLocator('iframe[title="Live Office"]');
-  await expect(frame.getByText('3D unavailable. Choose Illustrated to view room art.').first()).toBeVisible();
+  await expect(frame.getByText('3D unavailable. Choose Sprite Floor or Illustrated.').first()).toBeVisible();
   await expect(frame.locator('.office-scene img')).toHaveCount(0);
   await frame.getByRole('combobox', { name: 'Render style' }).selectOption('illustrated');
   await expect(frame.getByAltText('Original Office overview')).toBeVisible();
@@ -227,6 +227,48 @@ test('a failed 3D renderer never substitutes 2D art unless the user selects it',
   await expect(frame.getByRole('button', { name: 'New Task', exact: true })).toBeVisible();
   await frame.getByRole('button', { name: 'New Task', exact: true }).click();
   await expect(frame.getByPlaceholder(/Describe a concrete task/)).toBeVisible();
+});
+
+test('Sprite Floor restores the true 2D canvas, view controls and Pixel without WebGL', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('jaeger.office.render-style', 'sprites');
+    localStorage.setItem('jaeger.office.motion', 'reduced');
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    (window as Window & { webglRequests?: number }).webglRequests = 0;
+    HTMLCanvasElement.prototype.getContext = function (kind: string, ...args: unknown[]) {
+      if (kind.startsWith('webgl')) {
+        (window as Window & { webglRequests?: number }).webglRequests!++;
+        return null;
+      }
+      return Reflect.apply(getContext, this, [kind, ...args]);
+    } as typeof getContext;
+  });
+  await page.goto('/#ai-office');
+  const frame = page.frameLocator('iframe[title="Live Office"]');
+  const floor = frame.getByRole('region', { name: 'Office floor plan' });
+  const canvas = floor.getByLabel('Animated sprite floor');
+  await expect(floor.locator('.office-sprite-surface')).toHaveAttribute('data-ready', 'true');
+  expect(await canvas.evaluate(() => (window as Window & { webglRequests?: number }).webglRequests)).toBe(0);
+  const before = await canvas.screenshot({ path: '/tmp/jaeger-sprite-floor.png' });
+  const box = (await canvas.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 54, box.y + box.height / 2 + 22, { steps: 5 });
+  await page.mouse.up();
+  expect((await canvas.screenshot()).equals(before)).toBe(false);
+  await floor.getByRole('button', { name: 'Reset sprite view' }).click();
+  await floor.getByRole('button', { name: 'Zoom sprite floor in' }).click();
+  await expect(floor.getByRole('button', { name: 'Reset sprite view' })).toHaveText('115%');
+  await floor.getByRole('button', { name: 'Pet Pixel' }).click();
+  await expect(floor.getByRole('status')).toHaveText('Pixel purrs.');
+  await frame.getByRole('region', { name: 'Office agents' }).getByRole('button', { name: /^Researcher/ }).click();
+  const room = frame.getByRole('complementary', { name: 'Selected agent' });
+  await expect(room.getByRole('heading', { name: 'Researcher' })).toBeVisible();
+  await frame.getByLabel('Render style').selectOption('illustrated');
+  await expect(room.getByRole('heading', { name: 'Researcher' })).toBeVisible();
+  await frame.getByLabel('Render style').selectOption('sprites');
+  await expect(floor.locator('.office-sprite-surface')).toHaveAttribute('data-ready', 'true');
+  expect(await canvas.evaluate(() => (window as Window & { webglRequests?: number }).webglRequests)).toBe(0);
 });
 
 test('Illustrated switches original room art by task without a WebGL canvas or a flash back into 3D', async ({ page }) => {

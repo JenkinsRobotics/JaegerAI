@@ -31,6 +31,7 @@ import {
 import { LABELS, type ActorMotion } from './office/behavior';
 import { makeFloor, orderFor, selectHandoff, type OfficePresence, type TablePosition } from './office/floor';
 import { renderStyleOf, type RenderStyle } from './office/illustration';
+import { officeActorKey } from './office/floorActors';
 import { hasObservatoryOfficer, OFFICE_THEMES, officeThemeOf, type OfficeTheme } from './office/theme';
 
 type QueuePreview = {
@@ -205,9 +206,9 @@ export function LiveOffice({
   const handoff = connected ? selectHandoff(sceneDesks, office?.officePresence ?? {}, Date.now() / 1000) : undefined;
   const sceneOptions = { style: renderStyle, theme, rules: config.rules, motions: motions.current, floor, handoff };
   useEffect(() => {
-    const activeKeys = new Set(desks.map((d) => JSON.stringify([d.id, d.botId])));
+    const activeKeys = new Set(sceneDesks.map(officeActorKey));
     for (const key of motions.current.keys()) if (!activeKeys.has(key)) motions.current.delete(key);
-  }, [desks]);
+  }, [sceneDesks]);
   const selected = useMemo(() => desks.find((d) => d.id === selectedId) || desks[0] || null, [desks, selectedId]);
 
   const selectDesk = useCallback((desk: RosterDesk) => {
@@ -353,7 +354,7 @@ export function LiveOffice({
             <option value="east">East alcove</option>
           </select>
         </label>}
-        {renderStyle !== 'illustrated' && <div className="lo-zoom-inline">
+        {renderStyle !== 'illustrated' && renderStyle !== 'sprites' && <div className="lo-zoom-inline">
           <button
             type="button"
             className="lo-icon-btn"
@@ -380,7 +381,7 @@ export function LiveOffice({
       </div>
 
       <div className="lo-hq-frame">
-        <div className="lo-hq-stage" style={{ transform: renderStyle !== 'illustrated' && zoom !== 1 ? `scale(${zoom})` : undefined }}>
+        <div className="lo-hq-stage" style={{ transform: ['standard', 'pixel'].includes(renderStyle) && zoom !== 1 ? `scale(${zoom})` : undefined }}>
           <OfficeScene
             {...sceneOptions}
             desks={sceneDesks}
@@ -706,8 +707,9 @@ export function LiveOffice({
               try { localStorage.setItem('jaeger.office.render-style', style); } catch { /* storage unavailable */ }
             }}>
               <option value="standard">3D</option>
+              <option value="sprites">Sprite Floor (2D)</option>
               <option value="illustrated">Illustrated (2D)</option>
-              <option value="pixel">Pixel</option>
+              <option value="pixel">Pixel (3D)</option>
             </select>
           </label>
           <label className="lo-motion lo-theme-select">Theme

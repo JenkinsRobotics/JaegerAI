@@ -2,7 +2,14 @@
 
 Live Office pairs a shared floor plan with a selected agent's room. The agent
 strip below the floor selects who you see in the room, and **View** switches
-between 3D, Pixel, and Illustrated without changing the selected agent.
+between 3D, Pixel (3D), Sprite Floor (2D), and Illustrated without changing the selected agent.
+
+**Sprite Floor (2D)** uses the original [Canvas 2D sprite painters](../packages/jaeger-ui-office/src/sprites.ts)
+to draw the same [actor state](../jaeger_ai/interfaces/nexus/web/src/office/floorActors.ts)
+as the 3D scene. It does not start the legacy Office simulator or use WebGL.
+Drag to pan, scroll to zoom, or use the keyboard arrows, plus/minus, and 0
+to reset. Click the roaming cat or use **Pet Pixel**. Illustrated remains
+the separate still-image view.
 
 ## Original artwork and task frames
 

@@ -1,8 +1,7 @@
 /** One disposable, capped renderer per visible scene. No models or inference. */
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { ActorMotion } from './behavior.ts';
-import { initialFloorPose, orderFor } from './floor.ts';
+import { advanceOfficeActor, getOfficeActor } from './floorActors.ts';
 import { buildFloorGeometry } from './floorGeometry.js';
 import { materials, palette } from './primitives.js';
 import { buildRobot } from './robot.js';
@@ -110,13 +109,7 @@ export class OfficeScene {
           obj.receiveShadow = true;
         }
       });
-      const key = JSON.stringify([desk.id, desk.botId]);
-      let motion = motions.get(key);
-      if (!motion) {
-        motion = new ActorMotion();
-        motion.pose = initialFloorPose(floor, desk.id);
-        motions.set(key, motion);
-      }
+      const motion = getOfficeActor(motions, desk, floor);
       robot.group.position.set(motion.pose.x, 0, motion.pose.z);
       const actor = { robot, motion };
       this.actors.set(desk.id, actor);
@@ -219,8 +212,7 @@ export class OfficeScene {
     this.desks.forEach((desk) => {
       const actor = this.actors.get(desk.id);
       if (!actor) return;
-      const order = orderFor(this.floor, desk, this.rules, this.handoff);
-      const pose = actor.motion.advanceOnFloor(desk.sceneAction, elapsed, reduced, this.floor, order);
+      const pose = advanceOfficeActor(actor.motion, desk, this.floor, this.rules, this.handoff, elapsed, reduced);
       actor.robot.update(pose, elapsed, reduced);
       const screen = this.geometry.screens.get(desk.id);
       if (screen) screen.material.emissiveIntensity = !pose.walking && pose.action === 'typing' ? 0.6 : 0.06;

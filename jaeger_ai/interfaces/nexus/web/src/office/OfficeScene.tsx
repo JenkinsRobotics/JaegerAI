@@ -4,6 +4,7 @@ import { LABELS, type ActorMotion, type MotionRules } from './behavior.ts';
 import type { FloorPlan, Handoff } from './floor.ts';
 import { HQ_ART, illustrationFor, type RenderStyle } from './illustration.ts';
 import { ARCHIVIST_FRAME, hasObservatoryOfficer, OFFICE_THEMES, type OfficeTheme } from './theme.ts';
+import { SpriteOfficeCanvas } from './SpriteOfficeCanvas.tsx';
 import './scene.css';
 
 function RoomFrame({ desk, theme }: { desk: SceneDesk; theme: OfficeTheme }) {
@@ -53,8 +54,10 @@ export function OfficeScene({
   const ids = desks.map((d) => `${d.id}:${d.botId}`).join('|');
   const roster = JSON.stringify([...floor.desk.keys()]);
   const illustrated = style === 'illustrated';
+  const sprites = style === 'sprites';
+  const webgl = !illustrated && !sprites;
   useEffect(() => {
-    if (illustrated) return;
+    if (!webgl) return;
     let live = true;
     setFailed(false);
     setReady(false);
@@ -110,11 +113,16 @@ export function OfficeScene({
       instance.current?.dispose();
       instance.current = null;
     };
-  }, [ids, roster, compact, motions, illustrated, theme]);
+  }, [ids, roster, compact, motions, webgl, theme]);
   useEffect(() => {
-    if (!illustrated) instance.current?.update(desks, mode, style, rules, floor, handoff, selectedId);
-  }, [desks, mode, style, rules, floor, handoff, illustrated, selectedId]);
+    if (webgl) instance.current?.update(desks, mode, style, rules, floor, handoff, selectedId);
+  }, [desks, mode, style, rules, floor, handoff, webgl, selectedId]);
   const summary = desks.map((d) => `${d.name}: ${LABELS[d.sceneAction]}`).join('; ');
+  if (sprites) return (
+    <div className={`office-scene${compact ? ' compact' : ''}`} data-motion={mode} data-style="sprites" data-theme={theme}>
+      <SpriteOfficeCanvas {...{ desks, mode, theme, rules, motions, floor, handoff, selectedId, compact, onSelect }} />
+    </div>
+  );
   if (illustrated) {
     return (
       <div className={`office-scene${compact ? ' compact' : ''}`} data-motion={mode} data-style="illustrated" data-theme={theme}>
@@ -135,7 +143,7 @@ export function OfficeScene({
     <div className={`office-scene${compact ? ' compact' : ''}`} data-motion={mode} data-style={style} data-theme={theme}>
       <div ref={host} className="office-scene-canvas" role="img" aria-label={summary || 'Office scene loading'} />
       {(!ready || failed) && <div className="office-scene-status" role="status">
-        {failed ? '3D unavailable. Choose Illustrated to view room art.' : desks.length ? 'Loading 3D scene…' : 'Connecting to Office…'}
+        {failed ? '3D unavailable. Choose Sprite Floor or Illustrated.' : desks.length ? 'Loading 3D scene…' : 'Connecting to Office…'}
       </div>}
     </div>
   );

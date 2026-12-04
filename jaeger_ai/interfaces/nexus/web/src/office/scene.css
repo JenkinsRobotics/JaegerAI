@@ -49,6 +49,38 @@
   height: auto;
 }
 .office-scene.compact { min-height: 0; }
+.office-sprite-surface,
+.office-sprite-surface canvas { width: 100%; height: 100%; }
+.office-sprite-surface canvas { display: block; }
+.office-sprite-surface canvas[tabindex] { cursor: grab; touch-action: none; }
+.office-sprite-surface canvas[tabindex]:active { cursor: grabbing; }
+.office-sprite-surface canvas:focus-visible { outline: 2px solid var(--aether-color-accent); outline-offset: -3px; }
+.office-sprite-tools {
+  position: absolute;
+  inset-inline: 8px;
+  bottom: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  pointer-events: none;
+}
+.office-sprite-tools button,
+.office-sprite-hint,
+.office-sprite-pet-status {
+  border: 1px solid var(--aether-color-border-control);
+  border-radius: 6px;
+  color: var(--aether-color-text);
+  background: var(--aether-color-bg-panel);
+  padding: 4px 7px;
+  font: inherit;
+  font-size: 11px;
+}
+.office-sprite-tools button { min-height: 30px; min-width: 30px; pointer-events: auto; cursor: pointer; }
+@media (pointer: coarse) {
+  .office-sprite-tools button { min-height: 40px; min-width: 40px; }
+  .office-sprite-hint { display: none; }
+}
 
 .lo-motion {
   display: flex;

@@ -20,6 +20,9 @@ def fingerprint(source):
     # The feature bundle imports standalone workspace packages outside its folder.
     if source == HERE.parent / 'ui':
         files += sorted((HERE.parents[2] / 'packages').glob('jaeger-ui-*/src/**/*.*'))
+    if source == HERE.parent / 'nexus/web':
+        sprite_source = HERE.parents[2] / 'packages/jaeger-ui-office/src'
+        files += [sprite_source / name for name in ('sprites.ts', 'types.ts')]
     digest = hashlib.sha256()
     for path in sorted(p for p in files if p.is_file()):
         digest.update(str(path).encode())
