@@ -214,8 +214,8 @@ export const composerRequest = (action: string, body: object = {}) => post('comp
 export const say = (text: string) => post('agent/text', { text }).then(ok);
 /** Text plus attached pictures (data URLs); the server sends them to the Gateway's vision model. */
 export const sayWithImages = (text: string, images: string[]) => post('agent/message', { text, images }).then(ok);
-export const steer = (text: string) => post('agent/steer', {text}).then(ok);
-export const interrupt = () => post('agent/interrupt', {}).then(ok);
+export const steer = (text: string, existingOnly = true) => post('agent/steer', {text, existing_only: existingOnly}).then(ok);
+export const interrupt = (): Promise<{ ok?: boolean; cancelled?: boolean; generation?: number }> => post('agent/interrupt', {}).then(ok);
 export async function newTopic(session: string): Promise<number> {
   const path = '/v1/sessions/' + encodeURIComponent(session);
   const state = await fetch(path + '/queue', {cache: 'no-store'}).then(ok);
@@ -233,11 +233,21 @@ export async function newTopic(session: string): Promise<number> {
 }
 /** Wear another face: a pack's persona then rides on each message. */
 export const wear = (id: string) => post('agent/face', { id }).then(ok);
-/** Synthesize speech using high-quality neural Kokoro 24 kHz TTS (zero low-quality browser TTS). */
-export const speakAloud = (text: string, voice?: string): Promise<{ ok: boolean; rate: number; pcm: string; voice?: string; ms?: number }> =>
-  post('agent/speak', voice ? { text, voice } : { text }).then(ok);
+/** Synthesize speech using high-quality neural Kokoro 24 kHz TTS (generation-guarded against stale barge-in audio). */
+export const speakAloud = (
+  text: string,
+  voice?: string,
+  generation?: number,
+): Promise<{ ok: boolean; cancelled?: boolean; rate: number; pcm: string; voice?: string; ms?: number; generation?: number }> =>
+  post('agent/speak', { text, ...(voice ? { voice } : {}), ...(typeof generation === 'number' ? { generation } : {}) }).then(ok);
 /** A recorded clip (16 kHz 16-bit mono, base64) for the Gateway's hearing; resolves to what it heard. */
-export const hear = (pcm: string): Promise<string> => post('agent/audio', { pcm }).then(ok).then(j => j.heard ?? '');
+export const hearWithMeta = (pcm: string): Promise<{ heard: string; generation?: number }> =>
+  post('agent/audio', { pcm }).then(ok).then(j => ({ heard: j.heard ?? '', generation: j.generation }));
+export const hear = (pcm: string): Promise<string> => hearWithMeta(pcm).then(r => r.heard);
+export const transcribeOnly = (pcm: string): Promise<string> =>
+  post('agent/transcribe', { pcm }).then(ok).then(j => j.heard ?? '');
+export const checkVoiceTurn = (pcm: string, trailing_silence_ms: number): Promise<{ complete: boolean; mode: string }> =>
+  post('agent/turn-check', { pcm, trailing_silence_ms }).then(ok);
 /** One of the Mac shell's actions (the same names the menu-bar item uses). */
 export const act = (name: string, arg?: unknown) => post('shell/action', { name, arg }).then(ok).then(j => j.result);
 export const openLink = (link: string) => post('shell/open', { link }).then(ok);

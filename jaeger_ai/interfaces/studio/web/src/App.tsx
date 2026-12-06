@@ -13,6 +13,7 @@ import {
   type ReactNode
 } from "react";
 import { Activity, type ActivityEvent } from "./Activity";
+import { DroidPage } from "./DroidPage";
 import { AgentMenu } from "./AgentMenu";
 import { AgentIcon } from "./AgentIcon";
 import { Avatar } from "./Avatar";
@@ -442,6 +443,7 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
   const extra = PAGES.find(p => p.id === page);
   if (extra) content = <div className="robot-ui"><extra.Page go={id => { const raw = id === "home" ? "chat" : id; const target = isSettingsRoute(route) ? settingsTarget(raw) : raw; location.hash = target; setPage(target); }} /></div>;
   if (page === "goals") content = <Workspace key="goals" tick={`${state.status}${state.queued}`} initialTab="goals" />;
+  if (page === "droid") content = <DroidPage onNavigate={target => { location.hash = target; setPage(target); }} />;
   if (page === "scheduled") content = <Scheduled />;
   if (["scenes", "sequences", "bitmaps"].includes(page)) content = <div className="robot-ui"><Editors key={page} initialKind={page === "scenes" ? "scene" : page === "bitmaps" ? "bitmap" : "mscript"} go={id => { location.hash = id === "home" ? "perform" : id; }} /></div>;
   content = settingsRoute(page) || content;

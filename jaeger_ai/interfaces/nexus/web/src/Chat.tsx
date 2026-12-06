@@ -8,6 +8,8 @@ import { useMemo } from 'react';
 import { TopicRail } from './TopicRail.tsx';
 import { resolveCheckpoints, type Topic } from './topics.ts';
 import { ComposerControls } from './ComposerControls.tsx';
+import { ComposerInputs } from './ComposerInputs';
+import type { Capability } from './composerCapabilities';
 import { RunControls, useRunState } from "./RunControls";
 import { steer, act, composerRequest, spellcheck, learnWord, getCheckpoints, syncCheckpoints, pinCheckpoint, type Clip, type SmartCheckpoint, type SpellIssue, type SpellSegment } from './agent.ts';
 import { FileChanges } from './FileChanges.tsx';
@@ -377,8 +379,8 @@ function Reply({ m, index, status, onReadAloud, onStopRead }: { m: Message; inde
   return (
     <div className="msg agent" data-log-index={index} data-msg-id={m.id}>
       <Tools m={m} status={status} />
-      {m.text ? <div className="reply-content">
-        <ReplyMarkdown text={shown(m.text)} streaming={m.open} />
+      {m.text || m.visuals?.length ? <div className="reply-content">
+        <ReplyMarkdown text={shown(m.text)} streaming={m.open} visuals={m.visuals} />
         {m.open ? <span className="caret" aria-hidden="true" /> : null}
       </div> : null}
       <ReplyMedia items={m.media} />
@@ -688,7 +690,9 @@ export function Chat({ reference, clearReference, name, chat, session, suggestio
   }, [chat.messages]);
   useEffect(() => { const t = box.current; if (t) { t.style.height = 'auto'; t.style.height = `${Math.min(t.scrollHeight, 200)}px`; } }, [draft]);
   useEffect(() => { if (compact) box.current?.focus(); }, [compact]);
-  const add = (files: FileList | null) => Array.from(files ?? []).forEach(async f => {
+  const [composerInput, setComposerInput] = useState<'library' | 'sketch' | null>(null);
+  const [capability, setCapability] = useState<Capability | null>(null);
+  const add = (files: FileList | File[] | null) => Array.from(files ?? []).forEach(async f => {
     if (f.type.startsWith('text/') || /\.(md|txt|json|csv|py|ts|tsx|js|swift|yaml|yml|toml|log)$/i.test(f.name)) {
       const body = (await f.text()).slice(0, 20000);
       setDraft(d => `${d}${d ? '\n\n' : ''}${f.name}:\n${body}`);
@@ -712,7 +716,15 @@ export function Chat({ reference, clearReference, name, chat, session, suggestio
         const result = await steer(trimmed);
         setSendError('');
         setReceipt(result.steered ? 'Direction sent to the current run' : 'Sent as a new turn');
-      } else await onSend(trimmed);
+      } else {
+        const outgoing = capability?.instruction && !/^\//.test(trimmed)
+          ? `${capability.instruction}\n\n${trimmed || 'Use the attached image as input.'}`
+          : trimmed;
+        const wasWorking = working;
+        await onSend(outgoing);
+        if (wasWorking) setReceipt('Added to queue — will run next');
+        setCapability(current => current === capability ? null : current);
+      }
       setDraft(current => current === text ? '' : current);
       run.refresh();
     } catch (error) { setSendError((error as Error).message); }
@@ -983,10 +995,13 @@ export function Chat({ reference, clearReference, name, chat, session, suggestio
                   (localStorage.getItem('jaeger.webui.sendShortcut') !== '⌘ / Ctrl + Enter' || e.ctrlKey || e.metaKey || e.altKey)) { e.preventDefault(); void send(draft, working && e.altKey && !pendingPics.length); }
             }} />
           {hint && <button className="use-hint" onClick={accept}>Use suggestion</button>}
+          {capability && <button type="button" className="compose-capability-badge" aria-label={'Remove ' + capability.label} onClick={() => setCapability(null)}>{capability.label} ×</button>}
+          {composerInput && <ComposerInputs kind={composerInput} onClose={() => setComposerInput(null)} onAttach={file => add([file])} />}
           <div className="composer-row">
             <input ref={pickPhoto} className="sr-file" type="file" accept="image/*" multiple onChange={e => { add(e.target.files); e.target.value = ''; }} />
             <input ref={pick} className="sr-file" type="file" multiple onChange={e => { add(e.target.files); e.target.value = ''; }} />
-            <ComposerControls attachPhoto={() => pickPhoto.current?.click()} attach={() => pick.current?.click()} clipboard={() => setClip(c => !c)} modelChanged={setModel} />
+            <ComposerControls attachPhoto={() => pickPhoto.current?.click()} attach={() => pick.current?.click()} clipboard={() => setClip(c => !c)} modelChanged={setModel}
+              input={setComposerInput} selectCapability={next => { setCapability(next); box.current?.focus(); }} />
             <button
               type="button"
               className={`spell-toggle${spellCoachOn ? ' on' : ''}`}
@@ -998,8 +1013,8 @@ export function Chat({ reference, clearReference, name, chat, session, suggestio
               ABC
             </button>
             {working && (draft.trim() || pendingPics.length > 0) && <div className="followup-actions">
-              <button onClick={() => send()}>Queue</button>
-              {draft.trim() && !pendingPics.length && <button onClick={() => send(draft, true)}>Steer</button>}</div>}
+              <button type="button" onClick={() => void send()}>Queue</button>
+              {draft.trim() && !pendingPics.length && <button type="button" onClick={() => void send(draft, true)}>Steer</button>}</div>}
             {mic ? <button className="send voice recording" aria-label="Finish recording and send" onClick={onMic}>■</button>
               : working ? <button className="send stop" aria-label="Stop response" onClick={onStop}>■</button>
               : (draft.trim() || pendingPics.length > 0) ? <button className="send" aria-label="Send message" disabled={topicPending} onClick={() => send()}>↑</button>

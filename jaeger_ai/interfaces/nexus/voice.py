@@ -31,7 +31,7 @@ class Voice:
     def __init__(self, python: str | None = None, log: Path | None = None):
         self.python = _default_voice_python() if python is None else python
         self.log = log
-        self.ready, self.why, self.report = False, 'warming up Kokoro neural voice…', {}
+        self.ready, self.why, self.report = False, 'warming up local neural voice…', {}
         self._ids, self._lock, self._waiting = itertools.count(1), threading.Lock(), {}
         self.proc = None
 
@@ -76,12 +76,37 @@ class Voice:
             raise RuntimeError(out.get('error') or 'the voice did not answer')
         return out
 
-    def say(self, text: str, *, voice: str | None = None) -> dict:
-        """{rate, pcm (b64 int16), marks, ms} synthesized via high-quality Kokoro 24 kHz neural TTS."""
-        payload = {'op': 'say', 'text': text}
+    def say(self, text: str, *, voice: str | None = None, engine: str | None = None, instruct: str | None = None) -> dict:
+        """{rate, pcm (b64 int16), marks, engine, voice, ms} synthesized via active local neural TTS."""
+        payload: dict = {'op': 'say', 'text': text}
         if voice:
             payload['voice'] = voice
+        if engine:
+            payload['engine'] = engine
+        if instruct:
+            payload['instruct'] = instruct
         return self._ask(payload)
+
+    def set_engine(self, engine: str, *, voice: str | None = None, instruct: str | None = None, ref_audio: str | None = None) -> dict:
+        """Hot-switch the active local TTS engine without restarting the worker."""
+        payload: dict = {'op': 'set_engine', 'engine': engine}
+        if voice is not None:
+            payload['voice'] = voice
+        if instruct is not None:
+            payload['instruct'] = instruct
+        if ref_audio is not None:
+            payload['ref_audio'] = ref_audio
+        res = self._ask(payload, timeout=180)
+        if isinstance(res.get('voice'), dict):
+            self.report = {**self.report, 'voice': res['voice']}
+        return res
+
+    def engines(self) -> dict:
+        """Return the catalog of wired local TTS engines, cache status, and active selection."""
+        res = self._ask({'op': 'engines'}, timeout=15)
+        if isinstance(res.get('voice'), dict):
+            self.report = {**self.report, 'voice': res['voice']}
+        return res
 
     def hear(self, pcm_b64: str) -> str:
         return str(self._ask({'op': 'hear', 'pcm': pcm_b64}).get('text') or '')

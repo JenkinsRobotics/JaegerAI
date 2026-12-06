@@ -119,7 +119,7 @@ export function voice() {
       return new Promise(ok => { const check = () => (live.size ? setTimeout(check, 100) : ok()); check(); });
     },
     stop() {
-      live.forEach(s => { try { s.stop(); } catch { /* already ended */ } });
+      live.forEach(s => { try { s.stop(); s.disconnect(); } catch { /* already ended */ } });
       live.clear(); clips = []; at = 0; smoothVowels = { ...ZERO_VOWELS };
     },
   };

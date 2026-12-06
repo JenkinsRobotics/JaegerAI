@@ -10,6 +10,7 @@ export type VoicePhase = 'off' | 'listening' | 'hearing' | 'thinking' | 'speakin
 /** Strip markdown & code syntax so Kokoro TTS reads natural prose instead of punctuation/backticks. */
 export function cleanSpeechText(raw: string): string {
   return (raw || '')
+    .replace(/```mermaid[\s\S]*?```/gi, ' ')
     .replace(/```[\s\S]*?```/g, ' code snippet omitted. ')
     .replace(/`([^`]+)`/g, '$1')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
@@ -163,6 +164,7 @@ export async function startVoiceConversation(opts: {
   onBargeIn: () => void;
   onVadState: (state: 'listening' | 'hearing') => void;
   onLevel?: (level: number) => void;
+  checkTurn?: (pcm: string, silenceMs: number) => Promise<{ complete: boolean; mode: string }>;
 }): Promise<VoiceConversationHandle> {
   const device = localStorage.getItem('jaeger.webui.microphone');
   const stream = await navigator.mediaDevices.getUserMedia({
@@ -192,6 +194,9 @@ export async function startVoiceConversation(opts: {
   let silenceMs = 0;
   let consecutiveLoudMs = 0;
   let bargeInCooldownUntil = 0;
+  let endpointRevision = 0;
+  let endpointSent = false;
+  let endpointPending = false;
 
   const emitUtterance = () => {
     if (!speechChunks.length) return;
@@ -206,6 +211,17 @@ export async function startVoiceConversation(opts: {
     // Require at least ~260ms of real audio before sending to Whisper STT
     if (total < sampleRate * 0.26) return;
     opts.onUtterance(pcm16k(merged, sampleRate));
+  };
+
+  const finishUtterance = () => {
+    endpointRevision++;
+    endpointSent = false;
+    inSpeech = false;
+    consecutiveLoudMs = 0;
+    silenceMs = 0;
+    speechMs = 0;
+    opts.onVadState('listening');
+    emitUtterance();
   };
 
   node.onaudioprocess = ev => {
@@ -261,19 +277,29 @@ export async function startVoiceConversation(opts: {
     speechChunks.push(copy);
     speechMs += frameMs;
     if (rms > baseThresh * 0.78) {
+      if (silenceMs > 0) {
+        endpointRevision++;
+        endpointSent = false;
+      }
       silenceMs = 0;
     } else {
       silenceMs += frameMs;
     }
 
-    // End of utterance after ~950ms natural silence, or hard cap at 25s
+    if (opts.checkTurn && silenceMs >= 350 && !endpointSent && !endpointPending) {
+      endpointSent = endpointPending = true;
+      const revision = endpointRevision;
+      const parts = speechChunks.slice(-Math.ceil(8000 / frameMs));
+      const tail = new Float32Array(parts.reduce((n, part) => n + part.length, 0));
+      let at = 0;
+      for (const part of parts) { tail.set(part, at); at += part.length; }
+      void opts.checkTurn(pcm16k(tail, sampleRate), silenceMs).then(result => {
+        if (!closed && !muted && inSpeech && revision === endpointRevision && result.complete) finishUtterance();
+      }).catch(() => { /* Retain RMS timeout if the local endpoint is unavailable. */ })
+        .finally(() => { endpointPending = false; });
+    }
     if (silenceMs >= 950 || speechMs >= 25_000) {
-      inSpeech = false;
-      consecutiveLoudMs = 0;
-      silenceMs = 0;
-      speechMs = 0;
-      opts.onVadState('listening');
-      emitUtterance();
+      finishUtterance();
     }
   };
 
@@ -285,6 +311,8 @@ export async function startVoiceConversation(opts: {
     setMuted(m: boolean) {
       muted = Boolean(m);
       if (muted && inSpeech) {
+        endpointRevision++;
+        endpointSent = false;
         inSpeech = false;
         speechChunks = [];
         consecutiveLoudMs = 0;

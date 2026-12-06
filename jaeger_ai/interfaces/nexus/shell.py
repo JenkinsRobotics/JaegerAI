@@ -43,6 +43,9 @@ def load() -> dict:
         'headless': False,
         'show_dock_icon': False,
         'tailnet_enabled': True,
+        'voice_engine': 'chatterbox_turbo',
+        'voice_id': 'default',
+        'voice_instruct': 'Warm, calm, natural conversational companion tone',
     }
     try:
         s.update(json.loads(SETTINGS.read_text()))

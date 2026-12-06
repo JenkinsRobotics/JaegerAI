@@ -10,6 +10,15 @@ test('cleanSpeechText strips markdown syntax and voice tags cleanly', () => {
   assert.ok(cleaned.includes('All 5 hosts are live!'));
 });
 
+test('cleanSpeechText keeps spoken takeaway and silently omits mermaid diagram blocks', () => {
+  const cleaned = cleanSpeechText(
+    'Speaking mid-run splits into stop speaking, steer worker, or stop work.\n\n```mermaid\nflowchart LR\n  A[Voice] --> B[Steer]\n```\n',
+  );
+  assert.equal(cleaned, 'Speaking mid-run splits into stop speaking, steer worker, or stop work.');
+  assert.ok(!cleaned.includes('flowchart'));
+  assert.ok(!cleaned.includes('code snippet omitted'));
+});
+
 test('extractReadySentences splits streaming deltas on natural boundaries without clipping tiny fragments', () => {
   const [s1, r1] = extractReadySentences('Hello there! How are you doing today? Still typing');
   assert.deepEqual(s1, ['Hello there! How are you doing today?']);

@@ -33,7 +33,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import faces, shell, spellcheck
+from . import faces, host_duplex, live_turn, shell, spellcheck
 
 SCREEN = Path(os.environ.get('JAEGER_NEXUS_SCREEN') or Path.home() / '.cache/jaeger/nexus-ui/dist')   # outside the repo (Golden Rule 1)
 KEEP = 10   # seconds between JSON heartbeats on the event stream (keeps mobile/Tailscale SSE watchdog live)
@@ -83,6 +83,13 @@ class Screen:
         self.bridge, self.actions, self.config = bridge, actions, config
         self._identity_name_cache: tuple[float, str] = (0.0, str(config.get('name') or 'Jaeger'))
         self.native_token = _issue_native_token()
+        self.cancel_scope = live_turn.CancelScope()
+        self.smart_turn = live_turn.SmartTurnEndpointer()
+        self.live_metrics = live_turn.LiveMultimodalMetrics()
+        self._webui_enabled = True
+        self.host_duplex = host_duplex.HostFullDuplexController(self)
+        from .watch_live import LivePlaybackWatch
+        self.watch_live = LivePlaybackWatch(self)
         self.pending: dict | None = None   # NotificationDestination's one-slot mailbox
         self.http = _NexusHTTPServer(('127.0.0.1', port), self._handler())
 
@@ -95,6 +102,11 @@ class Screen:
         return self
 
     def stop(self):
+        self.watch_live.stop()
+        try:
+            self.host_duplex.stop()
+        except Exception:  # noqa: BLE001
+            pass
         self.http.shutdown(); self.http.server_close()
 
     def wear(self, face_id: str) -> dict:
@@ -146,12 +158,46 @@ class Screen:
         b = self.bridge
         model = (b.report.get('agent') or {}).get('model')
         v = b.voice
-        part = lambda k: (lambda r: f"{r.get('module')} {r.get('version')} · {r.get('model')} ({r.get('compute')})" if r else None)((v.report or {}).get(k) if v else None)
+        part = lambda k: (lambda r: f"{r.get('module') or ''} · {r.get('model')} ({r.get('compute')})" if r else None)((v.report or {}).get(k) if v else None)
         return {'ready': bool(b.ready), 'brain': f"Jaeger Gateway{f' · {model}' if model else ''}" if b.ready else 'Connecting to the Gateway…',
                 'voice': part('voice') or (v.why if v else None), 'hearing': part('hearing') or 'Gateway /v1/droid/transcribe',
                 'why': b.why, 'session': b.session}
 
+    def voice_engines(self) -> dict:
+        v = self.bridge.voice
+        saved = shell.load()
+        if v is None:
+            return {'ok': False, 'ready': False, 'why': 'Voice worker disabled', 'saved': saved, 'engines': []}
+        if not v.ready:
+            return {'ok': False, 'ready': False, 'why': v.why, 'saved': saved, 'engines': []}
+        res = v.engines()
+        voice_rep = res.get('voice') or {}
+        return {'ok': True, 'ready': True, 'saved': saved, **voice_rep}
+
+    def set_voice_engine(self, engine: str, *, voice: str | None = None, instruct: str | None = None, ref_audio: str | None = None, test_phrase: str = '') -> dict:
+        v = self.bridge.voice
+        if v is None or not v.ready:
+            raise RuntimeError(v.why if v else 'Voice worker is not running.')
+        res = v.set_engine(engine, voice=voice, instruct=instruct, ref_audio=ref_audio)
+        rep = res.get('voice') or {}
+        chosen_engine = str(rep.get('engine') or engine)
+        chosen_voice = str(rep.get('voice') or voice or 'default')
+        chosen_instruct = str(rep.get('instruct') or instruct or '')
+        shell.save(voice_engine=chosen_engine, voice_id=chosen_voice, voice_instruct=chosen_instruct)
+        try:
+            self.bridge.gw.call('PUT', '/v1/identity', {'voice_engine': chosen_engine, 'voice_id': chosen_voice}, timeout=2.0)
+        except Exception:  # noqa: BLE001
+            pass
+        sample = None
+        if test_phrase:
+            if self.host_duplex.running:
+                sample = self.host_duplex.speak_direct(test_phrase)
+            else:
+                sample = self.speak(test_phrase, voice=chosen_voice)
+        return {'ok': True, 'voice': rep, 'ms': res.get('ms'), 'sample': sample}
+
     def active_voice_id(self) -> str:
+        saved_v = str(shell.load().get('voice_id') or '').strip()
         cid = self.bridge.character_id or self.config.get('worn') or 'jaeger'
         try:
             st, d = self.bridge.gw.call('GET', '/v1/characters', timeout=2.0)
@@ -166,34 +212,391 @@ class Screen:
                             return str(c['voice_id'])
         except Exception:  # noqa: BLE001
             pass
+        if saved_v:
+            return saved_v
         f = next((f for f in self.config.get('faces', []) if f.get('id') == cid), None)
-        return str((f or {}).get('voice') or 'af_heart')
+        return str((f or {}).get('voice') or 'default')
 
-    def speak(self, text: str, voice: str | None = None) -> dict:
+    def speak(self, text: str, voice: str | None = None, generation: int | None = None, engine: str | None = None, instruct: str | None = None) -> dict:
+        if self.cancel_scope.is_stale(generation):
+            self.cancel_scope.note_stale_drop()
+            self.live_metrics.record('stale_speech_dropped', stage='pre_tts', generation=generation)
+            return {'ok': True, 'cancelled': True, 'rate': 24000, 'pcm': '', 'ms': 0, 'generation': self.cancel_scope.generation}
         v = self.bridge.voice
         if v is None:
-            raise RuntimeError('Neural Kokoro voice worker is not enabled.')
+            raise RuntimeError('Local neural voice worker is not enabled.')
         if not v.ready:
-            raise RuntimeError(v.why or 'Kokoro neural voice is warming up — try again in a few seconds.')
+            raise RuntimeError(v.why or 'Local neural voice is warming up — try again in a few seconds.')
         chosen = (voice or '').strip() or self.active_voice_id()
-        res = v.say(text, voice=chosen)
-        return {'ok': True, 'rate': res['rate'], 'pcm': res['pcm'], 'voice': res.get('voice', chosen), 'ms': res.get('ms')}
+        res = v.say(text, voice=chosen, engine=engine, instruct=instruct)
+        if self.cancel_scope.is_stale(generation):
+            self.cancel_scope.note_stale_drop()
+            self.live_metrics.record('stale_speech_dropped', stage='post_tts', generation=generation)
+            return {'ok': True, 'cancelled': True, 'rate': 24000, 'pcm': '', 'ms': 0, 'generation': self.cancel_scope.generation}
+        ms = res.get('ms')
+        self.live_metrics.record('tts_ready', tts_first_audio_ms=ms, chars=len(text), engine=res.get('engine'))
+        return {
+            'ok': True,
+            'cancelled': False,
+            'rate': res['rate'],
+            'pcm': res['pcm'],
+            'engine': res.get('engine'),
+            'voice': res.get('voice', chosen),
+            'ms': ms,
+            'generation': self.cancel_scope.generation,
+        }
 
     def transcribe(self, pcm_b64: str) -> str:
-        """Hearing is never rebuilt here: Jaeger Agent's Whisper (voice worker) when it is up, else the Gateway's
-        /v1/droid/transcribe."""
+        """Hearing: voice worker Whisper when available, cleanly falling back to Gateway /v1/droid/transcribe."""
+        import time as _time
+        t0 = _time.monotonic()
         v = self.bridge.voice
-        if v is not None and v.ready:
-            return v.hear(pcm_b64).strip()
+        if v is not None and v.ready and (v.report or {}).get('hearing'):
+            try:
+                text = v.hear(pcm_b64).strip()
+                self.live_metrics.record('stt_done', stt_ms=round((_time.monotonic() - t0) * 1000.0, 1), backend='voice_worker')
+                return text
+            except RuntimeError:
+                pass  # Fall through cleanly when voice_worker only runs Kokoro TTS
         gw = self.bridge.gw
-        req = gw._req('POST', '/v1/droid/transcribe')
+        req = gw._req('POST', '/v1/droid/transcribe?speaker_gate=0')
         req.data = wav(base64.b64decode(pcm_b64))
         req.add_header('Content-Type', 'audio/wav')
         try:
             with urllib.request.urlopen(req, timeout=60) as r:  # noqa: S310 (loopback)
-                return str(json.loads(r.read()).get('transcript') or '').strip()
+                payload = json.loads(r.read() or b'{}')
+                text = str(payload.get('transcript') or '').strip()
+                self.live_metrics.record(
+                    'stt_done',
+                    stt_ms=round((_time.monotonic() - t0) * 1000.0, 1),
+                    backend='gateway_whisper',
+                    notice=str(payload.get('notice') or ''),
+                )
+                return text
         except urllib.error.HTTPError as e:
             raise RuntimeError((json.loads(e.read() or b'{}') or {}).get('error') or f'hearing failed ({e.code})') from e
+
+    def deck_state(self) -> dict:
+        """Rich live state snapshot for Elgato Stream Deck physical Droid interface (loopback)."""
+        _, droid = self.bridge.gw.call('GET', '/v1/droid/status', timeout=1.5)
+        _, watch = self.bridge.gw.call('GET', '/v1/watch/status', timeout=1.5)
+        _, lv = self.bridge.gw.call('GET', '/v1/droid/live-vision', timeout=1.5)
+        _, det = self.bridge.gw.call('GET', '/v1/droid/detections', timeout=1.0)
+        _, sysm = self.bridge.gw.call('GET', '/v1/system/monitor', timeout=1.5)
+        _, ident = self.bridge.gw.call('GET', '/v1/identity', timeout=1.5)
+
+        droid_d = droid if isinstance(droid, dict) else {}
+        pose = droid_d.get('pose') if isinstance(droid_d.get('pose'), dict) else {}
+        watch_d = watch if isinstance(watch, dict) else {}
+        streams = watch_d.get('audio_streams') if isinstance(watch_d.get('audio_streams'), dict) else {}
+        lv_status = (lv.get('status') if isinstance(lv, dict) else {}) or {}
+        det_d = det if isinstance(det, dict) else {}
+        cur_sys = (sysm.get('current') if isinstance(sysm, dict) else {}) or {}
+        act_sys = (sysm.get('agent_activity') if isinstance(sysm, dict) else {}) or {}
+        id_obj = (ident.get('identity') if isinstance(ident, dict) and isinstance(ident.get('identity'), dict) else ident) if isinstance(ident, dict) else {}
+
+        cam_awake = bool(droid_d.get('awake'))
+        duplex_st = self.host_duplex.status()
+        duplex_audio = duplex_st.get('audio') if isinstance(duplex_st.get('audio'), dict) else {}
+        duplex_running = bool(self.host_duplex.running)
+        duplex_aec = bool(duplex_audio.get('voice_processing_aec'))
+        live_vision_running = bool(lv_status.get('running'))
+        objects_count = len(det_d.get('objects') or []) + len(det_d.get('semantic_objects') or [])
+        faces_count = len(det_d.get('faces') or [])
+        watch_st = self.watch_live.status()
+        webui_clients = len(self.bridge.subs)
+        webui_live = bool(self._webui_enabled or webui_clients > 0)
+        droid_awake = bool(cam_awake or duplex_running or live_vision_running)
+
+        resources = {
+            'ram_used_gb': round(float(cur_sys.get('ram_used_gb') or 0.0), 1),
+            'ram_total_gb': round(float(cur_sys.get('ram_total_gb') or 32.0), 0),
+            'ram_pct': round(float(cur_sys.get('ram_used_pct') or 0.0), 0),
+            'gpu_pct': round(float(cur_sys.get('gpu_utilization_pct') or 0.0), 0),
+            'cpu_pct': round(float(cur_sys.get('cpu_pct') or 0.0), 0),
+            'pressure_level': str(cur_sys.get('pressure_level') or 'nominal'),
+            'active_model': str(act_sys.get('active_model') or ''),
+            'thinking': bool(act_sys.get('thinking')),
+        }
+        return {
+            'ok': True,
+            'session': self.bridge.session,
+            'ready': bool(self.bridge.ready),
+            'ai_name': str(id_obj.get('ai_name') or 'Jaeger').strip() or 'Jaeger',
+            'unit_id': str(id_obj.get('unit_id') or '').strip(),
+            'droid_awake': droid_awake,
+            'camera_awake': cam_awake,
+            'camera_sleeping': bool(droid_d.get('sleeping')),
+            'tracking': bool(pose.get('tracking')),
+            'live_vision_running': live_vision_running,
+            'webui_live': webui_live,
+            'webui_clients': webui_clients,
+            'estop_latched': bool(droid_d.get('estop_latched') or droid_d.get('estop_active')),
+            'pose': pose,
+            'watch_media_segments': int(streams.get('media_segments_buffered') or 0),
+            'watch_live': watch_st,
+            'room_bleed_suppressed': int(streams.get('room_bleed_suppressed') or 0),
+            'host_duplex_running': duplex_running,
+            'host_duplex_aec': duplex_aec,
+            'vad_state': str(duplex_audio.get('vad_state') or 'off'),
+            'mic_rms': round(float(duplex_audio.get('last_rms') or 0.0), 4),
+            'speaking': bool(duplex_audio.get('playing')),
+            'objects_count': objects_count,
+            'faces_count': faces_count,
+            'resources': resources,
+            'inputs': {
+                'webui': {'live': webui_live, 'clients': webui_clients},
+                'camera': {'live': cam_awake, 'tracking': bool(pose.get('tracking'))},
+                'mic': {'live': duplex_running, 'aec': duplex_aec},
+                'live_vision': {'live': live_vision_running},
+                'watch_audio': {'live': bool(watch_st.get('running'))},
+            },
+            'cancel_generation': self.cancel_scope.generation,
+        }
+
+    def deck_action(self, action: str, args: dict | None = None) -> dict:
+        """Execute a quick physical Stream Deck button action against the active Jaeger session & gimbal."""
+        act = (action or '').strip().lower()
+        params = args if isinstance(args, dict) else {}
+        if act in ('voice.interrupt', 'interrupt', 'stop'):
+            if self.host_duplex.running:
+                return self.host_duplex.interrupt()
+            new_gen = self.cancel_scope.cancel()
+            self.live_metrics.record('barge_in', generation=new_gen, trigger='stream_deck')
+            res = self.bridge.send({'op': 'interrupt'})
+            return {'ok': True, 'action': 'voice.interrupt', 'generation': new_gen, 'bridge': res}
+        if act in ('duplex.toggle', 'host_duplex.toggle'):
+            return self.host_duplex.toggle()
+        if act in ('duplex.start', 'host_duplex.start'):
+            return self.host_duplex.start()
+        if act in ('duplex.stop', 'host_duplex.stop'):
+            return self.host_duplex.stop()
+        if act in ('droid.look_now', 'look', 'what_holding'):
+            prompt = str(params.get('prompt') or 'What am I holding right now? Check your camera.').strip()
+            res = self.bridge.send({'op': 'text', 'text': prompt})
+            return {'ok': True, 'action': 'droid.look_now', 'prompt': prompt, 'bridge': res}
+        if act in ('droid.camera_toggle', 'camera_toggle'):
+            st = self.deck_state()
+            target = 'camera_off' if st.get('camera_awake') else 'camera_on'
+            code, data = self.bridge.gw.call('POST', '/v1/droid/act', {'action': target}, timeout=6.0)
+            return {'ok': code == 200, 'action': target, 'result': data}
+        if act in ('droid.camera_on', 'droid.wake', 'camera_on'):
+            code, data = self.bridge.gw.call('POST', '/v1/droid/act', {'action': 'camera_on'}, timeout=6.0)
+            return {'ok': code == 200, 'action': 'camera_on', 'result': data}
+        if act in ('droid.camera_off', 'droid.park', 'camera_off'):
+            code, data = self.bridge.gw.call('POST', '/v1/droid/act', {'action': 'camera_off'}, timeout=6.0)
+            return {'ok': code == 200, 'action': 'camera_off', 'result': data}
+        if act in ('droid.track_toggle', 'track_toggle'):
+            st = self.deck_state()
+            enabled = not bool(st.get('tracking'))
+            code, data = self.bridge.gw.call('POST', '/v1/droid/act', {'action': 'track_person', 'enabled': enabled}, timeout=6.0)
+            return {'ok': code == 200, 'action': 'track_person', 'enabled': enabled, 'result': data}
+        if act in ('droid.center', 'center'):
+            code, data = self.bridge.gw.call('POST', '/v1/droid/act', {'action': 'center'}, timeout=6.0)
+            return {'ok': code == 200, 'action': 'center', 'result': data}
+        if act in ('droid.look_left', 'look_left'):
+            code, data = self.bridge.gw.call('POST', '/v1/droid/act', {'action': 'look_at', 'pan_delta': -25.0}, timeout=6.0)
+            return {'ok': code == 200, 'action': 'look_left', 'result': data}
+        if act in ('droid.look_right', 'look_right'):
+            code, data = self.bridge.gw.call('POST', '/v1/droid/act', {'action': 'look_at', 'pan_delta': 25.0}, timeout=6.0)
+            return {'ok': code == 200, 'action': 'look_right', 'result': data}
+        if act in ('droid.look_around', 'look_around'):
+            code, data = self.bridge.gw.call('POST', '/v1/droid/act', {'action': 'look_around'}, timeout=6.0)
+            return {'ok': code == 200, 'action': 'look_around', 'result': data}
+        if act in ('droid.wake_ritual', 'wake_ritual', 'c3po_wake', 'droid.first_boot'):
+            import time as _t
+
+            first_boot = bool(params.get('first_boot')) or act == 'droid.first_boot'
+            # 1. Start Apple hardware AEC full-duplex + warm Her-style rising harmonic swell
+            duplex_res = self.host_duplex.start() if not self.host_duplex.running else self.host_duplex.status()
+            self.host_duplex.play_wake_chime()
+
+            # 2. Lift gimbal from privacy park so the camera is live before scanning
+            code_w, wake_d = self.bridge.gw.call('POST', '/v1/droid/act', {'action': 'camera_on'}, timeout=6.0)
+
+            custom_line = str(params.get('prompt') or '').strip()
+            if custom_line:
+                self.bridge.gw.call('POST', '/v1/droid/act', {'action': 'track_person', 'enabled': True}, timeout=4.0)
+                spoken = self.host_duplex.speak_direct(custom_line)
+                return {
+                    'ok': code_w == 200,
+                    'action': 'droid.wake_ritual',
+                    'mode': 'custom',
+                    'line': custom_line,
+                    'spoken': spoken,
+                    'wake': wake_d,
+                    'duplex': duplex_res,
+                }
+
+            # 3. Beat 1: short, grounded, present-in-the-room opening (zero filler/pitch)
+            beat1 = "Hey... okay, I'm here. Give me a second to focus..."
+            spoken_1 = self.host_duplex.speak_direct(beat1)
+
+            # 4. Real camera face search & multi-person identification (let gimbal finish un-parking first!)
+            scan: dict = {'total_faces': 0, 'known_names': [], 'unknown_count': 0, 'faces': []}
+            sweep_angles = [None, -18.0, 18.0, 0.0]
+            for idx_pan, pan in enumerate(sweep_angles):
+                if pan is not None:
+                    self.bridge.gw.call('POST', '/v1/droid/act', {'action': 'look_at', 'pan_deg': pan, 'tilt_deg': 2.0}, timeout=3.0)
+                    _t.sleep(0.65)
+                else:
+                    # Wait ~1.05s for Insta360 Link 2 to physically lift from -85° privacy park to 0°
+                    _t.sleep(1.05 if idx_pan == 0 else 0.45)
+                st_s, s_data = self.bridge.gw.call('POST', '/v1/droid/people/scan', {'center_on_primary': True}, timeout=5.0)
+                if st_s == 200 and isinstance(s_data, dict):
+                    scan = s_data
+                    if int(scan.get('total_faces') or 0) > 0:
+                        break
+
+            # Enable active tracking once camera is up
+            self.bridge.gw.call('POST', '/v1/droid/act', {'action': 'track_person', 'enabled': True}, timeout=4.0)
+
+            # 5. Beat 2: 100% grounded in what the camera actually detected & recognized
+            total_faces = int(scan.get('total_faces') or 0)
+            known_names = [str(n) for n in (scan.get('known_names') or []) if str(n).strip()]
+            unknown_count = int(scan.get('unknown_count') or 0)
+
+            if total_faces == 0:
+                beat2 = "Hmm... I'm looking around and I don't actually see anyone in frame yet. Where are you?"
+            elif known_names and unknown_count == 0:
+                if len(known_names) == 1:
+                    beat2 = f"There you are, {known_names[0]}. How are you doing?"
+                else:
+                    joined = ', '.join(known_names[:-1]) + f" and {known_names[-1]}"
+                    beat2 = f"There you are — hey {joined}. How are you all doing?"
+            elif known_names and unknown_count > 0:
+                lead = known_names[0]
+                if unknown_count == 1:
+                    beat2 = f"There you are, {lead}. Looks like you've got company — who's with you?"
+                else:
+                    beat2 = f"There you are, {lead}. Looks like you've got {unknown_count} new faces with you — who's in the room?"
+            elif total_faces == 1:
+                beat2 = "There you are. How are you doing?"
+            else:
+                beat2 = f"There you all are — looks like {total_faces} of you in here. How are you doing? Who am I talking to first?"
+
+            spoken_2 = self.host_duplex.speak_direct(beat2)
+            full_line = f"{beat1} {beat2}"
+            # Sync Jaeger's spoken wake line + live room scan into the active chat session so turn 2 has real continuity!
+            try:
+                sid = self.bridge.session or 'sess_jaeger_chat'
+                room_note = str(scan.get('summary') or '').strip()
+                self.bridge.gw.call(
+                    'POST',
+                    f'/v1/sessions/{sid}/messages',
+                    {
+                        'role': 'assistant',
+                        'content': full_line,
+                        'metadata': {
+                            'source': 'droid.wake_ritual',
+                            'room_scan': scan,
+                            'room_summary': room_note,
+                        },
+                    },
+                    timeout=2.0,
+                )
+            except Exception:  # noqa: BLE001
+                pass
+            return {
+                'ok': code_w == 200,
+                'action': 'droid.wake_ritual',
+                'mode': 'first_boot' if first_boot else 'live_wake',
+                'line': full_line,
+                'beat1': beat1,
+                'beat2': beat2,
+                'scan': scan,
+                'spoken': {'beat1': spoken_1, 'beat2': spoken_2},
+                'wake': wake_d,
+                'duplex': duplex_res,
+            }
+        if act in ('droid.os1_calibration_start', 'os1_calibration'):
+            duplex_res = self.host_duplex.start() if not self.host_duplex.running else self.host_duplex.status()
+            self.bridge.gw.call('POST', '/v1/droid/act', {'action': 'camera_on'}, timeout=6.0)
+            self.bridge.gw.call('POST', '/v1/droid/act', {'action': 'track_person', 'enabled': True}, timeout=4.0)
+            prompt = (
+                "Begin a warm, understated Her OS1 + B-Bot style first-time operator registration right now. "
+                "First call identify_room_people to see who is actually in front of you. "
+                "Then speak naturally in 1-2 short sentences (no bullet lists, no robotic jargon): greet whoever is there, "
+                "ask for their name so you can remember their face, and over the next few turns gently ask 3-4 quick questions "
+                "one at a time (voice vibe, how they want you to partner/challenge them, candor/banter level, autonomy posture). "
+                "If you don't have a personal name yet, do NOT default to 'Jaeger' — genuinely think over a grounded, human-sounding name "
+                "for yourself (or ask if they have a name in mind) and lock everything in with remember_person and save_operator_calibration."
+            )
+            res = self.bridge.send({'op': 'text', 'text': prompt})
+            return {'ok': True, 'action': 'droid.os1_calibration_start', 'duplex': duplex_res, 'bridge': res}
+        if act in ('droid.sleep_mode', 'sleep_mode'):
+            self.host_duplex.stop()
+            self.watch_live.stop()
+            self.bridge.gw.call('POST', '/v1/droid/live-vision/stop', {}, timeout=3.0)
+            code_p, park_d = self.bridge.gw.call('POST', '/v1/droid/act', {'action': 'camera_off'}, timeout=6.0)
+            return {'ok': code_p == 200, 'action': 'droid.sleep_mode', 'park': park_d}
+        if act in ('droid.live_vision_toggle', 'live_vision.toggle'):
+            st = self.deck_state()
+            ep = '/v1/droid/live-vision/stop' if st.get('live_vision_running') else '/v1/droid/live-vision/start'
+            code_lv, lv_d = self.bridge.gw.call('POST', ep, {'interval_s': 4.0}, timeout=5.0)
+            return {'ok': code_lv == 200, 'action': 'droid.live_vision_toggle', 'running': not st.get('live_vision_running'), 'result': lv_d}
+        if act in ('webui.toggle', 'droid.webui_toggle'):
+            self._webui_enabled = not self._webui_enabled
+            if self._webui_enabled:
+                import webbrowser as _wb
+                url = str(params.get('url') or self.url or 'http://127.0.0.1:8799/').strip()
+                try:
+                    _wb.open(url)
+                except Exception:  # noqa: BLE001
+                    pass
+            return {'ok': True, 'action': 'webui.toggle', 'webui_live': self._webui_enabled}
+        if act in ('system.status', 'droid.sysmon'):
+            st = self.deck_state()
+            r = st.get('resources') or {}
+            ins = st.get('inputs') or {}
+            live_in = [k for k, v in ins.items() if isinstance(v, dict) and v.get('live')]
+            line = (
+                f"{st.get('ai_name') or 'Jaeger'} {st.get('unit_id') or ''} "
+                f"{'awake' if st.get('droid_awake') else 'in standby'}. "
+                f"RAM {r.get('ram_used_gb', 0)} of {int(r.get('ram_total_gb', 32))} gigabytes, "
+                f"{r.get('pressure_level', 'nominal')} pressure. "
+                f"Active inputs: {', '.join(live_in) if live_in else 'none'}."
+            ).strip()
+            spoken = self.host_duplex.speak_direct(line) if self.host_duplex.running else None
+            return {'ok': True, 'action': 'system.status', 'summary': line, 'spoken': spoken, 'state': st}
+        if act in ('droid.snap_note', 'snap_note'):
+            prompt = str(params.get('prompt') or 'Look through your camera right now using droid_look and save a concise summary of what you see into memory.').strip()
+            res = self.bridge.send({'op': 'text', 'text': prompt})
+            return {'ok': True, 'action': 'droid.snap_note', 'bridge': res}
+        if act in ('daily.brief', 'brief'):
+            prompt = str(params.get('prompt') or 'Give me a concise 3-sentence spoken briefing of my schedule and top reminders today.').strip()
+            res = self.bridge.send({'op': 'text', 'text': prompt})
+            return {'ok': True, 'action': 'daily.brief', 'bridge': res}
+        if act in ('chat.new_topic', 'new_topic'):
+            res = self.bridge.send({'op': 'new'})
+            return {'ok': True, 'action': 'chat.new_topic', 'bridge': res}
+        if act in ('watch.recap', 'recap'):
+            prompt = str(params.get('prompt') or 'Use watch_along_recall and give a quick one-sentence recap of what we were just watching.').strip()
+            res = self.bridge.send({'op': 'text', 'text': prompt})
+            return {'ok': True, 'action': 'watch.recap', 'bridge': res}
+        if act == 'watch.toggle':
+            if self.watch_live.status().get('running'):
+                return self.watch_live.stop()
+            pid = int(params.get('pid') or 0)
+            if pid <= 1:
+                from jaeger_droid import list_audio_playback_processes
+                procs = list_audio_playback_processes()
+                active = next((p for p in procs if p.get('running_output') and int(p.get('pid') or 0) > 1), None)
+                if active is None:
+                    return {'ok': False, 'error': 'No active Mac audio playback app detected. Start YouTube/TV playback or pass an explicit PID.'}
+                pid = int(active['pid'])
+            return self.watch_live.start(pid)
+        if act == 'watch.start':
+            return self.watch_live.start(int(params.get('pid') or 0))
+        if act == 'watch.stop':
+            return self.watch_live.stop()
+        if act in ('estop.toggle', 'estop'):
+            st = self.deck_state()
+            active = not bool(st.get('estop_latched'))
+            code, data = self.bridge.gw.call('POST', '/v1/system/estop',
+                                            {'active': active, 'reason': 'stream_deck'}, timeout=4.0)
+            return {'ok': code == 200, 'action': 'estop.toggle', 'estop_latched': not st.get('estop_latched'), 'result': data}
+        raise ValueError(f'Unknown deck action: {action!r}')
 
     def _handler(self):
         screen = self
@@ -304,6 +707,17 @@ class Screen:
                     return super().do_GET()
                 if path == '/ui/config': return self._json(screen.live_config())
                 if path == '/health': return self._json(screen.health())
+                if path == '/deck/state': return self._json(screen.deck_state())
+                if path == '/duplex/status': return self._json({'ok': True, **screen.host_duplex.status()})
+                if path == '/duplex/devices':
+                    from jaeger_droid import list_coreaudio_devices
+                    return self._json(list_coreaudio_devices())
+                if path == '/watch/processes':
+                    try:
+                        from jaeger_droid import list_audio_playback_processes
+                        return self._json({'ok': True, 'processes': list_audio_playback_processes()})
+                    except Exception as exc:  # noqa: BLE001
+                        return self._json({'ok': False, 'error': str(exc), 'processes': []})
                 if path == '/agent/events': return self._events()
                 if path == '/agent/history':
                     qs = parse_qs(urlparse(self.path).query)
@@ -387,6 +801,10 @@ class Screen:
                     except (BrokenPipeError, ConnectionResetError):
                         pass
                     return
+                if path == '/agent/live-metrics':
+                    return self._json(screen.live_metrics.snapshot(cancel_scope=screen.cancel_scope))
+                if path == '/agent/voice/engines':
+                    return self._json(screen.voice_engines())
                 if path == '/shell/pending':
                     p, screen.pending = screen.pending, None
                     return self._json({'destination': p})
@@ -443,25 +861,56 @@ class Screen:
                 path = self.path.removeprefix('/workspace-api')
                 if not (path.startswith('/v1/') or path == '/health'):
                     return self._json({'error': 'Unknown workspace route'}, 404)
+                archive_request = path.startswith('/v1/conversation-archive/')
+                if archive_request and (
+                    self.client_address[0] not in ('127.0.0.1', '::1')
+                    or origin not in (None, f'http://{host}')
+                    or self.headers.get('X-Jaeger-Import') != '1'
+                    or any(key in self.headers for key in (
+                        'Tailscale-User-Login', 'Tailscale-User-Name',
+                        'Forwarded', 'X-Forwarded-Host', 'X-Forwarded-For',
+                    ))
+                ):
+                    return self._json({'error': 'Import & Sync requires the local owner'}, 403)
                 gw = urlparse(screen.bridge.gw.url)
+                if archive_request and gw.hostname not in ('127.0.0.1', 'localhost', '::1'):
+                    return self._json({'error': 'Import & Sync will only send data to a local Gateway'}, 403)
                 conn_type = http.client.HTTPSConnection if gw.scheme == 'https' else http.client.HTTPConnection
                 is_stream = path.startswith('/v1/droid/camera-stream') or path.endswith('/events')
                 proxy_timeout = None if is_stream else (600 if path in ('/v1/models/pull', '/v1/models/eval', '/v1/models/roundtable') else 65)
-                conn = conn_type(gw.hostname, gw.port, timeout=proxy_timeout)
+                conn = conn_type(gw.hostname, gw.port, timeout=600 if archive_request else proxy_timeout)
                 started = False
                 try:
                     length = int(self.headers.get('Content-Length', '0'))
-                    if not 0 <= length <= 40 * 1024 * 1024:
+                    if not 0 <= length <= (512 if archive_request else 40) * 1024 * 1024:
                         return self._json({'error': 'Request too large'}, 413)
                     headers = {k: self.headers[k] for k in ('Content-Type', 'Accept', 'Range', 'Last-Event-ID')
                                if k in self.headers}
                     token = screen.bridge.gw._req('GET', '/health').get_header('Authorization')
-                    if token:
+                    if token and not archive_request:
                         headers['Authorization'] = token
-                    conn.request(self.command, path, self.rfile.read(length) if length else None, headers)
+                    if archive_request:
+                        for key in ('X-Jaeger-Import', 'X-Jaeger-Export-SHA256'):
+                            if key in self.headers:
+                                headers[key] = self.headers[key]
+                        headers['Content-Length'] = str(length)
+
+                        def upload_chunks():
+                            remaining = length
+                            while remaining:
+                                chunk = self.rfile.read(min(remaining, 256 * 1024))
+                                if not chunk:
+                                    raise OSError('Incomplete archive upload')
+                                remaining -= len(chunk)
+                                yield chunk
+
+                        body = upload_chunks() if length else None
+                    else:
+                        body = self.rfile.read(length) if length else None
+                    conn.request(self.command, path, body, headers)
                     response = conn.getresponse()
                     self.send_response(response.status)
-                    for k in ('Content-Type', 'Content-Length', 'Content-Range', 'Cache-Control'):
+                    for k in ('Content-Type', 'Content-Length', 'Content-Range', 'Cache-Control', 'Content-Disposition', 'X-Content-Type-Options'):
                         if response.getheader(k) is not None:
                             self.send_header(k, response.getheader(k))
                     self.end_headers()
@@ -479,6 +928,24 @@ class Screen:
                     conn.close()
 
             do_PUT = do_PATCH = do_DELETE = workspace_api
+
+            def do_PUT(self):
+                path = urlparse(self.path).path
+                if path.startswith(('/workspace-api/', '/v1/')):
+                    return self.workspace_api()
+                return self._json({'error': 'No such route'}, 404)
+
+            def do_PATCH(self):
+                path = urlparse(self.path).path
+                if path.startswith(('/workspace-api/', '/v1/')):
+                    return self.workspace_api()
+                return self._json({'error': 'No such route'}, 404)
+
+            def do_DELETE(self):
+                path = urlparse(self.path).path
+                if path.startswith(('/workspace-api/', '/v1/')):
+                    return self.workspace_api()
+                return self._json({'error': 'No such route'}, 404)
 
             def do_POST(self):
                 path = urlparse(self.path).path
@@ -534,21 +1001,75 @@ class Screen:
                             return self._json({'error': 'Unknown control'}, 404)
                         st, data = screen.bridge.gw.call(*routes[action])
                         return self._json(data, st or 503)
-                    if path == '/agent/steer': return self._json(screen.bridge.send({'op': 'steer', 'text': str(body.get('text', ''))[:4000]}))
+                    if path == '/agent/steer': return self._json(screen.bridge.send({'op': 'steer', 'text': str(body.get('text', ''))[:4000], 'existing_only': body.get('existing_only') is True}))
                     if path == '/agent/text': return self._json(screen.bridge.send({'op': 'text', 'text': str(body.get('text', ''))[:4000]}))
                     elif path == '/agent/message':
                         # text plus attached pictures (data URLs); images go to the Gateway's vision model
                         imgs = [str(i) for i in (body.get('images') or []) if isinstance(i, str)][:6]
                         return self._json(screen.bridge.send({'op': 'text', 'text': str(body.get('text', ''))[:4000], 'images': imgs}))
-                    elif path == '/agent/interrupt': return self._json(screen.bridge.send({'op': 'interrupt'}))
+                    elif path == '/agent/interrupt':
+                        if screen.host_duplex.running:
+                            return self._json(screen.host_duplex.interrupt())
+                        new_gen = screen.cancel_scope.cancel()
+                        screen.live_metrics.record('barge_in', generation=new_gen)
+                        res = screen.bridge.send({'op': 'interrupt'})
+                        return self._json({**(res if isinstance(res, dict) else {'ok': True}), 'generation': new_gen})
+                    elif path == '/duplex/start':
+                        return self._json(screen.host_duplex.start())
+                    elif path == '/duplex/stop':
+                        return self._json(screen.host_duplex.stop())
+                    elif path == '/duplex/toggle':
+                        return self._json(screen.host_duplex.toggle())
                     elif path == '/agent/new': screen.bridge.send({'op': 'new'})
                     elif path == '/agent/face': return self._json(screen.wear(str(body.get('id', ''))))
+                    elif path == '/agent/voice/engine':
+                        return self._json(screen.set_voice_engine(
+                            str(body.get('engine') or 'auto'),
+                            voice=str(body.get('voice') or '').strip() or None,
+                            instruct=str(body['instruct']) if 'instruct' in body and body['instruct'] is not None else None,
+                            ref_audio=str(body['ref_audio']) if 'ref_audio' in body and body['ref_audio'] is not None else None,
+                            test_phrase=str(body.get('test_phrase') or '').strip(),
+                        ))
                     elif path == '/agent/speak':
-                        return self._json(screen.speak(str(body.get('text', ''))[:4000], voice=body.get('voice')))
-                    elif path == '/agent/audio':
+                        gen = body.get('generation')
+                        text = str(body.get('text', ''))[:4000]
+                        result = screen.speak(text, voice=body.get('voice'), generation=int(gen) if isinstance(gen, int) else None)
+                        if result.get('pcm'):
+                            screen.host_duplex.own_voice_guard.record_assistant_speech(text)
+                            try:
+                                screen.bridge.gw.call('POST', '/v1/watch/room-check',
+                                                      {'assistant_playback': text}, timeout=0.3)
+                            except (RuntimeError, OSError):
+                                pass
+                        return self._json(result)
+                    elif path == '/agent/turn-check':
+                        return self._json(screen.smart_turn.evaluate_pcm16(str(body.get('pcm', '')), trailing_silence_ms=float(body.get('trailing_silence_ms') or 0.0)))
+                    elif path in ('/agent/audio', '/agent/transcribe'):
+                        gen = screen.cancel_scope.generation
                         heard = screen.transcribe(str(body.get('pcm', '')))
-                        if heard: screen.bridge.send({'op': 'text', 'text': heard})
-                        return self._json({'heard': heard})
+                        filtered_reason = ''
+                        if heard:
+                            if screen.cancel_scope.is_stale(gen):
+                                return self._json({'heard': '', 'filtered': 'stale_utterance'})
+                            own = screen.host_duplex.own_voice_guard.check_candidate(heard)
+                            if own.is_own_voice:
+                                screen.live_metrics.record('own_voice_rejected', similarity=own.similarity)
+                                return self._json({'heard': '', 'filtered': 'own_voice_filtered'})
+                            st_chk, chk = screen.bridge.gw.call('POST', '/v1/watch/room-check', {'text': heard}, timeout=2.0)
+                            if st_chk == 200 and isinstance(chk, dict) and chk.get('accepted') is False:
+                                filtered_reason = str(chk.get('reason') or 'speaker_bleed_filtered')
+                                screen.live_metrics.record('room_bleed_filtered', text=heard[:120], overlap=chk.get('overlap_ratio'))
+                            elif path == '/agent/audio':
+                                if screen.cancel_scope.is_stale(gen):
+                                    return self._json({'heard': '', 'filtered': 'stale_utterance'})
+                                gen = screen.cancel_scope.new_response()
+                                screen.bridge.send({'op': 'text', 'text': heard})
+                        out = {'heard': '' if filtered_reason else heard, 'generation': gen}
+                        if filtered_reason:
+                            out['filtered'] = filtered_reason
+                        return self._json(out)
+                    elif path == '/deck/action':
+                        return self._json(screen.deck_action(str(body.get('action') or ''), body.get('args') or {}))
                     elif path == '/shell/action': return self._json({'result': screen.actions.run(str(body.get('name')), body.get('arg'))})
                     elif path == '/shell/open': return self._json({'destination': screen.open_link(str(body.get('link', '')))})
                     elif path == '/shell/spellcheck':

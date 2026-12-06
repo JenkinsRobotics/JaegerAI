@@ -14,6 +14,13 @@ test("Nexus markdown formats replies and cannot execute model HTML or unsafe lin
   expect(container.querySelector('script,img,a')).toBeNull();
 });
 
+test("ReplyMarkdown renders authorized local library previews and Mermaid figures", () => {
+  const {container}=render(<ReplyMarkdown text={'Summary.\n\n```mermaid\nflowchart LR\n  A[Mic] --> B[Steer]\n```\n\n![Captured frame](/v1/library/frame.png)'} streaming={false}/>);
+  expect(container.querySelector('figure.reply-mermaid')).not.toBeNull();
+  const img = container.querySelector('img');
+  expect(img?.getAttribute('src')).toBe('/v1/library/frame.png');
+});
+
 test("chat speech changes use the inline endpoint and leave conversation navigation alone", async () => {
   const settings={agent:{disabled_tools:[]},voice:{enabled:true,speak_replies:true,voice:'af_heart',microphone_enabled:false},integrations:[]} as unknown as Settings;
   const state={status:'ready',ready:true,model:'gemma',provider:'llama_cpp',queued:0} as State;

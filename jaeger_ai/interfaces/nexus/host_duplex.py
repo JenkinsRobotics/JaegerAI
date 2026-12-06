@@ -1,0 +1,367 @@
+"""Native macOS Apple-AEC Full-Duplex Voice Controller wired directly into Nexus Screen.
+
+Bridges ``jaeger_droid.NativeFullDuplexAudio`` (single AVAudioEngine with FaceTime-grade
+hardware Voice Processing AEC + AVAudioPlayerNode) to Nexus's active Gateway session:
+  - Streams AEC-cleaned user utterances -> warm Whisper STT (81 ms) -> 3-way echo & media-bleed
+    guard -> active Gateway session (`sess_jaeger_chat`).
+  - Subscribes to Gateway SSE ``text.delta`` / ``done`` events -> clause-level Kokoro 24 kHz TTS
+    -> ``AVAudioPlayerNode`` (sharing the same AVAudioEngine for sample-accurate AEC reference!).
+  - Sustained voice over active playback triggers instant hardware stop (< 5 ms) + ``CancelScope``
+    generation bump + Gateway stream abort so canceled speech never resumes.
+"""
+
+from __future__ import annotations
+
+import base64
+import os
+import queue
+import re
+import threading
+import time
+from typing import Any
+
+from jaeger_droid import CrossSensorSurpriseGate, NativeFullDuplexAudio, OwnVoiceGuard
+
+_CLAUSE_SPLIT_RE = re.compile(r'([\s\S]*?(?:[.!?](?=\s|$)|\n\n))([\s\S]*)')
+
+
+def _extract_clauses(buf: str, *, min_chars: int = 24) -> tuple[list[str], str]:
+    ready: list[str] = []
+    rest = buf
+    while len(rest) >= min_chars:
+        m = _CLAUSE_SPLIT_RE.match(rest)
+        if not m:
+            break
+        cand = m.group(1).strip()
+        tail = m.group(2)
+        if cand:
+            ready.append(cand)
+        rest = tail
+    return ready, rest
+
+
+class HostFullDuplexController:
+    """Runs native Apple AVAudioEngine full-duplex voice in the same Nexus conversation."""
+
+    def __init__(self, screen: Any) -> None:
+        self._screen = screen
+        self._lock = threading.Lock()
+        self.surprise_gate = CrossSensorSurpriseGate()
+        self.own_voice_guard = OwnVoiceGuard()
+        self._audio = NativeFullDuplexAudio(
+            voice_processing=True,
+            input_device_id=int(os.environ["JAEGER_DUPLEX_INPUT_DEVICE_ID"]) if os.environ.get("JAEGER_DUPLEX_INPUT_DEVICE_ID") else None,
+            output_device_id=int(os.environ["JAEGER_DUPLEX_OUTPUT_DEVICE_ID"]) if os.environ.get("JAEGER_DUPLEX_OUTPUT_DEVICE_ID") else None,
+            barge_in_ms=200,
+            tts_start_grace_ms=250,
+            silence_hangover_ms=650,
+            on_utterance=self._on_utterance_pcm,
+            on_partial=self._on_partial_pcm,
+            on_endpoint_probe=self._on_endpoint_probe,
+            on_barge_in=self._on_barge_in,
+            on_vad_state=self._on_vad_state,
+            surprise_gate=self.surprise_gate,
+        )
+        self._sub_queue: queue.Queue | None = None
+        self._event_thread: threading.Thread | None = None
+        self._tts_queue: queue.Queue[tuple[int, str]] = queue.Queue()
+        self._tts_thread: threading.Thread | None = None
+        self._stt_thread: threading.Thread | None = None
+        self._stt_ready = threading.Condition()
+        self._partial_pcm: bytes | None = None
+        self._endpoint_probe: tuple[bytes, int, float] | None = None
+        self._final_pcm: bytes | None = None
+        self._stt_revision = 0
+        self._cancel_gateway = False
+        self._stop_ev = threading.Event()
+        self._delta_buf = ""
+        self._active_gen = 0
+        self._accept_reply = False
+        self._turn_clauses = 0
+        self.last_partial = ""
+        self.last_heard = ""
+        self.own_voice_drops = 0
+        self.media_bleed_drops = 0
+        self.clauses_spoken = 0
+        self.partial_replaced = 0
+        self.utterances_dropped = 0
+
+    @property
+    def running(self) -> bool:
+        return self._audio.running
+
+    def start(self) -> dict[str, Any]:
+        if self._audio.running:
+            return {"ok": True, "already_running": True, **self.status()}
+        if self._stt_thread is not None and self._stt_thread.is_alive():
+            raise RuntimeError("Previous native voice transcription is still stopping")
+        self._stop_ev.clear()
+        self._accept_reply = False
+        res = self._audio.start()
+        self._sub_queue = self._screen.bridge.listen()
+        self._event_thread = threading.Thread(target=self._event_loop, name="jaeger-host-duplex-ev", daemon=True)
+        self._tts_thread = threading.Thread(target=self._tts_loop, name="jaeger-host-duplex-tts", daemon=True)
+        self._stt_thread = threading.Thread(target=self._stt_loop, name="jaeger-host-duplex-stt", daemon=True)
+        self._event_thread.start()
+        self._tts_thread.start()
+        self._stt_thread.start()
+        return {"ok": True, **res, **self.status()}
+
+    def stop(self) -> dict[str, Any]:
+        self._stop_ev.set()
+        with self._stt_ready:
+            self._partial_pcm = self._final_pcm = None
+            self._endpoint_probe = None
+            self._cancel_gateway = False
+            self._stt_revision += 1
+            self._stt_ready.notify()
+        self._audio.stop()
+        if self._sub_queue is not None:
+            try:
+                self._screen.bridge.unlisten(self._sub_queue)
+            except Exception:  # noqa: BLE001
+                pass
+            self._sub_queue = None
+        while not self._tts_queue.empty():
+            try:
+                self._tts_queue.get_nowait()
+            except queue.Empty:
+                break
+        if self._event_thread is not None and self._event_thread.is_alive():
+            self._event_thread.join(timeout=1.5)
+        if self._tts_thread is not None and self._tts_thread.is_alive():
+            self._tts_thread.join(timeout=1.5)
+        return {"ok": True, **self.status()}
+
+    def toggle(self) -> dict[str, Any]:
+        return self.stop() if self.running else self.start()
+
+    def play_wake_chime(self) -> None:
+        if self._audio.running:
+            self._audio.play_wake_chime()
+
+    def speak_direct(self, text: str) -> dict[str, Any]:
+        """Speak a direct host-duplex line via warm Kokoro without injecting a fake user bubble."""
+        cleaned = (text or "").strip()
+        if not cleaned or not self._audio.running:
+            return {"ok": False, "spoken": False}
+        gen = self._screen.cancel_scope.new_response()
+        sp = self._screen.speak(cleaned, generation=gen)
+        pcm_b64 = str(sp.get("pcm") or "")
+        if not pcm_b64 or sp.get("cancelled"):
+            return {"ok": False, "spoken": False, "cancelled": bool(sp.get("cancelled"))}
+        self.own_voice_guard.record_assistant_speech(cleaned)
+        try:
+            self._screen.bridge.gw.call("POST", "/v1/watch/room-check", {"assistant_playback": cleaned}, timeout=0.5)
+        except Exception:  # noqa: BLE001
+            pass
+        self._audio.play_pcm16(base64.b64decode(pcm_b64), sample_rate=int(sp.get("rate") or 24000))
+        self.clauses_spoken += 1
+        return {"ok": True, "spoken": True, "text": cleaned, "generation": gen, "tts_ms": sp.get("ms")}
+
+    def interrupt(self, *, defer_gateway: bool = False, playback_stop_requested: bool = False) -> dict[str, Any]:
+        ms = None if playback_stop_requested else self._audio.interrupt_playback()
+        new_gen = self._screen.cancel_scope.cancel()
+        with self._lock:
+            self._delta_buf = ""
+            self._active_gen = new_gen
+            self._accept_reply = False
+        while not self._tts_queue.empty():
+            try:
+                self._tts_queue.get_nowait()
+            except queue.Empty:
+                break
+        self._screen.live_metrics.record("barge_in", generation=new_gen, stop_enqueued_ms=ms, trigger="host_duplex")
+        gw_res: dict[str, Any] = {}
+        if defer_gateway:
+            with self._stt_ready:
+                self._cancel_gateway = True
+                self._stt_ready.notify()
+        else:
+            raw = self._screen.bridge.send({"op": "interrupt"})
+            if isinstance(raw, dict):
+                gw_res = raw
+        return {**gw_res, "ok": True, "generation": new_gen, "stop_enqueued_ms": ms}
+
+    def _on_barge_in(self) -> None:
+        self.interrupt(defer_gateway=True, playback_stop_requested=True)
+
+    def _on_vad_state(self, state: str) -> None:
+        self._screen.live_metrics.record("host_vad", state=state)
+
+    def _on_partial_pcm(self, pcm16: bytes) -> None:
+        with self._stt_ready:
+            if self._stop_ev.is_set():
+                return
+            if self._partial_pcm is not None:
+                self.partial_replaced += 1
+            self._partial_pcm = pcm16
+            self._stt_ready.notify()
+
+    def _on_utterance_pcm(self, pcm16: bytes) -> None:
+        with self._stt_ready:
+            if self._stop_ev.is_set():
+                return
+            self._stt_revision += 1
+            self._partial_pcm = None
+            self._endpoint_probe = None
+            if self._final_pcm is not None:
+                self.utterances_dropped += 1
+            else:
+                self._final_pcm = pcm16
+            self._stt_ready.notify()
+
+    def _on_endpoint_probe(self, pcm: bytes, revision: int, silence: float) -> None:
+        with self._stt_ready:
+            if not self._stop_ev.is_set():
+                self._endpoint_probe = (pcm, revision, silence)
+                self._stt_ready.notify()
+
+    def _stt_loop(self) -> None:
+        while True:
+            with self._stt_ready:
+                self._stt_ready.wait_for(lambda: self._stop_ev.is_set() or self._cancel_gateway
+                                         or self._final_pcm is not None or self._partial_pcm is not None
+                                         or self._endpoint_probe is not None)
+                if self._stop_ev.is_set():
+                    return
+                cancel = self._cancel_gateway
+                final = partial = probe = None
+                if cancel:
+                    self._cancel_gateway = False
+                elif self._final_pcm is not None:
+                    final, self._final_pcm = self._final_pcm, None
+                elif self._endpoint_probe is not None:
+                    probe, self._endpoint_probe = self._endpoint_probe, None
+                else:
+                    partial, self._partial_pcm = self._partial_pcm, None
+                revision = self._stt_revision
+            try:
+                if cancel:
+                    self._screen.bridge.send({"op": "interrupt"})
+                elif final is not None:
+                    self._handle_utterance(final)
+                elif probe is not None:
+                    pcm, probe_revision, silence = probe
+                    decision = self._screen.smart_turn.evaluate_pcm16(base64.b64encode(pcm).decode("ascii"),
+                                                                     trailing_silence_ms=silence)
+                    self._audio.report_endpoint(probe_revision, bool(decision["complete"]))
+                    self._screen.live_metrics.record("host_endpoint", **decision)
+                elif partial is not None:
+                    text = self._screen.transcribe(base64.b64encode(partial).decode("ascii")).strip()
+                    with self._stt_ready:
+                        if text and revision == self._stt_revision and not self._stop_ev.is_set():
+                            self.last_partial = text
+            except Exception as exc:  # noqa: BLE001
+                self._screen.live_metrics.record("host_stt_worker_error", error=type(exc).__name__)
+
+    def _handle_utterance(self, pcm16: bytes) -> None:
+        try:
+            b64 = base64.b64encode(pcm16).decode("ascii")
+            heard = self._screen.transcribe(b64).strip()
+            if not heard or self._stop_ev.is_set():
+                return
+            # Layer C: 3-way own-voice echo rejection
+            own = self.own_voice_guard.check_candidate(heard)
+            if own.is_own_voice:
+                self.own_voice_drops += 1
+                self._screen.live_metrics.record("own_voice_rejected", text=heard[:120], similarity=own.similarity)
+                return
+            # Media playback bleed suppression via Gateway DualStreamAudioHub
+            st, chk = self._screen.bridge.gw.call("POST", "/v1/watch/room-check", {"text": heard}, timeout=2.0)
+            if st == 200 and isinstance(chk, dict) and chk.get("accepted") is False:
+                self.media_bleed_drops += 1
+                self._screen.live_metrics.record("room_bleed_filtered", text=heard[:120], overlap=chk.get("overlap_ratio"))
+                return
+            if self._stop_ev.is_set():
+                return
+            gen = self._screen.cancel_scope.new_response()
+            with self._lock:
+                self._active_gen = gen
+                self._delta_buf = ""
+            self.last_heard = heard
+            self._screen.bridge.send({"op": "text", "text": heard})
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _event_loop(self) -> None:
+        q = self._sub_queue
+        if q is None:
+            return
+        while not self._stop_ev.is_set():
+            try:
+                ev = q.get(timeout=0.15)
+            except queue.Empty:
+                continue
+            if not isinstance(ev, dict):
+                continue
+            kind = str(ev.get("event") or "")
+            if kind == "user":
+                with self._lock:
+                    self._active_gen = self._screen.cancel_scope.new_response()
+                    self._accept_reply = True
+                    self._delta_buf = ""
+                    self._turn_clauses = 0
+            elif kind in ("delta", "text.delta"):
+                delta = str(ev.get("text") or ev.get("delta") or "")
+                if not delta:
+                    continue
+                with self._lock:
+                    if not self._accept_reply:
+                        continue
+                    gen = self._active_gen
+                    self._delta_buf += delta
+                    ready, self._delta_buf = _extract_clauses(self._delta_buf)
+                    self._turn_clauses += len(ready)
+                for clause in ready:
+                    self._tts_queue.put((gen, clause))
+            elif kind in ("assistant", "reply", "assistant_reply"):
+                full_txt = str(ev.get("text") or "").strip()
+                with self._lock:
+                    if self._accept_reply and not self._delta_buf and not self._turn_clauses and full_txt:
+                        self._delta_buf = full_txt
+            elif kind == "done":
+                with self._lock:
+                    gen = self._active_gen
+                    tail = self._delta_buf.strip() if self._accept_reply else ""
+                    self._accept_reply = False
+                    self._delta_buf = ""
+                if tail:
+                    self._tts_queue.put((gen, tail))
+
+    def _tts_loop(self) -> None:
+        while not self._stop_ev.is_set():
+            try:
+                gen, clause = self._tts_queue.get(timeout=0.15)
+            except queue.Empty:
+                continue
+            if self._screen.cancel_scope.is_stale(gen):
+                continue
+            try:
+                sp = self._screen.speak(clause, generation=gen)
+                if sp.get("cancelled") or self._screen.cancel_scope.is_stale(gen):
+                    continue
+                pcm_b64 = str(sp.get("pcm") or "")
+                if not pcm_b64:
+                    continue
+                self.own_voice_guard.record_assistant_speech(clause)
+                pcm_bytes = base64.b64decode(pcm_b64)
+                rate = int(sp.get("rate") or 24000)
+                self._audio.play_pcm16(pcm_bytes, sample_rate=rate)
+                self.clauses_spoken += 1
+            except Exception:  # noqa: BLE001
+                pass
+
+    def status(self) -> dict[str, Any]:
+        return {
+            "audio": self._audio.status(),
+            "own_voice_guard": self.own_voice_guard.snapshot(),
+            "own_voice_drops": self.own_voice_drops,
+            "media_bleed_drops": self.media_bleed_drops,
+            "clauses_spoken": self.clauses_spoken,
+            "partial_replaced": self.partial_replaced,
+            "utterances_dropped": self.utterances_dropped,
+            "last_partial": self.last_partial[:140],
+            "last_heard": self.last_heard[:140],
+            "cancel_generation": self._screen.cancel_scope.generation,
+        }

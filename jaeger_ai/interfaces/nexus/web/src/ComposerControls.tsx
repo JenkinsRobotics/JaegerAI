@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Cloud, Cpu, Sparkles } from 'lucide-react';
+import { Cloud, Cpu, Sparkles, Paperclip, FolderOpen, Image, Globe, Telescope, PencilLine, FileText, FileSpreadsheet, Presentation, Shapes, Clipboard } from 'lucide-react';
 import { ICONS } from './app-shell/icons.js';
 import { composerRequest } from './agent.ts';
+import { composerCapabilities, type Capability } from './composerCapabilities';
 
 type RoutingSummary = {
   reasoning_effort?: string;
@@ -38,13 +39,19 @@ function modelLabel(id: string) {
 const efforts = ['low', 'medium', 'high'];
 type Policy = { id: string; label: string; description: string; disabled?: boolean };
 
-export function ComposerControls({ attachPhoto, attach, clipboard, modelChanged }: {
+const capabilityIcons = { image: Image, web: Globe, research: Telescope, documents: FileText,
+  pdf: FileText, spreadsheets: FileSpreadsheet, presentations: Presentation, templates: Shapes };
+
+export function ComposerControls({ attachPhoto, attach, clipboard, input, selectCapability, modelChanged }: {
   attachPhoto: () => void; attach: () => void; clipboard: () => void; modelChanged: (id: string) => void;
+  input: (kind: 'library' | 'sketch') => void; selectCapability: (capability: Capability) => void;
 }) {
   const [menu, setMenu] = useState(''), [models, setModels] = useState<Models>({});
   const [mode, setMode] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false);
   const [policies, setPolicies] = useState<Policy[]>([]);
   const [policyError, setPolicyError] = useState('');
+  const [capabilities, setCapabilities] = useState(() => composerCapabilities([], []));
+  const [capabilityNote, setCapabilityNote] = useState('');
   const policyVersion = useRef(0);
   const selected = policies.find(p => p.id === mode);
   const root = useRef<HTMLDivElement>(null);
@@ -84,6 +91,26 @@ export function ComposerControls({ attachPhoto, attach, clipboard, modelChanged 
     });
     return () => { policyVersion.current++; };
   }, [menu === 'permissions']);
+
+  useEffect(() => {
+    if (menu !== 'add') return;
+    const controller = new AbortController();
+    const load = async (key: 'tools' | 'skills') => {
+      const r = await fetch('/workspace-api/v1/' + key, { signal: controller.signal });
+      if (!r.ok) throw new Error(key);
+      const rows = (await r.json())[key];
+      if (!Array.isArray(rows)) throw new Error(key);
+      return rows;
+    };
+    setCapabilities(composerCapabilities([], []));
+    setCapabilityNote('Checking registered workflows…');
+    void Promise.allSettled([load('tools'), load('skills')]).then(([tools, skills]) => {
+      if (controller.signal.aborted) return;
+      setCapabilities(composerCapabilities(tools.status === 'fulfilled' ? tools.value : [], skills.status === 'fulfilled' ? skills.value : []));
+      setCapabilityNote(tools.status === 'rejected' || skills.status === 'rejected' ? 'Some capabilities could not be checked.' : '');
+    });
+    return () => controller.abort();
+  }, [menu]);
 
   useEffect(() => {
     if (!menu) return;
@@ -135,7 +162,7 @@ export function ComposerControls({ attachPhoto, attach, clipboard, modelChanged 
     : `${cloud ? 'Cloud' : 'On-Device Local'}: ${activeId || 'Default'}${routing?.fallback ? ` · Backup: ${routing.fallback}` : ''}`;
 
   return <div className="compose-controls" ref={root}>
-    <button className="compose-icon" aria-label="Add attachment" aria-expanded={menu === 'add'} onClick={() => toggle('add')}>＋</button>
+    <button type="button" className="compose-icon" aria-label="Add attachment or choose capability" aria-expanded={menu === 'add'} onClick={() => toggle('add')}>＋</button>
     <button
       className="compose-icon approval"
       data-mode={mode}
@@ -166,11 +193,22 @@ export function ComposerControls({ attachPhoto, attach, clipboard, modelChanged 
       <i aria-hidden="true" dangerouslySetInnerHTML={{ __html: ICONS['chevron-down'] }} />
     </button>
     {menu && <div className={'compose-pop menu-' + menu + ' ' + (menu === 'models' || menu === 'effort' ? 'right' : '')}>
-      {menu === 'add' && <>
-        <button type="button" onClick={() => { attachPhoto(); setMenu(''); }}>Photo / Camera</button>
-        <button type="button" onClick={() => { attach(); setMenu(''); }}>Attach file</button>
-        <button type="button" onClick={() => { setMenu(''); clipboard(); }}>Paste from clipboard</button>
-      </>}
+      {menu === 'add' && <div role="group" aria-label="Attachments and capabilities" className="compose-capabilities">
+        <button type="button" onClick={() => { attach(); setMenu(''); }}><Paperclip /><span>Add photos &amp; files</span><small>Upload from this computer</small></button>
+        <button type="button" onClick={() => { setMenu(''); input('library'); }}><FolderOpen /><span>Add from library</span><small>Browse Jaeger files</small></button>
+        {capabilities.map((cap, index) => {
+          const Icon = capabilityIcons[cap.id as keyof typeof capabilityIcons];
+          return <div className="compose-capability-slot" key={cap.id}>
+            {index === 3 && <button type="button" onClick={() => { setMenu(''); input('sketch'); }}><PencilLine /><span>Sketch</span><small>Draw and attach an image</small></button>}
+            <button type="button" disabled={!cap.instruction} onClick={() => { setMenu(''); selectCapability(cap); }}>
+              <Icon /><span>{cap.label}</span><small>{cap.instruction ? cap.description : 'No registered workflow'}</small>
+            </button>
+          </div>;
+        })}
+        <button type="button" onClick={() => { attachPhoto(); setMenu(''); }}><Image /><span>Photo / Camera</span></button>
+        <button type="button" onClick={() => { setMenu(''); clipboard(); }}><Clipboard /><span>Paste from clipboard</span></button>
+        {capabilityNote && <small role="status">{capabilityNote}</small>}
+      </div>}
       {menu === 'permissions' && <div role="group" aria-label="Approval policy">
         {policies.map(policy => <button
           key={policy.id}

@@ -265,11 +265,14 @@ def translate(ev: str, p: dict) -> list[dict]:
             return []
         text = p.get('content') or p.get('final_text') or ''
         media = [_normalize_media_item(m) for m in (p.get('media') or []) if isinstance(m, dict) and m.get('url')]
+        visuals = [v for v in (p.get('visuals') or []) if isinstance(v, dict) and v.get('kind')]
         out = []
-        if text or media:
+        if text or media or visuals:
             ev_asst: dict = {'event': 'assistant', 'text': text}
             if media:
                 ev_asst['media'] = media
+            if visuals:
+                ev_asst['visuals'] = visuals
             out.append(ev_asst)
         if analyze_assistant_affect is not None and text:
             try:
@@ -278,8 +281,17 @@ def translate(ev: str, p: dict) -> list[dict]:
                 pass
         out.append({'event': 'done'})
         return out
+    if ev in ('run.steered', 'steer.applied'):
+        prompt = str(p.get('prompt') or '').strip()
+        out = []
+        if prompt:
+            out.append({'event': 'user', 'text': f"↳ [Steer] {prompt}"})
+        out.append({'event': 'state', 'text': 'Steering current run…'})
+        return out
+    if ev == 'queue.updated':
+        return [{'event': 'queue', 'active': bool(p.get('active')), 'queue': list(p.get('queue') or [])}]
     if ev == 'run.cancelled':
-        return [{'event': 'done'}]
+        return [{'event': 'status', 'text': 'Stopped'}, {'event': 'done'}]
     if ev == 'run.failed':
         return [{'event': 'status', 'text': f"error: {p.get('error') or 'the run failed'}"}, {'event': 'done'}]
     return []
@@ -411,6 +423,9 @@ class Bridge:
                 entry['pics'] = pics
             if media:
                 entry['media'] = media
+            visuals = [v for v in (meta.get('visuals') or []) if isinstance(v, dict) and v.get('kind')]
+            if visuals:
+                entry['visuals'] = visuals
             messages.append(entry)
         return messages
 
@@ -561,7 +576,8 @@ class Bridge:
                 raise RuntimeError(j.get('error') or f'Gateway refused the message ({st})')
             return j
         elif op == 'steer':
-            st, result = self.gw.call('POST', f'/v1/sessions/{self.session}/steer', {'prompt': msg['text']})
+            st, result = self.gw.call('POST', f'/v1/sessions/{self.session}/steer',
+                                      {'prompt': msg['text'], 'existing_only': msg.get('existing_only') is True})
             if st not in (200, 202) or not result.get('ok'):
                 raise RuntimeError(result.get('error') or 'Could not steer this run')
             return result

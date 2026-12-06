@@ -1,0 +1,152 @@
+{
+  "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
+  "Name": "Jaeger AI",
+  "Version": "1.0.8.0",
+  "Author": "JaegerAI",
+  "Description": "Zero-popup physical controls for Jaeger AI: Full-Duplex Apple AEC Voice, Insta360 Link 2 Gimbal, Watch With Me, and E-Stop.",
+  "Category": "Jaeger AI",
+  "CategoryIcon": "imgs/category",
+  "Icon": "imgs/plugin",
+  "CodePath": "bin/plugin.mjs",
+  "SDKVersion": 2,
+  "Software": {
+    "MinimumVersion": "6.5"
+  },
+  "OS": [
+    {
+      "Platform": "mac",
+      "MinimumVersion": "14"
+    }
+  ],
+  "Nodejs": {
+    "Version": "20"
+  },
+  "Actions": [
+    {
+      "UUID": "com.jaegerai.control.wake-ritual",
+      "Name": "Wake Droid",
+      "Tooltip": "Wake Droid: lift Link 2 gimbal, enable tracking + Apple AEC mic, and start monitoring",
+      "Icon": "imgs/key-wake",
+      "States": [{ "Image": "imgs/key-wake", "Title": "WAKE" }]
+    },
+    {
+      "UUID": "com.jaegerai.control.webui",
+      "Name": "Web UI Toggle",
+      "Tooltip": "Toggle and focus the live Jaeger Web UI stream",
+      "Icon": "imgs/key-brief",
+      "States": [{ "Image": "imgs/key-brief", "Title": "WEB UI" }]
+    },
+    {
+      "UUID": "com.jaegerai.control.live-vision",
+      "Name": "Live Vision Toggle",
+      "Tooltip": "Toggle continuous Gemma 4 E4B open-vocabulary object identification",
+      "Icon": "imgs/key-look",
+      "States": [{ "Image": "imgs/key-look", "Title": "VISION" }]
+    },
+    {
+      "UUID": "com.jaegerai.control.sysmon",
+      "Name": "System Resources (Live)",
+      "Tooltip": "Live 32 GB RAM, GPU %, and pressure telemetry tile (tap to speak status)",
+      "Icon": "imgs/key-brief",
+      "States": [{ "Image": "imgs/key-brief", "Title": "SYS" }]
+    },
+    {
+      "UUID": "com.jaegerai.control.duplex",
+      "Name": "Full-Duplex",
+      "Tooltip": "Toggle hands-free native Apple AEC full-duplex voice",
+      "Icon": "imgs/key-voice",
+      "States": [{ "Image": "imgs/key-voice", "Title": "DUPLEX" }]
+    },
+    {
+      "UUID": "com.jaegerai.control.interrupt",
+      "Name": "STOP / Barge-In",
+      "Tooltip": "Instant spoken cutoff and Gateway run interrupt",
+      "Icon": "imgs/key-stop",
+      "States": [{ "Image": "imgs/key-stop", "Title": "STOP" }]
+    },
+    {
+      "UUID": "com.jaegerai.control.daily-brief",
+      "Name": "Daily Brief",
+      "Tooltip": "Read today's Calendar and top Reminders aloud",
+      "Icon": "imgs/key-brief",
+      "States": [{ "Image": "imgs/key-brief", "Title": "BRIEF" }]
+    },
+    {
+      "UUID": "com.jaegerai.control.sleep-mode",
+      "Name": "Sleep / Park",
+      "Tooltip": "Stop full-duplex + Watch With Me and park gimbal downward",
+      "Icon": "imgs/key-sleep",
+      "States": [{ "Image": "imgs/key-sleep", "Title": "SLEEP" }]
+    },
+    {
+      "UUID": "com.jaegerai.control.look-now",
+      "Name": "What Am I Holding?",
+      "Tooltip": "Capture a fresh Link 2 frame and answer aloud in the active chat",
+      "Icon": "imgs/key-look",
+      "States": [{ "Image": "imgs/key-look", "Title": "LOOK" }]
+    },
+    {
+      "UUID": "com.jaegerai.control.snap-note",
+      "Name": "Snap -> Notes",
+      "Tooltip": "Inspect desk via Link 2 and save summary to memory/notes",
+      "Icon": "imgs/key-look",
+      "States": [{ "Image": "imgs/key-look", "Title": "SNAP" }]
+    },
+    {
+      "UUID": "com.jaegerai.control.look-left",
+      "Name": "Look Left",
+      "Tooltip": "Pan Insta360 Link 2 gimbal left 25 degrees",
+      "Icon": "imgs/key-gimbal",
+      "States": [{ "Image": "imgs/key-gimbal", "Title": "LEFT" }]
+    },
+    {
+      "UUID": "com.jaegerai.control.center",
+      "Name": "Center Gimbal",
+      "Tooltip": "Center Insta360 Link 2 gimbal",
+      "Icon": "imgs/key-gimbal",
+      "States": [{ "Image": "imgs/key-gimbal", "Title": "CENTER" }]
+    },
+    {
+      "UUID": "com.jaegerai.control.look-right",
+      "Name": "Look Right",
+      "Tooltip": "Pan Insta360 Link 2 gimbal right 25 degrees",
+      "Icon": "imgs/key-gimbal",
+      "States": [{ "Image": "imgs/key-gimbal", "Title": "RIGHT" }]
+    },
+    {
+      "UUID": "com.jaegerai.control.track",
+      "Name": "Track Me",
+      "Tooltip": "Toggle person tracking on Insta360 Link 2",
+      "Icon": "imgs/key-gimbal",
+      "States": [{ "Image": "imgs/key-gimbal", "Title": "TRACK" }]
+    },
+    {
+      "UUID": "com.jaegerai.control.camera",
+      "Name": "Camera Toggle",
+      "Tooltip": "Toggle gimbal camera wake / privacy park",
+      "Icon": "imgs/key-look",
+      "States": [{ "Image": "imgs/key-look", "Title": "CAM" }]
+    },
+    {
+      "UUID": "com.jaegerai.control.watch",
+      "Name": "Watch With Me",
+      "Tooltip": "Toggle live Core Audio Mac playback watch-along capture",
+      "Icon": "imgs/key-watch",
+      "States": [{ "Image": "imgs/key-watch", "Title": "WATCH" }]
+    },
+    {
+      "UUID": "com.jaegerai.control.recap",
+      "Name": "Watch Recap",
+      "Tooltip": "Summarize what we were just watching from watch-along memory",
+      "Icon": "imgs/key-watch",
+      "States": [{ "Image": "imgs/key-watch", "Title": "RECAP" }]
+    },
+    {
+      "UUID": "com.jaegerai.control.estop",
+      "Name": "E-STOP",
+      "Tooltip": "Latch or release Jaeger fail-closed hardware E-Stop",
+      "Icon": "imgs/key-estop",
+      "States": [{ "Image": "imgs/key-estop", "Title": "E-STOP" }]
+    }
+  ]
+}

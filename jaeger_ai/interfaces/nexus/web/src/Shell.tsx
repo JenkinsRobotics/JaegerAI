@@ -4,6 +4,7 @@
 // The window's menu-bar item (native.py) calls the same actions by the same names.
 import { useEffect, useState } from 'react';
 import { act, openLink, shellStatus, type ShellStatus, type SysMonPayload } from './agent.ts';
+import { VoiceEnginePanel } from './VoiceEnginePanel.tsx';
 
 function useStatus() {
   const [s, setS] = useState<ShellStatus | null>(null);
@@ -278,6 +279,7 @@ export function Settings() {
   if (!s) return <div className="settings dim">Loading…</div>;
   return (
     <div className="settings">
+      <VoiceEnginePanel />
       <section>
         <h3>Window</h3>
         <label>Global hotkey (shows and hides the window; needs Accessibility for other apps' keys)

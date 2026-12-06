@@ -60,7 +60,7 @@ export function RunControls({run}: {run: ReturnType<typeof useRunState>}) {
     setBusy(true); setError('');
     try {
       const payload = decision ? (always ? {decision, always: true} : {decision}) : undefined;
-      await request(path, {method, headers: {'Content-Type':'application/json'},
+      await request(path, {method, headers: {'Content-Type':'application/json', 'X-Jaeger': '1'},
         body: payload ? JSON.stringify(payload) : undefined});
       run.refresh();
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
@@ -87,7 +87,8 @@ export function RunControls({run}: {run: ReturnType<typeof useRunState>}) {
     })}
     {run.queue.map(q => <div key={q.request_id} className="nx-queued">
       <span>Queued · {q.prompt.replace(/^\[In character: [\s\S]*?\]\n\n/, '')}</span>
-      <button disabled={busy} onClick={() => act('/v1/sessions/' + encodeURIComponent(run.session!) + '/queue/' + encodeURIComponent(q.request_id),'DELETE')}>Remove</button></div>)}
+      <button type="button" disabled={busy} onClick={() => act('/v1/sessions/' + encodeURIComponent(run.session!) + '/queue/' + encodeURIComponent(q.request_id) + '/steer', 'POST')}>Steer now</button>
+      <button type="button" disabled={busy} onClick={() => act('/v1/sessions/' + encodeURIComponent(run.session!) + '/queue/' + encodeURIComponent(q.request_id), 'DELETE')}>Remove</button></div>)}
     {(error || run.error) && <small role="status">{error || run.error}</small>}
   </div>;
 }

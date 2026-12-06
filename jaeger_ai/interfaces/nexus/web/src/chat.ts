@@ -6,10 +6,36 @@
 type Phase = 'running' | 'completed' | 'failed' | 'unconfirmed';
 export type FileChange = { path: string; added: number; removed: number; diff: string; truncated: boolean };
 export type MediaItem = { kind: 'image' | 'video' | 'audio'; url: string; name?: string; mime?: string; title?: string; caption?: string; sizeBytes?: number };
+export type ReplyVisual = {
+  kind: 'mermaid' | 'artifact' | 'chart' | 'table';
+  title?: string;
+  caption?: string;
+  source?: string;
+  url?: string;
+  fallback_text?: string;
+  unit?: string;
+  series?: Array<{ label: string; value: number }>;
+};
 export type Tool = { name: string; detail?: string; callId?: string; phase?: Phase; result?: string; durationMs?: number; thinking?: boolean; note?: boolean; fileChange?: FileChange };
-export type Message = { id?: number; role: 'user' | 'assistant' | 'note'; text: string; tools: Tool[]; open: boolean; whole?: boolean; background?: boolean; pics?: string[]; media?: MediaItem[] };
+export type Message = { id?: number; role: 'user' | 'assistant' | 'note'; text: string; tools: Tool[]; open: boolean; whole?: boolean; background?: boolean; pics?: string[]; media?: MediaItem[]; visuals?: ReplyVisual[] };
 export type Chat = { messages: Message[]; busy: boolean; status: string; hasOlder?: boolean };
-export type AgentEvent = { messages?: Message[]; hasOlder?: boolean; event?: string; text?: string; data?: unknown; callId?: string; phase?: Phase; durationMs?: number; fileChange?: FileChange; messageId?: number; pics?: string[]; media?: MediaItem[] };
+export type AgentEvent = { messages?: Message[]; hasOlder?: boolean; event?: string; text?: string; data?: unknown; callId?: string; phase?: Phase; durationMs?: number; fileChange?: FileChange; messageId?: number; pics?: string[]; media?: MediaItem[]; visuals?: ReplyVisual[] };
+
+function mergeVisuals(prev?: ReplyVisual[], next?: ReplyVisual[]): ReplyVisual[] | undefined {
+  if (!next?.length) return prev;
+  const out = [...(prev ?? [])];
+  const keyOf = (v: ReplyVisual) => `${v.kind}|${v.url ?? ''}|${(v.source ?? '').trim()}|${v.title ?? ''}`;
+  const seen = new Set(out.map(keyOf));
+  for (const item of next) {
+    if (!item || typeof item.kind !== 'string') continue;
+    const k = keyOf(item);
+    if (!seen.has(k)) {
+      seen.add(k);
+      out.push(item);
+    }
+  }
+  return out.length ? out : undefined;
+}
 
 function mergeMedia(prev?: MediaItem[], next?: MediaItem[]): MediaItem[] | undefined {
   if (!next?.length) return prev;
@@ -102,12 +128,14 @@ export function onEvent(c: Chat, e: AgentEvent): Chat {
       return change(n, m, { text: m.text ? `${m.text} ${text}` : text });
     }
     case 'assistant': {
-      if (!text && !e.media?.length) return c;
+      if (!text && !e.media?.length && !e.visuals?.length) return c;
       const [n, m] = reply(c);
       const merged = mergeMedia(m.media, e.media);
+      const mergedVisuals = mergeVisuals(m.visuals, e.visuals);
       return change(n, m, {
         ...(text ? { text, whole: true } : {}),
         ...(merged ? { media: merged } : {}),
+        ...(mergedVisuals ? { visuals: mergedVisuals } : {}),
       });
     }
     case 'media': {
@@ -115,6 +143,12 @@ export function onEvent(c: Chat, e: AgentEvent): Chat {
       const [n, m] = reply(c);
       const merged = mergeMedia(m.media, e.media);
       return merged ? change(n, m, { media: merged }) : n;
+    }
+    case 'visual': {
+      if (!e.visuals?.length) return c;
+      const [n, m] = reply(c);
+      const mergedVisuals = mergeVisuals(m.visuals, e.visuals);
+      return mergedVisuals ? change(n, m, { visuals: mergedVisuals }) : n;
     }
     case 'thinking': {
       if (!e.text) return c;
@@ -162,7 +196,7 @@ export function onEvent(c: Chat, e: AgentEvent): Chat {
       return text.startsWith('error') ? { ...c, messages: [...c.messages, { role: 'note', text, tools: [], open: false }] } : c;
     case 'done': {
       const messages = c.messages
-        .filter(m => !(m.role === 'assistant' && m.open && !m.text && !m.tools.length && !m.media?.length))
+        .filter(m => !(m.role === 'assistant' && m.open && !m.text && !m.tools.length && !m.media?.length && !m.visuals?.length))
         .map(m => (m.open ? { ...m, open: false, tools: m.tools.map(t =>
           t.phase === 'running' ? { ...t, phase: 'unconfirmed' as const } : t) } : m));
       return { messages, busy: false, status: 'Ready' };

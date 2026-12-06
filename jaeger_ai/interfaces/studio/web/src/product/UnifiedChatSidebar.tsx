@@ -7,6 +7,15 @@ import type { ConversationSummary } from "../ConversationHistory";
 export const MAIN_CHAT_KEY = "gateway-sess_jaeger_chat";
 export const BOT_DM_PREFIX = "gateway-sess_bot_";
 
+function isHiddenSystemSession(id: string): boolean {
+  const clean = (id || "").replace(/^gateway-/, "");
+  return (
+    clean === "sess_jaeger_agents" ||
+    clean === "sess_jaeger_test" ||
+    clean.startsWith("sess_job_")
+  );
+}
+
 export type BotContact = {
   bot_id: string;
   name: string;
@@ -54,6 +63,7 @@ export function UnifiedChatSidebar({
 }) {
   const [query, setQuery] = useState("");
   const [bots, setBots] = useState<BotContact[]>([]);
+  const [primaryLabel, setPrimaryLabel] = useState("Jaeger (Main)");
   const [focusOpen, setFocusOpen] = useState(true);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
@@ -82,14 +92,39 @@ export function UnifiedChatSidebar({
 
   useEffect(() => {
     let active = true;
-    const loadBots = () =>
-      api<{ ok?: boolean; bots?: BotContact[] }>("/api/chat/bots")
-        .then(res => {
-          if (active && Array.isArray(res?.bots)) setBots(res.bots);
-        })
-        .catch(() => {});
+    const loadBots = async () => {
+      try {
+        const res = await api<{ ok?: boolean; bots?: BotContact[] }>("/api/chat/bots");
+        if (active && Array.isArray(res?.bots) && res.bots.length > 0) {
+          setBots(res.bots);
+          return;
+        }
+      } catch {
+        // fall through to direct Gateway /v1/bots fallback
+      }
+      try {
+        const res2 = await api<{ ok?: boolean; bots?: BotContact[] }>("/v1/bots");
+        if (active && Array.isArray(res2?.bots)) setBots(res2.bots);
+      } catch {
+        // keep last known bots
+      }
+    };
+    const loadIdentity = async () => {
+      try {
+        const res = await api<{ identity?: { ai_name?: string; unit_id?: string }; ai_name?: string; unit_id?: string }>("/v1/identity");
+        const ident = res?.identity || res;
+        const ai = String(ident?.ai_name || "").trim();
+        const unit = String(ident?.unit_id || "").trim();
+        if (active && ai) {
+          setPrimaryLabel(unit ? `${ai} · ${unit} (Main)` : `${ai} (Main)`);
+        }
+      } catch {
+        // default fallback label
+      }
+    };
     void loadBots();
-    const timer = window.setInterval(loadBots, 10_000);
+    void loadIdentity();
+    const timer = window.setInterval(() => { void loadBots(); }, 10_000);
     return () => {
       active = false;
       window.clearInterval(timer);
@@ -108,7 +143,16 @@ export function UnifiedChatSidebar({
 
   const q = query.trim().toLowerCase();
   const focusChats = conversations.filter(
-    c => c.id !== MAIN_CHAT_KEY && !c.id.startsWith(BOT_DM_PREFIX),
+    c =>
+      c.id !== MAIN_CHAT_KEY &&
+      !c.id.startsWith(BOT_DM_PREFIX) &&
+      !isHiddenSystemSession(c.id) &&
+      !(
+        c.turns === 0 &&
+        !c.pinned &&
+        /^(new chat|new session|new conversation)$/i.test((c.title || "").trim()) &&
+        c.id !== selected
+      ),
   );
   const foundFocus = focusChats.filter(c => c.title.toLowerCase().includes(q));
   const foundBots = bots.filter(
@@ -167,7 +211,7 @@ export function UnifiedChatSidebar({
           >
             <span className={`ucs-dot${ready ? " live" : ""}`} aria-hidden="true" />
             <span className="ucs-label-col">
-              <strong>Jaeger (Main)</strong>
+              <strong>{primaryLabel}</strong>
               <small>Continuous thread · schedules &amp; memory</small>
             </span>
           </button>

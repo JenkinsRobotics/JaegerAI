@@ -7,14 +7,16 @@ import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './aether-tokens.css';
 import './app.css';
-import { health, hear, interrupt, listen, loadConfig, loadOlderHistory, newTopic, pending, say, sayWithImages, speakAloud, wear, type CameraStateEvent, type Config, type Health, type VisionObservation } from './agent.ts';
+import { checkVoiceTurn, health, hearWithMeta, interrupt, listen, loadConfig, loadOlderHistory, newTopic, pending, say, sayWithImages, speakAloud, wear, type CameraStateEvent, type Config, type Health, type VisionObservation } from './agent.ts';
 import { attach } from './attach.ts';
 import { recordClip } from './mic.ts';
 import { empty, onEvent, prependHistory, sent, type AgentEvent, type Chat as ChatState } from './chat.ts';
 import { useRunState } from './RunControls';
 import { Chat } from './Chat.tsx';
 import { BotChat, type BotContact } from './BotChat.tsx';
+import { Droid } from './Droid.tsx';
 import { Library } from './Library.tsx';
+import { ConversationArchive } from './ConversationArchive.tsx';
 import { PermissionRules } from './PermissionRules.tsx';
 import { LiveChatDock } from './LiveChatDock.tsx';
 import { Settings, Shell } from './Shell.tsx';
@@ -50,6 +52,7 @@ const SECTIONS: (Omit<ShellSection, 'items'> & { items: Destination[] })[] = [
     { id: 'creator', label: 'Creator', icon: <Clapperboard strokeWidth={1.8} />, path: '/creator' },
   ] },
   { id: 'device', title: 'Device', items: [
+    { id: 'droid', label: 'Droid', icon: <Bot strokeWidth={1.8} /> },
     { id: 'mac', label: 'This Mac', icon: <Laptop strokeWidth={1.8} /> },
   ] },
 ];
@@ -70,6 +73,7 @@ const SETTINGS_TABS: Destination[] = [
   { id: 'models', label: 'Models', icon: <Cpu size={14} strokeWidth={1.8} />, path: '/models' },
   { id: 'integrations', label: 'Integrations', icon: <Plug size={14} strokeWidth={1.8} />, path: '/integrations' },
   { id: 'memory', label: 'Memory', icon: <Brain size={14} strokeWidth={1.8} />, path: '/memory' },
+  { id: 'archive', label: 'Import & Sync', icon: <FolderOpen size={14} strokeWidth={1.8} /> },
   { id: 'tools', label: 'Tools', icon: <Wrench size={14} strokeWidth={1.8} />, path: '/tools' },
   { id: 'skills', label: 'Skills', icon: <Sparkles size={14} strokeWidth={1.8} />, path: '/skills' },
 ];
@@ -100,8 +104,9 @@ function useAgent() {
   const voiceHandleRef = useRef<VoiceConversationHandle | null>(null);
   const ttsSpeakingRef = useRef(false);
   const toolsRunningRef = useRef(false);
+  const voiceGenRef = useRef<number | undefined>(undefined);
   const sentenceStreamerRef = useRef(createSentenceStreamer({
-    synthesize: text => speakAloud(text),
+    synthesize: text => speakAloud(text, undefined, voiceGenRef.current),
     playPcm: (pcm, rate) => {
       speaker.play(pcm, rate);
       setVoicePhase('speaking');
@@ -259,9 +264,10 @@ function useAgent() {
   const heard = (pcm: string) => {
     setChat(c => ({ ...c, busy: true, status: 'Hearing you' }));
     if (liveVoiceRef.current) setVoicePhase('thinking');
-    hear(pcm).then(
-      t => {
-        if (!t) {
+    hearWithMeta(pcm).then(
+      res => {
+        if (typeof res.generation === 'number') voiceGenRef.current = res.generation;
+        if (!res.heard) {
           if (liveVoiceRef.current) {
             setChat(c => ({ ...c, busy: false, status: 'Ready' }));
             setVoicePhase('listening');
@@ -295,6 +301,7 @@ function useAgent() {
     setVoiceError('');
     setVoicePhase('listening');
     void startVoiceConversation({
+      checkTurn: checkVoiceTurn,
       isSpeaking: () => speaker.playing() || ttsSpeakingRef.current,
       isBusy: () => chatRef.current.busy,
       onUtterance: pcm => {
@@ -304,7 +311,9 @@ function useAgent() {
         sentenceStreamerRef.current.interrupt();
         speaker.stop();
         setMood('listening');
-        if (chatRef.current.busy) void interrupt().catch(() => {});
+        void interrupt().then(res => {
+          if (typeof res?.generation === 'number') voiceGenRef.current = res.generation;
+        }).catch(() => {});
       },
       onVadState: st => {
         if (cancelled) return;
@@ -347,7 +356,9 @@ function useAgent() {
     sentenceStreamerRef.current.interrupt();
     speaker.stop();
     setMood('neutral');
-    if (chatRef.current.busy) void interrupt().catch(() => {});
+    void interrupt().then(res => {
+      if (typeof res?.generation === 'number') voiceGenRef.current = res.generation;
+    }).catch(() => {});
     if (liveVoiceRef.current) setVoicePhase('listening');
   };
   const loadOlder = async (): Promise<boolean> => {
@@ -740,6 +751,7 @@ function App() {
           )}
         </div>
       </section>
+    : page === 'droid' ? <section className="pane"><div className="nx-settings-scroll"><Droid onOpenChat={() => setPage('chat')} /></div></section>
     : page === 'logs' ? <section className="pane page">
         <Logs onOpenOfficeWork={() => { setOfficeTab('work'); setPage('office'); }} />
       </section>
@@ -775,6 +787,8 @@ function App() {
           </nav>
           {activeSettingsTab.id === 'permissions'
             ? <div className="nx-settings-scroll"><PermissionRules /></div>
+            : activeSettingsTab.id === 'archive'
+              ? <div className="nx-settings-scroll"><ConversationArchive /></div>
             : activeSettingsTab.path
               ? <iframe key={activeSettingsTab.id} className="tab-page" title={activeSettingsTab.label} src={activeSettingsTab.path + '?nexus=1'} />
               : <div className="nx-settings-scroll"><Settings /></div>}
