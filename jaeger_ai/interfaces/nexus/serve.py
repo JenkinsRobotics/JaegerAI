@@ -250,6 +250,18 @@ class Screen:
         if self._deck_wallpaper_mode not in ('auto', 'on', 'off'):
             self._deck_wallpaper_mode = 'auto'
         self.headlights = HeadlightsController()
+        self.native_deck = None
+        if sys.platform == 'darwin' and not os.environ.get('JAEGER_DISABLE_NATIVE_DECK'):
+            try:
+                from jaeger_hardware import NativeStreamDeckController
+                self.native_deck = NativeStreamDeckController(
+                    state_provider=self.deck_state,
+                    action_handler=self.deck_action,
+                    settings_path=shell.STATE / 'streamdeck.json',
+                    default_wallpaper=shell.STATE / 'deck-wallpaper.png',
+                )
+            except Exception:  # noqa: BLE001
+                self.native_deck = None
         self.host_duplex = host_duplex.HostFullDuplexController(self)
         from .watch_live import LivePlaybackWatch
         self.watch_live = LivePlaybackWatch(self)
@@ -262,9 +274,19 @@ class Screen:
 
     def start(self):
         threading.Thread(target=self.http.serve_forever, daemon=True).start()
+        if self.native_deck is not None and not os.environ.get('PYTEST_CURRENT_TEST'):
+            try:
+                self.native_deck.start()
+            except Exception:  # noqa: BLE001
+                pass
         return self
 
     def stop(self):
+        if self.native_deck is not None:
+            try:
+                self.native_deck.stop()
+            except Exception:  # noqa: BLE001
+                pass
         self.watch_live.stop()
         try:
             self.host_duplex.stop()
@@ -629,6 +651,7 @@ class Screen:
             'quiet_window': {'start_hour': q_start, 'end_hour': q_end},
             'deck_wallpaper_mode': self._deck_wallpaper_mode,
             'deck_wallpaper_visible': wallpaper_visible,
+            'native_deck': self.native_deck.status() if self.native_deck is not None else {'owner': 'none'},
             'headlights': self.headlights.status(enabled=bool((mods_map.get('headlights') or {}).get('enabled', False))),
             'cancel_generation': self.cancel_scope.generation,
         }
@@ -698,6 +721,17 @@ class Screen:
         if act in ('droid.look_around', 'look_around'):
             code, data = self.bridge.gw.call('POST', '/v1/droid/act', {'action': 'look_around'}, timeout=6.0)
             return {'ok': code == 200, 'action': 'look_around', 'result': data}
+        if act in ('deck.settings', 'deck.brightness'):
+            if self.native_deck is None:
+                return {'ok': False, 'error': 'native_deck_unavailable'}
+            allowed = {k: params[k] for k in ('awake_brightness', 'idle_brightness', 'quiet_brightness', 'wallpaper_path', 'wallpaper_mode') if k in params}
+            if 'wallpaper_mode' in allowed:
+                wm = str(allowed['wallpaper_mode']).strip().lower()
+                if wm in ('auto', 'on', 'off'):
+                    self._deck_wallpaper_mode = wm
+                    shell.save(deck_wallpaper_mode=wm)
+            st_nd = self.native_deck.update_settings(**allowed)
+            return {'ok': True, 'action': 'deck.settings', 'native_deck': st_nd}
         if act in ('deck.wallpaper', 'wallpaper', 'deck.wallpaper_mode'):
             req_mode = str(params.get('mode') or '').strip().lower()
             order = ('auto', 'on', 'off')
@@ -1060,6 +1094,8 @@ class Screen:
                 if path == '/health': return self._json(screen.health())
                 if path == '/api/modules': return self._json(screen.get_modules())
                 if path == '/deck/state': return self._json(screen.deck_state())
+                if path == '/deck/settings':
+                    return self._json({'ok': True, 'native_deck': screen.native_deck.status() if screen.native_deck else {'owner': 'none'}})
                 if path == '/duplex/status': return self._json({'ok': True, **screen.host_duplex.status()})
                 if path == '/duplex/devices':
                     from jaeger_droid import list_coreaudio_devices
@@ -1422,6 +1458,8 @@ class Screen:
                         return self._json(out)
                     elif path == '/api/modules':
                         return self._json(screen.set_modules(body))
+                    elif path == '/deck/settings':
+                        return self._json(screen.deck_action('deck.settings', body))
                     elif path == '/deck/action':
                         return self._json(screen.deck_action(str(body.get('action') or ''), body.get('args') or {}))
                     elif path == '/shell/action': return self._json({'result': screen.actions.run(str(body.get('name')), body.get('arg'))})
