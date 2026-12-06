@@ -158,8 +158,8 @@ def test_native_duplex_detects_soft_desk_webcam_aec_speech() -> None:
         on_utterance=utterances.append,
     )
     t_axis = np.linspace(0, 0.02, 320, dtype=np.float32)
-    ambient = (0.0012 * np.sin(2 * np.pi * 100 * t_axis)).astype(np.float32)
-    soft_desk_speech = (0.011 * np.sin(2 * np.pi * 240 * t_axis)).astype(np.float32)  # ~0.0078 RMS
+    ambient = (0.002 * np.sin(2 * np.pi * 100 * t_axis)).astype(np.float32)
+    soft_desk_speech = (0.016 * np.sin(2 * np.pi * 240 * t_axis)).astype(np.float32)  # ~0.0113 RMS
 
     for i in range(15):
         duplex.process_mic_block(ambient, now=1.0 + i * 0.02)
@@ -170,3 +170,12 @@ def test_native_duplex_detects_soft_desk_webcam_aec_speech() -> None:
 
     assert len(utterances) == 1
     assert duplex.utterances_emitted == 1
+
+
+def test_host_duplex_filters_whisper_non_speech_hallucinations() -> None:
+    from jaeger_ai.interfaces.nexus.host_duplex import _clean_transcript_for_chat
+
+    assert _clean_transcript_for_chat("[BLANK_AUDIO]") == ""
+    assert _clean_transcript_for_chat("[INAUDIBLE] [chuckles]") == ""
+    assert _clean_transcript_for_chat("  (music) ... ") == ""
+    assert _clean_transcript_for_chat("[chuckles] Hey Jaeger, turn the desk light on.") == "Hey Jaeger, turn the desk light on."

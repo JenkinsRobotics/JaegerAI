@@ -327,9 +327,9 @@ class NativeFullDuplexAudio:
         else:
             env_vad = (os.environ.get("JAEGER_DUPLEX_VAD_THRESHOLD") or "").strip()
             try:
-                self.vad_threshold = max(0.0015, float(env_vad)) if env_vad else 0.0045
+                self.vad_threshold = max(0.002, float(env_vad)) if env_vad else 0.009
             except ValueError:
-                self.vad_threshold = 0.0045
+                self.vad_threshold = 0.009
 
         self._on_utterance = on_utterance
         self._on_partial = on_partial
@@ -720,8 +720,8 @@ class NativeFullDuplexAudio:
         self.last_rms = round(rms, 5)
         speaking_now = self.is_playing
         in_start_grace = speaking_now and (ts - self._tts_started_at) < self.tts_start_grace_s
-        base_thresh = max(self.vad_threshold, self._noise_floor * 2.4)
-        barge_thresh = max(self.vad_threshold * 4.0, self._noise_floor * 3.8)
+        base_thresh = max(self.vad_threshold, self._noise_floor * 3.0)
+        barge_thresh = max(self.vad_threshold * 3.2, self._noise_floor * 4.2)
         thresh = barge_thresh if speaking_now else base_thresh
 
         if not self._in_speech:

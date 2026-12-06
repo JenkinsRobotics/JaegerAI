@@ -769,29 +769,51 @@ class Screen:
             res = self.headlights.set_power(False, reason='stream_deck')
             return {**res, 'action': 'droid.headlights_off'}
         if act in ('droid.wake_ritual', 'wake_ritual', 'c3po_wake', 'droid.first_boot'):
-            import time as _t
-
             first_boot = bool(params.get('first_boot')) or act == 'droid.first_boot'
-            # Keep persisted module toggles synced with Wake Droid
+            with_camera = bool(params.get('with_camera')) or act == 'droid.first_boot'
+            st_now = self.deck_state()
+            estop = bool(st_now.get('estop_latched'))
+
+            # Default wake -> fast, clean Voice Chat Mode (camera/vision/watch stay off until toggled on)
             try:
-                self.bridge.gw.call(
-                    'POST',
-                    '/v1/system/modules',
-                    {'modules': {'voice_duplex': True, 'camera_gimbal': True, 'people_recognition': True}},
-                    timeout=3.0,
-                )
+                if with_camera:
+                    self.bridge.gw.call(
+                        'POST',
+                        '/v1/system/modules',
+                        {'modules': {'voice_duplex': True, 'camera_gimbal': True, 'people_recognition': True}},
+                        timeout=3.0,
+                    )
+                else:
+                    self.bridge.gw.call('POST', '/v1/system/modules', {'preset': 'voice'}, timeout=3.0)
             except Exception:  # noqa: BLE001
                 pass
+
+            # Turn physical Headlights ("I'm Live" lamp) ON if opted in and E-Stop is not latched
+            hl_res = None
             if self._is_module_enabled('headlights', default=False):
-                self.headlights.set_power(True, reason='droid.wake_ritual')
-            # 1. Start Apple hardware AEC full-duplex + warm Her-style rising harmonic swell
+                hl_res = self.headlights.set_power(True, reason='droid.wake_ritual', estop_latched=estop)
+
+            # Start native Apple hardware AEC full-duplex voice + warm chime
             duplex_res = self.host_duplex.start() if not self.host_duplex.running else self.host_duplex.status()
             self.host_duplex.play_wake_chime()
 
-            # 2. Lift gimbal from privacy park so the camera is live before scanning
-            code_w, wake_d = self.bridge.gw.call('POST', '/v1/droid/act', {'action': 'camera_on'}, timeout=6.0)
-
             custom_line = str(params.get('prompt') or '').strip()
+            if not with_camera:
+                line = custom_line or "Hey, I'm here. What's on your mind?"
+                spoken = self.host_duplex.speak_direct(line)
+                return {
+                    'ok': True,
+                    'action': 'droid.wake_ritual',
+                    'mode': 'voice_chat',
+                    'line': line,
+                    'spoken': spoken,
+                    'headlights': hl_res,
+                    'duplex': duplex_res,
+                }
+
+            import time as _t
+            # Optional full camera wake ritual (when explicitly requested via with_camera=True / first_boot)
+            code_w, wake_d = self.bridge.gw.call('POST', '/v1/droid/act', {'action': 'camera_on'}, timeout=6.0)
             if custom_line:
                 self.bridge.gw.call('POST', '/v1/droid/act', {'action': 'track_person', 'enabled': True}, timeout=4.0)
                 spoken = self.host_duplex.speak_direct(custom_line)
@@ -802,14 +824,12 @@ class Screen:
                     'line': custom_line,
                     'spoken': spoken,
                     'wake': wake_d,
+                    'headlights': hl_res,
                     'duplex': duplex_res,
                 }
 
-            # 3. Beat 1: short, grounded, present-in-the-room opening (zero filler/pitch)
             beat1 = "Hey... okay, I'm here. Give me a second to focus..."
             spoken_1 = self.host_duplex.speak_direct(beat1)
-
-            # 4. Real camera face search & multi-person identification (let gimbal finish un-parking first!)
             scan: dict = {'total_faces': 0, 'known_names': [], 'unknown_count': 0, 'faces': []}
             sweep_angles = [None, -18.0, 18.0, 0.0]
             for idx_pan, pan in enumerate(sweep_angles):
@@ -817,22 +837,16 @@ class Screen:
                     self.bridge.gw.call('POST', '/v1/droid/act', {'action': 'look_at', 'pan_deg': pan, 'tilt_deg': 2.0}, timeout=3.0)
                     _t.sleep(0.65)
                 else:
-                    # Wait ~1.05s for Insta360 Link 2 to physically lift from -85° privacy park to 0°
                     _t.sleep(1.05 if idx_pan == 0 else 0.45)
                 st_s, s_data = self.bridge.gw.call('POST', '/v1/droid/people/scan', {'center_on_primary': True}, timeout=5.0)
                 if st_s == 200 and isinstance(s_data, dict):
                     scan = s_data
                     if int(scan.get('total_faces') or 0) > 0:
                         break
-
-            # Enable active tracking once camera is up
             self.bridge.gw.call('POST', '/v1/droid/act', {'action': 'track_person', 'enabled': True}, timeout=4.0)
-
-            # 5. Beat 2: 100% grounded in what the camera actually detected & recognized
             total_faces = int(scan.get('total_faces') or 0)
             known_names = [str(n) for n in (scan.get('known_names') or []) if str(n).strip()]
             unknown_count = int(scan.get('unknown_count') or 0)
-
             if total_faces == 0:
                 beat2 = "Hmm... I'm looking around and I don't actually see anyone in frame yet. Where are you?"
             elif known_names and unknown_count == 0:
@@ -851,10 +865,8 @@ class Screen:
                 beat2 = "There you are. How are you doing?"
             else:
                 beat2 = f"There you all are — looks like {total_faces} of you in here. How are you doing? Who am I talking to first?"
-
             spoken_2 = self.host_duplex.speak_direct(beat2)
             full_line = f"{beat1} {beat2}"
-            # Sync Jaeger's spoken wake line + live room scan into the active chat session so turn 2 has real continuity!
             try:
                 sid = self.bridge.session or 'sess_jaeger_chat'
                 room_note = str(scan.get('summary') or '').strip()
@@ -884,6 +896,7 @@ class Screen:
                 'scan': scan,
                 'spoken': {'beat1': spoken_1, 'beat2': spoken_2},
                 'wake': wake_d,
+                'headlights': hl_res,
                 'duplex': duplex_res,
             }
         if act in ('droid.os1_calibration_start', 'os1_calibration'):

@@ -23,6 +23,18 @@ from typing import Any
 from jaeger_droid import CrossSensorSurpriseGate, NativeFullDuplexAudio, OwnVoiceGuard
 
 _CLAUSE_SPLIT_RE = re.compile(r'([\s\S]*?(?:[.!?](?=\s|$)|\n\n))([\s\S]*)')
+_WHISPER_NOISE_RE = re.compile(r'\[[^\]]*\]|\([^)]*\)')
+
+
+def _clean_transcript_for_chat(text: str) -> str:
+    """Drop Whisper non-speech tags ([BLANK_AUDIO], [INAUDIBLE], [chuckles], (music)) and tiny noise."""
+    cleaned = _WHISPER_NOISE_RE.sub(' ', text or '')
+    cleaned = re.sub(r'\s+', ' ', cleaned).strip()
+    # Require at least 2 alphanumeric chars so coughs/clicks/punctuation never trigger a LLM turn
+    alnum = [ch for ch in cleaned if ch.isalnum()]
+    if len(alnum) < 2:
+        return ''
+    return cleaned
 
 
 def _extract_clauses(buf: str, *, min_chars: int = 24) -> tuple[list[str], str]:
@@ -258,7 +270,7 @@ class HostFullDuplexController:
     def _handle_utterance(self, pcm16: bytes) -> None:
         try:
             b64 = base64.b64encode(pcm16).decode("ascii")
-            heard = self._screen.transcribe(b64).strip()
+            heard = _clean_transcript_for_chat(self._screen.transcribe(b64))
             if not heard or self._stop_ev.is_set():
                 return
             # Layer C: 3-way own-voice echo rejection
