@@ -35,14 +35,14 @@ def _resolve_base_url(explicit: str | None = None) -> str:
     env = os.environ.get("JAEGER_DECK_URL", "").strip()
     if env:
         return env.rstrip("/")
-    for candidate in ("http://127.0.0.1:8788", "http://127.0.0.1:8798"):
+    for candidate in ("http://127.0.0.1:8799", "http://127.0.0.1:8788", "http://127.0.0.1:8798"):
         try:
-            with urlopen(f"{candidate}/health", timeout=0.6) as resp:  # noqa: S310 - loopback
+            with urlopen(f"{candidate}/deck/state", timeout=0.6) as resp:  # noqa: S310 - loopback
                 if resp.status == 200:
                     return candidate
         except (URLError, OSError):
             continue
-    return "http://127.0.0.1:8788"
+    return "http://127.0.0.1:8799"
 
 
 def trigger_deck(action: str, *, base_url: str, extra: dict | None = None) -> dict:
