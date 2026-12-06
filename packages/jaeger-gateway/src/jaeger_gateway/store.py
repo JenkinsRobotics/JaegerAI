@@ -1015,6 +1015,8 @@ class GatewayStore:
         """Write the owner-chat handoff in the same transaction as job settlement."""
         verdict = str(result.get("verdict") or "")
         summary = str(result.get("error") or result.get("content") or "").strip()
+        if result.get("silent"):
+            return None
         if verdict in ("loop_halted", "cancelled") or status == "cancelled" or "repeated tool-call loop detected" in summary.lower():
             return None
         session_id = row["session_id"]
@@ -1065,7 +1067,14 @@ class GatewayStore:
         if cur.rowcount != 1:
             return None
         if status == "skipped" or (status == "done" and _is_complete_result(result)):
-            self._spawn_successor_locked(conn, row, completed_at=completed_at if completed_at is not None else now)
+            next_row = self._spawn_successor_locked(conn, row, completed_at=completed_at if completed_at is not None else now)
+            if next_row is not None and result.get("script_hash"):
+                next_meta = json.loads(next_row.get("metadata_json") or "{}")
+                next_meta["last_script_hash"] = str(result["script_hash"])
+                conn.execute(
+                    "UPDATE scheduled_jobs SET metadata_json = ? WHERE job_id = ?",
+                    (json.dumps(next_meta, default=str), next_row["job_id"]),
+                )
         delivery = self._job_delivery_locked(conn, row, status, result, now)
         if delivery is not None:
             result["delivery"] = {"kind": "owner_chat", "message_id": delivery["message_id"]}
@@ -2365,6 +2374,33 @@ class GatewayStore:
                 (series_id, session_id, now),
             )
 
+    @staticmethod
+    def _normalize_script_spec(script: Mapping[str, Any]) -> dict[str, Any]:
+        """Validate a zero-token script-only cron specification (no shell=True, bounded timeout)."""
+        if not isinstance(script, Mapping):
+            raise ValueError("script must be an object with argv")
+        raw_argv = script.get("argv")
+        if not isinstance(raw_argv, list) or not 1 <= len(raw_argv) <= 24:
+            raise ValueError("script.argv must be a list of 1-24 string arguments")
+        argv = [str(arg) for arg in raw_argv]
+        if any(not a.strip() or len(a) > 512 for a in argv):
+            raise ValueError("each script.argv token must be non-empty and <= 512 characters")
+        joined = " ".join(argv).lower()
+        for banned in ("rm -rf", "mkfs", "dd if=", "shutdown", "reboot", ":(){"):
+            if banned in joined:
+                raise ValueError(f"destructive command pattern rejected in script cron: {banned}")
+        wake_on = str(script.get("wake_on") or "nonzero").strip().lower()
+        if wake_on not in {"always", "nonzero", "changed", "nonempty"}:
+            raise ValueError("script.wake_on must be one of: always, nonzero, changed, nonempty")
+        timeout_s = float(script.get("timeout_s") if script.get("timeout_s") is not None else 15.0)
+        if not math.isfinite(timeout_s) or not 1.0 <= timeout_s <= 30.0:
+            raise ValueError("script.timeout_s must be between 1 and 30 seconds")
+        spec: dict[str, Any] = {"argv": argv, "wake_on": wake_on, "timeout_s": timeout_s}
+        escalate = script.get("escalate_prompt")
+        if escalate is not None and str(escalate).strip():
+            spec["escalate_prompt"] = str(escalate).strip()[:2000]
+        return spec
+
     def propose_scheduled_job(
         self,
         session_id: str,
@@ -2375,6 +2411,7 @@ class GatewayStore:
         cron_expr: str | None = None,
         completion: Mapping[str, Any] | None = None,
         missed_runs: Mapping[str, Any] | None = None,
+        script: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Persist an immutable scheduled job proposal for explicit owner approval."""
         if not isinstance(prompt, str) or not 1 <= len(prompt.strip()) <= 16000:
@@ -2409,6 +2446,8 @@ class GatewayStore:
             payload["completion"] = normalize_completion(completion)
         if missed_runs is not None:
             payload["missed_runs"] = _normalize_missed_runs(missed_runs, cron_expr=clean_cron)
+        if script is not None:
+            payload["script"] = self._normalize_script_spec(script)
         return self.create_approval(session_id, "schedule-proposal", json.dumps(payload))
 
     def get_approval(self, approval_id: str) -> dict[str, Any] | None:
@@ -2451,7 +2490,7 @@ class GatewayStore:
                         }
                     else:
                         meta = {}
-                    for field in ("completion", "missed_runs"):
+                    for field in ("completion", "missed_runs", "script"):
                         if field in payload:
                             meta[field] = payload[field]
                     self._insert_pending_job(

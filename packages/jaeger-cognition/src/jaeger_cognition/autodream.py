@@ -371,18 +371,42 @@ class AutoDreamEngine:
                 continue
             slug = f"autodream-workflow-{_slugify(bucket)}"
             with self._lock, self._connect() as conn:
-                exists = conn.execute(
-                    "SELECT 1 FROM autodream_proposals WHERE slug = ?",
-                    (slug,),
+                prior = conn.execute(
+                    """SELECT evidence_count, status FROM autodream_proposals
+                       WHERE slug = ? OR slug LIKE ?
+                       ORDER BY evidence_count DESC, created_at DESC LIMIT 1""",
+                    (slug, f"{slug}-v%"),
                 ).fetchone()
-            if exists:
+            # Iterative procedural skill refinement: once >= 2 additional verified runs
+            # accumulate after a prior proposal, draft a refined vN playbook instead of freezing forever.
+            version = 1
+            if prior is not None:
+                prior_count = int(prior["evidence_count"] or 0)
+                if count < prior_count + 2:
+                    continue
+                version = max(2, (count - prior_count) // 2 + 1)
+            prop_slug = slug if version == 1 else f"{slug}-v{version}"
+            with self._lock, self._connect() as conn:
+                dup = conn.execute(
+                    "SELECT 1 FROM autodream_proposals WHERE slug = ?",
+                    (prop_slug,),
+                ).fetchone()
+            if dup is not None:
                 continue
 
+            # Extract concrete ordered tool sequences mentioned in workflow reflections when available.
+            observed_tools: list[str] = []
+            for e in tag_groups[bucket][:6]:
+                for tok in re.findall(r"\b([a-z][a-z0-9]+_[a-z0-9_]+)\b", str(e.content or "")):
+                    if tok not in observed_tools:
+                        observed_tools.append(tok)
+            seq_line = " -> ".join(observed_tools[:8]) if observed_tools else bucket
             sample_lines = "\n".join(f"- {e.content[:200]}" for e in tag_groups[bucket][:5])
-            title = f"AutoDream Procedural Skill: {bucket.replace('_', ' ').replace('-', ' ').title()}"
+            suffix = "" if version == 1 else f" (v{version} Refinement)"
+            title = f"AutoDream Procedural Skill: {bucket.replace('_', ' ').replace('-', ' ').title()}{suffix}"
             content_md = (
                 "---\n"
-                f"name: {slug}\n"
+                f"name: {prop_slug}\n"
                 f"description: Crystallized procedural playbook from {count} verified {bucket} runs\n"
                 "tags:\n"
                 "  - autodream\n"
@@ -391,11 +415,13 @@ class AutoDreamEngine:
                 "---\n\n"
                 f"# {title}\n\n"
                 f"Crystallized automatically by AutoDream from **{count}** verified successful workflows using `{bucket}`.\n\n"
+                "## Verified Tool Sequence\n"
+                f"- Primary chain: `{seq_line}`\n\n"
                 "## Verified Playbook Evidence\n"
                 f"{sample_lines}\n\n"
                 "## Reusable Procedure\n"
                 "1. Inspect current workspace/device state before mutating.\n"
-                f"2. Apply the verified `{bucket}` sequence above (use background execution for long-running remote commands).\n"
+                f"2. Apply the verified `{seq_line}` sequence above (use background execution for long-running remote commands).\n"
                 "3. Verify the concrete output on disk/device before reporting completion.\n"
             )
             ok, dry_status = validate_skill_proposal(content_md)
@@ -403,13 +429,14 @@ class AutoDreamEngine:
                 continue
             pid = f"prop_{uuid.uuid4().hex[:10]}"
             now = time.time()
-            rationale = f"Crystallized from {count} verified multi-tool workflow runs using '{bucket}'."
+            kind = "workflow_skill" if version == 1 else "workflow_skill_refinement"
+            rationale = f"Crystallized from {count} verified multi-tool workflow runs using '{bucket}' (chain: {seq_line})."
             with self._lock, self._connect() as conn:
                 conn.execute(
                     """INSERT INTO autodream_proposals
                        (proposal_id, slug, kind, title, rationale, content_md, status, evidence_count, dry_run_status, created_at)
-                       VALUES (?, ?, 'workflow_skill', ?, ?, ?, 'pending', ?, ?, ?)""",
-                    (pid, slug, title, rationale, content_md, count, dry_status, now),
+                       VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)""",
+                    (pid, prop_slug, kind, title, rationale, content_md, count, dry_status, now),
                 )
             created += 1
         return created
