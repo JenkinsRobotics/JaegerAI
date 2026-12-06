@@ -17,7 +17,7 @@ def _ts_for_days_ago(days_ago: int, hour: int, minute: int) -> float:
 
 def test_heartbeat_compression_and_timeline_query(tmp_path: Path) -> None:
     store = RoutineLearningStore(tmp_path)
-    t0 = _ts_for_days_ago(0, 9, 0)
+    t0 = _ts_for_days_ago(1, 9, 0)
     first = store.record_heartbeat(source="macos_hid", kind="presence", label="active", timestamp=t0)
     second = store.record_heartbeat(source="macos_hid", kind="presence", label="active", timestamp=t0 + 120)
     assert first["merged"] is False

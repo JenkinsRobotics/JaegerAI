@@ -142,7 +142,11 @@ def create_gateway_app(
     droid_embodiment: Any = None,
     droid_actor: Callable[[str, Mapping[str, Any]], dict[str, Any]] | None = None,
     droid_looker: Callable[[str], dict[str, Any]] | None = None,
+    droid_object_identifier: Callable[[], dict[str, Any]] | None = None,
     live_vision_controller: Mapping[str, Callable[..., Any]] | None = None,
+    watch_along_controller: Mapping[str, Callable[..., Any]] | None = None,
+    people_controller: Mapping[str, Callable[..., Any]] | None = None,
+    calibration_controller: Mapping[str, Callable[..., Any]] | None = None,
     voice_presence: Any = None,
     vision_buffer: Any = None,
     memory_store: Any = None,
@@ -379,6 +383,145 @@ def create_gateway_app(
 
     async def main_chat_session(_request: web.Request) -> web.Response:
         return web.json_response({"ok": True, "session": store.main_chat_session()})
+
+    from .conversation_archive import ConversationArchive, MAX_ZIP
+    from zipfile import BadZipFile
+
+    archive_instance: ConversationArchive | None = None
+    archive_upload = asyncio.Lock()
+
+    def _conversation_archive() -> ConversationArchive:
+        nonlocal archive_instance
+        if archive_instance is None:
+            archive_instance = ConversationArchive(store)
+        return archive_instance
+
+    def _archive_guard(request: web.Request) -> web.Response | None:
+        origin = request.headers.get("Origin")
+        if (not _owner_local_only(request) or request.headers.get("X-Jaeger-Import") != "1"
+                or request.headers.get("Sec-Fetch-Site") == "cross-site"
+                or origin not in (None, f"{request.scheme}://{request.host}")):
+            return web.json_response({"ok": False, "error": "Import & Sync requires the local owner."}, status=403)
+        return None
+
+    async def conversation_upload(request: web.Request) -> web.Response:
+        guard = _archive_guard(request)
+        if guard is not None:
+            return guard
+        if request.content_type not in ("application/zip", "application/octet-stream"):
+            return web.json_response({"ok": False, "error": "Choose a ChatGPT export or a ZIP of selected Codex rollouts."}, status=415)
+        if request.content_length is not None and request.content_length > MAX_ZIP:
+            return web.json_response({"ok": False, "error": "ZIP exceeds the 512 MiB upload limit."}, status=413)
+        if archive_upload.locked():
+            return web.json_response({"ok": False, "error": "Another import is in progress."}, status=409)
+        async with archive_upload:
+            preview = request.match_info["operation"] == "preview"
+            try:
+                with tempfile.TemporaryDirectory(prefix="jaeger-chat-import-", dir=store.db_path.parent) as temp:
+                    path = Path(temp) / "export.zip"
+                    size = 0
+                    with path.open("wb") as target:
+                        async for chunk in request.content.iter_chunked(256 * 1024):
+                            size += len(chunk)
+                            if size > MAX_ZIP:
+                                return web.json_response({"ok": False, "error": "ZIP exceeds the 512 MiB upload limit."}, status=413)
+                            target.write(chunk)
+                    worker = asyncio.create_task(asyncio.to_thread(
+                        lambda: _conversation_archive().reconcile(path, preview=preview, expected_sha256=request.headers.get("X-Jaeger-Export-SHA256", ""))
+                    ))
+                    try:
+                        result = await asyncio.shield(worker)
+                    except asyncio.CancelledError:
+                        await asyncio.gather(worker, return_exceptions=True)
+                        raise
+            except (BadZipFile, ValueError, UnicodeError, RecursionError, NotImplementedError, RuntimeError) as exc:
+                message = str(exc) if isinstance(exc, ValueError) and type(exc) is ValueError else "Invalid, encrypted, or unsupported ZIP export."
+                return web.json_response({"ok": False, "error": message}, status=400)
+        if result["batch"] is not None:
+            _emit_global("conversation_archive.imported", {"batch": result["batch"], "provider": result["provider"], "added": result["added"], "revised": result["revised"]})
+        return web.json_response(result)
+
+    async def conversation_archive_read(request: web.Request) -> web.Response:
+        guard = _archive_guard(request)
+        if guard is not None:
+            return guard
+        action = request.match_info.get("action") or "search"
+        def read():
+            archive = _conversation_archive()
+            if action == "batches":
+                return {"batches": archive.batches()}
+            if action == "thread":
+                return archive.read(int(request.match_info["id"]), after=max(0, int(request.query.get("after", "0"))))
+            return {"results": archive.search(request.query.get("q", ""))}
+        try:
+            result = await asyncio.to_thread(read)
+        except ValueError:
+            return web.json_response({"ok": False, "error": "Invalid archive cursor."}, status=400)
+        return web.json_response({"ok": result is not None, **(result or {})}, status=200 if result is not None else 404,
+                                 headers={"Cache-Control": "no-store"})
+
+    async def conversation_attachment(request: web.Request) -> web.Response:
+        guard = _archive_guard(request)
+        if guard is not None:
+            return guard
+        row = await asyncio.to_thread(lambda: _conversation_archive().attachment(int(request.match_info["id"])))
+        if row is None:
+            return web.Response(status=404)
+        from urllib.parse import quote
+        return web.Response(body=row["data"], content_type="application/octet-stream", headers={
+            "Content-Disposition": "attachment; filename*=UTF-8''" + quote(row["name"], safe=""),
+            "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store",
+        })
+
+    async def conversation_rollback(request: web.Request) -> web.Response:
+        guard = _archive_guard(request)
+        if guard is not None:
+            return guard
+        if archive_upload.locked():
+            return web.json_response({"ok": False, "error": "An import is in progress."}, status=409)
+        async with archive_upload:
+            batch = int(request.match_info["id"])
+            removed = await asyncio.to_thread(lambda: _conversation_archive().rollback(batch))
+        if not removed:
+            return web.json_response({"ok": False, "error": "Only the latest import can be rolled back."}, status=409)
+        _emit_global("conversation_archive.rolled_back", {"batch": batch})
+        return web.json_response({"ok": True, "batch": batch})
+
+    async def conversation_remember(request: web.Request) -> web.Response:
+        guard = _archive_guard(request)
+        if guard is not None:
+            return guard
+        if memory_store is None:
+            return web.json_response({"ok": False, "error": "Memory store unavailable."}, status=501)
+        length = request.content_length or 0
+        if not 0 < length <= 16384:
+            return web.json_response({"ok": False, "error": "Invalid fact request size."}, status=413)
+        try:
+            body = json.loads(await request.content.readexactly(length))
+            label, value, category = (body[k].strip() for k in ("label", "value", "category"))
+            if body.get("confirmed") is not True or not 1 <= len(label) <= 80 or not 1 <= len(value) <= 2000:
+                raise ValueError
+            if category not in ("preference", "project_decision", "goal", "personal_context"):
+                raise ValueError
+        except (TypeError, KeyError, AttributeError, ValueError, asyncio.IncompleteReadError):
+            return web.json_response({"ok": False, "error": "Review and confirm a short fact, label, and category."}, status=400)
+        message = int(request.match_info["id"])
+
+        def save_fact():
+            archive = _conversation_archive()
+            with archive.store._lock:
+                source = archive.memory_source(message)
+                if source is None:
+                    return None
+                key = f"archive:{source['provider']}:{source['revision']}:{message}:{label}"
+                memory_store.remember(key, value, subject="user", category=category)
+                return key
+
+        key = await asyncio.to_thread(save_fact)
+        if key is None:
+            return web.json_response({"ok": False, "error": "The source is not an archived user message."}, status=404)
+        _emit_global("conversation_archive.memory_confirmed", {"message": message})
+        return web.json_response({"ok": True, "key": key}, status=201, headers={"Cache-Control": "no-store"})
 
     async def list_messages(request: web.Request) -> web.Response:
         sid = request.match_info["session_id"]
@@ -3234,6 +3377,94 @@ def create_gateway_app(
             return web.json_response({"ok": False, "error": "live vision unavailable"}, status=501)
         return web.json_response({"ok": True, "status": live_vision_controller["status"]()})
 
+    async def droid_people_list(_request: web.Request) -> web.Response:
+        if people_controller is None:
+            return web.json_response({"ok": False, "error": "people registry unavailable"}, status=501)
+        return web.json_response({
+            "ok": True,
+            "people": people_controller["list"](),
+            "last_scan": people_controller["last_scan"](),
+        })
+
+    async def droid_people_scan(request: web.Request) -> web.Response:
+        if people_controller is None:
+            return web.json_response({"ok": False, "error": "people registry unavailable"}, status=501)
+        body = await _optional_json_body(request)
+        res = await asyncio.to_thread(
+            people_controller["scan"],
+            center_on_primary=bool(body.get("center_on_primary", False)),
+        )
+        return web.json_response(dict(res), status=200 if res.get("ok") else 409)
+
+    async def droid_people_enroll(request: web.Request) -> web.Response:
+        if people_controller is None:
+            return web.json_response({"ok": False, "error": "people registry unavailable"}, status=501)
+        body = await _optional_json_body(request)
+        name = str(body.get("name") or "").strip()
+        if not name:
+            return web.json_response({"ok": False, "error": "name is required"}, status=400)
+        res = await asyncio.to_thread(
+            people_controller["enroll"],
+            name=name,
+            role=str(body.get("role") or "friend"),
+            notes=str(body.get("notes") or ""),
+            position=str(body.get("position") or "auto"),
+            face_slot=int(body["face_slot"]) if body.get("face_slot") is not None else None,
+            enroll_camera=bool(body.get("enroll_camera", True)),
+        )
+        return web.json_response(dict(res), status=200 if res.get("ok") else 409)
+
+    async def droid_people_delete(request: web.Request) -> web.Response:
+        if people_controller is None:
+            return web.json_response({"ok": False, "error": "people registry unavailable"}, status=501)
+        pid = str(request.match_info.get("person_id") or "").strip()
+        removed = bool(await asyncio.to_thread(people_controller["forget"], pid))
+        return web.json_response({"ok": removed, "person_id": pid}, status=200 if removed else 404)
+
+    async def droid_detections(_request: web.Request) -> web.Response:
+        if droid_embodiment is None or not hasattr(droid_embodiment, "latest_detections"):
+            return web.json_response({"ok": False, "faces": [], "objects": []}, status=501)
+        det = dict(await asyncio.to_thread(droid_embodiment.latest_detections))
+        return web.json_response({"ok": True, **det})
+
+    async def droid_identify_objects(_request: web.Request) -> web.Response:
+        if droid_object_identifier is None:
+            return web.json_response({"ok": False, "error": "object identification unavailable"}, status=501)
+        try:
+            res = await asyncio.to_thread(droid_object_identifier)
+            return web.json_response(dict(res))
+        except RuntimeError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=409)
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(exc)}, status=503)
+
+    async def record_session_message(request: web.Request) -> web.Response:
+        sid = str(request.match_info["session_id"]).strip()
+        body = await _optional_json_body(request)
+        role = str(body.get("role") or "assistant").strip().lower()
+        if role not in ("assistant", "system", "user"):
+            return web.json_response({"ok": False, "error": "invalid role"}, status=400)
+        content = str(body.get("content") or "").strip()
+        if not content:
+            return web.json_response({"ok": False, "error": "content required"}, status=400)
+        meta = body.get("metadata") if isinstance(body.get("metadata"), dict) else {}
+        if store.get_session(sid) is None:
+            store.create_session(session_id=sid)
+        msg_id = store.append_message(sid, role, content, metadata=meta)
+        return web.json_response({"ok": True, "id": msg_id, "session_id": sid, "role": role})
+
+    async def get_identity_calibration(_request: web.Request) -> web.Response:
+        if calibration_controller is None:
+            return web.json_response({"ok": False, "error": "calibration unavailable"}, status=501)
+        return web.json_response(dict(calibration_controller["get"]()))
+
+    async def post_identity_calibration(request: web.Request) -> web.Response:
+        if calibration_controller is None:
+            return web.json_response({"ok": False, "error": "calibration unavailable"}, status=501)
+        body = await _optional_json_body(request)
+        res = await asyncio.to_thread(calibration_controller["save"], body)
+        return web.json_response(dict(res))
+
     async def droid_live_vision_start(request: web.Request) -> web.Response:
         if live_vision_controller is None:
             return web.json_response({"ok": False, "error": "live vision unavailable"}, status=501)
@@ -3255,6 +3486,34 @@ def create_gateway_app(
             reason=str(body.get("reason") or "owner_request"),
         )
         return web.json_response(dict(res))
+
+    async def watch_status_route(_request: web.Request) -> web.Response:
+        if watch_along_controller is None:
+            return web.json_response({"ok": False, "error": "watch_along unavailable"}, status=501)
+        return web.json_response({"ok": True, **watch_along_controller["status"]()})
+
+    async def watch_media_segment_route(request: web.Request) -> web.Response:
+        if watch_along_controller is None:
+            return web.json_response({"ok": False, "error": "watch_along unavailable"}, status=501)
+        body = await _optional_json_body(request)
+        res = await asyncio.to_thread(watch_along_controller["ingest_media"], body)
+        return web.json_response(dict(res))
+
+    async def watch_room_check_route(request: web.Request) -> web.Response:
+        if watch_along_controller is None:
+            return web.json_response({"ok": False, "error": "watch_along unavailable"}, status=501)
+        body = await _optional_json_body(request)
+        res = await asyncio.to_thread(watch_along_controller["room_check"], body)
+        return web.json_response(dict(res))
+
+    async def watch_recall_route(request: web.Request) -> web.Response:
+        if watch_along_controller is None:
+            return web.json_response({"ok": False, "error": "watch_along unavailable"}, status=501)
+        body = await _optional_json_body(request)
+        q = str(body.get("question") or "").strip()
+        top_k = int(body.get("top_k") or 8)
+        res = await asyncio.to_thread(watch_along_controller["recall"], q, top_k=top_k)
+        return web.json_response({"ok": True, **res})
 
     async def droid_devices(request: web.Request) -> web.Response:
         if droid_embodiment is None:
@@ -3289,7 +3548,13 @@ def create_gateway_app(
             if not audio:
                 return web.json_response({"error": "No voice audio received."}, status=400)
             try:
-                result = await asyncio.to_thread(transcribe_clip, bytes(audio), enroll=request.query.get("enroll") == "1")
+                speaker_gate = request.query.get("speaker_gate", "1") != "0"
+                result = await asyncio.to_thread(
+                    transcribe_clip,
+                    bytes(audio),
+                    enroll=request.query.get("enroll") == "1",
+                    require_speaker_gate=speaker_gate,
+                )
             except RuntimeError as exc:
                 return web.json_response({"error": str(exc)}, status=422)
             if isinstance(result, dict) and "intent" not in result:
@@ -3797,12 +4062,19 @@ def create_gateway_app(
     app.router.add_post("/v1/chat/session", main_chat_session)
     app.router.add_get("/v1/chat/topics", chat_topics)
     app.router.add_get("/v1/chat/search", chat_search)
+    app.router.add_post(r"/v1/conversation-archive/{operation:preview|import}", conversation_upload)
+    app.router.add_get(r"/v1/conversation-archive/{action:search|batches}", conversation_archive_read)
+    app.router.add_get(r"/v1/conversation-archive/{action:thread}/{id:\d+}", conversation_archive_read)
+    app.router.add_get(r"/v1/conversation-archive/attachment/{id:\d+}", conversation_attachment)
+    app.router.add_post(r"/v1/conversation-archive/memory/{id:\d+}", conversation_remember)
+    app.router.add_delete(r"/v1/conversation-archive/batches/{id:\d+}", conversation_rollback)
     app.router.add_get("/v1/sessions", list_sessions)
     app.router.add_post("/v1/sessions", create_session)
     app.router.add_delete("/v1/sessions/{session_id}", delete_session)
     app.router.add_post("/v1/sessions/{session_id}/reset", reset_session)
     app.router.add_patch("/v1/sessions/{session_id}", rename_session)
     app.router.add_get("/v1/sessions/{session_id}/messages", list_messages)
+    app.router.add_post("/v1/sessions/{session_id}/messages", record_session_message)
     app.router.add_get("/v1/sessions/{session_id}/checkpoints", get_checkpoints)
     app.router.add_post("/v1/sessions/{session_id}/checkpoints/sync", sync_checkpoints)
     app.router.add_post("/v1/sessions/{session_id}/checkpoints/pin", pin_checkpoint)
@@ -4086,9 +4358,21 @@ def create_gateway_app(
     app.router.add_post("/v1/droid/wake", droid_wake)
     app.router.add_post("/v1/droid/act", droid_act_route)
     app.router.add_post("/v1/droid/look", droid_look_route)
+    app.router.add_get("/v1/droid/people", droid_people_list)
+    app.router.add_get("/v1/droid/detections", droid_detections)
+    app.router.add_post("/v1/droid/identify-objects", droid_identify_objects)
+    app.router.add_post("/v1/droid/people/scan", droid_people_scan)
+    app.router.add_post("/v1/droid/people/enroll", droid_people_enroll)
+    app.router.add_delete("/v1/droid/people/{person_id}", droid_people_delete)
+    app.router.add_get("/v1/identity/calibration", get_identity_calibration)
+    app.router.add_post("/v1/identity/calibration", post_identity_calibration)
     app.router.add_get("/v1/droid/live-vision", droid_live_vision_status)
     app.router.add_post("/v1/droid/live-vision/start", droid_live_vision_start)
     app.router.add_post("/v1/droid/live-vision/stop", droid_live_vision_stop)
+    app.router.add_get("/v1/watch/status", watch_status_route)
+    app.router.add_post("/v1/watch/media-segment", watch_media_segment_route)
+    app.router.add_post("/v1/watch/room-check", watch_room_check_route)
+    app.router.add_post("/v1/watch/recall", watch_recall_route)
     app.router.add_get("/v1/droid/devices", droid_devices)
     app.router.add_post("/v1/droid/capture", droid_capture)
     app.router.add_post("/v1/droid/transcribe", droid_transcribe)

@@ -97,6 +97,12 @@ from .providers import (
     is_cloud_model_id,
 )
 from .reasoning_tags import remove_reasoning_content, replace_reasoning_tags
+from .llama_server import (
+    WarmLlamaServer,
+    WarmLlamaServerModel,
+    default_gemma4_paths,
+    default_llama_server_bin,
+)
 from .roundtable import (
     ModelRoundtable,
     ParticipantResponse,
@@ -158,6 +164,10 @@ __all__ = [
     "ReplayScorer",
     "ResponseFold",
     "RouteDecision",
+    "WarmLlamaServer",
+    "WarmLlamaServerModel",
+    "default_gemma4_paths",
+    "default_llama_server_bin",
     "ScoreAnswer",
     "RiskFlagSpec",
     "RoundtableParticipant",

@@ -27,7 +27,7 @@ import time
 from typing import Any
 from urllib.request import Request, urlopen
 
-from .camera import RollingFrameBuffer
+from .camera import CameraFrame, RollingFrameBuffer
 
 DEFAULT_VISION_MODEL = "qwen3-vl:8b-instruct"
 DEFAULT_PROMPT = (
@@ -66,6 +66,7 @@ class CameraStream:
             if self._proc is not None and self._proc.poll() is None:
                 return True
             self._stop.clear()
+            self._latest_frame, self._latest_at = None, 0.0
             cmd = [
                 ffmpeg, "-hide_banner", "-loglevel", "error",
                 "-f", "avfoundation", "-framerate", "30", "-video_size", "1280x720",
@@ -97,7 +98,7 @@ class CameraStream:
         buf = bytearray()
         max_buf = 2 * 1024 * 1024
         while not self._stop.is_set():
-            chunk = proc.stdout.read(16_384)
+            chunk = proc.stdout.read1(16_384)
             if not chunk:
                 break
             buf.extend(chunk)
@@ -118,16 +119,23 @@ class CameraStream:
                 frame = bytes(buf[: eoi + 2])
                 del buf[: eoi + 2]
                 with self._lock:
+                    if self._proc is not proc or self._stop.is_set():
+                        return
                     self._latest_frame = frame
                     self._latest_at = time.time()
 
     def latest(self, *, wait_s: float = 2.0) -> bytes | None:
+        result = self.latest_sample(wait_s=wait_s)
+        return result[0] if result else None
+
+    def latest_sample(self, *, wait_s: float = 2.0, after: float = 0,
+                      max_age_s: float = float("inf")) -> tuple[bytes, float] | None:
         deadline = time.monotonic() + max(0.0, wait_s)
         while True:
             with self._lock:
-                frame = self._latest_frame
-            if frame is not None:
-                return frame
+                frame, captured_at = self._latest_frame, self._latest_at
+            if not self._stop.is_set() and frame is not None and captured_at > after and time.time() - captured_at <= max_age_s:
+                return frame, captured_at
             if time.monotonic() >= deadline or self._stop.is_set():
                 return None
             time.sleep(0.05)
@@ -137,6 +145,7 @@ class CameraStream:
         with self._lock:
             proc = self._proc
             self._proc = None
+            self._latest_frame, self._latest_at = None, 0.0
             thread = self._thread
             self._thread = None
         if proc is not None:
@@ -233,7 +242,9 @@ class LiveVisionReasoner:
         buffer: RollingFrameBuffer,
         publish: Publisher,
         capture_fn: Callable[[], bytes | None] | None = None,
-        describe_fn: Callable[[bytes], str] | None = None,
+        describe_fn: Callable[[bytes], str | None] | None = None,
+        frame_fn: Callable[[], CameraFrame | None] | None = None,
+        scene_gate: Callable[[bytes], bool] | None = None,
         model: str = DEFAULT_VISION_MODEL,
         prompt: str = DEFAULT_PROMPT,
         poll_interval_s: float = 0.5,
@@ -245,6 +256,8 @@ class LiveVisionReasoner:
         self._buffer = buffer
         self._publish = publish
         self._capture_fn = capture_fn
+        self._frame_fn = frame_fn
+        self._scene_gate = scene_gate
         self._model = model
         self._custom_describe = describe_fn is not None
         self._describe_fn = describe_fn or (
@@ -280,10 +293,12 @@ class LiveVisionReasoner:
         with self._lock:
             if self._running:
                 return self.status()
+            if self._thread is not None and self._thread.is_alive():
+                raise RuntimeError("Previous live vision inference is still stopping")
             self._stop.clear()
             self._running = True
             self._started_at = self._clock()
-            if self._capture_fn is None:
+            if self._capture_fn is None and self._frame_fn is None:
                 # Only open a dedicated CameraStream when another live consumer (e.g. Droid MJPEG preview)
                 # is not already feeding fresh frames into the shared RollingFrameBuffer.
                 latest = self._buffer.latest_frame()
@@ -354,33 +369,56 @@ class LiveVisionReasoner:
                 self._stop.wait(self._poll_interval_s)
                 continue
             try:
-                raw = self._grab_frame(device_index)
+                frame = self._frame_fn() if self._frame_fn is not None else None
+                raw = frame.raw_bytes if frame is not None else (
+                    self._grab_frame(device_index) if self._frame_fn is None else None)
             except Exception as exc:  # noqa: BLE001
                 raw = None
+                frame = None
                 self._note_error(f"capture: {exc}")
             if raw is None:
                 self._note_error("capture returned no frame")
                 self._stop.wait(self._poll_interval_s)
                 continue
-            frame = self._buffer.push_frame(raw, source=f"host_cam:{device_index}")
+            if frame is None:
+                frame = self._buffer.push_frame(raw, source=f"host_cam:{device_index}")
             with self._lock:
-                self._frames_seen += 1
-                self._last_frame_id = frame.frame_id
+                if frame.frame_id == self._last_frame_id:
+                    duplicate = True
+                else:
+                    duplicate = False
+                    self._frames_seen += 1
+                    self._last_frame_id = frame.frame_id
+            if duplicate:
+                self._stop.wait(self._poll_interval_s)
+                continue
             now = self._clock()
             scene_gate = (
                 self._labels_emitted == 0
                 or frame.scene_changed
                 or (now - self._last_label_at) >= self._min_scene_gap_s
             )
+            if self._scene_gate is not None:
+                try:
+                    scene_gate = self._scene_gate(raw)
+                except Exception as exc:  # noqa: BLE001
+                    self._note_error(f"scene gate: {exc}")
+                    scene_gate = False
             if not scene_gate:
                 self._stop.wait(self._poll_interval_s)
                 continue
             try:
-                label = self._describe_fn(raw)[: self._max_label_len]
+                label = self._describe_fn(raw)
             except Exception as exc:  # noqa: BLE001
                 self._note_error(f"describe: {exc}")
                 self._stop.wait(self._poll_interval_s)
                 continue
+            if self._stop.is_set():
+                break
+            if not label or (self._estop_check is not None and self._estop_check()):
+                self._stop.wait(self._poll_interval_s)
+                continue
+            label = label[: self._max_label_len]
             with self._lock:
                 self._last_label_at = now
                 self._labels_emitted += 1

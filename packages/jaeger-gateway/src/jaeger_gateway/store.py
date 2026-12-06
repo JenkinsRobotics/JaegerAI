@@ -1319,6 +1319,73 @@ class GatewayStore:
             for r in rows
         ]
 
+    def list_sessions_with_counts(self, *, limit: int = 200) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """SELECT s.session_id, s.title, s.workspace, s.status, s.metadata_json,
+                          s.created_at, s.updated_at, COUNT(m.id) AS message_count
+                   FROM sessions s
+                   LEFT JOIN messages m ON m.session_id = s.session_id
+                   GROUP BY s.session_id
+                   ORDER BY s.updated_at DESC
+                   LIMIT ?""",
+                (max(1, min(500, int(limit))),),
+            ).fetchall()
+        return [
+            {
+                "session_id": r["session_id"],
+                "title": r["title"],
+                "workspace": r["workspace"],
+                "status": r["status"],
+                "message_count": int(r["message_count"] or 0),
+                "metadata": json.loads(r["metadata_json"] or "{}"),
+                "created_at": r["created_at"],
+                "updated_at": r["updated_at"],
+            }
+            for r in rows
+        ]
+
+    def delete_session(self, session_id: str) -> bool:
+        sid = (session_id or "").strip()
+        if not sid:
+            return False
+        with self._lock, self._connect() as conn:
+            try:
+                conn.execute("DELETE FROM messages_fts WHERE session_id = ?", (sid,))
+            except sqlite3.OperationalError:
+                pass
+            conn.execute("DELETE FROM messages WHERE session_id = ?", (sid,))
+            cur = conn.execute("DELETE FROM sessions WHERE session_id = ?", (sid,))
+            return cur.rowcount > 0
+
+    def prune_abandoned_sessions(
+        self,
+        *,
+        max_empty_age_s: float = 3600.0,
+        max_oneshot_job_age_s: float = 7 * 86400.0,
+    ) -> list[str]:
+        """Automatically prune abandoned empty drafts and week-old one-shot job logs (never touches primary/real chats)."""
+        now = time.time()
+        protected = {"sess_jaeger_chat", "sess_jaeger_agents", "sess_jaeger_test"}
+        generic_titles = {"", "new session", "new chat", "new conversation"}
+        pruned: list[str] = []
+        rows = self.list_sessions_with_counts(limit=500)
+        for r in rows:
+            sid = str(r["session_id"] or "")
+            if sid in protected or sid.startswith(("sess_bot_", "sess_job_series_")):
+                continue
+            if str(r.get("status") or "") == "running":
+                continue
+            age = now - float(r.get("updated_at") or now)
+            cnt = int(r.get("message_count") or 0)
+            title_low = str(r.get("title") or "").strip().lower()
+            is_abandoned_empty = cnt == 0 and title_low in generic_titles and age >= max_empty_age_s
+            is_old_oneshot_job = sid.startswith("sess_job_job_") and age >= max_oneshot_job_age_s
+            if is_abandoned_empty or is_old_oneshot_job:
+                if self.delete_session(sid):
+                    pruned.append(sid)
+        return pruned
+
     def set_session_status(self, session_id: str, status: str) -> None:
         with self._lock, self._connect() as conn:
             conn.execute(
@@ -1894,6 +1961,17 @@ class GatewayStore:
                 (session_id, role, content, json.dumps(dict(metadata or {}), default=str), now),
             )
             conn.execute("UPDATE sessions SET updated_at = ? WHERE session_id = ?", (now, session_id))
+            # Auto-title generic focus sessions from the first real user prompt so "New chat" rows never pile up
+            if role == "user" and session_id not in {"sess_jaeger_chat", "sess_jaeger_agents", "sess_jaeger_test"} and not session_id.startswith(("sess_bot_", "sess_job_")):
+                srow = conn.execute("SELECT title FROM sessions WHERE session_id = ?", (session_id,)).fetchone()
+                cur_title = str(srow["title"] or "").strip().lower() if srow is not None else ""
+                if cur_title in {"", "new session", "new chat", "new conversation"}:
+                    clean_line = " ".join(str(content or "").strip().split())
+                    if clean_line.startswith("[In character:") and "]" in clean_line:
+                        clean_line = clean_line.split("]", 1)[1].strip()
+                    auto_title = clean_line[:52].rstrip(" ,;:-")
+                    if auto_title:
+                        conn.execute("UPDATE sessions SET title = ? WHERE session_id = ?", (auto_title, session_id))
             return int(cur.lastrowid or 0)
 
     @staticmethod
@@ -2212,6 +2290,13 @@ class GatewayStore:
                         if parts:
                             metadata["presentation"] = parts
             return items
+
+    def find_dispatch_receipt(self, session_id: str, request_id: str) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute("""SELECT content, metadata_json FROM messages
+                WHERE session_id=? AND role='user' AND json_extract(metadata_json, '$.dispatch_request_id')=?
+                ORDER BY id DESC LIMIT 1""", (session_id, request_id)).fetchone()
+        return {"content": row["content"], "metadata": json.loads(row["metadata_json"])} if row else None
 
     def admit_request(
         self,

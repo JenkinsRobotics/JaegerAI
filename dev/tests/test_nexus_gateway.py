@@ -44,7 +44,7 @@ def test_stop_uses_gateway_without_emitting_premature_done(cancelled):
     bridge.ready, bridge.session = True, 'example'
     assert bridge.send({'op': 'interrupt'})['cancelled'] is cancelled
     assert events.empty()
-    assert translate('run.cancelled', {}) == [{'event': 'done'}]
+    assert translate('run.cancelled', {}) == [{'event': 'status', 'text': 'Stopped'}, {'event': 'done'}]
 
 
 def test_stop_exposes_gateway_refusal():

@@ -20,6 +20,7 @@ Invariants enforced transactionally in SQLite WAL:
 from __future__ import annotations
 
 import json
+import hashlib
 import sqlite3
 import threading
 import time
@@ -108,6 +109,7 @@ class AssignmentRecord:
     board_item_id: str = ""
     goal_id: str = ""
     agent_id: str = ""
+    queue_after: str = ""
     created_at: float = 0.0
     updated_at: float = 0.0
     started_at: float | None = None
@@ -148,6 +150,7 @@ def _row_to_record(row: sqlite3.Row) -> AssignmentRecord:
         board_item_id=str(row["board_item_id"]),
         goal_id=str(row["goal_id"]),
         agent_id=str(row["agent_id"]),
+        queue_after=str(row["queue_after"]),
         created_at=float(row["created_at"]),
         updated_at=float(row["updated_at"]),
         started_at=float(row["started_at"]) if row["started_at"] is not None else None,
@@ -258,6 +261,9 @@ class AssignmentRuntime:
             )
             if "required_for_parent" not in {r["name"] for r in conn.execute("PRAGMA table_info(assignments)")}:
                 conn.execute("ALTER TABLE assignments ADD COLUMN required_for_parent INTEGER")
+            if "queue_after" not in {r["name"] for r in conn.execute("PRAGMA table_info(assignments)")}:
+                conn.execute("ALTER TABLE assignments ADD COLUMN queue_after TEXT NOT NULL DEFAULT ''")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_assignments_dispatch_queue ON assignments(requester, assignee, created_at)")
 
     def _emit_event(self, conn: sqlite3.Connection, assignment_id: str, event: str, detail: str = "") -> None:
         conn.execute(
@@ -288,6 +294,8 @@ class AssignmentRuntime:
         rework: bool = False,
         required_for_parent: bool | None = None,
         check_back_id: str = "",
+        dispatch_request_id: str = "",
+        queue_after: str = "",
     ) -> dict[str, Any]:
         """Enqueue a new assignment. Returns a typed result dict (invariant I10: never throws into a turn)."""
         clean_assignee = str(assignee or "").strip()
@@ -312,6 +320,31 @@ class AssignmentRuntime:
 
         now = time.time()
         with self._lock, self._connect() as conn:
+            if dispatch_request_id:
+                if parent_id or origin != "person" or not requester or len(dispatch_request_id) > 128:
+                    return {"ok": False, "error": "Invalid Dispatch request identity."}
+                stable = hashlib.sha256(f"{requester}\0{clean_assignee}\0{dispatch_request_id}".encode()).hexdigest()[:32]
+                aid = f"as_dispatch_{stable}"
+                existing = conn.execute("SELECT * FROM assignments WHERE assignment_id = ?", (aid,)).fetchone()
+                if existing:
+                    if (existing["brief"], existing["mode"]) != (clean_brief, clean_mode):
+                        return {"ok": False, "error": "Request ID already used for different work."}
+                    return {"ok": True, "deduped": True, "assignment": _row_to_record(existing).to_dict()}
+                active = conn.execute(
+                    """SELECT * FROM assignments WHERE requester=? AND assignee=?
+                       AND status NOT IN ('completed','failed','cancelled') ORDER BY created_at DESC LIMIT 1""",
+                    (requester, clean_assignee),
+                ).fetchone()
+                if queue_after:
+                    target = conn.execute("SELECT requester,assignee FROM assignments WHERE assignment_id=?", (queue_after,)).fetchone()
+                    if target is None or (target["requester"], target["assignee"]) != (requester, clean_assignee):
+                        return {"ok": False, "error": "Queue target is not in this Dispatch conversation."}
+                    if active is not None:
+                        queue_after = str(active["assignment_id"])
+                elif active is not None:
+                    return {"ok": False, "error": "Work is already active in this conversation. Queue or steer it."}
+            elif queue_after:
+                return {"ok": False, "error": "Queue requires a Dispatch request identity."}
             depth = 0
             root_id = ""
             if parent_id:
@@ -345,7 +378,8 @@ class AssignmentRuntime:
                             "assignment": existing.to_dict() if existing else {"assignment_id": str(dup["assignment_id"])},
                         }
 
-            aid = f"as_{check_back_id}" if check_back_id else f"as_{uuid.uuid4().hex[:10]}"
+            if not dispatch_request_id:
+                aid = f"as_{check_back_id}" if check_back_id else f"as_{uuid.uuid4().hex[:10]}"
             if check_back_id:
                 existing = conn.execute("SELECT * FROM assignments WHERE assignment_id = ?", (aid,)).fetchone()
                 if existing is not None:
@@ -355,8 +389,8 @@ class AssignmentRuntime:
             conn.execute(
                 """INSERT INTO assignments(
                        assignment_id, root_id, parent_id, depth, origin, requester, assignee,
-                       title, brief, mode, reply, required_for_parent, status, board_item_id, goal_id, created_at, updated_at
-                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?)""",
+                       title, brief, mode, reply, required_for_parent, status, board_item_id, goal_id, created_at, updated_at, queue_after
+                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)""",
                 (
                     aid,
                     root_id,
@@ -374,6 +408,7 @@ class AssignmentRuntime:
                     str(goal_id or "")[:80],
                     now,
                     now,
+                    queue_after,
                 ),
             )
             self._emit_event(conn, aid, "enqueued", f"assignee={clean_assignee} mode={clean_mode}")
@@ -391,6 +426,10 @@ class AssignmentRuntime:
                 return None
             if str(row["status"]) not in ("queued", "resume"):
                 return _row_to_record(row)
+            if row["queue_after"]:
+                previous = conn.execute("SELECT status FROM assignments WHERE assignment_id=?", (row["queue_after"],)).fetchone()
+                if previous is None or previous["status"] not in ASSIGNMENT_TERMINAL_STATES:
+                    return _row_to_record(row)
             started_at = float(row["started_at"]) if row["started_at"] is not None else now
             conn.execute(
                 """UPDATE assignments
@@ -1000,6 +1039,8 @@ class AssignmentRuntime:
         parent_id: str | None = None,
         board_item_id: str | None = None,
         limit: int = 40,
+        requester: str | None = None,
+        ready_only: bool = False,
     ) -> list[AssignmentRecord]:
         clauses: list[str] = []
         params: list[Any] = []
@@ -1021,11 +1062,18 @@ class AssignmentRuntime:
         if board_item_id is not None:
             clauses.append("board_item_id = ?")
             params.append(board_item_id)
+        if requester is not None:
+            clauses.append("requester = ?")
+            params.append(requester)
+        if ready_only:
+            clauses.append("""(queue_after='' OR EXISTS (SELECT 1 FROM assignments predecessor
+                WHERE predecessor.assignment_id=assignments.queue_after
+                AND predecessor.status IN ('completed','failed','cancelled')))""")
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         params.append(max(1, min(int(limit), 200)))
         with self._lock, self._connect() as conn:
             rows = conn.execute(
-                f"SELECT * FROM assignments {where} ORDER BY updated_at DESC LIMIT ?",
+                f"SELECT * FROM assignments {where} ORDER BY {'created_at ASC' if ready_only else 'updated_at DESC'} LIMIT ?",
                 params,
             ).fetchall()
         return [_row_to_record(r) for r in rows]

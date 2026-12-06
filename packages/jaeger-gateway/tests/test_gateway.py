@@ -704,7 +704,7 @@ async def test_droid_status_sleep_wake_estop_and_transcribe_routes(
             # /v1/droid/transcribe surfaces sleep intent only for real sleep commands
             monkeypatch.setattr(
                 "jaeger_gateway.server.transcribe_clip",
-                lambda _audio, enroll=False: {"transcript": "Jaeger, go to sleep"},
+                lambda _audio, enroll=False, require_speaker_gate=True: {"transcript": "Jaeger, go to sleep"},
             )
             tr_sleep = await client.post("/v1/droid/transcribe", data=b"fake-audio")
             assert tr_sleep.status == 200
@@ -712,7 +712,7 @@ async def test_droid_status_sleep_wake_estop_and_transcribe_routes(
 
             monkeypatch.setattr(
                 "jaeger_gateway.server.transcribe_clip",
-                lambda _audio, enroll=False: {"transcript": "why do humans go to sleep?"},
+                lambda _audio, enroll=False, require_speaker_gate=True: {"transcript": "why do humans go to sleep?"},
             )
             tr_q = await client.post("/v1/droid/transcribe", data=b"fake-audio")
             assert tr_q.status == 200

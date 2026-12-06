@@ -50,7 +50,12 @@ def detect_voice_intent(transcript: str) -> str | None:
     return None
 
 
-def transcribe_clip(audio: bytes, *, enroll: bool = False) -> dict[str, str]:
+def transcribe_clip(
+    audio: bytes,
+    *,
+    enroll: bool = False,
+    require_speaker_gate: bool = True,
+) -> dict[str, str]:
     from .speaker_gate import verify_voice
     from .sound_gate import background_label
     ffmpeg = shutil.which("ffmpeg")
@@ -71,11 +76,14 @@ def transcribe_clip(audio: bytes, *, enroll: bool = False) -> dict[str, str]:
             background = background_label(wav)
             if background:
                 return {"transcript": "", "notice": f"Background audio detected ({background}). Clip held locally."}
-            decision = verify_voice(wav, enroll)
-            if decision:
-                return {"transcript": "", "notice": decision}
+            gate_env = os.environ.get("JAEGER_DROID_SPEAKER_GATE", "1").strip().lower() not in ("0", "false", "no")
+            if require_speaker_gate and gate_env:
+                decision = verify_voice(wav, enroll)
+                if decision:
+                    return {"transcript": "", "notice": decision}
+            whisper_cmd = [whisper, "-m", str(model), "-f", str(wav), "-nt", "-t", "4", "-ng", "-oj", "-of", str(report)]
             subprocess.run(
-                [whisper, "-m", str(model), "-f", str(wav), "-nt", "-t", "2", "-ng", "-oj", "-of", str(report)],
+                whisper_cmd,
                 capture_output=True, check=True, timeout=30,
             )
             segments = json.loads(report.with_suffix(".json").read_text())["transcription"]

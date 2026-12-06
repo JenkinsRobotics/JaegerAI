@@ -30,6 +30,10 @@ UVC_ARCSEC_PER_DEG: int = 3600
 
 def _resolve_droid_ptz() -> str | None:
     """Resolve the local `droid-ptz` UVC gimbal CLI if installed and executable."""
+    external = os.environ.get("JAEGER_DROID_PTZ_BIN", "").strip()
+    if external:
+        path = Path(external).expanduser()
+        return str(path) if path.is_absolute() and path.is_file() and os.access(path, os.X_OK) else None
     env_state = (os.environ.get("JAEGER_STATE_DIR") or "").strip()
     state_dir = Path(env_state).expanduser() if env_state else (Path.home() / ".jaeger")
     candidate = state_dir / "droid" / "bin" / "droid-ptz"
@@ -138,15 +142,31 @@ class HostDroidEmbodiment:
         on_reflex_event: Callable[[str, Mapping[str, Any]], None] | None = None,
         auto_park_enabled: bool = True,
         idle_park_s: float = 600.0,
+        camera_stream_factory: Callable[[], Any] | None = None,
+        people_registry: Any = None,
     ) -> None:
         self._lock = threading.RLock()
         self._vision = vision_buffer
         self._world = world_model
+        self._people_registry = people_registry
+        self._latest_detections: dict[str, Any] = {
+            "ts": 0.0,
+            "frame_size": [0, 0],
+            "object_detector_ready": False,
+            "faces": [],
+            "objects": [],
+            "semantic_ts": 0.0,
+            "semantic_scene": "",
+            "semantic_objects": [],
+        }
+        self._overlay_singleton: Any = None
         self._estop_latched = False
         self._estop_reason = ""
         self._paused = False
         self._sleeping = False
         self._active_stream_proc: asyncio.subprocess.Process | None = None
+        self._camera_stream_factory = camera_stream_factory
+        self._shared_camera: Any = None
         self._pose = {"pan_deg": 0.0, "tilt_deg": 0.0, "zoom": 1.0, "tracking": False}
         self._scanning = False
         self._last_dispatched_zoom = 1.0
@@ -186,6 +206,48 @@ class HostDroidEmbodiment:
                 self._sleeping = False
         return pose
 
+    def latest_detections(self) -> dict[str, Any]:
+        with self._lock:
+            snap = dict(self._latest_detections)
+            awake = not self._sleeping and not self._estop_latched
+            stale = (time.time() - float(snap.get("ts") or 0.0)) > 2.5
+        if awake and stale:
+            sample = self.shared_camera_sample()
+            if sample is not None and sample[0]:
+                try:
+                    if self._overlay_singleton is None:
+                        from .person_overlay import PersonOverlay
+                        self._overlay_singleton = PersonOverlay(
+                            people_registry=self._people_registry,
+                            on_detections=self._update_detections,
+                            semantic_getter=self._semantic_snapshot,
+                        )
+                    self._overlay_singleton.render(sample[0])
+                    with self._lock:
+                        snap = dict(self._latest_detections)
+                except Exception:  # noqa: BLE001
+                    pass
+        return snap
+
+    def _semantic_snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "semantic_ts": self._latest_detections.get("semantic_ts", 0.0),
+                "semantic_scene": self._latest_detections.get("semantic_scene", ""),
+                "semantic_objects": list(self._latest_detections.get("semantic_objects") or []),
+            }
+
+    def update_semantic_objects(self, *, scene: str = "", objects: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+        with self._lock:
+            self._latest_detections["semantic_ts"] = round(time.time(), 3)
+            self._latest_detections["semantic_scene"] = str(scene or "")[:400]
+            self._latest_detections["semantic_objects"] = list(objects or [])[:12]
+            return dict(self._latest_detections)
+
+    def _update_detections(self, snap: dict[str, Any]) -> None:
+        with self._lock:
+            self._latest_detections.update(snap)
+
     def _voice_enrolled(self) -> bool:
         env_state = (os.environ.get("JAEGER_STATE_DIR") or "").strip()
         state_dir = Path(env_state).expanduser() if env_state else (Path.home() / ".jaeger")
@@ -215,6 +277,9 @@ class HostDroidEmbodiment:
         self._dispatch_gimbal_hw(pan=new_pan, tilt=new_tilt, zoom=zoom)
 
     def _kill_active_stream_locked(self) -> None:
+        if self._shared_camera is not None:
+            self._shared_camera.stop()
+            self._shared_camera = None
         proc = self._active_stream_proc
         self._active_stream_proc = None
         if proc is not None and proc.returncode is None:
@@ -274,7 +339,9 @@ class HostDroidEmbodiment:
             camera_state = (
                 "parked"
                 if self._sleeping
-                else ("streaming" if self._active_stream_proc is not None else "ready")
+                else ("streaming" if (self._active_stream_proc is not None or
+                                      (self._shared_camera is not None and time.time() - self._last_capture_at < 1))
+                      else "ready")
             )
             return {
                 "embodiment": self.name,
@@ -332,6 +399,15 @@ class HostDroidEmbodiment:
             self._action_count += 1
             self.reflex.touch(f"wake:{reason}")
             self._pose.update({"pan_deg": 0.0, "tilt_deg": 0.0, "zoom": 1.0})
+            # Insta360 Link 2 requires an open USB video stream to reliably release hardware privacy park!
+            if self._camera_stream_factory is not None:
+                try:
+                    if self._shared_camera is None:
+                        self._shared_camera = self._camera_stream_factory()
+                    self._shared_camera.start()
+                    time.sleep(0.25)
+                except Exception:  # noqa: BLE001
+                    pass
             hw_dispatched = self._dispatch_gimbal_hw(pan=0.0, tilt=0.0, zoom=1.0, reset=True)
             return {
                 "ok": True,
@@ -411,6 +487,22 @@ class HostDroidEmbodiment:
 
     async def stream_camera(self) -> AsyncIterator[bytes]:
         """Read a continuous, bounded MJPEG feed from the host camera."""
+        if self._camera_stream_factory is not None:
+            from .person_overlay import PersonOverlay
+
+            overlay = PersonOverlay(
+                people_registry=self._people_registry,
+                on_detections=self._update_detections,
+                semantic_getter=self._semantic_snapshot,
+            )
+            previous = 0.0
+            while sample := await asyncio.to_thread(self.shared_camera_sample, after=previous):
+                raw, previous = sample
+                rendered = await asyncio.to_thread(overlay.render, raw)
+                if self._pose.get("tracking"):
+                    await asyncio.to_thread(self._step_face_tracking, overlay.primary_face_offset())
+                yield rendered
+            return
         with self._lock:
             if self._estop_latched or self._sleeping:
                 return
@@ -439,7 +531,11 @@ class HostDroidEmbodiment:
             return
         assert proc.stdout is not None
         from .person_overlay import PersonOverlay
-        overlay = PersonOverlay()
+        overlay = PersonOverlay(
+            people_registry=self._people_registry,
+            on_detections=self._update_detections,
+            semantic_getter=self._semantic_snapshot,
+        )
         buffer = bytearray()
         try:
             while chunk := await asyncio.wait_for(proc.stdout.read(65536), timeout=6):
@@ -632,6 +728,36 @@ class HostDroidEmbodiment:
             except Exception:  # noqa: BLE001
                 return False
         return False
+
+    def shared_camera_sample(self, *, after: float = 0, max_age_s: float = 0.5) -> tuple[bytes, float] | None:
+        """Lazily open one producer for preview and grounded questions in the isolated prototype."""
+        if self._camera_stream_factory is None:
+            return None
+
+        with self._lock:
+            if self._sleeping or self._estop_latched:
+                return None
+            cold = self._shared_camera is None
+            if cold:
+                self._shared_camera = self._camera_stream_factory()
+            stream = self._shared_camera
+            if not stream.start():
+                return None
+        sample = stream.latest_sample(wait_s=4.0 if cold else 2.0, after=after, max_age_s=max_age_s)
+        with self._lock:
+            if sample is None or self._shared_camera is not stream or self._sleeping or self._estop_latched:
+                return None
+            raw, captured_at = sample
+            if captured_at > self._last_capture_at:
+                if self._vision is not None:
+                    self._vision.push_frame(raw, source="host_cam:0", captured_at=captured_at)
+                self._last_capture_at = captured_at
+            return sample
+
+    def close_camera(self) -> None:
+        """Release capture without issuing a motor command."""
+        with self._lock:
+            self._kill_active_stream_locked()
 
     def checkpoint(self) -> Mapping[str, Any]:
         with self._lock:

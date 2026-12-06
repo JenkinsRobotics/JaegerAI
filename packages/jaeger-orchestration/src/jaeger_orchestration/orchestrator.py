@@ -360,6 +360,16 @@ class SubagentOrchestrator:
             "delivered_live": delivered_live,
         }
 
+    def steer_live(self, recipient: str, message: str, *, on_applied: Callable[[], None]) -> bool:
+        """No durable fallback: a finished worker must not receive a stale steering command."""
+        with self._lock:
+            worker = self._agents.get(recipient)
+            mailbox = self._live_mailboxes.get(recipient)
+            if not worker or worker["status"] != "running" or not hasattr(mailbox, "steer"):
+                return False
+            mailbox.steer(message, sender="owner", on_applied=on_applied)
+            return True
+
     def drain_messages(self, recipient: str) -> list[dict[str, Any]]:
         if self._mailbox is None:
             return []

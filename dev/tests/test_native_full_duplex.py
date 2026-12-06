@@ -1,0 +1,147 @@
+"""Unit tests for native Apple AEC full-duplex audio, 3-way own-voice rejection, and sensory gates."""
+
+from __future__ import annotations
+
+
+def test_interrupt_does_not_call_av_audio_graph_from_capture_callback():
+    import threading
+    from jaeger_droid import NativeFullDuplexAudio
+
+    calls = []
+
+    class Player:
+        def stop(self):
+            calls.append(("stop", threading.get_ident()))
+
+        def play(self):
+            calls.append(("play", threading.get_ident()))
+
+    audio = NativeFullDuplexAudio()
+    audio._player = Player()
+    audio._running = True
+    callback = threading.get_ident()
+    audio.interrupt_playback()
+    assert calls == []
+    worker = threading.Thread(target=audio._apply_player_stop)
+    worker.start()
+    worker.join(timeout=2)
+    assert [name for name, _ in calls] == ["stop", "play"]
+    assert all(thread_id != callback for _, thread_id in calls)
+    assert audio.last_interrupt_ms is not None
+
+import time
+import numpy as np
+
+from jaeger_droid.avaudio_duplex import DuplexModeGate, NativeFullDuplexAudio, OwnVoiceGuard
+from jaeger_droid.sensory_gate import (
+    ACT_LOCAL,
+    VETO,
+    CrossSensorSurpriseGate,
+    ElapsedTimePresenceTracker,
+    EpistemicTurnRouter,
+    WakeOnChangeGate,
+)
+
+
+def test_sensory_gates_veto_broken_mic_and_sleep_static_camera() -> None:
+    gate = CrossSensorSurpriseGate()
+    # Clipped mic -> VETO
+    clipped = np.ones(320, dtype=np.float32) * 0.995
+    assert gate.inspect_audio(clipped).state == VETO
+
+    # Clean speech-like sine wave -> ACT_LOCAL
+    t = np.linspace(0, 0.02, 320, dtype=np.float32)
+    clean_speech = 0.15 * np.sin(2 * np.pi * 220 * t)
+    assert gate.inspect_audio(clean_speech).state == ACT_LOCAL
+
+    # Camera WakeOnChangeGate: occluded black frame vetoed; static scene sleeps; changed scene wakes
+    wake = WakeOnChangeGate(surprise_gate=gate, min_wake_interval_s=0.1, heartbeat_s=60.0)
+    black = np.zeros((120, 160, 3), dtype=np.uint8)
+    d0 = wake.evaluate(black, now=1.0)
+    assert d0.wake is False and d0.reason.startswith("veto:")
+
+    # Structured healthy scene (smooth gradient so spatial_corr is high)
+    ys = np.linspace(40, 200, 120, dtype=np.float32)[:, None]
+    xs = np.linspace(20, 180, 160, dtype=np.float32)[None, :]
+    r_ch, g_ch, b_ch = np.broadcast_arrays(ys + xs * 0.2, ys * 0.8 + 10, xs)
+    scene_a = np.stack([r_ch, g_ch, b_ch], axis=-1).clip(0, 255).astype(np.uint8)
+    assert wake.evaluate(scene_a, now=2.0).wake is True  # first_frame
+    for k in range(5):
+        assert wake.evaluate(scene_a, now=2.5 + k * 0.5).wake is False  # sleep_static
+    assert wake.sleep_ratio > 0.7
+
+    # Distinct new object/scene -> scene_change wakes
+    scene_b = (255 - scene_a).astype(np.uint8)
+    d_change = wake.evaluate(scene_b, now=6.0)
+    assert d_change.wake is True and d_change.reason == "scene_change"
+
+    # Presence tracker & EpistemicTurnRouter
+    tracker = ElapsedTimePresenceTracker(tau_s=4.0)
+    lvl = tracker.observe("Owner", confidence=1.0, now=10.0)
+    assert lvl >= 0.7
+    assert tracker.active_people(now=11.0)[0]["name"] == "Owner"
+
+    router = EpistemicTurnRouter()
+    assert router.route(text="hello", is_own_voice=True).decision == VETO
+    assert router.route(text="what am I holding?").decision == ACT_LOCAL
+
+
+def test_own_voice_guard_rejects_echo_and_accepts_interruption() -> None:
+    guard = OwnVoiceGuard()
+    guard.record_assistant_speech("The brass key is hidden inside the red thermos on the top shelf.", now=100.0)
+
+    # Leaked substring from speakers -> rejected
+    sub = guard.check_candidate("hidden inside the red thermos on the top shelf", now=102.0)
+    assert sub.is_own_voice is True
+
+    # Genuine human interruption -> accepted
+    human = guard.check_candidate("Wait stop, what am I holding right now?", now=102.5)
+    assert human.is_own_voice is False
+    assert guard.snapshot()["own_voice_rejected"] == 1
+
+
+def test_native_duplex_grace_window_and_sustained_barge_in() -> None:
+    barges: list[float] = []
+    utterances: list[bytes] = []
+    duplex = NativeFullDuplexAudio(
+        sample_rate=16000,
+        block_ms=20,
+        barge_in_ms=200,
+        tts_start_grace_ms=250,
+        silence_hangover_ms=120,
+        min_speech_ms=160,
+        on_barge_in=lambda: barges.append(time.monotonic()),
+        on_utterance=utterances.append,
+    )
+    t_axis = np.linspace(0, 0.02, 320, dtype=np.float32)
+    voice_block = (0.18 * np.sin(2 * np.pi * 240 * t_axis)).astype(np.float32)
+    quiet_block = (0.002 * np.sin(2 * np.pi * 120 * t_axis)).astype(np.float32)
+
+    # Simulate active TTS playback starting at t=10.0
+    duplex._playing = True
+    duplex._tts_started_at = 10.0
+
+    # Loud blocks INSIDE 250 ms start-grace MUST NOT false-trigger barge-in
+    for i in range(10):
+        duplex.process_mic_block(voice_block, now=10.0 + i * 0.02)
+    assert len(barges) == 0
+
+    # Sustained 200 ms voice AFTER start-grace MUST fire barge-in and clear playback
+    for i in range(12):
+        duplex.process_mic_block(voice_block, now=10.30 + i * 0.02)
+    assert len(barges) == 1
+    assert duplex.is_playing is False
+
+    # Trailing silence closes utterance and emits PCM16
+    for i in range(8):
+        duplex.process_mic_block(quiet_block, now=10.60 + i * 0.02)
+    assert len(utterances) == 1
+    assert len(utterances[0]) > 0
+
+    gate = DuplexModeGate("full")
+    rid = gate.begin_response()
+    assert gate.accepts_capture() is True
+    gate.set_mode("half")
+    assert gate.accepts_capture() is False
+    gate.finish_response(rid)
+    assert gate.accepts_capture() is True

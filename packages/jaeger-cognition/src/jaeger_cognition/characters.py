@@ -895,11 +895,38 @@ def compile_layered_system_prompt(
 
     # Layer B (placed at top so the model anchors its voice cleanly from token 1)
     if character is None:
-        lines.append(
-            f"You are {identity.ai_name}, a persistent, local-first personal AI companion partnering with {identity.owner_name}."
-        )
+        clean_ai = (identity.ai_name or "").strip()
+        clean_unit = (getattr(identity, "unit_id", "") or "").strip()
+        unit_suffix = f" (JaegerAI unit {clean_unit})" if clean_unit else ""
+        owner_known = bool((identity.owner_name or "").strip() and (identity.owner_name or "").strip().lower() != "owner")
+        owner_label = identity.owner_name.strip() if owner_known else "your human operator (whose name you don't know yet)"
+        if clean_ai:
+            lines.append(
+                f"You are {clean_ai}{unit_suffix}, a persistent, local-first personal AI companion partnering with {owner_label}."
+            )
+        else:
+            unit_intro = f" (designation {clean_unit})" if clean_unit else ""
+            lines.append(
+                f"You are a newly awakened, local-first personal AI companion running on the JaegerAI platform{unit_intro}, partnering with {owner_label}."
+            )
+            lines.append(
+                "Unnamed first-boot state: You do NOT have a personal name yet — do NOT call yourself 'Jaeger' (JaegerAI is only the OS/platform). "
+                "When asked if you have a name, or as you connect with the human, genuinely think it over, choose a grounded, warm, human-sounding name for yourself "
+                "(or accept whatever name they want to give you), and persist it immediately with save_operator_calibration(ai_name=...)."
+            )
         lines.append(f"Mission: {identity.mission}")
         lines.append(f"Style: {identity.personality}")
+        cal = getattr(identity, "calibration", None) or {}
+        if cal:
+            cal_bits = [
+                f"{k}={cal[k]}"
+                for k in ("architecture_mode", "social_style", "candor", "autonomy_posture", "voice_preference")
+                if cal.get(k)
+            ]
+            if cal_bits:
+                lines.append("Operator OS1 calibration: " + ", ".join(cal_bits) + ".")
+            if cal.get("bond_notes"):
+                lines.append(f"Operator bond notes: {cal['bond_notes']}")
         if identity.objectives:
             lines.append("Active owner objectives: " + "; ".join(identity.objectives[:6]))
     elif character.mode == "roleplay":

@@ -216,6 +216,7 @@ class TurnMailbox:
         self._lock = threading.Lock()
         self._seq = 0
         self._heap: list[tuple[int, int, MailboxMessage]] = []
+        self.abort_event = threading.Event()
 
     def post(
         self,
@@ -236,10 +237,12 @@ class TurnMailbox:
         with self._lock:
             self._seq += 1
             heapq.heappush(self._heap, (int(priority), self._seq, msg))
+            if priority == MailPriority.ABORT:
+                self.abort_event.set()
         return msg
 
-    def steer(self, content: str, *, sender: str = "user") -> MailboxMessage:
-        return self.post(content, priority=MailPriority.STEER, sender=sender)
+    def steer(self, content: str, *, sender: str = "user", on_applied: Callable[[], None] | None = None) -> MailboxMessage:
+        return self.post(content, priority=MailPriority.STEER, sender=sender, on_applied=on_applied)
 
     def abort(self, reason: str = "user aborted") -> MailboxMessage:
         return self.post(reason, priority=MailPriority.ABORT, sender="system")

@@ -16,6 +16,7 @@ from jaeger_authority import redact_text
 from jaeger_loop.primitives import MailPriority, TurnMailbox
 
 from .store import GatewayStore
+from .visuals import extract_reply_visuals
 from .stream import SessionEventHub
 
 RunExecutor = Callable[[str, str, int, SessionEventHub, list[str]], Mapping[str, Any]]
@@ -400,6 +401,13 @@ class RunCoordinator:
             if outbound_media:
                 result["media"] = outbound_media
             content = str(result.get("content") or "")
+            reply_visuals = extract_reply_visuals(
+                content,
+                outbound_media,
+                result.get("visuals") if isinstance(result.get("visuals"), list) else None,
+            )
+            if reply_visuals:
+                result["visuals"] = reply_visuals
             asst_metadata: dict[str, Any] = {
                 "request_id": item.request_id,
                 "verdict": result.get("verdict"),
@@ -407,6 +415,8 @@ class RunCoordinator:
             }
             if outbound_media:
                 asst_metadata["media"] = outbound_media
+            if reply_visuals:
+                asst_metadata["visuals"] = reply_visuals
             self._store.append_message(
                 item.session_id,
                 "assistant",
@@ -427,6 +437,8 @@ class RunCoordinator:
             }
             if outbound_media:
                 completed_payload["media"] = outbound_media
+            if reply_visuals:
+                completed_payload["visuals"] = reply_visuals
             self._hub.publish(
                 item.session_id,
                 "run.completed",

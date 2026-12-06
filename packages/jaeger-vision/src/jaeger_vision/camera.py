@@ -61,6 +61,7 @@ class RollingFrameBuffer:
         width: int = 640,
         height: int = 360,
         summary: str = "",
+        captured_at: float | None = None,
     ) -> CameraFrame:
         digest = hashlib.sha256(raw_bytes).hexdigest()[:16]
         with self._lock:
@@ -70,7 +71,7 @@ class RollingFrameBuffer:
             frame = CameraFrame(
                 frame_id=self._seq,
                 source=source,
-                captured_at=time.time(),
+                captured_at=time.time() if captured_at is None else captured_at,
                 width=width,
                 height=height,
                 digest=digest,

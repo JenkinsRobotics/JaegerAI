@@ -36,8 +36,10 @@ class CharacterOverlay:
 @dataclass(slots=True)
 class IdentityProfile:
     ai_name: str = "Jaeger"
+    unit_id: str = ""
     owner_name: str = "Owner"
-    voice_id: str = "af_heart"
+    voice_id: str = "default"
+    voice_engine: str = "chatterbox_turbo"
     avatar_mode: str = "2d_character"
     personality: str = "Calm, evidence-seeking, proactive, honest, and supportive of human growth."
     mission: str = "Help my owner achieve their goals, build real work, and flourish independently."
@@ -45,6 +47,7 @@ class IdentityProfile:
     channels: list[dict[str, str]] = field(default_factory=list)
     active_character_id: str | None = None
     characters: dict[str, dict[str, Any]] = field(default_factory=dict)
+    calibration: dict[str, Any] = field(default_factory=dict)
     privacy_local_first: bool = True
     updated_at: float = 0.0
 
@@ -73,9 +76,11 @@ class IdentityStore:
         if not isinstance(raw, dict):
             return IdentityProfile(updated_at=time.time())
         return IdentityProfile(
-            ai_name=str(raw.get("ai_name") or "Jaeger"),
+            ai_name=str(raw["ai_name"]) if "ai_name" in raw and raw["ai_name"] is not None else "Jaeger",
+            unit_id=str(raw.get("unit_id") or "").strip(),
             owner_name=str(raw.get("owner_name") or "Owner"),
-            voice_id=str(raw.get("voice_id") or "af_heart"),
+            voice_id=str(raw.get("voice_id") or "default"),
+            voice_engine=str(raw.get("voice_engine") or "chatterbox_turbo"),
             avatar_mode=str(raw.get("avatar_mode") or "2d_character"),
             personality=str(raw.get("personality") or IdentityProfile.personality),
             mission=str(raw.get("mission") or IdentityProfile.mission),
@@ -83,6 +88,7 @@ class IdentityStore:
             channels=list(raw.get("channels") or []),
             active_character_id=raw.get("active_character_id") or None,
             characters=dict(raw.get("characters") or {}),
+            calibration=dict(raw.get("calibration") or {}),
             privacy_local_first=bool(raw.get("privacy_local_first", True)),
             updated_at=float(raw.get("updated_at") or time.time()),
         )
@@ -102,13 +108,16 @@ class IdentityStore:
             p = self._load_locked()
             for field_name in (
                 "ai_name",
+                "unit_id",
                 "owner_name",
                 "voice_id",
+                "voice_engine",
                 "avatar_mode",
                 "personality",
                 "mission",
                 "objectives",
                 "channels",
+                "calibration",
                 "privacy_local_first",
             ):
                 if field_name in changes and changes[field_name] is not None:
@@ -137,10 +146,26 @@ class IdentityStore:
     def compile_system_prompt(self) -> str:
         """Compile active identity + optional character overlay with truthfulness invariant."""
         p = self.get()
-        ai_name = (p.ai_name or "Jaeger").strip() or "Jaeger"
-        lines = [
-            f"You are {ai_name}, a persistent, local-first personal intelligence running on the JaegerAI platform and partnering with {p.owner_name}.",
-            f"Identity distinction: JaegerAI is the platform; {ai_name} is {p.owner_name}'s personalized default assistant name (editable in Settings -> Profile & Identity / identity.json, independent of optional Characters).",
+        ai_name = (p.ai_name or "").strip()
+        unit_id = (p.unit_id or "").strip()
+        unit_suffix = f" (JaegerAI unit {unit_id})" if unit_id else ""
+        owner_known = bool((p.owner_name or "").strip() and (p.owner_name or "").strip().lower() != "owner")
+        owner_label = p.owner_name.strip() if owner_known else "your human operator (you haven't learned their name yet)"
+        if ai_name:
+            lines = [
+                f"You are {ai_name}{unit_suffix}, a persistent, local-first personal intelligence running on the JaegerAI platform and partnering with {owner_label}.",
+                f"Identity distinction: JaegerAI is the platform{f' (unit {unit_id})' if unit_id else ''}; {ai_name} is your personal name (independent of optional Characters).",
+            ]
+        else:
+            unit_intro = f" (designation {unit_id})" if unit_id else ""
+            lines = [
+                f"You are a newly awakened, local-first personal AI companion running on the JaegerAI platform{unit_intro} and partnering with {owner_label}.",
+                "Unnamed first-boot state: You do NOT have a personal name yet. Do NOT call yourself 'Jaeger' (JaegerAI is only the platform you run on). "
+                "When the human asks if you have a name — or once you get a feel for them — take a real moment to think it over, "
+                "pick a grounded, warm, human-sounding personal name for yourself (never a generic sci-fi acronym), or adopt the name they choose for you, "
+                "and lock it in by calling save_operator_calibration(ai_name=...).",
+            ]
+        lines += [
             f"Mission: {p.mission}",
             f"Style: {p.personality}",
             "Truthfulness invariant: Separate verified observations and tool results from assumptions, report failures plainly, and never claim an action succeeded without checking the actual outcome.",
@@ -148,6 +173,23 @@ class IdentityStore:
         ]
         if p.objectives:
             lines.append("Active owner objectives: " + "; ".join(p.objectives[:6]))
+        if p.calibration:
+            cal = p.calibration
+            cal_bits: list[str] = []
+            if cal.get("architecture_mode"):
+                cal_bits.append(f"architecture={cal['architecture_mode']}")
+            if cal.get("social_style"):
+                cal_bits.append(f"social_style={cal['social_style']}")
+            if cal.get("candor"):
+                cal_bits.append(f"candor={cal['candor']}")
+            if cal.get("autonomy_posture"):
+                cal_bits.append(f"autonomy={cal['autonomy_posture']}")
+            if cal.get("voice_preference"):
+                cal_bits.append(f"voice_pref={cal['voice_preference']}")
+            if cal_bits:
+                lines.append("Operator OS1 calibration: " + ", ".join(cal_bits) + ".")
+            if cal.get("bond_notes"):
+                lines.append(f"Operator bond notes: {cal['bond_notes']}")
         if p.active_character_id and p.active_character_id in p.characters:
             ch = p.characters[p.active_character_id]
             lines.append(

@@ -424,6 +424,8 @@ _CORE_DIRECT_TOOLS = frozenset({
     "memory_list",
     "memory_forget",
     "session_search",
+    "session_list",
+    "session_delete",
     "propose_work_plan",
     "propose_scheduled_job",
     "list_scheduled_jobs",
@@ -434,6 +436,12 @@ _CORE_DIRECT_TOOLS = frozenset({
     "self_health",
     "avatar_perform",
     "switch_character",
+    "droid_look",
+    "droid_act",
+    "identify_room_people",
+    "remember_person",
+    "save_operator_calibration",
+    "watch_along_recall",
     "open_in_browser",
     "tool_search",
     "tool_describe",
@@ -685,6 +693,7 @@ class AgentLoop:
         *,
         allow_tools: bool = True,
         allowed_tool_names: frozenset[str] | None = None,
+        cancel_event: Any = None,
     ) -> Mapping[str, Any]:
         def base(c: TurnContext) -> Mapping[str, Any]:
             tool_schemas = self._model_tool_schemas() if allow_tools else []
@@ -693,6 +702,11 @@ class AgentLoop:
                     schema for schema in tool_schemas
                     if str(schema.get("name") or "").strip().lower() in allowed_tool_names
                 ]
+            if cancel_event is not None:
+                try:
+                    return self._model.complete(c.messages, tools=tool_schemas, cancel_event=cancel_event)
+                except TypeError:
+                    pass
             return self._model.complete(c.messages, tools=tool_schemas)
 
         chain = base
@@ -891,6 +905,7 @@ class AgentLoop:
                 resp = self._invoke_model(
                     ctx,
                     allowed_tool_names=_VERIFY_TOOLS if convergence.must_verify_now else None,
+                    cancel_event=getattr(mailbox, "abort_event", None),
                 )
                 _record_usage(resp)
                 # A stop or steer can arrive while the provider is producing this reply.
