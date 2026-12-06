@@ -9536,9 +9536,11 @@ class ModularGatewayRuntime:
         t0 = time.monotonic()
         try:
             policy = self.routing.load()
-            model_name = str(getattr(policy, "primary_model", "") or self.active_model or "").strip()
+            base = self._base_model()
+            fallback_model = str(getattr(base, "model_id", "") or getattr(base, "name", "") or "")
+            model_name = str(getattr(policy, "primary_model", "") or fallback_model).strip()
         except Exception:  # noqa: BLE001
-            model_name = str(self.active_model or "").strip()
+            model_name = ""
         if not model_name:
             return {"ok": False, "warmed": False, "reason": "no_primary_model"}
         # Strip provider prefix if present (e.g. ollama:qwen3.5:9b -> qwen3.5:9b)
