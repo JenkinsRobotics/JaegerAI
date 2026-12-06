@@ -71,6 +71,7 @@ def main(argv: list[str] | None = None) -> int:
             "mode.cycle",
             "preset.apply",
             "module.toggle",
+            "deck.wallpaper",
             "droid.headlights_toggle",
             "droid.headlights_on",
             "droid.headlights_off",
@@ -104,6 +105,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pid", type=int, default=None, help="Explicit Mac audio playback PID for watch.start")
     parser.add_argument("--preset", default=None, help="Preset name for preset.apply (assistant|voice|droid|privacy)")
     parser.add_argument("--module", default=None, help="Module ID for module.toggle (e.g. voice_duplex, camera_gimbal, stream_deck)")
+    parser.add_argument("--mode", default=None, help="Wallpaper mode for deck.wallpaper (auto|on|off)")
     args = parser.parse_args(argv)
     base = _resolve_base_url(args.url)
     extra: dict = {}
@@ -115,6 +117,8 @@ def main(argv: list[str] | None = None) -> int:
         extra["preset"] = args.preset
     if args.module:
         extra["module"] = args.module
+    if args.mode:
+        extra["mode"] = args.mode
     res = trigger_deck(args.action, base_url=base, extra=extra)
     print(json.dumps({"url": base, **res}, indent=2))
     return 0 if res.get("ok", True) else 1

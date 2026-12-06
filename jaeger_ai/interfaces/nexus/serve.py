@@ -161,6 +161,9 @@ class Screen:
         self.smart_turn = live_turn.SmartTurnEndpointer()
         self.live_metrics = live_turn.LiveMultimodalMetrics()
         self._webui_enabled = True
+        self._deck_wallpaper_mode = str(shell.load().get('deck_wallpaper_mode') or 'auto').strip().lower()
+        if self._deck_wallpaper_mode not in ('auto', 'on', 'off'):
+            self._deck_wallpaper_mode = 'auto'
         self.headlights = HeadlightsController()
         self.host_duplex = host_duplex.HostFullDuplexController(self)
         from .watch_live import LivePlaybackWatch
@@ -437,6 +440,25 @@ class Screen:
         _, sysm = self.bridge.gw.call('GET', '/v1/system/monitor', timeout=1.5)
         _, ident = self.bridge.gw.call('GET', '/v1/identity', timeout=1.5)
         _, mods_raw = self.bridge.gw.call('GET', '/v1/system/modules', timeout=1.0)
+        _, gw_health = self.bridge.gw.call('GET', '/health', timeout=1.0)
+        routing_d = (gw_health.get('routing') if isinstance(gw_health, dict) and isinstance(gw_health.get('routing'), dict) else {})
+        q_start = int(routing_d.get('quiet_start_hour', 22))
+        q_end = int(routing_d.get('quiet_end_hour', 6))
+        from datetime import datetime as _dt
+        cur_hour = _dt.now().hour
+        if q_start > q_end:
+            quiet_hours = (cur_hour >= q_start) or (cur_hour < q_end)
+        elif q_start < q_end:
+            quiet_hours = q_start <= cur_hour < q_end
+        else:
+            quiet_hours = False
+        gw_online = bool(self.bridge.ready or (isinstance(gw_health, dict) and gw_health.get('ok')))
+        if self._deck_wallpaper_mode == 'on':
+            wallpaper_visible = True
+        elif self._deck_wallpaper_mode == 'off':
+            wallpaper_visible = False
+        else:
+            wallpaper_visible = bool(gw_online and not quiet_hours)
         mods_snap = self._enrich_modules_snapshot(mods_raw) if isinstance(mods_raw, dict) and mods_raw.get('ok') else {}
         mods_map = mods_snap.get('modules') if isinstance(mods_snap.get('modules'), dict) else {}
         preset = str(mods_snap.get('preset') or 'assistant')
@@ -511,6 +533,10 @@ class Screen:
             'preset': preset,
             'modules': mods_map,
             'stream_deck_enabled': stream_deck_enabled,
+            'quiet_hours': quiet_hours,
+            'quiet_window': {'start_hour': q_start, 'end_hour': q_end},
+            'deck_wallpaper_mode': self._deck_wallpaper_mode,
+            'deck_wallpaper_visible': wallpaper_visible,
             'headlights': self.headlights.status(enabled=bool((mods_map.get('headlights') or {}).get('enabled', False))),
             'cancel_generation': self.cancel_scope.generation,
         }
@@ -580,6 +606,24 @@ class Screen:
         if act in ('droid.look_around', 'look_around'):
             code, data = self.bridge.gw.call('POST', '/v1/droid/act', {'action': 'look_around'}, timeout=6.0)
             return {'ok': code == 200, 'action': 'look_around', 'result': data}
+        if act in ('deck.wallpaper', 'wallpaper', 'deck.wallpaper_mode'):
+            req_mode = str(params.get('mode') or '').strip().lower()
+            order = ('auto', 'on', 'off')
+            if not req_mode:
+                idx = order.index(self._deck_wallpaper_mode) if self._deck_wallpaper_mode in order else 0
+                req_mode = order[(idx + 1) % len(order)]
+            if req_mode not in order:
+                return {'ok': False, 'error': f'Invalid wallpaper mode: {req_mode!r}. Use auto, on, or off.'}
+            self._deck_wallpaper_mode = req_mode
+            shell.save(deck_wallpaper_mode=req_mode)
+            st = self.deck_state()
+            return {
+                'ok': True,
+                'action': 'deck.wallpaper',
+                'deck_wallpaper_mode': req_mode,
+                'deck_wallpaper_visible': bool(st.get('deck_wallpaper_visible')),
+                'quiet_hours': bool(st.get('quiet_hours')),
+            }
         if act in ('droid.headlights_toggle', 'headlights.toggle', 'headlights'):
             st = self.deck_state()
             hl = st.get('headlights') or {}

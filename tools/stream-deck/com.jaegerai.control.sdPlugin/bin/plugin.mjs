@@ -100,24 +100,27 @@ function toDataUri(svg) {
 
 function renderWakeTile(state, frame, col) {
   const awake = Boolean(state.droid_awake);
+  const quiet = !awake && Boolean(state.quiet_hours) && !state.deck_wallpaper_visible;
   const thinking = Boolean(state.resources?.thinking);
   const speaking = Boolean(state.speaking);
   const unit = state.unit_id || state.ai_name || 'JAEGER';
-  const accent = speaking ? '#38bdf8' : thinking ? '#a855f7' : awake ? '#10b981' : '#64748b';
+  const accent = speaking ? '#38bdf8' : thinking ? '#a855f7' : awake ? '#10b981' : quiet ? '#334155' : '#38bdf8';
   const phase = frame * 0.45 + col * 0.6;
-  const pulseR = awake ? (22 + Math.sin(phase) * (speaking ? 5.5 : 3.0)).toFixed(1) : '18.0';
+  const pulseR = awake ? (22 + Math.sin(phase) * (speaking ? 5.5 : 3.0)).toFixed(1) : quiet ? '16.0' : '19.0';
   const spin = (frame * 24) % 360;
   const arc = (awake || thinking)
     ? `<g transform="rotate(${spin} 72 64)"><circle cx="72" cy="64" r="31" fill="none" stroke="${accent}" stroke-width="3.5" stroke-dasharray="48 148" stroke-linecap="round"/></g>`
     : '';
+  const bg = awake ? '#0a191a' : quiet ? '#000000' : 'rgba(6, 11, 18, 0.78)';
+  const subLabel = speaking ? 'SPEAKING' : thinking ? 'THINKING' : awake ? 'AWAKE' : quiet ? 'DND' : 'WAKE';
   return `<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144">
-  <rect x="4" y="4" width="136" height="136" rx="22" fill="${awake ? '#0a191a' : '#0b0e14'}" stroke="${awake ? accent : '#232a36'}" stroke-width="${awake ? 3.5 : 2}"/>
+  <rect x="4" y="4" width="136" height="136" rx="22" fill="${bg}" stroke="${awake ? accent : quiet ? '#111827' : '#1e3a5f'}" stroke-width="${awake ? 3.5 : 2}"/>
   <text x="72" y="23" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="13" font-weight="700" fill="${accent}">${esc(unit)}</text>
-  <circle cx="72" cy="64" r="31" fill="none" stroke="#1e293b" stroke-width="2.5"/>
+  <circle cx="72" cy="64" r="31" fill="none" stroke="${quiet ? '#0f172a' : '#1e293b'}" stroke-width="2.5"/>
   ${arc}
-  <circle cx="72" cy="64" r="${pulseR}" fill="${accent}" fill-opacity="${awake ? '0.28' : '0.10'}" stroke="${accent}" stroke-width="2"/>
+  <circle cx="72" cy="64" r="${pulseR}" fill="${accent}" fill-opacity="${awake ? '0.28' : quiet ? '0.08' : '0.16'}" stroke="${accent}" stroke-width="2"/>
   <circle cx="72" cy="64" r="7" fill="${accent}"/>
-  <text x="72" y="124" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="16" font-weight="800" fill="#f8fafc">${speaking ? 'SPEAKING' : thinking ? 'THINKING' : awake ? 'AWAKE' : 'WAKE'}</text>
+  <text x="72" y="124" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="16" font-weight="800" fill="${quiet ? '#64748b' : '#f8fafc'}">${subLabel}</text>
 </svg>`;
 }
 
@@ -203,6 +206,10 @@ function renderBlackTile() {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144"><rect x="0" y="0" width="144" height="144" fill="#000000"/></svg>`;
 }
 
+function renderTransparentTile() {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144"/>`;
+}
+
 function tileFor(uuid, state, frame, col) {
   if (!state) {
     if (uuid === 'com.jaegerai.control.wake-ritual') {
@@ -212,8 +219,9 @@ function tileFor(uuid, state, frame, col) {
   }
   const awake = Boolean(state.droid_awake);
   const estop = Boolean(state.estop_latched);
-  // Stealth standby page: pure black deck with ONLY the single center WAKE DROID button
-  // (plus flashing E-STOP only if safety E-Stop is latched so the operator can see/release it).
+  // Idle / standby page:
+  //   - Online + idle (daytime / wallpaper visible): transparent tiles reveal the Stream Deck wallpaper behind the single center WAKE iris.
+  //   - Do Not Disturb / quiet sleep hours (or wallpaper off): solid #000000 blackout across all 14 surrounding keys.
   if (!awake) {
     if (uuid === 'com.jaegerai.control.wake-ritual') {
       return renderWakeTile(state, frame, col);
@@ -228,7 +236,7 @@ function tileFor(uuid, state, frame, col) {
         flash: (frame % 4) < 2,
       });
     }
-    return renderBlackTile();
+    return state.deck_wallpaper_visible ? renderTransparentTile() : renderBlackTile();
   }
   if (state.stream_deck_enabled === false && uuid !== 'com.jaegerai.control.estop' && uuid !== 'com.jaegerai.control.sysmon' && uuid !== 'com.jaegerai.control.wake-ritual') {
     return renderSimpleTile({ top: 'DECK', main: 'LOCKED', sub: 'Enable in App', accent: '#64748b', active: false });
