@@ -145,3 +145,28 @@ def test_native_duplex_grace_window_and_sustained_barge_in() -> None:
     assert gate.accepts_capture() is False
     gate.finish_response(rid)
     assert gate.accepts_capture() is True
+
+
+def test_native_duplex_detects_soft_desk_webcam_aec_speech() -> None:
+    """Soft desk speech (~0.008 RMS after Apple Voice Processing AEC) must still emit an utterance."""
+    utterances: list[bytes] = []
+    duplex = NativeFullDuplexAudio(
+        sample_rate=16000,
+        block_ms=20,
+        silence_hangover_ms=120,
+        min_speech_ms=160,
+        on_utterance=utterances.append,
+    )
+    t_axis = np.linspace(0, 0.02, 320, dtype=np.float32)
+    ambient = (0.0012 * np.sin(2 * np.pi * 100 * t_axis)).astype(np.float32)
+    soft_desk_speech = (0.011 * np.sin(2 * np.pi * 240 * t_axis)).astype(np.float32)  # ~0.0078 RMS
+
+    for i in range(15):
+        duplex.process_mic_block(ambient, now=1.0 + i * 0.02)
+    for i in range(12):
+        duplex.process_mic_block(soft_desk_speech, now=2.0 + i * 0.02)
+    for i in range(8):
+        duplex.process_mic_block(ambient, now=2.3 + i * 0.02)
+
+    assert len(utterances) == 1
+    assert duplex.utterances_emitted == 1

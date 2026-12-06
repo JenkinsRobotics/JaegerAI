@@ -20,6 +20,7 @@ from collections import deque
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 import math
+import os
 import queue
 import re
 import sys
@@ -296,6 +297,7 @@ class NativeFullDuplexAudio:
         max_speech_ms: int = 14000,
         pre_roll_ms: int = 360,
         partial_interval_ms: int = 900,
+        vad_threshold: float | None = None,
         on_utterance: Callable[[bytes], None] | None = None,
         on_partial: Callable[[bytes], None] | None = None,
         on_endpoint_probe: Callable[[bytes, int, float], None] | None = None,
@@ -320,6 +322,14 @@ class NativeFullDuplexAudio:
         self.max_speech_ms = int(max_speech_ms)
         self.pre_roll_blocks = max(3, int(math.ceil(pre_roll_ms / max(1, self.block_ms))))
         self.partial_interval_s = max(0.35, float(partial_interval_ms) / 1000.0)
+        if vad_threshold is not None:
+            self.vad_threshold = max(0.0015, float(vad_threshold))
+        else:
+            env_vad = (os.environ.get("JAEGER_DUPLEX_VAD_THRESHOLD") or "").strip()
+            try:
+                self.vad_threshold = max(0.0015, float(env_vad)) if env_vad else 0.0045
+            except ValueError:
+                self.vad_threshold = 0.0045
 
         self._on_utterance = on_utterance
         self._on_partial = on_partial
@@ -360,7 +370,7 @@ class NativeFullDuplexAudio:
         self._silence_ms = 0.0
         self._barge_loud_ms = 0.0
         self._last_partial_at = 0.0
-        self._noise_floor = 0.008
+        self._noise_floor = 0.0018
         self._vad_state = "off"
 
         # Live telemetry
@@ -567,9 +577,9 @@ class NativeFullDuplexAudio:
         release = max(1, int(sr * 0.38))
         sustain = max(0, n - attack - release)
         env = np.concatenate([
-            np.sin(np.linspace(0.0, math.pi * 0.5, attack, dtype=np.float32)) ** 1.6,
+            np.maximum(0.0, np.sin(np.linspace(0.0, math.pi * 0.5, attack, dtype=np.float32))) ** 1.6,
             np.ones(sustain, dtype=np.float32),
-            np.cos(np.linspace(0.0, math.pi * 0.5, release, dtype=np.float32)) ** 1.8,
+            np.maximum(0.0, np.cos(np.linspace(0.0, math.pi * 0.5, release, dtype=np.float32))) ** 1.8,
         ])[:n]
         # Subtle upward pitch bloom into a warm Fmaj9 chord (F3, C4, E4, G4, A4)
         glide = 1.0 - 0.018 * np.exp(-t * 4.5)
@@ -710,14 +720,14 @@ class NativeFullDuplexAudio:
         self.last_rms = round(rms, 5)
         speaking_now = self.is_playing
         in_start_grace = speaking_now and (ts - self._tts_started_at) < self.tts_start_grace_s
-        base_thresh = max(0.018, self._noise_floor * 2.8)
-        barge_thresh = max(0.042, self._noise_floor * 4.2)
+        base_thresh = max(self.vad_threshold, self._noise_floor * 2.4)
+        barge_thresh = max(self.vad_threshold * 4.0, self._noise_floor * 3.8)
         thresh = barge_thresh if speaking_now else base_thresh
 
         if not self._in_speech:
             self._pre_roll.append(block.copy())
             if not speaking_now and rms < base_thresh:
-                self._noise_floor = 0.96 * self._noise_floor + 0.04 * max(0.003, rms)
+                self._noise_floor = 0.96 * self._noise_floor + 0.04 * max(0.0008, rms)
             if rms >= thresh:
                 if speaking_now:
                     if in_start_grace:
@@ -821,6 +831,8 @@ class NativeFullDuplexAudio:
             "utterances_emitted": self.utterances_emitted,
             "mic_vetoes": self.mic_vetoes,
             "last_rms": self.last_rms,
+            "noise_floor": round(self._noise_floor, 5),
+            "vad_threshold": round(max(self.vad_threshold, self._noise_floor * 2.4), 5),
             "last_interrupt_ms": self.last_interrupt_ms,
             "mic_health": self.surprise_gate.last_mic.reason,
             "last_error": self.last_error,

@@ -78,6 +78,80 @@ def wav(pcm: bytes, rate: int = 16000) -> bytes:
     return out.getvalue()
 
 
+class HeadlightsController:
+    """Opt-in physical 'I'm Live' status lamp driven strictly by explicit macOS Shortcuts.
+
+    Scoped only to ``Desk Light On`` and ``Desk Light Off`` (never a blind toggle,
+    and fail-closed unless both shortcuts exist and the owner opted in).
+    """
+
+    def __init__(self) -> None:
+        self.on_name = (os.environ.get('JAEGER_HEADLIGHTS_ON_SHORTCUT') or 'Desk Light On').strip()
+        self.off_name = (os.environ.get('JAEGER_HEADLIGHTS_OFF_SHORTCUT') or 'Desk Light Off').strip()
+        self._lock = threading.Lock()
+        self._probe_at = 0.0
+        self._installed: dict[str, bool] = {self.on_name: False, self.off_name: False}
+        self.lit = False
+        self.last_reason = ''
+        self.last_error = ''
+
+    def probe_shortcuts(self, *, force: bool = False) -> bool:
+        import time as _t
+        now = _t.monotonic()
+        with self._lock:
+            if not force and (now - self._probe_at) < 15.0:
+                return bool(self._installed.get(self.on_name) and self._installed.get(self.off_name))
+        found: set[str] = set()
+        if sys.platform == 'darwin' and shutil.which('shortcuts'):
+            try:
+                proc = subprocess.run(['shortcuts', 'list'], capture_output=True, text=True, timeout=3.0, check=False)
+                if proc.returncode == 0:
+                    found = {line.strip() for line in proc.stdout.splitlines() if line.strip()}
+            except (OSError, subprocess.SubprocessError):
+                pass
+        with self._lock:
+            self._probe_at = now
+            self._installed = {self.on_name: self.on_name in found, self.off_name: self.off_name in found}
+            return bool(self._installed[self.on_name] and self._installed[self.off_name])
+
+    def set_power(self, on: bool, *, reason: str = 'operator', estop_latched: bool = False) -> dict:
+        if on and estop_latched:
+            return {'ok': False, 'error': 'estop_active', 'lit': self.lit}
+        if not self.probe_shortcuts():
+            return {
+                'ok': False,
+                'error': 'shortcuts_not_installed',
+                'needed': [self.on_name, self.off_name],
+                'lit': self.lit,
+            }
+        target = self.on_name if on else self.off_name
+        try:
+            proc = subprocess.run(['shortcuts', 'run', target], capture_output=True, text=True, timeout=8.0, check=False)
+        except (OSError, subprocess.SubprocessError) as exc:
+            self.last_error = str(exc)
+            return {'ok': False, 'error': str(exc), 'lit': self.lit}
+        if proc.returncode != 0:
+            err = (proc.stderr or proc.stdout or f'shortcuts exited {proc.returncode}').strip()
+            self.last_error = err
+            return {'ok': False, 'error': err, 'lit': self.lit}
+        self.lit = bool(on)
+        self.last_reason = reason
+        self.last_error = ''
+        return {'ok': True, 'lit': self.lit, 'shortcut': target, 'reason': reason}
+
+    def status(self, *, enabled: bool = False) -> dict:
+        ready = self.probe_shortcuts()
+        return {
+            'enabled': bool(enabled),
+            'shortcuts_installed': ready,
+            'lit': bool(self.lit),
+            'on_shortcut': self.on_name,
+            'off_shortcut': self.off_name,
+            'last_reason': self.last_reason,
+            'last_error': self.last_error,
+        }
+
+
 class Screen:
     def __init__(self, bridge, actions: shell.Actions, config: dict, port: int = 0):
         self.bridge, self.actions, self.config = bridge, actions, config
@@ -87,6 +161,7 @@ class Screen:
         self.smart_turn = live_turn.SmartTurnEndpointer()
         self.live_metrics = live_turn.LiveMultimodalMetrics()
         self._webui_enabled = True
+        self.headlights = HeadlightsController()
         self.host_duplex = host_duplex.HostFullDuplexController(self)
         from .watch_live import LivePlaybackWatch
         self.watch_live = LivePlaybackWatch(self)
@@ -298,6 +373,12 @@ class Screen:
             enriched['stream_deck']['running'] = bool(enriched['stream_deck'].get('enabled', True))
         if 'menubar_app' in enriched:
             enriched['menubar_app']['available'] = True
+        if 'headlights' in enriched:
+            hl_ready = self.headlights.probe_shortcuts()
+            enriched['headlights']['available'] = hl_ready
+            enriched['headlights']['running'] = bool(self.headlights.lit)
+            if not hl_ready:
+                enriched['headlights']['reason'] = 'shortcuts_not_installed'
         data['modules'] = enriched
         return data
 
@@ -341,6 +422,8 @@ class Screen:
         if 'webui_surface' in changed:
             self._webui_enabled = bool(changed['webui_surface'])
             local_effects['webui_surface'] = {'ok': True, 'webui_live': self._webui_enabled}
+        if 'headlights' in changed and not changed['headlights'] and self.headlights.lit:
+            local_effects['headlights'] = self.headlights.set_power(False, reason='module_disabled')
         out = self._enrich_modules_snapshot(data)
         out['local_effects'] = local_effects
         return out
@@ -428,6 +511,7 @@ class Screen:
             'preset': preset,
             'modules': mods_map,
             'stream_deck_enabled': stream_deck_enabled,
+            'headlights': self.headlights.status(enabled=bool((mods_map.get('headlights') or {}).get('enabled', False))),
             'cancel_generation': self.cancel_scope.generation,
         }
 
@@ -496,10 +580,40 @@ class Screen:
         if act in ('droid.look_around', 'look_around'):
             code, data = self.bridge.gw.call('POST', '/v1/droid/act', {'action': 'look_around'}, timeout=6.0)
             return {'ok': code == 200, 'action': 'look_around', 'result': data}
+        if act in ('droid.headlights_toggle', 'headlights.toggle', 'headlights'):
+            st = self.deck_state()
+            hl = st.get('headlights') or {}
+            want_on = not bool(hl.get('lit'))
+            if want_on and not bool(hl.get('enabled')):
+                return {'ok': False, 'error': 'headlights_disabled', 'action': 'droid.headlights_toggle', 'headlights': hl}
+            res = self.headlights.set_power(want_on, reason='stream_deck', estop_latched=bool(st.get('estop_latched')))
+            return {**res, 'action': 'droid.headlights_toggle'}
+        if act in ('droid.headlights_on', 'headlights.on'):
+            st = self.deck_state()
+            hl = st.get('headlights') or {}
+            if not bool(hl.get('enabled')):
+                return {'ok': False, 'error': 'headlights_disabled', 'action': 'droid.headlights_on', 'headlights': hl}
+            res = self.headlights.set_power(True, reason='stream_deck', estop_latched=bool(st.get('estop_latched')))
+            return {**res, 'action': 'droid.headlights_on'}
+        if act in ('droid.headlights_off', 'headlights.off'):
+            res = self.headlights.set_power(False, reason='stream_deck')
+            return {**res, 'action': 'droid.headlights_off'}
         if act in ('droid.wake_ritual', 'wake_ritual', 'c3po_wake', 'droid.first_boot'):
             import time as _t
 
             first_boot = bool(params.get('first_boot')) or act == 'droid.first_boot'
+            # Keep persisted module toggles synced with Wake Droid
+            try:
+                self.bridge.gw.call(
+                    'POST',
+                    '/v1/system/modules',
+                    {'modules': {'voice_duplex': True, 'camera_gimbal': True, 'people_recognition': True}},
+                    timeout=3.0,
+                )
+            except Exception:  # noqa: BLE001
+                pass
+            if self._is_module_enabled('headlights', default=False):
+                self.headlights.set_power(True, reason='droid.wake_ritual')
             # 1. Start Apple hardware AEC full-duplex + warm Her-style rising harmonic swell
             duplex_res = self.host_duplex.start() if not self.host_duplex.running else self.host_duplex.status()
             self.host_duplex.play_wake_chime()
@@ -620,9 +734,15 @@ class Screen:
         if act in ('droid.sleep_mode', 'sleep_mode'):
             self.host_duplex.stop()
             self.watch_live.stop()
+            if self.headlights.lit or self._is_module_enabled('headlights', default=False):
+                self.headlights.set_power(False, reason='droid.sleep_mode')
             self.bridge.gw.call('POST', '/v1/droid/live-vision/stop', {}, timeout=3.0)
             code_p, park_d = self.bridge.gw.call('POST', '/v1/droid/act', {'action': 'camera_off'}, timeout=6.0)
-            return {'ok': code_p == 200, 'action': 'droid.sleep_mode', 'park': park_d}
+            try:
+                self.bridge.gw.call('POST', '/v1/system/modules', {'preset': 'privacy'}, timeout=3.0)
+            except Exception:  # noqa: BLE001
+                pass
+            return {'ok': code_p == 200, 'action': 'droid.sleep_mode', 'park': park_d, 'headlights': self.headlights.status(enabled=self._is_module_enabled('headlights', default=False))}
         if act in ('droid.live_vision_toggle', 'live_vision.toggle'):
             st = self.deck_state()
             ep = '/v1/droid/live-vision/stop' if st.get('live_vision_running') else '/v1/droid/live-vision/start'
@@ -686,6 +806,8 @@ class Screen:
         if act in ('estop.toggle', 'estop'):
             st = self.deck_state()
             active = not bool(st.get('estop_latched'))
+            if active and self.headlights.lit:
+                self.headlights.set_power(False, reason='estop')
             code, data = self.bridge.gw.call('POST', '/v1/system/estop',
                                             {'active': active, 'reason': 'stream_deck'}, timeout=4.0)
             return {'ok': code == 200, 'action': 'estop.toggle', 'estop_latched': not st.get('estop_latched'), 'result': data}

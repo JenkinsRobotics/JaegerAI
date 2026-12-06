@@ -10,6 +10,7 @@
 const ACTION_MAP = {
   'com.jaegerai.control.wake-ritual': 'droid.wake_ritual',
   'com.jaegerai.control.mode-cycle': 'mode.cycle',
+  'com.jaegerai.control.headlights': 'droid.headlights_toggle',
   'com.jaegerai.control.sleep-mode': 'droid.sleep_mode',
   'com.jaegerai.control.duplex': 'duplex.toggle',
   'com.jaegerai.control.camera': 'droid.camera_toggle',
@@ -198,14 +199,38 @@ function renderSimpleTile({ top, main, sub, accent, active, flash = false }) {
 </svg>`;
 }
 
+function renderBlackTile() {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144"><rect x="0" y="0" width="144" height="144" fill="#000000"/></svg>`;
+}
+
 function tileFor(uuid, state, frame, col) {
   if (!state) {
-    if (uuid === 'com.jaegerai.control.sysmon') {
-      return renderSimpleTile({ top: 'SYS', main: 'OFFLINE', sub: 'No Bridge', accent: '#ef4444', active: false });
+    if (uuid === 'com.jaegerai.control.wake-ritual') {
+      return renderSimpleTile({ top: 'JAEGER', main: 'OFFLINE', sub: 'No Bridge', accent: '#ef4444', active: false });
     }
-    return null;
+    return renderBlackTile();
   }
-  if (state.stream_deck_enabled === false && uuid !== 'com.jaegerai.control.estop' && uuid !== 'com.jaegerai.control.sysmon') {
+  const awake = Boolean(state.droid_awake);
+  const estop = Boolean(state.estop_latched);
+  // Stealth standby page: pure black deck with ONLY the single center WAKE DROID button
+  // (plus flashing E-STOP only if safety E-Stop is latched so the operator can see/release it).
+  if (!awake) {
+    if (uuid === 'com.jaegerai.control.wake-ritual') {
+      return renderWakeTile(state, frame, col);
+    }
+    if (uuid === 'com.jaegerai.control.estop' && estop) {
+      return renderSimpleTile({
+        top: 'SAFETY',
+        main: 'E-STOP',
+        sub: 'LATCHED',
+        accent: '#ef4444',
+        active: true,
+        flash: (frame % 4) < 2,
+      });
+    }
+    return renderBlackTile();
+  }
+  if (state.stream_deck_enabled === false && uuid !== 'com.jaegerai.control.estop' && uuid !== 'com.jaegerai.control.sysmon' && uuid !== 'com.jaegerai.control.wake-ritual') {
     return renderSimpleTile({ top: 'DECK', main: 'LOCKED', sub: 'Enable in App', accent: '#64748b', active: false });
   }
   switch (uuid) {
@@ -218,6 +243,19 @@ function tileFor(uuid, state, frame, col) {
         sub: 'Tap to Switch',
         accent,
         active: preset !== 'PRIVACY',
+      });
+    }
+    case 'com.jaegerai.control.headlights': {
+      const hl = state.headlights || {};
+      const installed = Boolean(hl.shortcuts_installed);
+      const enabled = Boolean(hl.enabled);
+      const lit = Boolean(hl.lit);
+      return renderSimpleTile({
+        top: 'LAMP',
+        main: 'LIGHTS',
+        sub: !installed ? 'SETUP' : !enabled ? 'OPT-IN' : lit ? 'LIVE ON' : 'OFF',
+        accent: lit ? '#fbbf24' : enabled ? '#38bdf8' : '#64748b',
+        active: lit,
       });
     }
     case 'com.jaegerai.control.wake-ritual':
@@ -262,6 +300,30 @@ function tileFor(uuid, state, frame, col) {
         accent: '#14b8a6',
         active: Boolean(state.tracking),
       });
+    case 'com.jaegerai.control.interrupt':
+      return renderSimpleTile({
+        top: 'BARGE-IN',
+        main: 'STOP',
+        sub: state.speaking ? 'CUT SPEECH' : 'Interrupt',
+        accent: '#f97316',
+        active: Boolean(state.speaking || state.resources?.thinking),
+      });
+    case 'com.jaegerai.control.look-now':
+      return renderSimpleTile({
+        top: 'CAMERA',
+        main: 'LOOK',
+        sub: state.camera_awake ? 'Inspect' : 'Wake Cam',
+        accent: '#38bdf8',
+        active: Boolean(state.camera_awake),
+      });
+    case 'com.jaegerai.control.daily-brief':
+      return renderSimpleTile({
+        top: 'ASSIST',
+        main: 'BRIEF',
+        sub: 'Schedule',
+        accent: '#818cf8',
+        active: false,
+      });
     case 'com.jaegerai.control.estop':
       return renderSimpleTile({
         top: 'SAFETY',
@@ -272,7 +334,13 @@ function tileFor(uuid, state, frame, col) {
         flash: Boolean(state.estop_latched) && (frame % 4) < 2,
       });
     default:
-      return null;
+      return renderSimpleTile({
+        top: 'JAEGER',
+        main: 'READY',
+        sub: 'Live',
+        accent: '#38bdf8',
+        active: true,
+      });
   }
 }
 
@@ -349,6 +417,11 @@ ws.addEventListener('message', async (ev) => {
     visibleContexts.delete(context);
     lastFrameByContext.delete(context);
   } else if (event === 'keyDown' && context && action) {
+    const awake = Boolean(latestState?.droid_awake);
+    const estop = Boolean(latestState?.estop_latched);
+    if (!awake && action !== 'com.jaegerai.control.wake-ritual' && !(action === 'com.jaegerai.control.estop' && estop)) {
+      return;
+    }
     const deckAct = ACTION_MAP[action];
     if (!deckAct) return;
     try {

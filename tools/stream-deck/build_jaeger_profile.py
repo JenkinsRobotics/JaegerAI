@@ -11,9 +11,9 @@ import zipfile
 
 PLUGIN_ID = "com.jaegerai.control"
 KEYS = (
-    (("wake-ritual", "WAKE"), ("sleep-mode", "PARK"), ("duplex", "VOICE"), ("interrupt", "STOP"), ("estop", "E-STOP")),
-    (("camera", "CAMERA"), ("track", "TRACK"), ("look-now", "IDENTIFY"), ("live-vision", "VISION"), ("watch", "WATCH")),
-    (("webui", "JAEGER UI"), ("sysmon", "SYSTEM"), ("daily-brief", "BRIEF"), ("recap", "RECAP"), ("center", "CENTER")),
+    (("mode-cycle", "MODE"), ("headlights", "LIGHTS"), ("look-now", "LOOK"), ("interrupt", "STOP"), ("estop", "E-STOP")),
+    (("duplex", "VOICE"), ("camera", "CAMERA"), ("wake-ritual", "WAKE"), ("live-vision", "VISION"), ("track", "TRACK")),
+    (("watch", "WATCH"), ("daily-brief", "BRIEF"), ("sleep-mode", "SLEEP"), ("webui", "WEB UI"), ("sysmon", "SYS MON")),
 )
 
 

@@ -37,6 +37,13 @@
       "States": [{ "Image": "imgs/key-brief", "Title": "MODE" }]
     },
     {
+      "UUID": "com.jaegerai.control.headlights",
+      "Name": "Droid Headlights (Live Lamp)",
+      "Tooltip": "Toggle Jaeger's physical 'I'm Live' desk lamp via explicit macOS Shortcuts (Desk Light On / Off)",
+      "Icon": "imgs/key-wake",
+      "States": [{ "Image": "imgs/key-wake", "Title": "LIGHTS" }]
+    },
+    {
       "UUID": "com.jaegerai.control.webui",
       "Name": "Web UI Toggle",
       "Tooltip": "Toggle and focus the live Jaeger Web UI stream",

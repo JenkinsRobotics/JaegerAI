@@ -122,5 +122,10 @@ def test_nexus_hot_module_toggles_and_stream_deck_lockout(tmp_path: Path) -> Non
         # Re-enable Stream Deck from the app -> controls work again
         screen.set_modules({"module": "stream_deck", "enabled": True})
         assert screen.deck_state()["stream_deck_enabled"] is True
+
+        # Headlights are opt-in and fail-closed by default (never switch smart plug unconfirmed)
+        hl_blocked = screen.deck_action("droid.headlights_toggle")
+        assert hl_blocked["ok"] is False
+        assert hl_blocked["error"] == "headlights_disabled"
     finally:
         screen.http.server_close()

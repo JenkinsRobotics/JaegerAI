@@ -76,6 +76,14 @@ restart = "never"
 description = "Process-scoped macOS audio playback tap with room-bleed suppression"
 
 [[node]]
+id = "headlights"
+tier = 3
+backend = "thread"
+enabled = false
+restart = "never"
+description = "Physical 'I'm Live' status lamp via explicit macOS Shortcuts (Desk Light On / Desk Light Off)"
+
+[[node]]
 id = "finance_sync"
 tier = 3
 backend = "thread"

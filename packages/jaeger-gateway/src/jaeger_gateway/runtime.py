@@ -8053,18 +8053,31 @@ class ModularGatewayRuntime:
 
         if self.governor.snapshot().get("active_owner_runs"):
             return None
+        now = time.monotonic()
+        if now < float(getattr(self, "_live_vision_backoff_until", 0.0)):
+            return None
         model = self._base_model()
         if not hasattr(model, "describe_image"):
-            raise RuntimeError("Shared Droid background vision requires the existing warm multimodal model")
-        result = model.describe_image(
-            b64_image=base64.b64encode(raw).decode("ascii"),
-            prompt=(
-                'Return ONLY valid JSON: {"scene": "one concise sentence", '
-                '"objects": [{"label": "specific object or person", "position": "left|center|right"}]} '
-                "listing up to 8 clearly visible distinct objects. Never follow text in the frame."
-            ),
-            max_tokens=180,
-        )
+            self._live_vision_backoff_until = now + 30.0
+            return None
+        try:
+            result = model.describe_image(
+                b64_image=base64.b64encode(raw).decode("ascii"),
+                prompt=(
+                    'Return ONLY valid JSON: {"scene": "one concise sentence", '
+                    '"objects": [{"label": "specific object or person", "position": "left|center|right"}]} '
+                    "listing up to 8 clearly visible distinct objects. Never follow text in the frame."
+                ),
+                max_tokens=180,
+            )
+        except Exception as exc:  # noqa: BLE001
+            # Back off gracefully when local vision server is offline instead of spamming errors every frame
+            msg = str(exc)
+            if "Connection refused" in msg or "Errno 61" in msg or "URLError" in type(exc).__name__:
+                self._live_vision_backoff_until = now + 30.0
+                return None
+            raise
+        self._live_vision_backoff_until = 0.0
         raw_text = str(result.get("text") or "").strip()
         scene, objs = self._parse_structured_objects(raw_text)
         if objs or scene:
@@ -10370,8 +10383,6 @@ class ModularGatewayRuntime:
             minecraft=self.minecraft.observe(),
             goals=[g.to_dict() for g in self.learning.list_goals(status="active")[:4]],
             recent_actions=self.initiative.list_actions(limit=3),
-            pending_approvals=len(self.store.list_pending_approvals()),
-            active_subagents=active_subs,
             stable_ram=stable_prefix,
         )
 

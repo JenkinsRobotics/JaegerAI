@@ -103,6 +103,14 @@ MODULE_CATALOG: tuple[ModuleSpec, ...] = (
         default_enabled=False,
         requires_hardware=False,
     ),
+    ModuleSpec(
+        id="headlights",
+        kind="interface",
+        label="Droid Headlights (Desk Lamp)",
+        description="Physical 'I'm Live' status lamp driven by explicit macOS Shortcuts (Desk Light On / Desk Light Off)",
+        default_enabled=False,
+        requires_hardware=True,
+    ),
 )
 
 MODULE_SPECS: dict[str, ModuleSpec] = {spec.id: spec for spec in MODULE_CATALOG}
