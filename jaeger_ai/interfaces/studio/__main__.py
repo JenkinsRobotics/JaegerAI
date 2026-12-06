@@ -49,8 +49,10 @@ def _start_avatar_sleep_sync(operator, gateway) -> threading.Event:
         # Wait for Studio startup before touching avatar controls so /api/avatar never contends on boot
         stop_ev.wait(3.0)
         while not stop_ev.is_set():
-            body_attached = getattr(operator.avatar, 'body', None) is not None
-            if not body_attached:
+            body = getattr(operator.avatar, 'body', None)
+            offered = getattr(body, '_offered_at', None) if body is not None else None
+            body_ready = body is not None and (not getattr(body, 'live', False) or offered is None or offered.is_set())
+            if not body_ready:
                 last_awake = None
                 stop_ev.wait(2.5)
                 continue

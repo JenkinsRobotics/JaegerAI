@@ -336,3 +336,36 @@ def test_runtime_interrupt_does_not_block_on_inflight_runs_call(tmp_path):
     t.join(timeout=3.0)
     assert not t.is_alive()
 
+
+def test_nonblocking_avatar_guard_defers_unready_live_body():
+    from jaeger_ai.interfaces.studio.operator import AIOperator
+
+    called = []
+
+    class FakeBody:
+        live = True
+        _offered_at = threading.Event()
+
+    class FakeAvatar:
+        body = FakeBody()
+
+        def control(self, op, value=None, ttl_ms=5000):
+            called.append((op, value, ttl_ms))
+            return {'ok': True}
+
+    op = AIOperator.__new__(AIOperator)
+    op.avatar = FakeAvatar()
+    op._install_nonblocking_avatar_guard()
+
+    # While live renderer iframe is unmounted (Droid asleep), control() must defer immediately
+    res1 = op.avatar.control('emotion', 'thinking')
+    assert res1 == {'ok': True, 'deferred': 'renderer_not_ready'}
+    assert called == []
+
+    # Once live renderer reports offers, control() forwards normally
+    op.avatar.body._offered_at.set()
+    res2 = op.avatar.control('emotion', 'thinking')
+    assert res2 == {'ok': True}
+    assert called == [('emotion', 'thinking', 5000)]
+
+

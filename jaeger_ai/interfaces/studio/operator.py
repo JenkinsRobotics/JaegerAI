@@ -34,6 +34,33 @@ class AIOperator(Operator):
         self.session_map = SessionMap(Path(root) / "gateway-sessions.json", gateway)
         super().__init__(root, runtime_factory=self._gateway_runtime, background=background)
         self.project = project
+        self._install_nonblocking_avatar_guard()
+
+    def _install_nonblocking_avatar_guard(self):
+        """Never let avatar.control() trigger a 20s PackBody._offered_at.wait() while holding Operator.lock.
+
+        When Droid is asleep the WebGPU avatar iframe is intentionally unmounted, so a live
+        PackBody has not reported its offered emotions yet. Calling body.control('emotion', 'thinking')
+        on an unattached live body raises ControlError and blocks for 20s inside body.offers while
+        holding both Operator.lock and avatar.lock, freezing /api/state, /api/avatar, and Stop.
+        """
+        avatar = getattr(self, "avatar", None)
+        if avatar is None or getattr(avatar, "_jaeger_nonblocking_guard", False):
+            return
+        orig_control = avatar.control
+
+        def safe_control(op, value=None, ttl_ms=5000):
+            body = getattr(avatar, "body", None)
+            if body is None:
+                return {"ok": False, "error": "No avatar attached"}
+            if getattr(body, "live", False):
+                offered = getattr(body, "_offered_at", None)
+                if offered is not None and not offered.is_set():
+                    return {"ok": True, "deferred": "renderer_not_ready"}
+            return orig_control(op, value, ttl_ms)
+
+        avatar.control = safe_control
+        avatar._jaeger_nonblocking_guard = True
 
     def _gateway_runtime(self, *, config):
         return GatewayRuntime(config=config, gateway=self.gateway, sessions=self.session_map,
