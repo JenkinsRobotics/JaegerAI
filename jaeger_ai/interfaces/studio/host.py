@@ -50,6 +50,26 @@ class Handler(foundation.Handler):
             from ..nexus.shell import clipboard_read
             self.route_reply(200, clipboard_read())
             return True
+        if method == 'POST' and path == '/api/product/estop-restart':
+            # Forward to live Droid/Stream Deck bridge (:8799) if running; else use in-process Screen
+            from urllib.request import Request as _Req
+            bridge_port = int(os.environ.get('JAEGER_DROID_BRIDGE_PORT') or '8799')
+            payload = json.dumps({'action': 'estop.restart', 'params': {'reason': str(body.get('reason') or 'studio_estop')}}).encode('utf-8')
+            try:
+                req = _Req(
+                    f'http://127.0.0.1:{bridge_port}/deck/action',
+                    data=payload,
+                    headers={'Content-Type': 'application/json', 'X-Jaeger': '1'},
+                    method='POST',
+                )
+                with urlopen(req, timeout=8) as resp:  # noqa: S310 (loopback)
+                    self.route_reply(200, json.loads(resp.read() or b'{}'))
+                    return True
+            except OSError:
+                self.server.live.url()
+                res = self.server.live.screen.deck_action('estop.restart', {'reason': str(body.get('reason') or 'studio_estop')})
+                self.route_reply(200, res)
+                return True
         if method == 'POST' and path == '/api/product/open-link':
             from ..nexus.shell import deep_link
             destination = deep_link(body.get('link', ''))

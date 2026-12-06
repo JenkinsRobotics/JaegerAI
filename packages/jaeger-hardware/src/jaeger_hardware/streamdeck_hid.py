@@ -710,7 +710,7 @@ class NativeStreamDeckController:
             active = bool(state.get("speaking") or (state.get("resources") or {}).get("thinking"))
             return _render_simple_tile("CUT", "STOP", "Speaking" if state.get("speaking") else "Interrupt", "#f97316", active=active)
         if action == "estop.toggle":
-            return _render_simple_tile("SAFETY", "E-STOP", "LATCHED" if estop else "SAFE", "#ef4444" if estop else "#64748b", active=estop, flash=estop and (frame % 4) < 2)
+            return _render_simple_tile("SAFETY", "E-STOP", "RESETTING" if estop else "RESET", "#ef4444", active=estop, flash=estop and (frame % 4) < 2)
         if action == "droid.camera_toggle":
             on = bool(state.get("camera_awake"))
             sub = f"{state.get('faces_count', 0)}F {state.get('objects_count', 0)}O" if on else "PARKED"

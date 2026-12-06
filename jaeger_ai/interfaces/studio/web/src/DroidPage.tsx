@@ -218,13 +218,18 @@ export function DroidPage({ onNavigate }: { onNavigate?: (page: string) => void 
   const toggleEstop = async () => {
     setBusy(true);
     try {
-      const active = !(droid?.estop_latched || droid?.estop_active);
+      setNotice('E-Stop triggered — halting all hardware and restarting Jaeger AI into Wake standby…');
+      await fetch('/api/product/estop-restart', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Jaeger-Request': '1' },
+        body: JSON.stringify({ reason: 'studio_droid_tab' }),
+      });
+    } catch {
       await fetch('/v1/system/estop', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ active, reason: 'studio_droid_tab' }),
+        body: JSON.stringify({ active: true, reason: 'studio_droid_tab' }),
       });
-      await refresh();
     } finally {
       setBusy(false);
     }
@@ -251,7 +256,7 @@ export function DroidPage({ onNavigate }: { onNavigate?: (page: string) => void 
             What Am I Holding?
           </button>
           <button type="button" disabled={busy} onClick={() => void toggleEstop()}>
-            {estop ? 'Release E-Stop' : 'E-Stop'}
+            {estop ? 'E-Stop Resetting…' : 'E-Stop Reset'}
           </button>
           {onNavigate ? <button type="button" onClick={() => onNavigate('chat')}>Back to Chat</button> : null}
         </div>

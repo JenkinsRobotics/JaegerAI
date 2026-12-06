@@ -117,7 +117,13 @@ def test_nexus_hot_module_toggles_and_stream_deck_lockout(tmp_path: Path) -> Non
         # Safety E-Stop and status remain accessible even when Stream Deck controls are locked
         estop_res = screen.deck_action("estop.toggle")
         assert estop_res["ok"] is True
+        assert estop_res["action"] == "estop.restart"
         assert estop_res["estop_latched"] is True
+        assert estop_res["standby_reset"] is True
+        # E-Stop resets all inputs to privacy/everything-off standby and stops voice/watch
+        assert screen.deck_state()["preset"] == "privacy"
+        assert screen.host_duplex.running is False
+        assert screen.watch_live.running is False
 
         # Re-enable Stream Deck from the app -> controls work again
         screen.set_modules({"module": "stream_deck", "enabled": True})

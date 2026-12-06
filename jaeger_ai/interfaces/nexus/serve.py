@@ -990,15 +990,146 @@ class Screen:
             return self.watch_live.start(int(params.get('pid') or 0))
         if act == 'watch.stop':
             return self.watch_live.stop()
-        if act in ('estop.toggle', 'estop'):
-            st = self.deck_state()
-            active = not bool(st.get('estop_latched'))
-            if active and self.headlights.lit:
-                self.headlights.set_power(False, reason='estop')
-            code, data = self.bridge.gw.call('POST', '/v1/system/estop',
-                                            {'active': active, 'reason': 'stream_deck'}, timeout=4.0)
-            return {'ok': code == 200, 'action': 'estop.toggle', 'estop_latched': not st.get('estop_latched'), 'result': data}
+        if act in ('estop.toggle', 'estop', 'estop.restart'):
+            # Fail-closed E-Stop: immediately halt audio/vision/camera/headlights, persist everything OFF,
+            # blank & release Stream Deck HID, and cleanly restart Jaeger AI.app into WAKE JAEGER standby.
+            try:
+                if self.host_duplex.running:
+                    self.host_duplex.interrupt(defer_gateway=False)
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                self.host_duplex.stop()
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                self.watch_live.stop()
+            except Exception:  # noqa: BLE001
+                pass
+            hl_res = None
+            try:
+                hl_res = self.headlights.set_power(False, reason='estop')
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                self.bridge.gw.call('POST', '/v1/droid/live-vision/stop', {}, timeout=2.5)
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                self.bridge.gw.call('POST', '/v1/droid/act', {'action': 'camera_off'}, timeout=4.0)
+            except Exception:  # noqa: BLE001
+                pass
+            code, data = self.bridge.gw.call(
+                'POST',
+                '/v1/system/estop',
+                {'active': True, 'reason': str(params.get('reason') or 'estop_reset')},
+                timeout=4.0,
+            )
+            try:
+                self.bridge.gw.call(
+                    'POST',
+                    '/v1/system/modules',
+                    {'preset': 'privacy', 'modules': {'minecraft': False}},
+                    timeout=3.0,
+                )
+            except Exception:  # noqa: BLE001
+                pass
+            if self.native_deck is not None:
+                try:
+                    self.native_deck.stop()
+                except Exception:  # noqa: BLE001
+                    pass
+            want_restart = params.get('restart') is not False
+            restart_info = self._schedule_app_restart(reason='estop') if want_restart else {'scheduled': False, 'reason': 'disabled_by_param'}
+            return {
+                'ok': code == 200 or bool(restart_info.get('scheduled')),
+                'action': 'estop.restart',
+                'estop_latched': True,
+                'standby_reset': True,
+                'restarting': bool(restart_info.get('scheduled')),
+                'restart': restart_info,
+                'headlights': hl_res,
+                'result': data,
+            }
         raise ValueError(f'Unknown deck action: {action!r}')
+
+    def _schedule_app_restart(self, *, reason: str = 'estop') -> dict:
+        """Spawn a detached macOS restarter that quits Jaeger AI cleanly and reopens it in Wake standby."""
+        if os.environ.get('PYTEST_CURRENT_TEST') or os.environ.get('JAEGER_DISABLE_APP_RESTART') == '1':
+            return {'scheduled': False, 'reason': 'test_environment'}
+        import subprocess
+        import sys
+        app_candidates = [
+            Path.home() / 'Applications/Jaeger AI.app',
+            Path('/Applications/Jaeger AI.app'),
+        ]
+        app_bundle = next((p for p in app_candidates if p.is_dir()), None)
+        app_str = str(app_bundle) if app_bundle is not None else ''
+        repo_root = str(Path(__file__).resolve().parents[3])
+        helper_code = (
+            "import os, signal, socket, subprocess, sys, time\n"
+            f"app = {app_str!r}\n"
+            f"repo = {repo_root!r}\n"
+            "my_pid = os.getpid()\n"
+            "time.sleep(0.35)\n"
+            "def port_open(p):\n"
+            "    try:\n"
+            "        with socket.create_connection(('127.0.0.1', p), timeout=0.25):\n"
+            "            return True\n"
+            "    except OSError:\n"
+            "        return False\n"
+            "def find_pids():\n"
+            "    out = subprocess.run(['ps', '-ax', '-o', 'pid=,command='], capture_output=True, text=True).stdout\n"
+            "    needles = ('Jaeger AI.app/Contents/MacOS/Jaeger AI', 'jaeger_ai.interfaces.studio', 'jaeger_ai.interfaces.nexus', 'jaeger_ai.core.gateway.server', 'jaeger_ai/interfaces/nexus/voice_worker.py')\n"
+            "    pids = []\n"
+            "    for line in out.splitlines():\n"
+            "        parts = line.strip().split(None, 1)\n"
+            "        if len(parts) != 2:\n"
+            "            continue\n"
+            "        try:\n"
+            "            pid = int(parts[0])\n"
+            "        except ValueError:\n"
+            "            continue\n"
+            "        if pid == my_pid:\n"
+            "            continue\n"
+            "        if any(n in parts[1] for n in needles):\n"
+            "            pids.append(pid)\n"
+            "    return pids\n"
+            "if app:\n"
+            "    subprocess.run(['/usr/bin/osascript', '-e', 'tell application \"Jaeger AI\" to quit'], capture_output=True, timeout=3)\n"
+            "for pid in find_pids():\n"
+            "    try:\n"
+            "        os.kill(pid, signal.SIGTERM)\n"
+            "    except OSError:\n"
+            "        pass\n"
+            "deadline = time.monotonic() + 5.0\n"
+            "while time.monotonic() < deadline:\n"
+            "    if not any(port_open(p) for p in (33418, 8798, 8799)) and not find_pids():\n"
+            "        break\n"
+            "    time.sleep(0.2)\n"
+            "for pid in find_pids():\n"
+            "    try:\n"
+            "        os.kill(pid, signal.SIGKILL)\n"
+            "    except OSError:\n"
+            "        pass\n"
+            "time.sleep(0.6)\n"
+            "if app and os.path.isdir(app):\n"
+            "    subprocess.Popen(['/usr/bin/open', '-n', '-a', app], start_new_session=True, close_fds=True)\n"
+            "else:\n"
+            "    subprocess.Popen([sys.executable, '-B', '-m', 'jaeger_ai.interfaces.nexus'], cwd=repo, start_new_session=True, close_fds=True)\n"
+        )
+        try:
+            subprocess.Popen(
+                [sys.executable, '-B', '-c', helper_code],
+                start_new_session=True,
+                close_fds=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                env={**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'},
+            )
+            return {'scheduled': True, 'reason': reason, 'target': app_str or 'module'}
+        except OSError as exc:
+            return {'scheduled': False, 'reason': reason, 'error': str(exc)}
 
     def _handler(self):
         screen = self
