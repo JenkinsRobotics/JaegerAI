@@ -149,6 +149,7 @@ class HostDroidEmbodiment:
         self._vision = vision_buffer
         self._world = world_model
         self._people_registry = people_registry
+        self._last_wake_at: float = 0.0
         self._latest_detections: dict[str, Any] = {
             "ts": 0.0,
             "frame_size": [0, 0],
@@ -409,6 +410,7 @@ class HostDroidEmbodiment:
                 except Exception:  # noqa: BLE001
                     pass
             hw_dispatched = self._dispatch_gimbal_hw(pan=0.0, tilt=0.0, zoom=1.0, reset=True)
+            self._last_wake_at = time.monotonic()
             return {
                 "ok": True,
                 "action": "wake",
@@ -419,6 +421,19 @@ class HostDroidEmbodiment:
                 "pose": dict(self._pose),
                 "hardware_dispatched": hw_dispatched,
             }
+
+    def wait_for_gimbal_settle(self, min_settle_s: float = 1.35) -> float:
+        """If the camera just woke from privacy park, wait briefly for the gimbal to swing to 0 deg and focus."""
+        with self._lock:
+            woke_at = float(getattr(self, "_last_wake_at", 0.0) or 0.0)
+        if woke_at <= 0.0:
+            return 0.0
+        elapsed = time.monotonic() - woke_at
+        remaining = float(min_settle_s) - elapsed
+        if remaining > 0.0:
+            time.sleep(min(remaining, 2.0))
+            return round(min(remaining, 2.0), 3)
+        return 0.0
 
     def capture_frame(self, *, device_index: str = "0", summary: str = "", include_preview: bool = False) -> dict[str, Any]:
         """Capture a single JPEG frame via macOS AVFoundation ffmpeg into RollingFrameBuffer."""

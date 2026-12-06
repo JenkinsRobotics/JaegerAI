@@ -13,7 +13,7 @@
 .pane-body > .activity { padding: 14px 18px; overflow-y: auto; }
 .pane-body > .avatar-panel { background: #000; }
 @media (max-width: 760px) { .panes { flex-direction: column; overflow-y: auto; } .pane-slot { flex: none !important; flex-direction: column; } .pane-split { display: none; }
-  .pane-slot:has(.conversation) { min-height: 100%; }
+  .pane-slot:has(.conversation) { height: 100%; }
   .pane-slot:has(.activity) { min-height: 260px; }
   .pane-body > .activity { display: block; }
   .pane-slot + .pane-slot { border-top: 1px solid var(--aether-color-border-subtle); } .pane-body > .avatar-panel { min-height: 320px; } }

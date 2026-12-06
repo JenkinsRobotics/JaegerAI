@@ -251,17 +251,34 @@ def web_search(
             return _search_duckduckgo(cleaned, cap, timeout)
         if pref in ("bing", "bing_rss"):
             return _search_bing_rss(cleaned, cap, timeout)
-        # Auto zero-config: prefer ddgs (highest relevance when installed), then Bing RSS, then DDG HTML.
-        ddgs_res = _search_ddgs(cleaned, cap, timeout)
-        if ddgs_res is not None:
-            return ddgs_res
-        try:
-            bing_res = _search_bing_rss(cleaned, cap, timeout)
-            if bing_res.get("results"):
-                return bing_res
-        except Exception:  # noqa: BLE001
-            pass
-        return _search_duckduckgo(cleaned, cap, timeout)
+        # Auto zero-config: prefer ddgs, then DuckDuckGo HTML (higher relevance for acronyms/technical terms), then Bing RSS.
+        def _auto_search(q: str) -> dict[str, Any]:
+            ddgs_res = _search_ddgs(q, cap, timeout)
+            if ddgs_res is not None and ddgs_res.get("results"):
+                return ddgs_res
+            try:
+                ddg_res = _search_duckduckgo(q, cap, timeout)
+                if ddg_res.get("results"):
+                    return ddg_res
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                bing_res = _search_bing_rss(q, cap, timeout)
+                if bing_res.get("results"):
+                    return bing_res
+            except Exception:  # noqa: BLE001
+                pass
+            return {"provider": "duckduckgo", "query": q, "results": []}
+
+        res = _auto_search(cleaned)
+        # If strict quotes around an uncertain or voice-transcribed term yielded sparse results, retry unquoted once.
+        if '"' in cleaned and len(res.get("results") or []) < 2:
+            unquoted = " ".join(cleaned.replace('"', " ").split())
+            if unquoted and unquoted != cleaned:
+                broad = _auto_search(unquoted)
+                if len(broad.get("results") or []) > len(res.get("results") or []):
+                    return broad
+        return res
     except urllib.error.HTTPError as exc:
         hint = " Do not retry immediately." if exc.code in (401, 403, 429) else ""
         raise RuntimeError(f"Web search HTTP {exc.code}: {exc.reason}.{hint}") from exc

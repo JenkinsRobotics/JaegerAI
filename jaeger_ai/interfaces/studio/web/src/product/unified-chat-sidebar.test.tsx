@@ -13,10 +13,6 @@ describe("UnifiedChatSidebar", () => {
       ok: true,
       json: async () => ({
         ok: true,
-        bots: [
-          { bot_id: "coder", name: "Coder", role: "Engineering", color: "#38bdf8", presence: "working", status_line: "Running tests", waiting_count: 0, message_count: 3 },
-          { bot_id: "ops", name: "Ops", role: "System Ops", color: "#f59e0b", presence: "waiting", status_line: "Needs decision", waiting_count: 1, message_count: 2 },
-        ],
       }),
     } as Response);
 
@@ -28,6 +24,10 @@ describe("UnifiedChatSidebar", () => {
 
     render(
       <UnifiedChatSidebar
+        bots={[
+          { bot_id: "coder", name: "Coder", role: "Engineering", color: "#38bdf8", presence: "working", status_line: "Running tests", waiting_count: 0, message_count: 3 },
+          { bot_id: "ops", name: "Ops", role: "System Ops", color: "#f59e0b", presence: "waiting", status_line: "Needs decision", waiting_count: 1, message_count: 2 },
+        ]}
         conversations={[
           { id: MAIN_CHAT_KEY, title: "Jaeger (Main)", created: 1, updated: 10, turns: 5, pinned: true },
           { id: `${BOT_DM_PREFIX}coder`, title: "Coder · Direct", created: 1, updated: 9, turns: 3 },

@@ -26,6 +26,8 @@ export type BotContact = {
   waiting_count: number;
   message_count: number;
   last_message?: string;
+  last_activity_at?: number;
+  running_agent_id?: string;
 };
 
 export function sessionKind(session?: string): "main" | "bot" | "focus" {
@@ -36,6 +38,7 @@ export function sessionKind(session?: string): "main" | "bot" | "focus" {
 
 export function UnifiedChatSidebar({
   conversations,
+  bots,
   selected,
   busy,
   ready = true,
@@ -49,6 +52,7 @@ export function UnifiedChatSidebar({
   floating = true,
 }: {
   conversations: ConversationSummary[];
+  bots: BotContact[];
   selected?: string;
   busy: boolean;
   ready?: boolean;
@@ -62,7 +66,6 @@ export function UnifiedChatSidebar({
   floating?: boolean;
 }) {
   const [query, setQuery] = useState("");
-  const [bots, setBots] = useState<BotContact[]>([]);
   const [primaryLabel, setPrimaryLabel] = useState("Jaeger (Main)");
   const [focusOpen, setFocusOpen] = useState(true);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
@@ -92,23 +95,6 @@ export function UnifiedChatSidebar({
 
   useEffect(() => {
     let active = true;
-    const loadBots = async () => {
-      try {
-        const res = await api<{ ok?: boolean; bots?: BotContact[] }>("/api/chat/bots");
-        if (active && Array.isArray(res?.bots) && res.bots.length > 0) {
-          setBots(res.bots);
-          return;
-        }
-      } catch {
-        // fall through to direct Gateway /v1/bots fallback
-      }
-      try {
-        const res2 = await api<{ ok?: boolean; bots?: BotContact[] }>("/v1/bots");
-        if (active && Array.isArray(res2?.bots)) setBots(res2.bots);
-      } catch {
-        // keep last known bots
-      }
-    };
     const loadIdentity = async () => {
       try {
         const res = await api<{ identity?: { ai_name?: string; unit_id?: string }; ai_name?: string; unit_id?: string }>("/v1/identity");
@@ -122,13 +108,8 @@ export function UnifiedChatSidebar({
         // default fallback label
       }
     };
-    void loadBots();
     void loadIdentity();
-    const timer = window.setInterval(() => { void loadBots(); }, 10_000);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-    };
+    return () => { active = false; };
   }, []);
 
   const send = (path: string, body: object) =>

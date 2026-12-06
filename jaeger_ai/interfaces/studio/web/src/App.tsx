@@ -1,13 +1,16 @@
 import { extendSections, productTitles, enginePages } from "./product/registry";
 import { ProductPage } from "./product/ProductPage";
-import { UnifiedChatSidebar, sessionKind } from "./product/UnifiedChatSidebar";
+import { BOT_DM_PREFIX, MAIN_CHAT_KEY, UnifiedChatSidebar, sessionKind, type BotContact } from "./product/UnifiedChatSidebar";
+import { MainChatPreview, type MainChatMessage } from "./chat/MainChatPreview";
 import { StudioTopicRail } from "./product/StudioTopicRail";
 import { StudioLiveWorkCard } from "./product/StudioLiveWorkCard";
 import {SettingsSurface} from './settings/SettingsSurface';
 import {ApprovalRequests} from './settings/ApprovalRequests';
 import {
+  memo,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode
@@ -57,6 +60,58 @@ import { parseCommand, messageText } from './commands/catalog';
 import { CommandResult } from './commands/CommandResult';
 export type * from './types';
 
+const ExchangeRow = memo(function ExchangeRow({
+  turn,
+  compact,
+  voiceOn,
+  isPinned,
+  checkpointBusy,
+  feed,
+  onEdit,
+  onTogglePin,
+  onRead,
+}: {
+  turn: Turn;
+  compact: boolean;
+  voiceOn: boolean;
+  isPinned: boolean;
+  checkpointBusy: boolean;
+  feed: ActivityEvent[];
+  onEdit: (text: string) => void;
+  onTogglePin: (mid: number) => void;
+  onRead?: (text: string) => Promise<unknown>;
+}) {
+  const pinId = turn.user_message_ids?.[0];
+  return (
+    <div id={`studio-turn-${turn.id}`} className="exchange">
+      <div className="msg user">{turn.user}</div>
+      <div className="user-actions">
+        <MessageActions text={turn.user} onEdit={() => onEdit(turn.user)} />
+        {!compact && pinId ? (
+          <button
+            className="checkpoint-pin-inline"
+            type="button"
+            disabled={checkpointBusy}
+            aria-label="Pin checkpoint"
+            aria-pressed={isPinned}
+            title={isPinned ? "Unpin checkpoint" : "Keep this turn as a checkpoint"}
+            onClick={() => onTogglePin(pinId)}
+          >
+            {isPinned ? "★ Kept" : "☆ Keep"}
+          </button>
+        ) : null}
+      </div>
+      <InlineActivity events={feed} requestId={turn.request_id} />
+      <div className="msg assistant">
+        <ReplyMarkdown text={turn.answer || turn.error || "Turn ended without a spoken reply."} streaming={false} />
+        <GatewayMedia items={turn.media || []} />
+        {turn.outcome !== "completed" && <small>{turn.outcome}</small>}
+        <MessageActions text={turn.answer || turn.error || ""} onRead={voiceOn && turn.answer && onRead ? () => onRead(turn.answer) : undefined} />
+      </div>
+    </div>
+  );
+});
+
 export { api } from "./api";
 
 
@@ -91,7 +146,10 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
   usePreferences(settings?.app);
   const [history, setHistory] = useState<Turn[]>([]);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [bots, setBots] = useState<BotContact[]>([]);
   const [changingChat, setChangingChat] = useState(false);
+  const [mainPreview, setMainPreview] = useState<{ messages: MainChatMessage[]; draft: string }>();
+  const lastMainHistory = useRef<MainChatMessage[]>([]);
   const sessionRef = useRef("");
   const drafts = useRef(new Map<string, string>());
   const draftRef = useRef("");
@@ -130,7 +188,9 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
   const studioActiveReqRef = useRef<string>("");
   const foldBySessionRef = useRef<Map<string, number>>(new Map());
   const [foldTurnId, setFoldTurnId] = useState<number>(0);
+  const [earlierShown, setEarlierShown] = useState<number>(0);
   const scrolledFoldRef = useRef<string>("");
+  useEffect(() => { setEarlierShown(0); }, [state.session]);
   const act = async (fn: () => Promise<unknown>, message = "") => {
     setError("");
     setNotice("");
@@ -146,6 +206,12 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
     const value = await api<Conversation>("/api/conversation");
     if (sequence !== readSequence.current) return;
     const session = value.state.session || "robot";
+    if (session === MAIN_CHAT_KEY && !value.state.error) {
+      lastMainHistory.current = value.history.slice(-30).flatMap(turn => [
+        ...(turn.user ? [{ id: turn.id * 2, role: "user", content: turn.user }] : []),
+        { id: turn.id * 2 + 1, role: "assistant", content: turn.answer || turn.error || "Turn ended without a spoken reply." },
+      ]);
+    }
     if (session !== sessionRef.current) {
       const initialDraft = sessionRef.current ? '' : draftRef.current;
       if (sessionRef.current) drafts.current.set(sessionRef.current, draftRef.current);
@@ -255,7 +321,15 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
     if (!gwSid) return;
     const gwEs = new EventSource(`/v1/sessions/${encodeURIComponent(gwSid)}/events?after_seq=latest`);
     const parse = (ev: Event) => {
-      try { return JSON.parse((ev as MessageEvent).data || "{}"); } catch { return {}; }
+      try {
+        const raw = JSON.parse((ev as MessageEvent).data || "{}");
+        if (raw && typeof raw === "object" && raw.payload && typeof raw.payload === "object") {
+          return { ...raw, ...raw.payload };
+        }
+        return raw;
+      } catch {
+        return {};
+      }
     };
     gwEs.addEventListener("run.started", (ev) => {
       const d = parse(ev);
@@ -325,27 +399,45 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
     await api('/api/chat/queue', { id, action, text, session: state.session });
     await refresh();
   };
-  const chatBusy = changingChat || state.queued > 0 || ["working", "starting", "switching", "connecting", "offline"].includes(state.status);
+  const showingMainPreview = Boolean(mainPreview && state.session !== MAIN_CHAT_KEY);
+  useEffect(() => {
+    if (state.session === MAIN_CHAT_KEY || ["error", "offline", "stopped"].includes(state.status)) setMainPreview(undefined);
+  }, [state.session, state.status]);
+  const chatBusy = showingMainPreview || changingChat || state.queued > 0 || ["working", "starting", "switching", "connecting", "offline"].includes(state.status);
   const changeChat = (session?: string) => act(async () => {
+    if (session && session === sessionRef.current) { resumeTabs(); return; }
     setChangingChat(true);
     try {
       await api(session ? "/api/conversation/select" : "/api/topic", session ? { session } : {});
+      resumeTabs();
       await refresh();
     } finally { setChangingChat(false); }
   });
   const openMainChat = () => act(async () => {
+    if (!compact) { location.hash = "chat"; setPage("chat"); }
+    resumeTabs();
+    if (sessionRef.current === MAIN_CHAT_KEY) return;
+    const cachedDraft = drafts.current.get(MAIN_CHAT_KEY) ?? "";
+    setMainPreview({ messages: lastMainHistory.current, draft: cachedDraft });
     setChangingChat(true);
+    void api<{ messages: MainChatMessage[] }>(`/v1/sessions/${MAIN_CHAT_KEY.slice("gateway-".length)}/messages?page=latest`)
+      .then(({ messages }) => setMainPreview(current => current && { ...current, messages }))
+      .catch(() => { /* The selected conversation still loads through its usual path. */ });
     try {
       await api("/api/chat/main", {});
-      if (!compact) { location.hash = "chat"; setPage("chat"); }
       await refresh();
+    } catch (error) {
+      setMainPreview(undefined);
+      throw error;
     } finally { setChangingChat(false); }
   });
   const openBotDm = (botId: string) => act(async () => {
+    if (!compact) { location.hash = "chat"; setPage("chat"); }
+    if (sessionRef.current === `gateway-sess_bot_${botId}`) { resumeTabs(); return; }
     setChangingChat(true);
     try {
       await api("/api/chat/bot-dm", { bot_id: botId });
-      if (!compact) { location.hash = "chat"; setPage("chat"); }
+      resumeTabs();
       await refresh();
     } finally { setChangingChat(false); }
   });
@@ -354,6 +446,62 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
     await refresh();
   };
   const chatKind = sessionKind(state.session);
+  const selectedBot = chatKind === "bot" ? bots.find(bot => `${BOT_DM_PREFIX}${bot.bot_id}` === state.session) : undefined;
+  const botUpdate = selectedBot && [selectedBot.presence, selectedBot.message_count, selectedBot.last_activity_at, selectedBot.running_agent_id].join(":");
+  useEffect(() => {
+    if (page !== "chat") return;
+    let active = true;
+    let timer: number | undefined;
+    let previous = "";
+    const poll = async () => {
+      let nextDelay = 5000;
+      if (typeof document === "undefined" || !document.hidden) {
+        try {
+          const { bots: contacts } = await api<{ bots: BotContact[] }>("/v1/bots");
+          if (active && Array.isArray(contacts)) {
+            if (contacts.some(b => b.presence === "working")) nextDelay = 2000;
+            const snapshot = JSON.stringify(contacts);
+            if (snapshot !== previous) {
+              previous = snapshot;
+              setBots(contacts);
+            }
+          }
+        } catch { /* Keep the last confirmed Gateway status during a transient failure. */ }
+      }
+      if (active) timer = window.setTimeout(poll, nextDelay);
+    };
+    void poll();
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [page]);
+  useEffect(() => {
+    if (botUpdate && state.session === sessionRef.current) void refresh().catch(() => {});
+  }, [botUpdate, state.session, refresh]);
+  const handleEditTurn = useCallback((text: string) => {
+    setDraft(text);
+    setEditing(true);
+    document.querySelector<HTMLTextAreaElement>('.composer textarea')?.focus();
+  }, []);
+  const handleTogglePin = useCallback((mid: number) => {
+    void checkpoints.change("pin", mid);
+  }, [checkpoints]);
+  const handleReadTurn = useCallback((text: string) => api("/api/read", { text }), []);
+  const pinnedIds = useMemo(() => {
+    const s = new Set<number>();
+    for (const c of checkpoints.current) if (c.pinned) s.add(c.message_id);
+    return s;
+  }, [checkpoints.current]);
+  const emptyFeed = useMemo<ActivityEvent[]>(() => [], []);
+  const feedByRequest = useMemo(() => {
+    const map = new Map<string, ActivityEvent[]>();
+    for (const ev of feed) {
+      const rid = ev.request_id;
+      if (!rid) continue;
+      let arr = map.get(rid);
+      if (!arr) { arr = []; map.set(rid, arr); }
+      arr.push(ev);
+    }
+    return map;
+  }, [feed]);
   const chatTitle = conversations.find(c => c.id === state.session)?.title || (chatKind === "main" ? "Jaeger (Main)" : "New chat");
   const avatarShown = Boolean(
     avatarVisible &&
@@ -377,7 +525,7 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
     if (bridge) void bridge.open_page(page).catch(e => setError(String(e)));
     else window.open(`/#${page}`, "jaeger-agent");
   };
-  const { tabs, closeTab } = useChatTabs(conversations, state.session, chatBusy, id => void changeChat(id));
+  const { tabs, closeTab, closeAllTabs, allClosed, resumeTabs } = useChatTabs(conversations, state.session, chatBusy, id => void changeChat(id));
   const commands = useCommands({session:state.session,refresh,
     consume:text=>{if(draftRef.current===text)setDraft('');},
     controls:(menu,next)=>{setSettings(next);setChatMenu(menu);},
@@ -385,14 +533,33 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
     saved:(next,current)=>{setSettings(next);setState(current);},
   });
   let content: ReactNode = null;
-  if (page === "chat")
+  if (page === "chat" && showingMainPreview && mainPreview) {
+    content = <Panes id={compact ? "chat-window" : "chat"} panes={[{ id: "chat", title: "Conversation", content: <>
+      {!compact && <ChatTabs open={tabs.includes(MAIN_CHAT_KEY) ? tabs : [...tabs, MAIN_CHAT_KEY]} conversations={conversations}
+        selected={MAIN_CHAT_KEY} busy onSelect={() => {}} onClose={closeTab} onNew={() => {}} />}
+      <MainChatPreview messages={mainPreview.messages} draft={mainPreview.draft} onDraft={draft => {
+        drafts.current.set(MAIN_CHAT_KEY, draft);
+        setMainPreview(current => current && { ...current, draft });
+      }} />
+    </> }]} />;
+  } else if (page === "chat" && !compact && allClosed) {
+    content = <Panes id="chat" panes={[{ id: "chat", title: "Conversation", content: <div className="empty">
+      <h2>No chats open</h2>
+      <p>Open a saved conversation from the left sidebar.</p>
+      <button type="button" disabled={chatBusy && state.session !== MAIN_CHAT_KEY} onClick={() => void openMainChat()}>Open Main Chat</button>
+    </div> }]} />;
+  } else if (page === "chat")
     content = (() => {
       const chat = (<>
         <GatewayBrowser key={state.session} session={state.session || ''} />
         {compact ? null : <ChatTabs open={tabs} conversations={conversations} selected={state.session} busy={chatBusy}
-          onSelect={id => { if (id !== state.session) void changeChat(id); }} onClose={closeTab} onNew={() => void changeChat()} />}
-        <section className="card conversation">
+          onSelect={id => { if (id !== state.session) void (id === MAIN_CHAT_KEY ? openMainChat() : changeChat(id)); }} onClose={closeTab} onNew={() => void changeChat()} />}
+        <section className="card conversation" data-chat-session={state.session}>
           <div className="conversation-actions">
+            {selectedBot && <div className="dim" role="status" aria-label={`${selectedBot.name} work status`}>
+              {selectedBot.name} · {selectedBot.presence === "working" ? "Working" : selectedBot.presence === "waiting" ? "Waiting on you" : "Idle"}
+              {selectedBot.presence !== "idle" && selectedBot.status_line ? ` · ${selectedBot.status_line}` : ""}
+            </div>}
             {state.status === "stopped" && <button onClick={() => act(() => api("/api/start", {}))}>Start agent</button>}
           </div>
           <div className="studio-log-viewport">
@@ -412,41 +579,48 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
                 const visible = history.filter((t) => t.id > commands.hiddenBefore);
                 const earlier = foldTurnId > 0 ? visible.filter((t) => t.id <= foldTurnId) : [];
                 const current = foldTurnId > 0 ? visible.filter((t) => t.id > foldTurnId) : visible;
+                const shownEarlier = earlierShown > 0 ? earlier.slice(-earlierShown) : [];
+                const hiddenEarlierCount = Math.max(0, earlier.length - shownEarlier.length);
                 const renderTurn = (t: Turn) => {
                   const pinId = t.user_message_ids?.[0];
-                  const isPinned = Boolean(pinId && checkpoints.current.some(c => c.message_id === pinId && c.pinned));
+                  const isPinned = Boolean(pinId && pinnedIds.has(pinId));
                   return (
-                    <div key={t.id} id={`studio-turn-${t.id}`} className="exchange">
-                      <div className="msg user">{t.user}</div>
-                      <div className="user-actions">
-                        <MessageActions text={t.user} onEdit={() => { setDraft(t.user); setEditing(true); document.querySelector<HTMLTextAreaElement>('.composer textarea')?.focus(); }} />
-                        {!compact && pinId ? (
-                          <button
-                            className="checkpoint-pin-inline"
-                            type="button"
-                            disabled={checkpoints.busy}
-                            aria-label="Pin checkpoint"
-                            aria-pressed={isPinned}
-                            title={isPinned ? "Unpin checkpoint" : "Keep this turn as a checkpoint"}
-                            onClick={() => void checkpoints.change("pin", pinId)}
-                          >
-                            {isPinned ? "★ Kept" : "☆ Keep"}
-                          </button>
-                        ) : null}
-                      </div>
-                      <InlineActivity events={feed} requestId={t.request_id}/>
-                      <div className="msg assistant">
-                        <ReplyMarkdown text={t.answer || t.error || "Turn ended without a spoken reply."} streaming={false} />
-                        <GatewayMedia items={t.media || []} />
-                        {t.outcome !== "completed" && <small>{t.outcome}</small>}
-                        <MessageActions text={t.answer || t.error || ""} onRead={state.voice && t.answer ? () => api("/api/read", { text: t.answer }) : undefined} />
-                      </div>
-                    </div>
+                    <ExchangeRow
+                      key={t.id}
+                      turn={t}
+                      compact={compact}
+                      voiceOn={Boolean(state.voice)}
+                      isPinned={isPinned}
+                      checkpointBusy={checkpoints.busy}
+                      feed={(t.request_id && feedByRequest.get(t.request_id)) || emptyFeed}
+                      onEdit={handleEditTurn}
+                      onTogglePin={handleTogglePin}
+                      onRead={handleReadTurn}
+                    />
                   );
                 };
                 return (
                   <>
-                    {earlier.map(renderTurn)}
+                    {hiddenEarlierCount > 0 ? (
+                      <div style={{ textAlign: "center", padding: "8px 0 6px" }}>
+                        <button
+                          type="button"
+                          onClick={() => setEarlierShown(n => Math.min(earlier.length, n + 20))}
+                          style={{
+                            fontSize: 11.5,
+                            padding: "5px 12px",
+                            borderRadius: 999,
+                            border: "1px solid var(--aether-color-border-subtle, rgba(255,255,255,0.14))",
+                            background: "transparent",
+                            color: "var(--aether-color-text-dim)",
+                            cursor: "pointer",
+                          }}
+                        >
+                          ↑ Show earlier history ({hiddenEarlierCount} {hiddenEarlierCount === 1 ? "turn" : "turns"})
+                        </button>
+                      </div>
+                    ) : null}
+                    {shownEarlier.map(renderTurn)}
                     <div
                       ref={liveStartRef}
                       className="live-session-fold"
@@ -457,20 +631,6 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
                         justifyContent: current.length === 0 && !pending ? "space-between" : "flex-start",
                       }}
                     >
-                      {earlier.length > 0 ? (
-                        <div
-                          style={{
-                            textAlign: "center",
-                            padding: "6px 0 12px",
-                            fontSize: 11,
-                            color: "var(--aether-color-text-dim)",
-                            opacity: 0.72,
-                            userSelect: "none",
-                          }}
-                        >
-                          ↑ Scroll up for earlier history ({earlier.length} turns)
-                        </div>
-                      ) : null}
                       {current.length === 0 && !pending ? <ChatWelcome /> : null}
                       {current.map(renderTurn)}
                       {pending && (
@@ -548,7 +708,8 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
   const sections = extendSections(buildSections((close, floating) => (
     <UnifiedChatSidebar
       conversations={conversations}
-      selected={state.session}
+      bots={bots}
+      selected={allClosed && !compact ? undefined : state.session}
       busy={chatBusy}
       ready={state.ready}
       floating={floating}
@@ -623,6 +784,7 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
         newMenu: close => <>
           <Row item={{ id: "main-chat", label: "Jaeger (Main)", icon: "chat", disabled: chatBusy, onSelect: () => { close(); void openMainChat(); } }} />
           <Row item={{ id: "new-chat", label: "New focus chat", icon: "edit", disabled: chatBusy, onSelect: () => { close(); location.hash = "chat"; setPage("chat"); newChat(); } }} />
+          {!!tabs.length && <Row item={{ id: "close-chat-tabs", label: "Close all chat tabs", icon: "close", disabled: changingChat || showingMainPreview, onSelect: () => { close(); closeAllTabs(); } }} />}
           <span className="nx-sep" />
           <div className="nx-pop-head">Views beside the conversation</div>
           <Row item={{ id: "view-avatar", label: "Avatar", icon: "character", pressed: avatarShown, onSelect: () => { location.hash = "chat"; setPage("chat"); toggleAvatar(); } }} />

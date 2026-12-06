@@ -2110,6 +2110,9 @@ class ModularGatewayRuntime:
                 "task": f"[@{rec.assignee}] {rec.title[:180]}",
                 "started_at": time.time(),
             }
+            if started.requester == "chief" or started.requester.startswith("sess_bot_"):
+                self._append_bot_dm_message(rec.assignee, "assistant", f"Work started on {rec.title}.",
+                                            meta={"assignment_id": assignment_id, "status": "running"})
 
         agent_id = self.subagents.spawn(
             prompt,
@@ -2216,6 +2219,7 @@ class ModularGatewayRuntime:
         consult: bool = False,
         answer_assignment_id: str = "",
         rework: bool = False,
+        record_request_in_dm: bool = True,
     ) -> dict[str, Any]:
         """Chief of Staff coordination tool (OpenMausBot `coordinate_bots` pattern). Returns immediately."""
         clean_msg = str(message or "").strip()
@@ -2249,6 +2253,8 @@ class ModularGatewayRuntime:
             )
             if live_match is not None and not rework and not consult:
                 steered = self._message_subagent(agent_id=str(live_match["agent_id"]), message=clean_msg, kind="steer")
+                if record_request_in_dm and steered.get("ok"):
+                    self._append_bot_dm_message(bot.bot_id, "user", f"Dispatcher: {clean_msg}", meta={"mode": "dispatcher_steer"})
                 dispatched.append({"bot_id": bot.bot_id, "action": "steered_live", **steered})
                 continue
             enq = self.assignments.enqueue(
@@ -2266,6 +2272,9 @@ class ModularGatewayRuntime:
                 continue
             aid = str(enq["assignment"]["assignment_id"])
             if not enq.get("deduped"):
+                if record_request_in_dm:
+                    self._append_bot_dm_message(bot.bot_id, "user", f"Dispatcher: {clean_msg}",
+                                                meta={"assignment_id": aid, "mode": "dispatcher"})
                 run_res = self._run_assignment_worker(aid)
                 dispatched.append({"bot_id": bot.bot_id, "action": "dispatched", **run_res})
             else:
@@ -3904,6 +3913,7 @@ class ModularGatewayRuntime:
             "Use `check_back(when='in 10 minutes', note='...')` for long builds/renders instead of polling. When work finishes or when asked for status, deliver a crisp, executive summary with file links/outcomes in your own voice.\n"
             "- Response speed & tool discipline: For conversational, brainstorming, or quick status questions, answer directly and concisely (at most 1-2 targeted memory/index lookups if genuinely needed) — do NOT run chains of sequential `shell` directory audits when memory or context already answers the question. Batch independent read-only checks into one command when auditing. "
             "When the owner asks a meta-question critiquing or auditing your previous reply ('why did/didn't you…', 'audit your attempt', 'not do more research'), answer directly and honestly from the conversation context with ZERO tool calls — NEVER call `web_search` just because the owner mentioned 'search' or 'research'.\n"
+            "- Truthful web search & spoken acronyms: NEVER claim 'I searched' or 'nothing came up online' unless you actually called `web_search` for that specific term in the current turn. When a voice-transcribed acronym or program name looks garbled (e.g. 'Tackify', 'Tack-Fight', 'T-A-F-I'), NEVER wrap the uncertain spelling in exact quotes — search unquoted with the acronym letters and topic keywords, and try plausible spellings before saying nothing came up.\n"
             "- Recent chat priority over memory/background jobs: When the owner asks what they asked you to do, what they wanted, or references recent discussion, ALWAYS check the verbatim recent chat messages above FIRST (and call `session_search` if referring to an earlier turn outside the window) before falling back to long-term memory, active goals, or background check-backs.\n"
             "- Single-thread continuity: Older archived topics remain searchable via `session_search` and `memory_recall`. "
             "A single separate testing & diagnostics log exists at session `sess_jaeger_test` (kept strictly outside the owner's master chat `sess_jaeger_chat`); when the owner asks about tests, benchmarks, or background diagnostics, inspect `sess_jaeger_test` via `session_search`."
@@ -8319,6 +8329,8 @@ class ModularGatewayRuntime:
             pose = self.droid.read_gimbal_pose()
             if pose is not None and float(pose["tilt_deg"]) <= -75.0:
                 raise RuntimeError("The hardware reports the Droid gimbal is physically parked. Wake it before asking for a live view.")
+        if hasattr(self.droid, "wait_for_gimbal_settle"):
+            self.droid.wait_for_gimbal_settle(1.35)
         cap_t0 = time.monotonic()
         if self._shared_droid_camera and self.droid.shared_camera_sample() is None:
             raise RuntimeError("No fresh frame from the shared Droid camera. Check camera permission, device, and privacy state.")
@@ -12145,6 +12157,7 @@ class ModularGatewayRuntime:
             reason=str(payload.get("title") or msg.splitlines()[0][:100]),
             consult=(mode == "consult"),
             rework=bool(payload.get("rework", False)),
+            record_request_in_dm=False,
         )
         return {
             "ok": bool(dispatch.get("ok", True)),

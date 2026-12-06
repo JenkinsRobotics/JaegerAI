@@ -112,7 +112,7 @@ export function AppShell({ id, brand, sections, current, onSelect, tools, settin
     if (!peek && !menu) return;
     const away = (e: PointerEvent) => {
       const at = e.target as Element;
-      if (!at.closest?.('.nx-fly, .nx-tray')) setPeek(null);
+      if (!at.closest?.('.nx-fly, .nx-tray, .nx-head-panel-toggle')) close();
       if (!at.closest?.('.nx-pop, .nx-menus, .nx-head-btn')) setMenu(null);
     };
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') {
@@ -129,6 +129,17 @@ export function AppShell({ id, brand, sections, current, onSelect, tools, settin
     if (categoryClick === 'navigate' && s.items.length && !s.items.some(it => it.id === current)) go(s.items[0]);
   };
   const dock = () => { const next = !dockWanted; setDockWanted(next); remember(`nx-shell-${id}-dock`, next); if (next && peek) setActive(peek); close(); };
+  const togglePanel = () => {
+    if (!narrow) {
+      dock();
+      return;
+    }
+    stay();
+    setPeek(open => open ? null : active ?? null);
+  };
+  const panelToggleLabel = narrow
+    ? (peek ? 'Hide the left panel' : 'Show the left panel')
+    : (dockWanted ? 'Let the panel float' : 'Dock the panel');
   const widen = () => { setWide(!wide); remember(`nx-shell-${id}-tray`, !wide); };
 
   const shown = docked ? active : peek;
@@ -183,7 +194,8 @@ export function AppShell({ id, brand, sections, current, onSelect, tools, settin
         {header.onNew || header.newMenu ? <button type="button" className="nx-head-btn" title={header.newLabel ?? 'New'} aria-label={header.newLabel ?? 'New'} aria-expanded={header.newMenu ? menu === NEW : undefined}
           onClick={header.newMenu ? e => { menuTrigger.current = e.currentTarget; setMenu(menu === NEW ? null : NEW); } : header.onNew}><Icon name="plus" /></button> : null}
         <span className="nx-head-group">
-        <button type="button" className="nx-head-btn" title={dockWanted ? 'Let the panel float' : 'Dock the panel'} aria-label={dockWanted ? 'Let the panel float' : 'Dock the panel'} aria-pressed={dockWanted} onClick={dock}><Icon name="sidebar-left" /></button>
+        <button type="button" className="nx-head-btn nx-head-panel-toggle" title={panelToggleLabel} aria-label={panelToggleLabel}
+          aria-expanded={narrow ? Boolean(peek) : undefined} aria-pressed={narrow ? undefined : dockWanted} onClick={togglePanel}><Icon name="sidebar-left" /></button>
         {header.bottom ? <button type="button" className="nx-head-btn" title={header.bottom.label ?? 'Show or hide the bottom panel'} aria-label={header.bottom.label ?? 'Show or hide the bottom panel'}
           aria-pressed={header.bottom.open} onClick={header.bottom.onToggle}><Icon name="panel-bottom" /></button> : null}
         {header.right ? <button type="button" className="nx-head-btn" title={header.right.label ?? 'Show or hide the side panel'} aria-label={header.right.label ?? 'Show or hide the side panel'}
