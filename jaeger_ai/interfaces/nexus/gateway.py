@@ -256,6 +256,10 @@ def translate(ev: str, p: dict) -> list[dict]:
                  'phase': phase, 'durationMs': p.get('duration_ms'),
                  'data': p.get('arguments') if phase == 'running' else p.get('error') or p.get('output'),
                  **change}]
+    if ev == 'scheduled.result':
+        if isinstance(p.get('message_id'), int) and p.get('content'):
+            return [{'event': 'scheduled_result', 'messageId': p['message_id'], 'text': p['content']}]
+        return []
     if ev == 'run.completed':
         if p.get('source') in ('autonomous_briefing', 'agent_to_agent'):
             return []
@@ -401,6 +405,8 @@ class Bridge:
             ]
             entry: dict = {'id': row['id'], 'role': role, 'open': False, 'tools': tools,
                            'text': unwrap(text) if role == 'user' else text}
+            if meta.get('job_id') and meta.get('background_session_id'):
+                entry['background'] = True
             if pics:
                 entry['pics'] = pics
             if media:

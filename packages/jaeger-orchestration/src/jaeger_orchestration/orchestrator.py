@@ -190,6 +190,7 @@ class SubagentOrchestrator:
         goal_id: str = "",
         title: str = "",
         is_autonomous: bool = False,
+        on_start: Callable[[str], None] | None = None,
         on_complete: Callable[[Mapping[str, Any]], None] | None = None,
     ) -> str:
         if depth > self._max_depth:
@@ -289,13 +290,27 @@ class SubagentOrchestrator:
                         self._mailbox.send(child_id, parent_id, {"kind": "background_error", "result": err_res})
                     except Exception:
                         pass
+                if on_complete is not None:
+                    try:
+                        on_complete(err_res)
+                    except Exception:
+                        pass
                 raise
             finally:
                 with self._lock:
                     self._live_mailboxes.pop(child_id, None)
 
-        with self._lock:
-            self._futures[child_id] = self._pool.submit(_run)
+        try:
+            if on_start is not None:
+                on_start(child_id)
+            with self._lock:
+                self._futures[child_id] = self._pool.submit(_run)
+        except Exception:
+            with self._lock:
+                self._agents.pop(child_id, None)
+                self._profiles.pop(child_id, None)
+                self._live_mailboxes.pop(child_id, None)
+            raise
         return child_id
 
     def send_message(

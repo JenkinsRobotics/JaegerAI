@@ -224,3 +224,57 @@ def test_browser_activity_is_bound_to_the_operator_conversation(tmp_path):
     rt.gateway.frames = [('browser.open', {'url': 'https://example.test', 'session': 'remote-session'})]
     rt.run_turn('browse', session_key='local-chat')
     assert rt.operator.emit.call_args.args[2]['session'] == 'local-chat'
+
+
+def test_bot_dm_turn_routes_directly_to_gateway_bot_chat(tmp_path):
+    gw = Gateway()
+    orig_call = gw.call
+
+    def bot_call(method, path, body=None, **kwargs):
+        if path == '/v1/bots/coder/chat':
+            gw.calls.append((method, path, body))
+            return {'ok': True, 'bot_id': 'coder', 'action': 'dispatched'}
+        return orig_call(method, path, body, **kwargs)
+
+    gw.call = bot_call
+    rt = runtime(tmp_path, gw=gw)
+    rt.sessions.mapping['gateway-sess_bot_coder'] = 'sess_bot_coder'
+    deltas = []
+    res = rt.run_turn('Check the build', session_key='gateway-sess_bot_coder', on_delta=deltas.append)
+    assert res.outcome == 'completed'
+    assert '@coder' in res.text
+    assert deltas == [res.text]
+    assert ('POST', '/v1/bots/coder/chat', {'message': 'Check the build'}) in gw.calls
+
+
+def test_unified_chat_routes_handle_bots_main_and_fresh_topic():
+    gateway = Mock()
+    gateway.call.return_value = {'ok': True, 'bots': [{'bot_id': 'coder', 'name': 'Coder'}], 'count': 1}
+    app = SimpleNamespace(
+        gateway=gateway,
+        open_bot_dm=Mock(),
+        open_main_conversation=Mock(),
+        fresh_topic=Mock(return_value={'ok': True}),
+        conversation=Mock(return_value={'state': {'session': 'gateway-sess_jaeger_chat'}}),
+    )
+    assert route_answer(app, 'GET', '/api/chat/bots', {}) == (200, {'ok': True, 'bots': [{'bot_id': 'coder', 'name': 'Coder'}], 'count': 1})
+    assert route_answer(app, 'POST', '/api/chat/bot-dm', {'bot_id': 'coder'}) == (200, {'state': {'session': 'gateway-sess_jaeger_chat'}})
+    app.open_bot_dm.assert_called_once_with('coder')
+    assert route_answer(app, 'POST', '/api/chat/main', {}) == (200, {'state': {'session': 'gateway-sess_jaeger_chat'}})
+    app.open_main_conversation.assert_called_once()
+    assert route_answer(app, 'POST', '/api/chat/fresh-topic', {'session': 'gateway-sess_jaeger_chat'}) == (200, {'ok': True, 'reset': {'ok': True}})
+    app.fresh_topic.assert_called_once_with('gateway-sess_jaeger_chat')
+
+
+def test_native_macos_tool_bridge_requires_valid_token_and_dispatches(tmp_path, monkeypatch):
+    import sys as _sys
+    from jaeger_ai.interfaces.studio.host import _issue_native_token
+
+    monkeypatch.setattr(_sys, 'platform', 'darwin')
+    studio_dir = tmp_path / 'studio'
+    studio_dir.mkdir()
+    token = _issue_native_token(studio_dir)
+    assert token and len(token) >= 32
+    token_file = tmp_path / 'run' / 'nexus-native.token'
+    assert token_file.is_file()
+    assert token_file.read_text(encoding='ascii') == token

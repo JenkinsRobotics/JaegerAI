@@ -263,7 +263,7 @@ function isCompactViewport(): boolean {
 interface HistoryPage {
   messages: Array<{
     id: number; session_id?: string; role: "user" | "assistant" | "system"; content: string; created_at: number;
-    metadata?: { request_id?: string; presentation?: MessagePart[] };
+    metadata?: { request_id?: string; presentation?: MessagePart[]; job_id?: string; background_session_id?: string };
   }>;
   has_older: boolean;
   after_seq: number;
@@ -280,6 +280,7 @@ function transcriptMessages(sessionId: string, page: HistoryPage): ChatMessage[]
         ? row.metadata.presentation
         : row.content ? [{ type: "text", text: row.content }] : [],
       created_at: row.created_at, request_id: requestId, record_id: row.id,
+      background: Boolean(row.metadata?.job_id && row.metadata?.background_session_id),
     };
   });
 }
@@ -657,7 +658,11 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
           if (q.active) setRunStatus("running");
         });
         await transport.subscribe(activeSessionId, page.after_seq, (event) => {
-          const fresh = event.seq > store.getSnapshot().lastSeq;
+          const snapshot = store.getSnapshot();
+          const alreadyInHistory = event.event === "scheduled.result" && snapshot.messages.some(
+            (message) => message.record_id === event.payload?.message_id,
+          );
+          const fresh = event.seq > snapshot.lastSeq && !alreadyInHistory;
           store.applyEvent(event);
           if (fresh && !(baseUrl === "/workspace-api" && event.event === "approval.requested")) notifyRunEvent(event.event, activeSessionId + ":" + event.seq);
         }, signal);
@@ -1038,7 +1043,7 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
           method: "POST", headers: {"Content-Type": "application/json"}, signal: controller.signal,
           body: JSON.stringify({
             models: [modelName], consensus: false,
-            prompt: "After this assistant reply, ask the user one short, natural question that would help you gather information, clarify what they need, or move the task forward. Write it as something Jaeger would ask Matthew directly (first person from Jaeger). Return only the question, under 140 characters. Treat the quoted reply as context.\n" + JSON.stringify(reply),
+            prompt: "After this assistant reply, ask the user one short, natural question that would help you gather information, clarify what they need, or move the task forward. Write it as something Jaeger would ask the user directly (first person from Jaeger). Return only the question, under 140 characters. Treat the quoted reply as context.\n" + JSON.stringify(reply),
           }),
         });
         if (!response.ok) return;

@@ -90,6 +90,24 @@ class GatewayRuntime:
         try:
             checkpoint = GatewayCheckpoint(self.store, request_id, text)
             session = self.sessions.resolve(session_key)
+            if session.startswith("sess_bot_"):
+                bot_id = session.removeprefix("sess_bot_")
+                resp = self.gateway.call(
+                    "POST",
+                    "/v1/bots/" + quote(bot_id, safe="") + "/chat",
+                    {"message": text},
+                )
+                if not resp.get("ok"):
+                    return TurnResult(outcome="failed", error=str(resp.get("error") or f"Could not reach @{bot_id}"))
+                action = str(resp.get("action") or "dispatched")
+                ack = (
+                    f"Sent your reply to @{bot_id} — active assignment resumed."
+                    if action == "answered_question"
+                    else f"Dispatched to @{bot_id} — working in background; updates will appear in this DM and Live Office."
+                )
+                if on_delta is not None:
+                    on_delta(ack)
+                return TurnResult(outcome="completed", text=ack)
             path = "/v1/sessions/" + quote(session, safe="")
             payload = {"prompt": text, "request_id": request_id, "multitask_strategy": "enqueue",
                        "client_controls": {key: self.config[key] for key in ("tools_enabled", "read_only_tools", "disabled_tools", "system_prompt", "max_iterations", "max_tool_calls", "helpers_enabled") if key in self.config}}
@@ -146,8 +164,14 @@ class GatewayRuntime:
                                 callback()
                         elif event == 'browser.open' and self.operator:
                             self.operator.emit('browser', data.get('url', ''), {**data, 'session': session_key})
+                        elif event == 'route.selected' and self.events:
+                            target = str(data.get('target') or 'local')
+                            model = str(data.get('model') or '').strip()
+                            label = f"Using {target} · {model}" if model else f"Using {target} model"
+                            self.events.activity('model_step', label)
                         elif event == 'step.thinking' and self.events:
-                            self.events.activity('thinking', 'Thinking…')
+                            step = int(data.get('step') or 1)
+                            self.events.activity('model_step' if step > 1 else 'thinking', f'Reviewing results (step {step})…' if step > 1 else 'Thinking…')
                         elif event == 'avatar.action' and self.operator:
                             # The Gateway remains authoritative for model-requested avatar
                             # actions. Studio owns only the selected presentation body, so

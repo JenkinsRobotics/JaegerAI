@@ -18,6 +18,7 @@ Key guarantees:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import re
 import sqlite3
@@ -29,6 +30,8 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, Sequence
+
+from jaeger_contracts.completion import normalize_completion
 
 __all__ = [
     "BOARD_OPEN_STATES",
@@ -74,6 +77,8 @@ class TaskBoardItem:
     later_note: str = ""
     later_count: int = 0
     result: str = ""
+    completion: dict[str, Any] = field(default_factory=dict)
+    verification: dict[str, Any] = field(default_factory=dict)
     priority: int = 2
     labels: dict[str, str] = field(default_factory=dict)
     goal_id: str = ""
@@ -122,6 +127,8 @@ def _row_to_item(row: sqlite3.Row) -> TaskBoardItem:
         later_note=str(row["later_note"]),
         later_count=int(row["later_count"] or 0),
         result=str(row["result"]),
+        completion=json.loads(row["completion_json"] or "{}"),
+        verification=json.loads(row["verification_json"] or "{}"),
         priority=int(row["priority"] or 2),
         labels=json.loads(row["labels_json"] or "{}"),
         goal_id=str(row["goal_id"]),
@@ -176,6 +183,8 @@ class TaskBoard:
                     later_note TEXT NOT NULL DEFAULT '',
                     later_count INTEGER NOT NULL DEFAULT 0,
                     result TEXT NOT NULL DEFAULT '',
+                    completion_json TEXT NOT NULL DEFAULT '{}',
+                    verification_json TEXT NOT NULL DEFAULT '{}',
                     priority INTEGER NOT NULL DEFAULT 2,
                     labels_json TEXT NOT NULL DEFAULT '{}',
                     goal_id TEXT NOT NULL DEFAULT '',
@@ -185,11 +194,262 @@ class TaskBoard:
                 );
                 CREATE INDEX IF NOT EXISTS idx_board_items_state ON board_items(state, priority ASC, created_at ASC);
                 CREATE INDEX IF NOT EXISTS idx_board_items_goal ON board_items(goal_id);
+                CREATE TABLE IF NOT EXISTS work_plans (
+                    plan_id TEXT PRIMARY KEY,
+                    source_json TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    specs_json TEXT NOT NULL,
+                    state TEXT NOT NULL CHECK(state IN ('suggested','active','paused','dismissed')),
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL,
+                    first_decision TEXT,
+                    first_decision_at REAL
+                );
+                CREATE TABLE IF NOT EXISTS plan_scan (
+                    id INTEGER PRIMARY KEY CHECK(id = 1),
+                    last_at REAL NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS board_templates (
+                    template_id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    items_json TEXT NOT NULL
+                );
                 """
             )
+            conn.execute("BEGIN IMMEDIATE")
+            columns = {r["name"] for r in conn.execute("PRAGMA table_info(board_items)")}
+            for column in ("completion_json", "verification_json"):
+                if column not in columns:
+                    conn.execute(f"ALTER TABLE board_items ADD COLUMN {column} TEXT NOT NULL DEFAULT '{{}}'")
+            plan_columns = {r["name"] for r in conn.execute("PRAGMA table_info(work_plans)")}
+            for column, sql_type in (("first_decision", "TEXT"), ("first_decision_at", "REAL")):
+                if column not in plan_columns:
+                    conn.execute(f"ALTER TABLE work_plans ADD COLUMN {column} {sql_type}")
 
     def on_change(self, fn: Callable[[], None]) -> None:
         self._listeners.append(fn)
+
+    def _validate_local_dag(self, items: list[dict[str, Any]]) -> None:
+        if not isinstance(items, list) or not 1 <= len(items) <= 15:
+            raise BoardError("board_bad_input", "Provide one to fifteen template items.", status=400)
+        graph: dict[str, TaskBoardItem] = {}
+        for raw in items:
+            if not isinstance(raw, dict) or set(raw) - {"key", "title", "brief", "needs", "for_bot", "priority", "completion"}:
+                raise BoardError("board_bad_input", "Unsupported template item fields.", status=400)
+            key = raw.get("key")
+            title = raw.get("title")
+            needs = raw.get("needs", [])
+            if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", key) or key in graph:
+                raise BoardError("board_bad_input", "Every template item needs a unique simple key.", status=400)
+            if not isinstance(title, str) or not 1 <= len(title.strip()) <= 140:
+                raise BoardError("board_bad_input", "Every template item needs a title.", status=400)
+            if not isinstance(needs, list) or len(needs) > _MAX_NEEDS or any(not isinstance(n, str) for n in needs):
+                raise BoardError("board_bad_input", "Template needs must be a short list of template item keys.", status=400)
+            for field, cap in (("brief", 3000), ("for_bot", 64)):
+                value = raw.get(field, "")
+                if not isinstance(value, str) or len(value) > cap:
+                    raise BoardError("board_bad_input", f"Invalid template {field}.", status=400)
+            priority = raw.get("priority", 2)
+            if type(priority) is not int or not 1 <= priority <= 3:
+                raise BoardError("board_bad_input", "Template priority must be 1, 2 or 3.", status=400)
+            if "completion" in raw:
+                try:
+                    normalize_completion(raw["completion"])
+                except ValueError as exc:
+                    raise BoardError("board_bad_input", str(exc), status=400) from exc
+            graph[key] = TaskBoardItem(key, title, needs=needs)
+        for item in graph.values():
+            if any(n not in graph for n in item.needs) or self._closes_cycle(graph, item.item_id, item.needs):
+                raise BoardError("board_bad_input", "Template needs must form an acyclic graph of local keys.", status=400)
+
+    def save_template(self, template_id: str, name: str, items: list[dict[str, Any]]) -> dict[str, Any]:
+        """Save a reusable, self-contained board DAG without starting any workers."""
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", template_id) or not 1 <= len(name.strip()) <= 100:
+            raise BoardError("board_bad_input", "Provide a valid template ID and name.", status=400)
+        self._validate_local_dag(items)
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """INSERT INTO board_templates(template_id, name, items_json) VALUES (?, ?, ?)
+                   ON CONFLICT(template_id) DO UPDATE SET name = excluded.name, items_json = excluded.items_json""",
+                (template_id, name.strip(), json.dumps(items)),
+            )
+        return {"id": template_id, "name": name.strip(), "items": items}
+
+    def run_template(self, template_id: str) -> list[TaskBoardItem]:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT items_json FROM board_templates WHERE template_id = ?", (template_id,)).fetchone()
+        if row is None:
+            raise BoardError("board_not_found", "No such task template.", status=404)
+        return self.add_batch(json.loads(row["items_json"]), created_by="owner")
+
+    def list_templates(self) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute("SELECT template_id, name, items_json FROM board_templates ORDER BY name LIMIT 100").fetchall()
+        return [{"id": row["template_id"], "name": row["name"], "items": json.loads(row["items_json"])} for row in rows]
+
+    @staticmethod
+    def _plan_view(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
+        plan_id = row["plan_id"]
+        states = {r["item_id"]: r["state"] for r in conn.execute(
+            "SELECT item_id, state FROM board_items WHERE goal_id = ? ORDER BY rowid", (plan_id,),
+        )}
+        state = row["state"]
+        if states and all(value in BOARD_TERMINAL_STATES for value in states.values()):
+            state = "done" if all(value == "done" for value in states.values()) else "blocked"
+        elif state == "active" and any(value in ("failed", "cancelled", "needs_person") for value in states.values()):
+            state = "blocked"
+        return {
+            "id": plan_id, "title": row["title"], "reason": row["reason"], "state": state,
+            "source": json.loads(row["source_json"]), "items": json.loads(row["specs_json"]),
+            "item_ids": list(states), "item_states": states, "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+
+    def suggest_plan(
+        self, *, source: Mapping[str, Any], title: str, reason: str, items: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Record an inert, immutable proposal. Retries cannot re-open a dismissed plan."""
+        if not isinstance(title, str) or not 1 <= len(title.strip()) <= 140:
+            raise BoardError("board_bad_input", "Provide a plan title (1–140 characters).", status=400)
+        if not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 1000:
+            raise BoardError("board_bad_input", "Explain the evidence for the proposed plan.", status=400)
+        kind = source.get("kind")
+        if kind in ("requested", "inferred"):
+            if not source.get("session_id") or not source.get("request_id") or not source.get("message_id"):
+                raise BoardError("board_bad_input", "A chat plan needs a durable source message.", status=400)
+            identity = ["chat", source["session_id"], source["message_id"]]
+        elif kind == "legacy_card" and source.get("card_id"):
+            identity = [kind, source["card_id"]]
+        else:
+            raise BoardError("board_bad_input", "Unsupported plan source.", status=400)
+        self._validate_local_dag(items)
+        if any(not item.get("completion") or not str(item.get("brief") or "").strip() for item in items):
+            raise BoardError("board_bad_input", "Every step needs a concrete brief and file deliverable.", status=400)
+        outputs = [path for step in items for path in step["completion"]["artifacts"]]
+        if len({p.casefold() for p in outputs}) != len(outputs):
+            raise BoardError("board_bad_input", "Each plan artifact must belong to exactly one producing step.", status=400)
+        fingerprint = hashlib.sha256(json.dumps(identity).encode()).hexdigest()[:24]
+        plan_id = f"plan_{fingerprint}"
+        now = time.time()
+        specs = json.dumps(items, allow_nan=False)
+        if len(specs) > 65536:
+            raise BoardError("board_bad_input", "The plan is too large.", status=400)
+        with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT * FROM work_plans WHERE plan_id = ?", (plan_id,)).fetchone()
+            if row is None:
+                pending = conn.execute("SELECT COUNT(*) FROM work_plans WHERE state = 'suggested'").fetchone()[0]
+                if pending >= 30:
+                    raise BoardError("board_full", "Review existing suggestions before adding another.")
+                conn.execute(
+                    """INSERT INTO work_plans(plan_id, source_json, title, reason, specs_json, state, created_at, updated_at)
+                       VALUES (?, ?, ?, ?, ?, 'suggested', ?, ?)""",
+                    (plan_id, json.dumps(dict(source)), title.strip(), reason.strip(), specs, now, now),
+                )
+                row = conn.execute("SELECT * FROM work_plans WHERE plan_id = ?", (plan_id,)).fetchone()
+            return self._plan_view(conn, row)
+
+    def list_plans(self, *, limit: int = 30) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """SELECT * FROM work_plans
+                   ORDER BY (state = 'dismissed'), updated_at DESC LIMIT ?""",
+                (max(1, min(limit, 60)),),
+            ).fetchall()
+            return [self._plan_view(conn, row) for row in rows]
+
+    def list_open_goal_ids(self) -> set[str]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute("""SELECT DISTINCT goal_id FROM board_items
+                WHERE goal_id != '' AND state IN ('waiting', 'ready', 'working', 'needs_person')""")
+            return {row[0] for row in rows}
+
+    def plan_review_outcomes(self, *, now: float | None = None) -> dict[str, int]:
+        """Use completed forecast windows only. Late decisions count as no decision within 24h."""
+        now = time.time() if now is None else now
+        horizon = 86400
+        with self._lock, self._connect() as conn:
+            rows = conn.execute("""SELECT created_at, first_decision, first_decision_at FROM work_plans
+                   WHERE created_at > ? AND created_at <= ? AND json_extract(source_json, '$.kind') = 'inferred'
+                   AND (state = 'suggested' OR first_decision_at IS NOT NULL)
+                   ORDER BY created_at DESC LIMIT 120""", (now - 90 * horizon, now - horizon)).fetchall()
+        counts = {"approve": 0, "dismiss": 0, "no_decision": 0}
+        for row in rows:
+            decision = row["first_decision"]
+            if decision in ("approve", "dismiss") and row["first_decision_at"] <= row["created_at"] + horizon:
+                counts[decision] += 1
+            else:
+                counts["no_decision"] += 1
+        return counts
+
+    def is_plan_paused(self, plan_id: str) -> bool:
+        if not plan_id.startswith("plan_"):
+            return False
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT state FROM work_plans WHERE plan_id = ?", (plan_id,)).fetchone()
+        return row is not None and row["state"] == "paused"
+
+    def paused_plan_ids(self) -> frozenset[str]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute("SELECT plan_id FROM work_plans WHERE state = 'paused'").fetchall()
+        return frozenset(str(r["plan_id"]) for r in rows)
+
+    def reserve_plan_scan(self, *, now: float, interval_s: float) -> bool:
+        """Bound lightweight idle discovery across restarts and concurrent ticks."""
+        with self._lock, self._connect() as conn:
+            result = conn.execute(
+                """INSERT INTO plan_scan VALUES (1, ?)
+                   ON CONFLICT(id) DO UPDATE SET last_at = excluded.last_at
+                   WHERE plan_scan.last_at <= excluded.last_at - ?""",
+                (now, interval_s),
+            )
+            return result.rowcount == 1
+
+    def move_plan(self, plan_id: str, action: str) -> dict[str, Any]:
+        """Owner interaction only. Approval and enqueue are a single SQLite transaction."""
+        with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT * FROM work_plans WHERE plan_id = ?", (plan_id,)).fetchone()
+            if row is None:
+                raise BoardError("board_not_found", "No such work plan.", status=404)
+            state = row["state"]
+            target = {"run": "active", "pause": "paused", "resume": "active", "dismiss": "dismissed"}.get(action)
+            allowed = {"run": "suggested", "pause": "active", "resume": "paused", "dismiss": "suggested"}.get(action)
+            if target is None or state not in (target, allowed):
+                raise BoardError("board_bad_move", "That action is unavailable for this plan.")
+            if action == "pause":
+                item_states = [
+                    r["state"] for r in conn.execute("SELECT state FROM board_items WHERE goal_id = ?", (plan_id,))
+                ]
+                if item_states and all(v in BOARD_TERMINAL_STATES for v in item_states):
+                    raise BoardError("board_bad_move", "Completed or stopped plans cannot be paused.")
+            if state != target:
+                if action == "run":
+                    specs = json.loads(row["specs_json"])
+                    planned = {p.casefold() for step in specs for p in step["completion"]["artifacts"]}
+                    claimed = {
+                        p.casefold() for existing in conn.execute("""SELECT specs_json FROM work_plans AS p
+                            WHERE p.state IN ('active', 'paused') AND EXISTS (
+                                SELECT 1 FROM board_items WHERE goal_id = p.plan_id
+                                AND state IN ('waiting', 'ready', 'working', 'needs_person'))""")
+                        for step in json.loads(existing["specs_json"]) for p in step["completion"]["artifacts"]
+                    }
+                    if planned & claimed:
+                        raise BoardError("board_conflict", "Another open plan already owns one of these deliverables.")
+                    self._add_batch_locked(conn, specs, created_by="owner", work_plan_id=plan_id)
+                now = time.time()
+                if action in ("run", "dismiss"):
+                    conn.execute("""UPDATE work_plans SET state = ?, updated_at = ?, first_decision = ?,
+                                 first_decision_at = ? WHERE plan_id = ?""",
+                                 (target, now, "approve" if action == "run" else "dismiss", now, plan_id))
+                else:
+                    conn.execute("UPDATE work_plans SET state = ?, updated_at = ? WHERE plan_id = ?",
+                                 (target, now, plan_id))
+                row = conn.execute("SELECT * FROM work_plans WHERE plan_id = ?", (plan_id,)).fetchone()
+            view = self._plan_view(conn, row)
+        self._emit_change()
+        return view
 
     def _emit_change(self) -> None:
         for fn in list(self._listeners):
@@ -245,109 +505,125 @@ class TaskBoard:
         created_by: str = "owner",
     ) -> list[TaskBoardItem]:
         """Atomically add 1..15 items (supporting symbolic `key` references inside `needs`)."""
+        with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            staged = self._add_batch_locked(conn, specs, created_by=created_by)
+        self._emit_change()
+        return staged
+
+    def _add_batch_locked(
+        self, conn: sqlite3.Connection, specs: Sequence[Mapping[str, Any]], *, created_by: str,
+        work_plan_id: str = "",
+    ) -> list[TaskBoardItem]:
         if not specs:
             raise BoardError("board_bad_input", "Provide at least one task item.", status=400)
         if len(specs) > 15:
             raise BoardError("board_bad_input", "At most 15 items per batch.", status=400)
 
         now = time.time()
-        with self._lock, self._connect() as conn:
-            existing = self._all_items_unlocked(conn)
-            open_count = sum(1 for x in existing.values() if x.state in BOARD_OPEN_STATES)
-            if open_count + len(specs) > 200:
-                raise BoardError("board_full", "Board has reached its 200 open-item limit.", status=409)
+        existing = self._all_items_unlocked(conn)
+        open_count = sum(1 for x in existing.values() if x.state in BOARD_OPEN_STATES)
+        if open_count + len(specs) > 200:
+            raise BoardError("board_full", "Board has reached its 200 open-item limit.", status=409)
 
-            # First pass: validate titles & allocate IDs so symbolic keys can cross-reference each other
-            key_to_id: dict[str, str] = {}
-            allocated: list[tuple[str, Mapping[str, Any]]] = []
-            for idx, raw in enumerate(specs):
-                title = " ".join(str(raw.get("title") or "").split()).strip()
-                if not title:
-                    raise BoardError("board_bad_input", f"Item #{idx + 1} needs a title.", status=400)
-                if len(title) > 140:
-                    title = title[:140]
-                iid = f"tb_{uuid.uuid4().hex[:8]}"
-                sym_key = str(raw.get("key") or "").strip()
-                if sym_key:
-                    if sym_key in key_to_id:
-                        raise BoardError("board_bad_input", f"Duplicate batch key: {sym_key}", status=400)
-                    key_to_id[sym_key] = iid
-                allocated.append((iid, raw))
+        # First pass: validate titles & allocate IDs so symbolic keys can cross-reference each other
+        key_to_id: dict[str, str] = {}
+        allocated: list[tuple[str, Mapping[str, Any]]] = []
+        for idx, raw in enumerate(specs):
+            title = " ".join(str(raw.get("title") or "").split()).strip()
+            if not title:
+                raise BoardError("board_bad_input", f"Item #{idx + 1} needs a title.", status=400)
+            if len(title) > 140:
+                title = title[:140]
+            iid = f"tb_{uuid.uuid4().hex[:8]}"
+            sym_key = str(raw.get("key") or "").strip()
+            if sym_key:
+                if sym_key in key_to_id:
+                    raise BoardError("board_bad_input", f"Duplicate batch key: {sym_key}", status=400)
+                key_to_id[sym_key] = iid
+            allocated.append((iid, raw))
 
-            # Build provisional map for cycle & dependency validation
-            provisional = dict(existing)
-            staged: list[TaskBoardItem] = []
-            for iid, raw in allocated:
-                title = " ".join(str(raw.get("title") or "").split()).strip()[:140]
-                brief = str(raw.get("brief") or title).strip()[:3000]
-                for_bot = str(raw.get("for_bot") or raw.get("for") or "").strip()[:64]
-                prio = max(1, min(int(raw.get("priority") or 2), 3))
-                goal_id = str(raw.get("goal_id") or "").strip()[:80]
-                raw_labels = raw.get("labels") if isinstance(raw.get("labels"), Mapping) else {}
-                labels = {str(k)[:32]: str(v)[:80] for k, v in list(raw_labels.items())[:12]}
-                raw_needs = raw.get("needs") or []
-                if not isinstance(raw_needs, (list, tuple)):
-                    raise BoardError("board_bad_input", "needs must be a list of item ids or batch keys.", status=400)
-                resolved_needs: list[str] = []
-                for n in raw_needs:
-                    nstr = str(n or "").strip()
-                    if not nstr:
-                        continue
-                    target_id = key_to_id.get(nstr, nstr)
-                    if target_id == iid:
-                        raise BoardError("board_bad_input", "An item cannot depend on itself.", status=400)
-                    if target_id not in provisional and target_id not in key_to_id.values():
-                        raise BoardError("board_bad_input", f"Unknown dependency in needs: {nstr}", status=400)
-                    if target_id not in resolved_needs:
-                        resolved_needs.append(target_id)
-                if len(resolved_needs) > _MAX_NEEDS:
-                    raise BoardError("board_bad_input", f"An item can have at most {_MAX_NEEDS} needs.", status=400)
-                item = TaskBoardItem(
-                    item_id=iid,
-                    title=title,
-                    brief=brief,
-                    state="ready",
-                    needs=resolved_needs,
-                    for_bot=for_bot,
-                    priority=prio,
-                    labels=labels,
-                    goal_id=goal_id,
-                    created_by=str(created_by or "owner")[:80],
-                    created_at=now,
-                    updated_at=now,
-                )
-                provisional[iid] = item
-                staged.append(item)
+        # Build provisional map for cycle & dependency validation
+        provisional = dict(existing)
+        staged: list[TaskBoardItem] = []
+        for iid, raw in allocated:
+            title = " ".join(str(raw.get("title") or "").split()).strip()[:140]
+            brief = str(raw.get("brief") or title).strip()[:3000]
+            for_bot = str(raw.get("for_bot") or raw.get("for") or "").strip()[:64]
+            prio = max(1, min(int(raw.get("priority") or 2), 3))
+            goal_id = work_plan_id or str(raw.get("goal_id") or "").strip()[:80]
+            if not work_plan_id and goal_id.startswith("plan_"):
+                raise BoardError("board_bad_input", "Only the approved plan can queue steps under its ID.", status=400)
+            raw_labels = raw.get("labels") if isinstance(raw.get("labels"), Mapping) else {}
+            labels = {str(k)[:32]: str(v)[:80] for k, v in list(raw_labels.items())[:12]}
+            try:
+                completion = normalize_completion(raw["completion"]) if "completion" in raw else {}
+            except ValueError as exc:
+                raise BoardError("board_bad_input", str(exc), status=400) from exc
+            raw_needs = raw.get("needs") or []
+            if not isinstance(raw_needs, (list, tuple)):
+                raise BoardError("board_bad_input", "needs must be a list of item ids or batch keys.", status=400)
+            resolved_needs: list[str] = []
+            for n in raw_needs:
+                nstr = str(n or "").strip()
+                if not nstr:
+                    continue
+                target_id = key_to_id.get(nstr, nstr)
+                if target_id == iid:
+                    raise BoardError("board_bad_input", "An item cannot depend on itself.", status=400)
+                if target_id not in provisional and target_id not in key_to_id.values():
+                    raise BoardError("board_bad_input", f"Unknown dependency in needs: {nstr}", status=400)
+                if target_id not in resolved_needs:
+                    resolved_needs.append(target_id)
+            if len(resolved_needs) > _MAX_NEEDS:
+                raise BoardError("board_bad_input", f"An item can have at most {_MAX_NEEDS} needs.", status=400)
+            item = TaskBoardItem(
+                item_id=iid,
+                title=title,
+                brief=brief,
+                state="ready",
+                needs=resolved_needs,
+                for_bot=for_bot,
+                priority=prio,
+                labels=labels,
+                completion=completion,
+                goal_id=goal_id,
+                created_by=str(created_by or "owner")[:80],
+                created_at=now,
+                updated_at=now,
+            )
+            provisional[iid] = item
+            staged.append(item)
 
-            for item in staged:
-                if self._closes_cycle(provisional, item.item_id, item.needs):
-                    raise BoardError("board_cycle", "Those needs would create a dependency cycle.", status=409)
-                item.state = "ready" if self._needs_met(item.needs, provisional) else "waiting"
+        for item in staged:
+            if self._closes_cycle(provisional, item.item_id, item.needs):
+                raise BoardError("board_cycle", "Those needs would create a dependency cycle.", status=409)
+            item.state = "ready" if self._needs_met(item.needs, provisional) else "waiting"
 
-            for item in staged:
-                conn.execute(
-                    """INSERT INTO board_items(
-                           item_id, title, brief, state, needs_json, for_bot, holder, holder_since,
-                           attempts, question, later_at, later_note, later_count, result, priority,
-                           labels_json, goal_id, created_by, created_at, updated_at
-                       ) VALUES (?, ?, ?, ?, ?, ?, '', 0.0, 0, '', NULL, '', 0, '', ?, ?, ?, ?, ?, ?)""",
-                    (
-                        item.item_id,
-                        item.title,
-                        item.brief,
-                        item.state,
-                        json.dumps(item.needs),
-                        item.for_bot,
-                        item.priority,
-                        json.dumps(item.labels),
-                        item.goal_id,
-                        item.created_by,
-                        item.created_at,
-                        item.updated_at,
-                    ),
-                )
+        for item in staged:
+            conn.execute(
+                """INSERT INTO board_items(
+                       item_id, title, brief, state, needs_json, for_bot, holder, holder_since,
+                       attempts, question, later_at, later_note, later_count, result, priority,
+                       labels_json, goal_id, created_by, created_at, updated_at, completion_json
+                   ) VALUES (?, ?, ?, ?, ?, ?, '', 0.0, 0, '', NULL, '', 0, '', ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    item.item_id,
+                    item.title,
+                    item.brief,
+                    item.state,
+                    json.dumps(item.needs),
+                    item.for_bot,
+                    item.priority,
+                    json.dumps(item.labels),
+                    item.goal_id,
+                    item.created_by,
+                    item.created_at,
+                    item.updated_at,
+                    json.dumps(item.completion),
+                ),
+            )
 
-        self._emit_change()
         return staged
 
     def add_item(
@@ -385,11 +661,13 @@ class TaskBoard:
         bot_id: str = "",
         text: str = "",
         minutes: float | None = None,
+        verification: Mapping[str, Any] | None = None,
     ) -> TaskBoardItem:
         """Apply a validated state transition (OpenMausBot `applyMove` semantics)."""
         act = str(action or "").strip().lower()
         now = time.time()
         with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT * FROM board_items WHERE item_id = ?", (item_id,)).fetchone()
             if row is None:
                 raise BoardError("board_not_found", f"Board item not found: {item_id}", status=404)
@@ -397,6 +675,13 @@ class TaskBoard:
             is_owner = actor_kind == "owner"
             is_disp = actor_kind == "dispatcher"
             is_holder = actor_kind == "bot" and bool(actor_id) and item.holder == actor_id
+
+            if item.goal_id.startswith("plan_") and act in ("answer", "cancel", "reopen") and not is_owner:
+                raise BoardError("board_bad_move", "Only the owner can answer, cancel, or reopen plan steps.")
+            if act in ("take", "wake") and item.goal_id:
+                plan = conn.execute("SELECT state FROM work_plans WHERE plan_id = ?", (item.goal_id,)).fetchone()
+                if plan is not None and plan["state"] != "active":
+                    raise BoardError("board_plan_paused", "This plan is paused.")
 
             if act == "take":
                 if not is_disp or item.state != "ready":
@@ -414,12 +699,15 @@ class TaskBoard:
                     raise BoardError("board_bad_move", f"Item is already {item.state}")
                 if not (is_owner or is_disp or is_holder):
                     raise BoardError("board_bad_move", "Only the owner or holding worker can mark done.")
+                check = dict(verification or {"status": "not_requested"})
+                if item.completion and (is_holder or check.get("status") != "verified"):
+                    raise BoardError("board_unverified", "The work owner must verify the required files before completion.")
                 conn.execute(
                     """UPDATE board_items
                        SET state = 'done', holder = '', holder_since = 0.0, question = '',
-                           later_at = NULL, later_note = '', result = ?, updated_at = ?
+                           later_at = NULL, later_note = '', result = ?, verification_json = ?, updated_at = ?
                        WHERE item_id = ?""",
-                    (str(text or item.result)[:2000], now, item_id),
+                    (str(text or item.result)[:2000], json.dumps(check), now, item_id),
                 )
                 self._unlock_dependents(conn, now)
             elif act == "failed":
@@ -428,9 +716,9 @@ class TaskBoard:
                 conn.execute(
                     """UPDATE board_items
                        SET state = 'failed', holder = '', holder_since = 0.0, question = '',
-                           later_at = NULL, later_note = '', result = ?, updated_at = ?
+                           later_at = NULL, later_note = '', result = ?, verification_json = ?, updated_at = ?
                        WHERE item_id = ?""",
-                    (str(text or "Stopped")[:2000], now, item_id),
+                    (str(text or "Stopped")[:2000], json.dumps(dict(verification or {})), now, item_id),
                 )
             elif act == "ask":
                 if item.state != "working" or not (is_holder or is_disp):
@@ -592,6 +880,7 @@ class TaskBoardDispatcher:
         is_item_active: Callable[[str], bool],
         start_item: Callable[[TaskBoardItem, str, str], bool],
         can_dispatch: Callable[[], bool] | None = None,
+        preferred_bot: Callable[[TaskBoardItem], str | None] | None = None,
         max_concurrent: int = 2,
         lease_grace_s: float = 25.0,
         poll_interval_s: float = 10.0,
@@ -602,6 +891,7 @@ class TaskBoardDispatcher:
         self._is_item_active = is_item_active
         self._start_item = start_item
         self._can_dispatch = can_dispatch or (lambda: True)
+        self._preferred_bot = preferred_bot
         self._max_concurrent = max(1, int(max_concurrent))
         self._lease_grace_s = max(5.0, float(lease_grace_s))
         self._poll_interval_s = max(2.0, float(poll_interval_s))
@@ -685,7 +975,11 @@ class TaskBoardDispatcher:
                     break
                 if self._is_item_active(item.item_id):
                     continue
-                candidates = [item.for_bot] if (item.for_bot and item.for_bot in all_bots) else all_bots
+                pinned = self._preferred_bot(item) if self._preferred_bot is not None else None
+                if pinned:
+                    candidates = [pinned] if pinned in all_bots else []
+                else:
+                    candidates = [item.for_bot] if (item.for_bot and item.for_bot in all_bots) else all_bots
                 chosen = ""
                 for bot in candidates:
                     if bot not in busy_bots and self._is_bot_free(bot):
@@ -895,6 +1189,7 @@ class CheckBackStore:
                 ("dedupe_key", "TEXT NOT NULL DEFAULT ''"),
                 ("attempt", "INTEGER NOT NULL DEFAULT 1"),
                 ("max_attempts", "INTEGER NOT NULL DEFAULT 5"),
+                ("delivery_pending", "INTEGER NOT NULL DEFAULT 0"),
             )
             for col_name, col_def in migrations:
                 if col_name not in cols:
@@ -1008,29 +1303,50 @@ class CheckBackStore:
             max_attempts=int(row["max_attempts"]) if "max_attempts" in keys and row["max_attempts"] is not None else 5,
         )
 
-    def claim_due(self, *, now: float | None = None, limit: int = 5) -> list[CheckBackItem]:
+    def claim_due(
+        self,
+        *,
+        now: float | None = None,
+        limit: int = 5,
+        durable_handoff: bool = False,
+        skip_goal_ids: set[str] | frozenset[str] = frozenset(),
+    ) -> list[CheckBackItem]:
         t = now if now is not None else time.time()
+        cap = max(1, min(int(limit), 20))
         with self._lock, self._connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM check_backs WHERE status = 'pending' AND due_at <= ? ORDER BY due_at ASC LIMIT ?",
-                (t, max(1, min(int(limit), 20))),
+                """SELECT * FROM check_backs
+                   WHERE (status = 'pending' AND due_at <= ?) OR (status = 'fired' AND delivery_pending = ?)
+                   ORDER BY due_at ASC LIMIT ?""",
+                (t, 1 if durable_handoff else -1, max(cap, 100) if skip_goal_ids else cap),
             ).fetchall()
             claimed: list[CheckBackItem] = []
             for r in rows:
-                conn.execute(
-                    "UPDATE check_backs SET status = 'fired', fired_at = ? WHERE check_id = ?",
-                    (t, str(r["check_id"])),
-                )
+                if len(claimed) >= cap:
+                    break
                 item = self._row_to_item(r)
-                item.status = "fired"
-                item.fired_at = t
+                if item.goal_id and item.goal_id in skip_goal_ids:
+                    continue
+                if item.status == "pending":
+                    conn.execute(
+                        "UPDATE check_backs SET status = 'fired', fired_at = ?, delivery_pending = ? WHERE check_id = ?",
+                        (t, int(durable_handoff), item.check_id),
+                    )
+                    item.status = "fired"
+                    item.fired_at = t
                 claimed.append(item)
         return claimed
+
+    def acknowledge_handoff(self, check_id: str) -> None:
+        """The receiving assignment was persisted (or its goal was explicitly stopped)."""
+        with self._lock, self._connect() as conn:
+            conn.execute("UPDATE check_backs SET delivery_pending = 0 WHERE check_id = ?", (check_id,))
 
     def cancel(self, check_id: str) -> bool:
         with self._lock, self._connect() as conn:
             cur = conn.execute(
-                "UPDATE check_backs SET status = 'cancelled' WHERE check_id = ? AND status = 'pending'",
+                """UPDATE check_backs SET status = 'cancelled', delivery_pending = 0
+                   WHERE check_id = ? AND (status = 'pending' OR delivery_pending = 1)""",
                 (check_id,),
             )
             return cur.rowcount > 0
@@ -1042,7 +1358,8 @@ class CheckBackStore:
             return 0
         with self._lock, self._connect() as conn:
             cur = conn.execute(
-                "UPDATE check_backs SET status = 'cancelled' WHERE status = 'pending' AND goal_id = ?",
+                """UPDATE check_backs SET status = 'cancelled', delivery_pending = 0
+                   WHERE (status = 'pending' OR delivery_pending = 1) AND goal_id = ?""",
                 (clean,),
             )
             return int(cur.rowcount or 0)
@@ -1050,7 +1367,8 @@ class CheckBackStore:
     def cancel_all_pending(self) -> int:
         """Cancel every pending check-back (used by emergency stop / owner halt)."""
         with self._lock, self._connect() as conn:
-            cur = conn.execute("UPDATE check_backs SET status = 'cancelled' WHERE status = 'pending'")
+            cur = conn.execute("""UPDATE check_backs SET status = 'cancelled', delivery_pending = 0
+                                  WHERE status = 'pending' OR delivery_pending = 1""")
             return int(cur.rowcount or 0)
 
     def list_items(self, *, status: str | None = "pending", limit: int = 30) -> list[CheckBackItem]:

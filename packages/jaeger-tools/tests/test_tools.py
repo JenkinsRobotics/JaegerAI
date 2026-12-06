@@ -373,21 +373,21 @@ def test_ssh_backend_resolves_hostname_and_remote_note_fail_closed(tmp_path: Pat
     reg = RemoteHostRegistry(tmp_path / "remote_hosts.json")
     reg.upsert(
         RemoteHostConfig(
-            alias="rackpc-lan",
-            hostname="rackpc-lan",
-            notes="Imported from ~/.ssh/config (rackpc-lan -> 10.15.0.239), remote=RackPC001",
+            alias="workstation-lan",
+            hostname="workstation-lan",
+            notes="Imported from ~/.ssh/config (workstation-lan -> 192.168.1.239), remote=Workstation001",
             enabled=True,
         )
     )
     backend = SSHBackend(reg)
     hosts = reg.load()
-    assert backend._resolve_host(hosts, "rackpc-lan") is not None
-    assert backend._resolve_host(hosts, "RACKPC-LAN") is not None
-    assert backend._resolve_host(hosts, "RackPC001") is not None
+    assert backend._resolve_host(hosts, "workstation-lan") is not None
+    assert backend._resolve_host(hosts, "WORKSTATION-LAN") is not None
+    assert backend._resolve_host(hosts, "Workstation001") is not None
     assert backend._resolve_host(hosts, "unknown-box") is None
     with pytest.raises(RemoteExecError) as exc_info:
         backend.run("uptime", host_alias="unknown-box")
-    assert "rackpc-lan" in str(exc_info.value)
+    assert "workstation-lan" in str(exc_info.value)
 
 
 def test_shell_unsandboxed_escalation_requires_approval_in_workspace_sandbox(tmp_path: Path) -> None:
@@ -574,24 +574,24 @@ def test_connect_remote_host_allows_verified_private_lan_and_rejects_public_ip(t
     def fake_runner(argv, **_kwargs):
         if "tailscale" in str(argv[0]):
             return _sub.CompletedProcess(argv, 0, stdout='{"BackendState":"Running","Peer":{}}', stderr="")
-        if any("10.15.0.190" in str(a) for a in argv):
+        if any("192.168.1.190" in str(a) for a in argv):
             return _sub.CompletedProcess(argv, 0, stdout="JAEGER_SSH_OK\n", stderr="")
         return _sub.CompletedProcess(argv, 255, stdout="", stderr="Permission denied (publickey)")
 
     # Verified private RFC1918 LAN device registers in one step
     res = connect_remote_host(
         reg,
-        "root@10.15.0.190",
-        alias="unas",
+        "root@192.168.1.190",
+        alias="nas",
         ssh_config_path=empty_ssh_cfg,
         tailscale_bin="tailscale",
         runner=fake_runner,
     )
     assert res["ok"] is True
     assert res["connected"] is True
-    assert res["via"] == "lan_ssh:10.15.0.190"
-    saved = reg.load()["unas"]
-    assert saved.hostname == "10.15.0.190"
+    assert res["via"] == "lan_ssh:192.168.1.190"
+    saved = reg.load()["nas"]
+    assert saved.hostname == "192.168.1.190"
     assert saved.user == "root"
 
     # Public internet IP MUST fail closed even if runner were called

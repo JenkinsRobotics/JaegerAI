@@ -29,7 +29,8 @@ from .stream import SessionEventHub, format_sse
 from .tool_workspace import SourceConflict, ToolWorkspace
 from . import work_review
 
-ACTOR_KEY: web.RequestKey[str] = web.RequestKey("actor", str)
+ACTOR_KEY: Any = web.RequestKey("actor", str) if hasattr(web, "RequestKey") else "actor"
+_ARTIFACT_ATTACHMENT_EXTS = frozenset({".html", ".htm", ".xhtml", ".svg", ".xml", ".js", ".mjs"})
 SUPPORTED_EXTERNAL_CHANNELS = frozenset({"telegram", "discord", "slack", "imessage", "webhook"})
 
 _ALWAYS_ALLOWED_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "[::1]", "testserver"})
@@ -121,6 +122,7 @@ def create_gateway_app(
     execution_mode_setter: Callable[..., dict[str, Any]] | None = None,
     world_model: Any = None,
     identity_store: Any = None,
+    owner_forecast_provider: Callable[[], dict[str, Any]] | None = None,
     avatar_store: Any = None,
     business_store: Any = None,
     office_provider: Callable[[], dict[str, Any]] | None = None,
@@ -771,7 +773,7 @@ def create_gateway_app(
             return guard
         queue = {item["request_id"]: item for item in coordinator.queue_state(sid)["queue"]}
         running, recent = [], []
-        for item in store.list_chat_work(sid):
+        for item in await asyncio.to_thread(store.list_chat_work, sid):
             queued = queue.get(item["request_id"])
             if queued:
                 prompt = queued.get("prompt") or ""
@@ -926,7 +928,8 @@ def create_gateway_app(
             depends_on = [pid.strip() for pid in depends_raw]
         try:
             job = store.create_scheduled_job(
-                session_id=sid, prompt=prompt, due_at=due_at, recurrence=recurrence, depends_on=depends_on
+                session_id=sid, prompt=prompt, due_at=due_at, recurrence=recurrence, depends_on=depends_on,
+                metadata={field: body[field] for field in ("completion", "missed_runs") if field in body},
             )
         except ValueError:
             return web.json_response({"ok": False, "error": "invalid scheduled job"}, status=400)
@@ -942,6 +945,28 @@ def create_gateway_app(
         if job is None or job.get("session_id") != sid:
             return web.json_response({"ok": False, "error": "job not found"}, status=404)
         return web.json_response({"ok": True, "job": job, "dependencies": store.get_job_dependencies(job["job_id"], sid)})
+
+    async def write_event_routine(request: web.Request) -> web.Response:
+        if not _owner_local_only(request):
+            return web.json_response({"ok": False, "error": "Event routines are owner-local only."}, status=403)
+        body = await _strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        routine_id = request.match_info["routine_id"]
+        try:
+            if request.method == "PUT":
+                if body.keys() - {"prompt", "enabled", "completion"}:
+                    raise ValueError("Unknown routine field")
+                await asyncio.to_thread(store.save_event_routine, routine_id, prompt=body.get("prompt", ""),
+                                        enabled=body.get("enabled"), completion=body.get("completion"))
+                return web.json_response({"ok": True, "routine_id": routine_id, "enabled": body["enabled"]})
+            if body.keys() != {"event_id"}:
+                raise ValueError("Only an event ID may be supplied")
+            job, replay = await asyncio.to_thread(store.admit_routine_event, routine_id, body["event_id"])
+            return web.json_response({"ok": True, "job_id": job["job_id"], "duplicate": replay},
+                                     status=200 if replay else 201)
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
     async def cancel_scheduled_job(request: web.Request) -> web.Response:
         if not _owner_local_only(request):
@@ -1101,16 +1126,18 @@ def create_gateway_app(
         return web.json_response({"ok": True, "rules": rules, "count": len(rules)})
 
     async def delete_permission_rule(request: web.Request) -> web.Response:
+        if not _is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Permission rule removal requires owner access."}, status=403)
         if permission_rule_deleter is None:
             return web.json_response({"ok": False, "error": "permission rules unavailable"}, status=501)
         rid = request.match_info["rule_id"]
-        ok = permission_rule_deleter(rid)
+        ok = await asyncio.to_thread(permission_rule_deleter, rid)
         return web.json_response({"ok": ok, "rule_id": rid}, status=200 if ok else 404)
 
     async def list_bots_route(_request: web.Request) -> web.Response:
         if bots_status_getter is None:
             return web.json_response({"ok": True, "bots": [], "count": 0})
-        return web.json_response(bots_status_getter())
+        return web.json_response(await asyncio.to_thread(bots_status_getter))
 
     async def get_bot_messages_route(request: web.Request) -> web.Response:
         if bot_messages_getter is None:
@@ -1120,10 +1147,12 @@ def create_gateway_app(
             limit = int(request.query.get("limit") or "80")
         except ValueError:
             limit = 80
-        res = bot_messages_getter(bot_id, limit=limit)
+        res = await asyncio.to_thread(bot_messages_getter, bot_id, limit=limit)
         return web.json_response(res, status=200 if res.get("ok") else 404)
 
     async def send_bot_dm_route(request: web.Request) -> web.Response:
+        if not _is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Bot DMs require owner access."}, status=403)
         if bot_dm_sender is None:
             return web.json_response({"ok": False, "error": "bot dm unavailable"}, status=501)
         bot_id = request.match_info["bot_id"]
@@ -1131,10 +1160,12 @@ def create_gateway_app(
             body = await request.json()
         except Exception:  # noqa: BLE001
             body = {}
-        res = bot_dm_sender(bot_id, body if isinstance(body, Mapping) else {})
+        res = await asyncio.to_thread(bot_dm_sender, bot_id, body if isinstance(body, Mapping) else {})
         return web.json_response(res, status=200 if res.get("ok") else 400)
 
     async def list_artifacts_route(request: web.Request) -> web.Response:
+        if not _is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Artifacts require owner access."}, status=403)
         if artifacts_getter is None:
             return web.json_response({"ok": True, "artifacts": [], "count": 0, "counts": {}})
         category = str(request.query.get("category") or "").strip()
@@ -1142,16 +1173,23 @@ def create_gateway_app(
             limit = int(request.query.get("limit") or "120")
         except ValueError:
             limit = 120
-        return web.json_response(artifacts_getter(category=category, limit=limit))
+        return web.json_response(await asyncio.to_thread(artifacts_getter, category=category, limit=limit))
 
     async def get_artifact_file_route(request: web.Request) -> web.StreamResponse:
+        if not _is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Artifacts require owner access."}, status=403)
         if artifact_file_resolver is None:
             return web.json_response({"ok": False, "error": "artifacts unavailable"}, status=501)
         raw_path = str(request.query.get("path") or "").strip()
-        resolved = artifact_file_resolver(raw_path)
+        resolved = await asyncio.to_thread(artifact_file_resolver, raw_path)
         if resolved is None:
             return web.json_response({"ok": False, "error": "artifact not found or forbidden"}, status=404)
-        return web.FileResponse(resolved)
+        headers: dict[str, str] = {"X-Content-Type-Options": "nosniff"}
+        if resolved.suffix.lower() in _ARTIFACT_ATTACHMENT_EXTS:
+            safe_name = re.sub(r'[^A-Za-z0-9._ -]+', '_', resolved.name).strip() or "artifact"
+            headers["Content-Disposition"] = f'attachment; filename="{safe_name}"'
+            headers["Content-Security-Policy"] = "sandbox"
+        return web.FileResponse(resolved, headers=headers)
 
     async def resolve_approval(request: web.Request) -> web.Response:
         aid = request.match_info["approval_id"]
@@ -2346,6 +2384,13 @@ def create_gateway_app(
         try:
             body = json.loads(raw)
             if request.method == "POST":
+                if request.path.endswith("/undo-activation"):
+                    if body != {}:
+                        raise ValueError("Undo activation expects an empty object")
+                    restored = await asyncio.to_thread(store.undo_office_activation)
+                    if restored is None:
+                        return web.json_response({"ok": False, "error": "No activation to undo"}, status=409)
+                    return web.json_response({"ok": True, **restored})
                 if not isinstance(body, dict) or body.keys() != {"id"}:
                     raise ValueError("Expected an id, or null to use the built-in Office")
                 if not await asyncio.to_thread(store.select_office_preset, body["id"]):
@@ -2624,8 +2669,11 @@ def create_gateway_app(
         if isinstance(body, web.Response):
             return body
         message_id = request.match_info["message_id"]
+        retry = body.get("retry", False)
+        if type(retry) is not bool:
+            return web.json_response({"ok": False, "error": "retry must be a boolean"}, status=400)
         try:
-            msg = await asyncio.to_thread(channel_hub.approve_delivery, message_id)
+            msg = await asyncio.to_thread(channel_hub.approve_delivery, message_id, retry=retry)
         except KeyError:
             return web.json_response({"ok": False, "error": "message not found"}, status=404)
         return web.json_response({"ok": True, "message": msg.to_dict()})
@@ -2968,6 +3016,91 @@ def create_gateway_app(
         body = await request.json()
         prof = identity_store.update(**body)
         return web.json_response({"ok": True, "identity": prof.to_dict()})
+
+    async def owner_profile(request: web.Request) -> web.Response:
+        headers = {"Cache-Control": "no-store"}
+        if not _owner_local_only(request):
+            return web.json_response({"ok": False, "error": "Owner profile requires local owner access."},
+                                     status=403, headers=headers)
+        owner_model = getattr(identity_store, "owner_model", None)
+        if owner_model is None:
+            return web.json_response({"ok": False, "error": "Owner profile unavailable."}, status=501, headers=headers)
+        try:
+            if request.method == "PUT":
+                body = await _strict_json_object(request)
+                if isinstance(body, web.Response):
+                    return body
+                if set(body) == {"learning"}:
+                    await asyncio.to_thread(owner_model.set_learning, body["learning"])
+                elif {"key", "category", "value"} <= set(body) <= {"key", "category", "value", "use_in_chat"}:
+                    await asyncio.to_thread(owner_model.set_entry, **body)
+                else:
+                    raise ValueError("Send a learning setting or profile entry fields.")
+            elif request.method == "DELETE":
+                key = request.query.get("key")
+                clear = request.query.get("all") == "true"
+                if bool(key) == clear:
+                    raise ValueError("Specify exactly one profile key or all=true.")
+                await asyncio.to_thread(owner_model.forget, key if not clear else None)
+            profile = await asyncio.to_thread(owner_model.snapshot)
+            forecast = await asyncio.to_thread(owner_forecast_provider) if owner_forecast_provider else None
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400, headers=headers)
+        return web.json_response({"ok": True, "profile": profile, "forecast": forecast}, headers=headers)
+
+    async def owner_timeline_endpoint(request: web.Request) -> web.Response:
+        headers = {"Cache-Control": "no-store"}
+        if not _owner_local_only(request):
+            return web.json_response({"ok": False, "error": "Owner timeline requires local owner access."},
+                                     status=403, headers=headers)
+        rl = getattr(identity_store, "routine_learning", None)
+        if rl is None:
+            return web.json_response({"ok": False, "error": "Routine learning store unavailable."}, status=501, headers=headers)
+        try:
+            hours = float(request.query.get("hours", "24"))
+            date_str = request.query.get("date") or None
+            data = await asyncio.to_thread(rl.query_timeline, hours=hours, date_str=date_str)
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400, headers=headers)
+        return web.json_response(data, headers=headers)
+
+    async def owner_routines_endpoint(request: web.Request) -> web.Response:
+        headers = {"Cache-Control": "no-store"}
+        if not _owner_local_only(request):
+            return web.json_response({"ok": False, "error": "Owner routines require local owner access."},
+                                     status=403, headers=headers)
+        rl = getattr(identity_store, "routine_learning", None)
+        if rl is None:
+            return web.json_response({"ok": False, "error": "Routine learning store unavailable."}, status=501, headers=headers)
+        if request.method == "POST":
+            body = await _strict_json_object(request)
+            if isinstance(body, web.Response):
+                return body
+            days = int(body.get("days", 14))
+            sync_owner = bool(body.get("sync_owner_model", True))
+            data = await asyncio.to_thread(rl.synthesize_routines, days=days, sync_owner_model=sync_owner)
+            return web.json_response(data, headers=headers)
+        include_sup = request.query.get("include_superseded", "").lower() in {"1", "true", "yes"}
+        routines = await asyncio.to_thread(rl.list_routines, include_superseded=include_sup)
+        return web.json_response({"ok": True, "routines": routines, "count": len(routines)}, headers=headers)
+
+    async def owner_location_telemetry(request: web.Request) -> web.Response:
+        """Accept OwnTracks HTTP POST or Apple Shortcuts geofence arrival/departure webhooks."""
+        headers = {"Cache-Control": "no-store"}
+        if not _owner_local_only(request):
+            return web.json_response({"ok": False, "error": "Location telemetry requires owner authorization."},
+                                     status=403, headers=headers)
+        rl = getattr(identity_store, "routine_learning", None)
+        if rl is None:
+            return web.json_response({"ok": False, "error": "Routine learning store unavailable."}, status=501, headers=headers)
+        body = await _strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        try:
+            result = await asyncio.to_thread(rl.ingest_location_event, body)
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400, headers=headers)
+        return web.json_response(result, headers=headers)
 
     async def post_identity_character(request: web.Request) -> web.Response:
         if identity_store is None:
@@ -3573,6 +3706,22 @@ def create_gateway_app(
             return web.json_response({"ok": False, "error": "task board unavailable"}, status=501)
         return web.json_response(await asyncio.to_thread(autonomy_subagents_handler, "board_list", {}))
 
+    async def autonomy_plans(request: web.Request) -> web.Response:
+        if not _owner_local_only(request):
+            return web.json_response({"ok": False, "error": "Work plan review requires the local owner."}, status=403)
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "task board unavailable"}, status=501)
+        if request.method == "GET":
+            result = await asyncio.to_thread(autonomy_subagents_handler, "plan_list", {})
+        else:
+            body = await _strict_json_object(request)
+            if isinstance(body, web.Response):
+                return body
+            result = await asyncio.to_thread(autonomy_subagents_handler, "plan_move", {
+                "plan_id": request.match_info["plan_id"], "move": body.get("move"),
+            })
+        return web.json_response(result, status=200 if result.get("ok") else int(result.get("status") or 400))
+
     async def autonomy_board_add_post(request: web.Request) -> web.Response:
         if not _is_owner_actor(request):
             return web.json_response({"ok": False, "error": "Task board writes require owner access."}, status=403)
@@ -3594,6 +3743,21 @@ def create_gateway_app(
             return body
         item_id = request.match_info["item_id"]
         res = await asyncio.to_thread(autonomy_subagents_handler, "board_move", {**body, "item_id": item_id})
+        return web.json_response(res, status=200 if res.get("ok") else int(res.get("status") or 400))
+
+    async def autonomy_templates(request: web.Request) -> web.Response:
+        if not _is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Task templates require owner access."}, status=403)
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "task board unavailable"}, status=501)
+        body = {}
+        if request.method == "PUT":
+            body = await _strict_json_object(request)
+            if isinstance(body, web.Response):
+                return body
+        action = {"GET": "template_list", "PUT": "template_save", "POST": "template_run"}[request.method]
+        res = await asyncio.to_thread(autonomy_subagents_handler, action,
+                                      {**body, "template_id": request.match_info.get("template_id")})
         return web.json_response(res, status=200 if res.get("ok") else int(res.get("status") or 400))
 
     async def autonomy_workers_post(request: web.Request) -> web.Response:
@@ -3654,6 +3818,8 @@ def create_gateway_app(
     app.router.add_post("/v1/sessions/{session_id}/browser/stop", stop_supervised_browser)
     app.router.add_get("/v1/sessions/{session_id}/jobs", list_scheduled_jobs_route)
     app.router.add_post("/v1/sessions/{session_id}/jobs", create_scheduled_job)
+    app.router.add_put("/v1/autonomy/event-routines/{routine_id}", write_event_routine)
+    app.router.add_post("/v1/autonomy/event-routines/{routine_id}/events", write_event_routine)
     app.router.add_get("/v1/sessions/{session_id}/jobs/{job_id}", get_scheduled_job)
     app.router.add_post("/v1/sessions/{session_id}/jobs/{job_id}/cancel", cancel_scheduled_job)
     app.router.add_get("/v1/sessions/{session_id}/job-series/{series_id}", get_job_series)
@@ -3741,6 +3907,13 @@ def create_gateway_app(
     app.router.add_post("/v1/agents/restart-request", post_agent_restart_request)
     app.router.add_get("/v1/identity", get_identity)
     app.router.add_put("/v1/identity", put_identity)
+    app.router.add_get("/v1/identity/owner-profile", owner_profile)
+    app.router.add_put("/v1/identity/owner-profile", owner_profile)
+    app.router.add_delete("/v1/identity/owner-profile", owner_profile)
+    app.router.add_get("/v1/identity/timeline", owner_timeline_endpoint)
+    app.router.add_get("/v1/identity/routines", owner_routines_endpoint)
+    app.router.add_post("/v1/identity/routines/synthesize", owner_routines_endpoint)
+    app.router.add_post("/v1/identity/telemetry/location", owner_location_telemetry)
     app.router.add_post("/v1/identity/character", post_identity_character)
     app.router.add_get("/v1/workflows", list_workflows)
     app.router.add_post("/v1/workflows", create_workflow)
@@ -3760,8 +3933,13 @@ def create_gateway_app(
     app.router.add_post("/v1/autonomy/dispatch", autonomy_dispatch_post)
     app.router.add_post("/v1/autonomy/subagents/{agent_id}/message", autonomy_subagent_message_post)
     app.router.add_get("/v1/autonomy/board", autonomy_board_get)
+    app.router.add_get("/v1/autonomy/board/plans", autonomy_plans)
+    app.router.add_post("/v1/autonomy/board/plans/{plan_id}", autonomy_plans)
     app.router.add_post("/v1/autonomy/board/items", autonomy_board_add_post)
     app.router.add_post("/v1/autonomy/board/items/{item_id}/move", autonomy_board_move_post)
+    app.router.add_get("/v1/autonomy/board/templates", autonomy_templates)
+    app.router.add_put("/v1/autonomy/board/templates/{template_id}", autonomy_templates)
+    app.router.add_post("/v1/autonomy/board/templates/{template_id}/run", autonomy_templates)
     app.router.add_post("/v1/autonomy/workers", autonomy_workers_post)
     app.router.add_post("/v1/autonomy/assignments/{assignment_id}/message", autonomy_assignment_message_post)
     app.router.add_post("/v1/autonomy/check-backs/{check_id}/cancel", autonomy_check_back_cancel_post)
@@ -3791,6 +3969,7 @@ def create_gateway_app(
     app.router.add_get("/v1/office/presets/{preset_id}/assets/{asset_id}", get_office_asset)
     app.router.add_put("/v1/office/presets/{preset_id}", write_office_preset)
     app.router.add_post("/v1/office/presets/activate", write_office_preset)
+    app.router.add_post("/v1/office/presets/undo-activation", write_office_preset)
     app.router.add_get("/v1/business/team", get_business_team)
     app.router.add_post("/v1/business/projects", create_business_project)
     app.router.add_post("/v1/business/spend", record_business_spend)

@@ -5,6 +5,8 @@ import os
 import smtplib
 import ssl
 
+from .relay import DeliveryNotStarted
+
 
 def mailbox(value: str) -> str:
     if not isinstance(value, str) or not value or len(value) > 254 or any(char in value for char in "\r\n"):
@@ -37,13 +39,19 @@ def configured_email_adapter():
         message["Subject"] = "Jaeger notification"
         message.set_content(body)
         context = ssl.create_default_context()
-        client = (smtplib.SMTP(host, port, timeout=12) if use_starttls
-                  else smtplib.SMTP_SSL(host, port, timeout=12, context=context))
-        with client:
+        client = None
+        try:
+            client = (smtplib.SMTP(host, port, timeout=12) if use_starttls
+                      else smtplib.SMTP_SSL(host, port, timeout=12, context=context))
             if use_starttls:
                 client.starttls(context=context)
             if username:
                 client.login(username, password)
+        except (OSError, smtplib.SMTPException) as exc:
+            if client is not None:
+                client.close()
+            raise DeliveryNotStarted() from exc
+        with client:
             client.send_message(message)
         return {"transport": "smtp", "accepted": True, "ok": True}
 

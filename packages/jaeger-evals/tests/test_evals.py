@@ -27,3 +27,15 @@ def test_span_tree_and_compaction_verifier() -> None:
         required_anchors=["YouTube Ep 1", "32GB budget"],
     )
     assert ver.passed is True and ver.compression_ratio < 0.5
+
+
+def test_autonomy_ranking_does_not_reward_fast_false_completion():
+    from jaeger_evals.autonomy import AutonomyObservation, ExpectedOutcome, grade_autonomy_trial
+
+    expected = ExpectedOutcome(status="verified", artifact_sha256="fixture", delivery_count=1)
+    good = AutonomyObservation("verified", "fixture", 1, 1, 0, 0, 0, 250)
+    false_pass = AutonomyObservation("verified", None, 2, 2, 0, 1, 0, 1)
+    assert not grade_autonomy_trial(expected, good)
+    assert grade_autonomy_trial(expected, false_pass) == (
+        "artifact_sha256", "delivery_count", "execution_count", "duplicate_effects",
+    )

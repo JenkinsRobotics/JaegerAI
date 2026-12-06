@@ -48,6 +48,127 @@ interface IdentityPayload {
   voice_id?: string;
 }
 
+const PROFILE_SECTIONS = ["goals", "values", "preferences", "routines", "constraints", "skills", "interests", "decision_patterns", "support"] as const;
+type ProfileEntry = {
+  key: string; category: string; value: string; status: "reported" | "confirmed";
+  use_in_chat?: boolean; source?: { message_id?: number };
+};
+type OwnerProfileResponse = {
+  profile?: { learning: boolean; entries: ProfileEntry[] };
+  forecast?: { sample_size: number; minimum_sample_size: number; budget_units: number;
+    recommended_preparation: string | null;
+    branches: Array<{ outcome: string; probability: number | null; fallback: string; cost_units: number }> };
+  error?: string;
+};
+const emptyProfileEntry = (): ProfileEntry => ({ key: "", category: "preferences", value: "", status: "confirmed", use_in_chat: false });
+
+function OwnerModelSettings({ baseUrl }: { baseUrl: string }) {
+  const url = `${baseUrl}/v1/identity/owner-profile`;
+  const [saved, setSaved] = useState<OwnerProfileResponse>({});
+  const [draft, setDraft] = useState<ProfileEntry>(emptyProfileEntry);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [confirmReset, setConfirmReset] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setSaved({});
+    setDraft(emptyProfileEntry());
+    setMessage("");
+    apiJson<OwnerProfileResponse>(url, { signal: controller.signal }).then(r => {
+      if (!controller.signal.aborted) {
+        if (r.ok) setSaved(r.data);
+        else setMessage(r.data.error || "Owner profile unavailable.");
+      }
+    }).catch(() => { if (!controller.signal.aborted) setMessage("Owner profile unavailable."); });
+    return () => controller.abort();
+  }, [url]);
+
+  async function update(options: RequestInit, success: string, query = "", clearDraft = true) {
+    if (busy) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      const r = await apiJson<OwnerProfileResponse>(url + query, options);
+      if (!r.ok) setMessage(r.data.error || "Profile change was not saved.");
+      else {
+        setSaved(r.data);
+        setMessage(success);
+        if (clearDraft) setDraft(emptyProfileEntry());
+        setConfirmReset(false);
+      }
+    } catch {
+      setMessage("Profile change was not saved.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!saved.profile) return <Card title="Owner profile"><p role="status">{message || "Loading owner profile…"}</p></Card>;
+  return <>
+    <Card title="Owner profile">
+      <Row title="Learn from Main Chat" description="Locally save clear first-person statements for you to review. Reported entries are not sent to a model.">
+        <input type="checkbox" aria-label="Learn from Main Chat" checked={saved.profile.learning} disabled={busy} onChange={e => {
+          const learning = e.target.checked;
+          void update({ method: "PUT", body: JSON.stringify({ learning }) }, learning ? "Chat learning enabled." : "Chat learning paused.", "", false);
+        }} />
+      </Row>
+      {saved.profile.entries.map(entry => <div className="jg-browser-row" key={entry.key}>
+        <span style={{ overflowWrap: "anywhere" }}>
+          <strong>{entry.category.replaceAll("_", " ")} · {entry.status}</strong><br />{entry.value}
+          {entry.source?.message_id ? <> · Chat message {entry.source.message_id}</> : null}
+          {entry.use_in_chat ? <> · Shared with Main Chat model</> : null}
+        </span>
+        <div className="jg-actions">
+          <button type="button" className="jg-btn" onClick={() => setDraft(entry)}>{entry.status === "reported" ? "Review" : "Edit"}</button>
+          <button type="button" className="jg-btn" disabled={busy} onClick={() => void update(
+            { method: "DELETE" }, "Entry removed from the profile.", `?key=${encodeURIComponent(entry.key)}`,
+          )}>Remove</button>
+        </div>
+      </div>)}
+      <form onSubmit={e => { e.preventDefault(); void update({ method: "PUT", body: JSON.stringify({
+        key: draft.key, category: draft.category, value: draft.value, use_in_chat: !!draft.use_in_chat,
+      }) }, "Profile entry confirmed."); }}>
+        <Row title="Entry key" description="Use a short name such as review-style. Saving an existing key replaces that entry.">
+          <input className="jg-input" aria-label="Profile entry key" required pattern="[a-z0-9][a-z0-9_-]{0,63}" value={draft.key} onChange={e => setDraft({ ...draft, key: e.target.value })} />
+        </Row>
+        <Row title="Category" description={null}>
+          <select className="jg-input" aria-label="Profile category" value={draft.category} onChange={e => setDraft({ ...draft, category: e.target.value })}>
+            {PROFILE_SECTIONS.map(section => <option key={section} value={section}>{section.replaceAll("_", " ")}</option>)}
+          </select>
+        </Row>
+        <Row title="Profile entry" description={null}>
+          <textarea className="jg-input" rows={2} aria-label="Profile entry" required maxLength={1500} value={draft.value} onChange={e => setDraft({ ...draft, value: e.target.value })} />
+        </Row>
+        <Row title="Share this entry with Main Chat" description="Off by default. Turning it on sends it with the prompt to the selected model, which may be a cloud provider.">
+          <input type="checkbox" aria-label="Share this entry with Main Chat" checked={!!draft.use_in_chat} onChange={e => setDraft({ ...draft, use_in_chat: e.target.checked })} />
+        </Row>
+        <div className="jg-browser-row">
+          <span role="status">{message}</span>
+          <button type="submit" className="jg-btn jg-btn-primary" disabled={busy}>Save confirmed entry</button>
+        </div>
+      </form>
+      <div className="jg-browser-row">
+        <span>Removing profile entries does not delete the original chat or plan history.</span>
+        {confirmReset ? <>
+          <button type="button" className="jg-btn" disabled={busy} onClick={() => void update({ method: "DELETE" }, "Profile cleared and chat learning turned off.", "?all=true")}>Confirm clear profile</button>
+          <button type="button" className="jg-btn" onClick={() => setConfirmReset(false)}>Keep profile</button>
+        </> : <button type="button" className="jg-btn" disabled={busy || (!saved.profile.entries.length && !saved.profile.learning)} onClick={() => setConfirmReset(true)}>Clear profile</button>}
+      </div>
+    </Card>
+    {saved.forecast && <Card title="Plan decision forecast">
+      <p className="jg-muted">First decision within 24 hours on an inferred work plan. {saved.forecast.sample_size} completed review windows.</p>
+      {saved.forecast.sample_size < saved.forecast.minimum_sample_size && <p>Showing alternatives only until there are {saved.forecast.minimum_sample_size} completed windows.</p>}
+      {saved.forecast.branches.map(branch => <Row key={branch.outcome} title={branch.outcome.replaceAll("_", " ")} description={branch.fallback}>
+        <span>{branch.probability == null ? "Not enough evidence" : `${Math.round(branch.probability * 100)}% estimated`}</span>
+      </Row>)}
+      <p>Preparation budget {saved.forecast.budget_units} · {saved.forecast.recommended_preparation
+        ? `Favor preparing for ${saved.forecast.recommended_preparation.replaceAll("_", " ")} now. Nothing was queued.`
+        : "No speculative work recommended."}</p>
+    </Card>}
+  </>;
+}
+
 export function ProfileIdentitySettings({ baseUrl }: { baseUrl: string }) {
   const [ownerName, setOwnerName] = useState("");
   const [aiName, setAiName] = useState("");
@@ -135,6 +256,7 @@ export function ProfileIdentitySettings({ baseUrl }: { baseUrl: string }) {
         </div>
       </Card>
 
+      <OwnerModelSettings baseUrl={baseUrl} />
       {compiled && (
         <section className="jg-browser-card">
           <details>

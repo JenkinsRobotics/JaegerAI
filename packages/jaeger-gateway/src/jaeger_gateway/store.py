@@ -11,12 +11,13 @@ import sqlite3
 import threading
 import time
 import uuid
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Mapping
 
 from jaeger_authority import redact_object, redact_text
+from jaeger_contracts.completion import normalize_completion
 from jaeger_orchestration import next_cron_time, validate_cron
 
 from .stream import restore_saved_presentation
@@ -38,7 +39,10 @@ def _is_complete_result(result: Mapping[str, Any] | None) -> bool:
     """True only for an unambiguous ``complete`` verdict."""
     if not result or result.get("verdict") != "complete":
         return False
-    return not any(bool(result.get(flag)) for flag in ("estop", "estop_active", "interrupted", "uncertain"))
+    return result.get("ok") is not False and not any(
+        bool(result.get(flag))
+        for flag in ("error", "estop", "estop_active", "interrupted", "uncertain", "needs_owner", "blocked", "yielded")
+    )
 
 
 def _result_json_is_complete(result_json: Any) -> bool:
@@ -50,6 +54,23 @@ def _result_json_is_complete(result_json: Any) -> bool:
     if not isinstance(parsed, Mapping):
         return False
     return _is_complete_result(parsed)
+
+
+def _normalize_missed_runs(value: Any, *, cron_expr: str | None) -> dict[str, Any]:
+    if not isinstance(value, Mapping):
+        raise ValueError("missed_runs must be an object")
+    mode = value.get("mode")
+    if mode == "run_once" and set(value) == {"mode"}:
+        return {"mode": mode}
+    if mode == "skip" and set(value) == {"mode", "grace_seconds"}:
+        grace = value["grace_seconds"]
+        if type(grace) in (float, int) and 1 <= grace <= 86400:
+            return {"mode": mode, "grace_seconds": float(grace)}
+    if mode == "catch_up" and set(value) == {"mode", "max_runs"} and cron_expr:
+        cap = value["max_runs"]
+        if type(cap) is int and 1 <= cap <= 5:
+            return {"mode": mode, "max_runs": cap}
+    raise ValueError("Use run_once, skip with 1–86400 grace_seconds, or cron catch_up with 1–5 max_runs")
 
 
 class RequestConflictError(ValueError):
@@ -95,6 +116,16 @@ class GatewayStore:
                 );
                 CREATE UNIQUE INDEX IF NOT EXISTS office_one_active_preset
                     ON office_presets(active) WHERE active = 1;
+                CREATE TABLE IF NOT EXISTS office_preset_undo (
+                    slot INTEGER PRIMARY KEY CHECK(slot = 1),
+                    previous_id TEXT REFERENCES office_presets(id)
+                );
+                CREATE TABLE IF NOT EXISTS event_routines (
+                    routine_id TEXT PRIMARY KEY,
+                    prompt TEXT NOT NULL,
+                    metadata_json TEXT NOT NULL DEFAULT '{}',
+                    enabled INTEGER NOT NULL CHECK(enabled IN (0, 1))
+                );
                 CREATE TABLE IF NOT EXISTS sessions (
                     session_id TEXT PRIMARY KEY,
                     title TEXT NOT NULL,
@@ -156,6 +187,12 @@ class GatewayStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_scheduled_jobs_due
                     ON scheduled_jobs(status, due_at);
+                CREATE INDEX IF NOT EXISTS idx_messages_session_role_id
+                    ON messages(session_id, role, id DESC);
+                CREATE INDEX IF NOT EXISTS idx_messages_session_req
+                    ON messages(session_id, json_extract(metadata_json, '$.request_id'));
+                CREATE INDEX IF NOT EXISTS idx_requests_session_updated
+                    ON requests(session_id, updated_at DESC);
                 CREATE TABLE IF NOT EXISTS email_preferences (
                     id INTEGER PRIMARY KEY CHECK(id=1), recipient TEXT NOT NULL,
                     responses INTEGER NOT NULL, tasks INTEGER NOT NULL
@@ -475,6 +512,8 @@ class GatewayStore:
         interval_s: float | None = None
         cron_expr: str | None = None
         meta = dict(metadata or {})
+        if "completion" in meta:
+            meta["completion"] = normalize_completion(meta["completion"])
         if recurrence is not None:
             try:
                 rec = dict(recurrence)
@@ -509,6 +548,8 @@ class GatewayStore:
                     "fire_seq": 0,
                     "recurrence": {"kind": "fixed_delay", "interval_s": interval_s},
                 }
+        if "missed_runs" in meta:
+            meta["missed_runs"] = _normalize_missed_runs(meta["missed_runs"], cron_expr=cron_expr)
         if due_at is None:
             if cron_expr is None:
                 raise ValueError("due_at is required unless cron_expr is provided")
@@ -568,6 +609,72 @@ class GatewayStore:
         with self._lock, self._connect() as conn:
             row = conn.execute("SELECT * FROM scheduled_jobs WHERE job_id = ?", (job_id,)).fetchone()
         return dict(row) if row is not None else None
+
+    @staticmethod
+    def _event_key(value: Any) -> str:
+        if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}", value):
+            raise ValueError("Use a nonempty event or routine ID of at most 96 letters, digits, dots, dashes or underscores")
+        return value
+
+    def save_event_routine(self, routine_id: str, *, prompt: str = "", enabled: bool, completion: Any = None) -> None:
+        """Bind a trusted owner-local event identity to a fixed scheduled prompt."""
+        self._event_key(routine_id)
+        if type(enabled) is not bool:
+            raise ValueError("enabled must be a boolean")
+        if enabled and (not isinstance(prompt, str) or not 1 <= len(prompt.strip()) <= 16000):
+            raise ValueError("An enabled routine requires a prompt of 1–16000 characters")
+        meta = {"routine_revision": uuid.uuid4().hex}
+        if completion is not None:
+            meta["completion"] = normalize_completion(completion)
+        with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                """INSERT INTO event_routines(routine_id, prompt, metadata_json, enabled) VALUES (?, ?, ?, ?)
+                   ON CONFLICT(routine_id) DO UPDATE SET prompt = excluded.prompt,
+                   metadata_json = excluded.metadata_json, enabled = excluded.enabled""",
+                (routine_id, prompt.strip() if enabled else "", json.dumps(meta), int(enabled)),
+            )
+            conn.execute(
+                """UPDATE scheduled_jobs SET status = 'cancelled', completed_at = ?
+                   WHERE status = 'pending' AND json_extract(metadata_json, '$.routine_id') = ?""",
+                (time.time(), routine_id),
+            )
+
+    def admit_routine_event(self, routine_id: str, event_id: str) -> tuple[dict[str, Any], bool]:
+        """Deduplicate before entering the normal scheduler. Event content never becomes prompt text."""
+        self._event_key(routine_id)
+        self._event_key(event_id)
+        job_id = "job_evt_" + hashlib.sha256(f"{routine_id}/{event_id}".encode()).hexdigest()[:32]
+        now = time.time()
+        self.main_chat_session()
+        with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            duplicate = conn.execute("SELECT * FROM scheduled_jobs WHERE job_id = ?", (job_id,)).fetchone()
+            if duplicate is not None:
+                return dict(duplicate), True
+            routine = conn.execute("SELECT * FROM event_routines WHERE routine_id = ? AND enabled = 1", (routine_id,)).fetchone()
+            if routine is None:
+                raise ValueError("Routine is disabled or unknown")
+            if conn.execute(
+                """SELECT 1 FROM scheduled_jobs WHERE status IN ('pending', 'claimed')
+                   AND json_extract(metadata_json, '$.routine_id') = ? LIMIT 1""", (routine_id,),
+            ).fetchone() is not None:
+                raise ValueError("Routine already has an outstanding run; retry after it settles")
+            meta = {**json.loads(routine["metadata_json"]), "routine_id": routine_id, "event_id": event_id}
+            self._insert_pending_job(conn, job_id, MAIN_CHAT_SESSION_ID, routine["prompt"], now, meta, now, None, None)
+            return dict(conn.execute("SELECT * FROM scheduled_jobs WHERE job_id = ?", (job_id,)).fetchone()), False
+
+    def is_scheduled_start_allowed(self, job_id: str, run_id: str | None) -> bool:
+        with self._lock, self._connect() as conn:
+            return conn.execute(
+                """SELECT 1 FROM scheduled_jobs j WHERE j.job_id = ? AND j.run_id = ? AND j.status = 'claimed'
+                   AND (json_extract(j.metadata_json, '$.routine_id') IS NULL OR EXISTS (
+                       SELECT 1 FROM event_routines r WHERE r.enabled = 1
+                         AND r.routine_id = json_extract(j.metadata_json, '$.routine_id')
+                         AND json_extract(r.metadata_json, '$.routine_revision') =
+                             json_extract(j.metadata_json, '$.routine_revision')))""",
+                (job_id, run_id),
+            ).fetchone() is not None
 
     def cancel_pending_job(self, job_id: str, session_id: str) -> dict[str, Any]:
         """Atomically cancel a PENDING one-shot job owned by ``session_id``."""
@@ -693,10 +800,12 @@ class GatewayStore:
             "updated_at": row["updated_at"],
         }
 
-    def claim_due_job(self, *, now: float | None = None) -> dict[str, Any] | None:
+    def claim_due_job(self, *, now: float | None = None,
+                      on_delivery: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any] | None:
         """Atomically claim the oldest due pending ready job."""
         now = time.time() if now is None else float(now)
         run_id = f"run_{uuid.uuid4().hex[:12]}"
+        delivery = None
         with self._lock, self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
@@ -731,13 +840,21 @@ class GatewayStore:
                 if cur.rowcount != 1:
                     conn.rollback()
                     return None
+                claimed = conn.execute("SELECT * FROM scheduled_jobs WHERE job_id = ?", (row["job_id"],)).fetchone()
+                policy = json.loads(claimed["metadata_json"] or "{}").get("missed_runs") or {}
+                if policy.get("mode") == "skip" and now - claimed["due_at"] > policy["grace_seconds"]:
+                    delivery = self._settle_job_locked(conn, claimed, "skipped", {
+                        "ok": False, "verdict": "skipped",
+                        "error": "Scheduled occurrence exceeded the configured lateness window.",
+                        "due_at": claimed["due_at"], "lateness_seconds": now - claimed["due_at"],
+                    }, now)
+                    claimed = None
                 conn.commit()
             except Exception:
                 conn.rollback()
                 raise
-            claimed = conn.execute(
-                "SELECT * FROM scheduled_jobs WHERE job_id = ?", (row["job_id"],)
-            ).fetchone()
+        if delivery is not None and on_delivery is not None:
+            on_delivery(delivery)
         return dict(claimed) if claimed is not None else None
 
     def get_job_dependencies(self, job_id: str, session_id: str) -> dict[str, Any] | None:
@@ -771,7 +888,7 @@ class GatewayStore:
             complete = row["status"] == "done" and _is_complete_result(result)
             if complete:
                 pass
-            elif row["status"] in ("failed", "cancelled", "interrupted", "done"):
+            elif row["status"] in ("failed", "cancelled", "interrupted", "skipped", "done"):
                 saw_blocking_terminal = True
             else:
                 saw_unfinished = True
@@ -809,12 +926,22 @@ class GatewayStore:
         cron_expr = job_row["cron_expr"] if "cron_expr" in job_row.keys() else None
         if not series_id or (interval_raw is None and not cron_expr):
             return None
+        metadata = json.loads(job_row["metadata_json"] or "{}")
+        policy = metadata.get("missed_runs") or {}
+        catch_up_count = 0
         interval_s: float | None = None
         next_due: float
         if cron_expr:
             try:
                 cron_expr = validate_cron(str(cron_expr))
                 next_due = next_cron_time(cron_expr, after=float(completed_at))
+                if policy.get("mode") == "catch_up":
+                    previous = int(metadata.get("catch_up_count") or 0)
+                    missed_due = next_cron_time(cron_expr, after=float(job_row["due_at"]))
+                    # The first overdue run counts toward the cap. This queues one
+                    # occurrence at a time, so all normal scheduling controls apply.
+                    if missed_due <= completed_at and previous + 1 < policy["max_runs"]:
+                        next_due, catch_up_count = missed_due, previous + 1
             except ValueError:
                 return None
         else:
@@ -842,7 +969,6 @@ class GatewayStore:
             return dict(existing)
         fire_seq = int(job_row["fire_seq"] or 0) + 1
         successor_id = f"job_{uuid.uuid4().hex[:12]}"
-        metadata = json.loads(job_row["metadata_json"] or "{}")
         recurrence_meta = (
             {"kind": "cron", "cron_expr": cron_expr}
             if cron_expr
@@ -855,6 +981,7 @@ class GatewayStore:
             "cron_expr": cron_expr,
             "predecessor_job_id": predecessor_job_id,
             "fire_seq": fire_seq,
+            "catch_up_count": catch_up_count,
             "recurrence": recurrence_meta,
         }
         conn.execute(
@@ -881,12 +1008,79 @@ class GatewayStore:
         ).fetchone()
         return dict(row) if row is not None else None
 
+    @staticmethod
+    def _job_delivery_locked(
+        conn: sqlite3.Connection, row: sqlite3.Row, status: str, result: Mapping[str, Any], now: float,
+    ) -> dict[str, Any] | None:
+        """Write the owner-chat handoff in the same transaction as job settlement."""
+        verdict = str(result.get("verdict") or "")
+        summary = str(result.get("error") or result.get("content") or "").strip()
+        if verdict in ("loop_halted", "cancelled") or status == "cancelled" or "repeated tool-call loop detected" in summary.lower():
+            return None
+        session_id = row["session_id"]
+        exec_sid = f"sess_job_{row['series_id'] or row['job_id']}"
+        if not session_id or session_id == exec_sid:
+            return None
+        if conn.execute("SELECT 1 FROM sessions WHERE session_id = ?", (session_id,)).fetchone() is None:
+            return None
+        check = result.get("verification") or {}
+        tag = ("verified" if check.get("status") == "verified" else "completed · unverified") if status == "done" else status
+        summary = summary or "No result text was recorded. See the run details."
+        if len(summary) > 1600:
+            summary = summary[:1600].rstrip() + "…"
+        content = f"**Background job `{row['job_id']}` ({tag})**\n\n{summary}"
+        metadata = {"job_id": row["job_id"], "background_session_id": exec_sid, "verification": check.get("status")}
+        cur = conn.execute(
+            "INSERT INTO messages(session_id, role, content, metadata_json, created_at) VALUES (?, 'assistant', ?, ?, ?)",
+            (session_id, content, json.dumps(metadata), now),
+        )
+        conn.execute("UPDATE sessions SET updated_at = ? WHERE session_id = ?", (now, session_id))
+        return {"message_id": cur.lastrowid, "session_id": session_id, "content": content,
+                "job_id": row["job_id"], "created_at": now}
+
+    def _settle_job_locked(
+        self, conn: sqlite3.Connection, row: sqlite3.Row, status: str, result: dict[str, Any],
+        now: float, *, completion_checker: Callable | None = None, completed_at: float | None = None,
+    ) -> dict[str, Any] | None:
+        result.pop("delivery", None)
+        if status == "done" and _is_complete_result(result):
+            spec = json.loads(row["metadata_json"] or "{}").get("completion")
+            if spec:
+                check = completion_checker(spec) if completion_checker is not None else {
+                    "status": "failed", "error": "Result verifier is unavailable.",
+                }
+                result["verification"] = check
+                if check.get("status") != "verified":
+                    status = "failed"
+                    result.update(ok=False, error=check.get("error") or "Result verification failed.")
+            else:
+                result["verification"] = {"status": "not_requested"}
+        else:
+            result["verification"] = {"status": "not_performed"}
+        cur = conn.execute(
+            """UPDATE scheduled_jobs SET status = ?, result_json = ?, completed_at = ?
+               WHERE job_id = ? AND status = 'claimed'""",
+            (status, json.dumps(result, default=str), now, row["job_id"]),
+        )
+        if cur.rowcount != 1:
+            return None
+        if status == "skipped" or (status == "done" and _is_complete_result(result)):
+            self._spawn_successor_locked(conn, row, completed_at=completed_at if completed_at is not None else now)
+        delivery = self._job_delivery_locked(conn, row, status, result, now)
+        if delivery is not None:
+            result["delivery"] = {"kind": "owner_chat", "message_id": delivery["message_id"]}
+            conn.execute("UPDATE scheduled_jobs SET result_json = ? WHERE job_id = ?",
+                         (json.dumps(result, default=str), row["job_id"]))
+        return delivery
+
     def settle_scheduled_job(
         self,
         job_id: str,
         *,
         status: str,
         result: Mapping[str, Any] | None = None,
+        completion_checker: Callable | None = None,
+        on_delivery: Callable[[dict[str, Any]], None] | None = None,
     ) -> dict[str, Any] | None:
         """Record the final result of a claimed job (done/failed/cancelled)."""
         if status not in ("done", "failed", "cancelled"):
@@ -896,22 +1090,16 @@ class GatewayStore:
         with self._lock, self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
-                cur = conn.execute(
-                    """UPDATE scheduled_jobs
-                       SET status = ?, result_json = ?, completed_at = ?
-                       WHERE job_id = ? AND status = 'claimed'""",
-                    (status, json.dumps(result_payload, default=str), now, job_id),
-                )
-                if cur.rowcount == 1 and status == "done" and _is_complete_result(result_payload):
-                    row = conn.execute(
-                        "SELECT * FROM scheduled_jobs WHERE job_id = ?", (job_id,)
-                    ).fetchone()
-                    if row is not None:
-                        self._spawn_successor_locked(conn, row, completed_at=now)
+                row = conn.execute("SELECT * FROM scheduled_jobs WHERE job_id = ? AND status = 'claimed'",
+                                   (job_id,)).fetchone()
+                delivery = self._settle_job_locked(conn, row, status, result_payload, now,
+                                                   completion_checker=completion_checker) if row is not None else None
                 conn.commit()
             except Exception:
                 conn.rollback()
                 raise
+        if delivery is not None and on_delivery is not None:
+            on_delivery(delivery)
         return self.get_scheduled_job(job_id)
 
     def list_chat_work(self, session_id: str, *, limit: int = 30) -> list[dict[str, Any]]:
@@ -919,20 +1107,26 @@ class GatewayStore:
         with self._lock, self._connect() as conn:
             rows = conn.execute(
                 """
+                WITH top_reqs AS (
+                    SELECT request_id, session_id, status, updated_at, result_json
+                    FROM requests
+                    WHERE session_id = ?
+                    ORDER BY (status IN ('running', 'queued')) DESC, updated_at DESC
+                    LIMIT ?
+                )
                 SELECT r.request_id, r.session_id, r.status, r.updated_at,
                        json_extract(r.result_json, '$.verdict') AS verdict,
                        json_extract(r.result_json, '$.goal.goal_id') AS goal_id,
                        m.id AS message_id, m.content AS prompt
-                FROM requests r
+                FROM top_reqs r
                 LEFT JOIN messages m ON m.id = (
                     SELECT id FROM messages
-                    WHERE session_id = r.session_id AND role = 'user'
+                    WHERE session_id = r.session_id
                       AND json_extract(metadata_json, '$.request_id') = r.request_id
+                      AND role = 'user'
                     ORDER BY id DESC LIMIT 1
                 )
-                WHERE r.session_id = ?
                 ORDER BY (r.status IN ('running', 'queued')) DESC, r.updated_at DESC
-                LIMIT ?
                 """,
                 (session_id, limit),
             ).fetchall()
@@ -959,15 +1153,17 @@ class GatewayStore:
             "result": json.loads(row["result_json"] or "{}"),
         }
 
-    def reconcile_claimed_jobs(self) -> list[str]:
+    def reconcile_claimed_jobs(self, *, completion_checker: Callable | None = None, boot: bool = True,
+                               on_delivery: Callable[[dict[str, Any]], None] | None = None) -> list[str]:
         """Boot-time reconciliation of jobs stuck in 'claimed' after a crash."""
         now = time.time()
         reconciled: list[str] = []
+        deliveries = []
         with self._lock, self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 rows = conn.execute(
-                    "SELECT job_id, run_id FROM scheduled_jobs WHERE status = 'claimed'"
+                    "SELECT * FROM scheduled_jobs WHERE status = 'claimed'"
                 ).fetchall()
                 for row in rows:
                     job_id, run_id = row["job_id"], row["run_id"]
@@ -983,41 +1179,34 @@ class GatewayStore:
                                 "updated_at": req_row["updated_at"],
                             }
                     if req is not None and req["status"] in ("completed", "failed"):
-                        done = req["status"] == "completed" and req.get("result", {}).get("verdict") == "complete"
+                        done = req["status"] == "completed" and _is_complete_result(req["result"])
                         status = "done" if done else "failed"
-                        conn.execute(
-                            """UPDATE scheduled_jobs SET status = ?, result_json = ?, completed_at = ?
-                               WHERE job_id = ? AND status = 'claimed'""",
-                            (status, json.dumps(req["result"], default=str), now, job_id),
+                        delivery = self._settle_job_locked(
+                            conn, row, status, dict(req["result"]), now, completion_checker=completion_checker,
+                            completed_at=req.get("updated_at"),
                         )
-                        if done and _is_complete_result(req.get("result")):
-                            completed_at = req.get("updated_at")
-                            if not isinstance(completed_at, (int, float)) or isinstance(completed_at, bool):
-                                completed_at = now
-                            job_row = conn.execute(
-                                "SELECT * FROM scheduled_jobs WHERE job_id = ?", (job_id,)
-                            ).fetchone()
-                            if job_row is not None:
-                                self._spawn_successor_locked(conn, job_row, completed_at=float(completed_at))
-                    else:
-                        conn.execute(
-                            """UPDATE scheduled_jobs
-                               SET status = 'interrupted',
-                                   result_json = ?,
-                                   completed_at = ?
-                               WHERE job_id = ? AND status = 'claimed'""",
-                            (json.dumps({
+                    elif boot or (req is None and float(row["claimed_at"] or 0) < now - 60):
+                        delivery = self._settle_job_locked(
+                            conn, row, "interrupted", {
                                 "ok": False,
-                                "error": "Gateway restarted while this scheduled job was claimed; "
-                                         "no tool was replayed. Review before re-running.",
+                                "error": (("Gateway restarted while this scheduled job was claimed; " if boot else
+                                           "Scheduled job claim went stale before request admission; ")
+                                          + "no tool was replayed. Review before re-running."),
                                 "run_id": run_id,
-                            }, default=str), now, job_id),
+                            }, now,
                         )
+                    else:
+                        continue
+                    if delivery is not None:
+                        deliveries.append(delivery)
                     reconciled.append(job_id)
                 conn.commit()
             except Exception:
                 conn.rollback()
                 raise
+        if on_delivery is not None:
+            for delivery in deliveries:
+                on_delivery(delivery)
         return reconciled
 
     @staticmethod
@@ -1177,8 +1366,10 @@ class GatewayStore:
     def office_presets(self) -> dict[str, Any]:
         with self._lock, self._connect() as conn:
             rows = conn.execute("SELECT id, document_json, active FROM office_presets ORDER BY id").fetchall()
+            can_undo = conn.execute("SELECT 1 FROM office_preset_undo WHERE slot = 1").fetchone() is not None
         return {
             "active_id": next((row["id"] for row in rows if row["active"]), None),
+            "can_undo_activation": can_undo,
             "presets": [{"id": row["id"], **json.loads(row["document_json"])} for row in rows],
         }
 
@@ -1225,10 +1416,27 @@ class GatewayStore:
                 "SELECT 1 FROM office_presets WHERE id = ?", (preset_id,)
             ).fetchone() is None:
                 return False
+            current = conn.execute("SELECT id FROM office_presets WHERE active = 1").fetchone()
+            current_id = current["id"] if current is not None else None
+            if current_id == preset_id:
+                return True
+            conn.execute("INSERT OR REPLACE INTO office_preset_undo(slot, previous_id) VALUES (1, ?)", (current_id,))
             conn.execute("UPDATE office_presets SET active = 0 WHERE active = 1")
             if preset_id is not None:
                 conn.execute("UPDATE office_presets SET active = 1 WHERE id = ?", (preset_id,))
         return True
+
+    def undo_office_activation(self) -> dict[str, Any] | None:
+        with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            previous = conn.execute("SELECT previous_id FROM office_preset_undo WHERE slot = 1").fetchone()
+            if previous is None:
+                return None
+            conn.execute("UPDATE office_presets SET active = 0 WHERE active = 1")
+            if previous["previous_id"] is not None:
+                conn.execute("UPDATE office_presets SET active = 1 WHERE id = ?", (previous["previous_id"],))
+            conn.execute("DELETE FROM office_preset_undo WHERE slot = 1")
+            return {"active_id": previous["previous_id"]}
 
     def get_session_checkpoints(self, session_id: str) -> dict[str, Any]:
         """Return persisted smart checkpoints for `session_id`, bootstrapping from SQLite history if needed."""
@@ -1632,11 +1840,15 @@ class GatewayStore:
                 reconciled.append(rid)
         return reconciled
 
-    def health_check(self) -> dict[str, Any]:
+    def health_check(self, *, deep_integrity: bool = True) -> dict[str, Any]:
         """Verify SQLite integrity and report WAL / stuck-record counts."""
         with self._lock, self._connect() as conn:
-            qc = conn.execute("PRAGMA quick_check").fetchone()
-            integrity = str(qc[0]) if qc else "unknown"
+            if deep_integrity:
+                qc = conn.execute("PRAGMA quick_check(1)").fetchone()
+                integrity = str(qc[0]) if qc else "unknown"
+            else:
+                conn.execute("SELECT 1").fetchone()
+                integrity = "ok"
             stuck_jobs = int(
                 conn.execute("SELECT COUNT(*) FROM scheduled_jobs WHERE status = 'claimed'").fetchone()[0]
             )
@@ -2161,6 +2373,8 @@ class GatewayStore:
         due_at: Any = None,
         interval_s: float | None = None,
         cron_expr: str | None = None,
+        completion: Mapping[str, Any] | None = None,
+        missed_runs: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Persist an immutable scheduled job proposal for explicit owner approval."""
         if not isinstance(prompt, str) or not 1 <= len(prompt.strip()) <= 16000:
@@ -2191,6 +2405,10 @@ class GatewayStore:
         payload: dict[str, Any] = {"prompt": prompt.strip(), "due_at": due, "interval_s": interval_s}
         if clean_cron is not None:
             payload["cron_expr"] = clean_cron
+        if completion is not None:
+            payload["completion"] = normalize_completion(completion)
+        if missed_runs is not None:
+            payload["missed_runs"] = _normalize_missed_runs(missed_runs, cron_expr=clean_cron)
         return self.create_approval(session_id, "schedule-proposal", json.dumps(payload))
 
     def get_approval(self, approval_id: str) -> dict[str, Any] | None:
@@ -2233,6 +2451,9 @@ class GatewayStore:
                         }
                     else:
                         meta = {}
+                    for field in ("completion", "missed_runs"):
+                        if field in payload:
+                            meta[field] = payload[field]
                     self._insert_pending_job(
                         conn, job_id, row["session_id"], payload["prompt"], payload["due_at"],
                         meta, now, series_id, interval, cron_expr,

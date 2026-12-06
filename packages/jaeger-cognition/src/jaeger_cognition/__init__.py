@@ -20,7 +20,9 @@ from .dossiers import GoalDossier, GoalDossierStore, parse_dossier_updates
 from .identity import CharacterOverlay, IdentityProfile, IdentityStore
 from .initiative import InitiativeEngine
 from .life_loop import CognitiveLifeLoop, CognitiveState, ProactiveHandler
+from .owner_model import OwnerModel
 from .reflection import PostTaskReflector, ReflectionOutcome
+from .routine_learning import RoutineLearningStore
 from .synthesis import CognitiveGraphEngine
 from .world_model import PerceptionEvent, WorldFact, WorldModelStore
 
@@ -42,10 +44,12 @@ __all__ = [
     "IdentityProfile",
     "IdentityStore",
     "InitiativeEngine",
+    "OwnerModel",
     "PerceptionEvent",
     "PostTaskReflector",
     "ProactiveHandler",
     "ReflectionOutcome",
+    "RoutineLearningStore",
     "SpecialistAgent",
     "WorldFact",
     "WorldModelStore",

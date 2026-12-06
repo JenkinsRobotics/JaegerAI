@@ -70,6 +70,23 @@ describe("100% Modular @jaeger/ui-* Frontend Stack", () => {
     expect(store.getSnapshot().messages[0].optimistic).toBe(false);
   });
 
+  it("keeps scheduled notices separate from the current run and deduplicates history replay", () => {
+    let state = createInitialSessionState("s1");
+    const event = (seq: number, name: string, payload: Record<string, unknown>) => {
+      state = reduceSessionEvent(state, { seq, event: name, payload });
+    };
+    event(1, "run.started", { request_id: "foreground", prompt: "Question" });
+    event(2, "text.delta", { request_id: "foreground", delta: "Owner " });
+    event(3, "scheduled.result", { message_id: 42, content: "Report" });
+    expect(state.status).toBe("running");
+    event(4, "text.delta", { request_id: "foreground", delta: "reply" });
+    event(5, "scheduled.result", { message_id: 42, content: "Report" });
+    expect(state.messages.map((m) => m.content)).toEqual(["Question", "Owner reply", "Report"]);
+    expect(state.messages[2]).toMatchObject({ id: "hist_42", record_id: 42, background: true });
+    event(6, "run.completed", { request_id: "foreground", content: "Owner reply" });
+    expect(state.status).toBe("completed");
+  });
+
   it("keeps saved turns and gives a new stream its own user and assistant entries", () => {
     const host: BridgeRpcHost = {
       invoke: vi.fn(async () => []) as unknown as BridgeRpcHost["invoke"],

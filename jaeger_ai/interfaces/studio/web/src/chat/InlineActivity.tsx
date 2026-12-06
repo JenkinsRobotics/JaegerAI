@@ -21,7 +21,9 @@ export function InlineActivity({
   return (
     <details className="inline-activity">
       <summary>
-        Activity · {tools} tool {tools === 1 ? "call" : "calls"} · {turn.status}
+        {tools > 0
+          ? `Activity · ${tools} tool ${tools === 1 ? "call" : "calls"} · ${turn.status}`
+          : `Activity · Reasoning · ${turn.status}`}
       </summary>
       <StepList steps={turn.steps} />
     </details>

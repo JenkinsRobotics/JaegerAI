@@ -200,7 +200,7 @@ function useAgent() {
     }
     if (e.event === 'user') {
       toolsRunningRef.current = false;
-      sentenceStreamerRef.current.reset();
+      sentenceStreamerRef.current.beginTurn();
       if (liveVoiceRef.current) setVoicePhase('thinking');
     }
     if (e.event === 'tool') {
@@ -301,7 +301,7 @@ function useAgent() {
         if (!cancelled && liveVoiceRef.current) heard(pcm);
       },
       onBargeIn: () => {
-        sentenceStreamerRef.current.reset();
+        sentenceStreamerRef.current.interrupt();
         speaker.stop();
         setMood('listening');
         if (chatRef.current.busy) void interrupt().catch(() => {});
@@ -344,7 +344,7 @@ function useAgent() {
   };
 
   const interruptVoice = () => {
-    sentenceStreamerRef.current.reset();
+    sentenceStreamerRef.current.interrupt();
     speaker.stop();
     setMood('neutral');
     if (chatRef.current.busy) void interrupt().catch(() => {});

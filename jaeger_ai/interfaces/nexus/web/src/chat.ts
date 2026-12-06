@@ -7,7 +7,7 @@ type Phase = 'running' | 'completed' | 'failed' | 'unconfirmed';
 export type FileChange = { path: string; added: number; removed: number; diff: string; truncated: boolean };
 export type MediaItem = { kind: 'image' | 'video' | 'audio'; url: string; name?: string; mime?: string; title?: string; caption?: string; sizeBytes?: number };
 export type Tool = { name: string; detail?: string; callId?: string; phase?: Phase; result?: string; durationMs?: number; thinking?: boolean; note?: boolean; fileChange?: FileChange };
-export type Message = { id?: number; role: 'user' | 'assistant' | 'note'; text: string; tools: Tool[]; open: boolean; whole?: boolean; pics?: string[]; media?: MediaItem[] };   // pics: pictures the person sent; media: assistant-delivered images/videos/audio
+export type Message = { id?: number; role: 'user' | 'assistant' | 'note'; text: string; tools: Tool[]; open: boolean; whole?: boolean; background?: boolean; pics?: string[]; media?: MediaItem[] };
 export type Chat = { messages: Message[]; busy: boolean; status: string; hasOlder?: boolean };
 export type AgentEvent = { messages?: Message[]; hasOlder?: boolean; event?: string; text?: string; data?: unknown; callId?: string; phase?: Phase; durationMs?: number; fileChange?: FileChange; messageId?: number; pics?: string[]; media?: MediaItem[] };
 
@@ -36,11 +36,16 @@ export function prependHistory(c: Chat, older: Message[], hasOlder: boolean): Ch
 }
 
 const last = (c: Chat) => c.messages[c.messages.length - 1];
+function lastForeground(c: Chat): Message | undefined {
+  for (let i = c.messages.length - 1; i >= 0; i--) {
+    if (!c.messages[i].background) return c.messages[i];
+  }
+}
 const show = (data: unknown) => data === undefined || data === null ? undefined : typeof data === 'string' ? data : JSON.stringify(data);
 
 /** The reply being written: the open assistant message, or a new one. */
 function reply(c: Chat): [Chat, Message] {
-  const m = last(c);
+  const m = lastForeground(c);
   if (m?.role === 'assistant' && m.open) return [c, m];
   const fresh: Message = { role: 'assistant', text: '', tools: [], open: true };
   return [{ ...c, messages: [...c.messages, fresh] }, fresh];
@@ -60,7 +65,7 @@ export function onEvent(c: Chat, e: AgentEvent): Chat {
   const text = (e.text ?? '').trim();
   switch (e.event) {
     case 'user': {   // the microphone heard them; a typed line comes back as the same words, already shown
-      const m = last(c);
+      const m = lastForeground(c);
       if (m?.role === 'user' && m.text === text && (!m.id || !e.messageId || m.id === e.messageId)) {
         const patch: Partial<Message> = {};
         if (e.messageId) patch.id = e.messageId;
@@ -78,6 +83,12 @@ export function onEvent(c: Chat, e: AgentEvent): Chat {
     }
     case 'history':
       return { ...empty, messages: e.messages ?? [], hasOlder: Boolean(e.hasOlder) };
+    case 'scheduled_result': {
+      if (typeof e.messageId !== 'number' || !text || c.messages.some(m => m.id === e.messageId)) return c;
+      return { ...c, messages: [...c.messages, {
+        id: e.messageId, role: 'assistant', text, tools: [], open: false, background: true,
+      }] };
+    }
     case 'reset':
       // Compatibility with older Nexus servers. They emitted reset whenever
       // EventSource reconnected, including after a phone resumed from the

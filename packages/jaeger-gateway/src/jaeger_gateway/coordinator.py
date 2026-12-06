@@ -358,6 +358,9 @@ class RunCoordinator:
             run_ctx_data: dict[str, Any] = {
                 "session_id": item.session_id,
                 "request_id": item.request_id,
+                "message_id": message_id,
+                "owner_local": item.owner_schedule_proposal_allowed,
+                "owner_prompt": item.prompt,
                 "generation": gen,
                 "hub": self._hub,
                 "character_id": item.character_id,
@@ -368,8 +371,8 @@ class RunCoordinator:
                 "outbound_media": [],
             }
             if item.start_guard is not None and not item.start_guard():
-                result = {"ok": False, "verdict": "loop_halted",
-                          "content": "Halted by start guard before execution."}
+                result = {"ok": False, "verdict": "cancelled",
+                          "content": "Cancelled by start guard before execution."}
             else:
                 token = OWNER_SCHEDULE_PROPOSAL_ALLOWED.set(item.owner_schedule_proposal_allowed)
                 ctx_token = ACTIVE_RUN_CONTEXT.set(run_ctx_data)

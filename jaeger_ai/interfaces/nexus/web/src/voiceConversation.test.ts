@@ -33,3 +33,30 @@ test('createSentenceStreamer speaks sentences in order and never double-speaks o
   assert.deepEqual(spoken, ['First complete sentence right here.', 'Second sentence finishes cleanly.']);
   assert.deepEqual(played, ['PCM:First complete sentence right here.', 'PCM:Second sentence finishes cleanly.']);
 });
+
+test('barge-in silences late events and stale synthesis without ending the next turn', async () => {
+  const jobs: { text: string; finish: () => void }[] = [];
+  const played: string[] = [];
+  const speaking: boolean[] = [];
+  const streamer = createSentenceStreamer({
+    synthesize: text => new Promise(resolve => jobs.push({ text, finish: () => resolve({ pcm: text }) })),
+    playPcm: pcm => played.push(pcm),
+    onSpeakingChange: active => speaking.push(active),
+  });
+  streamer.flush('Interrupted reply');
+  streamer.interrupt();
+  streamer.reset(); // late tool event on the interrupted turn
+  streamer.pushDelta('This late sentence must never be spoken.');
+  streamer.flush('Neither should the late final reply.');
+  assert.equal(jobs.length, 1);
+  streamer.beginTurn();
+  streamer.flush('New answer');
+  jobs[0].finish();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(speaking.at(-1), true);
+  assert.deepEqual(played, []);
+  jobs[1].finish();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(played, ['New answer']);
+  assert.equal(speaking.at(-1), false);
+});

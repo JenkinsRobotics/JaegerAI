@@ -243,7 +243,7 @@ class CognitiveGraphEngine:
         bucket = str(ctx.get("time_bucket") or _time_bucket(dt.hour))
         pressure = str(ctx.get("pressure_level") or "nominal").lower()
         unread_peers = int(ctx.get("unread_peer_messages") or 0)
-        owner_energy = str(ctx.get("owner_energy") or ("low" if bucket == "night" else "normal")).lower()
+        owner_energy = str(ctx.get("owner_energy") or "unknown").lower()
 
         candidates: list[dict[str, Any]] = []
         with self._lock, self._connect() as conn:
@@ -277,7 +277,7 @@ class CognitiveGraphEngine:
                 factors.append("deadline:soon")
             conf = min(0.96, 0.48 + float(e["weight"]) * 0.25 + float(blocked["salience"]) * 0.2 * recency)
             urg = min(0.95, 0.35 + (0.3 if blocked["attributes"].get("due_soon") else 0.0) + float(e["weight"]) * 0.25)
-            # Late night + low energy lowers intrusive urgency unless deadline is imminent
+            # Reported low energy lowers intrusive urgency unless a deadline is imminent.
             if owner_energy == "low" and not blocked["attributes"].get("due_soon"):
                 urg = max(0.15, urg - 0.18)
             candidates.append({

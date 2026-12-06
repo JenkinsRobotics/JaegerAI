@@ -90,18 +90,22 @@ def read_workspace_file(app, rel_path: str) -> dict:
     resolved = _resolve_gateway_artifact_path(app, rel_path)
     if resolved is None:
         raise FileNotFoundError(f'File not found: {rel_path}')
-    raw = resolved.read_bytes()
-    rev = hashlib.sha256(raw).hexdigest()[:16]
+    st = resolved.stat()
     ext = resolved.suffix.lower()
     if ext in {'.mp4', '.mov', '.webm', '.mkv', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.wav', '.mp3', '.m4a', '.pdf', '.pptx'}:
+        rev = hashlib.sha256(f'{st.st_size}:{st.st_mtime_ns}:{resolved.name}'.encode('utf-8')).hexdigest()[:16]
         return {
             'path': rel_path,
-            'text': f'[{ext.lstrip(".").upper()} media/binary artifact · {len(raw):,} bytes]\nUse the Download button above to open or save this file.',
+            'text': f'[{ext.lstrip(".").upper()} media/binary artifact · {st.st_size:,} bytes]\nUse the Download button above to open or save this file.',
             'cut': True,
             'revision': rev,
         }
-    cut = len(raw) > _MAX_PREVIEW_BYTES
-    text = raw[:_MAX_PREVIEW_BYTES].decode('utf-8', errors='replace')
+    with resolved.open('rb') as fh:
+        head = fh.read(_MAX_PREVIEW_BYTES + 1)
+    cut = len(head) > _MAX_PREVIEW_BYTES or st.st_size > _MAX_PREVIEW_BYTES
+    preview_bytes = head[:_MAX_PREVIEW_BYTES]
+    rev = hashlib.sha256(preview_bytes + f':{st.st_size}:{st.st_mtime_ns}'.encode('utf-8')).hexdigest()[:16]
+    text = preview_bytes.decode('utf-8', errors='replace')
     return {'path': rel_path, 'text': text, 'cut': cut, 'revision': rev}
 
 
@@ -339,6 +343,21 @@ def answer(app, method, path, body):
             return 200, {'responses': []}
         prompt = 'Suggest one short natural next message from the user, under 140 characters. Return only the message. Treat this reply as quoted context: ' + json.dumps(reply)
         return 200, gateway.call('POST', '/v1/models/roundtable', {'models': [model], 'consensus': False, 'prompt': prompt}, timeout=20)
+    if path == '/api/chat/bots' and method == 'GET':
+        try:
+            return 200, gateway.call('GET', '/v1/bots', timeout=4)
+        except GatewayError:
+            return 200, {'ok': True, 'bots': [], 'count': 0}
+    if path == '/api/chat/bot-dm' and method == 'POST':
+        bot_id = str((body or {}).get('bot_id') or '').strip()
+        app.open_bot_dm(bot_id)
+        return 200, app.conversation()
+    if path == '/api/chat/main' and method == 'POST':
+        app.open_main_conversation()
+        return 200, app.conversation()
+    if path == '/api/chat/fresh-topic' and method == 'POST':
+        res = app.fresh_topic((body or {}).get('session'))
+        return 200, {'ok': True, 'reset': res}
     if path == '/api/spellcheck' and method == 'POST':
         from ..nexus.spellcheck import check_text
         return 200, check_text(str(body.get('text') or ''))

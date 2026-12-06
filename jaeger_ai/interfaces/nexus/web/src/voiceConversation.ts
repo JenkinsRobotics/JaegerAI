@@ -55,6 +55,8 @@ export interface SentenceStreamer {
   pushDelta(delta: string): void;
   flush(finalText?: string): void;
   reset(): void;
+  interrupt(): void;
+  beginTurn(): void;
 }
 
 /**
@@ -73,6 +75,16 @@ export function createSentenceStreamer(opts: {
   let spokenChars = 0;
   let chain: Promise<void> = Promise.resolve();
   let inflight = 0;
+  let interrupted = false;
+
+  const reset = () => {
+    gen += 1;
+    rawBuf = '';
+    spokenChars = 0;
+    inflight = 0;
+    chain = Promise.resolve();
+    opts.onSpeakingChange?.(false);
+  };
 
   const enqueue = (rawSentence: string) => {
     const clean = cleanSpeechText(rawSentence);
@@ -92,9 +104,9 @@ export function createSentenceStreamer(opts: {
           opts.playPcm(res.pcm, res.rate || 24000);
         }
       } finally {
-        inflight = Math.max(0, inflight - 1);
-        if (myGen === gen && inflight === 0) {
-          opts.onSpeakingChange?.(false);
+        if (myGen === gen) {
+          inflight -= 1;
+          if (inflight === 0) opts.onSpeakingChange?.(false);
         }
       }
     });
@@ -102,13 +114,14 @@ export function createSentenceStreamer(opts: {
 
   return {
     pushDelta(delta: string) {
-      if (!delta) return;
+      if (!delta || interrupted) return;
       rawBuf += delta;
       const [ready, rest] = extractReadySentences(rawBuf);
       rawBuf = rest;
       for (const s of ready) enqueue(s);
     },
     flush(finalText?: string) {
+      if (interrupted) return;
       if (rawBuf.trim()) {
         enqueue(rawBuf);
         rawBuf = '';
@@ -119,13 +132,14 @@ export function createSentenceStreamer(opts: {
         if (rest.trim()) enqueue(rest);
       }
     },
-    reset() {
-      gen += 1;
-      rawBuf = '';
-      spokenChars = 0;
-      inflight = 0;
-      chain = Promise.resolve();
-      opts.onSpeakingChange?.(false);
+    reset,
+    interrupt() {
+      interrupted = true;
+      reset();
+    },
+    beginTurn() {
+      interrupted = false;
+      reset();
     },
   };
 }

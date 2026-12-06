@@ -60,7 +60,10 @@ export function useSpellingCoach(draft: string, setDraft: (text: string) => void
   }, [draft, enabled, ignored]);
 
   const replace = (issue: SpellIssue, replacement: string, tip?: string) => {
-    const start = draft.slice(issue.start, issue.end) === issue.word ? issue.start : -1;
+    const start =
+      draft.slice(issue.start, issue.end) === issue.word
+        ? issue.start
+        : draft.indexOf(issue.word);
     if (start >= 0) setDraft(draft.slice(0, start) + replacement + draft.slice(start + issue.word.length));
     setIssues((current) => current.filter((item) => item !== issue));
     flash(`${issue.word} → ${replacement}${tip ? ` (${tip})` : ""}`);

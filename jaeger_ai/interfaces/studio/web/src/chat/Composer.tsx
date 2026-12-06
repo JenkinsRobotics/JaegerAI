@@ -65,7 +65,14 @@ export function Composer({
   const [reading, setReading] = useState(false);
   const alive = useRef(false);
   const picker = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(Math.max(el.scrollHeight, 44), 200)}px`;
+  }, [draft]);
   async function attach(files: File[]) {
     if (!onImages || reading || sending || !files.length) return;
     if (images.length + files.length > 6 || files.some(f => !["image/jpeg", "image/png"].includes(f.type) || f.size > 4 * 1024 * 1024)) {
@@ -110,13 +117,36 @@ export function Composer({
       {completion.menu}
       {spelling.panel}
       {clip !== null && <section className="studio-clipboard" aria-label="Clipboard preview">
+        <div className="studio-clipboard-head">
+          <strong>Clipboard preview</strong>
+          <div className="studio-clipboard-actions">
+            <button type="button" className="studio-clipboard-insert" onClick={() => { setDraft((latestDraft.current + clip).slice(0, 16000)); setClip(null); }}>Insert clipboard text</button>
+            <button type="button" className="studio-clipboard-close" onClick={() => setClip(null)}>Close preview</button>
+          </div>
+        </div>
         <pre>{clip}</pre>
-        <button type="button" onClick={() => { setDraft((latestDraft.current + clip).slice(0, 16000)); setClip(null); }}>Insert clipboard text</button>
-        <button type="button" onClick={() => setClip(null)}>Close preview</button>
       </section>}
-      {images.length > 0 && <div className="studio-image-drafts" aria-label="Attached images">{images.map((image, index) =>
-        <span key={index}><img src={image.url} alt={image.name} /><button type="button" disabled={sending || reading} onClick={() => onImages?.(images.filter((_, i) => i !== index))} aria-label={`Remove ${image.name}`}>×</button></span>)}</div>}
-      {!draft && !images.length && suggestion && <button type="button" onClick={() => setDraft(suggestion)}>Use suggestion: {suggestion}</button>}
+      {images.length > 0 && <div className="studio-image-drafts" aria-label="Attached images">
+        {images.map((image, index) => (
+          <span key={index} className="studio-image-card">
+            <img src={image.url} alt={image.name} />
+            <button type="button" className="studio-image-remove" disabled={sending || reading} onClick={() => onImages?.(images.filter((_, i) => i !== index))} aria-label={`Remove ${image.name}`}>×</button>
+          </span>
+        ))}
+        {working && <small className="studio-image-note" role="status">Finish or stop the current task to send images.</small>}
+      </div>}
+      {!draft && !images.length && suggestion && (
+        <button
+          type="button"
+          className="composer-suggestion-chip"
+          aria-label={`Use suggestion: ${suggestion}`}
+          title="Click or press Tab to use this suggestion"
+          onClick={() => { setDraft(suggestion); textareaRef.current?.focus(); }}
+        >
+          <span className="composer-suggestion-text">{suggestion}</span>
+          <kbd className="composer-suggestion-kbd">Tab</kbd>
+        </button>
+      )}
       {editing && (
         <div className="chat-edit-note">
           Editing a previous message · sends as a new turn
@@ -126,9 +156,10 @@ export function Composer({
         </div>
       )}
       <textarea
+        ref={textareaRef}
         {...completion.inputProps}
         {...spelling.inputProps}
-        rows={2}
+        rows={1}
         maxLength={connectedBody ? 4000 : 16000}
         aria-label="Message the agent"
         placeholder={
@@ -143,6 +174,11 @@ export function Composer({
           if (onImages && files.length) { e.preventDefault(); void attach(files); }
         }}
         onKeyDown={(e) => {
+          if (e.key === "Tab" && !e.shiftKey && !draft && !images.length && suggestion) {
+            e.preventDefault();
+            setDraft(suggestion);
+            return;
+          }
           if (
             e.altKey &&
             ["ArrowUp", "ArrowDown"].includes(e.key) &&
@@ -169,106 +205,172 @@ export function Composer({
           Commands run locally · /help lists commands · // sends a literal slash
         </div>
       )}
-      <div className="composer-footer">
-        {onImages && <>
-          <input ref={picker} hidden type="file" accept="image/png,image/jpeg" multiple onChange={e => { void attach(Array.from(e.target.files || [])); e.target.value = ""; }} />
-          <button type="button" disabled={reading || sending} onClick={() => picker.current?.click()} aria-label="Attach images">Image</button>
-          <button type="button" disabled={reading} onClick={() => void previewClipboard()} aria-label="Preview clipboard">Paste</button>
-        </>}
-        {togglePredictions && <button type="button" aria-label="Next-prompt suggestions" aria-pressed={predictions} onClick={togglePredictions}>Suggest</button>}
-        {settings && (
-          <ChatControls
-            settings={settings}
-            state={state}
-            menu={menu}
-            onMenu={setMenu}
-            onSaved={onSaved}
-            attachmentBudget={16000 - draft.length}
-            onAttach={(text) => setDraft(latestDraft.current + text)}
-            onPage={onPage}
-          />
-        )}
-        <button
-          type="button"
-          className={`composer-icon spell-toggle${spelling.enabled ? " on" : ""}`}
-          aria-pressed={spelling.enabled}
-          aria-label={spelling.enabled ? "Spelling Coach on" : "Spelling Coach off"}
-          title={spelling.enabled ? "Spelling Coach on · click to pause" : "Turn on Spelling Coach"}
-          onClick={spelling.toggle}
-        >ABC</button>
-        {working && (
-          <button
-            type="button"
-            className="composer-icon"
-            aria-label="Stop agent"
-            title="Stop agent and queued work"
-            onClick={stop}
-          >
-            ■
-          </button>
-        )}
-        {settings && (
-          <VoiceButtons
-            settings={settings}
-            busy={busy}
-            onError={onError}
-            onText={(text) =>
-              setDraft(
-                latestDraft.current
-                  ? `${latestDraft.current.trimEnd()} ${text}`
-                  : text,
-              )
-            }
-            onSaved={onSaved}
-          />
-        )}
-        {(draft.trim() || images.length > 0) && (
+      {(() => {
+        const utilityButtons = (
           <>
-            {working && !command && !connectedBody && !images.length && (
+            {onImages && (
+              <>
+                <input ref={picker} hidden type="file" accept="image/png,image/jpeg" multiple onChange={e => { void attach(Array.from(e.target.files || [])); e.target.value = ""; }} />
+                <button
+                  type="button"
+                  className="composer-icon composer-utility"
+                  disabled={reading || sending}
+                  onClick={() => picker.current?.click()}
+                  aria-label="Attach images"
+                  title="Attach image (PNG or JPEG)"
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <rect x="3" y="3" width="18" height="18" rx="3" />
+                    <circle cx="9" cy="9" r="1.5" />
+                    <path d="m21 15-4.5-4.5a2 2 0 0 0-2.8 0L6 18" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  className={`composer-icon composer-utility${clip !== null ? " on" : ""}`}
+                  disabled={reading}
+                  onClick={() => void previewClipboard()}
+                  aria-label="Preview clipboard"
+                  title="Preview and paste clipboard text"
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <rect x="8" y="2" width="8" height="4" rx="1" />
+                    <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
+                  </svg>
+                </button>
+              </>
+            )}
+            {togglePredictions && (
               <button
                 type="button"
-                className="composer-steer"
-                disabled={sending}
-                onClick={() => send(true)}
-                title="Apply at the next model step, or queue if the turn has finished"
+                className={`composer-icon composer-utility${predictions ? " on" : ""}`}
+                aria-label="Next-prompt suggestions"
+                aria-pressed={predictions}
+                title={predictions ? "Next-prompt suggestions on · click to turn off" : "Turn on next-prompt suggestions"}
+                onClick={togglePredictions}
               >
-                Steer
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" />
+                  <path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16z" />
+                </svg>
               </button>
             )}
-            <button
-              className="composer-send"
-              aria-label={
-                command
-                  ? "Run command"
-                  : working && !connectedBody
-                    ? busyMode === "steer"
-                      ? "Steer message"
-                      : "Queue message"
-                    : "Send message"
-              }
-              title={
-                command
-                  ? "Run command"
-                  : working && !connectedBody
-                    ? `${busyMode === "steer" ? "Steer this task" : "Queue as a follow-up"} · /busy changes this`
-                    : connectedBody
-                      ? "Send message"
-                      : "Send message · / for commands"
-              }
-              disabled={
-                sending ||
-                reading ||
-                (images.length > 0 && (working || command)) ||
-                (connectedBody && working) ||
-                commandBusy ||
-                (!command && !["ready", "working"].includes(state.status))
-              }
-            >
-              {command ? "↵" : working ? "+" : "↑"}
-            </button>
           </>
-        )}
-      </div>
+        );
+        const hasPayload = Boolean(draft.trim() || images.length > 0);
+        const sendDisabled =
+          !hasPayload ||
+          sending ||
+          reading ||
+          (images.length > 0 && (working || command)) ||
+          (connectedBody && working) ||
+          commandBusy ||
+          (!command && !["ready", "working"].includes(state.status));
+        return (
+          <div className="composer-footer">
+            {settings ? (
+              <ChatControls
+                settings={settings}
+                state={state}
+                menu={menu}
+                onMenu={setMenu}
+                onSaved={onSaved}
+                attachmentBudget={16000 - draft.length}
+                onAttach={(text) => setDraft(latestDraft.current + text)}
+                onPage={onPage}
+                leftSlot={utilityButtons}
+              />
+            ) : utilityButtons}
+            <div className="composer-right-group">
+              <button
+                type="button"
+                className={`composer-icon spell-toggle${spelling.enabled ? " on" : ""}`}
+                aria-pressed={spelling.enabled}
+                aria-label={spelling.enabled ? "Spelling Coach on" : "Spelling Coach off"}
+                title={spelling.enabled ? "Spelling Coach on · click to pause" : "Turn on Spelling Coach"}
+                onClick={spelling.toggle}
+              >ABC</button>
+              {settings && (
+                <VoiceButtons
+                  settings={settings}
+                  busy={busy}
+                  onError={onError}
+                  onText={(text) =>
+                    setDraft(
+                      latestDraft.current
+                        ? `${latestDraft.current.trimEnd()} ${text}`
+                        : text,
+                    )
+                  }
+                  onSaved={onSaved}
+                />
+              )}
+              {working && hasPayload && !command && !connectedBody && !images.length && (
+                <button
+                  type="button"
+                  className="composer-steer"
+                  disabled={sending}
+                  onClick={() => send(true)}
+                  title="Apply at the next model step, or queue if the turn has finished"
+                >
+                  Steer
+                </button>
+              )}
+              {(!working || hasPayload) && (
+                <button
+                  type="submit"
+                  className="composer-send"
+                  aria-label={
+                    command
+                      ? "Run command"
+                      : working && !connectedBody
+                        ? busyMode === "steer"
+                          ? "Steer message"
+                          : "Queue message"
+                        : "Send message"
+                  }
+                  title={
+                    command
+                      ? "Run command"
+                      : working && !connectedBody
+                        ? `${busyMode === "steer" ? "Steer this task" : "Queue as a follow-up"} · /busy changes this`
+                        : connectedBody
+                          ? "Send message"
+                          : "Send message · / for commands"
+                  }
+                  disabled={sendDisabled}
+                >
+                  {command ? (
+                    <span className="composer-send-glyph" aria-hidden="true">↵</span>
+                  ) : working ? (
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
+                      <path d="M12 5v14M5 12h14" />
+                    </svg>
+                  ) : (
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M12 19V5" />
+                      <path d="m6 11 6-6 6 6" />
+                    </svg>
+                  )}
+                </button>
+              )}
+              {working && (
+                <button
+                  type="button"
+                  className="composer-stop"
+                  aria-label="Stop agent"
+                  title="Stop agent and queued work"
+                  onClick={stop}
+                >
+                  <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+                    <rect x="1.5" y="1.5" width="9" height="9" rx="2" />
+                  </svg>
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })()}
     </form>
   );
 }

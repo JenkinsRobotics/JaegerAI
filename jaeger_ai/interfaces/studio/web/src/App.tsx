@@ -1,5 +1,8 @@
 import { extendSections, productTitles, enginePages } from "./product/registry";
 import { ProductPage } from "./product/ProductPage";
+import { UnifiedChatSidebar, sessionKind } from "./product/UnifiedChatSidebar";
+import { StudioTopicRail } from "./product/StudioTopicRail";
+import { StudioLiveWorkCard } from "./product/StudioLiveWorkCard";
 import {SettingsSurface} from './settings/SettingsSurface';
 import {ApprovalRequests} from './settings/ApprovalRequests';
 import {
@@ -24,7 +27,7 @@ import { InlineActivity } from './chat/InlineActivity';
 import { Efficiency } from './work/Efficiency';
 import { ChatTabs } from "./ChatTabs";
 import { ContextMenu, ContextRing, contextUsed } from "./ContextMenu";
-import { ConversationHistory, type ConversationSummary } from "./ConversationHistory";
+import type { ConversationSummary } from "./ConversationHistory";
 import { MessageActions } from "./MessageActions";
 import { Panes } from "./Panes";
 import { ReplyMarkdown } from "./ReplyMarkdown";
@@ -99,7 +102,7 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
   } | null>(null);
   const [feed, setFeed] = useState<ActivityEvent[]>([]);
   const [avatarVisible, setAvatarVisible] = useState(
-    () => !compact && localStorage.getItem("agent-avatar-visible") === "1",
+    () => !compact && localStorage.getItem("agent-avatar-visible") !== "0" && (typeof window === "undefined" || window.innerWidth >= 960),
   );
   const [draft, updateDraft] = useState("");
   const setDraft = (value: string) => { draftRef.current = value; updateDraft(value); };
@@ -121,6 +124,7 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
   };
 
   const bottom = useRef<HTMLDivElement>(null);
+  const messagesRef = useRef<HTMLDivElement>(null);
   const act = async (fn: () => Promise<unknown>, message = "") => {
     setError("");
     setNotice("");
@@ -178,7 +182,7 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
       }
       if (e.session && e.session !== sessionRef.current) { void refresh(); return; }
       if (e.event === "user")
-        setPending({ id: e.data?.request_id || "", user: e.text, answer: "" });
+        setPending({ id: e.request_id || e.data?.request_id || "", user: e.text, answer: "" });
       if (e.event === "delta")
         setPending((p) => (p ? { ...p, answer: p.answer + e.text } : p));
       if (e.event === "assistant")
@@ -187,10 +191,11 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
       if (e.event === "queue" || e.event === "user" || e.event === "state") void api<State>('/api/state').then(setState).catch(() => {});
       if (e.event === "settings" || e.event === "appearance") void api<Settings>("/api/settings").then(setSettings).catch(() => { });
       if (e.event === "done") {
+        const doneId = e.request_id || e.data?.request_id;
         void refresh()
           .then(() =>
             setPending((p) =>
-              !e.data?.request_id || p?.id === e.data.request_id ? null : p,
+              !doneId || p?.id === doneId ? null : p,
             ),
           )
           .catch((err) => setError(err.message));
@@ -209,7 +214,15 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
           "done",
         ].includes(e.event)
       )
-        setFeed((f) => [...f, e].slice(-500));
+        setFeed((f) => {
+          const prev = f[f.length - 1];
+          if (e.event === "thinking" && prev?.event === "thinking" && prev.request_id === e.request_id) {
+            const chunk = e.text || "";
+            const merged = chunk.trim() === "Thinking…" ? prev.text || chunk : (prev.text === "Thinking…" ? chunk : `${prev.text || ""}${chunk}`);
+            return [...f.slice(0, -1), { ...prev, text: merged }];
+          }
+          return [...f, e].slice(-500);
+        });
     };
     return () => {
       active = false;
@@ -218,9 +231,10 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
       es.close();
     };
   }, [refresh]);
+  const activeFeedCount = state.status === "working" ? feed.length : 0;
   useEffect(() => {
     bottom.current?.scrollIntoView?.({ block: "end" });
-  }, [history, pending]);
+  }, [history, pending, activeFeedCount]);
 
   const send = (steer?: boolean) => {
     if(parseCommand(draft)){void commands.run(draft);return;}
@@ -255,8 +269,38 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
       await refresh();
     } finally { setChangingChat(false); }
   });
-  const chatTitle = conversations.find(c => c.id === state.session)?.title || "New chat";
-  const toggleAvatar = () => { setAvatarVisible(!avatarVisible); localStorage.setItem("agent-avatar-visible", avatarVisible ? "0" : "1"); };
+  const openMainChat = () => act(async () => {
+    setChangingChat(true);
+    try {
+      await api("/api/chat/main", {});
+      if (!compact) { location.hash = "chat"; setPage("chat"); }
+      await refresh();
+    } finally { setChangingChat(false); }
+  });
+  const openBotDm = (botId: string) => act(async () => {
+    setChangingChat(true);
+    try {
+      await api("/api/chat/bot-dm", { bot_id: botId });
+      if (!compact) { location.hash = "chat"; setPage("chat"); }
+      await refresh();
+    } finally { setChangingChat(false); }
+  });
+  const freshTopic = async () => {
+    await api("/api/chat/fresh-topic", { session: state.session });
+    await refresh();
+  };
+  const chatKind = sessionKind(state.session);
+  const chatTitle = conversations.find(c => c.id === state.session)?.title || (chatKind === "main" ? "Jaeger (Main)" : "New chat");
+  const avatarShown = Boolean(
+    avatarVisible &&
+    settings &&
+    (settings.avatar.enabled || localStorage.getItem("agent-avatar-visible") === "1"),
+  );
+  const toggleAvatar = () => {
+    const next = !avatarShown;
+    setAvatarVisible(next);
+    localStorage.setItem("agent-avatar-visible", next ? "1" : "0");
+  };
   // The header's right-panel toggle: the activity panel beside the conversation.
   const [activityVisible, setActivityVisible] = useState(() => localStorage.getItem("agent-activity-visible") === "1");
   const [trayOpen, setTrayOpen] = useState(() => localStorage.getItem("agent-tray-open") === "1");
@@ -287,42 +331,84 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
           <div className="conversation-actions">
             {state.status === "stopped" && <button onClick={() => act(() => api("/api/start", {}))}>Start agent</button>}
           </div>
-          {!compact && history.length > 0 && <details className="studio-checkpoints">
-            <summary>Chat checkpoints ({checkpoints.current.length})</summary>
-            <button type="button" disabled={checkpoints.busy || chatBusy} onClick={() => void checkpoints.change("refresh")}>Refresh smart checkpoints</button>
-            <ul>{checkpoints.current.map(c => <li key={c.id}><button type="button" title={c.summary} onClick={() => {
-              const turn = history.find(t => t.id === c.message_id || t.user_message_ids?.includes(c.message_id));
-              if (turn && turn.id > commands.hiddenBefore) document.getElementById(`studio-turn-${turn.id}`)?.scrollIntoView({ block: "start" });
-            }}>{c.pinned ? "★ " : ""}{c.title}</button></li>)}</ul>
-          </details>}
-          <div className="messages" role="log" aria-label="Conversation">
-            {!history.length && !pending && (
-              <ChatWelcome />
+          <div className="studio-log-viewport">
+            {!compact && (
+              <StudioTopicRail
+                history={history}
+                hiddenBefore={commands.hiddenBefore}
+                checkpoints={checkpoints.current}
+                syncing={checkpoints.busy}
+                list={messagesRef}
+                onTogglePin={mid => void checkpoints.change("pin", mid)}
+                onRefresh={() => void checkpoints.change("refresh")}
+              />
             )}
-            {history.filter(t=>t.id>commands.hiddenBefore).map((t) => (
-              <div key={t.id} id={`studio-turn-${t.id}`} className="exchange">
-                <div className="msg user">{t.user}</div>
-                <div className="user-actions"><MessageActions text={t.user} onEdit={() => { setDraft(t.user); setEditing(true); document.querySelector<HTMLTextAreaElement>('.composer textarea')?.focus(); }} /></div>
-                {!compact && t.user_message_ids?.[0] && <button className="checkpoint-pin" type="button" disabled={checkpoints.busy} aria-pressed={checkpoints.current.some(c => c.message_id === t.user_message_ids?.[0] && c.pinned)} onClick={() => void checkpoints.change("pin", t.user_message_ids?.[0])}>Pin checkpoint</button>}
-                {settings?.app?.show_chat_activity && <InlineActivity events={feed} requestId={t.request_id}/>}
-                <div className="msg assistant">
-                  <ReplyMarkdown text={t.answer || t.error || "Turn ended without a spoken reply."} streaming={false} />
-                  <GatewayMedia items={t.media || []} />
-                  {t.outcome !== "completed" && <small>{t.outcome}</small>}
-                  <MessageActions text={t.answer || t.error || ""} onRead={state.voice && t.answer ? () => api("/api/read", { text: t.answer }) : undefined} />
+            <div className="messages" ref={messagesRef} role="log" aria-label="Conversation">
+              {!history.length && !pending && (
+                <ChatWelcome />
+              )}
+              {history.filter(t=>t.id>commands.hiddenBefore).map((t) => {
+                const pinId = t.user_message_ids?.[0];
+                const isPinned = Boolean(pinId && checkpoints.current.some(c => c.message_id === pinId && c.pinned));
+                return (
+                <div key={t.id} id={`studio-turn-${t.id}`} className="exchange">
+                  <div className="msg user">{t.user}</div>
+                  <div className="user-actions">
+                    <MessageActions text={t.user} onEdit={() => { setDraft(t.user); setEditing(true); document.querySelector<HTMLTextAreaElement>('.composer textarea')?.focus(); }} />
+                    {!compact && pinId ? (
+                      <button
+                        className="checkpoint-pin-inline"
+                        type="button"
+                        disabled={checkpoints.busy}
+                        aria-label="Pin checkpoint"
+                        aria-pressed={isPinned}
+                        title={isPinned ? "Unpin checkpoint" : "Keep this turn as a checkpoint"}
+                        onClick={() => void checkpoints.change("pin", pinId)}
+                      >
+                        {isPinned ? "★ Kept" : "☆ Keep"}
+                      </button>
+                    ) : null}
+                  </div>
+                  <InlineActivity events={feed} requestId={t.request_id}/>
+                  <div className="msg assistant">
+                    <ReplyMarkdown text={t.answer || t.error || "Turn ended without a spoken reply."} streaming={false} />
+                    <GatewayMedia items={t.media || []} />
+                    {t.outcome !== "completed" && <small>{t.outcome}</small>}
+                    <MessageActions text={t.answer || t.error || ""} onRead={state.voice && t.answer ? () => api("/api/read", { text: t.answer }) : undefined} />
+                  </div>
                 </div>
-              </div>
-            ))}
-            {pending && (
-              <div className="exchange">
-                <div className="msg user">{pending.user}</div>
-                {settings?.app?.show_chat_activity && <InlineActivity events={feed} requestId={pending.id}/>}
-                <div className="msg assistant">
-                  {pending.answer && <ReplyMarkdown text={pending.answer} streaming />}
+                );
+              })}
+              {pending && (
+                <div className="exchange">
+                  <div className="msg user">{pending.user}</div>
+                  <div className="msg assistant">
+                    <StudioLiveWorkCard
+                      state={state}
+                      events={feed}
+                      requestId={pending.id || state.current_request}
+                      hasAnswer={Boolean(pending.answer)}
+                      onDetails={() => { setActivityVisible(true); localStorage.setItem('agent-activity-visible', '1'); }}
+                    />
+                    {pending.answer && <ReplyMarkdown text={pending.answer} streaming />}
+                  </div>
                 </div>
-              </div>
-            )}
-            <div ref={bottom} />
+              )}
+              {!pending && state.status === "working" && (
+                <div className="exchange">
+                  <div className="msg assistant">
+                    <StudioLiveWorkCard
+                      state={state}
+                      events={feed}
+                      requestId={state.current_request}
+                      hasAnswer={false}
+                      onDetails={() => { setActivityVisible(true); localStorage.setItem('agent-activity-visible', '1'); }}
+                    />
+                  </div>
+                </div>
+              )}
+              <div ref={bottom} />
+            </div>
           </div>
           <CommandResult result={commands.result} busy={commands.busy} onAction={commands.action} onClose={commands.dismiss}/>
           <LiveWork state={state} events={feed} onQueue={updateQueue} onDetails={() => { setActivityVisible(true); localStorage.setItem('agent-activity-visible', '1'); }} />
@@ -335,10 +421,10 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
             onPage={id => { if (compact) openMain(id); else { location.hash = id; setPage(id); } }} onError={setError} />
         </section>
       </>);
-      // The page's views, side by side. The conversation is always there; the others are opened from the header's +.
+      // The page's views, side by side. The conversation stays centered; Avatar and other views open to its right.
       return <Panes id={compact ? "chat-window" : "chat"} panes={[
         { id: "chat", title: "Conversation", content: chat },
-        ...(avatarVisible && settings ? [{
+        ...(avatarShown && settings ? [{
           id: "avatar", title: "Avatar", content:
             <Avatar settings={settings.avatar} onSettings={(avatar) => setSettings({ ...settings, avatar })} onClose={toggleAvatar} />
         }] : []),
@@ -360,8 +446,22 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
   if (["scenes", "sequences", "bitmaps"].includes(page)) content = <div className="robot-ui"><Editors key={page} initialKind={page === "scenes" ? "scene" : page === "bitmaps" ? "bitmap" : "mscript"} go={id => { location.hash = id === "home" ? "perform" : id; }} /></div>;
   content = settingsRoute(page) || content;
   if (isSettingsRoute(route)) content = <SettingsSurface>{content}</SettingsSurface>;
-  const sections = extendSections(buildSections((close, floating) => <ConversationHistory conversations={conversations} selected={state.session} busy={chatBusy} floating={floating} onChanged={setConversations}
-    onSelect={id => { close(); void changeChat(id); }} onNew={() => { close(); void changeChat(); }} onClose={close} />));
+  const sections = extendSections(buildSections((close, floating) => (
+    <UnifiedChatSidebar
+      conversations={conversations}
+      selected={state.session}
+      busy={chatBusy}
+      ready={state.ready}
+      floating={floating}
+      onChanged={setConversations}
+      onOpenMain={() => { close(); void openMainChat(); }}
+      onOpenBot={botId => { close(); void openBotDm(botId); }}
+      onFreshTopic={freshTopic}
+      onSelect={id => { close(); if (!compact) { location.hash = "chat"; setPage("chat"); } void changeChat(id); }}
+      onNew={() => { close(); if (!compact) { location.hash = "chat"; setPage("chat"); } void changeChat(); }}
+      onClose={close}
+    />
+  )));
   const navigateProduct = (target: string, text?: string) => {
     if (text) setDraft(draftRef.current ? draftRef.current + '\n\n' + text : text);
     setPage(target);
@@ -397,7 +497,11 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
       onSelect={id => { if (id !== "chat") openMain(id); }}
       header={{
         newLabel: "New chat", onNew: newChat,
-        title: <><span className="chat-title" title={chatTitle}>{chatTitle}</span><span className="chat-status" role="status"><i data-ready={state.ready} />{state.status}</span></>
+        title: <>
+          <span className="chat-title" title={chatTitle}>{chatTitle}</span>
+          <span className="chat-mode-pill" data-kind={chatKind}>{chatKind === "main" ? "Main" : chatKind === "bot" ? "Agent DM" : "Focus"}</span>
+          <span className="chat-status" role="status"><i data-ready={state.ready} />{state.status}</span>
+        </>
       }}>
       <div className="operator-page quick-chat"><ApprovalRequests/>
         {(error || state.error) && <div className="banner error" role="alert">{error || state.error}</div>}
@@ -418,10 +522,11 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
       header={{
         newLabel: "New chat or view",
         newMenu: close => <>
-          <Row item={{ id: "new-chat", label: "New chat", icon: "edit", disabled: chatBusy, onSelect: () => { close(); location.hash = "chat"; setPage("chat"); newChat(); } }} />
+          <Row item={{ id: "main-chat", label: "Jaeger (Main)", icon: "chat", disabled: chatBusy, onSelect: () => { close(); void openMainChat(); } }} />
+          <Row item={{ id: "new-chat", label: "New focus chat", icon: "edit", disabled: chatBusy, onSelect: () => { close(); location.hash = "chat"; setPage("chat"); newChat(); } }} />
           <span className="nx-sep" />
           <div className="nx-pop-head">Views beside the conversation</div>
-          <Row item={{ id: "view-avatar", label: "Avatar", icon: "character", pressed: avatarVisible, onSelect: () => { location.hash = "chat"; setPage("chat"); toggleAvatar(); } }} />
+          <Row item={{ id: "view-avatar", label: "Avatar", icon: "character", pressed: avatarShown, onSelect: () => { location.hash = "chat"; setPage("chat"); toggleAvatar(); } }} />
           <Row item={{ id: "view-workspace", label: "Workspace", icon: "folder", pressed: workspaceVisible, onSelect: () => { location.hash = "chat"; setPage("chat"); toggleWorkspace(); } }} />
           <Row item={{ id: "view-activity", label: "Activity", icon: "workflow", pressed: activityVisible, onSelect: () => { location.hash = "chat"; setPage("chat"); toggleActivity(); } }} />
         </>,

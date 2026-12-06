@@ -709,18 +709,31 @@ def register_builtin_tools(
             def _list_mail(args: Mapping[str, Any]) -> ToolResult:
                 account = str(args.get("account") or "").strip()
                 mailbox = str(args.get("mailbox") or "INBOX").strip() or "INBOX"
-                limit = max(1, min(int(args.get("limit") or 50), 200))
+                raw_limit = args.get("limit")
+                try:
+                    limit = max(1, min(int(50 if raw_limit is None or raw_limit == "" else raw_limit), 200))
+                except (TypeError, ValueError):
+                    return ToolResult("list_mail", False, error="limit must be an integer")
                 unread_only = bool(args.get("unread_only") or False)
                 if not account:
                     return ToolResult("list_mail", False, error="account is required (see list_mailboxes)")
                 mb_ref = _mailbox_ref(account, mailbox)
-                unread_filter = " whose read status is false" if unread_only else ""
+                if unread_only:
+                    fetch_block = f"""
+                    set msgs to (messages of src whose read status is false)
+                    set n to count of msgs
+                    if n > {limit} then set n to {limit}"""
+                else:
+                    fetch_block = f"""
+                    set totalCount to count of messages of src
+                    if totalCount is 0 then return ""
+                    set n to totalCount
+                    if n > {limit} then set n to {limit}
+                    set msgs to (messages 1 thru n of src)"""
                 script = f'''
                 tell application "Mail"
                     set src to {mb_ref}
-                    set msgs to (messages of src{unread_filter})
-                    set n to count of msgs
-                    if n > {limit} then set n to {limit}
+                    {fetch_block}
                     set out to ""
                     repeat with i from 1 to n
                         set m to item i of msgs

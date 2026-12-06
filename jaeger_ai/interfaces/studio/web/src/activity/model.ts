@@ -171,11 +171,22 @@ export function turns(events: ActivityEvent[]): Turn[] {
           e.event || "",
         )
       ) {
+        const chunk =
+          e.event === "helper"
+            ? [data.task, data.id].filter(Boolean).join("\n")
+            : e.text || text(e.data);
+        const prev = steps[steps.length - 1];
+        if (e.event === "thinking" && prev?.kind === "note" && prev.event === "thinking") {
+          if (chunk && chunk.trim() !== "Thinking…") {
+            prev.text = prev.text === "Thinking…" ? chunk : `${prev.text}${chunk}`;
+          }
+          continue;
+        }
         const label =
           e.event === "steer"
             ? "Steering applied"
             : e.event === "thinking"
-              ? "Model progress"
+              ? "Reasoning"
               : e.event === "helper"
                 ? `Helper · ${data.status || "update"}`
                 : e.event === "error"
@@ -187,10 +198,7 @@ export function turns(events: ActivityEvent[]): Turn[] {
           label,
           event: e.event!,
           at: e.at,
-          text:
-            e.event === "helper"
-              ? [data.task, data.id].filter(Boolean).join("\n")
-              : e.text || text(e.data),
+          text: chunk,
         });
       }
     }

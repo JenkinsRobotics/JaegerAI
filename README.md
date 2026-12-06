@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.0.6-0A84FF?style=for-the-badge" alt="Version 1.0.6">
+  <img src="https://img.shields.io/badge/version-1.0.7-0A84FF?style=for-the-badge" alt="Version 1.0.7">
   <img src="https://img.shields.io/badge/license-Apache--2.0-2EA44F?style=for-the-badge" alt="Apache-2.0">
   <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-5B8DEF?style=for-the-badge" alt="macOS | Linux | Windows">
   <img src="https://img.shields.io/badge/python-3.11--3.12-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.11-3.12">
@@ -15,14 +15,17 @@
 
 ---
 
-## Version 1.0.6
+## Version 1.0.7
 
-Jaeger AI 1.0.6 uses the complete Jaeger Agent 1.6.0 UI foundation with
-JaegerAI's existing Gateway, Office, work, media and settings modules. The app and
-menu bar are **Jaeger AI**, and new Studio workspaces start with **Pill-Bot**.
-See the [migration architecture, launch instructions and verification notes](jaeger_ai/interfaces/studio/README.md).
-The portable bundle includes the new shell, Live Office and existing feature views.
-See the [1.0.6 release notes](dev/docs/RELEASE_1.0.6.md) for the integration and validation scope.
+Jaeger AI 1.0.7 builds on the Jaeger Agent 1.6.1 UI foundation with
+JaegerAI's single Gateway authority, unified Live Office (**3D**, **Pixel (3D)**,
+**Sprite Floor (2D)**, and **Illustrated** views), Studio migration parity
+(avatar action forwarding, Spelling Coach, multi-look character cards, chat
+checkpoints/pins, and staged image attachments), durable autonomy with verified
+work plans and completion receipts, and an owner-controlled private profile.
+See the [Studio architecture & launch notes](jaeger_ai/interfaces/studio/README.md),
+[1.0.5→1.0.7 migration parity checklist](dev/docs/MIGRATION_1.0.5_TO_1.0.7.md),
+and [autonomy roadmap](docs/autonomy-roadmap.md).
 
 ## What is JaegerAI?
 
@@ -43,7 +46,7 @@ Everything in JaegerAI is organized into six focused spaces plus a unified **Set
 |---|---|
 | **Chat** | One continuous, searchable conversation with streamed replies, neural Read Aloud, live tool activity, and a built-in right-hand Browser pane. |
 | **Work** | Turn goals into structured action using PARA organization, a local Kanban board, multi-day goals, and automatic reminders. |
-| **Office** | See the floor plan and a selected agent together in 3D, Pixel, or Illustrated. Browse the [Office assets and agent roles](docs/office-assets.md). |
+| **Office** | See the floor plan and a selected agent together in 3D, Pixel, Sprite Floor (2D), or Illustrated. Browse the [Office assets and agent roles](docs/office-assets.md). |
 | **Feed** | Your calm, chronological, algorithm-free feed (YouTube channels without Shorts clutter, Substack, Reddit, RSS/Atom) with 1-click sidebar playback and Research Briefs. |
 | **Creator** | Plan and track multi-platform content projects linked to your Work goals, hand off timelines (`.otio`) to external editors, and keep publishing fail-closed behind your approval. |
 | **This Mac** | Live zero-sudo Apple Silicon system monitor (GPU, CPU, RAM, swap, thermals + 1-click memory relief), Droid / embodiment controls, and live Activity & Stack management. |
@@ -58,7 +61,7 @@ Choose the track that fits you best:
 
 **Jaeger Core** is the lightweight, portable edition. It gives you the full Gateway, chat, memory, model manager, and WebUI with **no Node.js, MLX, or native Mac tooling required** (only Python 3.11 or 3.12).
 
-1. Download **`jaeger-core-1.0.3.zip`** from [GitHub Releases](https://github.com/JenkinsRobotics/JaegerAI/releases/latest) and extract it.
+1. Download **`jaeger-core-1.0.7.zip`** from [GitHub Releases](https://github.com/JenkinsRobotics/JaegerAI/releases/latest) and extract it.
 2. Run the one-line installer for your system:
 
 | Platform | Install Command |

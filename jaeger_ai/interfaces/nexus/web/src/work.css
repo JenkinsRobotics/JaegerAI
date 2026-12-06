@@ -48,6 +48,13 @@
 
 /* Live Subagent Fleet Command Card */
 .work-fleet { margin-bottom: 16px; }
+.work-plan-help { color: var(--text-secondary, inherit); overflow-wrap: anywhere; }
+.work-plan-detail { margin-top: 8px; overflow-wrap: anywhere; }
+.work-plan-detail summary { min-block-size: 44px; }
+.work-plan-detail .work-actions { gap: 8px; }
+.work-plan-detail .work-actions button { min-block-size: 44px; }
+.work-plan-steps { display: grid; gap: 12px; padding-inline-start: 24px; }
+.work-plan-steps code { margin-inline: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .work-dispatch-bar { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
 .work-dispatch-bar input {
   flex: 1 1 280px; min-width: 0;

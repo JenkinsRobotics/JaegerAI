@@ -87,8 +87,8 @@ def test_p0_subagent_loop_creates_isolated_scratch_and_injects_goal_id(tmp_path:
 @pytest.mark.asyncio
 async def test_p1_bots_dm_and_artifacts_http_routes(tmp_path: Path) -> None:
     ws = tmp_path / "ws"
-    (ws / "aether-video" / "outputs").mkdir(parents=True, exist_ok=True)
-    sample_report = ws / "aether-video" / "outputs" / "demo_summary.md"
+    (ws / "outputs").mkdir(parents=True, exist_ok=True)
+    sample_report = ws / "outputs" / "demo_summary.md"
     sample_report.write_text("# Demo Report\nReady.\n", encoding="utf-8")
     secret_env = ws / ".env"
     secret_env.write_text("SECRET=1\n", encoding="utf-8")
@@ -176,5 +176,162 @@ def test_p0_runtime_upgrade_preserves_recent_verbatim_chat_history(tmp_path: Pat
         )
         assert s2["auto_rolled"] is False
         assert s2["reset_after_id"] == 0
+    finally:
+        rt.close()
+
+
+@pytest.mark.asyncio
+async def test_107_audit_artifact_confinement_xss_and_owner_auth(tmp_path: Path) -> None:
+    """Artifacts must block state secrets/profiles, sandbox HTML/SVG, and enforce owner auth."""
+    from jaeger_gateway.auth import GatewayAuthPolicy
+
+    ws = tmp_path / "ws"
+    state = tmp_path / "state"
+    (ws / "outputs").mkdir(parents=True, exist_ok=True)
+    html_art = ws / "outputs" / "preview.html"
+    html_art.write_text("<html><script>alert(1)</script></html>", encoding="utf-8")
+    (ws / ".env.local").write_text("SECRET=1\n", encoding="utf-8")
+
+    rt = ModularGatewayRuntime(state_dir=state, workspace=ws)
+    try:
+        rt.identity.owner_model.set_entry("private_note", "preferences", "Keep local", use_in_chat=False)
+        (state / "mcp_servers.json").write_text('{"env":{"API_KEY":"secret"}}', encoding="utf-8")
+        (state / "credentials.json").write_text('{"token":"secret"}', encoding="utf-8")
+
+        # State-dir secrets & profile MUST NEVER resolve via artifact endpoint
+        assert rt.resolve_artifact_file(str(state / "owner_profile.json")) is None
+        assert rt.resolve_artifact_file(str(state / "mcp_servers.json")) is None
+        assert rt.resolve_artifact_file(str(state / "credentials.json")) is None
+        assert rt.resolve_artifact_file(str(ws / ".env.local")) is None
+
+        # Owner request serves HTML as sandboxed attachment with nosniff
+        app_owner = rt.build_app()
+        async with TestClient(TestServer(app_owner)) as client:
+            r_html = await client.get(f"/v1/artifacts/file?path={html_art}")
+            assert r_html.status == 200
+            assert r_html.headers.get("X-Content-Type-Options") == "nosniff"
+            assert "attachment" in (r_html.headers.get("Content-Disposition") or "")
+            assert r_html.headers.get("Content-Security-Policy") == "sandbox"
+
+        # Non-owner bearer token MUST get 403 on artifacts, bot DM, and permission rule deletion
+        auth = GatewayAuthPolicy(
+            allow_loopback_unauthenticated=False,
+            tokens={"scoped-tok": "client:scoped"},
+        )
+        app_scoped = rt.build_app(auth=auth)
+        headers = {"Authorization": "Bearer scoped-tok"}
+        async with TestClient(TestServer(app_scoped)) as client:
+            assert (await client.get("/v1/artifacts", headers=headers)).status == 403
+            assert (await client.get(f"/v1/artifacts/file?path={html_art}", headers=headers)).status == 403
+            assert (await client.post("/v1/bots/coder/chat", json={"message": "hi"}, headers=headers)).status == 403
+            assert (await client.delete("/v1/permissions/rules/r1", headers=headers)).status == 403
+    finally:
+        rt.close()
+
+
+def test_107_audit_completion_case_insensitive_and_windows_fallback(tmp_path: Path) -> None:
+    """Completion contracts block case-variant secrets & WAL files, and Windows fallback verifies safely."""
+    from jaeger_contracts.completion import normalize_completion
+    from jaeger_gateway.work_completion import _check_file_windows_fallback
+
+    for bad in ("Secrets.json", "ID_RSA", "Owner_Profile.JSON", "gateway.db-wal", "state.sqlite3-shm"):
+        with pytest.raises(ValueError):
+            normalize_completion({"artifacts": [bad]})
+
+    with pytest.raises(ValueError):
+        normalize_completion({"artifacts": ["report.json", "Report.json"]})
+
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "invoice.json").write_text('{"tax_total": 62.4}', encoding="utf-8")
+    receipt = _check_file_windows_fallback(
+        tmp_path,
+        "out/invoice.json",
+        [{"path": "out/invoice.json", "pointer": "/tax_total", "equals": 62.4}],
+    )
+    assert receipt["path"] == "out/invoice.json"
+    assert receipt["size_bytes"] > 0
+    assert receipt["verified_checks"] == [{"kind": "json_equals", "pointer": "/tax_total"}]
+
+    outside = tmp_path.parent / f"outside-{tmp_path.name}.txt"
+    outside.write_text("secret", encoding="utf-8")
+    link = tmp_path / "out" / "link.txt"
+    link.symlink_to(outside)
+    try:
+        with pytest.raises(ValueError):
+            _check_file_windows_fallback(tmp_path, "out/link.txt", [])
+    finally:
+        outside.unlink(missing_ok=True)
+
+
+def test_107_audit_autonomy_hardening_and_owner_model_bounds(tmp_path: Path) -> None:
+    """Verify normalized board moves, actor isolation, paused-plan check-backs, cursor, and owner profile."""
+    from jaeger_cognition.owner_model import OwnerModel
+    from jaeger_gateway.stream import SessionEventHub
+    from jaeger_orchestration.task_board import BoardError
+
+    # 1. OwnerModel writes cleanly into a new directory and preserves max-length shared entries in chat_context
+    om = OwnerModel(tmp_path / "nested" / "state")
+    long_val = "A" * 1450
+    om.set_entry("long_pref", "preferences", long_val, use_in_chat=True)
+    ctx = om.chat_context()
+    assert long_val in ctx
+
+    # 2. SessionEventHub.history_cursor skips trailing scheduled.result after completed foreground turn
+    hub = SessionEventHub()
+    gen = hub.open_generation("sess_a", request_id="req1")
+    hub.publish("sess_a", "run.started", {"request_id": "req1"}, generation=gen)
+    hub.publish("sess_a", "run.completed", {"request_id": "req1"}, generation=gen)
+    hub.publish_scheduled_result(session_id="sess_a", job_id="job1", message_id=99, content="Done", created_at=1.0)
+    assert hub.history_cursor("sess_a") == 3
+
+    # 3. TaskBoard normalized move='DONE', cross-worker isolation, paused plan check-backs & terminal pause block
+    rt = ModularGatewayRuntime(state_dir=tmp_path / "gw_state", workspace=tmp_path / "gw_ws")
+    try:
+        plan = rt.task_board.suggest_plan(
+            source={"kind": "requested", "session_id": "sess_jaeger_chat", "request_id": "r1", "message_id": 1},
+            title="Check plan",
+            reason="Owner asked",
+            items=[{
+                "key": "s1", "title": "Produce file", "for_bot": "coder",
+                "brief": "Write out.txt", "completion": {"artifacts": ["out.txt"]},
+            }],
+        )
+        started = rt.task_board.move_plan(plan["id"], "run")
+        item_id = started["item_ids"][0]
+        rt.task_board.move(item_id, "take", actor_kind="dispatcher", bot_id="coder")
+
+        # Worker calling move="DONE" (uppercase) MUST hit pending_verification, not complete
+        res_done = rt._task_board_update(item_id=item_id, move="DONE", actor_kind="bot", actor_id="coder")  # noqa: SLF001
+        assert res_done["ok"] is True
+        assert res_done.get("pending_verification") is True
+        assert rt.task_board.get(item_id).state == "working"
+
+        # Another worker (ops) MUST NOT mutate coder's active item
+        res_impersonate = rt._task_board_update(item_id=item_id, move="failed", actor_kind="bot", actor_id="ops", text="nope")  # noqa: SLF001
+        assert res_impersonate["ok"] is False
+
+        # Pausing plan prevents due check-backs for that plan from firing
+        rt.task_board.move_plan(plan["id"], "pause")
+        cb = rt.check_backs.schedule(when="in 1 minute", note="Check render", goal_id=plan["id"])
+        due = rt.check_backs.claim_due(now=cb.due_at + 10, durable_handoff=True, skip_goal_ids=rt.task_board.paused_plan_ids())
+        assert due == []
+
+        # Terminal blocked plan MUST NOT be pausable
+        rt.task_board.move_plan(plan["id"], "resume")
+        rt.task_board.move(item_id, "failed", actor_kind="owner", text="failed")
+        with pytest.raises(BoardError):
+            rt.task_board.move_plan(plan["id"], "pause")
+
+        # 4. Soak sample short-circuits min_interval_s before touching store.health_check
+        calls = {"n": 0}
+        orig_hc = rt.store.health_check
+
+        def counted_hc(*args, **kwargs):
+            calls["n"] += 1
+            return orig_hc(*args, **kwargs)
+
+        rt.store.health_check = counted_hc  # type: ignore[method-assign]
+        assert rt._record_soak_sample(min_interval_s=300.0) is False  # noqa: SLF001
+        assert calls["n"] == 0
     finally:
         rt.close()

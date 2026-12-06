@@ -1,0 +1,250 @@
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import type { Turn } from "../types";
+
+export type StudioCheckpoint = {
+  id: string;
+  message_id: number;
+  title: string;
+  summary: string;
+  pinned: boolean;
+  project: string;
+};
+
+type RailItem = {
+  id: string;
+  turnId: number;
+  messageId?: number;
+  title: string;
+  summary: string;
+  project: string;
+  pinned: boolean;
+};
+
+/** Nexus-style vertical tick-mark checkpoint scroll wheel for Studio Chat. */
+export function StudioTopicRail({
+  history,
+  hiddenBefore,
+  checkpoints,
+  syncing,
+  list,
+  onTogglePin,
+  onRefresh,
+}: {
+  history: Turn[];
+  hiddenBefore: number;
+  checkpoints: StudioCheckpoint[];
+  syncing?: boolean;
+  list: RefObject<HTMLDivElement | null>;
+  onTogglePin?: (messageId: number) => void;
+  onRefresh?: () => void;
+}) {
+  const [active, setActive] = useState(0);
+  const [preview, setPreview] = useState<number | null>(null);
+  const rail = useRef<HTMLDivElement>(null);
+  const hideTimer = useRef<number | null>(null);
+
+  const items = useMemo<RailItem[]>(() => {
+    const visible = history.filter(t => t.id > hiddenBefore);
+    if (!visible.length) return [];
+
+    // Map Gateway smart/pinned checkpoints onto loaded turns; fall back to turn ticks so the wheel is always usable.
+    const mapped: RailItem[] = [];
+    const seenTurn = new Set<number>();
+    for (const c of checkpoints) {
+      const turn = visible.find(t => t.id === c.message_id || t.user_message_ids?.includes(c.message_id));
+      if (!turn) continue;
+      seenTurn.add(turn.id);
+      mapped.push({
+        id: c.id,
+        turnId: turn.id,
+        messageId: c.message_id,
+        title: c.title || turn.user.slice(0, 64) || "Checkpoint",
+        summary: c.summary || "",
+        project: c.project || "Checkpoint",
+        pinned: !!c.pinned,
+      });
+    }
+    if (mapped.length > 0) {
+      // Preserve chronological order of turns on the scroll wheel.
+      const order = new Map(visible.map((t, idx) => [t.id, idx]));
+      mapped.sort((a, b) => (order.get(a.turnId) ?? 0) - (order.get(b.turnId) ?? 0));
+      return mapped;
+    }
+    return visible.map(t => ({
+      id: `turn-${t.id}`,
+      turnId: t.id,
+      messageId: t.user_message_ids?.[0],
+      title: (t.user || "Turn").trim().replace(/\s+/g, " ").slice(0, 64),
+      summary: "",
+      project: "Turn",
+      pinned: false,
+    }));
+  }, [history, hiddenBefore, checkpoints]);
+
+  const count = items.length;
+  const current = Math.min(Math.max(0, count - 1), preview ?? active);
+
+  const cancelHide = () => {
+    if (hideTimer.current !== null) {
+      window.clearTimeout(hideTimer.current);
+      hideTimer.current = null;
+    }
+  };
+  const scheduleHide = () => {
+    cancelHide();
+    hideTimer.current = window.setTimeout(() => setPreview(null), 260);
+  };
+
+  useEffect(() => () => cancelHide(), []);
+
+  useEffect(() => {
+    const el = list.current;
+    if (!el || !count) return;
+    const update = () => {
+      if (el.scrollTop + el.clientHeight >= el.scrollHeight - 2) {
+        setActive(count - 1);
+        return;
+      }
+      const cutoff = el.getBoundingClientRect().top + 48;
+      let index = 0;
+      for (let i = 0; i < count; i++) {
+        const anchor = document.getElementById(`studio-turn-${items[i].turnId}`);
+        if (!anchor) continue;
+        if (anchor.getBoundingClientRect().top > cutoff) break;
+        index = i;
+      }
+      setActive(index);
+    };
+    update();
+    el.addEventListener("scroll", update, { passive: true });
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
+    observer?.observe(el);
+    return () => {
+      el.removeEventListener("scroll", update);
+      observer?.disconnect();
+    };
+  }, [list, items, count]);
+
+  function jumpTo(i: number) {
+    cancelHide();
+    setPreview(null);
+    const target = items[i];
+    if (!target) return;
+    setActive(i);
+    document.getElementById(`studio-turn-${target.turnId}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  function position(y: number) {
+    const r = rail.current!.getBoundingClientRect();
+    if (!r.height) return 0;
+    return Math.max(0, Math.min(count - 1, Math.floor(((y - r.top) / r.height) * count)));
+  }
+
+  if (!count) return null;
+  const shown = items[current];
+
+  return (
+    <div className="topic-gutter" onPointerEnter={cancelHide} onPointerLeave={scheduleHide}>
+      <div
+        ref={rail}
+        className="topic-rail"
+        role="slider"
+        tabIndex={0}
+        aria-label="Smart checkpoints"
+        aria-orientation="vertical"
+        aria-valuemin={1}
+        aria-valuemax={count}
+        aria-valuenow={current + 1}
+        aria-valuetext={shown.title}
+        onPointerDown={e => {
+          if (e.button !== 0) return;
+          cancelHide();
+          e.currentTarget.setPointerCapture?.(e.pointerId);
+          setPreview(position(e.clientY));
+        }}
+        onPointerMove={e => {
+          cancelHide();
+          setPreview(position(e.clientY));
+        }}
+        onPointerUp={e => {
+          if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+            jumpTo(position(e.clientY));
+          }
+        }}
+        onPointerCancel={() => setPreview(null)}
+        onKeyDown={e => {
+          if (e.key === "Escape") {
+            setPreview(null);
+            return;
+          }
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            jumpTo(current);
+            return;
+          }
+          const next = { ArrowDown: current + 1, ArrowUp: current - 1, Home: 0, End: count - 1 }[e.key];
+          if (next !== undefined) {
+            e.preventDefault();
+            setPreview(Math.max(0, Math.min(count - 1, next)));
+          }
+        }}
+      >
+        {items.map((item, i) => (
+          <span
+            key={item.id}
+            className={`${i === current ? "selected" : ""}${item.pinned ? " pinned" : ""}`}
+          />
+        ))}
+      </div>
+
+      {preview !== null && shown ? (
+        <div
+          className="topic-tip interactive"
+          style={{ top: `clamp(52px, ${((current + 0.5) / count) * 100}%, calc(100% - 52px))` }}
+          onPointerEnter={cancelHide}
+          onPointerLeave={scheduleHide}
+        >
+          <div className="topic-tip-head">
+            <span className="topic-project-badge">{shown.project}</span>
+            <small>{current + 1}/{count}</small>
+          </div>
+          <button type="button" className="topic-tip-jump" onClick={() => jumpTo(current)}>
+            <strong>{shown.title}</strong>
+            {shown.summary && shown.summary !== shown.title ? (
+              <span className="topic-tip-summary">{shown.summary}</span>
+            ) : null}
+          </button>
+          <div className="topic-tip-actions">
+            {onTogglePin && shown.messageId ? (
+              <button
+                type="button"
+                className={`topic-tip-btn${shown.pinned ? " pinned" : ""}`}
+                onClick={e => {
+                  e.stopPropagation();
+                  onTogglePin(shown.messageId!);
+                }}
+                title={shown.pinned ? "Remove pinned checkpoint" : "Keep this checkpoint permanently"}
+              >
+                <span>{shown.pinned ? "★ Kept" : "☆ Keep"}</span>
+              </button>
+            ) : null}
+            {onRefresh ? (
+              <button
+                type="button"
+                className="topic-tip-btn"
+                disabled={syncing}
+                onClick={e => {
+                  e.stopPropagation();
+                  onRefresh();
+                }}
+                title="Refresh AI smart checkpoints"
+              >
+                <span>{syncing ? "Updating…" : "↻ Sync AI"}</span>
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}

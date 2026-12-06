@@ -37,7 +37,7 @@ __all__ = [
 ]
 
 ASSIGNMENT_TERMINAL_STATES = frozenset({"completed", "failed", "cancelled"})
-_ACTIVE_STATES = frozenset({"queued", "running", "waiting", "resume", "needs_input"})
+_ACTIVE_STATES = frozenset({"queued", "running", "waiting", "resume", "needs_input", "pausing", "paused"})
 _VALID_MODES = frozenset({"work", "consult", "notify"})
 _VALID_REPLIES = frozenset({"resume", "poll", "none"})
 
@@ -55,6 +55,7 @@ class TurnEvidence:
     outward_actions: list[str] = field(default_factory=list)
     steps: int = 0
     model_id: str = ""
+    verification: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -72,6 +73,7 @@ class TurnEvidence:
             outward_actions=[str(x)[:120] for x in (d.get("outward_actions") or []) if str(x).strip()][:20],
             steps=int(d.get("steps") or 0),
             model_id=str(d.get("model_id") or "")[:120],
+            verification=dict(d["verification"]) if isinstance(d.get("verification"), Mapping) else {},
         )
 
 
@@ -88,6 +90,7 @@ class AssignmentRecord:
     brief: str
     mode: str = "work"  # work | consult | notify
     reply: str = "resume"  # resume | poll | none
+    required_for_parent: bool | None = None  # None retains legacy work/consult semantics
     status: str = "queued"
     outcome: str = ""
     outcome_detail: str = ""
@@ -127,6 +130,7 @@ def _row_to_record(row: sqlite3.Row) -> AssignmentRecord:
         brief=str(row["brief"]),
         mode=str(row["mode"]),
         reply=str(row["reply"]),
+        required_for_parent=None if row["required_for_parent"] is None else bool(row["required_for_parent"]),
         status=str(row["status"]),
         outcome=str(row["outcome"]),
         outcome_detail=str(row["outcome_detail"]),
@@ -204,6 +208,7 @@ class AssignmentRuntime:
                     brief TEXT NOT NULL DEFAULT '',
                     mode TEXT NOT NULL DEFAULT 'work',
                     reply TEXT NOT NULL DEFAULT 'resume',
+                    required_for_parent INTEGER,
                     status TEXT NOT NULL DEFAULT 'queued',
                     outcome TEXT NOT NULL DEFAULT '',
                     outcome_detail TEXT NOT NULL DEFAULT '',
@@ -251,6 +256,8 @@ class AssignmentRuntime:
                 CREATE INDEX IF NOT EXISTS idx_assignment_inbox_rcpt ON assignment_inbox(recipient, delivered, id);
                 """
             )
+            if "required_for_parent" not in {r["name"] for r in conn.execute("PRAGMA table_info(assignments)")}:
+                conn.execute("ALTER TABLE assignments ADD COLUMN required_for_parent INTEGER")
 
     def _emit_event(self, conn: sqlite3.Connection, assignment_id: str, event: str, detail: str = "") -> None:
         conn.execute(
@@ -279,6 +286,8 @@ class AssignmentRuntime:
         board_item_id: str = "",
         goal_id: str = "",
         rework: bool = False,
+        required_for_parent: bool | None = None,
+        check_back_id: str = "",
     ) -> dict[str, Any]:
         """Enqueue a new assignment. Returns a typed result dict (invariant I10: never throws into a turn)."""
         clean_assignee = str(assignee or "").strip()
@@ -294,6 +303,12 @@ class AssignmentRuntime:
         clean_reply = reply if reply in _VALID_REPLIES else "resume"
         if clean_mode == "notify":
             clean_reply = "none"
+        if required_for_parent is not None and type(required_for_parent) is not bool:
+            return {"ok": False, "error": "required_for_parent must be a boolean"}
+        if required_for_parent and (not parent_id or clean_reply == "none"):
+            return {"ok": False, "error": "A required child must have a parent and return its result"}
+        if check_back_id and (origin != "check_back" or parent_id or not check_back_id.startswith("cb_")):
+            return {"ok": False, "error": "A check-back identity requires a root check-back assignment"}
 
         now = time.time()
         with self._lock, self._connect() as conn:
@@ -317,10 +332,10 @@ class AssignmentRuntime:
                 if not rework:
                     dup = conn.execute(
                         """SELECT assignment_id FROM assignments
-                           WHERE parent_id = ? AND assignee = ? AND brief = ?
+                           WHERE parent_id = ? AND assignee = ? AND brief = ? AND required_for_parent IS ?
                              AND status NOT IN ('completed', 'failed', 'cancelled')
                            LIMIT 1""",
-                        (parent_id, clean_assignee, clean_brief),
+                        (parent_id, clean_assignee, clean_brief, required_for_parent),
                     ).fetchone()
                     if dup is not None:
                         existing = self.get(str(dup["assignment_id"]))
@@ -330,14 +345,18 @@ class AssignmentRuntime:
                             "assignment": existing.to_dict() if existing else {"assignment_id": str(dup["assignment_id"])},
                         }
 
-            aid = f"as_{uuid.uuid4().hex[:10]}"
+            aid = f"as_{check_back_id}" if check_back_id else f"as_{uuid.uuid4().hex[:10]}"
+            if check_back_id:
+                existing = conn.execute("SELECT * FROM assignments WHERE assignment_id = ?", (aid,)).fetchone()
+                if existing is not None:
+                    return {"ok": True, "deduped": True, "assignment": _row_to_record(existing).to_dict()}
             if not root_id:
                 root_id = aid
             conn.execute(
                 """INSERT INTO assignments(
                        assignment_id, root_id, parent_id, depth, origin, requester, assignee,
-                       title, brief, mode, reply, status, board_item_id, goal_id, created_at, updated_at
-                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?)""",
+                       title, brief, mode, reply, required_for_parent, status, board_item_id, goal_id, created_at, updated_at
+                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?)""",
                 (
                     aid,
                     root_id,
@@ -350,6 +369,7 @@ class AssignmentRuntime:
                     clean_brief,
                     clean_mode,
                     clean_reply,
+                    required_for_parent,
                     str(board_item_id or "")[:80],
                     str(goal_id or "")[:80],
                     now,
@@ -405,19 +425,19 @@ class AssignmentRuntime:
         self._notify_change(rec)
         return rec
 
-    def record_outward_action(self, assignment_id: str, action_label: str) -> None:
+    def record_outward_action(self, assignment_id: str, action_label: str, *, agent_id: str = "") -> bool:
         """Record an irreversible outward action (send/post/push/pay) so restarts never rerun it."""
         label = str(action_label or "").strip()[:120]
         if not label:
-            return
+            return False
         now = time.time()
         with self._lock, self._connect() as conn:
             row = conn.execute(
-                "SELECT outward_actions_json FROM assignments WHERE assignment_id = ?",
+                "SELECT outward_actions_json, status, agent_id FROM assignments WHERE assignment_id = ?",
                 (assignment_id,),
             ).fetchone()
-            if row is None:
-                return
+            if row is None or (agent_id and (row["status"] != "running" or row["agent_id"] != agent_id)):
+                return False
             actions = json.loads(row["outward_actions_json"] or "[]")
             if label not in actions:
                 actions.append(label)
@@ -426,6 +446,7 @@ class AssignmentRuntime:
                 (json.dumps(actions[-20:]), now, assignment_id),
             )
             self._emit_event(conn, assignment_id, "outward_action", label)
+        return True
 
     def record_execution_end(
         self,
@@ -443,6 +464,7 @@ class AssignmentRuntime:
         clean_content = str(content or "").strip()[:4000]
         clean_question = str(needs_input_question or "").strip()[:1000]
         clean_error = str(error or "").strip()[:500]
+        verdict = str(verdict or "").strip().lower()
         now = time.time()
 
         wake_parent: tuple[AssignmentRecord, list[dict[str, Any]]] | None = None
@@ -461,7 +483,23 @@ class AssignmentRuntime:
                     outward.append(act)
 
             # 1. Explicit question for owner/requester -> needs_input
-            if clean_question:
+            if cur.status == "pausing":
+                # A pausing worker cannot decide to complete or retry a task.
+                status = "failed" if outward else "paused"
+                detail = ("Paused after a possible outward effect. Review before re-running."
+                          if outward else cur.outcome_detail)
+                conn.execute(
+                    """UPDATE assignments SET status = ?, outcome = ?, outcome_detail = ?, result = ?,
+                           evidence_json = ?, outward_actions_json = ?, updated_at = ?, finished_at = ?
+                           WHERE assignment_id = ?""",
+                    (status, "uncertain_effect" if outward else "paused", detail, clean_content or cur.result,
+                     json.dumps(ev.to_dict()), json.dumps(outward[-20:]), now, now if outward else None, assignment_id),
+                )
+                self._emit_event(conn, assignment_id, status, detail[:240])
+                rec = _row_to_record(conn.execute("SELECT * FROM assignments WHERE assignment_id = ?", (assignment_id,)).fetchone())
+                if outward:
+                    wake_parent = self._settle_and_notify_parent(conn, rec)
+            elif clean_question and not clean_error and verdict not in ("error", "failed", "cancelled", "interrupted", "estop"):
                 conn.execute(
                     """UPDATE assignments
                        SET status = 'needs_input', question = ?, result = ?, evidence_json = ?,
@@ -483,8 +521,16 @@ class AssignmentRuntime:
                         payload={"assignee": rec.assignee, "title": rec.title, "question": clean_question},
                     )
                     wake_parent = self._maybe_prepare_parent_wake(conn, rec.parent_id, interrupt_for_question=True)
+            elif verdict == "deferred" and not clean_error:
+                conn.execute(
+                    """UPDATE assignments SET status = 'queued', outcome = 'deferred', result = ?,
+                           evidence_json = ?, outward_actions_json = ?, updated_at = ? WHERE assignment_id = ?""",
+                    (clean_content, json.dumps(ev.to_dict()), json.dumps(outward[-20:]), now, assignment_id),
+                )
+                self._emit_event(conn, assignment_id, "deferred", clean_content[:240])
+                rec = _row_to_record(conn.execute("SELECT * FROM assignments WHERE assignment_id = ?", (assignment_id,)).fetchone())
             # 2. Hard failure / error
-            elif clean_error or verdict in ("error", "failed", "loop_halted"):
+            elif clean_error or verdict not in ("complete", "budget_exhausted"):
                 detail = clean_error or f"verdict={verdict}"
                 conn.execute(
                     """UPDATE assignments
@@ -501,7 +547,9 @@ class AssignmentRuntime:
             # 3. Continuation (hit step cap before finishing) -> apply OpenMausBot progress loop guard!
             elif hit_step_cap or verdict == "budget_exhausted":
                 continuations = cur.continuations + 1
-                made_real_progress = (ev.ok_tool_calls > 0 and not ev.readonly_poll_only) or bool(ev.artifacts)
+                made_real_progress = (
+                    ev.ok_tool_calls > 0 and not ev.readonly_poll_only
+                ) or ev.verification.get("status") == "verified"
                 no_progress = 0 if made_real_progress else cur.no_progress_streak + 1
                 err_sig = ev.errors[-1].strip()[:180] if ev.errors else ""
                 if err_sig and err_sig == cur.last_error_text:
@@ -595,16 +643,29 @@ class AssignmentRuntime:
                         conn.execute("SELECT * FROM assignments WHERE assignment_id = ?", (assignment_id,)).fetchone()
                     )
                 else:
+                    failed_child = conn.execute(
+                        """SELECT assignment_id, status FROM assignments
+                           WHERE parent_id = ? AND reply != 'none' AND status IN ('failed', 'cancelled')
+                             AND COALESCE(required_for_parent, mode = 'work') = 1
+                           ORDER BY created_at LIMIT 1""",
+                        (assignment_id,),
+                    ).fetchone()
+                    status = "failed" if failed_child else "completed"
+                    outcome = "dependency_failed" if failed_child else "done"
+                    detail = (
+                        f"Required child {failed_child['assignment_id']} ended {failed_child['status']}."
+                        if failed_child else ""
+                    )
                     conn.execute(
                         """UPDATE assignments
-                           SET status = 'completed', outcome = 'done', outcome_detail = '', result = ?,
+                           SET status = ?, outcome = ?, outcome_detail = ?, result = ?,
                                evidence_json = ?, outward_actions_json = ?,
                                no_progress_streak = 0, same_error_streak = 0,
                                finished_at = ?, updated_at = ?
                            WHERE assignment_id = ?""",
-                        (clean_content, json.dumps(ev.to_dict()), json.dumps(outward[-20:]), now, now, assignment_id),
+                        (status, outcome, detail, clean_content, json.dumps(ev.to_dict()), json.dumps(outward[-20:]), now, now, assignment_id),
                     )
-                    self._emit_event(conn, assignment_id, "completed", f"ok_tools={ev.ok_tool_calls} steps={ev.steps}")
+                    self._emit_event(conn, assignment_id, status, detail or f"ok_tools={ev.ok_tool_calls} steps={ev.steps}")
                     rec = _row_to_record(
                         conn.execute("SELECT * FROM assignments WHERE assignment_id = ?", (assignment_id,)).fetchone()
                     )
@@ -643,6 +704,32 @@ class AssignmentRuntime:
             rec = _row_to_record(
                 conn.execute("SELECT * FROM assignments WHERE assignment_id = ?", (assignment_id,)).fetchone()
             )
+        self._notify_change(rec)
+        return {"ok": True, "assignment": rec.to_dict()}
+
+    def change_pause(self, assignment_id: str, *, pause: bool, note: str = "") -> dict[str, Any]:
+        """Park standalone work. A running worker must acknowledge cancellation before resume."""
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT * FROM assignments WHERE assignment_id = ?", (assignment_id,)).fetchone()
+            if row is None or row["board_item_id"]:
+                return {"ok": False, "error": "Only standalone assignments can be paused with this control"}
+            current = row["status"]
+            if pause and current in ("queued", "resume", "running"):
+                status = "pausing" if current == "running" else "paused"
+                outcome = status
+            elif not pause and current == "paused":
+                status, outcome = "queued", "owner_resume"
+            else:
+                return {"ok": False, "error": f"Cannot change pause while assignment is {current}"}
+            if row["outward_actions_json"] != "[]" and current != "running":
+                return {"ok": False, "error": "Review the recorded action before running this assignment again"}
+            detail = note.strip()[:500]
+            conn.execute(
+                "UPDATE assignments SET status = ?, outcome = ?, outcome_detail = ?, updated_at = ? WHERE assignment_id = ?",
+                (status, outcome, detail, time.time(), assignment_id),
+            )
+            self._emit_event(conn, assignment_id, outcome, detail)
+            rec = _row_to_record(conn.execute("SELECT * FROM assignments WHERE assignment_id = ?", (assignment_id,)).fetchone())
         self._notify_change(rec)
         return {"ok": True, "assignment": rec.to_dict()}
 
@@ -711,7 +798,7 @@ class AssignmentRuntime:
         interrupted: list[str] = []
         waiting: list[str] = []
         with self._lock, self._connect() as conn:
-            rows = conn.execute("SELECT * FROM assignments WHERE status = 'running'").fetchall()
+            rows = conn.execute("SELECT * FROM assignments WHERE status IN ('running', 'pausing')").fetchall()
             for row in rows:
                 rec = _row_to_record(row)
                 open_children = conn.execute(
@@ -720,7 +807,13 @@ class AssignmentRuntime:
                          AND status NOT IN ('completed', 'failed', 'cancelled')""",
                     (rec.assignment_id,),
                 ).fetchone()
-                if open_children and int(open_children["c"]) > 0:
+                if rec.status == "pausing" and not rec.outward_actions:
+                    conn.execute(
+                        "UPDATE assignments SET status = 'paused', outcome = 'paused', updated_at = ? WHERE assignment_id = ?",
+                        (now, rec.assignment_id),
+                    )
+                    self._emit_event(conn, rec.assignment_id, "paused", "Restored pause after restart.")
+                elif open_children and int(open_children["c"]) > 0 and not rec.outward_actions:
                     conn.execute(
                         "UPDATE assignments SET status = 'waiting', updated_at = ? WHERE assignment_id = ?",
                         (now, rec.assignment_id),
@@ -729,8 +822,8 @@ class AssignmentRuntime:
                     waiting.append(rec.assignment_id)
                 elif rec.outward_actions:
                     detail = (
-                        f"Interrupted by restart after outward action(s): {', '.join(rec.outward_actions[:5])}; "
-                        "not rerun so nothing is done twice."
+                        f"Interrupted after potentially outward action(s): {', '.join(rec.outward_actions[:5])}; "
+                        "the result is unknown and the action was not replayed."
                     )
                     conn.execute(
                         """UPDATE assignments
@@ -741,6 +834,9 @@ class AssignmentRuntime:
                     )
                     self._emit_event(conn, rec.assignment_id, "restart_reconciled", "failed: outward action done")
                     interrupted.append(rec.assignment_id)
+                    self._settle_and_notify_parent(conn, _row_to_record(
+                        conn.execute("SELECT * FROM assignments WHERE assignment_id = ?", (rec.assignment_id,)).fetchone(),
+                    ))
                 elif rec.restarts < 1:
                     conn.execute(
                         """UPDATE assignments
@@ -763,6 +859,9 @@ class AssignmentRuntime:
                     )
                     self._emit_event(conn, rec.assignment_id, "restart_reconciled", "failed: cut twice")
                     interrupted.append(rec.assignment_id)
+                    self._settle_and_notify_parent(conn, _row_to_record(
+                        conn.execute("SELECT * FROM assignments WHERE assignment_id = ?", (rec.assignment_id,)).fetchone(),
+                    ))
         return {"rerun": rerun, "interrupted": interrupted, "waiting": waiting}
 
     def _enqueue_inbox(
@@ -899,6 +998,7 @@ class AssignmentRuntime:
         status: str | Sequence[str] | None = None,
         assignee: str | None = None,
         parent_id: str | None = None,
+        board_item_id: str | None = None,
         limit: int = 40,
     ) -> list[AssignmentRecord]:
         clauses: list[str] = []
@@ -918,6 +1018,9 @@ class AssignmentRuntime:
         if parent_id is not None:
             clauses.append("parent_id = ?")
             params.append(parent_id)
+        if board_item_id is not None:
+            clauses.append("board_item_id = ?")
+            params.append(board_item_id)
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         params.append(max(1, min(int(limit), 200)))
         with self._lock, self._connect() as conn:

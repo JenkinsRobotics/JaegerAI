@@ -86,6 +86,7 @@ class ModelRequestAttempt:
     ok: bool
     error_type: str = ""
     error: str = ""
+    error_category: str = ""
 
 
 @dataclass(frozen=True)
@@ -147,6 +148,7 @@ class StickyFallbackModel:
     overflow_fallbacks: tuple[ModelPort, ...] = ()
     sticky: bool = True
     prepare_request: Callable[[ModelPort, Sequence[Mapping[str, Any]], dict[str, Any]], tuple[Sequence[Mapping[str, Any]], dict[str, Any]]] | None = None
+    classify_failure: Callable[[Exception], str] | None = None
     _pinned: ModelPort | None = field(default=None, init=False, repr=False)
     last_attempts: list[ModelRequestAttempt] = field(default_factory=list, init=False, repr=False)
 
@@ -191,9 +193,13 @@ class StickyFallbackModel:
                 return res
             except Exception as exc:
                 last_exc = exc
+                category = self.classify_failure(exc) if self.classify_failure else ""
                 self.last_attempts.append(
-                    ModelRequestAttempt(model_name=model.name, ok=False, error_type=type(exc).__name__, error=str(exc)[:240])
+                    ModelRequestAttempt(model_name=model.name, ok=False, error_type=type(exc).__name__,
+                                        error=str(exc)[:240], error_category=category)
                 )
+                if category == "fatal":
+                    raise
                 msg = str(exc).lower()
                 if idx == 0 and self.overflow_fallbacks and any(
                     tok in msg for tok in ("context_length", "context window", "too many tokens", "413")

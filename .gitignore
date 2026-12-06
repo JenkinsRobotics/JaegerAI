@@ -117,6 +117,7 @@ secrets.env
 remote_hosts.json
 identity.json
 entity_identity.json
+owner_profile.json
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal

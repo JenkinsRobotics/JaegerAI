@@ -1,4 +1,4 @@
-# Jaeger AI Studio — 1.0.6
+# Jaeger AI Studio — 1.0.7
 
 This branch makes the complete Jaeger Agent **1.6.1 interface** the Jaeger AI
 application shell. The application and menu bar are named **Jaeger AI**. A fresh

@@ -37,6 +37,10 @@ _OUTBOX_COLS = (
 )
 
 
+class DeliveryNotStarted(RuntimeError):
+    """Trusted adapter signal that it failed before attempting the message send."""
+
+
 @dataclass(slots=True)
 class OutboxMessage:
     message_id: str
@@ -140,7 +144,7 @@ class ChannelHub:
             return False
         return delivered is True or ok is True
 
-    def _deliver(self, msg: OutboxMessage) -> OutboxMessage:
+    def _deliver(self, msg: OutboxMessage, *, retry: bool = False) -> OutboxMessage:
         """Persist-before-delivery for an approved, adapter-backed message.
 
         Claims the row exactly once (sending/approved) under BEGIN IMMEDIATE,
@@ -162,7 +166,9 @@ class ChannelHub:
                 conn.rollback()
                 raise KeyError(f"unknown message_id: {msg.message_id}")
             current = self._row_to_message(row)
-            if current.status != "queued_for_approval":
+            expected = "not_sent" if retry else "queued_for_approval"
+            attempts = int(current.receipt.get("attempts") or 0)
+            if current.status != expected or attempts >= 2:
                 # Already claimed/finished (repeated or concurrent approval,
                 # including reopening while in flight): no second adapter call.
                 conn.rollback()
@@ -175,7 +181,7 @@ class ChannelHub:
                 status="sending",
                 dry_run=current.dry_run,
                 approved=True,
-                receipt=current.receipt,
+                receipt={"attempts": attempts + 1},
                 created_at=current.created_at,
             )
             self._persist(conn, claimed)
@@ -208,6 +214,13 @@ class ChannelHub:
                     receipt={"error": "ambiguous adapter outcome"},
                     created_at=msg.created_at,
                 )
+        except DeliveryNotStarted:
+            final = OutboxMessage(
+                message_id=msg.message_id, channel=msg.channel, recipient=msg.recipient, body=msg.body,
+                status="not_sent", dry_run=msg.dry_run, approved=True,
+                receipt={"error": "Delivery did not start", "attempts": attempts + 1, "retryable": attempts == 0},
+                created_at=msg.created_at,
+            )
         except Exception:  # noqa: BLE001 - ambiguous outcomes fail closed
             # Never persist raw exception strings: they may embed secrets.
             final = OutboxMessage(
@@ -225,7 +238,7 @@ class ChannelHub:
             self._persist(conn, final)
         return final
 
-    def approve_delivery(self, message_id: str) -> OutboxMessage:
+    def approve_delivery(self, message_id: str, *, retry: bool = False) -> OutboxMessage:
         """Trusted Gateway owner callback: deliver a queued_for_approval row.
 
         Atomically claims the row exactly once; repeated or concurrent calls
@@ -234,11 +247,11 @@ class ChannelHub:
         msg = self.get_message(message_id)
         if msg is None:
             raise KeyError(f"unknown message_id: {message_id}")
-        if msg.status != "queued_for_approval":
+        if msg.status != ("not_sent" if retry else "queued_for_approval"):
             return msg
         if msg.dry_run:
             return msg
-        return self._deliver(msg)
+        return self._deliver(msg, retry=retry)
 
     def status(self) -> dict[str, Any]:
         with self._lock, self._connect() as conn:

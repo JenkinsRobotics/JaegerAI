@@ -234,6 +234,18 @@ type AutonomyBoardState = {
   agent_messages?: AgentSessionMsg[];
 };
 
+type WorkPlan = {
+  id: string;
+  title: string;
+  reason: string;
+  state: 'suggested' | 'active' | 'paused' | 'dismissed' | 'done' | 'blocked';
+  source: Source & { kind: 'requested' | 'inferred' | 'legacy_card'; excerpt?: string };
+  item_states: Record<string, string>;
+  item_ids: string[];
+  items: Array<{ key: string; title: string; brief: string; needs?: string[];
+    completion: { artifacts: string[]; checks?: Array<{ path: string; pointer: string; equals: unknown }> } }>;
+};
+
 async function workRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, { ...init, cache: 'no-store' });
   const body = await response.json().catch(() => ({}));
@@ -360,6 +372,10 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
   const [autodream, setAutodream] = useState<AutoDreamState | null>(null);
   const [subagents, setSubagents] = useState<SubagentsState | null>(null);
   const [boardState, setBoardState] = useState<AutonomyBoardState | null>(null);
+  const [plans, setPlans] = useState<WorkPlan[]>([]);
+  const [plansAvailable, setPlansAvailable] = useState(false);
+  const [planBusy, setPlanBusy] = useState('');
+  const [planNotice, setPlanNotice] = useState('');
   const [boardTitle, setBoardTitle] = useState('');
   const [boardBot, setBoardBot] = useState('');
   const [answerDrafts, setAnswerDrafts] = useState<Record<string, string>>({});
@@ -388,7 +404,7 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
     const init = { signal: controller.signal };
     const query = session ? '?session_id=' + encodeURIComponent(session) : '';
     const poll = async () => {
-      const [g, t, w, j, board, cog, dream, subs, eff, dig, dagBoard] = await Promise.allSettled([
+      const [g, t, w, j, board, cog, dream, subs, eff, dig, dagBoard, discovered] = await Promise.allSettled([
         workRequest<{ goals: Goal[] }>('/v1/memory/goals', init),
         workRequest<{ running: Task[]; recent: Task[] }>('/v1/live/tasks' + query, init),
         workRequest<{ workflows: Workflow[] }>('/v1/workflows', init),
@@ -400,6 +416,7 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
         workRequest<EfficiencyState>('/v1/system/efficiency', init),
         workRequest<DecisionDigest>('/v1/autonomy/digest', init),
         workRequest<AutonomyBoardState>('/v1/autonomy/board', init),
+        workRequest<{ plans: WorkPlan[] }>('/v1/autonomy/board/plans', init),
       ]);
       if (controller.signal.aborted) return;
       if (g.status === 'fulfilled') setGoals(g.value.goals);
@@ -413,6 +430,8 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
       if (eff.status === 'fulfilled') setEfficiency(eff.value);
       if (dig.status === 'fulfilled') setDigest(dig.value);
       if (dagBoard.status === 'fulfilled') setBoardState(dagBoard.value);
+      setPlansAvailable(discovered.status === 'fulfilled');
+      setPlans(discovered.status === 'fulfilled' ? discovered.value.plans : []);
       setFailures([
         board.status === 'rejected' ? 'Task board' : '',
         g.status === 'rejected' ? 'Goals' : '',
@@ -485,6 +504,27 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
       setAutoNotice((error as Error).message);
     } finally {
       setDispatchBusy(false);
+    }
+  }
+
+  async function moveWorkPlan(id: string, move: 'run' | 'dismiss' | 'pause' | 'resume') {
+    if (planBusy) return;
+    setPlanBusy(id);
+    setPlanNotice('');
+    try {
+      const { plan } = await workRequest<{ plan: WorkPlan }>(`/v1/autonomy/board/plans/${encodeURIComponent(id)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ move }),
+      });
+      setPlans(current => current.map(p => p.id === id ? plan : p));
+      setPlanNotice({ run: 'Approved and added to the task queue.', dismiss: 'Suggestion dismissed.',
+        pause: 'Paused. Steps already running can finish.', resume: 'Plan resumed.' }[move]);
+      setRefresh(n => n + 1);
+    } catch (error) {
+      setPlanNotice((error as Error).message);
+    } finally {
+      setPlanBusy('');
     }
   }
 
@@ -803,6 +843,54 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
     </nav>
 
     {section === 'mission' && <>
+      <section className="work-card work-fleet work-plans" aria-labelledby="work-plan-title">
+        <div className="work-section-head">
+          <h2 id="work-plan-title"><ListChecks size={17} aria-hidden="true" /> Work plans</h2>
+          <span className="work-pill">{plans.filter(p => p.state === 'suggested').length} suggested</span>
+        </div>
+        {planNotice && <p className="work-notice" role="status">{planNotice}</p>}
+        <p className="work-plan-help">Review the steps, outputs and checks before approving a plan. Suggested work cannot start on its own.</p>
+        {!plansAvailable ? <p>Plan review is available to the local owner.</p> : null}
+        {plansAvailable && !plans.some(p => p.state !== 'dismissed') ? <p>No work plans to review yet.</p> : null}
+        {plans.filter(p => p.state !== 'dismissed').map(plan => (
+          <details key={plan.id} className="work-card work-plan-detail">
+            <summary className="work-card-sum">
+              <span className="work-card-title">{plan.title}</span><Status value={plan.state} />
+            </summary>
+            <p>{plan.reason}</p>
+            {plan.source.excerpt && <p className="work-plan-help">
+              {plan.source.kind === 'requested' ? 'Requested in chat' : 'Inferred from chat'} · message {plan.source.message_id}
+              <br />{plan.source.excerpt}
+              {' '}{chatLink(plan.source)}
+            </p>}
+            <ol className="work-plan-steps">
+              {plan.items.map((item, index) => <li key={item.key}>
+                <div><strong>{item.title}</strong>{plan.item_states[plan.item_ids[index]] ? <>
+                  {' '}<Status value={plan.item_states[plan.item_ids[index]]} />
+                </> : null}</div>
+                <div>{item.brief}</div>
+                {!!item.needs?.length && <small>After {item.needs.map(key => plan.items.find(i => i.key === key)?.title || key).join(', ')}</small>}
+                <div>Output {item.completion.artifacts.map(path => <code key={path}>{path}</code>)}</div>
+                {item.completion.checks?.length ? <ul>
+                  {item.completion.checks.map((check, i) => <li key={i}>
+                    Verify <code>{check.path}{check.pointer}</code> equals <code>{JSON.stringify(check.equals)}</code>
+                  </li>)}
+                </ul> : <small>Gateway checks the file, not the accuracy of its contents.</small>}
+              </li>)}
+            </ol>
+            <div className="work-actions" aria-busy={planBusy === plan.id}>
+              {plan.state === 'suggested' && <>
+                <button disabled={!!planBusy} onClick={() => void moveWorkPlan(plan.id, 'run')}>Approve &amp; queue</button>
+                <button disabled={!!planBusy} onClick={() => void moveWorkPlan(plan.id, 'dismiss')}>Dismiss suggestion</button>
+              </>}
+              {(plan.state === 'active' || (plan.state === 'blocked' && Object.values(plan.item_states || {}).some(s => !['done', 'failed', 'cancelled'].includes(s)))) && (
+                <button disabled={!!planBusy} onClick={() => void moveWorkPlan(plan.id, 'pause')}>Pause new steps</button>
+              )}
+              {plan.state === 'paused' && <button disabled={!!planBusy} onClick={() => void moveWorkPlan(plan.id, 'resume')}>Resume plan</button>}
+            </div>
+          </details>
+        ))}
+      </section>
       <section className="work-card work-fleet" aria-labelledby="work-board-title">
         <div className="work-section-head">
           <h2 id="work-board-title"><ListChecks size={17} aria-hidden="true" /> Specialist Team &amp; Live Task Queue</h2>
@@ -1142,7 +1230,7 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
             <div className="work-meta">
               <span>
                 {goal.domain}
-                {goal.checkpoint?.source === 'auto_promoted' ? ' · Auto' : ''}
+                {goal.checkpoint?.source === 'auto_promoted' ? ' · Old suggestion, not auto-queued' : ''}
                 {goal.checkpoint?.last_auto_at ? ` · stepped ${relTime(goal.checkpoint.last_auto_at)}` : ''}
               </span>
               <div className="work-actions">

@@ -16,8 +16,8 @@ from zipfile import ZIP_DEFLATED, ZipFile
 REPO = Path(__file__).resolve().parents[1]
 SOURCE_PATHS = ("pyproject.toml", "README.md", "LICENSE", "MANIFEST.in", "jaeger_ai", "packages")
 PRIVATE_NAMES = {
-    "credentials.json", "identity.json", "entity_identity.json", "remote_hosts.json",
-    "memory.md", "user.md", "secrets.env", "id_ed25519", "id_rsa",
+    "credentials.json", "identity.json", "entity_identity.json", "owner_profile.json",
+    "remote_hosts.json", "memory.md", "user.md", "secrets.env", "id_ed25519", "id_rsa",
 }
 
 

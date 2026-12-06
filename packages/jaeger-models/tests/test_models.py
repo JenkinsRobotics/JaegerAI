@@ -463,3 +463,17 @@ def test_closed_loop_route_governance_budget_circuit_overnight_and_ram() -> None
     )
     assert g_ram["target"] == "cloud" and g_ram["override"] is True and g_ram["reason"] == "ram_pressure_shed_to_cloud"
 
+
+
+def test_classified_background_fallback_stops_on_fatal_failure() -> None:
+    backup = ReplayModel([{"content": "Recovered"}], model_id="local/backup")
+    fatal = ReplayModel([ValueError("Invalid request")])
+    model = StickyFallbackModel(primary=fatal, fallbacks=(backup,), classify_failure=lambda _: "fatal")
+    with pytest.raises(ValueError, match="Invalid request"):
+        model.complete([])
+    assert model.last_attempts[0].error_category == "fatal"
+    assert not backup.calls
+    limited = ReplayModel([RuntimeError("Rate limited")])
+    model = StickyFallbackModel(primary=limited, fallbacks=(backup,), classify_failure=lambda _: "rate_limit")
+    assert model.complete([])["content"] == "Recovered"
+    assert model.last_attempts[0].error_category == "rate_limit"

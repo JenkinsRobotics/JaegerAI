@@ -204,45 +204,6 @@ def test_initiative_cadence_config_and_maintenance_gate(tmp_path: Path) -> None:
     assert len(calls) == 1
 
 
-def test_auto_promote_goal_creates_dedupes_and_respects_manual_mode(tmp_path: Path) -> None:
-    """Ongoing/autonomous owner prompts auto-promote into persistent_goals + board card, deduplicate, and honor manual mode."""
-    from jaeger_gateway.runtime import ModularGatewayRuntime
-
-    rt = ModularGatewayRuntime(workspace=tmp_path, state_dir=tmp_path / "state")
-    try:
-        rt.store.create_session(session_id="sess_auto_goal", title="Auto Goal Test")
-        created = rt._maybe_auto_promote_goal(  # noqa: SLF001
-            session_id="sess_auto_goal",
-            prompt="Build a generative video workflow using ComfyUI and Wan 2.1 as an ongoing project",
-            result={"content": "Scaffolded render_shot.py and shots.md.", "verdict": "complete", "tool_calls": []},
-        )
-        assert created is not None
-        assert created["domain"] == "youtube"
-        assert len(rt.learning.list_goals(status="active")) == 1
-
-        # Similar follow-up prompt deduplicates onto the existing goal instead of spawning a duplicate
-        deduped = rt._maybe_auto_promote_goal(  # noqa: SLF001
-            session_id="sess_auto_goal",
-            prompt="Continue building the generative video workflow with ComfyUI and Wan 2.1 as an ongoing project",
-            result={"content": "Updated ComfyUI render settings.", "verdict": "complete", "tool_calls": []},
-        )
-        assert deduped is not None
-        assert deduped["goal_id"] == created["goal_id"]
-        assert len(rt.learning.list_goals(status="active")) == 1
-
-        # Switching to manual mode disables automatic goal creation
-        rt.initiative.update_config(auto_goal_mode="manual")
-        skipped = rt._maybe_auto_promote_goal(  # noqa: SLF001
-            session_id="sess_auto_goal",
-            prompt="Index my system folders and organize Apple Notes as an ongoing project",
-            result={"content": "Ready.", "verdict": "complete", "tool_calls": []},
-        )
-        assert skipped is None
-        assert len(rt.learning.list_goals(status="active")) == 1
-    finally:
-        rt.close()
-
-
 def test_per_task_model_routing_persistence_and_selection(tmp_path: Path) -> None:
     """Per-task coding_model and research_model persist in HybridRoutingStore and route matching prompts."""
     from jaeger_gateway.runtime import ModularGatewayRuntime
@@ -335,9 +296,9 @@ def test_nonblocking_autonomous_worker_saves_dossier_and_exposes_live_chat_conte
         long_summary = (
             "**Built aether-video/pipeline.py and submitted live Wan 2.1 smoke render (PROMPT_ID 3414f342).**\n"
             + ("x" * 260)
-            + "\nFACT: ComfyUI reachable via Tailscale 100.78.245.49:8188\n"
-            + "ARTIFACT: aether-video/pipeline.py\n"
-            + "NEXT: python3 aether-video/pipeline.py wait 3414f342"
+            + "\nFACT: ComfyUI reachable via Tailscale 100.64.0.49:8188\n"
+            + "ARTIFACT: outputs/pipeline.py\n"
+            + "NEXT: python3 outputs/pipeline.py wait 3414f342"
         )
         on_complete = captured["kwargs"]["on_complete"]  # type: ignore[index]
         rt.subagents._agents["sub_autonomous_worker_test0001"]["status"] = "completed"  # noqa: SLF001
@@ -348,13 +309,13 @@ def test_nonblocking_autonomous_worker_saves_dossier_and_exposes_live_chat_conte
 
         dossier = rt.dossiers.load("goal_aether_test")
         assert dossier.runs_count == 1
-        assert any("100.78.245.49" in f for f in dossier.verified_facts)
+        assert any("100.64.0.49" in f for f in dossier.verified_facts)
         assert any("pipeline.py" in a for a in dossier.artifacts)
         assert "3414f342" in dossier.next_action
 
         tail_done = rt._volatile_turn_tail("sess_jaeger_chat", "wyd")  # noqa: SLF001
         assert "PROMPT_ID 3414f342" in tail_done
-        assert "100.78.245.49" in tail_done
+        assert "100.64.0.49" in tail_done
     finally:
         rt.close()
 

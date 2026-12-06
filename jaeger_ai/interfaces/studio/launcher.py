@@ -25,7 +25,7 @@ def launch(argv=None):
         print('Installing the Jaeger AI desktop environment…', flush=True)
         uv_bin = shutil.which('uv')
         if uv_bin:
-            subprocess.run([uv_bin, 'venv', '--python', '3.12', '--seed', str(env_dir)], check=True)
+            subprocess.run([uv_bin, 'venv', '--python', sys.executable, '--seed', str(env_dir)], check=True)
         else:
             venv.EnvBuilder(with_pip=True).create(env_dir)
     stamp = env_dir / 'studio-requirements.sha256'

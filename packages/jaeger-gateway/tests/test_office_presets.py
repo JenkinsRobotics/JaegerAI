@@ -88,6 +88,10 @@ async def test_owner_can_save_activate_and_reset_a_persistent_preset(tmp_path):
             assert (await client.put(url + "/lab", headers=owner, json=design())).status == 200
             response = await client.post(url + "/activate", headers=owner, json={"id": "lab"})
             assert (await response.json())["active_id"] == "lab"
+            assert (await client.post(url + "/undo-activation", headers=viewer, json={})).status == 403
+            undone = await client.post(url + "/undo-activation", headers=owner, json={})
+            assert undone.status == 200 and (await undone.json())["active_id"] is None
+            assert (await client.post(url + "/activate", headers=owner, json={"id": "lab"})).status == 200
             assert (await client.post(url + "/activate", headers=owner, json={"id": "missing"})).status == 404
             state = await (await client.get("/v1/office/state", headers=owner)).json()
             assert state["agents"] == [] and state["activePresetId"] == "lab"
@@ -157,3 +161,19 @@ async def test_chat_run_creates_a_draft_visible_to_office_clients(tmp_path):
             assert await asset.read() == model_bytes
     finally:
         runtime.close()
+
+
+def test_office_undo_restores_previous_preset_without_losing_draft(tmp_path):
+    db = tmp_path / "office.sqlite3"
+    store = GatewayStore(db)
+    store.save_office_preset("lab", design(), draft_only=True)
+    store.save_office_preset("studio", design(), draft_only=True)
+    assert store.active_office_preset_id() is None
+    assert store.select_office_preset("lab")
+    assert store.select_office_preset("studio")
+    assert store.select_office_preset("studio")  # no-op preserves undo
+    reopened = GatewayStore(db)
+    assert reopened.office_presets()["can_undo_activation"]
+    assert reopened.undo_office_activation() == {"active_id": "lab"}
+    assert reopened.office_preset("studio") is not None
+    assert reopened.undo_office_activation() is None

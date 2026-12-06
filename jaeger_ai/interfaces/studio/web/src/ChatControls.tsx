@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { type AgentSettings, type Model, type Settings, type State, type Tool } from "./App";
 import { api } from "./api";
 import { Icon } from "./app-shell/AppShell";
@@ -14,12 +14,13 @@ const ACCESS: [Access, string, string][] = [
 ];
 const ACCESS_NAME: Record<Access, string> = { chat: "Chat only", read: "Read only", full: "Full access", custom: "Custom access" };
 
-export function ChatControls({ settings, state, menu, onMenu, onSaved, onAttach, onPage, attachmentBudget = 16000 }: {
+export function ChatControls({ settings, state, menu, onMenu, onSaved, onAttach, onPage, attachmentBudget = 16000, leftSlot }: {
   attachmentBudget?: number;
   settings: Settings; state: State; menu: ChatMenu; onMenu: (menu: ChatMenu) => void;
   /** Text to put at the end of the message being written, and opening one of the app's pages: for the "+" menu. */
   onAttach: (text: string) => void; onPage: (id: string) => void;
   onSaved: (settings: Settings, state: State) => void;
+  leftSlot?: ReactNode;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState(settings);
@@ -70,15 +71,20 @@ export function ChatControls({ settings, state, menu, onMenu, onSaved, onAttach,
   const notRead = tools.filter(t => t.side_effect !== "read").map(t => t.name);
   const access = accessLevel(draft.agent, tools);
   const shownAccess = accessLevel(settings.agent, tools);
-  const shownLabel = state.product === 'jaeger-ai' && shownAccess === 'full' ? 'Gateway permissions' : ACCESS_NAME[shownAccess];
+  const isGatewayDefault = state.product === 'jaeger-ai' && shownAccess === 'full';
+  const shownLabel = isGatewayDefault ? 'Permissions' : ACCESS_NAME[shownAccess];
+  const accessAria = isGatewayDefault ? 'Agent access: Gateway permissions' : `Agent access: ${ACCESS_NAME[shownAccess]}`;
   const speaking = settings.voice.enabled && settings.voice.speak_replies !== false;
   return <div className="chat-controls" ref={root}>
-    <button type="button" className="composer-icon" aria-label="Add to the message" title="Add" aria-expanded={menu === "add" || menu === "tools"} onClick={() => toggle("add")}><Icon name="plus" /></button>
-    <button type="button" className="composer-access" data-level={shownAccess} aria-label={`Agent access: ${shownLabel}`} aria-expanded={menu === "permissions"} onClick={() => toggle("permissions")}>{shownLabel}</button>
-    <button type="button" className="composer-model" aria-label="Choose chat model" aria-expanded={menu === "models"} onClick={() => toggle("models")}>
-      <span className="chat-runtime">{local ? "Local" : state.provider}</span> <span className="chat-model-name">{state.model || "Choose model"}</span> <span aria-hidden="true">⌄</span>
+    <button type="button" className="composer-icon" aria-label="Add to the message" title="Add files, tools, skills, or integrations" aria-expanded={menu === "add" || menu === "tools"} onClick={() => toggle("add")}><Icon name="plus" /></button>
+    {leftSlot}
+    <button type="button" className="composer-access" data-level={isGatewayDefault ? "gateway" : shownAccess} aria-label={accessAria} title={isGatewayDefault ? "Gateway permissions · click to adjust" : `${shownLabel} · click to adjust`} aria-expanded={menu === "permissions"} onClick={() => toggle("permissions")}>{shownLabel}</button>
+    <button type="button" className="composer-model" aria-label="Choose chat model" title={state.model ? `Model: ${state.model} (${local ? "Local" : state.provider})` : "Choose chat model"} aria-expanded={menu === "models"} onClick={() => toggle("models")}>
+      {local ? <span className="chat-runtime">Local</span> : null}
+      <span className="chat-model-name">{state.model || "Choose model"}</span>
+      <span className="chat-model-caret" aria-hidden="true">⌄</span>
     </button>
-    <button type="button" className={`composer-icon chat-voice ${speaking ? "on" : ""}`} aria-label="Chat voice controls" title={speaking ? "Speaking on" : "Speaking off"} aria-expanded={menu === "voice"} onClick={() => toggle("voice")}><Icon name="audio" /></button>
+    <button type="button" className={`composer-icon chat-voice ${speaking ? "on" : ""}`} aria-label="Chat voice controls" title={speaking ? "Speaking on · click for voice controls" : "Speaking off · click for voice controls"} aria-expanded={menu === "voice"} onClick={() => toggle("voice")}><Icon name="audio" /></button>
     {menu && <div className="chat-popover" data-menu={menu} role="dialog" aria-label={{add:"Add", models:"Chat model", voice:"Chat voice", tools:"Chat tools", permissions:"Chat permissions"}[menu]}>
       <header><strong>{{add:"Add", models:"Model & response", voice:"Voice & speaking", tools:"Tools & integrations", permissions:"Agent controls"}[menu]}</strong><button type="button" aria-label="Close chat controls" onClick={() => onMenu("")}><Icon name="close" /></button></header>
       {loading ? <p>Loading…</p> : <>

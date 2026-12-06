@@ -17,6 +17,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .owner_model import PROFILE_DIRECTIVE, OwnerModel
+from .routine_learning import RoutineLearningStore
 
 @dataclass(slots=True)
 class CharacterOverlay:
@@ -57,6 +59,8 @@ class IdentityStore:
         self._dir = Path(state_dir)
         self._dir.mkdir(parents=True, exist_ok=True)
         self._path = self._dir / "identity.json"
+        self.owner_model = OwnerModel(self._dir)
+        self.routine_learning = RoutineLearningStore(self._dir, owner_model=self.owner_model)
         self._lock = threading.RLock()
         if not self._path.is_file():
             self._save_locked(IdentityProfile(updated_at=time.time()))
@@ -140,6 +144,7 @@ class IdentityStore:
             f"Mission: {p.mission}",
             f"Style: {p.personality}",
             "Truthfulness invariant: Separate verified observations and tool results from assumptions, report failures plainly, and never claim an action succeeded without checking the actual outcome.",
+            PROFILE_DIRECTIVE,
         ]
         if p.objectives:
             lines.append("Active owner objectives: " + "; ".join(p.objectives[:6]))

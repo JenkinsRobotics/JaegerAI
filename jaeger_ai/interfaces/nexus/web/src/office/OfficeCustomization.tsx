@@ -9,7 +9,7 @@ type Preset = MotionRules & {
   views: Partial<Record<'2d' | '3d', MotionRules & Record<string, unknown>>>;
   assets?: Record<string, string>;
 };
-type Presets = { active_id: string | null; presets: Preset[] };
+type Presets = { active_id: string | null; can_undo_activation?: boolean; presets: Preset[] };
 const EMPTY: MotionRules = {};
 const ENDPOINT = '/v1/office/presets';
 
@@ -34,6 +34,7 @@ function shared(preset?: Preset): MotionRules {
 export function useOfficeCustomization(activeId: string | null | undefined, connected: boolean) {
   const [data, setData] = useState<Presets | null>(null);
   const [revision, setRevision] = useState(0);
+  const [previewId, setPreviewId] = useState<string | null | undefined>(undefined);
   useEffect(() => {
     if (!connected) return;
     let live = true;
@@ -44,10 +45,19 @@ export function useOfficeCustomization(activeId: string | null | undefined, conn
   }, [activeId, connected, revision]);
 
   const active = data?.presets.find((preset) => preset.id === data.active_id);
+  const preview = data?.presets.find((preset) => preset.id === previewId);
+  const previewing = previewId !== undefined;
   const reload = () => setRevision((value) => value + 1);
   async function activate(id: string | null) {
     await request('/activate', json('POST', { id }));
     setData((value) => value && { ...value, active_id: id });
+    setPreviewId(undefined);
+    reload();
+  }
+  async function undoActivation() {
+    const { active_id } = await request<{ active_id: string | null }>('/undo-activation', json('POST', {}));
+    setData((value) => value && { ...value, active_id, can_undo_activation: false });
+    setPreviewId(undefined);
     reload();
   }
   async function apply(agent: string, trigger: Trigger, clip: string) {
@@ -71,7 +81,11 @@ export function useOfficeCustomization(activeId: string | null | undefined, conn
     setData((value) => value && { ...value, presets: [...value.presets.filter((p) => p.id !== id), saved] });
     reload();
   }
-  return { rules: shared(active), data, connected, apply, activate, reload };
+  return {
+    rules: shared(previewing ? preview : active), data, connected,
+    previewing, previewLabel: preview?.name ?? 'Built-in Office', setPreviewId,
+    apply, activate, undoActivation, reload,
+  };
 }
 
 export function OfficeMotionEditor({ desks, config }: {
@@ -83,6 +97,7 @@ export function OfficeMotionEditor({ desks, config }: {
   const [edit, setEdit] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
   const [presetId, setPresetId] = useState<string | null>(null);
   const current = (agent ? config.rules.agent_motion?.[agent]?.[trigger] : config.rules.motion?.[trigger]) ?? '';
   const clip = edit ?? current;
@@ -91,13 +106,14 @@ export function OfficeMotionEditor({ desks, config }: {
   async function submit(fn: () => Promise<void>, message: string) {
     setBusy(true);
     setNotice('');
+    setError('');
     try {
       await fn();
       setEdit(null);
       setPresetId(null);
       setNotice(message);
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : 'Could not save Office settings');
+      setError(error instanceof Error ? error.message : 'Could not save Office settings');
     } finally {
       setBusy(false);
     }
@@ -109,15 +125,22 @@ export function OfficeMotionEditor({ desks, config }: {
       {Boolean(config.data?.presets.length) && (
         <div className="lo-motion-editor-row">
           <label className="lo-motion">Preset
-            <select value={selectedPreset} disabled={disabled} onChange={(e) => setPresetId(e.target.value)}>
+            <select value={selectedPreset} disabled={disabled} onChange={(e) => { setPresetId(e.target.value); config.setPreviewId(undefined); }}>
               <option value="">Built-in Office</option>
               {config.data?.presets.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
           </label>
+          <button type="button" className="lo-btn" disabled={disabled || (!config.previewing && selectedPreset === (config.data?.active_id ?? ''))}
+            onClick={() => config.setPreviewId(config.previewing ? undefined : selectedPreset || null)}>
+            {config.previewing ? 'Stop preview' : 'Preview motion'}
+          </button>
           <button type="button" className="lo-btn" disabled={disabled || selectedPreset === (config.data?.active_id ?? '')}
             onClick={() => void submit(() => config.activate(selectedPreset || null), 'Office preset selected.')}>Use preset</button>
+          {config.data?.can_undo_activation && <button type="button" className="lo-btn" disabled={disabled}
+            onClick={() => void submit(config.undoActivation, 'Previous Office restored.')}>Undo activation</button>}
         </div>
       )}
+      {config.previewing && <p role="status">Previewing motion for {config.previewLabel}. Only this view is affected.</p>}
       <form className="lo-motion-editor-row" onSubmit={(e) => {
         e.preventDefault();
         void submit(() => config.apply(agent, trigger, clip), 'Motion rule saved.');
@@ -140,10 +163,11 @@ export function OfficeMotionEditor({ desks, config }: {
             {Object.entries(CLIPS).map(([id, value]) => <option key={id} value={id}>{value.label}</option>)}
           </select>
         </label>
-        <button className="lo-btn primary" disabled={disabled || clip === current}>Save rule</button>
+        <button className="lo-btn primary" disabled={disabled || config.previewing || clip === current}>Save rule</button>
       </form>
       {!config.data && <p>Office settings unavailable. Motion rules require the updated Gateway.</p>}
       {notice && <p role="status">{notice}</p>}
+      {error && <p role="alert">{error}</p>}
     </details>
   );
 }

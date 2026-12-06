@@ -16,6 +16,9 @@ from .history import GatewayHistory, turns
 from .gateway import GatewayError
 from .model_state import ModelState
 
+MAIN_CHAT_SID = "sess_jaeger_chat"
+MAIN_CHAT_KEY = "gateway-" + MAIN_CHAT_SID
+
 
 class AIOperator(Operator):
     def __init__(self, root, gateway, *, project=None, background=False):
@@ -70,20 +73,84 @@ class AIOperator(Operator):
         """Adopt existing Gateway conversations without resetting or copying context."""
         sessions = self.gateway.call("GET", "/v1/sessions?limit=1000").get("sessions", [])
         known = set(self.session_map.mapping.values())
+        seen_ids = {s["session_id"] for s in sessions if isinstance(s, dict) and s.get("session_id")}
+        if MAIN_CHAT_SID not in seen_ids:
+            try:
+                self.gateway.call("GET", f"/v1/sessions/{MAIN_CHAT_SID}/messages?page=latest")
+                sessions = [{"session_id": MAIN_CHAT_SID, "title": "Jaeger (Main)"}, *sessions]
+            except GatewayError:
+                pass
         for session in sessions:
             sid = session["session_id"]
             if (
                 sid in {"sess_jaeger_agents", "sess_jaeger_test"}
                 or sid.startswith(("sess_bot_", "sess_job_", "sess_subagent_", "sess_auto_", "sess_agent_"))
             ):
-                continue  # Internal specialist/bot/diagnostic sessions stay out of the main chat list.
+                continue  # Internal specialist/bot/diagnostic sessions stay out of the focus-chat list.
+            key = "gateway-" + sid
+            if sid == MAIN_CHAT_SID:
+                if sid not in known:
+                    self.store.add_conversation(key)
+                    self.store.update_conversation(key, name="Jaeger (Main)", pinned=True)
+                    self.session_map.mapping[key] = sid
+                    known.add(sid)
+                else:
+                    self.store.update_conversation(key, pinned=True)
+                continue
             if sid in known:
                 continue
-            key = "gateway-" + sid
             self.store.add_conversation(key)
             self.store.update_conversation(key, name=session.get("title") or "Gateway conversation")
             self.session_map.mapping[key] = sid
         self.session_map.save()
+        if MAIN_CHAT_KEY in self.session_map.mapping and self.session not in self.session_map.mapping:
+            try:
+                self.select_conversation(MAIN_CHAT_KEY)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def open_main_conversation(self):
+        """Pin and select the single continuous Main Chat thread (sess_jaeger_chat)."""
+        self.gateway.call("GET", f"/v1/sessions/{MAIN_CHAT_SID}/messages?page=latest")
+        with self.session_map.lock:
+            if MAIN_CHAT_KEY not in self.session_map.mapping:
+                self.store.add_conversation(MAIN_CHAT_KEY)
+                self.store.update_conversation(MAIN_CHAT_KEY, name="Jaeger (Main)", pinned=True)
+                self.session_map.mapping[MAIN_CHAT_KEY] = MAIN_CHAT_SID
+                self.session_map.save()
+            else:
+                self.store.update_conversation(MAIN_CHAT_KEY, pinned=True)
+        return self.select_conversation(MAIN_CHAT_KEY)
+
+    def open_bot_dm(self, bot_id: str):
+        """Open a direct 1-on-1 DM thread (sess_bot_<bot_id>) for a specialist agent."""
+        clean = str(bot_id or "").strip().lower()
+        if not clean:
+            raise ValueError("A specialist bot_id is required")
+        data = self.gateway.call("GET", "/v1/bots/" + quote(clean, safe="") + "/messages?limit=80")
+        if not data.get("ok"):
+            raise ValueError(str(data.get("error") or f"Unknown agent '{clean}'"))
+        sid = str(data.get("session_id") or f"sess_bot_{clean}")
+        bot_info = data.get("bot") if isinstance(data.get("bot"), dict) else {}
+        bot_name = str(bot_info.get("name") or clean.capitalize()).strip()
+        key = "gateway-" + sid
+        with self.session_map.lock:
+            self.store.add_conversation(key)
+            self.store.update_conversation(key, name=f"{bot_name} · Direct")
+            self.session_map.mapping[key] = sid
+            self.session_map.save()
+        return self.select_conversation(key)
+
+    def fresh_topic(self, session_key: str | None = None) -> dict:
+        """Roll the model's working context window inside the same continuous thread (preserving scrollback)."""
+        key = session_key or self.session
+        sid = self.session_map.mapping.get(key) or MAIN_CHAT_SID
+        return self.gateway.call("POST", "/v1/sessions/" + quote(sid, safe="") + "/reset", {})
+
+    def delete_conversation(self, cid):
+        if cid == MAIN_CHAT_KEY or str(cid or "").startswith("gateway-sess_bot_"):
+            raise ValueError("Main Chat and Agent DMs stay pinned and cannot be deleted.")
+        return super().delete_conversation(cid)
 
     def conversation(self):
         result = super().conversation()

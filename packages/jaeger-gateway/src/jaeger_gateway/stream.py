@@ -104,6 +104,18 @@ class SessionEventHub:
             cond.notify_all()
             return rec
 
+    def publish_scheduled_result(self, session_id: str, *, message_id: int, job_id: str,
+                                 content: str, created_at: float) -> None:
+        """Announce a committed chat record without starting or settling a foreground turn."""
+        cond = self._cond(session_id)
+        with cond:
+            self._stream.append(
+                session_id, self._stream.current_generation(session_id), "scheduled.result",
+                {"message_id": message_id, "job_id": job_id, "content": content, "created_at": created_at},
+                session_id=session_id,
+            )
+            cond.notify_all()
+
     def replay_after(self, session_id: str, after_seq: int = 0) -> list[dict[str, Any]]:
         envs = self._stream.read_since(session_id, after_seq=after_seq)
         return [
@@ -175,12 +187,14 @@ class SessionEventHub:
     def history_cursor(self, session_id: str) -> int:
         """Skip settled runs; replay the active run from its first event."""
         with self._lock:
-            for event in reversed(self._stream.read_since(session_id)):
+            events = self._stream.read_since(session_id)
+            latest = events[-1].seq if events else 0
+            for event in reversed(events):
                 if event.event_type in ("run.completed", "run.failed", "run.cancelled"):
-                    return event.seq
+                    return latest
                 if event.event_type == "run.started":
                     return event.seq - 1
-            return 0
+            return latest if all(event.event_type == "scheduled.result" for event in events) else 0
 
     def wait_for_events(
         self,

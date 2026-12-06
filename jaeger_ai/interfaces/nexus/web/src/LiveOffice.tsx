@@ -46,6 +46,8 @@ type RecentOutput = {
   summary: string;
   status: string;
   at: number;
+  verification?: string;
+  verifiedFiles?: string[];
 };
 
 type RosterDesk = {
@@ -663,15 +665,20 @@ export function LiveOffice({
 
       {selected.recentOutputs.length > 0 && (
         <div className="lo-sub-list">
-          <span className="lo-eyebrow">Recent Verified Work</span>
+          <span className="lo-eyebrow">Recent results</span>
           <ul>
             {selected.recentOutputs.map((out, i) => (
               <li key={i} className="lo-recent-item">
                 <div className="lo-recent-top">
-                  <CheckCircle2 size={12} aria-hidden="true" />
+                  {out.verification === 'verified' && <CheckCircle2 size={12} aria-hidden="true" />}
                   <strong>{out.title}</strong>
                   <time>{relTime(out.at)}</time>
                 </div>
+                <p>{out.verification === 'verified' ? 'Files verified'
+                  : out.status === 'failed' ? 'Failed'
+                  : out.status === 'cancelled' ? 'Cancelled'
+                  : 'Not independently verified'}</p>
+                {Boolean(out.verifiedFiles?.length) && <p>{out.verifiedFiles?.join(', ')}</p>}
                 {out.summary && <p>{out.summary}</p>}
               </li>
             ))}

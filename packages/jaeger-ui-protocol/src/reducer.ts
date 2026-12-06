@@ -50,6 +50,13 @@ function finishStreamingThinking(parts: MessagePart[]): MessagePart[] {
   return changed ? next : parts;
 }
 
+function lastForegroundIndex(messages: ChatMessage[]): number {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (!messages[i].background) return i;
+  }
+  return -1;
+}
+
 function ensureStreamingAssistant(
   messages: ChatMessage[],
   sessionId: string,
@@ -58,7 +65,7 @@ function ensureStreamingAssistant(
   const copy = [...messages];
   const index = requestId
     ? copy.findIndex((message) => message.role === "assistant" && message.request_id === requestId)
-    : copy.length - 1;
+    : lastForegroundIndex(copy);
   if (index >= 0 && copy[index].role === "assistant") return { messages: copy, index };
   const created: ChatMessage = {
     id: requestId ? `asst_${requestId}` : `asst_${Date.now()}_${copy.length}`,
@@ -237,12 +244,25 @@ export function reduceSessionEvent(
       };
     }
 
+    case "scheduled.result": {
+      const recordId = typeof p.message_id === "number" ? p.message_id : undefined;
+      const content = typeof p.content === "string" ? p.content : "";
+      if (recordId === undefined || !content || state.messages.some((m) => m.record_id === recordId)) {
+        return { ...state, lastSeq: nextSeq };
+      }
+      return { ...state, lastSeq: nextSeq, messages: [...state.messages, {
+        id: `hist_${recordId}`, session_id: state.sessionId, role: "assistant", content,
+        parts: [{ type: "text", text: content }], record_id: recordId, background: true,
+        created_at: typeof p.created_at === "number" ? p.created_at : Date.now() / 1000,
+      }] };
+    }
+
     case "run.completed": {
       const content = typeof p.content === "string" ? p.content : "";
       let messages = state.messages;
       const existingIdx = requestId
         ? messages.findIndex((message) => message.role === "assistant" && message.request_id === requestId)
-        : messages.length - 1;
+        : lastForegroundIndex(messages);
       if (content || (existingIdx >= 0 && messages[existingIdx].role === "assistant")) {
         const assistant = ensureStreamingAssistant(messages, state.sessionId, requestId);
         messages = assistant.messages;

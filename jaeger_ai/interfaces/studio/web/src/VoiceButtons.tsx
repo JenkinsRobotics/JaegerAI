@@ -50,7 +50,7 @@ export function VoiceButtons({ settings, busy, onText, onSaved, onError, beforeV
     <button type="button" className="composer-icon composer-dictate" data-recording={recording ? "" : undefined} aria-pressed={recording} disabled={waiting || voiceMode}
       aria-label={recording ? "Stop and write what I said" : "Dictate"} title={voiceMode ? "Voice mode is listening" : recording ? "Stop and write what I said" : "Dictate: speak, and it is written into the message"}
       onClick={dictate}><Icon name="mic" /></button>
-    <button type="button" className="composer-send composer-voice" aria-pressed={voiceMode} disabled={waiting || recording || (busy && !voiceMode)}
+    <button type="button" className={`composer-icon composer-voice${voiceMode ? " on" : ""}`} aria-pressed={voiceMode} disabled={waiting || recording || (busy && !voiceMode)}
       aria-label={voiceMode ? "Leave voice mode" : "Voice mode"} title={voiceMode ? "Leave voice mode" : "Voice mode: talk with the agent in turns"}
       onClick={mode}><Icon name="waveform" /></button>
   </>;

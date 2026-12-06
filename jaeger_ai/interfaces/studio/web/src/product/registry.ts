@@ -33,9 +33,8 @@ export function extendSections(base: ShellSection[]): ShellSection[] {
   const sections = base.map(section => ({...section, items:[...section.items]}));
   const add = (section: string, items: ShellSection["items"]) => sections.find(s=>s.id===section)?.items.push(...items);
   add('space', [item('ai-work','workflow','JaegerAI'),item('ai-goals','tasks','JaegerAI'),item('ai-research','sparkles','JaegerAI'),item('ai-memory','brain','JaegerAI')]);
-  add('chat',[item('ai-live','mic','Voice & history'),item('ai-chat','history','Voice & history')]);
   add('customize',[item('ai-integrations','plug','JaegerAI Gateway'),item('ai-tools','wrench','JaegerAI Gateway'),item('ai-skills','sparkles','JaegerAI Gateway')]);
-  add('robot',[item('ai-droid','hardware')]);
+  add('robot',[item('ai-droid','hardware'),item('ai-live','mic','Live stage & voice')]);
   add('settings',[item('ai-settings','settings','JaegerAI'),item('ai-models','hardware','JaegerAI'),item('ai-integrations','plug','JaegerAI')].map(row=>({...row,id:row.id+'-settings'})));
   sections.splice(2,0,{id:'office',title:'Office',icon:'workflow',items:[item('ai-office','workflow'),item('ai-assignments','tasks'),item('ai-logs','history'),item('ai-roster','brain'),item('ai-agents','character')]});
   const at = sections.findIndex(s=>s.id==='animatronics');

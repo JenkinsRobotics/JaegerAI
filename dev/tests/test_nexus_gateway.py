@@ -205,3 +205,15 @@ def test_goal_command_saves_one_goal_and_preserves_the_chat_anchor(tmp_path):
         assert translate('run.started', started['payload'])[0]['messageId'] == work['message_id']
     finally:
         coordinator.close()
+
+
+def test_nexus_translates_scheduled_result_without_foreground_completion_or_voice():
+    payload = {"message_id": 17, "job_id": "job_fixture", "content": "Independent report"}
+    assert translate("scheduled.result", payload) == [
+        {"event": "scheduled_result", "messageId": 17, "text": "Independent report"},
+    ]
+    assert translate("scheduled.result", {"content": "No durable record"}) == []
+    rows = [{"id": 17, "role": "assistant", "content": "Independent report",
+             "metadata": {"job_id": "job_fixture", "background_session_id": "sess_job_fixture"}}]
+    result, = Bridge._format_rows(rows)
+    assert result["background"] is True and result["open"] is False

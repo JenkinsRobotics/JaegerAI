@@ -8,3 +8,4 @@ scipy>=1.11
 soundfile>=0.12
 onnxruntime>=1.17
 playwright==1.62.0
+pyobjc-framework-EventKit>=10; sys_platform == 'darwin'

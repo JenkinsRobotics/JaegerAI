@@ -424,6 +424,7 @@ _CORE_DIRECT_TOOLS = frozenset({
     "memory_list",
     "memory_forget",
     "session_search",
+    "propose_work_plan",
     "propose_scheduled_job",
     "list_scheduled_jobs",
     "manage_scheduled_job",

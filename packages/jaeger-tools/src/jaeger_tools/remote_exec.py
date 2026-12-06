@@ -392,6 +392,20 @@ def _match_score(query: str, *fields: str) -> int:
     q = (query or "").strip().lower()
     if not q:
         return 0
+    q_host = q.rsplit("@", 1)[-1].strip("[]")
+    try:
+        ipaddress.ip_address(q_host)
+        is_ip_query = True
+    except ValueError:
+        is_ip_query = False
+    if is_ip_query:
+        for f in fields:
+            low = (f or "").strip().lower()
+            if not low:
+                continue
+            if low == q or low == q_host or low.rsplit("@", 1)[-1].strip("[]") == q_host:
+                return 100
+        return 0
     compact_q = re.sub(r"[^a-z0-9]+", "", q)
     words = [w for w in re.findall(r"[a-z0-9]+", q) if w not in _QUERY_FILLER_WORDS]
     compact_words = "".join(words)

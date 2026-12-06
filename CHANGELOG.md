@@ -3,6 +3,18 @@
 JaegerAI follows pragmatic semver — major.minor.patch — with the
 understanding that pre-1.0 minor bumps may carry breaking changes.
 
+## 1.0.7 — 2026-12-03 — Studio 1.6.1 Parity, Unified Live Office, Durable Autonomy & Owner Profile
+
+- **Studio 1.6.1 Foundation & Migration Parity:** Adopted Jaeger Agent 1.6.1 UI updates under Jaeger AI release ownership; restored Gateway avatar action forwarding, local Spelling Coach, multi-look 2D/3D/LED character cards, chat checkpoints/pins, draft suggestions, clipboard preview, and staged image attachments.
+- **Unified Live Office:** Combined HQ floor and selected specialist room under one live Gateway actor/activity model across **3D**, **Pixel (3D)**, **Sprite Floor (2D)**, and **Illustrated** render views, plus an optional Observatory Command pilot theme and preset undo/preview.
+- **Durable Autonomy, Work Plans & Deliverable Verification (`jaeger-gateway`, `jaeger-orchestration`, `jaeger-contracts`):** Added source-linked inert Work Plans (`propose_work_plan` → owner review/approval/pause/resume/dismiss), SHA-256 + RFC 6901 JSON-pointer deliverable verification (`completion.py`, `work_completion.py`), bounded missed-run schedules, deduplicated fixed-prompt event routines, reusable DAG templates, and separate deduplicated `scheduled.result` SSE notices.
+- **Owner-Controlled Profile & Advisory Forecast (`jaeger-cognition`, `@jaeger/ui-features`):** Added local-owner-only `owner_profile.json` management with opt-in first-person observation, explicit per-entry Main Chat sharing, two-scope memory isolation, and resource-governed advisory plan-review forecasts.
+- **Security, Cross-Platform & Stability Hardening:** Enforced owner authorization and XSS/state-file confinement on `/v1/artifacts/*`, `/v1/bots/*/chat`, and `/v1/permissions/rules/*`; preserved verbatim chat history across Gateway restarts; isolated specialist bot DMs from Main Chat; added Windows-safe completion verification and atomic profile persistence; fixed `aiohttp` 3.10+ compatibility and streaming Studio file downloads.
+
+## 1.0.6 — 2026-12-02 — Jaeger Agent 1.6.0 Studio Foundation & Release Hardening
+
+- Adopted the Jaeger Agent 1.6.0 UI foundation under JaegerAI's single Gateway authority (`dev/docs/RELEASE_1.0.6.md`), preserving Live Office, specialist workers, goal dossiers, grants, DAG assignments, and approvals while bundling Studio into Portable Core.
+
 ## 1.0.3 — 2026-11-29 — 6-Tab Nexus Hub, iStat System Monitor, Kokoro 24 kHz Voice & Sandbox Escalation
 
 - **6-Tab Workspace & Unified Settings Hub:** Consolidated navigation into 6 focused tabs (`Chat`, `Work`, `Office` [Live Office + Characters], `Feed`, `Creator`, `This Mac` [Monitor + Droid + Activity & Stack]) with a unified Settings Hub (`General`, `Mac App`, `Models`, `Integrations`, `Memory`, `Tools`, `Skills`).

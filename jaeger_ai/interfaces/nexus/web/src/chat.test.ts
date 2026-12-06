@@ -117,3 +117,24 @@ test('pre-tool narration folds into activity timeline instead of gluing into one
   const notes = msg.tools.filter(t => t.note).map(t => t.detail);
   assert.deepEqual(notes, ['Let me check SSH now.', 'SSH is live — checking volumes.']);
 });
+
+test('a scheduled result is separate from a streaming reply and deduplicated by durable message ID', () => {
+  const event = { event: 'scheduled_result', messageId: 42, text: 'Background report is ready' };
+  const before = play(sent(empty, 'Ask'), { event: 'user', messageId: 10, text: 'Ask' }, { event: 'delta', text: 'Still ' });
+  const interleaved = play(before, event, { event: 'delta', text: 'working' }, event);
+  assert.equal(interleaved.busy, true);
+  assert.equal(interleaved.messages[1].text, 'Still working');
+  assert.equal(interleaved.messages[1].open, true);
+  assert.equal(interleaved.messages[2].id, 42);
+  const finished = play(interleaved, { event: 'assistant', text: 'Foreground answer' }, { event: 'done' });
+  assert.deepEqual(finished.messages.map(m => m.text), ['Ask', 'Foreground answer', 'Background report is ready']);
+  assert.equal(finished.busy, false);
+  assert.equal(play(empty, { event: 'history', messages: finished.messages }, event).messages.length, 3);
+});
+
+test('a scheduled result between submit and user acknowledgement does not duplicate the prompt', () => {
+  const c = play(sent(empty, 'Ask'), { event: 'scheduled_result', messageId: 41, text: 'Background report' },
+    { event: 'user', messageId: 42, text: 'Ask' });
+  assert.deepEqual(c.messages.map(m => [m.id, m.text]), [[42, 'Ask'], [41, 'Background report']]);
+  assert.equal(c.busy, true);
+});

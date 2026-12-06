@@ -61,6 +61,7 @@ export interface ChatMessage {
   created_at: number;
   request_id?: string;
   record_id?: number;
+  background?: boolean;
   optimistic?: boolean;
 }
 
