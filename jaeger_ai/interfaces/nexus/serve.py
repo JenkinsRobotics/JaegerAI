@@ -32,6 +32,7 @@ import urllib.request
 import wave
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
 from . import faces, host_duplex, live_turn, shell, spellcheck
