@@ -407,14 +407,16 @@ function tileFor(uuid, state, frame, col) {
     }
     case 'com.jaegerai.control.headlights': {
       const hl = state.headlights || {};
-      const installed = Boolean(hl.shortcuts_installed);
+      const ready = Boolean(hl.ready || hl.shortcuts_installed);
+      const hasBackend = Boolean(hl.shortcuts_installed || hl.homeclaw_available);
       const enabled = Boolean(hl.enabled);
       const lit = Boolean(hl.lit);
+      const sub = !hasBackend ? 'SETUP' : !ready ? 'OFFLINE' : !enabled ? 'OPT-IN' : lit ? 'LIVE ON' : 'OFF';
       return renderSimpleTile({
         top: 'LAMP',
         main: 'LIGHTS',
-        sub: !installed ? 'SETUP' : !enabled ? 'OPT-IN' : lit ? 'LIVE ON' : 'OFF',
-        accent: lit ? '#fbbf24' : enabled ? '#38bdf8' : '#64748b',
+        sub,
+        accent: lit ? '#fbbf24' : !ready && hasBackend ? '#ef4444' : enabled ? '#38bdf8' : '#64748b',
         active: lit,
       });
     }

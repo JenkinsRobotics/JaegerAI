@@ -79,21 +79,31 @@ def wav(pcm: bytes, rate: int = 16000) -> bytes:
 
 
 class HeadlightsController:
-    """Opt-in physical 'I'm Live' status lamp driven strictly by explicit macOS Shortcuts.
+    """Opt-in physical 'I'm Live' status lamp scoped strictly to the desk light plug.
 
-    Scoped only to ``Desk Light On`` and ``Desk Light Off`` (never a blind toggle,
-    and fail-closed unless both shortcuts exist and the owner opted in).
+    Supports two explicit (never-toggle) backends in priority order:
+      1. Native macOS Shortcuts ``Desk Light On`` and ``Desk Light Off`` (when both exist).
+      2. HomeClaw CLI explicit power set on one configured accessory (default ``Computer``).
     """
 
     def __init__(self) -> None:
         self.on_name = (os.environ.get('JAEGER_HEADLIGHTS_ON_SHORTCUT') or 'Desk Light On').strip()
         self.off_name = (os.environ.get('JAEGER_HEADLIGHTS_OFF_SHORTCUT') or 'Desk Light Off').strip()
+        self.accessory = (os.environ.get('JAEGER_HEADLIGHTS_ACCESSORY') or 'Computer').strip()
         self._lock = threading.Lock()
         self._probe_at = 0.0
         self._installed: dict[str, bool] = {self.on_name: False, self.off_name: False}
+        self._homeclaw_cli: str = ''
+        self._homeclaw_reachable: bool = False
         self.lit = False
         self.last_reason = ''
         self.last_error = ''
+
+    def _find_homeclaw_cli(self) -> str:
+        for cand in (shutil.which('homeclaw-cli'), '/usr/local/bin/homeclaw-cli', '/opt/homebrew/bin/homeclaw-cli'):
+            if cand and Path(cand).is_file():
+                return cand
+        return ''
 
     def probe_shortcuts(self, *, force: bool = False) -> bool:
         import time as _t
@@ -109,41 +119,116 @@ class HeadlightsController:
                     found = {line.strip() for line in proc.stdout.splitlines() if line.strip()}
             except (OSError, subprocess.SubprocessError):
                 pass
+        hc_cli = self._find_homeclaw_cli() if sys.platform == 'darwin' else ''
+        hc_reach = False
+        hc_lit: bool | None = None
+        if hc_cli and self.accessory:
+            try:
+                proc = subprocess.run(
+                    [hc_cli, 'get', self.accessory, '--no-refresh', '--json'],
+                    capture_output=True,
+                    text=True,
+                    timeout=4.0,
+                    check=False,
+                )
+                if proc.returncode == 0 and proc.stdout.strip().startswith('{'):
+                    info = json.loads(proc.stdout)
+                    hc_reach = bool(info.get('reachable'))
+                    for svc in info.get('services') or []:
+                        for ch in svc.get('characteristics') or []:
+                            if ch.get('name') == 'power':
+                                hc_lit = str(ch.get('value')).lower() in ('true', '1', 'on')
+            except (OSError, subprocess.SubprocessError, ValueError):
+                pass
         with self._lock:
             self._probe_at = now
             self._installed = {self.on_name: self.on_name in found, self.off_name: self.off_name in found}
+            self._homeclaw_cli = hc_cli
+            self._homeclaw_reachable = hc_reach
+            if hc_lit is not None and not (self._installed[self.on_name] and self._installed[self.off_name]):
+                self.lit = hc_lit
             return bool(self._installed[self.on_name] and self._installed[self.off_name])
+
+    def _active_backend(self) -> str:
+        if self.probe_shortcuts():
+            return 'shortcuts'
+        with self._lock:
+            if self._homeclaw_cli:
+                return 'homeclaw'
+        return 'none'
+
+    def is_ready(self) -> bool:
+        if self.probe_shortcuts():
+            return True
+        with self._lock:
+            return bool(self._homeclaw_cli and self._homeclaw_reachable)
 
     def set_power(self, on: bool, *, reason: str = 'operator', estop_latched: bool = False) -> dict:
         if on and estop_latched:
             return {'ok': False, 'error': 'estop_active', 'lit': self.lit}
-        if not self.probe_shortcuts():
-            return {
-                'ok': False,
-                'error': 'shortcuts_not_installed',
-                'needed': [self.on_name, self.off_name],
-                'lit': self.lit,
-            }
-        target = self.on_name if on else self.off_name
-        try:
-            proc = subprocess.run(['shortcuts', 'run', target], capture_output=True, text=True, timeout=8.0, check=False)
-        except (OSError, subprocess.SubprocessError) as exc:
-            self.last_error = str(exc)
-            return {'ok': False, 'error': str(exc), 'lit': self.lit}
-        if proc.returncode != 0:
-            err = (proc.stderr or proc.stdout or f'shortcuts exited {proc.returncode}').strip()
-            self.last_error = err
-            return {'ok': False, 'error': err, 'lit': self.lit}
-        self.lit = bool(on)
-        self.last_reason = reason
-        self.last_error = ''
-        return {'ok': True, 'lit': self.lit, 'shortcut': target, 'reason': reason}
+        if self.probe_shortcuts():
+            target = self.on_name if on else self.off_name
+            try:
+                proc = subprocess.run(['shortcuts', 'run', target], capture_output=True, text=True, timeout=8.0, check=False)
+            except (OSError, subprocess.SubprocessError) as exc:
+                self.last_error = str(exc)
+                return {'ok': False, 'error': str(exc), 'lit': self.lit}
+            if proc.returncode != 0:
+                err = (proc.stderr or proc.stdout or f'shortcuts exited {proc.returncode}').strip()
+                self.last_error = err
+                return {'ok': False, 'error': err, 'lit': self.lit}
+            self.lit = bool(on)
+            self.last_reason = reason
+            self.last_error = ''
+            return {'ok': True, 'backend': 'shortcuts', 'lit': self.lit, 'shortcut': target, 'reason': reason}
+
+        with self._lock:
+            hc_cli = self._homeclaw_cli
+        if hc_cli and self.accessory:
+            val = 'true' if on else 'false'
+            try:
+                proc = subprocess.run(
+                    [hc_cli, 'set', self.accessory, 'power', val, '--json'],
+                    capture_output=True,
+                    text=True,
+                    timeout=10.0,
+                    check=False,
+                )
+            except (OSError, subprocess.SubprocessError) as exc:
+                self.last_error = str(exc)
+                return {'ok': False, 'backend': 'homeclaw', 'error': str(exc), 'lit': self.lit}
+            if proc.returncode != 0:
+                err = (proc.stderr or proc.stdout or f'homeclaw-cli exited {proc.returncode}').strip()
+                self.last_error = err
+                self.probe_shortcuts(force=True)
+                return {'ok': False, 'backend': 'homeclaw', 'accessory': self.accessory, 'error': err, 'lit': self.lit}
+            self.lit = bool(on)
+            self.last_reason = reason
+            self.last_error = ''
+            return {'ok': True, 'backend': 'homeclaw', 'accessory': self.accessory, 'lit': self.lit, 'reason': reason}
+
+        return {
+            'ok': False,
+            'error': 'shortcuts_not_installed',
+            'needed': [self.on_name, self.off_name],
+            'lit': self.lit,
+        }
 
     def status(self, *, enabled: bool = False) -> dict:
-        ready = self.probe_shortcuts()
+        sc = self.probe_shortcuts()
+        with self._lock:
+            hc_cli = bool(self._homeclaw_cli)
+            hc_reach = bool(self._homeclaw_reachable)
+        backend = 'shortcuts' if sc else ('homeclaw' if hc_cli else 'none')
+        ready = bool(sc or (hc_cli and hc_reach))
         return {
             'enabled': bool(enabled),
-            'shortcuts_installed': ready,
+            'backend': backend,
+            'ready': ready,
+            'shortcuts_installed': sc,
+            'homeclaw_available': hc_cli,
+            'homeclaw_reachable': hc_reach,
+            'accessory': self.accessory,
             'lit': bool(self.lit),
             'on_shortcut': self.on_name,
             'off_shortcut': self.off_name,
@@ -377,11 +462,13 @@ class Screen:
         if 'menubar_app' in enriched:
             enriched['menubar_app']['available'] = True
         if 'headlights' in enriched:
-            hl_ready = self.headlights.probe_shortcuts()
-            enriched['headlights']['available'] = hl_ready
-            enriched['headlights']['running'] = bool(self.headlights.lit)
-            if not hl_ready:
-                enriched['headlights']['reason'] = 'shortcuts_not_installed'
+            hl_st = self.headlights.status(enabled=bool(enriched['headlights'].get('enabled', False)))
+            enriched['headlights']['available'] = bool(hl_st.get('ready'))
+            enriched['headlights']['running'] = bool(hl_st.get('lit'))
+            if not hl_st.get('ready'):
+                enriched['headlights']['reason'] = (
+                    'plug_unreachable' if hl_st.get('homeclaw_available') else 'shortcuts_not_installed'
+                )
         data['modules'] = enriched
         return data
 
