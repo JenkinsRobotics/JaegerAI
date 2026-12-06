@@ -26,12 +26,39 @@ _CLAUSE_SPLIT_RE = re.compile(r'([\s\S]*?(?:[.!?](?=\s|$)|\n\n))([\s\S]*)')
 _FIRST_CLAUSE_RE = re.compile(r'([\s\S]*?(?:[.!?;:](?=\s|$)|\s—\s|\n))([\s\S]*)')
 _FIRST_COMMA_RE = re.compile(r'([\s\S]{20,}?,(?=\s))([\s\S]*)')
 _WHISPER_NOISE_RE = re.compile(r'\[[^\]]*\]|\([^)]*\)')
+_FILLER_ONLY_RE = re.compile(r'^(?:um+|uh+|er+|ah+|hmm+|mm+|oh+)[.!?,…\s]*$', re.IGNORECASE)
+_DANGLING_TAIL_WORDS = frozenset({
+    'um', 'uh', 'er', 'hmm', 'well',
+    'your', 'my', 'our', 'their', 'his', 'her', 'its',
+    'the', 'a', 'an', 'this', 'that', 'these', 'those',
+    'to', 'for', 'with', 'from', 'into', 'onto', 'about', 'of',
+    'and', 'or', 'but', 'if', 'because', 'when', 'while', 'can', 'could', 'would', 'should', 'will',
+})
+
+
+def _is_incomplete_trailing_clause(text: str) -> bool:
+    """Return True when a partial voice transcript ends mid-thought (semantic_vad pause grace)."""
+    cleaned = _WHISPER_NOISE_RE.sub(' ', text or '').strip()
+    if not cleaned:
+        return False
+    if cleaned.endswith(('...', '…', ',', '-', '—')):
+        return True
+    words = re.findall(r"[a-zA-Z']+", cleaned.lower())
+    if not words:
+        return False
+    if words[-1] in ('um', 'uh', 'er', 'hmm'):
+        return True
+    if cleaned.endswith(('.', '!', '?')):
+        return False
+    return words[-1] in _DANGLING_TAIL_WORDS
 
 
 def _clean_transcript_for_chat(text: str) -> str:
-    """Drop Whisper non-speech tags ([BLANK_AUDIO], [INAUDIBLE], [chuckles], (music)) and tiny noise."""
+    """Drop Whisper non-speech tags ([BLANK_AUDIO], [INAUDIBLE], [chuckles], (music)), tiny noise, and lone fillers."""
     cleaned = _WHISPER_NOISE_RE.sub(' ', text or '')
     cleaned = re.sub(r'\s+', ' ', cleaned).strip()
+    if _FILLER_ONLY_RE.match(cleaned):
+        return ''
     # Require at least 2 alphanumeric chars so coughs/clicks/punctuation never trigger a LLM turn
     alnum = [ch for ch in cleaned if ch.isalnum()]
     if len(alnum) < 2:
@@ -112,6 +139,10 @@ class HostFullDuplexController:
     @property
     def running(self) -> bool:
         return self._audio.running
+
+    @property
+    def is_speaking(self) -> bool:
+        return bool(self._audio.is_playing or not self._tts_queue.empty())
 
     def start(self) -> dict[str, Any]:
         if self._audio.running:
@@ -279,10 +310,20 @@ class HostFullDuplexController:
                     self._handle_utterance(final)
                 elif probe is not None:
                     pcm, probe_revision, silence = probe
-                    decision = self._screen.smart_turn.evaluate_pcm16(base64.b64encode(pcm).decode("ascii"),
-                                                                     trailing_silence_ms=silence)
-                    self._audio.report_endpoint(probe_revision, bool(decision["complete"]))
-                    self._screen.live_metrics.record("host_endpoint", **decision)
+                    if _is_incomplete_trailing_clause(self.last_partial):
+                        self._audio.extend_silence_hangover(1350)
+                        self._audio.report_endpoint(probe_revision, False)
+                        self._screen.live_metrics.record(
+                            "host_endpoint",
+                            complete=False,
+                            reason="semantic_dangling_tail",
+                            partial=self.last_partial[-60:],
+                        )
+                    else:
+                        decision = self._screen.smart_turn.evaluate_pcm16(base64.b64encode(pcm).decode("ascii"),
+                                                                         trailing_silence_ms=silence)
+                        self._audio.report_endpoint(probe_revision, bool(decision["complete"]))
+                        self._screen.live_metrics.record("host_endpoint", **decision)
                 elif partial is not None:
                     text = self._screen.transcribe(base64.b64encode(partial).decode("ascii")).strip()
                     with self._stt_ready:

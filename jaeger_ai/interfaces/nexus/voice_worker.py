@@ -156,7 +156,7 @@ def _load_saved_prefs() -> dict[str, str]:
 class _MultiEngineTTS:
     """Manages one active local TTS engine at a time with instant hot-swapping."""
 
-    def __init__(self, initial_engine: str, initial_voice: str, initial_instruct: str = '', ref_audio: str = '') -> None:
+    def __init__(self, initial_engine: str, initial_voice: str, initial_instruct: str = '', ref_audio: str = '', *, lazy: bool = False) -> None:
         self._mlx_ok = _has_mlx_audio()
         self._kokoro_ok = _has_kokoro()
         self.engine_id: str = ''
@@ -166,7 +166,13 @@ class _MultiEngineTTS:
         self.sample_rate: int = 24000
         self._model: Any = None
         self._load_error: str = ''
-        self._activate(initial_engine or 'auto', voice=initial_voice)
+        if lazy:
+            req = (initial_engine or 'auto').strip().lower()
+            cand = self._pick_auto_engine()[0] if req in ('', 'auto', 'best') else (req if req in ENGINE_CATALOG else self._pick_auto_engine()[0])
+            self.engine_id = cand
+            self.voice_id = self._resolve_voice(cand, initial_voice)
+        else:
+            self._activate(initial_engine or 'auto', voice=initial_voice)
 
     def _release_current(self) -> None:
         if self._model is not None:
@@ -297,6 +303,8 @@ class _MultiEngineTTS:
 
         if engine and engine.strip().lower() not in ('', 'auto', self.engine_id):
             self._activate(engine, voice=voice, instruct=instruct)
+        elif self._model is None:
+            self._activate(self.engine_id or 'auto', voice=voice or self.voice_id, instruct=instruct)
         elif instruct is not None and instruct.strip():
             self.instruct = instruct.strip()
 
@@ -374,23 +382,40 @@ def main():
     tts: _MultiEngineTTS | None = None
     hearing = None
     report: dict[str, Any] = {}
+    whisper_model = Path(os.environ.get('JAEGER_DROID_WHISPER_MODEL', '~/.whisper/ggml-base.en.bin')).expanduser()
 
+    def _standby_at_boot() -> bool:
+        try:
+            state_dir = Path(os.environ.get('JAEGER_STATE_DIR') or (Path.home() / '.jaeger')).expanduser()
+            mods = json.loads((state_dir / 'modules.json').read_text(encoding='utf-8'))
+            enabled = mods.get('modules') if isinstance(mods, dict) else {}
+            return not bool((enabled or {}).get('voice_duplex'))
+        except (OSError, ValueError):
+            return False
+
+    def _ensure_hearing():
+        nonlocal hearing
+        if hearing is not None or not whisper_model.is_file():
+            return hearing
+        try:
+            from jaeger_whisper_stt.hearing import open_hearing
+            hearing = open_hearing(model=str(whisper_model))
+        except Exception as h_exc:  # noqa: BLE001
+            print(f'[voice_worker] warm hearing skipped ({h_exc}); falling back to Gateway STT', file=sys.stderr)
+        return hearing
+
+    lazy_boot = _standby_at_boot()
     try:
-        tts = _MultiEngineTTS(initial_engine, initial_voice, initial_instruct, initial_ref)
+        tts = _MultiEngineTTS(initial_engine, initial_voice, initial_instruct, initial_ref, lazy=lazy_boot)
         report['voice'] = tts.report()
-        # Keep local offline Whisper warm in-process (zero subprocess/shader overhead per utterance)
-        whisper_model = Path(os.environ.get('JAEGER_DROID_WHISPER_MODEL', '~/.whisper/ggml-base.en.bin')).expanduser()
         if whisper_model.is_file():
-            try:
-                from jaeger_whisper_stt.hearing import open_hearing
-                hearing = open_hearing(model=str(whisper_model))
-                report['hearing'] = {
-                    'module': 'jaeger-whisper-stt',
-                    'model': whisper_model.name,
-                    'compute': getattr(hearing, 'compute', 'local'),
-                }
-            except Exception as h_exc:  # noqa: BLE001
-                print(f'[voice_worker] warm hearing skipped ({h_exc}); falling back to Gateway STT', file=sys.stderr)
+            if not lazy_boot:
+                _ensure_hearing()
+            report['hearing'] = {
+                'module': 'jaeger-whisper-stt',
+                'model': whisper_model.name,
+                'compute': getattr(hearing, 'compute', 'lazy' if lazy_boot else 'local'),
+            }
         emit({'ready': True, 'report': report})
     except Exception as exc:  # noqa: BLE001
         emit({'ready': False, 'why': f'{type(exc).__name__}: {exc}'})
@@ -435,12 +460,18 @@ def main():
                     ref_audio=r.get('ref_audio') if 'ref_audio' in r else None,
                 )
                 emit({'id': rid, 'ok': True, 'voice': rep, 'ms': round((time.time() - began) * 1000)})
+            elif op == 'sleep':
+                tts._release_current()
+                hearing = None
+                gc.collect()
+                emit({'id': rid, 'ok': True, 'sleeping': True, 'ms': round((time.time() - began) * 1000)})
             elif op == 'engines':
                 emit({'id': rid, 'ok': True, 'voice': tts.report()})
             elif op == 'hear':
                 pcm = np.frombuffer(base64.b64decode(r.get('pcm', '')), dtype='<i2').astype(np.float32) / 32768
-                if hearing is not None:
-                    segs = hearing.transcribe(pcm, language='en')
+                h_inst = _ensure_hearing()
+                if h_inst is not None:
+                    segs = h_inst.transcribe(pcm, language='en')
                     text = ' '.join((getattr(s, 'text', '') or '').strip() for s in segs).strip()
                     emit({'id': rid, 'text': text, 'ms': round((time.time() - began) * 1000)})
                     continue

@@ -108,6 +108,12 @@ class Voice:
             self.report = {**self.report, 'voice': res['voice']}
         return res
 
+    def sleep(self) -> dict:
+        """Release the resident local TTS model from Unified Memory while Droid is asleep."""
+        if not self.ready:
+            return {'ok': False, 'sleeping': False}
+        return self._ask({'op': 'sleep'}, timeout=15)
+
     def hear(self, pcm_b64: str) -> str:
         return str(self._ask({'op': 'hear', 'pcm': pcm_b64}).get('text') or '')
 

@@ -4520,10 +4520,12 @@ class ModularGatewayRuntime:
         )
         _reg(
             "droid_act",
-            "Turn Droid Mode on (wake/camera_on) or off (sleep/park/camera_off downward in privacy pose), or move/control "
+            "Turn Droid/Voice Mode on (wake/camera_on) or put Jaeger COMPLETELY to sleep (sleep/park/camera_off), or move/control "
             "the connected host gimbal camera (actions: wake, sleep, park, look_at, look_around, center, track_person, "
-            "camera_off, camera_on). Enabling camera_on/wake/track_person/look_around opens the live camera feed directly "
-            "in Chat; sleep/park/camera_off stops the live stream and parks the camera downward fail-closed until wake/camera_on.",
+            "camera_off, camera_on). Calling action='sleep' puts the entire Droid/Voice system into zero-resource standby: "
+            "stops full-duplex voice mic, stops live vision & watch-along audio, turns Headlights lamp OFF, parks the camera "
+            "downward, unloads resident models, and returns the Stream Deck to the single WAKE trigger. ALWAYS call "
+            "droid_act(action='sleep') whenever the owner asks you to go to sleep, turn yourself off, stand down, or shut down for the night.",
             {
                 "type": "object",
                 "properties": {
@@ -7965,13 +7967,90 @@ class ModularGatewayRuntime:
         self._publish_session_ui_event("camera.state", payload)
         return payload
 
+    def _unload_resident_ollama_models(self) -> list[str]:
+        """Tell local Ollama to evict resident models (keep_alive=0) so sleep holds zero GPU/RAM."""
+        import urllib.request
+
+        ollama_base = (os.environ.get("OLLAMA_HOST") or os.environ.get("JAEGER_OLLAMA_URL") or "http://127.0.0.1:11434").rstrip("/")
+        if not ollama_base.startswith(("http://", "https://")):
+            ollama_base = "http://" + ollama_base
+        unloaded: list[str] = []
+        try:
+            with urllib.request.urlopen(f"{ollama_base}/api/ps", timeout=2.0) as resp:  # noqa: S310
+                ps = json.loads(resp.read() or b"{}")
+            for entry in (ps.get("models") or []):
+                name = str(entry.get("name") or entry.get("model") or "").strip()
+                if not name:
+                    continue
+                payload = json.dumps({"model": name, "messages": [], "keep_alive": 0}).encode("utf-8")
+                req = urllib.request.Request(
+                    f"{ollama_base}/api/chat",
+                    data=payload,
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                try:
+                    with urllib.request.urlopen(req, timeout=3.0):  # noqa: S310
+                        pass
+                    unloaded.append(name)
+                except Exception:  # noqa: BLE001
+                    pass
+        except Exception:  # noqa: BLE001
+            pass
+        return unloaded
+
+    def _trigger_droid_bridge_sleep(self, *, delay_s: float = 2.0) -> None:
+        """Ask the local Droid/Stream Deck bridge (:8799) to shut down mic, headlights, TTS model, and return to WAKE."""
+        import urllib.request
+
+        bridge_port = int(os.environ.get("JAEGER_DROID_BRIDGE_PORT") or "8799")
+        payload = json.dumps({
+            "action": "droid.sleep_mode",
+            "params": {"from_agent": True, "delay_s": float(delay_s)},
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{bridge_port}/deck/action",
+            data=payload,
+            method="POST",
+            headers={"Content-Type": "application/json", "X-Jaeger": "1"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=8.0):  # noqa: S310 (loopback)
+                pass
+        except Exception:  # noqa: BLE001
+            pass
+
     def _droid_act(self, action: str, args: Mapping[str, Any]) -> dict[str, Any]:
         if action in ("sleep", "park", "camera_off"):
             if self.live_vision.running:
                 self.live_vision.stop(reason=action)
             res = self.droid.sleep(reason="privacy_shutter" if action == "camera_off" else "agent_tool")
             self._publish_camera_state(action)
-            return dict(res)
+            out = dict(res)
+            if action == "sleep":
+                # Full zero-resource standby: persist all inputs OFF, evict local Ollama models,
+                # and trigger Droid/Stream Deck bridge sleep (mic, watch, headlights, TTS model -> WAKE trigger only).
+                try:
+                    self.modules.apply_preset("privacy")
+                    self.modules.set_enabled("minecraft", False)
+                except Exception:  # noqa: BLE001
+                    pass
+                out["standby"] = True
+                out["preset"] = "privacy"
+                if not os.environ.get("PYTEST_CURRENT_TEST"):
+                    threading.Thread(
+                        target=self._unload_resident_ollama_models,
+                        name="jaeger-sleep-unload-ollama",
+                        daemon=True,
+                    ).start()
+                    threading.Thread(
+                        target=self._trigger_droid_bridge_sleep,
+                        kwargs={"delay_s": 2.2},
+                        name="jaeger-sleep-bridge",
+                        daemon=True,
+                    ).start()
+                    out["bridge_sleep_triggered"] = True
+            return out
         if action in ("wake", "camera_on"):
             if self.governor.snapshot().get("estop_active"):
                 return {"ok": False, "error": "estop_active"}
@@ -9249,7 +9328,7 @@ class ModularGatewayRuntime:
                 "Whenever someone introduces themselves or introduces another person in the room, call remember_person immediately so you capture their face and remember them in future sessions (if multiple people are visible, pass position='left'|'center'|'right' or 'auto' for the unrecognized person). "
                 "Never say robotic meta-lines like 'I saved your name locally' — respond naturally like a real companion. "
                 "When running first-boot or Her OS1 operator calibration, ask one natural conversational question at a time (name, voice vibe, partnership/architecture style, candor/banter, autonomy posture) and save with save_operator_calibration. "
-                "When asked to turn Droid mode on/off, wake Droid, go to sleep, or park the camera, call droid_act with wake or sleep. "
+                "When asked to turn Droid mode on/off, wake Droid, go to sleep, turn yourself off, stand down, shut down for the night, or park the camera, you MUST call `droid_act(action='sleep')` (or `'wake'`) — NEVER just say you went quiet or turned off without calling `droid_act(action='sleep')`. Note that `droid_act(action='sleep')` shuts down the mic, camera, vision, watch-along audio, headlights lamp, and heavy models so only the Stream Deck Wake trigger remains active. "
                 "Whenever you generate, render, download, or fetch a video, picture, or audio file to show the owner (including Aether-Video / ComfyUI renders copied from RackPC001), call `send_chat_media(path=..., caption=...)` so it renders and plays inline directly in chat on both Mac and iPhone. "
                 "Browser & macOS Seatbelt truth: Your `shell` tool runs inside macOS Seatbelt, which intentionally blocks LaunchServices/GUI launches (`open -a Safari`, `osascript`, launching `.app` binaries) and outbound shell network. NEVER conclude that Safari or macOS is broken because `shell` blocks them! "
                 "Whenever the user asks to open a URL, play a YouTube video/song, or view a page, call `open_in_browser(url=..., target='sidebar')` to open it directly inside Jaeger AI's right-sidebar browser (with native YouTube playback), OR `open_in_browser(url=..., target='safari')` when they ask for system Safari. "

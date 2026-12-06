@@ -919,6 +919,15 @@ class Screen:
             res = self.bridge.send({'op': 'text', 'text': prompt})
             return {'ok': True, 'action': 'droid.os1_calibration_start', 'duplex': duplex_res, 'bridge': res}
         if act in ('droid.sleep_mode', 'sleep_mode'):
+            import time as _sleep_t
+            if params.get('from_agent'):
+                # Give the agent's 1-line spoken goodbye a brief moment to start & finish playing cleanly
+                wait_start = _sleep_t.monotonic()
+                initial_delay = min(3.0, max(0.0, float(params.get('delay_s') or 1.8)))
+                if initial_delay > 0:
+                    _sleep_t.sleep(initial_delay)
+                while self.host_duplex.running and self.host_duplex.is_speaking and (_sleep_t.monotonic() - wait_start) < 6.0:
+                    _sleep_t.sleep(0.15)
             self.host_duplex.stop()
             self.watch_live.stop()
             if self.headlights.lit or self._is_module_enabled('headlights', default=False):
@@ -926,10 +935,24 @@ class Screen:
             self.bridge.gw.call('POST', '/v1/droid/live-vision/stop', {}, timeout=3.0)
             code_p, park_d = self.bridge.gw.call('POST', '/v1/droid/act', {'action': 'camera_off'}, timeout=6.0)
             try:
-                self.bridge.gw.call('POST', '/v1/system/modules', {'preset': 'privacy'}, timeout=3.0)
+                self.bridge.gw.call('POST', '/v1/system/modules', {'preset': 'privacy', 'modules': {'minecraft': False}}, timeout=3.0)
             except Exception:  # noqa: BLE001
                 pass
-            return {'ok': code_p == 200, 'action': 'droid.sleep_mode', 'park': park_d, 'headlights': self.headlights.status(enabled=self._is_module_enabled('headlights', default=False))}
+            # Release resident local TTS model (~950 MB MLX) so sleep holds zero heavy resources except WAKE trigger
+            voice_sleep = None
+            if self.bridge.voice is not None and self.bridge.voice.ready:
+                try:
+                    voice_sleep = self.bridge.voice.sleep()
+                except Exception:  # noqa: BLE001
+                    voice_sleep = {'ok': False}
+            return {
+                'ok': code_p == 200,
+                'action': 'droid.sleep_mode',
+                'standby': True,
+                'park': park_d,
+                'voice_sleep': voice_sleep,
+                'headlights': self.headlights.status(enabled=self._is_module_enabled('headlights', default=False)),
+            }
         if act in ('droid.live_vision_toggle', 'live_vision.toggle'):
             st = self.deck_state()
             ep = '/v1/droid/live-vision/stop' if st.get('live_vision_running') else '/v1/droid/live-vision/start'

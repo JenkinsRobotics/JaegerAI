@@ -447,6 +447,7 @@ class NativeFullDuplexAudio:
         self._in_speech = False
         self._speech_ms = 0.0
         self._silence_ms = 0.0
+        self._effective_hangover_ms = float(self.silence_hangover_ms)
         self._barge_loud_ms = 0.0
         self._last_partial_at = 0.0
         self._noise_floor = 0.0018
@@ -863,6 +864,7 @@ class NativeFullDuplexAudio:
                 self._endpoint_sent = False
                 self._speech_ms = self.block_ms
                 self._silence_ms = 0.0
+                self._effective_hangover_ms = float(self.silence_hangover_ms)
                 self._last_partial_at = ts
                 self._speech_chunks = list(self._pre_roll)
                 self._speech_chunks.append(block.copy())
@@ -892,17 +894,23 @@ class NativeFullDuplexAudio:
                                self._speech_chunks[-blocks:])
 
         endpoint_done = self._silence_ms >= 350 and self._endpoint_result == (self._endpoint_revision, True)
-        if endpoint_done or self._silence_ms >= self.silence_hangover_ms or self._speech_ms >= self.max_speech_ms:
+        if endpoint_done or self._silence_ms >= self._effective_hangover_ms or self._speech_ms >= self.max_speech_ms:
             chunks = self._speech_chunks
             dur_ms = self._speech_ms
             self._speech_chunks = []
             self._in_speech = False
             self._speech_ms = 0.0
             self._silence_ms = 0.0
+            self._effective_hangover_ms = float(self.silence_hangover_ms)
             self._set_vad_state("listening")
             if dur_ms >= self.min_speech_ms and self._on_utterance is not None:
                 self.utterances_emitted += 1
                 self._emit_pcm(self._on_utterance, chunks)
+
+    def extend_silence_hangover(self, target_ms: int = 1350) -> None:
+        """Temporarily extend silence hangover for the active utterance (semantic_vad pause grace)."""
+        if self._in_speech:
+            self._effective_hangover_ms = max(self._effective_hangover_ms, float(target_ms))
 
     def report_endpoint(self, revision: int, complete: bool) -> None:
         """Publish a worker decision; only the audio callback mutates the utterance."""

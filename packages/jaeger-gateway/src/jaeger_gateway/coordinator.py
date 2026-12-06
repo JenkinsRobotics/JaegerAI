@@ -17,7 +17,7 @@ from jaeger_loop.primitives import MailPriority, TurnMailbox
 
 from .store import GatewayStore
 from .visuals import extract_reply_visuals
-from .stream import SessionEventHub
+from .stream import SessionEventHub, StaleWriterError
 
 RunExecutor = Callable[[str, str, int, SessionEventHub, list[str]], Mapping[str, Any]]
 OWNER_SCHEDULE_PROPOSAL_ALLOWED: ContextVar[bool] = ContextVar("owner_schedule_proposal_allowed", default=False)
@@ -414,6 +414,27 @@ class RunCoordinator:
             if outbound_media:
                 result["media"] = outbound_media
             content = str(result.get("content") or "")
+            was_superseded = (
+                mailbox.abort_event.is_set()
+                and "Superseded by newer turn" in content
+            )
+            if was_superseded:
+                self._store.settle_request(
+                    item.request_id,
+                    "interrupted",
+                    {"ok": False, "verdict": "interrupted", "content": ""},
+                )
+                with self._doorbell:
+                    next_q = self._queue_snapshot_locked(item.session_id)
+                self._store.set_session_status(item.session_id, "queued" if next_q else "idle")
+                with self._doorbell:
+                    self._active_sessions.discard(item.session_id)
+                    self._active_requests.pop(item.session_id, None)
+                    self._mailboxes.pop(item.session_id, None)
+                    self._doorbell.notify_all()
+                if not item.future.done():
+                    item.future.set_result({"ok": False, "verdict": "interrupted", "content": ""})
+                return
             reply_visuals = extract_reply_visuals(
                 content,
                 outbound_media,
@@ -452,18 +473,38 @@ class RunCoordinator:
                 completed_payload["media"] = outbound_media
             if reply_visuals:
                 completed_payload["visuals"] = reply_visuals
-            self._hub.publish(
-                item.session_id,
-                "run.completed",
-                completed_payload,
-                generation=gen,
-            )
+            try:
+                self._hub.publish(
+                    item.session_id,
+                    "run.completed",
+                    completed_payload,
+                    generation=gen,
+                )
+            except StaleWriterError:
+                pass
             with self._doorbell:
                 self._active_sessions.discard(item.session_id)
                 self._active_requests.pop(item.session_id, None)
                 self._mailboxes.pop(item.session_id, None)
                 self._doorbell.notify_all()
             item.future.set_result(result)
+        except StaleWriterError:
+            # Cleanly fenced out by a newer barge-in/interrupt turn — never pollute chat history
+            self._store.settle_request(
+                item.request_id,
+                "interrupted",
+                {"ok": False, "verdict": "interrupted", "content": ""},
+            )
+            with self._doorbell:
+                next_q = self._queue_snapshot_locked(item.session_id)
+            self._store.set_session_status(item.session_id, "queued" if next_q else "idle")
+            with self._doorbell:
+                self._active_sessions.discard(item.session_id)
+                self._active_requests.pop(item.session_id, None)
+                self._mailboxes.pop(item.session_id, None)
+                self._doorbell.notify_all()
+            if not item.future.done():
+                item.future.set_result({"ok": False, "verdict": "interrupted", "content": ""})
         except Exception as exc:  # noqa: BLE001
             error = redact_text(f"{type(exc).__name__}: {exc}")[:1_000]
             content = f"Run interrupted. {error}"

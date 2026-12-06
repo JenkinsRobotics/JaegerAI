@@ -173,12 +173,17 @@ def test_native_duplex_detects_soft_desk_webcam_aec_speech() -> None:
 
 
 def test_host_duplex_filters_whisper_non_speech_hallucinations() -> None:
-    from jaeger_ai.interfaces.nexus.host_duplex import _clean_transcript_for_chat
+    from jaeger_ai.interfaces.nexus.host_duplex import _clean_transcript_for_chat, _is_incomplete_trailing_clause
 
     assert _clean_transcript_for_chat("[BLANK_AUDIO]") == ""
     assert _clean_transcript_for_chat("[INAUDIBLE] [chuckles]") == ""
     assert _clean_transcript_for_chat("  (music) ... ") == ""
+    assert _clean_transcript_for_chat("Um...") == ""
+    assert _clean_transcript_for_chat("Uh.") == ""
     assert _clean_transcript_for_chat("[chuckles] Hey Jaeger, turn the desk light on.") == "Hey Jaeger, turn the desk light on."
+    assert _is_incomplete_trailing_clause("That's one bug. Let's see if we can turn your") is True
+    assert _is_incomplete_trailing_clause("Um...") is True
+    assert _is_incomplete_trailing_clause("Turn the desk light on.") is False
 
 
 def test_fast_first_clause_extraction_and_thinking_earcon() -> None:
