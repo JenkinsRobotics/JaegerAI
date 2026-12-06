@@ -24,6 +24,7 @@ export const SETTINGS_ITEMS = [
   {id:'avatar-settings',label:'Avatar runtime',icon:'face',group:'Robot & Avatar',hint:'Pack library, representation, accent, resolution and renderer'},
   {id:'config-avatars',label:'Avatar packs',icon:'character',group:'Robot & Avatar',hint:'Choose and configure an installed avatar pack'},
   {id:'config-device',label:'Connected hardware',icon:'hardware',group:'Robot & Avatar',hint:'Robot capabilities and connected modules'},
+  {id:'stream-deck',label:'Stream Deck',icon:'hardware',group:'Robot & Avatar',hint:'15-key Droid cockpit, standby photo slideshow, brightness and key map'},
   {id:'config-outputs',label:'Display outputs',icon:'display',group:'Robot & Avatar',hint:'Live video and physical output channels'},
   {id:'display-settings',label:'Display',icon:'display',group:'Robot & Avatar',hint:'Video outputs, LED panel, gamma and rotation'},
   {id:'data-settings',label:'Data & storage',icon:'folder',group:'Data',hint:'History recording, retention, export and import settings'},

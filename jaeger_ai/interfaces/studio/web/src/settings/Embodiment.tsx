@@ -43,6 +43,11 @@ export function Embodiment() {
           "device",
         ],
         [
+          "Stream Deck cockpit",
+          "Customize the 15-key physical Droid console, standby photos, slideshow and brightness.",
+          "stream-deck",
+        ],
+        [
           "Display channels",
           "Configure physical screens, LED and video outputs.",
           "outputs",

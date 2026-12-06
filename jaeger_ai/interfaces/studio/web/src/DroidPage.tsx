@@ -70,15 +70,29 @@ export function DroidPage({ onNavigate }: { onNavigate?: (page: string) => void 
     presets?: Array<{ id: string; label: string; description: string }>;
     modules?: Record<string, { id: string; kind: string; label: string; description: string; enabled: boolean }>;
   } | null>(null);
+  const [deckState, setDeckState] = useState<{
+    droid_awake?: boolean;
+    eyes_mode?: string;
+    screen_input_enabled?: boolean;
+    host_duplex_running?: boolean;
+    live_vision_running?: boolean;
+    watch_live?: { running?: boolean };
+    headlights?: { lit?: boolean; enabled?: boolean };
+    autonomy?: { score?: number; level?: number; label?: string; mind_mode?: string; active_senses?: number };
+    approvals?: { pending_count?: number; items?: Array<{ id: string; tool_name: string; prompt: string }> };
+    audio_output?: { default_name?: string; short_label?: string; is_internal?: boolean };
+    native_deck?: { hid?: { connected?: boolean } };
+  } | null>(null);
 
   const refresh = useCallback(async () => {
     try {
-      const [dRes, wRes, pRes, detRes, mRes] = await Promise.all([
+      const [dRes, wRes, pRes, detRes, mRes, deckRes] = await Promise.all([
         fetch('/v1/droid/status', { cache: 'no-store' }),
         fetch('/v1/watch/status', { cache: 'no-store' }),
         fetch('/v1/droid/people', { cache: 'no-store' }),
         fetch('/v1/droid/detections', { cache: 'no-store' }),
         fetch('/v1/system/modules', { cache: 'no-store' }),
+        fetch('/api/deck/state', { cache: 'no-store' }),
       ]);
       if (dRes.ok) setDroid(await dRes.json());
       if (wRes.ok) setWatch(await wRes.json());
@@ -92,10 +106,33 @@ export function DroidPage({ onNavigate }: { onNavigate?: (page: string) => void 
         setLiveObjects(Array.isArray(dj.objects) ? dj.objects : []);
       }
       if (mRes.ok) setModState(await mRes.json());
+      if (deckRes.ok) setDeckState(await deckRes.json());
     } catch {
       // Gateway offline
     }
   }, []);
+
+  const runDeckAction = async (action: string, args: Record<string, unknown> = {}, label?: string) => {
+    setBusy(true);
+    setNotice('');
+    try {
+      const res = await fetch('/api/deck/action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Jaeger-Request': '1' },
+        body: JSON.stringify({ action, args }),
+      });
+      const data = await res.json().catch(() => ({ ok: res.ok }));
+      if (!res.ok || data.ok === false) {
+        setNotice(String(data.error || `${label || action} failed`));
+      } else if (label) {
+        setNotice(label);
+      }
+      setStreamTick(t => t + 1);
+      await refresh();
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const updateModules = async (payload: Record<string, unknown>, label: string) => {
     setBusy(true);
@@ -258,6 +295,7 @@ export function DroidPage({ onNavigate }: { onNavigate?: (page: string) => void 
           <button type="button" disabled={busy} onClick={() => void toggleEstop()}>
             {estop ? 'E-Stop Resetting…' : 'E-Stop Reset'}
           </button>
+          <a href="#stream-deck" style={{ alignSelf: 'center', fontSize: 13 }}>Stream Deck →</a>
           {onNavigate ? <button type="button" onClick={() => onNavigate('chat')}>Back to Chat</button> : null}
         </div>
       </div>
@@ -266,6 +304,160 @@ export function DroidPage({ onNavigate }: { onNavigate?: (page: string) => void 
         <div style={{ padding: '8px 12px', borderRadius: 8, background: 'rgba(56,189,248,0.12)', fontSize: 13 }}>
           {notice}
         </div>
+      ) : null}
+
+      {deckState ? (
+        <section style={{ padding: 16, borderRadius: 14, border: '1px solid var(--border, rgba(255,255,255,0.12))', background: 'rgba(255,255,255,0.02)', display: 'grid', gap: 14 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+              <div>
+                <div style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.08em', opacity: 0.65 }}>Autonomy Score</div>
+                <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
+                  <strong style={{ fontSize: 26, lineHeight: 1.1 }}>{deckState.autonomy?.score ?? 0}</strong>
+                  <span style={{ fontSize: 12, opacity: 0.75 }}>/ 100 · L{deckState.autonomy?.level ?? 0} {deckState.autonomy?.label ?? 'STANDBY'}</span>
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {[
+                  { lvl: 1, name: 'L1 Passive' },
+                  { lvl: 2, name: 'L2 Assist' },
+                  { lvl: 3, name: 'L3 Co-Pilot' },
+                  { lvl: 4, name: 'L4 Idle Life' },
+                ].map(opt => {
+                  const active = (deckState.autonomy?.level ?? 0) === opt.lvl;
+                  return (
+                    <button
+                      key={opt.lvl}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void runDeckAction('autonomy.set', { level: opt.lvl }, `Autonomy set to ${opt.name}`)}
+                      style={{
+                        fontSize: 12,
+                        fontWeight: active ? 700 : 400,
+                        borderColor: active ? '#a855f7' : undefined,
+                        background: active ? 'rgba(168,85,247,0.18)' : undefined,
+                      }}
+                    >
+                      {opt.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              {(deckState.approvals?.pending_count ?? 0) > 0 ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void runDeckAction('approvals.approve_next', {}, 'Approved next pending action.')}
+                    style={{ borderColor: '#f59e0b', background: 'rgba(245,158,11,0.18)', fontWeight: 600 }}
+                  >
+                    Approve ({deckState.approvals?.pending_count})
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void runDeckAction('approvals.deny_next', {}, 'Denied next pending action.')}
+                  >
+                    Deny
+                  </button>
+                </>
+              ) : (
+                <span style={{ fontSize: 12, opacity: 0.65 }}>Approvals: Clear (0)</span>
+              )}
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void runDeckAction(deckState.droid_awake ? 'droid.sleep_mode' : 'droid.wake_ritual', {}, deckState.droid_awake ? 'Droid entering Standby…' : 'Waking Droid…')}
+              >
+                {deckState.droid_awake ? 'Sleep (Standby)' : 'Wake Droid'}
+              </button>
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gap: 8 }}>
+            <div style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.08em', opacity: 0.65 }}>
+              Sensory Inputs to Droid (Synced 1:1 with Stream Deck)
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void runDeckAction('duplex.toggle', {}, 'Toggled Mic input')}
+                style={{
+                  borderColor: deckState.host_duplex_running ? '#06b6d4' : undefined,
+                  background: deckState.host_duplex_running ? 'rgba(6,182,212,0.16)' : undefined,
+                }}
+              >
+                Mic: <b>{deckState.host_duplex_running ? 'LISTEN' : 'MUTED'}</b>
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void runDeckAction('droid.eyes_cycle', {}, 'Cycled Eyes (Camera + Gimbal)')}
+                style={{
+                  borderColor: deckState.eyes_mode && deckState.eyes_mode !== 'parked' ? '#10b981' : undefined,
+                  background: deckState.eyes_mode && deckState.eyes_mode !== 'parked' ? 'rgba(16,185,129,0.16)' : undefined,
+                }}
+              >
+                Eyes (Cam + Gimbal): <b>{String(deckState.eyes_mode || 'parked').toUpperCase()}</b>
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void runDeckAction('droid.live_vision_toggle', {}, 'Toggled Gemma Vision')}
+                style={{
+                  borderColor: deckState.live_vision_running ? '#a855f7' : undefined,
+                  background: deckState.live_vision_running ? 'rgba(168,85,247,0.16)' : undefined,
+                }}
+              >
+                Vision: <b>{deckState.live_vision_running ? 'ON' : 'OFF'}</b>
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void runDeckAction('screen.toggle', {}, 'Toggled Screen input')}
+                style={{
+                  borderColor: deckState.screen_input_enabled ? '#38bdf8' : undefined,
+                  background: deckState.screen_input_enabled ? 'rgba(56,189,248,0.16)' : undefined,
+                }}
+              >
+                Screen: <b>{deckState.screen_input_enabled ? 'LIVE' : 'OFF'}</b>
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void runDeckAction('watch.toggle', {}, 'Toggled Watch-Along')}
+                style={{
+                  borderColor: deckState.watch_live?.running ? '#ec4899' : undefined,
+                  background: deckState.watch_live?.running ? 'rgba(236,72,153,0.16)' : undefined,
+                }}
+              >
+                Watch-Along: <b>{deckState.watch_live?.running ? 'LIVE' : 'OFF'}</b>
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void runDeckAction('audio.output_toggle', {}, 'Switched media audio output')}
+                title="Jaeger voice always stays on Mac Studio Speakers; this switches Safari/media output"
+              >
+                Media Audio: <b>{deckState.audio_output?.default_name || deckState.audio_output?.short_label || 'Monitor'}</b>
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void runDeckAction('droid.headlights_toggle', {}, 'Toggled Desk Light')}
+                style={{
+                  borderColor: deckState.headlights?.lit ? '#fbbf24' : undefined,
+                  background: deckState.headlights?.lit ? 'rgba(251,191,36,0.16)' : undefined,
+                }}
+              >
+                Desk Light: <b>{deckState.headlights?.lit ? 'ON' : 'OFF'}</b>
+              </button>
+            </div>
+          </div>
+        </section>
       ) : null}
 
       {modState?.modules ? (

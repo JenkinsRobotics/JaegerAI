@@ -320,8 +320,50 @@ def _upsert_gateway_goal(app, body: dict) -> dict:
     return app.gateway.call('POST', '/v1/memory/goals', payload)
 
 
+def _nexus_deck_call(method: str, deck_path: str, payload: dict | None = None, timeout: float = 8.0) -> tuple[int, dict]:
+    import os
+    from urllib.error import HTTPError, URLError
+    from urllib.request import Request, urlopen
+
+    port = int(os.environ.get('JAEGER_DROID_BRIDGE_PORT') or '8799')
+    url = f'http://127.0.0.1:{port}{deck_path}'
+    headers = {'X-Jaeger': '1'}
+    data: bytes | None = None
+    if payload is not None and method.upper() != 'GET':
+        data = json.dumps(payload).encode('utf-8')
+        headers['Content-Type'] = 'application/json'
+    req = Request(url, data=data, method=method.upper(), headers=headers)
+    try:
+        with urlopen(req, timeout=timeout) as resp:  # noqa: S310
+            raw = resp.read()
+            parsed = json.loads(raw.decode('utf-8')) if raw else {'ok': True}
+            return int(resp.status), parsed if isinstance(parsed, dict) else {'ok': True, 'data': parsed}
+    except HTTPError as exc:
+        try:
+            err_body = json.loads((exc.read() or b'{}').decode('utf-8'))
+        except Exception:  # noqa: BLE001
+            err_body = {'ok': False, 'error': str(exc)}
+        return int(exc.code), err_body if isinstance(err_body, dict) else {'ok': False, 'error': str(exc)}
+    except (URLError, OSError, TimeoutError) as exc:
+        return 503, {'ok': False, 'error': f'Droid bridge unavailable: {exc}'}
+
+
 def answer(app, method, path, body):
     gateway = app.gateway
+    if path == '/api/deck/state' and method == 'GET':
+        return _nexus_deck_call('GET', '/deck/state', timeout=4.0)
+    if path == '/api/deck/settings' and method == 'GET':
+        return _nexus_deck_call('GET', '/deck/settings', timeout=4.0)
+    if path == '/api/deck/settings' and method == 'POST':
+        return _nexus_deck_call('POST', '/deck/settings', body if isinstance(body, dict) else {}, timeout=6.0)
+    if path == '/api/deck/action' and method == 'POST':
+        return _nexus_deck_call('POST', '/deck/action', body if isinstance(body, dict) else {}, timeout=12.0)
+    if path == '/api/deck/wallpapers' and method == 'GET':
+        return _nexus_deck_call('GET', '/deck/wallpapers', timeout=4.0)
+    if path == '/api/deck/wallpapers' and method == 'POST':
+        return _nexus_deck_call('POST', '/deck/wallpapers', body if isinstance(body, dict) else {}, timeout=15.0)
+    if path == '/api/deck/wallpapers/delete' and method == 'POST':
+        return _nexus_deck_call('POST', '/deck/wallpapers/delete', body if isinstance(body, dict) else {}, timeout=6.0)
     if method == 'POST' and path == '/api/chat/attachments':
         return 200, app.submit_with_images(body)
     if method == 'POST' and path == '/api/chat/checkpoints':

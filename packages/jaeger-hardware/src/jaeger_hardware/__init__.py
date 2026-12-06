@@ -5,6 +5,7 @@ from .nexus import NexusStationBridge, NexusStationSnapshot, build_jp01_telemetr
 from .protocol import AsciiBracketProtocol, JsonLineProtocol, Protocol, WireEvent, make_protocol
 from .safety import EStopLatch
 from .streamdeck_hid import (
+    AVAILABLE_KEY_ACTIONS,
     DEFAULT_KEY_LAYOUT,
     DeckSettings,
     MacIOKitStreamDeckV2,
@@ -15,6 +16,7 @@ from .streamdeck_hid import (
 )
 
 __all__ = [
+    "AVAILABLE_KEY_ACTIONS",
     "AsciiBracketProtocol",
     "DEFAULT_KEY_LAYOUT",
     "DeckSettings",

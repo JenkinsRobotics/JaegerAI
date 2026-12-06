@@ -26,12 +26,13 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 import wave
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from . import faces, host_duplex, live_turn, shell, spellcheck
 
@@ -246,9 +247,15 @@ class Screen:
         self.smart_turn = live_turn.SmartTurnEndpointer()
         self.live_metrics = live_turn.LiveMultimodalMetrics()
         self._webui_enabled = True
-        self._deck_wallpaper_mode = str(shell.load().get('deck_wallpaper_mode') or 'auto').strip().lower()
+        _saved = shell.load()
+        self._deck_wallpaper_mode = str(_saved.get('deck_wallpaper_mode') or 'auto').strip().lower()
         if self._deck_wallpaper_mode not in ('auto', 'on', 'off'):
             self._deck_wallpaper_mode = 'auto'
+        self._screen_input_enabled = bool(_saved.get('screen_input_enabled', False))
+        self._quiet_start_override = _saved.get('quiet_start_hour')
+        self._quiet_end_override = _saved.get('quiet_end_hour')
+        self._autonomy_cache: tuple[float, dict] = (0.0, {})
+        self._audio_out_cache: tuple[float, dict] = (0.0, {})
         self.headlights = HeadlightsController()
         self.native_deck = None
         if sys.platform == 'darwin' and not os.environ.get('JAEGER_DISABLE_NATIVE_DECK'):
@@ -556,8 +563,8 @@ class Screen:
         _, mods_raw = self.bridge.gw.call('GET', '/v1/system/modules', timeout=1.0)
         _, gw_health = self.bridge.gw.call('GET', '/health', timeout=1.0)
         routing_d = (gw_health.get('routing') if isinstance(gw_health, dict) and isinstance(gw_health.get('routing'), dict) else {})
-        q_start = int(routing_d.get('quiet_start_hour', 22))
-        q_end = int(routing_d.get('quiet_end_hour', 6))
+        q_start = int(self._quiet_start_override if self._quiet_start_override is not None else routing_d.get('quiet_start_hour', 22))
+        q_end = int(self._quiet_end_override if self._quiet_end_override is not None else routing_d.get('quiet_end_hour', 6))
         from datetime import datetime as _dt
         cur_hour = _dt.now().hour
         if q_start > q_end:
@@ -611,6 +618,24 @@ class Screen:
             'active_model': str(act_sys.get('active_model') or ''),
             'thinking': bool(act_sys.get('thinking')),
         }
+        estop_now = bool(
+            droid_d.get('estop_active')
+            or (droid_d.get('estop_latched') and droid_d.get('estop_reason') != 'privacy_shutter')
+        )
+        eyes_mode = 'tracking' if (cam_awake and bool(pose.get('tracking'))) else ('fixed' if cam_awake else 'parked')
+        active_senses = sum([
+            1 if duplex_running else 0,
+            1 if cam_awake else 0,
+            1 if live_vision_running else 0,
+            1 if self._screen_input_enabled else 0,
+            1 if bool(watch_st.get('running')) else 0,
+        ])
+        autonomy_snap, approvals_snap = self._autonomy_and_approvals_snapshot(
+            awake=bool(droid_awake),
+            estop=estop_now,
+            active_senses=active_senses,
+        )
+        audio_out_snap = self._audio_output_snapshot()
         return {
             'ok': True,
             'session': self.bridge.session,
@@ -621,14 +646,13 @@ class Screen:
             'camera_awake': cam_awake,
             'camera_sleeping': bool(droid_d.get('sleeping')),
             'tracking': bool(pose.get('tracking')),
+            'eyes_mode': eyes_mode,
             'live_vision_running': live_vision_running,
+            'screen_input_enabled': bool(self._screen_input_enabled),
             'webui_live': webui_live,
             'webui_clients': webui_clients,
             'camera_privacy_parked': bool(droid_d.get('estop_latched') and droid_d.get('estop_reason') == 'privacy_shutter'),
-            'estop_latched': bool(
-                droid_d.get('estop_active')
-                or (droid_d.get('estop_latched') and droid_d.get('estop_reason') != 'privacy_shutter')
-            ),
+            'estop_latched': estop_now,
             'pose': pose,
             'watch_media_segments': int(streams.get('media_segments_buffered') or 0),
             'watch_live': watch_st,
@@ -641,11 +665,16 @@ class Screen:
             'objects_count': objects_count,
             'faces_count': faces_count,
             'resources': resources,
+            'autonomy': autonomy_snap,
+            'approvals': approvals_snap,
+            'audio_output': audio_out_snap,
             'inputs': {
                 'webui': {'live': webui_live, 'clients': webui_clients},
                 'camera': {'live': cam_awake, 'tracking': bool(pose.get('tracking'))},
+                'eyes': {'live': cam_awake, 'tracking': bool(pose.get('tracking')), 'mode': eyes_mode},
                 'mic': {'live': duplex_running, 'aec': duplex_aec},
                 'live_vision': {'live': live_vision_running},
+                'screen': {'live': bool(self._screen_input_enabled)},
                 'watch_audio': {'live': bool(watch_st.get('running'))},
             },
             'preset': preset,
@@ -659,6 +688,255 @@ class Screen:
             'headlights': self.headlights.status(enabled=bool((mods_map.get('headlights') or {}).get('enabled', False))),
             'cancel_generation': self.cancel_scope.generation,
         }
+
+    def _autonomy_and_approvals_snapshot(self, *, awake: bool, estop: bool, active_senses: int, force: bool = False) -> tuple[dict, dict]:
+        now = time.monotonic()
+        cached_ts, cached = self._autonomy_cache
+        if not force and cached and (now - cached_ts) < 2.0:
+            raw = cached
+        else:
+            _, cog = self.bridge.gw.call('GET', '/v1/cognition/state', timeout=1.2)
+            _, ap = self.bridge.gw.call('GET', '/v1/approvals', timeout=1.2)
+            raw = {
+                'cog': cog if isinstance(cog, dict) else {},
+                'ap': ap if isinstance(ap, dict) else {},
+            }
+            self._autonomy_cache = (now, raw)
+
+        cog = raw.get('cog') or {}
+        ap_raw = raw.get('ap') or {}
+        approvals_list = ap_raw.get('approvals') if isinstance(ap_raw.get('approvals'), list) else []
+        pending_items = [
+            {
+                'id': str(item.get('approval_id') or item.get('id') or ''),
+                'tool_name': str(item.get('tool_name') or 'action'),
+                'prompt': str(item.get('prompt') or '')[:140],
+            }
+            for item in approvals_list[:8]
+            if isinstance(item, dict)
+        ]
+
+        res = cog.get('resources') if isinstance(cog.get('resources'), dict) else {}
+        auto_st = cog.get('autonomy') if isinstance(cog.get('autonomy'), dict) else {}
+        auto_cfg = auto_st.get('config') if isinstance(auto_st.get('config'), dict) else {}
+        mind = cog.get('mind') if isinstance(cog.get('mind'), dict) else {}
+
+        idle_enabled = bool(res.get('idle_life_enabled', False))
+        init_enabled = bool(auto_cfg.get('enabled', False))
+        goal_mode = str(auto_cfg.get('auto_goal_mode') or ('off' if not init_enabled else 'balanced')).strip().lower()
+        mind_mode = str(mind.get('mode') or ('estop' if estop else ('serving_owner' if awake else 'observing')))
+
+        if estop:
+            level, base_score, label = 0, 0, 'E-STOP'
+        elif not awake and not idle_enabled:
+            level, base_score, label = 0, 0, 'STANDBY'
+        elif idle_enabled:
+            level, base_score, label = 4, 82, 'IDLE'
+        elif init_enabled and goal_mode in ('balanced', 'proactive'):
+            level, base_score, label = 3, 60 if goal_mode == 'balanced' else 70, 'COPILOT'
+        elif init_enabled and goal_mode == 'conservative':
+            level, base_score, label = 2, 38, 'ASSIST'
+        else:
+            level, base_score, label = 1, 16, 'PASSIVE'
+
+        sense_bonus = 0 if (estop or level == 0) else min(18, active_senses * 3 + (3 if active_senses >= 3 else 0))
+        score = max(0, min(100, base_score + sense_bonus))
+
+        autonomy_snap = {
+            'score': score,
+            'level': level,
+            'label': label,
+            'auto_goal_mode': goal_mode,
+            'initiative_enabled': init_enabled,
+            'idle_life_enabled': idle_enabled,
+            'mind_mode': mind_mode,
+            'active_senses': active_senses,
+        }
+        approvals_snap = {
+            'pending_count': len(approvals_list),
+            'items': pending_items,
+        }
+        return autonomy_snap, approvals_snap
+
+    def _audio_output_snapshot(self, *, force: bool = False) -> dict:
+        now = time.monotonic()
+        cached_ts, cached = self._audio_out_cache
+        if not force and cached and (now - cached_ts) < 3.0:
+            return cached
+        snap: dict = {
+            'ok': False,
+            'default_id': None,
+            'default_name': '',
+            'is_internal': False,
+            'short_label': 'MONITOR',
+            'outputs': [],
+        }
+        try:
+            from jaeger_droid import find_internal_speaker_device, list_coreaudio_devices
+            info = list_coreaudio_devices()
+            outputs = [d for d in (info.get('devices') or []) if isinstance(d, dict) and d.get('has_output')]
+            def_id = info.get('default_output')
+            cur = next((d for d in outputs if d.get('id') == def_id), None)
+            internal = find_internal_speaker_device(info)
+            is_internal = bool(cur and internal and cur.get('id') == internal.get('id'))
+            name = str((cur or {}).get('name') or '')
+            short = 'MAC SPK' if is_internal else ('LG DISP' if 'lg' in name.lower() else ('JUMP' if 'jump' in name.lower() else 'MONITOR'))
+            snap = {
+                'ok': bool(info.get('ok')),
+                'default_id': def_id,
+                'default_name': name,
+                'is_internal': is_internal,
+                'short_label': short,
+                'internal_id': internal.get('id') if isinstance(internal, dict) else None,
+                'outputs': [
+                    {
+                        'id': d.get('id'),
+                        'name': d.get('name'),
+                        'transport': d.get('transport'),
+                        'is_virtual': bool(d.get('is_virtual')),
+                        'is_default': d.get('id') == def_id,
+                    }
+                    for d in outputs
+                ],
+            }
+        except Exception:  # noqa: BLE001
+            pass
+        self._audio_out_cache = (now, snap)
+        return snap
+
+    def _wallpapers_dir(self) -> Path:
+        d = shell.STATE / 'deck-wallpapers'
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def _safe_wallpaper_name(self, raw_name: str) -> str:
+        base = Path(str(raw_name or 'wallpaper.png')).name
+        cleaned = ''.join(ch if (ch.isalnum() or ch in '._-') else '_' for ch in base).strip('._')
+        if not cleaned:
+            cleaned = f'wallpaper_{int(time.time())}.png'
+        ext = Path(cleaned).suffix.lower()
+        if ext not in ('.png', '.jpg', '.jpeg', '.webp'):
+            cleaned = Path(cleaned).stem + '.png'
+        return cleaned[:80]
+
+    def list_wallpapers(self) -> dict:
+        wdir = self._wallpapers_dir()
+        nd = self.native_deck.status() if self.native_deck is not None else {}
+        nd_s = nd.get('settings') if isinstance(nd.get('settings'), dict) else {}
+        active_path = str(nd_s.get('wallpaper_path') or '')
+        gallery_set = set(nd_s.get('wallpaper_gallery') or [])
+        items: list[dict] = []
+        seen_paths: set[str] = set()
+        legacy = shell.STATE / 'deck-wallpaper.png'
+        candidates: list[tuple[str, Path, bool]] = []
+        if legacy.is_file():
+            candidates.append(('deck-wallpaper.png', legacy, True))
+        for p in sorted(wdir.iterdir(), key=lambda x: x.stat().st_mtime if x.is_file() else 0, reverse=True):
+            if p.is_file() and p.suffix.lower() in ('.png', '.jpg', '.jpeg', '.webp'):
+                candidates.append((p.name, p, False))
+        active_resolved = str(Path(active_path).expanduser().resolve()) if active_path and Path(active_path).expanduser().exists() else ''
+        for name, p, is_legacy in candidates:
+            sp = str(p.resolve())
+            if sp in seen_paths:
+                continue
+            seen_paths.add(sp)
+            items.append({
+                'name': name,
+                'path': str(p),
+                'size_bytes': p.stat().st_size,
+                'url': f'/deck/wallpaper-file/{name}',
+                'active': (str(p) == active_path or (bool(active_resolved) and sp == active_resolved)),
+                'in_gallery': (str(p) in gallery_set),
+                'legacy': is_legacy,
+            })
+        return {
+            'ok': True,
+            'wallpapers': items,
+            'active_path': active_path,
+            'gallery': list(nd_s.get('wallpaper_gallery') or []),
+            'standby_mode': str(nd_s.get('standby_mode') or 'photo'),
+            'slideshow_interval_s': int(nd_s.get('slideshow_interval_s') or 300),
+        }
+
+    def upload_wallpaper(self, body: dict) -> dict:
+        from PIL import Image
+
+        raw_b64 = str(body.get('data_base64') or '').strip()
+        if ',' in raw_b64 and raw_b64.startswith('data:'):
+            raw_b64 = raw_b64.split(',', 1)[1]
+        if not raw_b64:
+            return {'ok': False, 'error': 'data_base64 is required'}
+        try:
+            raw = base64.b64decode(raw_b64, validate=False)
+        except Exception as exc:  # noqa: BLE001
+            return {'ok': False, 'error': f'Invalid base64 image: {exc}'}
+        if len(raw) > 15 * 1024 * 1024:
+            return {'ok': False, 'error': 'Image exceeds 15 MB limit'}
+        try:
+            with Image.open(io.BytesIO(raw)) as im:
+                im.verify()
+        except Exception as exc:  # noqa: BLE001
+            return {'ok': False, 'error': f'Unsupported or corrupt image: {exc}'}
+
+        wdir = self._wallpapers_dir()
+        safe_name = self._safe_wallpaper_name(str(body.get('filename') or 'wallpaper.png'))
+        if safe_name == 'deck-wallpaper.png':
+            safe_name = f'custom_{int(time.time())}.png'
+        dest = (wdir / safe_name).resolve()
+        if wdir.resolve() not in dest.parents:
+            return {'ok': False, 'error': 'Invalid filename'}
+        if dest.exists():
+            dest = (wdir / f'{dest.stem}_{int(time.time())}{dest.suffix}').resolve()
+        dest.write_bytes(raw)
+
+        if self.native_deck is not None:
+            nd_s = (self.native_deck.status().get('settings') or {})
+            gallery = list(nd_s.get('wallpaper_gallery') or [])
+            cur_wp = str(nd_s.get('wallpaper_path') or '').strip()
+            if cur_wp and Path(cur_wp).expanduser().is_file() and cur_wp not in gallery:
+                gallery.append(cur_wp)
+            if str(dest) not in gallery:
+                gallery.append(str(dest))
+            updates: dict = {'wallpaper_gallery': gallery}
+            if body.get('set_active', True):
+                updates['wallpaper_path'] = str(dest)
+            self.native_deck.invalidate_wallpaper_cache(str(dest))
+            self.native_deck.update_settings(**updates)
+        return {'ok': True, 'name': dest.name, 'path': str(dest), 'url': f'/deck/wallpaper-file/{dest.name}', **self.list_wallpapers()}
+
+    def delete_wallpaper(self, name: str) -> dict:
+        clean = Path(str(name or '')).name
+        if not clean or clean in ('.', '..') or clean == 'deck-wallpaper.png':
+            return {'ok': False, 'error': 'Cannot delete default or invalid wallpaper name'}
+        wdir = self._wallpapers_dir().resolve()
+        target = (wdir / clean).resolve()
+        if wdir not in target.parents or not target.is_file():
+            return {'ok': False, 'error': 'Wallpaper not found'}
+        t_str = str(target)
+        target.unlink()
+        if self.native_deck is not None:
+            nd_s = (self.native_deck.status().get('settings') or {})
+            gallery = [p for p in (nd_s.get('wallpaper_gallery') or []) if p != t_str]
+            updates: dict = {'wallpaper_gallery': gallery}
+            if str(nd_s.get('wallpaper_path') or '') == t_str:
+                fallback = gallery[0] if gallery else (str(shell.STATE / 'deck-wallpaper.png') if (shell.STATE / 'deck-wallpaper.png').is_file() else '')
+                updates['wallpaper_path'] = fallback
+            self.native_deck.invalidate_wallpaper_cache(t_str)
+            self.native_deck.update_settings(**updates)
+        return {'ok': True, 'deleted': clean, **self.list_wallpapers()}
+
+    def resolve_wallpaper_file(self, name: str) -> Path | None:
+        clean = Path(str(name or '')).name
+        if not clean or clean in ('.', '..'):
+            return None
+        if clean == 'deck-wallpaper.png':
+            legacy = (shell.STATE / 'deck-wallpaper.png').resolve()
+            return legacy if legacy.is_file() else None
+        wdir = self._wallpapers_dir().resolve()
+        target = (wdir / clean).resolve()
+        if wdir in target.parents and target.is_file() and target.suffix.lower() in ('.png', '.jpg', '.jpeg', '.webp'):
+            return target
+        return None
 
     def deck_action(self, action: str, args: dict | None = None) -> dict:
         """Execute a quick physical Stream Deck button action against the active Jaeger session & gimbal."""
@@ -697,6 +975,93 @@ class Screen:
             prompt = str(params.get('prompt') or 'What am I holding right now? Check your camera.').strip()
             res = self.bridge.send({'op': 'text', 'text': prompt})
             return {'ok': True, 'action': 'droid.look_now', 'prompt': prompt, 'bridge': res}
+        if act in ('autonomy.cycle', 'autonomy.set'):
+            st = self.deck_state()
+            cur_lvl = int((st.get('autonomy') or {}).get('level') or 1)
+            if act == 'autonomy.set' and 'level' in params:
+                target_lvl = max(1, min(4, int(params['level'])))
+            else:
+                target_lvl = (cur_lvl % 4) + 1
+            level_map = {
+                1: {'idle': False, 'enabled': False, 'auto_goal_mode': 'off', 'label': 'PASSIVE'},
+                2: {'idle': False, 'enabled': True, 'auto_goal_mode': 'conservative', 'label': 'ASSIST'},
+                3: {'idle': False, 'enabled': True, 'auto_goal_mode': 'balanced', 'label': 'COPILOT'},
+                4: {'idle': True, 'enabled': True, 'auto_goal_mode': 'proactive', 'label': 'IDLE'},
+            }
+            cfg = level_map[target_lvl]
+            c1, d1 = self.bridge.gw.call('POST', '/v1/system/idle-life', {'enabled': cfg['idle']}, timeout=4.0)
+            c2, d2 = self.bridge.gw.call('POST', '/v1/cognition/autonomy', {'enabled': cfg['enabled'], 'auto_goal_mode': cfg['auto_goal_mode']}, timeout=4.0)
+            self._autonomy_cache = (0.0, {})
+            auto_snap, ap_snap = self._autonomy_and_approvals_snapshot(
+                awake=bool(st.get('droid_awake')),
+                estop=bool(st.get('estop_latched')),
+                active_senses=int((st.get('autonomy') or {}).get('active_senses') or 0),
+                force=True,
+            )
+            return {'ok': (c1 == 200 or c2 == 200), 'action': act, 'level': target_lvl, 'label': cfg['label'], 'autonomy': auto_snap, 'approvals': ap_snap, 'idle_res': d1, 'cog_res': d2}
+        if act in ('approvals.approve_next', 'approvals.deny_next'):
+            decision = 'deny' if act == 'approvals.deny_next' else 'approve'
+            _, ap = self.bridge.gw.call('GET', '/v1/approvals', timeout=2.0)
+            items = ap.get('approvals') if isinstance(ap, dict) and isinstance(ap.get('approvals'), list) else []
+            if not items:
+                return {'ok': True, 'action': act, 'resolved': False, 'pending_count': 0}
+            first = items[0] if isinstance(items[0], dict) else {}
+            aid = str(first.get('approval_id') or first.get('id') or '').strip()
+            if not aid:
+                return {'ok': False, 'action': act, 'error': 'approval_id missing'}
+            code, data = self.bridge.gw.call('POST', f'/v1/approvals/{aid}/resolve', {'decision': decision}, timeout=5.0)
+            self._autonomy_cache = (0.0, {})
+            return {'ok': code == 200, 'action': act, 'resolved': code == 200, 'approval_id': aid, 'decision': decision, 'result': data}
+        if act in ('droid.eyes_cycle', 'droid.eyes_set'):
+            st = self.deck_state()
+            cur_mode = str(st.get('eyes_mode') or ('tracking' if (st.get('camera_awake') and st.get('tracking')) else ('fixed' if st.get('camera_awake') else 'parked')))
+            if act == 'droid.eyes_set' and params.get('mode'):
+                target_mode = str(params['mode']).strip().lower()
+            else:
+                order = ('parked', 'tracking', 'fixed')
+                target_mode = order[(order.index(cur_mode) + 1) % len(order)] if cur_mode in order else 'tracking'
+            if target_mode == 'tracking':
+                c1, d1 = self.bridge.gw.call('POST', '/v1/droid/act', {'action': 'camera_on'}, timeout=6.0)
+                c2, d2 = self.bridge.gw.call('POST', '/v1/droid/act', {'action': 'track_person', 'enabled': True}, timeout=6.0)
+                return {'ok': c1 == 200 and c2 == 200, 'action': act, 'eyes_mode': 'tracking', 'camera': d1, 'track': d2}
+            if target_mode == 'fixed':
+                c1, d1 = self.bridge.gw.call('POST', '/v1/droid/act', {'action': 'camera_on'}, timeout=6.0)
+                c2, d2 = self.bridge.gw.call('POST', '/v1/droid/act', {'action': 'track_person', 'enabled': False}, timeout=6.0)
+                return {'ok': c1 == 200 and c2 == 200, 'action': act, 'eyes_mode': 'fixed', 'camera': d1, 'track': d2}
+            c1, d1 = self.bridge.gw.call('POST', '/v1/droid/act', {'action': 'track_person', 'enabled': False}, timeout=6.0)
+            c2, d2 = self.bridge.gw.call('POST', '/v1/droid/act', {'action': 'camera_off'}, timeout=6.0)
+            return {'ok': c2 == 200, 'action': act, 'eyes_mode': 'parked', 'track': d1, 'camera': d2}
+        if act in ('screen.toggle', 'screen.set'):
+            if act == 'screen.set' and 'enabled' in params:
+                self._screen_input_enabled = bool(params['enabled'])
+            else:
+                self._screen_input_enabled = not bool(self._screen_input_enabled)
+            shell.save(screen_input_enabled=bool(self._screen_input_enabled))
+            return {'ok': True, 'action': act, 'screen_input_enabled': bool(self._screen_input_enabled)}
+        if act in ('audio.output_toggle', 'audio.output_set'):
+            try:
+                from jaeger_droid import find_internal_speaker_device, list_coreaudio_devices, set_default_coreaudio_output
+                info = list_coreaudio_devices()
+                outputs = [d for d in (info.get('devices') or []) if isinstance(d, dict) and d.get('has_output')]
+                if act == 'audio.output_set' and params.get('device_id') is not None:
+                    target_id = int(params['device_id'])
+                else:
+                    internal = find_internal_speaker_device(info)
+                    int_id = internal.get('id') if isinstance(internal, dict) else None
+                    cur_id = info.get('default_output')
+                    physical_ext = [d for d in outputs if not d.get('is_virtual') and d.get('id') != int_id]
+                    if cur_id == int_id:
+                        pick = next((d for d in physical_ext if any(k in str(d.get('name') or '').lower() for k in ('display', 'monitor', 'lg', 'hdmi'))), None) or (physical_ext[0] if physical_ext else None)
+                        target_id = int(pick['id']) if pick else (int(int_id) if int_id is not None else None)
+                    else:
+                        target_id = int(int_id) if int_id is not None else (int(physical_ext[0]['id']) if physical_ext else None)
+                if target_id is None:
+                    return {'ok': False, 'action': act, 'error': 'No alternate audio output device found'}
+                res = set_default_coreaudio_output(target_id)
+                ao = self._audio_output_snapshot(force=True)
+                return {'ok': bool(res.get('ok')), 'action': act, 'result': res, 'audio_output': ao}
+            except Exception as exc:  # noqa: BLE001
+                return {'ok': False, 'action': act, 'error': str(exc)}
         if act in ('droid.camera_toggle', 'camera_toggle'):
             st = self.deck_state()
             target = 'camera_off' if st.get('camera_awake') else 'camera_on'
@@ -728,12 +1093,32 @@ class Screen:
         if act in ('deck.settings', 'deck.brightness'):
             if self.native_deck is None:
                 return {'ok': False, 'error': 'native_deck_unavailable'}
-            allowed = {k: params[k] for k in ('awake_brightness', 'idle_brightness', 'quiet_brightness', 'wallpaper_path', 'wallpaper_mode') if k in params}
+            allowed_keys = (
+                'awake_brightness',
+                'idle_brightness',
+                'quiet_brightness',
+                'wallpaper_path',
+                'wallpaper_mode',
+                'standby_mode',
+                'slideshow_interval_s',
+                'wallpaper_gallery',
+                'key_layout',
+            )
+            allowed = {k: params[k] for k in allowed_keys if k in params}
+            if params.get('reset_key_layout'):
+                from jaeger_hardware import DEFAULT_KEY_LAYOUT
+                allowed['key_layout'] = list(DEFAULT_KEY_LAYOUT)
             if 'wallpaper_mode' in allowed:
                 wm = str(allowed['wallpaper_mode']).strip().lower()
                 if wm in ('auto', 'on', 'off'):
                     self._deck_wallpaper_mode = wm
                     shell.save(deck_wallpaper_mode=wm)
+            if 'quiet_start_hour' in params:
+                self._quiet_start_override = max(0, min(23, int(params['quiet_start_hour'])))
+                shell.save(quiet_start_hour=self._quiet_start_override)
+            if 'quiet_end_hour' in params:
+                self._quiet_end_override = max(0, min(23, int(params['quiet_end_hour'])))
+                shell.save(quiet_end_hour=self._quiet_end_override)
             st_nd = self.native_deck.update_settings(**allowed)
             return {'ok': True, 'action': 'deck.settings', 'native_deck': st_nd}
         if act in ('deck.wallpaper', 'wallpaper', 'deck.wallpaper_mode'):
@@ -1271,6 +1656,22 @@ class Screen:
                 if path == '/deck/state': return self._json(screen.deck_state())
                 if path == '/deck/settings':
                     return self._json({'ok': True, 'native_deck': screen.native_deck.status() if screen.native_deck else {'owner': 'none'}})
+                if path == '/deck/wallpapers':
+                    return self._json(screen.list_wallpapers())
+                if path.startswith('/deck/wallpaper-file/'):
+                    wname = unquote(path.removeprefix('/deck/wallpaper-file/'))
+                    wfile = screen.resolve_wallpaper_file(wname)
+                    if wfile is None:
+                        return self._json({'error': 'Wallpaper not found'}, 404)
+                    mime = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp'}.get(wfile.suffix.lower(), 'application/octet-stream')
+                    data = wfile.read_bytes()
+                    self.send_response(200)
+                    self.send_header('Content-Type', mime)
+                    self.send_header('Content-Length', str(len(data)))
+                    self.send_header('Cache-Control', 'no-store')
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
                 if path == '/duplex/status': return self._json({'ok': True, **screen.host_duplex.status()})
                 if path == '/duplex/devices':
                     from jaeger_droid import list_coreaudio_devices
@@ -1635,6 +2036,10 @@ class Screen:
                         return self._json(screen.set_modules(body))
                     elif path == '/deck/settings':
                         return self._json(screen.deck_action('deck.settings', body))
+                    elif path == '/deck/wallpapers':
+                        return self._json(screen.upload_wallpaper(body))
+                    elif path == '/deck/wallpapers/delete':
+                        return self._json(screen.delete_wallpaper(str(body.get('name') or '')))
                     elif path == '/deck/action':
                         return self._json(screen.deck_action(str(body.get('action') or ''), body.get('args') or {}))
                     elif path == '/shell/action': return self._json({'result': screen.actions.run(str(body.get('name')), body.get('arg'))})

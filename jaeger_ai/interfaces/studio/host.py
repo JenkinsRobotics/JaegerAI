@@ -169,11 +169,27 @@ class Handler(foundation.Handler):
         if self._proxy("GET") or self._features():
             return
         path = urlsplit(self.path).path
-        if path in {'/api/workspace', '/api/workspace/work', '/api/workspace/file', '/api/workspace/download', '/api/chat/bots'}:
+        if path in {'/api/workspace', '/api/workspace/work', '/api/workspace/file', '/api/workspace/download', '/api/chat/bots', '/api/deck/state', '/api/deck/settings', '/api/deck/wallpapers'} or path.startswith('/api/deck/wallpaper-file/'):
             if not self.trusted():
                 return
+            if path.startswith('/api/deck/wallpaper-file/'):
+                import os
+                from urllib.error import HTTPError, URLError
+                from urllib.request import urlopen
+                port = int(os.environ.get('JAEGER_DROID_BRIDGE_PORT') or '8799')
+                rel = path.removeprefix('/api/deck/wallpaper-file/')
+                try:
+                    with urlopen(f'http://127.0.0.1:{port}/deck/wallpaper-file/{rel}', timeout=5.0) as resp:  # noqa: S310
+                        data = resp.read()
+                        ctype = resp.headers.get('Content-Type') or 'image/png'
+                        self.reply(200, data, ctype)
+                except HTTPError as exc:
+                    self.reply(int(exc.code), {'error': 'Wallpaper not found'})
+                except (URLError, OSError, TimeoutError):
+                    self.reply(503, {'error': 'Droid bridge unavailable'})
+                return
             from .routes import answer, read_workspace_file, resolve_workspace_download
-            if path in {'/api/workspace', '/api/workspace/work', '/api/chat/bots'}:
+            if path in {'/api/workspace', '/api/workspace/work', '/api/chat/bots', '/api/deck/state', '/api/deck/settings', '/api/deck/wallpapers'}:
                 found = answer(self.app, 'GET', path, {})
                 if found is not None:
                     self.route_reply(*found)
@@ -236,12 +252,13 @@ class Handler(foundation.Handler):
             return
         if self._proxy("POST"):
             return
-        if path in {'/api/workspace/goals', '/api/workspace/goals/run', '/api/chat/attachments', '/api/chat/bot-dm', '/api/chat/main', '/api/chat/fresh-topic'}:
+        if path in {'/api/workspace/goals', '/api/workspace/goals/run', '/api/chat/attachments', '/api/chat/bot-dm', '/api/chat/main', '/api/chat/fresh-topic', '/api/deck/settings', '/api/deck/action', '/api/deck/wallpapers', '/api/deck/wallpapers/delete'}:
             if not self.trusted(mutation=True):
                 return
             try:
                 length = int(self.headers.get('Content-Length') or 0)
-                if not 0 < length <= (34_000_000 if path == '/api/chat/attachments' else 256_000):
+                max_len = 34_000_000 if path == '/api/chat/attachments' else (22_000_000 if path == '/api/deck/wallpapers' else 256_000)
+                if not 0 < length <= max_len:
                     self.reply(413, {'error': 'Invalid request size'})
                     return
                 raw = self.rfile.read(length) if length else b'{}'

@@ -10,6 +10,7 @@ import {Shortcuts} from './Shortcuts';
 import {SCHEMA_PAGES} from './catalog';
 import {Capabilities} from './Capabilities';
 import {About} from './About';
+import {StreamDeckSettings} from './StreamDeckSettings';
 export function settingsRoute(page:string){
  if(page in SCHEMA_PAGES)return <SchemaSettings key={page} page={page}/>;
  if(page==='settings-home')return <SettingsHome/>;
@@ -20,6 +21,7 @@ export function settingsRoute(page:string){
  if(page==='shortcuts')return <Shortcuts/>;
  if(page==='permissions')return <Permissions/>;
  if(page==='embodiment')return <Embodiment/>;
+ if(page==='stream-deck')return <StreamDeckSettings/>;
  if(page==='about')return <About/>;
  if(page==='capabilities')return <Capabilities/>;
  return null;

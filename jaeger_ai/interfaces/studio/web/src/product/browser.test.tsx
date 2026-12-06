@@ -18,7 +18,7 @@ it('opens only this conversation’s browser events and closes its stream',()=>{
   send('chat-one','javascript:alert(1)');
   expect(screen.queryByLabelText('Agent browser')).toBeNull();
   send('chat-one','https://youtu.be/abcdefghijk');
-  expect(screen.getByTitle('Agent browser').getAttribute('src')).toBe('https://www.youtube-nocookie.com/embed/abcdefghijk');
+  expect(screen.getByTitle('Agent browser').getAttribute('src')).toBe('https://www.youtube-nocookie.com/embed/abcdefghijk?autoplay=1&rel=0');
   fireEvent.click(screen.getByLabelText('Close agent browser'));
   expect(screen.queryByLabelText('Agent browser')).toBeNull();
   view.unmount();
