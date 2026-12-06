@@ -285,7 +285,7 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
   }, [state.session, refresh]);
 
   const activeFeedCount = state.status === "working" ? feed.length : 0;
-  const hasLiveTurns = history.some((t) => t.id > Math.max(commands.hiddenBefore, foldTurnId));
+  const hasLiveTurns = history.some((t) => t.id > foldTurnId);
   useEffect(() => {
     const sid = state.session || "";
     if (!hasLiveTurns && !pending && foldTurnId > 0 && scrolledFoldRef.current !== sid) {
