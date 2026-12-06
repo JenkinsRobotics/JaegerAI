@@ -1,11 +1,163 @@
 #!/usr/bin/env node
-// Native zero-dependency Elgato Stream Deck SDK v2 plugin for Jaeger AI (Node 20).
+// Native zero-dependency Elgato Stream Deck SDK v2 plugin for Jaeger AI (Node 20+).
 // Real-time 8 fps animated OLED-style physical Droid Mode interface:
 //   - Live pulsing iris / thinking radar ring on WAKE (Droid Mode)
 //   - Real-time 5-bar audio equalizer driven by live mic_rms / vad_state / speaking
 //   - Live camera scanning reticle + object/face counters on CAM & VISION
 //   - Live circular RAM gauge + scrolling GPU sparkline on SYS MON
 //   - Column-synchronized animation phase across adjacent Stream Deck buttons
+
+import crypto from 'node:crypto';
+import net from 'node:net';
+
+function createLoopbackWebSocket(port) {
+  if (typeof globalThis.WebSocket === 'function') {
+    return new globalThis.WebSocket(`ws://127.0.0.1:${port}`);
+  }
+  const listeners = { open: [], message: [], close: [], error: [] };
+  const ws = {
+    OPEN: 1,
+    readyState: 0,
+    addEventListener(type, fn) {
+      if (listeners[type]) listeners[type].push(fn);
+    },
+    send(text) {
+      if (ws.readyState !== 1) return;
+      const payload = Buffer.from(String(text), 'utf8');
+      const mask = crypto.randomBytes(4);
+      let header;
+      if (payload.length < 126) {
+        header = Buffer.alloc(6);
+        header[0] = 0x81;
+        header[1] = 0x80 | payload.length;
+        mask.copy(header, 2);
+      } else if (payload.length < 65536) {
+        header = Buffer.alloc(8);
+        header[0] = 0x81;
+        header[1] = 0x80 | 126;
+        header.writeUInt16BE(payload.length, 2);
+        mask.copy(header, 4);
+      } else {
+        header = Buffer.alloc(14);
+        header[0] = 0x81;
+        header[1] = 0x80 | 127;
+        header.writeBigUInt64BE(BigInt(payload.length), 2);
+        mask.copy(header, 10);
+      }
+      const masked = Buffer.allocUnsafe(payload.length);
+      for (let i = 0; i < payload.length; i += 1) masked[i] = payload[i] ^ mask[i & 3];
+      sock.write(Buffer.concat([header, masked]));
+    },
+  };
+  const emit = (type, ev) => {
+    for (const fn of listeners[type] || []) {
+      try {
+        fn(ev);
+      } catch (err) {
+        console.error('[jaeger-deck-plugin] listener error:', err);
+      }
+    }
+  };
+  const key = crypto.randomBytes(16).toString('base64');
+  let upgraded = false;
+  let buf = Buffer.alloc(0);
+  let fragChunks = [];
+
+  function sendPong(payload) {
+    const mask = crypto.randomBytes(4);
+    const len = Math.min(payload.length, 125);
+    const hdr = Buffer.alloc(6);
+    hdr[0] = 0x8a;
+    hdr[1] = 0x80 | len;
+    mask.copy(hdr, 2);
+    const masked = Buffer.allocUnsafe(len);
+    for (let i = 0; i < len; i += 1) masked[i] = payload[i] ^ mask[i & 3];
+    sock.write(Buffer.concat([hdr, masked]));
+  }
+
+  const sock = net.createConnection({ host: '127.0.0.1', port: Number(port) }, () => {
+    sock.write(
+      `GET / HTTP/1.1\r\n` +
+      `Host: 127.0.0.1:${port}\r\n` +
+      `Upgrade: websocket\r\n` +
+      `Connection: Upgrade\r\n` +
+      `Sec-WebSocket-Key: ${key}\r\n` +
+      `Sec-WebSocket-Version: 13\r\n\r\n`
+    );
+  });
+
+  sock.on('data', (chunk) => {
+    buf = Buffer.concat([buf, chunk]);
+    if (!upgraded) {
+      const idx = buf.indexOf('\r\n\r\n');
+      if (idx === -1) return;
+      const head = buf.subarray(0, idx).toString('utf8');
+      buf = buf.subarray(idx + 4);
+      if (!head.startsWith('HTTP/1.1 101')) {
+        ws.readyState = 3;
+        emit('error', new Error(`WebSocket upgrade failed: ${head.split('\r\n')[0]}`));
+        sock.destroy();
+        return;
+      }
+      upgraded = true;
+      ws.readyState = 1;
+      emit('open', {});
+    }
+    while (buf.length >= 2) {
+      const b0 = buf[0];
+      const b1 = buf[1];
+      const fin = Boolean(b0 & 0x80);
+      const opcode = b0 & 0x0f;
+      const masked = Boolean(b1 & 0x80);
+      let len = b1 & 0x7f;
+      let offset = 2;
+      if (len === 126) {
+        if (buf.length < 4) return;
+        len = buf.readUInt16BE(2);
+        offset = 4;
+      } else if (len === 127) {
+        if (buf.length < 10) return;
+        len = Number(buf.readBigUInt64BE(2));
+        offset = 10;
+      }
+      if (masked) offset += 4;
+      if (buf.length < offset + len) return;
+      let payload = buf.subarray(offset, offset + len);
+      if (masked) {
+        const m = buf.subarray(offset - 4, offset);
+        const unmasked = Buffer.allocUnsafe(len);
+        for (let i = 0; i < len; i += 1) unmasked[i] = payload[i] ^ m[i & 3];
+        payload = unmasked;
+      }
+      buf = buf.subarray(offset + len);
+      if (opcode === 0x8) {
+        ws.readyState = 3;
+        sock.end();
+        emit('close', {});
+        return;
+      }
+      if (opcode === 0x9) {
+        sendPong(payload);
+        continue;
+      }
+      if (opcode === 0x1 || opcode === 0x0) {
+        fragChunks.push(payload);
+        if (fin) {
+          const data = Buffer.concat(fragChunks).toString('utf8');
+          fragChunks = [];
+          emit('message', { data });
+        }
+      }
+    }
+  });
+
+  sock.on('error', (err) => emit('error', err));
+  sock.on('close', () => {
+    ws.readyState = 3;
+    emit('close', {});
+  });
+  return ws;
+}
 
 const ACTION_MAP = {
   'com.jaegerai.control.wake-ritual': 'droid.wake_ritual',
@@ -359,10 +511,10 @@ if (!args.port || !args.pluginUUID || !args.registerEvent) {
 }
 
 const visibleContexts = new Map(); // context -> { uuid, row, col }
-const ws = new WebSocket(`ws://127.0.0.1:${args.port}`);
+const ws = createLoopbackWebSocket(args.port);
 
 function send(msg) {
-  if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+  if (ws.readyState === 1) ws.send(JSON.stringify(msg));
 }
 
 function renderVisibleKeys() {
