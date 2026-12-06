@@ -60,13 +60,14 @@ export function Avatar({
     let active = true;
     let prevAsleep: boolean | null = null;
     const syncSleep = async () => {
+      if (typeof document !== "undefined" && document.hidden) return;
       try {
         const res = await fetch("/v1/system/modules");
         if (!res.ok || !active) return;
         const data = await res.json();
         const m = data?.modules || {};
         const asleep = !(Boolean(m.voice_duplex?.enabled) || Boolean(m.camera_gimbal?.enabled));
-        setDroidAsleep(asleep);
+        setDroidAsleep(prev => (prev === asleep ? prev : asleep));
         if (asleep !== prevAsleep) {
           prevAsleep = asleep;
           if (!asleep) {
@@ -78,7 +79,7 @@ export function Avatar({
       }
     };
     void syncSleep();
-    const timer = setInterval(() => { void syncSleep(); }, 2000);
+    const timer = setInterval(() => { void syncSleep(); }, 4000);
     return () => { active = false; clearInterval(timer); };
   }, [view.url]);
   useEffect(() => {
@@ -177,32 +178,17 @@ export function Avatar({
             justifyContent: "center",
             paddingBottom: 68,
             boxSizing: "border-box",
-            background: "radial-gradient(circle at 50% 46%, #0c1428 0%, #050811 58%, #020308 100%)",
+            background: "radial-gradient(circle at 50% 44%, #111d38 0%, #070d1c 42%, #020308 78%)",
             overflow: "hidden",
             userSelect: "none",
           }}
         >
-          <style>{`
-            @keyframes jaegerSleepBreath {
-              0%, 100% { transform: scale(1); opacity: 0.86; }
-              50% { transform: scale(1.018); opacity: 1; }
-            }
-            @keyframes jaegerSleepZ1 {
-              0%, 100% { transform: translate(0px, 0px); opacity: 0.25; }
-              50% { transform: translate(4px, -7px); opacity: 0.78; }
-            }
-            @keyframes jaegerSleepZ2 {
-              0%, 100% { transform: translate(0px, 0px); opacity: 0.15; }
-              50% { transform: translate(6px, -11px); opacity: 0.55; }
-            }
-          `}</style>
+          {/* Static zero-GPU Obsidian Pill-Bot: no SVG filter animations so WKWebView stays at ~0% idle GPU */}
           <svg
             viewBox="0 0 320 340"
             style={{
               width: "min(76%, 300px)",
               height: "auto",
-              animation: "jaegerSleepBreath 5.2s ease-in-out infinite",
-              filter: "drop-shadow(0 0 28px rgba(72, 114, 214, 0.22))",
             }}
           >
             <defs>
@@ -229,9 +215,9 @@ export function Avatar({
             <circle cx="160" cy="240" r="3" fill="#4f74c7" opacity="0.45" />
             {/* Flat silent baseline */}
             <line x1="48" y1="306" x2="272" y2="306" stroke="rgba(91, 143, 255, 0.28)" strokeWidth="2.2" strokeLinecap="round" />
-            {/* Gentle floating z z z */}
-            <text x="234" y="96" fill="#7aa2f7" fontSize="22" fontFamily="ui-rounded, system-ui, sans-serif" fontWeight="600" style={{ animation: "jaegerSleepZ1 4.2s ease-in-out infinite" }}>z</text>
-            <text x="252" y="72" fill="#7aa2f7" fontSize="15" fontFamily="ui-rounded, system-ui, sans-serif" fontWeight="600" style={{ animation: "jaegerSleepZ2 4.2s ease-in-out infinite 0.7s" }}>z</text>
+            {/* Quiet resting z z */}
+            <text x="234" y="94" fill="#7aa2f7" fontSize="22" fontFamily="ui-rounded, system-ui, sans-serif" fontWeight="600" opacity="0.58">z</text>
+            <text x="254" y="68" fill="#7aa2f7" fontSize="15" fontFamily="ui-rounded, system-ui, sans-serif" fontWeight="600" opacity="0.38">z</text>
           </svg>
           <div
             style={{
@@ -270,7 +256,7 @@ export function Avatar({
       <div className="avatar-float" role="toolbar" aria-label="Avatar view controls">
         {view.url && !popped ? <button type="button" aria-label="Pop out the avatar as a display window" title="Pop out as a display window"
           onClick={() => void popOutAvatar()}><Icon name="window" /></button> : null}
-        <AvatarTools look={`${settings.pack}/${settings.representation}/${view.url}`} />
+        {!droidAsleep ? <AvatarTools look={`${settings.pack}/${settings.representation}/${view.url}`} /> : null}
         {extra}
         <button type="button" aria-label="Configure avatar" title="Avatar settings" aria-expanded={setup} disabled={saving} onClick={() => {setDraft(settings); setSetup(!setup);}}><Icon name="settings" /></button>
         {onClose ? <button type="button" aria-label="Close the avatar view" title="Close the avatar view" onClick={onClose}><Icon name="close" /></button> : null}

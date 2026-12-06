@@ -15,15 +15,24 @@ export function ApprovalRequests() {
     [busy, setBusy] = useState(false);
   useEffect(() => {
     let live = true;
-    const load = () =>
-      api<{ pending: Request[] }>("/api/permissions").then(
+    let lastKey = "";
+    const load = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void api<{ pending: Request[] }>("/api/permissions").then(
         (s) => {
-          if (live) setRows(s.pending);
+          if (!live) return;
+          const next = Array.isArray(s.pending) ? s.pending : [];
+          const key = next.map((r) => r.id).join("|");
+          if (key !== lastKey) {
+            lastKey = key;
+            setRows(next);
+          }
         },
         () => {},
       );
-    void load();
-    const timer = setInterval(load, 1000);
+    };
+    load();
+    const timer = setInterval(load, 5000);
     return () => {
       live = false;
       clearInterval(timer);

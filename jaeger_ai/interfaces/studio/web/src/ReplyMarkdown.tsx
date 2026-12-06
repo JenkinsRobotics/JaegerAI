@@ -1,5 +1,5 @@
 // Adapted from JaegerAI Nexus 822a3437; Apache-2.0. No raw model HTML is executed.
-import { createElement, Fragment, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
+import { createElement, Fragment, memo, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { createMarkdownStream } from './vendor/patchmark/stream';
 import type { BlockKind, InlineNode } from './vendor/patchmark/types';
 
@@ -147,7 +147,7 @@ function block(node: BlockKind, streaming: boolean): ReactNode {
 }
 
 // Keep the streaming parser without injecting untrusted model HTML.
-export function ReplyMarkdown({ text, streaming }: { text: string; streaming: boolean }) {
+export const ReplyMarkdown = memo(function ReplyMarkdown({ text, streaming }: { text: string; streaming: boolean }) {
   const frame = useMemo(() => createMarkdownStream({ heal: streaming }).update(text, { streaming }), [text, streaming]);
   return <div className="reply-markdown">{frame.blocks.map(item => <Fragment key={item.id}>{block(item.kind, streaming)}</Fragment>)}</div>;
-}
+});
