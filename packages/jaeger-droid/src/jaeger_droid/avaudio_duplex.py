@@ -116,6 +116,25 @@ def list_coreaudio_devices() -> dict[str, Any]:
         return {"ok": False, "error": str(exc), "devices": []}
 
 
+def find_internal_speaker_device(devices_info: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """Return the built-in Mac internal speaker Core Audio device (without touching system defaults)."""
+    info = devices_info if isinstance(devices_info, dict) else list_coreaudio_devices()
+    devices = info.get("devices") if isinstance(info, dict) else None
+    if not isinstance(devices, list):
+        return None
+    bltn_outputs = [
+        d for d in devices
+        if isinstance(d, dict)
+        and d.get("has_output")
+        and not d.get("is_virtual")
+        and str(d.get("transport") or "").strip().lower() == "bltn"
+    ]
+    for d in bltn_outputs:
+        if "speaker" in str(d.get("name") or "").lower():
+            return d
+    return bltn_outputs[0] if bltn_outputs else None
+
+
 def avaudio_available() -> bool:
     try:
         import AVFoundation  # type: ignore  # noqa: F401
@@ -367,6 +386,7 @@ class NativeFullDuplexAudio:
         playback_rate: int = 24000,
         block_ms: int = 20,
         voice_processing: bool = True,
+        prefer_internal_speakers: bool = True,
         input_device_id: int | None = None,
         output_device_id: int | None = None,
         barge_in_ms: int = 200,
@@ -389,10 +409,20 @@ class NativeFullDuplexAudio:
         self.block_ms = int(block_ms)
         self.block_samples = max(160, int(self.sample_rate * self.block_ms / 1000))
         self.voice_processing = bool(voice_processing)
+        env_internal = (os.environ.get("JAEGER_DUPLEX_PREFER_INTERNAL_SPEAKERS") or "").strip().lower()
+        if env_internal in ("0", "false", "no", "off"):
+            self.prefer_internal_speakers = False
+        elif env_internal in ("1", "true", "yes", "on"):
+            self.prefer_internal_speakers = True
+        else:
+            self.prefer_internal_speakers = bool(prefer_internal_speakers)
         self.input_device_id = input_device_id
         self.output_device_id = output_device_id
         self._selected_device_ids: dict[str, int] = {}
         self._device_route_modes: dict[str, str] = {}
+        self._output_device_name = ""
+        self._split_audio_routing = False
+        self._other_audio_ducking = "off"
         self._aec_error = ""
         self.barge_in_ms = int(barge_in_ms)
         self.tts_start_grace_s = float(tts_start_grace_ms) / 1000.0
@@ -423,6 +453,7 @@ class NativeFullDuplexAudio:
 
         self._lock = threading.Lock()
         self._engine: Any = None
+        self._play_engine: Any = None
         self._player: Any = None
         self._play_fmt: Any = None
         self._hw_rate: float = 48000.0
@@ -483,17 +514,117 @@ class NativeFullDuplexAudio:
             return self._playing or self._queued_buffers > 0
 
     def start(self) -> dict[str, Any]:
-        """Start unified AVAudioEngine with Apple Voice Processing AEC + player node."""
+        """Start full-duplex audio, routing Jaeger's voice to Mac internal speakers without ducking other audio."""
         if self._running:
             return {"ok": True, "already_running": True, **self.status()}
         self._selected_device_ids.clear()
         self._device_route_modes.clear()
+        self._output_device_name = ""
+        self._split_audio_routing = False
+        self._other_audio_ducking = "off"
         self._aec_error = ""
         try:
             import AVFoundation as av  # type: ignore
         except ImportError as exc:
             self.last_error = str(exc)
             raise RuntimeError("Native full-duplex requires pyobjc-framework-AVFoundation") from exc
+
+        # Resolve target output device: explicit override > built-in Mac internal speakers > system default.
+        target_out_id = self.output_device_id
+        if target_out_id is None and self.prefer_internal_speakers:
+            internal_spk = find_internal_speaker_device()
+            if internal_spk is not None and internal_spk.get("id"):
+                target_out_id = int(internal_spk["id"])
+                self._output_device_name = str(internal_spk.get("name") or "Internal Speakers")
+
+        sys_default_out = _default_coreaudio_device("output")
+        # When Jaeger's output device (e.g. Mac Studio Speakers) differs from system default output
+        # (e.g. LG UltraFine monitor playing Safari/YouTube), use split dual AVAudioEngines so:
+        #   1. Jaeger's voice ALWAYS plays from Mac internal speakers without mutating system default.
+        #   2. Mic capture reads cleanly from the real input device (e.g. Insta360 Link 2) with ZERO
+        #      macOS VoiceProcessingIO volume ducking on Safari / external monitor audio.
+        use_split = bool(target_out_id is not None and sys_default_out is not None and target_out_id != sys_default_out)
+
+        def _tap_block(buffer: Any, _when: Any) -> None:
+            try:
+                self._on_input_buffer(buffer)
+            except Exception as exc:  # noqa: BLE001
+                print(f"[avaudio-duplex] input tap error: {exc}", file=sys.stderr)
+
+        if use_split and target_out_id is not None:
+            try:
+                eng_in = av.AVAudioEngine.alloc().init()
+                in_node = eng_in.inputNode()
+                if self.input_device_id is not None and _default_coreaudio_device("input") != self.input_device_id:
+                    in_node.AUAudioUnit().setDeviceID_error_(self.input_device_id, None)
+                    self._selected_device_ids["input"] = self.input_device_id
+                    self._device_route_modes["input"] = "explicit_audio_unit"
+                else:
+                    def_in = _default_coreaudio_device("input")
+                    if def_in:
+                        self._selected_device_ids["input"] = def_in
+                        self._device_route_modes["input"] = "verified_system_default"
+                hw_fmt = in_node.inputFormatForBus_(0)
+                if hw_fmt is None or float(hw_fmt.sampleRate()) <= 0.0:
+                    hw_fmt = in_node.outputFormatForBus_(0)
+                if hw_fmt is None or float(hw_fmt.sampleRate()) <= 0.0:
+                    raise RuntimeError("AVAudioEngine reports no active input device")
+                self._hw_rate = float(hw_fmt.sampleRate())
+                self._hw_channels = max(1, int(hw_fmt.channelCount()))
+                in_node.installTapOnBus_bufferSize_format_block_(0, self.block_samples, hw_fmt, _tap_block)
+                eng_in.prepare()
+                ok_in, err_in = eng_in.startAndReturnError_(None)
+                if not ok_in:
+                    raise RuntimeError(f"Capture engine start failed: {err_in}")
+
+                eng_out = av.AVAudioEngine.alloc().init()
+                out_node = eng_out.outputNode()
+                pl = av.AVAudioPlayerNode.alloc().init()
+                p_fmt = av.AVAudioFormat.alloc().initWithCommonFormat_sampleRate_channels_interleaved_(
+                    av.AVAudioPCMFormatFloat32,
+                    float(self.playback_rate),
+                    1,
+                    False,
+                )
+                eng_out.attachNode_(pl)
+                eng_out.connect_to_format_(pl, eng_out.mainMixerNode(), p_fmt)
+                res_dev = out_node.AUAudioUnit().setDeviceID_error_(target_out_id, None)
+                ok_dev = res_dev[0] if isinstance(res_dev, tuple) else bool(res_dev)
+                if not ok_dev or int(out_node.AUAudioUnit().deviceID()) != target_out_id:
+                    raise RuntimeError(f"Could not route output to internal speakers ({target_out_id})")
+                eng_out.prepare()
+                ok_out, err_out = eng_out.startAndReturnError_(None)
+                if not ok_out:
+                    raise RuntimeError(f"Internal-speaker playback engine start failed: {err_out}")
+                pl.play()
+
+                self._selected_device_ids["output"] = target_out_id
+                self._device_route_modes["output"] = "internal_speaker_split"
+                self._engine = eng_in
+                self._play_engine = eng_out
+                self._player = pl
+                self._play_fmt = p_fmt
+                self._vp_active = False
+                self._split_audio_routing = True
+                self._other_audio_ducking = "off"
+                self._stop_ev.clear()
+                self._running = True
+                self._vad_state = "listening"
+                self.last_error = ""
+                self._play_worker = threading.Thread(target=self._playback_loop, name="jaeger-duplex-play", daemon=True)
+                self._play_worker.start()
+                return {"ok": True, **self.status()}
+            except Exception as split_exc:  # noqa: BLE001
+                self._aec_error = f"split routing fallback: {split_exc}"
+                try:
+                    eng_in.inputNode().removeTapOnBus_(0)
+                    eng_in.stop()
+                except Exception:  # noqa: BLE001
+                    pass
+                try:
+                    eng_out.stop()
+                except Exception:  # noqa: BLE001
+                    pass
 
         def _build_engine(*, enable_vp: bool) -> tuple[Any, Any, Any, Any, Any, bool]:
             eng = av.AVAudioEngine.alloc().init()
@@ -502,7 +633,7 @@ class NativeFullDuplexAudio:
             selected = {}
             route_modes = {}
             for label, node, device in (("input", in_node, self.input_device_id),
-                                        ("output", out_node, self.output_device_id)):
+                                        ("output", out_node, target_out_id)):
                 if device is not None:
                     # With separate physical defaults AVAudioEngine may expose a
                     # private aggregate ID, not either underlying physical ID.
@@ -541,6 +672,15 @@ class NativeFullDuplexAudio:
                         self._aec_error = str(res_in[1] if isinstance(res_in, tuple) and len(res_in) > 1 else "Voice Processing unavailable")
                     else:
                         self._aec_error = ""
+                        # Prevent macOS VoiceProcessingIO from aggressively ducking Safari/media volume
+                        try:
+                            if hasattr(in_node, "setVoiceProcessingOtherAudioDuckingConfiguration_") and hasattr(av, "AVAudioVoiceProcessingOtherAudioDuckingConfiguration"):
+                                min_lvl = getattr(av, "AVAudioVoiceProcessingOtherAudioDuckingLevelMin", 10)
+                                cfg = av.AVAudioVoiceProcessingOtherAudioDuckingConfiguration(False, min_lvl)
+                                in_node.setVoiceProcessingOtherAudioDuckingConfiguration_(cfg)
+                                self._other_audio_ducking = "min"
+                        except Exception:  # noqa: BLE001
+                            pass
                 except Exception as exc:  # noqa: BLE001
                     self._aec_error = str(exc)
                     print(f"[avaudio-duplex] voice processing unavailable: {exc}", file=sys.stderr)
@@ -561,12 +701,6 @@ class NativeFullDuplexAudio:
             if tap_fmt is None or float(tap_fmt.sampleRate()) <= 0.0:
                 raise RuntimeError("AVAudioEngine reports no active input device")
             return eng, in_node, pl, p_fmt, tap_fmt, vp_ok_local
-
-        def _tap_block(buffer: Any, _when: Any) -> None:
-            try:
-                self._on_input_buffer(buffer)
-            except Exception as exc:  # noqa: BLE001
-                print(f"[avaudio-duplex] input tap error: {exc}", file=sys.stderr)
 
         engine = input_node = player = play_fmt = hw_fmt = None
         vp_ok = False
@@ -632,6 +766,8 @@ class NativeFullDuplexAudio:
         try:
             if self._player is not None:
                 self._player.stop()
+            if self._play_engine is not None:
+                self._play_engine.stop()
             if self._engine is not None:
                 self._engine.inputNode().removeTapOnBus_(0)
                 self._engine.stop()
@@ -639,9 +775,11 @@ class NativeFullDuplexAudio:
             print(f"[avaudio-duplex] stop warning: {exc}", file=sys.stderr)
         finally:
             self._engine = None
+            self._play_engine = None
             self._player = None
             self._play_fmt = None
             self._vp_active = False
+            self._split_audio_routing = False
 
     def play_pcm16(self, pcm_bytes: bytes, *, sample_rate: int = 24000) -> None:
         """Queue signed 16-bit mono PCM for immediate non-blocking AVAudioPlayerNode playback."""
@@ -941,6 +1079,9 @@ class NativeFullDuplexAudio:
             "available": avaudio_available(),
             "running": self._running,
             "voice_processing_aec": self._vp_active,
+            "split_audio_routing": self._split_audio_routing,
+            "output_device_name": self._output_device_name,
+            "other_audio_ducking": self._other_audio_ducking,
             "selected_device_ids": dict(self._selected_device_ids),
             "device_route_modes": dict(self._device_route_modes),
             "aec_error": self._aec_error,
@@ -970,5 +1111,6 @@ __all__ = [
     "OwnVoiceGuard",
     "SpeechActivityClassifier",
     "avaudio_available",
+    "find_internal_speaker_device",
     "list_coreaudio_devices",
 ]

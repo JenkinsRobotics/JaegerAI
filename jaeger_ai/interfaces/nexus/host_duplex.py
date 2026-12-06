@@ -16,9 +16,11 @@ import base64
 import os
 import queue
 import re
+import subprocess
+import sys
 import threading
 import time
-from typing import Any
+from typing import Any, Callable
 
 from jaeger_droid import CrossSensorSurpriseGate, NativeFullDuplexAudio, OwnVoiceGuard
 
@@ -88,6 +90,121 @@ def _extract_clauses(buf: str, *, min_chars: int = 24, first_clause: bool = Fals
     return ready, rest
 
 
+class InterferenceDuckingGuard:
+    """Never lowers external/Safari output volume unless repeated mic interference is detected.
+
+    When >= 2 room-bleed/interference hits occur inside ``window_s``, trims macOS system output
+    volume moderately (preserving the exact prior level) and automatically restores it after
+    ``restore_after_s`` of clean audio or immediately on ``restore()`` (sleep/stop/E-Stop).
+    """
+
+    def __init__(
+        self,
+        *,
+        trigger_hits: int = 2,
+        window_s: float = 15.0,
+        duck_factor: float = 0.72,
+        restore_after_s: float = 10.0,
+        get_volume: Callable[[], int | None] | None = None,
+        set_volume: Callable[[int], None] | None = None,
+    ) -> None:
+        self._lock = threading.Lock()
+        self._trigger_hits = max(1, int(trigger_hits))
+        self._window_s = float(window_s)
+        self._duck_factor = min(0.95, max(0.35, float(duck_factor)))
+        self._restore_after_s = float(restore_after_s)
+        self._get_volume = get_volume or self._macos_get_volume
+        self._set_volume = set_volume or self._macos_set_volume
+        self._hits: list[float] = []
+        self._saved_volume: int | None = None
+        self._ducked = False
+        self._ducked_until = 0.0
+        self.duck_events = 0
+
+    @staticmethod
+    def _macos_get_volume() -> int | None:
+        if sys.platform != "darwin":
+            return None
+        try:
+            r = subprocess.run(
+                ["/usr/bin/osascript", "-e", "output volume of (get volume settings)"],
+                capture_output=True, text=True, timeout=1.5,
+            )
+            if r.returncode == 0 and r.stdout.strip().isdigit():
+                return int(r.stdout.strip())
+        except Exception:  # noqa: BLE001
+            pass
+        return None
+
+    @staticmethod
+    def _macos_set_volume(vol: int) -> None:
+        if sys.platform != "darwin":
+            return
+        clamped = max(0, min(100, int(vol)))
+        try:
+            subprocess.run(
+                ["/usr/bin/osascript", "-e", f"set volume output volume {clamped}"],
+                capture_output=True, text=True, timeout=1.5,
+            )
+        except Exception:  # noqa: BLE001
+            pass
+
+    def record_interference(self, *, now: float | None = None) -> bool:
+        ts = time.monotonic() if now is None else float(now)
+        with self._lock:
+            self._hits = [t for t in self._hits if (ts - t) <= self._window_s]
+            self._hits.append(ts)
+            if len(self._hits) < self._trigger_hits:
+                return False
+            self._ducked_until = ts + self._restore_after_s
+            if self._ducked:
+                return True
+            cur = self._get_volume()
+            if cur is None or cur <= 15:
+                return False
+            self._saved_volume = cur
+            target = max(12, int(round(cur * self._duck_factor)))
+            self._set_volume(target)
+            self._ducked = True
+            self.duck_events += 1
+            return True
+
+    def maybe_restore(self, *, now: float | None = None) -> bool:
+        ts = time.monotonic() if now is None else float(now)
+        with self._lock:
+            if not self._ducked or ts < self._ducked_until:
+                return False
+            saved = self._saved_volume
+            self._ducked = False
+            self._saved_volume = None
+            self._hits.clear()
+        if saved is not None:
+            self._set_volume(saved)
+        return True
+
+    def restore(self) -> bool:
+        with self._lock:
+            if not self._ducked:
+                self._hits.clear()
+                return False
+            saved = self._saved_volume
+            self._ducked = False
+            self._saved_volume = None
+            self._hits.clear()
+        if saved is not None:
+            self._set_volume(saved)
+        return True
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "ducked": self._ducked,
+                "saved_volume": self._saved_volume,
+                "duck_events": self.duck_events,
+                "recent_hits": len(self._hits),
+            }
+
+
 class HostFullDuplexController:
     """Runs native Apple AVAudioEngine full-duplex voice in the same Nexus conversation."""
 
@@ -96,8 +213,10 @@ class HostFullDuplexController:
         self._lock = threading.Lock()
         self.surprise_gate = CrossSensorSurpriseGate()
         self.own_voice_guard = OwnVoiceGuard()
+        self.interference_ducking = InterferenceDuckingGuard()
         self._audio = NativeFullDuplexAudio(
             voice_processing=True,
+            prefer_internal_speakers=True,
             input_device_id=int(os.environ["JAEGER_DUPLEX_INPUT_DEVICE_ID"]) if os.environ.get("JAEGER_DUPLEX_INPUT_DEVICE_ID") else None,
             output_device_id=int(os.environ["JAEGER_DUPLEX_OUTPUT_DEVICE_ID"]) if os.environ.get("JAEGER_DUPLEX_OUTPUT_DEVICE_ID") else None,
             barge_in_ms=200,
@@ -183,6 +302,7 @@ class HostFullDuplexController:
             self._stt_revision += 1
             self._stt_ready.notify()
         self._audio.stop()
+        self.interference_ducking.restore()
         if self._sub_queue is not None:
             try:
                 self._screen.bridge.unlisten(self._sub_queue)
@@ -348,8 +468,10 @@ class HostFullDuplexController:
             st, chk = self._screen.bridge.gw.call("POST", "/v1/watch/room-check", {"text": heard}, timeout=2.0)
             if st == 200 and isinstance(chk, dict) and chk.get("accepted") is False:
                 self.media_bleed_drops += 1
+                self.interference_ducking.record_interference()
                 self._screen.live_metrics.record("room_bleed_filtered", text=heard[:120], overlap=chk.get("overlap_ratio"))
                 return
+            self.interference_ducking.maybe_restore()
             if self._stop_ev.is_set():
                 return
             gen = self._screen.cancel_scope.new_response()
@@ -376,6 +498,7 @@ class HostFullDuplexController:
             try:
                 ev = q.get(timeout=0.15)
             except queue.Empty:
+                self.interference_ducking.maybe_restore()
                 continue
             if not isinstance(ev, dict):
                 continue
@@ -453,6 +576,7 @@ class HostFullDuplexController:
         return {
             "audio": self._audio.status(),
             "own_voice_guard": self.own_voice_guard.snapshot(),
+            "interference_ducking": self.interference_ducking.snapshot(),
             "own_voice_drops": self.own_voice_drops,
             "media_bleed_drops": self.media_bleed_drops,
             "clauses_spoken": self.clauses_spoken,

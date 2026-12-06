@@ -279,3 +279,45 @@ def test_gateway_coordinator_voice_mode_and_interrupt_abort(tmp_path) -> None:
         assert all(c["voice_mode"] is True for c in seen_contexts)
     finally:
         coord.close()
+
+
+def test_internal_speaker_selection_and_interference_only_ducking() -> None:
+    from jaeger_droid.avaudio_duplex import find_internal_speaker_device
+    from jaeger_ai.interfaces.nexus.host_duplex import InterferenceDuckingGuard
+
+    fake_devices = {
+        "ok": True,
+        "default_input": 98,
+        "default_output": 92,
+        "devices": [
+            {"id": 92, "name": "LG UltraFine Display Audio", "transport": "usb", "is_virtual": False, "has_output": True},
+            {"id": 86, "name": "Mac Studio Speakers", "transport": "bltn", "is_virtual": False, "has_output": True},
+            {"id": 64, "name": "Jump Desktop Audio", "transport": "virt", "is_virtual": True, "has_output": True},
+        ],
+    }
+    picked = find_internal_speaker_device(fake_devices)
+    assert picked is not None
+    assert picked["id"] == 86
+    assert picked["name"] == "Mac Studio Speakers"
+
+    vol_state = {"vol": 60}
+    guard = InterferenceDuckingGuard(
+        trigger_hits=2,
+        window_s=15.0,
+        duck_factor=0.7,
+        restore_after_s=10.0,
+        get_volume=lambda: vol_state["vol"],
+        set_volume=lambda v: vol_state.__setitem__("vol", v),
+    )
+    # Single stray hit must NOT lower external volume
+    assert guard.record_interference(now=100.0) is False
+    assert vol_state["vol"] == 60
+    # Repeated interference ducks moderately and remembers exact prior volume
+    assert guard.record_interference(now=104.0) is True
+    assert vol_state["vol"] == 42
+    assert guard.snapshot()["ducked"] is True
+    # Restores exact original volume once interference clears
+    assert guard.maybe_restore(now=110.0) is False
+    assert guard.maybe_restore(now=115.0) is True
+    assert vol_state["vol"] == 60
+    assert guard.snapshot()["ducked"] is False
