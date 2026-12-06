@@ -7462,6 +7462,17 @@ class ModularGatewayRuntime:
                         "url": raw,
                         "error": (proc.stderr or proc.stdout or f"open exited with {proc.returncode}").strip(),
                     }
+                # Ensure Safari comes cleanly to front (no screen-capture / accessibility prompt) so media playback can start
+                if target == "safari":
+                    try:
+                        subprocess.run(
+                            ["/usr/bin/osascript", "-e", 'tell application "Safari" to activate'],
+                            capture_output=True,
+                            text=True,
+                            timeout=3,
+                        )
+                    except Exception:  # noqa: BLE001
+                        pass
                 return {
                     "ok": True,
                     "opened_in": target,
@@ -9331,7 +9342,7 @@ class ModularGatewayRuntime:
                 "When asked to turn Droid mode on/off, wake Droid, go to sleep, turn yourself off, stand down, shut down for the night, or park the camera, you MUST call `droid_act(action='sleep')` (or `'wake'`) — NEVER just say you went quiet or turned off without calling `droid_act(action='sleep')`. Note that `droid_act(action='sleep')` shuts down the mic, camera, vision, watch-along audio, headlights lamp, and heavy models so only the Stream Deck Wake trigger remains active. "
                 "Whenever you generate, render, download, or fetch a video, picture, or audio file to show the owner (including Aether-Video / ComfyUI renders copied from RackPC001), call `send_chat_media(path=..., caption=...)` so it renders and plays inline directly in chat on both Mac and iPhone. "
                 "Browser & macOS Seatbelt truth: Your `shell` tool runs inside macOS Seatbelt, which intentionally blocks LaunchServices/GUI launches (`open -a Safari`, `osascript`, launching `.app` binaries) and outbound shell network. NEVER conclude that Safari or macOS is broken because `shell` blocks them! "
-                "Whenever the user asks to open a URL, play a YouTube video/song, or view a page, call `open_in_browser(url=..., target='sidebar')` to open it directly inside Jaeger AI's right-sidebar browser (with native YouTube playback), OR `open_in_browser(url=..., target='safari')` when they ask for system Safari. "
+                "Whenever the user asks to open a URL, play a YouTube video/music, or view a page on their computer, call `open_in_browser(url=..., target='safari')` so it opens directly in desktop Safari (or `target='sidebar'` only when they explicitly ask for the sidebar). When asked to play music or a YouTube stream (e.g. lo-fi), pass a direct `youtube.com/watch?v=...` URL on the first call rather than a search results page. Never claim a YouTube video is playing until the direct watch URL has opened in Safari. "
                 "For any other command that genuinely needs host network, GUI app control, brew, or git push outside the workspace sandbox, pass `unsandboxed: true` with a short `reason` to `shell` — Jaeger will present a 1-click owner approval card (just like Codex/VS Code) instead of failing silently inside Seatbelt. "
                 "For YouTube audiovisual analysis, resolve a playlist's latest addition with youtube_latest_playlist_video, then call youtube_watch_video on the exact video for joint audio and motion (use youtube_analyze_video only when sampled evidence is expressly wanted). "
                 "State exact capture coverage with timestamps, stop on deterministic access errors unless an authorized local copy exists, and never substitute metadata for audiovisual evidence."

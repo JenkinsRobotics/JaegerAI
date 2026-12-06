@@ -125,7 +125,12 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
   };
 
   const bottom = useRef<HTMLDivElement>(null);
+  const liveStartRef = useRef<HTMLDivElement>(null);
   const messagesRef = useRef<HTMLDivElement>(null);
+  const studioActiveReqRef = useRef<string>("");
+  const foldBySessionRef = useRef<Map<string, number>>(new Map());
+  const [foldTurnId, setFoldTurnId] = useState<number>(0);
+  const scrolledFoldRef = useRef<string>("");
   const act = async (fn: () => Promise<unknown>, message = "") => {
     setError("");
     setNotice("");
@@ -148,6 +153,12 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
       setImages(imagesBySession.current.get(session) ?? []);
       setDraft(drafts.current.get(session) ?? initialDraft);
       setPending(null); setEditing(false); setChatMenu(""); setError(""); setNotice("");
+      setFoldTurnId(foldBySessionRef.current.get(session) ?? 0);
+    }
+    if (value.history.length > 0 && !foldBySessionRef.current.has(session)) {
+      const latestId = value.history[value.history.length - 1].id;
+      foldBySessionRef.current.set(session, latestId);
+      setFoldTurnId(latestId);
     }
     setState(value.state); setHistory(value.history);
     setFeed(value.activity); setConversations(value.conversations);
@@ -182,8 +193,11 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
         return;
       }
       if (e.session && e.session !== sessionRef.current) { void refresh(); return; }
-      if (e.event === "user")
-        setPending({ id: e.request_id || e.data?.request_id || "", user: e.text, answer: "" });
+      if (e.event === "user") {
+        const rid = e.request_id || e.data?.request_id || "";
+        if (rid) studioActiveReqRef.current = rid;
+        setPending({ id: rid, user: e.text, answer: "" });
+      }
       if (e.event === "delta")
         setPending((p) => (p ? { ...p, answer: p.answer + e.text } : p));
       if (e.event === "assistant")
@@ -193,6 +207,7 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
       if (e.event === "settings" || e.event === "appearance") void api<Settings>("/api/settings").then(setSettings).catch(() => { });
       if (e.event === "done") {
         const doneId = e.request_id || e.data?.request_id;
+        if (!doneId || studioActiveReqRef.current === doneId) studioActiveReqRef.current = "";
         void refresh()
           .then(() =>
             setPending((p) =>
@@ -232,10 +247,58 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
       es.close();
     };
   }, [refresh]);
-  const activeFeedCount = state.status === "working" ? feed.length : 0;
+  // Live Gateway SSE stream: shows voice / Stream Deck / external turns streaming word-by-word in real time
   useEffect(() => {
-    bottom.current?.scrollIntoView?.({ block: "end" });
-  }, [history, pending, activeFeedCount]);
+    const sid = state.session || "";
+    if (!sid.startsWith("gateway-")) return;
+    const gwSid = sid.slice("gateway-".length);
+    if (!gwSid) return;
+    const gwEs = new EventSource(`/v1/sessions/${encodeURIComponent(gwSid)}/events?after_seq=latest`);
+    const parse = (ev: Event) => {
+      try { return JSON.parse((ev as MessageEvent).data || "{}"); } catch { return {}; }
+    };
+    gwEs.addEventListener("run.started", (ev) => {
+      const d = parse(ev);
+      const rid = String(d.request_id || "");
+      if (rid && studioActiveReqRef.current === rid) return;
+      setPending({ id: rid, user: String(d.prompt || ""), answer: "" });
+    });
+    gwEs.addEventListener("text.delta", (ev) => {
+      const d = parse(ev);
+      const rid = String(d.request_id || "");
+      const delta = String(d.delta || "");
+      if (!delta || (rid && studioActiveReqRef.current === rid)) return;
+      setPending((p) => (p ? { ...p, answer: p.answer + delta } : { id: rid, user: "", answer: delta }));
+    });
+    const finish = (ev: Event) => {
+      const d = parse(ev);
+      const rid = String(d.request_id || "");
+      if (rid && studioActiveReqRef.current === rid) return;
+      void refresh()
+        .then(() => setPending((p) => (!rid || p?.id === rid ? null : p)))
+        .catch(() => undefined);
+    };
+    gwEs.addEventListener("run.completed", finish);
+    gwEs.addEventListener("run.cancelled", finish);
+    gwEs.addEventListener("run.failed", finish);
+    return () => { gwEs.close(); };
+  }, [state.session, refresh]);
+
+  const activeFeedCount = state.status === "working" ? feed.length : 0;
+  const hasLiveTurns = history.some((t) => t.id > Math.max(commands.hiddenBefore, foldTurnId));
+  useEffect(() => {
+    const sid = state.session || "";
+    if (!hasLiveTurns && !pending && foldTurnId > 0 && scrolledFoldRef.current !== sid) {
+      scrolledFoldRef.current = sid;
+      requestAnimationFrame(() => {
+        liveStartRef.current?.scrollIntoView?.({ block: "start" });
+      });
+      return;
+    }
+    if (hasLiveTurns || pending || activeFeedCount > 0) {
+      bottom.current?.scrollIntoView?.({ block: "end" });
+    }
+  }, [state.session, history, pending, activeFeedCount, foldTurnId, hasLiveTurns]);
 
   const send = (steer?: boolean) => {
     if(parseCommand(draft)){void commands.run(draft);return;}
@@ -345,70 +408,104 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
               />
             )}
             <div className="messages" ref={messagesRef} role="log" aria-label="Conversation">
-              {!history.length && !pending && (
-                <ChatWelcome />
-              )}
-              {history.filter(t=>t.id>commands.hiddenBefore).map((t) => {
-                const pinId = t.user_message_ids?.[0];
-                const isPinned = Boolean(pinId && checkpoints.current.some(c => c.message_id === pinId && c.pinned));
+              {(() => {
+                const visible = history.filter((t) => t.id > commands.hiddenBefore);
+                const earlier = foldTurnId > 0 ? visible.filter((t) => t.id <= foldTurnId) : [];
+                const current = foldTurnId > 0 ? visible.filter((t) => t.id > foldTurnId) : visible;
+                const renderTurn = (t: Turn) => {
+                  const pinId = t.user_message_ids?.[0];
+                  const isPinned = Boolean(pinId && checkpoints.current.some(c => c.message_id === pinId && c.pinned));
+                  return (
+                    <div key={t.id} id={`studio-turn-${t.id}`} className="exchange">
+                      <div className="msg user">{t.user}</div>
+                      <div className="user-actions">
+                        <MessageActions text={t.user} onEdit={() => { setDraft(t.user); setEditing(true); document.querySelector<HTMLTextAreaElement>('.composer textarea')?.focus(); }} />
+                        {!compact && pinId ? (
+                          <button
+                            className="checkpoint-pin-inline"
+                            type="button"
+                            disabled={checkpoints.busy}
+                            aria-label="Pin checkpoint"
+                            aria-pressed={isPinned}
+                            title={isPinned ? "Unpin checkpoint" : "Keep this turn as a checkpoint"}
+                            onClick={() => void checkpoints.change("pin", pinId)}
+                          >
+                            {isPinned ? "★ Kept" : "☆ Keep"}
+                          </button>
+                        ) : null}
+                      </div>
+                      <InlineActivity events={feed} requestId={t.request_id}/>
+                      <div className="msg assistant">
+                        <ReplyMarkdown text={t.answer || t.error || "Turn ended without a spoken reply."} streaming={false} />
+                        <GatewayMedia items={t.media || []} />
+                        {t.outcome !== "completed" && <small>{t.outcome}</small>}
+                        <MessageActions text={t.answer || t.error || ""} onRead={state.voice && t.answer ? () => api("/api/read", { text: t.answer }) : undefined} />
+                      </div>
+                    </div>
+                  );
+                };
                 return (
-                <div key={t.id} id={`studio-turn-${t.id}`} className="exchange">
-                  <div className="msg user">{t.user}</div>
-                  <div className="user-actions">
-                    <MessageActions text={t.user} onEdit={() => { setDraft(t.user); setEditing(true); document.querySelector<HTMLTextAreaElement>('.composer textarea')?.focus(); }} />
-                    {!compact && pinId ? (
-                      <button
-                        className="checkpoint-pin-inline"
-                        type="button"
-                        disabled={checkpoints.busy}
-                        aria-label="Pin checkpoint"
-                        aria-pressed={isPinned}
-                        title={isPinned ? "Unpin checkpoint" : "Keep this turn as a checkpoint"}
-                        onClick={() => void checkpoints.change("pin", pinId)}
-                      >
-                        {isPinned ? "★ Kept" : "☆ Keep"}
-                      </button>
-                    ) : null}
-                  </div>
-                  <InlineActivity events={feed} requestId={t.request_id}/>
-                  <div className="msg assistant">
-                    <ReplyMarkdown text={t.answer || t.error || "Turn ended without a spoken reply."} streaming={false} />
-                    <GatewayMedia items={t.media || []} />
-                    {t.outcome !== "completed" && <small>{t.outcome}</small>}
-                    <MessageActions text={t.answer || t.error || ""} onRead={state.voice && t.answer ? () => api("/api/read", { text: t.answer }) : undefined} />
-                  </div>
-                </div>
+                  <>
+                    {earlier.map(renderTurn)}
+                    <div
+                      ref={liveStartRef}
+                      className="live-session-fold"
+                      style={{
+                        minHeight: earlier.length ? "calc(100% - 8px)" : undefined,
+                        display: "flex",
+                        flexDirection: "column",
+                        justifyContent: current.length === 0 && !pending ? "space-between" : "flex-start",
+                      }}
+                    >
+                      {earlier.length > 0 ? (
+                        <div
+                          style={{
+                            textAlign: "center",
+                            padding: "6px 0 12px",
+                            fontSize: 11,
+                            color: "var(--aether-color-text-dim)",
+                            opacity: 0.72,
+                            userSelect: "none",
+                          }}
+                        >
+                          ↑ Scroll up for earlier history ({earlier.length} turns)
+                        </div>
+                      ) : null}
+                      {current.length === 0 && !pending ? <ChatWelcome /> : null}
+                      {current.map(renderTurn)}
+                      {pending && (
+                        <div className="exchange">
+                          {pending.user ? <div className="msg user">{pending.user}</div> : null}
+                          <div className="msg assistant">
+                            <StudioLiveWorkCard
+                              state={state}
+                              events={feed}
+                              requestId={pending.id || state.current_request}
+                              hasAnswer={Boolean(pending.answer)}
+                              onDetails={() => { setActivityVisible(true); localStorage.setItem('agent-activity-visible', '1'); }}
+                            />
+                            {pending.answer && <ReplyMarkdown text={pending.answer} streaming />}
+                          </div>
+                        </div>
+                      )}
+                      {!pending && state.status === "working" && (
+                        <div className="exchange">
+                          <div className="msg assistant">
+                            <StudioLiveWorkCard
+                              state={state}
+                              events={feed}
+                              requestId={state.current_request}
+                              hasAnswer={false}
+                              onDetails={() => { setActivityVisible(true); localStorage.setItem('agent-activity-visible', '1'); }}
+                            />
+                          </div>
+                        </div>
+                      )}
+                      <div ref={bottom} />
+                    </div>
+                  </>
                 );
-              })}
-              {pending && (
-                <div className="exchange">
-                  <div className="msg user">{pending.user}</div>
-                  <div className="msg assistant">
-                    <StudioLiveWorkCard
-                      state={state}
-                      events={feed}
-                      requestId={pending.id || state.current_request}
-                      hasAnswer={Boolean(pending.answer)}
-                      onDetails={() => { setActivityVisible(true); localStorage.setItem('agent-activity-visible', '1'); }}
-                    />
-                    {pending.answer && <ReplyMarkdown text={pending.answer} streaming />}
-                  </div>
-                </div>
-              )}
-              {!pending && state.status === "working" && (
-                <div className="exchange">
-                  <div className="msg assistant">
-                    <StudioLiveWorkCard
-                      state={state}
-                      events={feed}
-                      requestId={state.current_request}
-                      hasAnswer={false}
-                      onDetails={() => { setActivityVisible(true); localStorage.setItem('agent-activity-visible', '1'); }}
-                    />
-                  </div>
-                </div>
-              )}
-              <div ref={bottom} />
+              })()}
             </div>
           </div>
           <CommandResult result={commands.result} busy={commands.busy} onAction={commands.action} onClose={commands.dismiss}/>

@@ -103,7 +103,7 @@ class AIOperator(Operator):
             self.store.update_conversation(key, name=session.get("title") or "Gateway conversation")
             self.session_map.mapping[key] = sid
         self.session_map.save()
-        if MAIN_CHAT_KEY in self.session_map.mapping and self.session not in self.session_map.mapping:
+        if MAIN_CHAT_KEY in self.session_map.mapping:
             try:
                 self.select_conversation(MAIN_CHAT_KEY)
             except Exception:  # noqa: BLE001

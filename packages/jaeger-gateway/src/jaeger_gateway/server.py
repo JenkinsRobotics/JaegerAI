@@ -1217,9 +1217,10 @@ def create_gateway_app(
             return guard
         if store.get_session(sid) is None:
             return web.json_response({"ok": False, "error": "session not found"}, status=404)
-        last_id_raw = request.headers.get("Last-Event-ID") or request.query.get("after_seq") or "0"
+        last_id_raw = (request.headers.get("Last-Event-ID") or request.query.get("after_seq") or "0").strip()
+        live_tail = last_id_raw.lower() == "latest"
         try:
-            after_seq = max(0, int(last_id_raw))
+            after_seq = 0 if live_tail else max(0, int(last_id_raw))
         except ValueError:
             after_seq = 0
         once = request.query.get("once") in ("1", "true", "yes")
@@ -1235,13 +1236,14 @@ def create_gateway_app(
         )
         await resp.prepare(request)
         items = hub.replay_after(sid, after_seq=after_seq)
-        for ev in items:
-            frame = format_sse(event=ev["event"], data=ev["payload"], seq=ev["seq"])
-            await resp.write(frame.encode("utf-8"))
+        cursor = items[-1]["seq"] if items else after_seq
+        if not live_tail:
+            for ev in items:
+                frame = format_sse(event=ev["event"], data=ev["payload"], seq=ev["seq"])
+                await resp.write(frame.encode("utf-8"))
         if once:
             await resp.write_eof()
             return resp
-        cursor = items[-1]["seq"] if items else after_seq
         try:
             while True:
                 nxt = await asyncio.to_thread(hub.wait_for_events, sid, cursor, timeout=10.0)
