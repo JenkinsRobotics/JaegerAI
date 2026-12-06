@@ -23,38 +23,65 @@ def turns(records, session):
     return result
 
 
+def _compact_row(row):
+    if not isinstance(row, dict):
+        return row
+    meta = row.get('metadata') if isinstance(row.get('metadata'), dict) else {}
+    compact_meta = {}
+    if meta.get('request_id'):
+        compact_meta['request_id'] = meta['request_id']
+    if meta.get('verdict'):
+        compact_meta['verdict'] = meta['verdict']
+    if meta.get('media'):
+        compact_meta['media'] = meta['media']
+    return {
+        'id': row['id'],
+        'role': row.get('role', ''),
+        'content': row.get('content', ''),
+        'created_at': row.get('created_at', 0),
+        'metadata': compact_meta,
+    }
+
+
 class GatewayHistory:
-    def __init__(self, gateway):
+    def __init__(self, gateway, *, max_initial_pages: int = 3, max_cached_rows: int = 240):
         self.gateway, self.cache = gateway, OrderedDict()
+        self.max_initial_pages = max(1, int(max_initial_pages))
+        self.max_cached_rows = max(60, int(max_cached_rows))
         self.lock = threading.RLock()
 
     def read(self, sid):
         path = '/v1/sessions/' + quote(sid, safe='') + '/messages'
         with self.lock:
-            previous = self.cache.get(sid)
-            if previous:
-                records = list(previous)
-                while True:
-                    page = self.gateway.call('GET', path + '?page=latest&after_id=' + str(records[-1]['id']))
-                    fresh = page.get('messages', [])
-                    if not fresh:
-                        break
-                    last = records[-1]['id']
-                    records += [row for row in fresh if row['id'] > last]
-                    if records[-1]['id'] == last or len(fresh) < 60:
-                        break
-            else:
-                page = self.gateway.call('GET', path + '?page=latest')
-                records = page.get('messages', [])
-                while page.get('has_older') and records:
-                    before = records[0]['id']
-                    page = self.gateway.call('GET', path + '?page=latest&before_id=' + str(before))
-                    older = [row for row in page.get('messages', []) if row['id'] < before]
-                    if not older:
-                        break
-                    records = older + records
+            previous = list(self.cache.get(sid) or [])
+        if previous:
+            records = previous
+            for _ in range(4):
+                page = self.gateway.call('GET', path + '?page=latest&after_id=' + str(records[-1]['id']))
+                fresh = [_compact_row(r) for r in (page.get('messages') or [])]
+                if not fresh:
+                    break
+                last = records[-1]['id']
+                records += [row for row in fresh if row['id'] > last]
+                if records[-1]['id'] == last or len(fresh) < 60:
+                    break
+        else:
+            page = self.gateway.call('GET', path + '?page=latest')
+            records = [_compact_row(r) for r in (page.get('messages') or [])]
+            pages_fetched = 1
+            while page.get('has_older') and records and pages_fetched < self.max_initial_pages:
+                before = records[0]['id']
+                page = self.gateway.call('GET', path + '?page=latest&before_id=' + str(before))
+                older = [_compact_row(row) for row in (page.get('messages') or []) if row['id'] < before]
+                if not older:
+                    break
+                records = older + records
+                pages_fetched += 1
+        if len(records) > self.max_cached_rows:
+            records = records[-self.max_cached_rows:]
+        with self.lock:
             self.cache[sid] = records
             self.cache.move_to_end(sid)
             while len(self.cache) > 3:
                 self.cache.popitem(last=False)
-            return records
+            return list(records)

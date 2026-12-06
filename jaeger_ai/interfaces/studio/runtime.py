@@ -129,8 +129,17 @@ class GatewayRuntime:
                 if self.closed.is_set() or cancelled.is_set():
                     result = TurnResult(outcome="interrupted")
                     return result
-                self.gateway.call("POST", path + "/runs", payload)
                 self.active[session_key] = (session, request_id)
+            # Never hold self.lock across network I/O so stop(), steer(), and status polling stay non-blocking.
+            self.gateway.call("POST", path + "/runs", payload)
+            if self.closed.is_set() or cancelled.is_set():
+                try:
+                    self.gateway.call("POST", f"/v1/sessions/{quote(session, safe='')}/cancel",
+                                      {"reason": "Stopped by owner in Jaeger AI"}, timeout=3)
+                except (GatewayError, OSError):
+                    pass
+                result = TurnResult(outcome="interrupted")
+                return result
             cursor, failures, checked = 0, 0, time.monotonic()
             while not self.closed.is_set():
                 try:
@@ -244,15 +253,16 @@ class GatewayRuntime:
     def steer_with_receipt(self, text, *, session_key, on_applied=None):
         with self.lock:
             active = self.active.get(session_key)
-            if not active:
-                return False
-            result = self.gateway.call("POST", f"/v1/sessions/{quote(active[0], safe='')}/steer",
-                                       {"prompt": text, "existing_only": True})
-            receipt = result.get("receipt_id")
-            if result.get("steered") and receipt:
-                self.receipts[receipt] = on_applied
-                return True
+        if not active:
             return False
+        result = self.gateway.call("POST", f"/v1/sessions/{quote(active[0], safe='')}/steer",
+                                   {"prompt": text, "existing_only": True}, timeout=5)
+        receipt = result.get("receipt_id")
+        if result.get("steered") and receipt:
+            with self.lock:
+                self.receipts[receipt] = on_applied
+            return True
+        return False
 
     def interrupt(self, *, session_key):
         with self.lock:
@@ -260,9 +270,12 @@ class GatewayRuntime:
             if cancelled:
                 cancelled.set()
             active = self.active.get(session_key)
-            if active:
+        if active:
+            try:
                 self.gateway.call("POST", f"/v1/sessions/{quote(active[0], safe='')}/cancel",
-                                  {"reason": "Stopped by owner in Jaeger AI"})
+                                  {"reason": "Stopped by owner in Jaeger AI"}, timeout=3)
+            except (GatewayError, OSError):
+                pass
 
     def clear_session(self, session):
         with self.sessions.lock:

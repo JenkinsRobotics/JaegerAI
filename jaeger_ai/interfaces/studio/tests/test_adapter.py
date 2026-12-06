@@ -278,3 +278,61 @@ def test_native_macos_tool_bridge_requires_valid_token_and_dispatches(tmp_path, 
     token_file = tmp_path / 'run' / 'nexus-native.token'
     assert token_file.is_file()
     assert token_file.read_text(encoding='ascii') == token
+
+
+def test_history_caps_huge_sessions_and_strips_bloated_metadata():
+    rows = [
+        {
+            'id': i,
+            'role': 'user' if i % 2 else 'assistant',
+            'content': f'msg {i}',
+            'created_at': i,
+            'metadata': {'request_id': f'r{i}', 'verdict': 'complete', 'huge_blob': 'x' * 5000},
+        }
+        for i in range(1, 1001)
+    ]
+    calls = []
+
+    class HugePages:
+        def call(self, method, path):
+            calls.append(path)
+            subset = [r for r in rows if r['id'] < int(path.split('before_id=')[1])] if 'before_id=' in path else rows
+            return {'messages': subset[-60:], 'has_older': len(subset) > 60}
+
+    history = GatewayHistory(HugePages())
+    got = history.read('sess_huge')
+    assert len(calls) == 3
+    assert len(got) == 180
+    assert got[-1]['id'] == 1000
+    assert 'huge_blob' not in (got[-1].get('metadata') or {})
+    assert got[-1]['metadata']['request_id'] == 'r1000'
+
+
+def test_runtime_interrupt_does_not_block_on_inflight_runs_call(tmp_path):
+    rt = runtime(tmp_path)
+    started = threading.Event()
+    release = threading.Event()
+    cancel_called = threading.Event()
+    orig_call = rt.gateway.call
+
+    def slow_call(method, path, body=None, **kwargs):
+        if method == 'POST' and path.endswith('/runs'):
+            started.set()
+            release.wait(timeout=3.0)
+            return {'ok': True}
+        if method == 'POST' and path.endswith('/cancel'):
+            cancel_called.set()
+            return {'ok': True}
+        return orig_call(method, path, body, **kwargs)
+
+    rt.gateway.call = slow_call
+    t = threading.Thread(target=lambda: rt.run_turn('hello', session_key='s'), daemon=True)
+    t.start()
+    assert started.wait(timeout=2.0)
+    # interrupt() must acquire lock & dispatch /cancel immediately without waiting for POST /runs
+    rt.interrupt(session_key='s')
+    assert cancel_called.is_set()
+    release.set()
+    t.join(timeout=3.0)
+    assert not t.is_alive()
+
