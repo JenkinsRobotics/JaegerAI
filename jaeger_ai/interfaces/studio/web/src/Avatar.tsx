@@ -54,7 +54,7 @@ export function Avatar({
   const [saving, setSaving] = useState(false);
   const [setup, setSetup] = useState(false);
   const [error, setError] = useState("");
-  const [droidAsleep, setDroidAsleep] = useState(false);
+  const [droidAsleep, setDroidAsleep] = useState(true);
   useEffect(() => { if (!setup) setDraft(settings); }, [settings, setup]);
   useEffect(() => {
     let active = true;
@@ -69,14 +69,16 @@ export function Avatar({
         setDroidAsleep(asleep);
         if (asleep !== prevAsleep) {
           prevAsleep = asleep;
-          void api("/api/avatar/act", { op: "emotion", value: asleep ? "sleepy" : "neutral" }).catch(() => undefined);
+          if (!asleep) {
+            void api("/api/avatar/act", { op: "emotion", value: "neutral" }).catch(() => undefined);
+          }
         }
       } catch {
         /* best effort */
       }
     };
     void syncSleep();
-    const timer = setInterval(() => { void syncSleep(); }, 2500);
+    const timer = setInterval(() => { void syncSleep(); }, 1000);
     return () => { active = false; clearInterval(timer); };
   }, [view.url]);
   useEffect(() => {
@@ -162,40 +164,93 @@ export function Avatar({
         </fieldset>
       )}
       {view.url && !saving ? (
-        <div style={{ position: "relative", width: "100%", height: "100%", flex: 1 }}>
-          <iframe
-            title="Avatar renderer"
-            src={view.renderer_url || view.url}
+        droidAsleep ? (
+          <div
+            aria-label="Avatar asleep"
             style={{
+              position: "relative",
               width: "100%",
               height: "100%",
-              border: 0,
-              filter: droidAsleep ? "brightness(0.72) saturate(0.8)" : "none",
-              transition: "filter 0.55s ease",
+              flex: 1,
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              justifyContent: "center",
+              background: "radial-gradient(circle at 50% 46%, #0c1428 0%, #050811 58%, #020308 100%)",
+              overflow: "hidden",
+              userSelect: "none",
             }}
-          />
-          {droidAsleep ? (
-            <div
+          >
+            <style>{`
+              @keyframes jaegerSleepBreath {
+                0%, 100% { transform: scale(1); opacity: 0.86; }
+                50% { transform: scale(1.018); opacity: 1; }
+              }
+              @keyframes jaegerSleepZ1 {
+                0%, 100% { transform: translate(0px, 0px); opacity: 0.25; }
+                50% { transform: translate(4px, -7px); opacity: 0.78; }
+              }
+              @keyframes jaegerSleepZ2 {
+                0%, 100% { transform: translate(0px, 0px); opacity: 0.15; }
+                50% { transform: translate(6px, -11px); opacity: 0.55; }
+              }
+            `}</style>
+            <svg
+              viewBox="0 0 320 340"
               style={{
-                position: "absolute",
-                top: 10,
-                left: 10,
-                padding: "4px 10px",
-                borderRadius: 999,
-                background: "rgba(9, 13, 24, 0.72)",
-                border: "1px solid rgba(148, 163, 184, 0.25)",
-                color: "#cbd5e1",
-                fontSize: 11,
-                fontWeight: 600,
-                letterSpacing: "0.04em",
-                backdropFilter: "blur(8px)",
-                pointerEvents: "none",
+                width: "min(76%, 300px)",
+                height: "auto",
+                animation: "jaegerSleepBreath 5.2s ease-in-out infinite",
+                filter: "drop-shadow(0 0 28px rgba(72, 114, 214, 0.22))",
               }}
             >
-              zzz · Asleep
+              <defs>
+                <radialGradient id="jaegerPillBody" cx="46%" cy="30%" r="72%">
+                  <stop offset="0%" stopColor="#1b263b" />
+                  <stop offset="55%" stopColor="#0f172a" />
+                  <stop offset="100%" stopColor="#070c17" />
+                </radialGradient>
+                <linearGradient id="jaegerPillRim" x1="0%" y1="0%" x2="0%" y2="100%">
+                  <stop offset="0%" stopColor="rgba(122, 162, 247, 0.45)" />
+                  <stop offset="100%" stopColor="rgba(71, 102, 179, 0.18)" />
+                </linearGradient>
+              </defs>
+              {/* Obsidian Pill-Bot silhouette */}
+              <rect x="64" y="42" width="192" height="236" rx="96" fill="url(#jaegerPillBody)" stroke="url(#jaegerPillRim)" strokeWidth="2.5" />
+              {/* Soft specular sheen */}
+              <ellipse cx="122" cy="82" rx="34" ry="13" transform="rotate(-14 122 82)" fill="rgba(255,255,255,0.05)" />
+              {/* Closed sleeping eyes (curved resting lids, zero looking around) */}
+              <path d="M 106 148 Q 122 159 138 148" fill="none" stroke="#6f96e8" strokeWidth="6.5" strokeLinecap="round" opacity="0.82" />
+              <path d="M 182 148 Q 198 159 214 148" fill="none" stroke="#6f96e8" strokeWidth="6.5" strokeLinecap="round" opacity="0.82" />
+              {/* Quiet resting mouth */}
+              <line x1="147" y1="169" x2="173" y2="169" stroke="#5b82d6" strokeWidth="4.5" strokeLinecap="round" opacity="0.62" />
+              {/* Dim standby indicator dot */}
+              <circle cx="160" cy="240" r="3" fill="#4f74c7" opacity="0.45" />
+              {/* Flat silent baseline */}
+              <line x1="48" y1="306" x2="272" y2="306" stroke="rgba(91, 143, 255, 0.28)" strokeWidth="2.2" strokeLinecap="round" />
+              {/* Gentle floating z z z */}
+              <text x="234" y="96" fill="#7aa2f7" fontSize="22" fontFamily="ui-rounded, system-ui, sans-serif" fontWeight="600" style={{ animation: "jaegerSleepZ1 4.2s ease-in-out infinite" }}>z</text>
+              <text x="252" y="72" fill="#7aa2f7" fontSize="15" fontFamily="ui-rounded, system-ui, sans-serif" fontWeight="600" style={{ animation: "jaegerSleepZ2 4.2s ease-in-out infinite 0.7s" }}>z</text>
+            </svg>
+            <div
+              style={{
+                marginTop: 8,
+                padding: "4px 12px",
+                borderRadius: 999,
+                background: "rgba(9, 13, 24, 0.75)",
+                border: "1px solid rgba(148, 163, 184, 0.2)",
+                color: "#94a3b8",
+                fontSize: 11,
+                fontWeight: 600,
+                letterSpacing: "0.05em",
+              }}
+            >
+              ASLEEP · TAP WAKE ON STREAM DECK
             </div>
-          ) : null}
-        </div>
+          </div>
+        ) : (
+          <iframe title="Avatar renderer" src={view.renderer_url || view.url} />
+        )
       ) : (
         <div className="avatar-empty">
           <p>
