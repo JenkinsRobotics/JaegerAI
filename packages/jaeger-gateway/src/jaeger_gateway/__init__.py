@@ -11,6 +11,7 @@ from .authorized_tasks import (
 )
 from .client import JaegerClient, JaegerClientError
 from .coordinator import RunCoordinator, RunExecutor
+from .modules import MODULE_CATALOG, MODULE_PRESETS, ModuleToggleRegistry
 from .runtime import ModularGatewayRuntime, serve_modular_gateway
 from .server import ACTOR_KEY, create_gateway_app
 from .soak import SoakMonitor
@@ -28,7 +29,10 @@ __all__ = [
     "GatewayStore",
     "JaegerClient",
     "JaegerClientError",
+    "MODULE_CATALOG",
+    "MODULE_PRESETS",
     "ModularGatewayRuntime",
+    "ModuleToggleRegistry",
     "RequestConflictError",
     "RunCoordinator",
     "RunExecutor",

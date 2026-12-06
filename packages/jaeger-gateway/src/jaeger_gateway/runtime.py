@@ -219,6 +219,7 @@ from .permissions import (
 )
 from .coordinator import ACTIVE_RUN_CONTEXT, OWNER_SCHEDULE_PROPOSAL_ALLOWED, RunCoordinator
 from .global_events import GlobalEventBus
+from .modules import ModuleToggleRegistry
 from .server import create_gateway_app
 from .store import AGENT_SESSION_ID, MAIN_CHAT_SESSION_ID, GatewayStore, _is_complete_result
 from .visuals import INLINE_VISUALS_PROMPT_GUIDE, extract_reply_visuals
@@ -472,6 +473,7 @@ class ModularGatewayRuntime:
         )
         self.world = WorldModelStore(self.state_dir)
         self.identity = IdentityStore(self.state_dir)
+        self.modules = ModuleToggleRegistry(self.state_dir)
         pack_dirs: list[Path] = [
             self.state_dir / "avatars" / "packs",
             self.state_dir / "avatars",
@@ -12101,6 +12103,7 @@ class ModularGatewayRuntime:
             research_lister=self._list_research_reports,
             mode_getter=self._get_agent_mode,
             mode_setter=self._set_agent_mode,
+            modules_registry=self.modules,
             evidence_store=self.evidence,
             agent_importer=self._import_external_agent_tool,
             kanban_board=self.board,

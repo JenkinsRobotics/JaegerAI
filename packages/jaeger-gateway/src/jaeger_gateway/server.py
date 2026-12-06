@@ -24,6 +24,7 @@ from jaeger_youtube import export_episode_to_otio, plan_phased_research, probe_y
 from .auth import GatewayAuthPolicy, _is_valid_local_host, _is_valid_ts_net_host
 from .coordinator import RunCoordinator
 from .droid_voice import detect_voice_intent, transcribe_clip
+from .modules import ModuleToggleRegistry
 from .store import MAIN_CHAT_SESSION_ID, GatewayStore, RequestConflictError
 from .stream import SessionEventHub, format_sse
 from .tool_workspace import SourceConflict, ToolWorkspace
@@ -86,6 +87,7 @@ def create_gateway_app(
     research_lister: Callable[..., list[dict[str, Any]]] | None = None,
     mode_getter: Callable[[], dict[str, Any]] | None = None,
     mode_setter: Callable[[str], dict[str, Any]] | None = None,
+    modules_registry: ModuleToggleRegistry | None = None,
     evidence_store: Any = None,
     agent_importer: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     kanban_board: Any = None,
@@ -1715,6 +1717,138 @@ def create_gateway_app(
             return web.json_response(mode_setter(mode))
         except ValueError as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+    _modules = modules_registry if modules_registry is not None else ModuleToggleRegistry(store.db_path.parent)
+
+    def _modules_estop_active() -> bool:
+        if governor is None:
+            return False
+        if hasattr(governor, "estop_active"):
+            return bool(governor.estop_active)
+        if hasattr(governor, "_estop_active"):
+            return bool(governor._estop_active)
+        if hasattr(governor, "snapshot"):
+            try:
+                return bool(governor.snapshot().get("estop_active"))
+            except Exception:  # noqa: BLE001
+                return False
+        return False
+
+    def _module_runtime_overlay() -> dict[str, dict[str, Any]]:
+        overlay: dict[str, dict[str, Any]] = {}
+        estop_active = _modules_estop_active()
+        if droid_embodiment is not None:
+            try:
+                st = droid_embodiment.observe() if hasattr(droid_embodiment, "observe") else droid_embodiment.status()
+                overlay["camera_gimbal"] = {
+                    "available": True,
+                    "running": bool(st.get("awake")),
+                    "reason": "estop_active" if estop_active else ("parked" if st.get("sleeping") else ""),
+                }
+            except Exception:  # noqa: BLE001
+                overlay["camera_gimbal"] = {"available": False, "running": False, "reason": "probe_error"}
+        else:
+            overlay["camera_gimbal"] = {"available": False, "running": False, "reason": "not_attached"}
+
+        if live_vision_controller is not None and callable(live_vision_controller.get("status")):
+            try:
+                lv = live_vision_controller["status"]()
+                lv_st = lv.get("status") if isinstance(lv, dict) and isinstance(lv.get("status"), dict) else (lv if isinstance(lv, dict) else {})
+                overlay["live_vision"] = {"available": True, "running": bool(lv_st.get("running"))}
+            except Exception:  # noqa: BLE001
+                overlay["live_vision"] = {"available": False, "running": False}
+        else:
+            overlay["live_vision"] = {"available": False, "running": False, "reason": "not_attached"}
+
+        overlay["people_recognition"] = {
+            "available": people_controller is not None,
+            "running": bool(people_controller is not None and _modules.is_enabled("people_recognition")),
+        }
+        overlay["watch_with_me"] = {"available": watch_along_controller is not None}
+        overlay["minecraft"] = {
+            "available": minecraft_embodiment is not None,
+            "running": bool(minecraft_embodiment is not None and not getattr(minecraft_embodiment, "paused", True)),
+        }
+        return overlay
+
+    async def _apply_module_side_effects(changed: dict[str, bool]) -> dict[str, Any]:
+        effects: dict[str, Any] = {}
+        estop_active = _modules_estop_active()
+        if "live_vision" in changed and live_vision_controller is not None:
+            if not changed["live_vision"] and callable(live_vision_controller.get("stop")):
+                try:
+                    effects["live_vision"] = await asyncio.to_thread(live_vision_controller["stop"])
+                except Exception as exc:  # noqa: BLE001
+                    effects["live_vision"] = {"ok": False, "error": str(exc)}
+            elif changed["live_vision"] and callable(live_vision_controller.get("start")):
+                if estop_active:
+                    effects["live_vision"] = {"ok": False, "error": "estop_active"}
+                else:
+                    try:
+                        effects["live_vision"] = await asyncio.to_thread(live_vision_controller["start"])
+                    except Exception as exc:  # noqa: BLE001
+                        effects["live_vision"] = {"ok": False, "error": str(exc)}
+        if "camera_gimbal" in changed and droid_embodiment is not None:
+            if not changed["camera_gimbal"]:
+                try:
+                    effects["camera_gimbal"] = await asyncio.to_thread(
+                        droid_embodiment.sleep, reason="module_disabled"
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    effects["camera_gimbal"] = {"ok": False, "error": str(exc)}
+            else:
+                if estop_active:
+                    effects["camera_gimbal"] = {"ok": False, "error": "estop_active"}
+                else:
+                    try:
+                        effects["camera_gimbal"] = await asyncio.to_thread(
+                            droid_embodiment.wake, reason="module_enabled"
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        effects["camera_gimbal"] = {"ok": False, "error": str(exc)}
+        return effects
+
+    async def get_system_modules(_request: web.Request) -> web.Response:
+        return web.json_response(_modules.snapshot(_module_runtime_overlay()))
+
+    async def post_system_modules(request: web.Request) -> web.Response:
+        body = await request.json() if request.can_read_body else {}
+        if not isinstance(body, dict):
+            return web.json_response({"ok": False, "error": "JSON object required"}, status=400)
+        try:
+            if body.get("cycle_preset"):
+                snap, changed = _modules.cycle_preset()
+            elif body.get("preset"):
+                snap, changed = _modules.apply_preset(str(body["preset"]))
+            elif body.get("module"):
+                en = body.get("enabled")
+                snap, changed = _modules.set_module(str(body["module"]), None if en is None else bool(en))
+            elif isinstance(body.get("modules"), dict):
+                snap, changed = _modules.update_many(body["modules"])
+            else:
+                return web.json_response(
+                    {"ok": False, "error": "Provide 'preset', 'cycle_preset', 'module', or 'modules'"},
+                    status=400,
+                )
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        side_effects = await _apply_module_side_effects(changed)
+        snap = _modules.snapshot(_module_runtime_overlay())
+        _emit_global("module.state_changed", {"preset": snap["preset"], "changed": changed, "modules": snap["modules"]})
+        return web.json_response({**snap, "changed": changed, "side_effects": side_effects})
+
+    async def post_system_module_one(request: web.Request) -> web.Response:
+        module_id = request.match_info["module_id"]
+        body = await request.json() if request.can_read_body else {}
+        enabled = body.get("enabled") if isinstance(body, dict) and "enabled" in body else None
+        try:
+            _, changed = _modules.set_module(module_id, None if enabled is None else bool(enabled))
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        side_effects = await _apply_module_side_effects(changed)
+        snap = _modules.snapshot(_module_runtime_overlay())
+        _emit_global("module.state_changed", {"preset": snap["preset"], "changed": changed, "modules": snap["modules"]})
+        return web.json_response({**snap, "changed": changed, "side_effects": side_effects})
 
     async def list_evidence_route(request: web.Request) -> web.Response:
         if evidence_store is None:
@@ -4130,6 +4264,9 @@ def create_gateway_app(
     app.router.add_get("/v1/research/reports", list_research_reports_route)
     app.router.add_get("/v1/system/mode", get_system_mode)
     app.router.add_post("/v1/system/mode", set_system_mode)
+    app.router.add_get("/v1/system/modules", get_system_modules)
+    app.router.add_post("/v1/system/modules", post_system_modules)
+    app.router.add_post("/v1/system/modules/{module_id}", post_system_module_one)
     app.router.add_get("/v1/system/monitor", get_system_monitor)
     app.router.add_post("/v1/system/monitor/relieve", post_system_monitor_relieve)
     app.router.add_get("/v1/evidence", list_evidence_route)

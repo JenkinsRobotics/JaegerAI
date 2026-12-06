@@ -21,7 +21,7 @@ test('the full foundation drives Gateway tool work and retains inline activity a
   await expect(pin).toHaveAttribute('aria-pressed', 'true');
   const state = await (await page.request.get('/api/state')).json();
   expect(state.foundation_version).toBe('1.6.1');
-  expect(state.product_version).toBe('1.0.7');
+  expect(state.product_version).toBe('1.0.8');
 });
 
 for (const [name, width, height] of [['desktop',1440,980],['tablet',820,1180],['phone',390,844]] as const) {

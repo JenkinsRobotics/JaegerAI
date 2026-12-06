@@ -276,6 +276,75 @@ class Screen:
         except urllib.error.HTTPError as e:
             raise RuntimeError((json.loads(e.read() or b'{}') or {}).get('error') or f'hearing failed ({e.code})') from e
 
+    def _enrich_modules_snapshot(self, raw: Any) -> dict:
+        data = dict(raw) if isinstance(raw, dict) else {'ok': False, 'preset': 'assistant', 'presets': [], 'modules': {}}
+        mods = data.get('modules') if isinstance(data.get('modules'), dict) else {}
+        enriched: dict = {}
+        for k, v in mods.items():
+            enriched[k] = dict(v) if isinstance(v, dict) else {'id': k, 'enabled': bool(v)}
+        duplex_st = self.host_duplex.status()
+        duplex_audio = duplex_st.get('audio') if isinstance(duplex_st.get('audio'), dict) else {}
+        if 'voice_duplex' in enriched:
+            enriched['voice_duplex']['available'] = bool(duplex_audio.get('available', True))
+            enriched['voice_duplex']['running'] = bool(self.host_duplex.running)
+        watch_st = self.watch_live.status()
+        if 'watch_with_me' in enriched:
+            enriched['watch_with_me']['running'] = bool(watch_st.get('running'))
+        if 'webui_surface' in enriched:
+            enriched['webui_surface']['available'] = True
+            enriched['webui_surface']['running'] = bool(self._webui_enabled or len(self.bridge.subs) > 0)
+        if 'stream_deck' in enriched:
+            enriched['stream_deck']['available'] = True
+            enriched['stream_deck']['running'] = bool(enriched['stream_deck'].get('enabled', True))
+        if 'menubar_app' in enriched:
+            enriched['menubar_app']['available'] = True
+        data['modules'] = enriched
+        return data
+
+    def get_modules(self) -> dict:
+        code, data = self.bridge.gw.call('GET', '/v1/system/modules', timeout=2.0)
+        if code != 200 or not isinstance(data, dict):
+            return {'ok': False, 'error': 'Gateway modules unavailable', 'preset': 'assistant', 'presets': [], 'modules': {}}
+        return self._enrich_modules_snapshot(data)
+
+    def _is_module_enabled(self, module_id: str, *, default: bool = True) -> bool:
+        snap = self.get_modules()
+        if not snap.get('ok'):
+            return default
+        entry = (snap.get('modules') or {}).get(module_id)
+        if isinstance(entry, dict) and 'enabled' in entry:
+            return bool(entry['enabled'])
+        return default
+
+    def set_modules(self, payload: dict) -> dict:
+        code, data = self.bridge.gw.call('POST', '/v1/system/modules', payload, timeout=8.0)
+        if code != 200 or not isinstance(data, dict):
+            err = data.get('error') if isinstance(data, dict) else f'HTTP {code}'
+            return {'ok': False, 'error': str(err or 'Failed to update modules')}
+        changed = data.get('changed') if isinstance(data.get('changed'), dict) else {}
+        local_effects: dict = {}
+        if 'voice_duplex' in changed:
+            try:
+                if changed['voice_duplex']:
+                    if not self.host_duplex.running:
+                        local_effects['voice_duplex'] = self.host_duplex.start()
+                else:
+                    if self.host_duplex.running:
+                        local_effects['voice_duplex'] = self.host_duplex.stop()
+            except Exception as exc:  # noqa: BLE001
+                local_effects['voice_duplex'] = {'ok': False, 'error': str(exc)}
+        if 'watch_with_me' in changed and not changed['watch_with_me']:
+            try:
+                local_effects['watch_with_me'] = self.watch_live.stop()
+            except Exception as exc:  # noqa: BLE001
+                local_effects['watch_with_me'] = {'ok': False, 'error': str(exc)}
+        if 'webui_surface' in changed:
+            self._webui_enabled = bool(changed['webui_surface'])
+            local_effects['webui_surface'] = {'ok': True, 'webui_live': self._webui_enabled}
+        out = self._enrich_modules_snapshot(data)
+        out['local_effects'] = local_effects
+        return out
+
     def deck_state(self) -> dict:
         """Rich live state snapshot for Elgato Stream Deck physical Droid interface (loopback)."""
         _, droid = self.bridge.gw.call('GET', '/v1/droid/status', timeout=1.5)
@@ -284,6 +353,11 @@ class Screen:
         _, det = self.bridge.gw.call('GET', '/v1/droid/detections', timeout=1.0)
         _, sysm = self.bridge.gw.call('GET', '/v1/system/monitor', timeout=1.5)
         _, ident = self.bridge.gw.call('GET', '/v1/identity', timeout=1.5)
+        _, mods_raw = self.bridge.gw.call('GET', '/v1/system/modules', timeout=1.0)
+        mods_snap = self._enrich_modules_snapshot(mods_raw) if isinstance(mods_raw, dict) and mods_raw.get('ok') else {}
+        mods_map = mods_snap.get('modules') if isinstance(mods_snap.get('modules'), dict) else {}
+        preset = str(mods_snap.get('preset') or 'assistant')
+        stream_deck_enabled = bool((mods_map.get('stream_deck') or {}).get('enabled', True))
 
         droid_d = droid if isinstance(droid, dict) else {}
         pose = droid_d.get('pose') if isinstance(droid_d.get('pose'), dict) else {}
@@ -351,6 +425,9 @@ class Screen:
                 'live_vision': {'live': live_vision_running},
                 'watch_audio': {'live': bool(watch_st.get('running'))},
             },
+            'preset': preset,
+            'modules': mods_map,
+            'stream_deck_enabled': stream_deck_enabled,
             'cancel_generation': self.cancel_scope.generation,
         }
 
@@ -358,6 +435,22 @@ class Screen:
         """Execute a quick physical Stream Deck button action against the active Jaeger session & gimbal."""
         act = (action or '').strip().lower()
         params = args if isinstance(args, dict) else {}
+        if act not in ('estop.toggle', 'estop', 'system.status', 'droid.sysmon'):
+            if not self._is_module_enabled('stream_deck', default=True):
+                return {'ok': False, 'error': 'stream_deck_disabled', 'action': act}
+        if act in ('mode.cycle', 'preset.cycle'):
+            res = self.set_modules({'cycle_preset': True})
+            return {**res, 'action': 'mode.cycle'}
+        if act == 'preset.apply':
+            res = self.set_modules({'preset': str(params.get('preset') or 'assistant')})
+            return {**res, 'action': 'preset.apply'}
+        if act in ('module.toggle', 'module.set'):
+            mod = str(params.get('module') or '').strip()
+            body: dict = {'module': mod}
+            if 'enabled' in params:
+                body['enabled'] = bool(params['enabled'])
+            res = self.set_modules(body)
+            return {**res, 'action': act}
         if act in ('voice.interrupt', 'interrupt', 'stop'):
             if self.host_duplex.running:
                 return self.host_duplex.interrupt()
@@ -707,6 +800,7 @@ class Screen:
                     return super().do_GET()
                 if path == '/ui/config': return self._json(screen.live_config())
                 if path == '/health': return self._json(screen.health())
+                if path == '/api/modules': return self._json(screen.get_modules())
                 if path == '/deck/state': return self._json(screen.deck_state())
                 if path == '/duplex/status': return self._json({'ok': True, **screen.host_duplex.status()})
                 if path == '/duplex/devices':
@@ -1068,6 +1162,8 @@ class Screen:
                         if filtered_reason:
                             out['filtered'] = filtered_reason
                         return self._json(out)
+                    elif path == '/api/modules':
+                        return self._json(screen.set_modules(body))
                     elif path == '/deck/action':
                         return self._json(screen.deck_action(str(body.get('action') or ''), body.get('args') or {}))
                     elif path == '/shell/action': return self._json({'result': screen.actions.run(str(body.get('name')), body.get('arg'))})

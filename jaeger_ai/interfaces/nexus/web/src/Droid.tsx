@@ -171,6 +171,24 @@ type PlanCardItem = {
   step?: string;
 };
 
+type ModuleEntry = {
+  id: string;
+  kind: 'input' | 'interface';
+  label: string;
+  description: string;
+  enabled: boolean;
+  available?: boolean;
+  running?: boolean;
+  reason?: string;
+};
+
+type ModulesPayload = {
+  ok?: boolean;
+  preset?: string;
+  presets?: Array<{ id: string; label: string; description: string }>;
+  modules?: Record<string, ModuleEntry>;
+};
+
 async function postDeck(action: string, args: Record<string, unknown> = {}) {
   const res = await fetch('deck/action', {
     method: 'POST',
@@ -216,14 +234,16 @@ export function Droid({ onOpenChat }: { onOpenChat?: () => void }) {
   const [activityLog, setActivityLog] = useState<LiveActivityItem[]>([]);
   const [plans, setPlans] = useState<PlanCardItem[]>([]);
   const [quickPrompt, setQuickPrompt] = useState<string>('');
+  const [modState, setModState] = useState<ModulesPayload | null>(null);
 
   const refresh = useCallback(async () => {
     try {
-      const [dRes, xRes, detRes, lvRes] = await Promise.all([
+      const [dRes, xRes, detRes, lvRes, mRes] = await Promise.all([
         fetch('deck/state', { cache: 'no-store' }),
         fetch('duplex/status', { cache: 'no-store' }),
         fetch('/v1/droid/detections', { cache: 'no-store' }),
         fetch('/v1/droid/live-vision', { cache: 'no-store' }),
+        fetch('api/modules', { cache: 'no-store' }),
       ]);
       if (dRes.ok) setDeck(await dRes.json());
       if (xRes.ok) setDuplex(await xRes.json());
@@ -232,10 +252,36 @@ export function Droid({ onOpenChat }: { onOpenChat?: () => void }) {
         const lj = await lvRes.json();
         setLiveVisionOn(Boolean(lj?.status?.running));
       }
+      if (mRes.ok) setModState(await mRes.json());
     } catch {
       // keep last known snapshot
     }
   }, []);
+
+  const updateModules = useCallback(async (payload: Record<string, unknown>, label: string) => {
+    setBusy(label);
+    setNotice('');
+    try {
+      const res = await fetch('api/modules', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Jaeger': '1' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({ ok: res.ok }));
+      if (data?.ok) {
+        setModState(data);
+        setNotice(`${label}: updated (${String(data.preset || 'custom')} mode)`);
+      } else {
+        setNotice(`${label}: ${data?.error || 'failed'}`);
+      }
+      setStreamKey(k => k + 1);
+      await refresh();
+    } catch (err) {
+      setNotice(`${label}: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBusy('');
+    }
+  }, [refresh]);
 
   const refreshPlans = useCallback(async () => {
     try {
@@ -635,6 +681,60 @@ export function Droid({ onOpenChat }: { onOpenChat?: () => void }) {
         <div style={{ padding: '8px 12px', borderRadius: 10, background: 'rgba(56,189,248,0.12)', border: '1px solid rgba(56,189,248,0.3)', fontSize: 13 }}>
           {notice}
         </div>
+      ) : null}
+
+      {modState?.modules ? (
+        <section style={{ padding: 14, borderRadius: 14, border: '1px solid var(--line, rgba(255,255,255,0.1))', background: 'var(--panel, rgba(255,255,255,0.03))', display: 'grid', gap: 10 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <strong style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 14 }}>
+              <Wrench size={15} /> Inputs &amp; Interfaces (Hot Toggles · No Restart)
+            </strong>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {(modState.presets || []).map(p => {
+                const active = modState.preset === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className={active ? 'primary' : 'ghost'}
+                    disabled={Boolean(busy)}
+                    title={p.description}
+                    onClick={() => void updateModules({ preset: p.id }, `Preset ${p.label}`)}
+                    style={{ fontSize: 12, padding: '4px 10px' }}
+                  >
+                    {p.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {Object.values(modState.modules).map(mod => (
+              <button
+                key={mod.id}
+                type="button"
+                className="ghost"
+                disabled={Boolean(busy)}
+                title={mod.description}
+                onClick={() => void updateModules({ module: mod.id, enabled: !mod.enabled }, mod.label)}
+                style={{
+                  fontSize: 12,
+                  padding: '5px 10px',
+                  borderColor: mod.enabled ? 'rgba(52,211,153,0.45)' : 'rgba(148,163,184,0.22)',
+                  background: mod.enabled ? 'rgba(52,211,153,0.12)' : 'transparent',
+                  color: mod.enabled ? '#6ee7b7' : undefined,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                }}
+              >
+                <span style={{ opacity: 0.65, fontSize: 10, textTransform: 'uppercase' }}>{mod.kind === 'input' ? 'IN' : 'UI'}</span>
+                <span>{mod.label}</span>
+                <strong>{mod.enabled ? 'ON' : 'OFF'}</strong>
+              </button>
+            ))}
+          </div>
+        </section>
       ) : null}
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))', gap: 16 }}>

@@ -9,6 +9,7 @@
 
 const ACTION_MAP = {
   'com.jaegerai.control.wake-ritual': 'droid.wake_ritual',
+  'com.jaegerai.control.mode-cycle': 'mode.cycle',
   'com.jaegerai.control.sleep-mode': 'droid.sleep_mode',
   'com.jaegerai.control.duplex': 'duplex.toggle',
   'com.jaegerai.control.camera': 'droid.camera_toggle',
@@ -204,7 +205,21 @@ function tileFor(uuid, state, frame, col) {
     }
     return null;
   }
+  if (state.stream_deck_enabled === false && uuid !== 'com.jaegerai.control.estop' && uuid !== 'com.jaegerai.control.sysmon') {
+    return renderSimpleTile({ top: 'DECK', main: 'LOCKED', sub: 'Enable in App', accent: '#64748b', active: false });
+  }
   switch (uuid) {
+    case 'com.jaegerai.control.mode-cycle': {
+      const preset = String(state.preset || 'assistant').toUpperCase();
+      const accent = preset === 'DROID' ? '#10b981' : preset === 'VOICE' ? '#06b6d4' : preset === 'PRIVACY' ? '#f59e0b' : '#6366f1';
+      return renderSimpleTile({
+        top: 'MODE',
+        main: preset === 'ASSISTANT' ? 'ASSIST' : preset,
+        sub: 'Tap to Switch',
+        accent,
+        active: preset !== 'PRIVACY',
+      });
+    }
     case 'com.jaegerai.control.wake-ritual':
       return renderWakeTile(state, frame, col);
     case 'com.jaegerai.control.duplex':

@@ -68,6 +68,9 @@ def main(argv: list[str] | None = None) -> int:
         "action",
         choices=[
             "state",
+            "mode.cycle",
+            "preset.apply",
+            "module.toggle",
             "droid.wake_ritual",
             "droid.sleep_mode",
             "duplex.toggle",
@@ -96,6 +99,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--url", default=None, help="Explicit Nexus loopback URL (default auto-detect :8788 then :8798)")
     parser.add_argument("--prompt", default=None, help="Optional custom prompt for droid.look_now or watch.recap")
     parser.add_argument("--pid", type=int, default=None, help="Explicit Mac audio playback PID for watch.start")
+    parser.add_argument("--preset", default=None, help="Preset name for preset.apply (assistant|voice|droid|privacy)")
+    parser.add_argument("--module", default=None, help="Module ID for module.toggle (e.g. voice_duplex, camera_gimbal, stream_deck)")
     args = parser.parse_args(argv)
     base = _resolve_base_url(args.url)
     extra: dict = {}
@@ -103,6 +108,10 @@ def main(argv: list[str] | None = None) -> int:
         extra["prompt"] = args.prompt
     if args.pid:
         extra["pid"] = args.pid
+    if args.preset:
+        extra["preset"] = args.preset
+    if args.module:
+        extra["module"] = args.module
     res = trigger_deck(args.action, base_url=base, extra=extra)
     print(json.dumps({"url": base, **res}, indent=2))
     return 0 if res.get("ok", True) else 1

@@ -8,7 +8,7 @@
 
 [app]
 name = "jaeger-ai"
-version = "1.0.7"
+version = "1.0.8"
 requires_framework = ">=0.1"
 mode = "fused"
 single_instance = true
@@ -44,6 +44,38 @@ restart = "never"
 description = "Insta360 PTZ camera tracking and frame capture"
 
 [[node]]
+id = "voice_duplex"
+tier = 3
+backend = "thread"
+enabled = false
+restart = "never"
+description = "Native Apple AVAudioEngine hardware-AEC full-duplex voice"
+
+[[node]]
+id = "live_vision"
+tier = 3
+backend = "thread"
+enabled = false
+restart = "never"
+description = "Continuous open-vocabulary live vision object & scene detection"
+
+[[node]]
+id = "people_recognition"
+tier = 3
+backend = "thread"
+enabled = false
+restart = "never"
+description = "Room face detection and enrolled people recognition"
+
+[[node]]
+id = "watch_with_me"
+tier = 3
+backend = "thread"
+enabled = false
+restart = "never"
+description = "Process-scoped macOS audio playback tap with room-bleed suppression"
+
+[[node]]
 id = "finance_sync"
 tier = 3
 backend = "thread"
@@ -69,7 +101,12 @@ description = "Native macOS MenuBarExtra + floating pill + Aether WKWebView shel
 [[surface]]
 id = "webui_surface"
 main = false
-description = "Remote and browser-accessible Aether WebUI"
+description = "Remote and browser-accessible Nexus & Studio WebUI"
+
+[[surface]]
+id = "stream_deck"
+main = false
+description = "Elgato Stream Deck live physical Droid controller plugin"
 
 [[surface]]
 id = "ide_surface"

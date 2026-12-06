@@ -65,14 +65,20 @@ export function DroidPage({ onNavigate }: { onNavigate?: (page: string) => void 
   const [notice, setNotice] = useState<string>('');
   const [busy, setBusy] = useState(false);
   const [streamTick, setStreamTick] = useState(0);
+  const [modState, setModState] = useState<{
+    preset?: string;
+    presets?: Array<{ id: string; label: string; description: string }>;
+    modules?: Record<string, { id: string; kind: string; label: string; description: string; enabled: boolean }>;
+  } | null>(null);
 
   const refresh = useCallback(async () => {
     try {
-      const [dRes, wRes, pRes, detRes] = await Promise.all([
+      const [dRes, wRes, pRes, detRes, mRes] = await Promise.all([
         fetch('/v1/droid/status', { cache: 'no-store' }),
         fetch('/v1/watch/status', { cache: 'no-store' }),
         fetch('/v1/droid/people', { cache: 'no-store' }),
         fetch('/v1/droid/detections', { cache: 'no-store' }),
+        fetch('/v1/system/modules', { cache: 'no-store' }),
       ]);
       if (dRes.ok) setDroid(await dRes.json());
       if (wRes.ok) setWatch(await wRes.json());
@@ -85,10 +91,34 @@ export function DroidPage({ onNavigate }: { onNavigate?: (page: string) => void 
         const dj = await detRes.json();
         setLiveObjects(Array.isArray(dj.objects) ? dj.objects : []);
       }
+      if (mRes.ok) setModState(await mRes.json());
     } catch {
       // Gateway offline
     }
   }, []);
+
+  const updateModules = async (payload: Record<string, unknown>, label: string) => {
+    setBusy(true);
+    setNotice('');
+    try {
+      const res = await fetch('/v1/system/modules', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({ ok: res.ok }));
+      if (data?.ok) {
+        setModState(data);
+        setNotice(`${label}: ${String(data.preset || 'custom')} mode`);
+      } else {
+        setNotice(`${label}: ${data?.error || 'failed'}`);
+      }
+      setStreamTick(t => t + 1);
+      await refresh();
+    } finally {
+      setBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (typeof EventSource === 'undefined') return;
@@ -231,6 +261,49 @@ export function DroidPage({ onNavigate }: { onNavigate?: (page: string) => void 
         <div style={{ padding: '8px 12px', borderRadius: 8, background: 'rgba(56,189,248,0.12)', fontSize: 13 }}>
           {notice}
         </div>
+      ) : null}
+
+      {modState?.modules ? (
+        <section style={{ padding: 14, borderRadius: 12, border: '1px solid var(--border, rgba(255,255,255,0.12))', display: 'grid', gap: 10 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+            <strong>Inputs &amp; Interfaces (Hot Toggles)</strong>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {(modState.presets || []).map(p => (
+                <button
+                  key={p.id}
+                  type="button"
+                  disabled={busy}
+                  title={p.description}
+                  onClick={() => void updateModules({ preset: p.id }, `Preset ${p.label}`)}
+                  style={{
+                    fontWeight: modState.preset === p.id ? 700 : 400,
+                    borderColor: modState.preset === p.id ? '#34d399' : undefined,
+                  }}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {Object.values(modState.modules).map(mod => (
+              <button
+                key={mod.id}
+                type="button"
+                disabled={busy}
+                title={mod.description}
+                onClick={() => void updateModules({ module: mod.id, enabled: !mod.enabled }, mod.label)}
+                style={{
+                  fontSize: 12,
+                  borderColor: mod.enabled ? 'rgba(52,211,153,0.45)' : undefined,
+                  background: mod.enabled ? 'rgba(52,211,153,0.12)' : undefined,
+                }}
+              >
+                {mod.label}: <b>{mod.enabled ? 'ON' : 'OFF'}</b>
+              </button>
+            ))}
+          </div>
+        </section>
       ) : null}
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16 }}>
