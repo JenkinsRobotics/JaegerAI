@@ -173,6 +173,7 @@ def create_gateway_app(
     health_auditor: Callable[[], dict[str, Any]] | None = None,
     self_healer: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     gateway_restarter: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    model_warmer: Callable[..., dict[str, Any]] | None = None,
     soak_reporter: Callable[[], dict[str, Any]] | None = None,
     soak_resetter: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     decision_digest_getter: Callable[[], dict[str, Any]] | None = None,
@@ -4264,6 +4265,8 @@ def create_gateway_app(
     app.router.add_post("/v1/research/run", run_deep_research)
     app.router.add_get("/v1/research/reports", list_research_reports_route)
     async def post_system_warm(request: web.Request) -> web.Response:
+        if model_warmer is None:
+            return web.json_response({"ok": False, "warmed": False, "reason": "warmer_unavailable"}, status=501)
         try:
             body = await request.json()
             if not isinstance(body, dict):
@@ -4272,9 +4275,9 @@ def create_gateway_app(
             body = {}
         keep_alive = str(body.get("keep_alive") or "15m")
         if body.get("wait"):
-            res = await asyncio.to_thread(runtime.warm_primary_model, keep_alive=keep_alive)
+            res = await asyncio.to_thread(model_warmer, keep_alive=keep_alive)
             return web.json_response(res)
-        asyncio.get_running_loop().run_in_executor(None, lambda: runtime.warm_primary_model(keep_alive=keep_alive))
+        asyncio.get_running_loop().run_in_executor(None, lambda: model_warmer(keep_alive=keep_alive))
         return web.json_response({"ok": True, "warming": True, "keep_alive": keep_alive}, status=202)
 
     app.router.add_get("/v1/system/mode", get_system_mode)

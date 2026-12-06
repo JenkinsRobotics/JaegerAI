@@ -12382,6 +12382,7 @@ class ModularGatewayRuntime:
                 dry_run=bool(body.get("dry_run", False)),
                 delay_s=float(body.get("delay_s") or 1.2),
             ),
+            model_warmer=self.warm_primary_model,
             soak_reporter=self._soak_report,
             soak_resetter=self._soak_reset,
             decision_digest_getter=self.build_decision_digest,
