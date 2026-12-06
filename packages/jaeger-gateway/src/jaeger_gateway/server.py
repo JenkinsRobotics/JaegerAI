@@ -1404,8 +1404,17 @@ def create_gateway_app(
         except OSError:
             return web.json_response({"error": "The repository source could not be accessed."}, status=500)
 
-    async def list_models(_request: web.Request) -> web.Response:
-        info = await asyncio.to_thread(models_provider) if models_provider is not None else {"active": "", "models": []}
+    _models_cache: dict[str, Any] = {"ts": 0.0, "info": None}
+
+    async def list_models(request: web.Request) -> web.Response:
+        force_refresh = request.query.get("refresh") in ("1", "true", "yes")
+        now = time.monotonic()
+        if not force_refresh and _models_cache["info"] is not None and (now - _models_cache["ts"]) < 10.0:
+            info = _models_cache["info"]
+        else:
+            info = await asyncio.to_thread(models_provider) if models_provider is not None else {"active": "", "models": []}
+            _models_cache["ts"] = time.monotonic()
+            _models_cache["info"] = info
         active = str(info.get("active") or "")
         raw_models = list(info.get("models") or [])
         openai_data: list[dict[str, Any]] = [
@@ -1517,7 +1526,10 @@ def create_gateway_app(
         model_id = str(body.get("model") or "").strip()
         if not model_id:
             return web.json_response({"ok": False, "error": "model is required"}, status=400)
-        return web.json_response({"ok": True, **(await asyncio.to_thread(model_selector, model_id))})
+        res = await asyncio.to_thread(model_selector, model_id)
+        _models_cache["info"] = None
+        _models_cache["ts"] = 0.0
+        return web.json_response({"ok": True, **res})
 
     async def get_model_cookbook(request: web.Request) -> web.Response:
         if cookbook_provider is None:

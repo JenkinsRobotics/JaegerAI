@@ -337,10 +337,12 @@ def test_runtime_interrupt_does_not_block_on_inflight_runs_call(tmp_path):
     assert not t.is_alive()
 
 
-def test_nonblocking_avatar_guard_defers_unready_live_body():
+def test_nonblocking_avatar_guard_defers_unready_live_body(tmp_path):
     from jaeger_ai.interfaces.studio.operator import AIOperator
 
     called = []
+    tools_called = []
+    catalog_calls = []
 
     class FakeBody:
         live = True
@@ -348,24 +350,42 @@ def test_nonblocking_avatar_guard_defers_unready_live_body():
 
     class FakeAvatar:
         body = FakeBody()
+        settings = SimpleNamespace(library_dir=str(tmp_path))
 
         def control(self, op, value=None, ttl_ms=5000):
             called.append((op, value, ttl_ms))
             return {'ok': True}
 
+        def tools(self):
+            tools_called.append(True)
+            return {'view': {'turn': 0}, 'offers': {'emotions': ['neutral', 'thinking']}}
+
+        def catalog(self):
+            catalog_calls.append(True)
+            return [{'id': 'pill_bot', 'name': 'Pill-Bot'}]
+
     op = AIOperator.__new__(AIOperator)
     op.avatar = FakeAvatar()
     op._install_nonblocking_avatar_guard()
 
-    # While live renderer iframe is unmounted (Droid asleep), control() must defer immediately
+    # While live renderer iframe is unmounted (Droid asleep), control() & tools() defer immediately
     res1 = op.avatar.control('emotion', 'thinking')
     assert res1 == {'ok': True, 'deferred': 'renderer_not_ready'}
+    assert op.avatar.tools() == {'view': None, 'offers': {}}
     assert called == []
+    assert tools_called == []
 
-    # Once live renderer reports offers, control() forwards normally
+    # catalog() is cached so repeated /api/avatar polls do not re-parse 66 YAML files
+    assert op.avatar.catalog() == [{'id': 'pill_bot', 'name': 'Pill-Bot'}]
+    assert op.avatar.catalog() == [{'id': 'pill_bot', 'name': 'Pill-Bot'}]
+    assert len(catalog_calls) == 1
+
+    # Once live renderer reports offers, control() & tools() forward normally
     op.avatar.body._offered_at.set()
     res2 = op.avatar.control('emotion', 'thinking')
     assert res2 == {'ok': True}
     assert called == [('emotion', 'thinking', 5000)]
+    assert op.avatar.tools()['offers']['emotions'] == ['neutral', 'thinking']
+    assert len(tools_called) == 1
 
 

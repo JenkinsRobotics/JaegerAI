@@ -37,29 +37,72 @@ class AIOperator(Operator):
         self._install_nonblocking_avatar_guard()
 
     def _install_nonblocking_avatar_guard(self):
-        """Never let avatar.control() trigger a 20s PackBody._offered_at.wait() while holding Operator.lock.
+        """Prevent avatar.control(), avatar.tools(), and avatar.catalog() from stalling Studio.
 
-        When Droid is asleep the WebGPU avatar iframe is intentionally unmounted, so a live
-        PackBody has not reported its offered emotions yet. Calling body.control('emotion', 'thinking')
-        on an unattached live body raises ControlError and blocks for 20s inside body.offers while
-        holding both Operator.lock and avatar.lock, freezing /api/state, /api/avatar, and Stop.
+        - When Droid is asleep the WebGPU avatar iframe is intentionally unmounted, so a live
+          PackBody has not reported its offered emotions yet. Calling body.control() or
+          body.offers blocks for 20s inside _offered_at.wait(20).
+        - avatar.catalog() parses every installed avatar.yaml from disk (~335ms for 66 packs)
+          on every /api/avatar poll while holding avatar.lock; caching by (library_dir, mtime)
+          with a 30s TTL drops /api/avatar to <2ms.
         """
+        import time as _time
+
         avatar = getattr(self, "avatar", None)
         if avatar is None or getattr(avatar, "_jaeger_nonblocking_guard", False):
             return
         orig_control = avatar.control
+        orig_tools = getattr(avatar, "tools", None)
+        orig_catalog = getattr(avatar, "catalog", None)
+
+        def _live_body_unready(body) -> bool:
+            if body is None or not getattr(body, "live", False):
+                return False
+            offered = getattr(body, "_offered_at", None)
+            return offered is not None and not offered.is_set()
 
         def safe_control(op, value=None, ttl_ms=5000):
             body = getattr(avatar, "body", None)
             if body is None:
                 return {"ok": False, "error": "No avatar attached"}
-            if getattr(body, "live", False):
-                offered = getattr(body, "_offered_at", None)
-                if offered is not None and not offered.is_set():
-                    return {"ok": True, "deferred": "renderer_not_ready"}
+            if _live_body_unready(body):
+                return {"ok": True, "deferred": "renderer_not_ready"}
             return orig_control(op, value, ttl_ms)
 
         avatar.control = safe_control
+
+        if callable(orig_tools):
+            def safe_tools():
+                body = getattr(avatar, "body", None)
+                if body is None or _live_body_unready(body):
+                    return {"view": None, "offers": {}}
+                return orig_tools()
+
+            avatar.tools = safe_tools
+
+        if callable(orig_catalog):
+            cache_state = {"key": None, "ts": 0.0, "data": []}
+
+            def cached_catalog():
+                lib = getattr(getattr(avatar, "settings", None), "library_dir", "") or ""
+                mtime = 0.0
+                if lib:
+                    try:
+                        mtime = Path(lib).expanduser().stat().st_mtime
+                    except OSError:
+                        mtime = 0.0
+                now = _time.monotonic()
+                key = (lib, mtime)
+                if cache_state["key"] == key and (now - cache_state["ts"]) < 30.0:
+                    return list(cache_state["data"])
+                rows = orig_catalog()
+                cache_state["key"] = key
+                cache_state["ts"] = now
+                cache_state["data"] = list(rows) if isinstance(rows, list) else []
+                return list(cache_state["data"])
+
+            avatar.catalog = cached_catalog
+
         avatar._jaeger_nonblocking_guard = True
 
     def _gateway_runtime(self, *, config):
