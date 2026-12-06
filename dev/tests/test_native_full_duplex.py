@@ -321,3 +321,90 @@ def test_internal_speaker_selection_and_interference_only_ducking() -> None:
     assert guard.maybe_restore(now=115.0) is True
     assert vol_state["vol"] == 60
     assert guard.snapshot()["ducked"] is False
+
+
+def test_awareness_brief_distinguishes_standby_from_global_estop_and_voice_barge_in_silent(tmp_path) -> None:
+    import threading
+    from jaeger_cognition.world_model import WorldModelStore
+    from jaeger_gateway.coordinator import RunCoordinator
+    from jaeger_gateway.store import GatewayStore
+    from jaeger_gateway.stream import SessionEventHub
+
+    wm = WorldModelStore(tmp_path / "wm")
+    brief = wm.build_awareness_brief(
+        governor={"host_available_gb": 12.0, "estop_active": False, "idle_life_enabled": True},
+        droid={"awake": False, "sleeping": True, "estop_latched": False, "pose": {"tracking": False}},
+    )
+    assert "Global E-Stop=clear" in brief
+    assert "NOT an E-Stop" in brief
+
+    # Voice barge-in cancellation must settle cleanly without polluting chat history with Aborted bubbles
+    store = GatewayStore(tmp_path / "gw_barge.sqlite3")
+    hub = SessionEventHub()
+    started = threading.Event()
+
+    def executor(sid, prompt, gen, ev_hub, images=None):
+        started.set()
+        for _ in range(40):
+            mb = coord.get_active_mailbox(sid)
+            if mb is not None and mb.abort_event.is_set():
+                return {"ok": False, "verdict": "loop_halted", "content": "Aborted: Voice barge-in"}
+            time.sleep(0.02)
+        return {"ok": True, "verdict": "complete", "content": "finished"}
+
+    coord = RunCoordinator(store=store, hub=hub, executor=executor)
+    try:
+        sid = "sess_barge_clean"
+        store.create_session(session_id=sid, title="Barge Test")
+        _, f1 = coord.submit(sid, "hello", voice_mode=True)
+        assert started.wait(timeout=2.0)
+        coord.cancel_active(sid, reason="Voice barge-in")
+        r1 = f1.result(timeout=5.0)
+        assert r1["verdict"] == "interrupted"
+        msgs = store.list_messages(sid)
+        assert [m for m in msgs if m["role"] == "assistant"] == []
+    finally:
+        coord.close()
+
+
+def test_audio_output_tool_lists_and_matches_devices_without_hardware_mutation(monkeypatch) -> None:
+    import jaeger_droid
+    from jaeger_gateway.runtime import ModularGatewayRuntime
+    from jaeger_loop.loop import _CORE_DIRECT_TOOLS
+
+    assert "audio_output" in _CORE_DIRECT_TOOLS
+    assert "desk_light" in _CORE_DIRECT_TOOLS
+
+    fake_devices = {
+        "ok": True,
+        "default_output": {"id": 92, "name": "LG UltraFine Display Audio"},
+        "devices": [
+            {"id": 86, "name": "Mac Studio Speakers", "transport": "bltn", "has_output": True, "is_virtual": False},
+            {"id": 92, "name": "LG UltraFine Display Audio", "transport": "usb ", "has_output": True, "is_virtual": False},
+            {"id": 98, "name": "Insta360 Link 2", "transport": "usb ", "has_output": False, "is_virtual": False},
+            {"id": 105, "name": "BlackHole 2ch", "transport": "virt", "has_output": True, "is_virtual": True},
+        ],
+    }
+    switched: list[int] = []
+
+    monkeypatch.setattr(jaeger_droid, "list_coreaudio_devices", lambda: fake_devices)
+    monkeypatch.setattr(
+        jaeger_droid,
+        "set_default_coreaudio_output",
+        lambda device_id: (switched.append(int(device_id)) or {"ok": True, "device_id": int(device_id)}),
+    )
+
+    rt = ModularGatewayRuntime.__new__(ModularGatewayRuntime)
+    listed = rt._audio_output_tool({"action": "list"})
+    assert listed["ok"] is True
+    assert [d["id"] for d in listed["outputs"]] == [86, 92, 105]
+
+    assert rt._audio_output_tool({"action": "set_output", "device": "LG monitor"})["device_id"] == 92
+    assert rt._audio_output_tool({"action": "set_output", "device": "internal speakers"})["device_id"] == 86
+    assert rt._audio_output_tool({"action": "set_output", "device": "BlackHole"})["device_id"] == 105
+    assert rt._audio_output_tool({"action": "set_output", "device": "86"})["device_id"] == 86
+    assert switched == [92, 86, 105, 86]
+
+    missing = rt._audio_output_tool({"action": "set_output", "device": "nonexistent bluetooth speaker"})
+    assert missing["ok"] is False
+    assert "No matching output device" in missing["error"]

@@ -624,7 +624,11 @@ class Screen:
             'live_vision_running': live_vision_running,
             'webui_live': webui_live,
             'webui_clients': webui_clients,
-            'estop_latched': bool(droid_d.get('estop_latched') or droid_d.get('estop_active')),
+            'camera_privacy_parked': bool(droid_d.get('estop_latched') and droid_d.get('estop_reason') == 'privacy_shutter'),
+            'estop_latched': bool(
+                droid_d.get('estop_active')
+                or (droid_d.get('estop_latched') and droid_d.get('estop_reason') != 'privacy_shutter')
+            ),
             'pose': pose,
             'watch_media_segments': int(streams.get('media_segments_buffered') or 0),
             'watch_live': watch_st,

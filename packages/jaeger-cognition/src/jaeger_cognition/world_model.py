@@ -250,7 +250,7 @@ class WorldModelStore:
             estop = "LATCHED" if gov.get("estop_active") else "clear"
             idle = str(gov.get("idle_life_status") or ("enabled" if gov.get("idle_life_enabled") else "paused"))
             lines.append(
-                f"- Host: {ram_str}, E-Stop={estop}, idle-life={idle}, "
+                f"- Host: {ram_str}, Global E-Stop={estop}, idle-life={idle}, "
                 f"pending_approvals={int(pending_approvals)}, active_subagents={int(active_subagents)}"
             )
 
@@ -260,7 +260,10 @@ class WorldModelStore:
             track = "tracking" if pose.get("tracking") else "static"
             reflex = droid.get("reflex") or {}
             auto_park = f", auto_park={reflex.get('idle_park_s')}s" if reflex.get("auto_park_enabled") else ""
-            lines.append(f"- Droid Body: {'awake' if awake else 'asleep/parked'} ({track}{auto_park})")
+            if awake:
+                lines.append(f"- Droid Body: awake ({track}{auto_park})")
+            else:
+                lines.append(f"- Droid Body: standby/asleep (camera parked, NOT an E-Stop; text chat stays active while Mac app is open{auto_park})")
 
         if minecraft:
             mc_state = minecraft.get("state") or minecraft

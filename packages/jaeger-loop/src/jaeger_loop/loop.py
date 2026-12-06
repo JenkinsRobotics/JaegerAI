@@ -438,6 +438,8 @@ _CORE_DIRECT_TOOLS = frozenset({
     "switch_character",
     "droid_look",
     "droid_act",
+    "desk_light",
+    "audio_output",
     "identify_room_people",
     "remember_person",
     "save_operator_calibration",

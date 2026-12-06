@@ -365,7 +365,7 @@ class HostFullDuplexController:
                 self._cancel_gateway = True
                 self._stt_ready.notify()
         else:
-            raw = self._screen.bridge.send({"op": "interrupt"})
+            raw = self._screen.bridge.send({"op": "interrupt", "reason": "Voice barge-in"})
             if isinstance(raw, dict):
                 gw_res = raw
         return {**gw_res, "ok": True, "generation": new_gen, "stop_enqueued_ms": ms}
@@ -425,7 +425,7 @@ class HostFullDuplexController:
                 revision = self._stt_revision
             try:
                 if cancel:
-                    self._screen.bridge.send({"op": "interrupt"})
+                    self._screen.bridge.send({"op": "interrupt", "reason": "Voice barge-in"})
                 elif final is not None:
                     self._handle_utterance(final)
                 elif probe is not None:

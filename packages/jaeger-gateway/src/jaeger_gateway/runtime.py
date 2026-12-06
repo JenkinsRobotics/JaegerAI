@@ -4559,6 +4559,22 @@ class ModularGatewayRuntime:
             source="jaeger-droid",
         )
         _reg(
+            "audio_output",
+            "List macOS Core Audio output devices or switch the macOS system default audio output device (for Safari, YouTube, "
+            "and media playback — e.g. 'LG UltraFine Display Audio' or 'Mac Studio Speakers'). Jaeger's own spoken voice "
+            "stays routed to Mac internal speakers automatically. Use this instead of guessing shell commands.",
+            {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["list", "set_output"], "default": "list"},
+                    "device": {"type": "string", "description": "Device name substring (e.g. 'LG UltraFine', 'monitor', 'Mac Studio Speakers') or numeric device ID"},
+                },
+            },
+            lambda args: self._audio_output_tool(args),
+            read_only=False,
+            source="jaeger-droid",
+        )
+        _reg(
             "watch_along_recall",
             "Search Jaeger's timestamped watch-along memory (media playback dialogue + observed scenes across the full session) "
             "to recall early clues, names, objects, or dialogue from earlier in a show, movie, or video.",
@@ -7962,12 +7978,15 @@ class ModularGatewayRuntime:
     def _publish_camera_state(self, action: str) -> dict[str, Any]:
         obs = dict(self.droid.observe())
         pose = dict(obs.get("pose") or {})
+        global_estop = bool(self.governor.snapshot().get("estop_active"))
+        camera_privacy_parked = bool(obs.get("estop_latched") and obs.get("estop_reason") == "privacy_shutter")
         payload = {
             "action": action,
             "awake": bool(obs.get("awake")),
             "sleeping": bool(obs.get("sleeping")),
             "camera": str(obs.get("camera") or "parked"),
-            "estop_latched": bool(obs.get("estop_latched") or self.governor.snapshot().get("estop_active")),
+            "camera_privacy_parked": camera_privacy_parked,
+            "estop_latched": bool(global_estop or (obs.get("estop_latched") and not camera_privacy_parked)),
             "tracking": bool(pose.get("tracking")),
             "scanning": bool(obs.get("scanning")),
             "live_vision": bool(self.live_vision.running),
@@ -7977,6 +7996,51 @@ class ModularGatewayRuntime:
         self.global_bus.publish("camera.state", payload)
         self._publish_session_ui_event("camera.state", payload)
         return payload
+
+    def _audio_output_tool(self, args: Mapping[str, Any]) -> dict[str, Any]:
+        from jaeger_droid import list_coreaudio_devices, set_default_coreaudio_output
+
+        action = str(args.get("action") or "list").strip().lower()
+        info = list_coreaudio_devices()
+        outputs = [d for d in (info.get("devices") or []) if isinstance(d, dict) and d.get("has_output")]
+        if action == "list":
+            return {
+                "ok": bool(info.get("ok")),
+                "default_output": info.get("default_output"),
+                "outputs": outputs,
+                "note": "Jaeger's own voice automatically stays on Mac internal speakers while Safari/media follow default_output.",
+            }
+        if action == "set_output":
+            query = str(args.get("device") or "").strip()
+            if not query:
+                return {"ok": False, "error": "device name or id is required", "outputs": outputs}
+            target = None
+            if query.isdigit():
+                qid = int(query)
+                target = next((d for d in outputs if int(d.get("id") or 0) == qid), None)
+            if target is None:
+                low = query.lower()
+                # Prefer physical devices for generic/synonym queries; fall back to all outputs for explicit virtual names
+                physical = [d for d in outputs if not d.get("is_virtual")] or outputs
+                target = next((d for d in physical if low in str(d.get("name") or "").lower()), None)
+                if target is None:
+                    target = next((d for d in outputs if low in str(d.get("name") or "").lower()), None)
+                if target is None and any(k in low for k in ("monitor", "display", "screen", "external")):
+                    target = next(
+                        (
+                            d
+                            for d in physical
+                            if str(d.get("transport") or "").lower() != "bltn"
+                            and any(t in str(d.get("name") or "").lower() for t in ("display", "monitor", "hdmi", "lg", "dell", "studio display"))
+                        ),
+                        None,
+                    ) or next((d for d in physical if str(d.get("transport") or "").lower() != "bltn"), None)
+                if target is None and any(k in low for k in ("internal", "built-in", "builtin", "mac")):
+                    target = next((d for d in physical if str(d.get("transport") or "").lower() == "bltn"), None)
+            if target is None:
+                return {"ok": False, "error": f"No matching output device for {query!r}", "outputs": outputs}
+            return set_default_coreaudio_output(int(target["id"]))
+        return {"ok": False, "error": f"Unknown audio_output action: {action!r}"}
 
     def _unload_resident_ollama_models(self) -> list[str]:
         """Tell local Ollama to evict resident models (keep_alive=0) so sleep holds zero GPU/RAM."""
@@ -9339,10 +9403,12 @@ class ModularGatewayRuntime:
                 "Whenever someone introduces themselves or introduces another person in the room, call remember_person immediately so you capture their face and remember them in future sessions (if multiple people are visible, pass position='left'|'center'|'right' or 'auto' for the unrecognized person). "
                 "Never say robotic meta-lines like 'I saved your name locally' — respond naturally like a real companion. "
                 "When running first-boot or Her OS1 operator calibration, ask one natural conversational question at a time (name, voice vibe, partnership/architecture style, candor/banter, autonomy posture) and save with save_operator_calibration. "
-                "When asked to turn Droid mode on/off, wake Droid, go to sleep, turn yourself off, stand down, shut down for the night, or park the camera, you MUST call `droid_act(action='sleep')` (or `'wake'`) — NEVER just say you went quiet or turned off without calling `droid_act(action='sleep')`. Note that `droid_act(action='sleep')` shuts down the mic, camera, vision, watch-along audio, headlights lamp, and heavy models so only the Stream Deck Wake trigger remains active. "
+                "When asked to turn Droid mode on/off, wake Droid, go to sleep, turn yourself off, stand down, shut down for the night, or park the camera, you MUST call `droid_act(action='sleep')` (or `'wake'`) — NEVER just say you went quiet or turned off without calling `droid_act(action='sleep')`. Understand the clean two-tier model: **Standby (`droid_act(action='sleep')`)** powers down the Droid body (mic, camera, vision, watch-along, headlights lamp, heavy MLX/Ollama models, avatar asleep, Stream Deck showing only `WAKE JAEGER`) while text chat in `Jaeger AI.app` stays available whenever the Mac app is open; **Full Shutdown** means quitting `Jaeger AI.app` from the macOS Menu Bar (which stops Gateway, Studio, Droid bridge, blanks Stream Deck, and turns everything 100% off). Never confuse camera standby/privacy-park with Global E-Stop. "
+                "When asked to switch Mac audio speakers/output (e.g. moving Safari/YouTube sound to the LG UltraFine monitor or Mac internal speakers), call `audio_output(action='set_output', device=...)` directly (1 instant Core Audio call — never guess shell commands like SwitchAudioSource). Remember Jaeger's own spoken voice automatically stays on Mac internal speakers while Safari/media use the selected macOS default output. "
+                "In plain text chat (when live voice mode is off), NEVER emit bracketed TTS audio tags like `[chuckle]`, `[laugh]`, `[sigh]`, or `[giggle]`. "
                 "Whenever you generate, render, download, or fetch a video, picture, or audio file to show the owner (including Aether-Video / ComfyUI renders copied from RackPC001), call `send_chat_media(path=..., caption=...)` so it renders and plays inline directly in chat on both Mac and iPhone. "
                 "Browser & macOS Seatbelt truth: Your `shell` tool runs inside macOS Seatbelt, which intentionally blocks LaunchServices/GUI launches (`open -a Safari`, `osascript`, launching `.app` binaries) and outbound shell network. NEVER conclude that Safari or macOS is broken because `shell` blocks them! "
-                "Whenever the user asks to open a URL, play a YouTube video/music, or view a page on their computer, call `open_in_browser(url=..., target='safari')` so it opens directly in desktop Safari (or `target='sidebar'` only when they explicitly ask for the sidebar). When asked to play music or a YouTube stream (e.g. lo-fi), pass a direct `youtube.com/watch?v=...` URL on the first call rather than a search results page. Never claim a YouTube video is playing until the direct watch URL has opened in Safari. "
+                "Whenever the user asks to open a URL, play a YouTube video/music, or view a page on their computer, call `open_in_browser(url=..., target='safari')` so it opens directly in desktop Safari (or `target='sidebar'` only when they explicitly ask for the sidebar). When asked to play a song, artist, or YouTube stream whose exact verified URL is NOT already in this chat, ALWAYS run `web_search` first to grab a real, live `youtube.com/watch?v=...` URL before calling `open_in_browser` — NEVER guess or fabricate a YouTube video ID from memory, and never claim a video is playing until the verified watch URL has opened in Safari. "
                 "For any other command that genuinely needs host network, GUI app control, brew, or git push outside the workspace sandbox, pass `unsandboxed: true` with a short `reason` to `shell` — Jaeger will present a 1-click owner approval card (just like Codex/VS Code) instead of failing silently inside Seatbelt. "
                 "For YouTube audiovisual analysis, resolve a playlist's latest addition with youtube_latest_playlist_video, then call youtube_watch_video on the exact video for joint audio and motion (use youtube_analyze_video only when sampled evidence is expressly wanted). "
                 "State exact capture coverage with timestamps, stop on deterministic access errors unless an authorized local copy exists, and never substitute metadata for audiovisual evidence."

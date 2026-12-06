@@ -135,6 +135,38 @@ def find_internal_speaker_device(devices_info: dict[str, Any] | None = None) -> 
     return bltn_outputs[0] if bltn_outputs else None
 
 
+def set_default_coreaudio_output(device_id: int) -> dict[str, Any]:
+    """Switch macOS system default Core Audio output device via HAL (for Safari/media; Jaeger voice stays internal)."""
+    if sys.platform != "darwin":
+        return {"ok": False, "error": "macOS Core Audio only"}
+    import ctypes as c
+
+    class Address(c.Structure):
+        _fields_ = [(name, c.c_uint32) for name in ("selector", "scope", "element")]
+
+    def fourcc(value: bytes) -> int:
+        return int.from_bytes(value, "big")
+
+    info = list_coreaudio_devices()
+    devices = info.get("devices") or []
+    match = next((d for d in devices if int(d.get("id") or 0) == int(device_id) and d.get("has_output")), None)
+    if match is None:
+        return {"ok": False, "error": f"No Core Audio output device with id {device_id}", "devices": devices}
+
+    hal = c.CDLL("/System/Library/Frameworks/CoreAudio.framework/CoreAudio")
+    addr = Address(fourcc(b"dOut"), fourcc(b"glob"), 0)
+    val = c.c_uint32(int(device_id))
+    status = hal.AudioObjectSetPropertyData(c.c_uint32(1), c.byref(addr), 0, None, c.c_uint32(4), c.byref(val))
+    actual = _default_coreaudio_device("output")
+    return {
+        "ok": status == 0 and actual == int(device_id),
+        "status": int(status),
+        "device_id": int(device_id),
+        "device_name": str(match.get("name") or ""),
+        "default_output": actual,
+    }
+
+
 def avaudio_available() -> bool:
     try:
         import AVFoundation  # type: ignore  # noqa: F401
@@ -1113,4 +1145,5 @@ __all__ = [
     "avaudio_available",
     "find_internal_speaker_device",
     "list_coreaudio_devices",
+    "set_default_coreaudio_output",
 ]

@@ -416,7 +416,10 @@ class RunCoordinator:
             content = str(result.get("content") or "")
             was_superseded = (
                 mailbox.abort_event.is_set()
-                and "Superseded by newer turn" in content
+                and (
+                    "Superseded by newer turn" in content
+                    or "Voice barge-in" in content
+                )
             )
             if was_superseded:
                 self._store.settle_request(

@@ -585,8 +585,9 @@ class Bridge:
                 raise RuntimeError(result.get('error') or 'Could not steer this run')
             return result
         elif op == 'interrupt':
+            reason = str(msg.get('reason') or 'Stopped by owner').strip() or 'Stopped by owner'
             st, result = self.gw.call('POST', f'/v1/sessions/{self.session}/cancel',
-                                      {'reason': 'Stopped by owner'})
+                                      {'reason': reason})
             if st != 200 or result.get('ok') is not True:
                 raise RuntimeError(result.get('error') or f'Gateway refused to stop the run ({st})')
             return result

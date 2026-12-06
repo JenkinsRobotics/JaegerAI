@@ -18,7 +18,9 @@ from .avaudio_duplex import (
     NativeFullDuplexAudio,
     OwnVoiceGuard,
     avaudio_available,
+    find_internal_speaker_device,
     list_coreaudio_devices,
+    set_default_coreaudio_output,
 )
 from .host_droid import HostDroidEmbodiment, discover_host_peripherals
 from .people import DetectedFace, PeopleRegistry, RoomPeopleScan
@@ -62,7 +64,9 @@ __all__ = [
     "WakeDecision",
     "WakeOnChangeGate",
     "avaudio_available",
+    "find_internal_speaker_device",
     "list_coreaudio_devices",
+    "set_default_coreaudio_output",
     "default_audio_tap_bin",
     "default_audio_tap_source",
     "discover_host_peripherals",
