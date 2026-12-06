@@ -14,6 +14,63 @@ from .build import build, DIST, FEATURES
 from .gateway import Gateway
 
 
+def _start_avatar_sleep_sync(operator, gateway) -> threading.Event:
+    """Keep the Mac app's avatar visibly asleep ('sleepy') whenever Droid is asleep, and wake it on WAKE."""
+    import json as _json
+    from urllib.request import urlopen as _urlopen
+
+    stop_ev = threading.Event()
+    bridge_port = int(os.environ.get('JAEGER_DROID_BRIDGE_PORT') or '8799')
+
+    def _is_droid_awake() -> bool | None:
+        try:
+            with _urlopen(f'http://127.0.0.1:{bridge_port}/deck/state', timeout=1.5) as resp:  # noqa: S310
+                data = _json.loads(resp.read() or b'{}')
+                if isinstance(data, dict) and 'droid_awake' in data:
+                    return bool(data.get('droid_awake'))
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            mods = gateway.call('GET', '/v1/system/modules')
+            m = mods.get('modules') if isinstance(mods, dict) else {}
+            if isinstance(m, dict) and m:
+                return bool(
+                    (m.get('voice_duplex') or {}).get('enabled')
+                    or (m.get('camera_gimbal') or {}).get('enabled')
+                )
+        except Exception:  # noqa: BLE001
+            pass
+        return None
+
+    def _loop() -> None:
+        last_awake: bool | None = None
+        last_sleep_push = 0.0
+        # Brief initial settle so the Avatar renderer iframe finishes connecting
+        stop_ev.wait(1.5)
+        while not stop_ev.is_set():
+            awake = _is_droid_awake()
+            now = time.monotonic()
+            if awake is False:
+                if last_awake is not False or (now - last_sleep_push) >= 8.0:
+                    try:
+                        operator.avatar.control('emotion', 'sleepy')
+                        last_sleep_push = now
+                    except Exception:  # noqa: BLE001
+                        pass
+                last_awake = False
+            elif awake is True:
+                if last_awake is False:
+                    try:
+                        operator.avatar.control('emotion', 'neutral')
+                    except Exception:  # noqa: BLE001
+                        pass
+                last_awake = True
+            stop_ev.wait(1.5)
+
+    threading.Thread(target=_loop, name='jaeger-avatar-sleep-sync', daemon=True).start()
+    return stop_ev
+
+
 def serve(args):
     from .defaults import seed, PROJECT
     from .operator import AIOperator
@@ -26,6 +83,7 @@ def serve(args):
     update_manager(operator).automatic()
     server.live.no_voice = args.no_voice
     threading.Thread(target=server.serve_forever, daemon=True, name='studio-http').start()
+    avatar_sync_stop = _start_avatar_sleep_sync(operator, gateway)
     def terminate(*_):
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, terminate)
@@ -40,6 +98,7 @@ def serve(args):
     except KeyboardInterrupt:
         pass
     finally:
+        avatar_sync_stop.set()
         server.shutdown()
         server.server_close()
         server.live.close()

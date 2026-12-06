@@ -54,7 +54,31 @@ export function Avatar({
   const [saving, setSaving] = useState(false);
   const [setup, setSetup] = useState(false);
   const [error, setError] = useState("");
+  const [droidAsleep, setDroidAsleep] = useState(false);
   useEffect(() => { if (!setup) setDraft(settings); }, [settings, setup]);
+  useEffect(() => {
+    let active = true;
+    let prevAsleep: boolean | null = null;
+    const syncSleep = async () => {
+      try {
+        const res = await fetch("/v1/system/modules");
+        if (!res.ok || !active) return;
+        const data = await res.json();
+        const m = data?.modules || {};
+        const asleep = !(Boolean(m.voice_duplex?.enabled) || Boolean(m.camera_gimbal?.enabled));
+        setDroidAsleep(asleep);
+        if (asleep !== prevAsleep) {
+          prevAsleep = asleep;
+          void api("/api/avatar/act", { op: "emotion", value: asleep ? "sleepy" : "neutral" }).catch(() => undefined);
+        }
+      } catch {
+        /* best effort */
+      }
+    };
+    void syncSleep();
+    const timer = setInterval(() => { void syncSleep(); }, 2500);
+    return () => { active = false; clearInterval(timer); };
+  }, [view.url]);
   useEffect(() => {
     let active = true;
     let retry: ReturnType<typeof setTimeout>;
@@ -138,7 +162,40 @@ export function Avatar({
         </fieldset>
       )}
       {view.url && !saving ? (
-        <iframe title="Avatar renderer" src={view.renderer_url || view.url} />
+        <div style={{ position: "relative", width: "100%", height: "100%", flex: 1 }}>
+          <iframe
+            title="Avatar renderer"
+            src={view.renderer_url || view.url}
+            style={{
+              width: "100%",
+              height: "100%",
+              border: 0,
+              filter: droidAsleep ? "brightness(0.72) saturate(0.8)" : "none",
+              transition: "filter 0.55s ease",
+            }}
+          />
+          {droidAsleep ? (
+            <div
+              style={{
+                position: "absolute",
+                top: 10,
+                left: 10,
+                padding: "4px 10px",
+                borderRadius: 999,
+                background: "rgba(9, 13, 24, 0.72)",
+                border: "1px solid rgba(148, 163, 184, 0.25)",
+                color: "#cbd5e1",
+                fontSize: 11,
+                fontWeight: 600,
+                letterSpacing: "0.04em",
+                backdropFilter: "blur(8px)",
+                pointerEvents: "none",
+              }}
+            >
+              zzz · Asleep
+            </div>
+          ) : null}
+        </div>
       ) : (
         <div className="avatar-empty">
           <p>

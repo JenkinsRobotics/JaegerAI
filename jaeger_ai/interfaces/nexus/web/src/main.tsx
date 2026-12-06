@@ -194,6 +194,8 @@ function useAgent() {
         pose: e.pose as CameraStateEvent['pose'],
         ts: e.ts ?? Date.now() / 1000,
       });
+      if (e.sleeping === true || e.awake === false) setMood('sleepy');
+      else if (e.awake === true) setMood('neutral');
     }
     if (e.event === 'vision_obs' && e.label) {
       setVisionObs({
