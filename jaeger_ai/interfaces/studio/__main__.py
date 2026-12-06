@@ -72,7 +72,11 @@ def main(argv=None):
     if not args.no_supervisor and urlsplit(gateway.url).hostname in {'127.0.0.1', 'localhost'}:
         from ..nexus.supervisor import StackSupervisor
         from ..nexus.shell import load
-        supervisor = StackSupervisor(gateway_url=gateway.url, enable_tailnet=bool(load().get('tailnet_enabled', True))).start()
+        supervisor = StackSupervisor(
+            gateway_url=gateway.url,
+            enable_tailnet=bool(load().get('tailnet_enabled', True)),
+            enable_droid_bridge=not args.browser,
+        ).start()
     if args.browser and not args.window:
         try:
             serve(args)
@@ -117,7 +121,7 @@ def main(argv=None):
         if log:
             log.close()
         if supervisor:
-            supervisor.stop_all(stop_adopted_gateway=False)
+            supervisor.stop_all(stop_adopted_gateway=True)
 
 
 if __name__ == '__main__':

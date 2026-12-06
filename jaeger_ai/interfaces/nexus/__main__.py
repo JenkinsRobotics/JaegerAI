@@ -88,6 +88,7 @@ def legacy_main(argv=None):
     p.add_argument('--open', metavar='LINK', help='open a jaeger:// deep link (jaeger://conversation/<id>, jaeger://notifications)')
     p.add_argument('--build', action='store_true', help='rebuild the screen first')
     p.add_argument('--no-voice', action='store_true', help='no avatar voice (JAEGER_VOICE_PYTHON is used otherwise)')
+    p.add_argument('--no-supervisor', action='store_true', help='connect only; parent app supervises Gateway')
     a = p.parse_args(argv)
     desired_port = a.port if a.port is not None else int(os.environ.get('JAEGER_NEXUS_PORT') or 8798)
     headless = False if a.window else (bool(a.browser) or bool(shell.load().get('headless', False)))
@@ -101,10 +102,12 @@ def legacy_main(argv=None):
 
     gw = Gateway(a.gateway)
     saved_settings = shell.load()
-    supervisor = StackSupervisor(
-        gateway_url=gw.url,
-        enable_tailnet=bool(saved_settings.get('tailnet_enabled', True)),
-    ).start()
+    supervisor = None
+    if not a.no_supervisor:
+        supervisor = StackSupervisor(
+            gateway_url=gw.url,
+            enable_tailnet=bool(saved_settings.get('tailnet_enabled', True)),
+        ).start()
     bridge = Bridge(gw)
     if not a.no_voice:
         from .voice import Voice
@@ -130,6 +133,12 @@ def legacy_main(argv=None):
         screen.open_link(a.open)
     mode_label = 'headless WebUI' if headless else 'Mac app + WebUI'
     print(f'Jaeger AI ({mode_label}): {screen.url}  ·  Gateway {gw.url}', flush=True)
+    import signal as _sig
+
+    def _on_term(*_):
+        raise KeyboardInterrupt
+
+    _sig.signal(_sig.SIGTERM, _on_term)
     try:
         if headless:
             while True: time.sleep(1)
@@ -140,7 +149,8 @@ def legacy_main(argv=None):
     finally:
         mon.stop(); bridge.close(); screen.stop()
         if bridge.voice: bridge.voice.close()
-        supervisor.stop_all(stop_adopted_gateway=True)
+        if supervisor is not None:
+            supervisor.stop_all(stop_adopted_gateway=True)
 
 
 def run_window(screen, actions):

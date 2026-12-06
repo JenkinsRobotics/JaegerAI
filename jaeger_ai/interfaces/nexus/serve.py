@@ -270,6 +270,11 @@ class Screen:
             self.host_duplex.stop()
         except Exception:  # noqa: BLE001
             pass
+        try:
+            if self.headlights.lit:
+                self.headlights.set_power(False, reason='app_quit')
+        except Exception:  # noqa: BLE001
+            pass
         self.http.shutdown(); self.http.server_close()
 
     def wear(self, face_id: str) -> dict:

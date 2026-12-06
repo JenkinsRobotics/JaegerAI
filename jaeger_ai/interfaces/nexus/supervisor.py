@@ -33,13 +33,13 @@ MAX_LOG_BYTES = 10 * 1024 * 1024  # 10 MB
 
 def _venv_python() -> str:
     explicit = os.environ.get('JAEGER_GATEWAY_PYTHON')
-    if explicit and Path(explicit).is_file():
+    if explicit and Path(explicit).is_file() and '.app/Contents/MacOS/' not in explicit:
         return explicit
     env_venv = os.environ.get('JAEGER_VENV')
     candidates = [
         Path(env_venv) / 'bin/python' if env_venv else None,
         STATE_DIR / 'venv/bin/python',
-        Path(sys.executable),
+        Path(sys.executable) if '.app/Contents/MacOS/' not in sys.executable else None,
     ]
     for p in candidates:
         if p and p.is_file():
@@ -107,15 +107,26 @@ def load_tailnet_config() -> dict[str, str]:
 
 
 class StackSupervisor:
-    """Supervises Gateway and optional Tailscale proxy for the lifetime of Jaeger AI.app."""
+    """Supervises Gateway, Droid/Stream Deck Bridge, and optional Tailscale proxy for Jaeger AI.app."""
 
-    def __init__(self, *, gateway_url: str = 'http://127.0.0.1:33418', enable_tailnet: bool = True) -> None:
+    def __init__(
+        self,
+        *,
+        gateway_url: str = 'http://127.0.0.1:33418',
+        enable_tailnet: bool = True,
+        enable_droid_bridge: bool = False,
+        droid_bridge_port: int = 8799,
+    ) -> None:
         self.gateway_url = gateway_url.rstrip('/')
         self.enable_tailnet = enable_tailnet
+        self.enable_droid_bridge = enable_droid_bridge
+        self.droid_bridge_port = int(droid_bridge_port)
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._gateway_proc: subprocess.Popen[bytes] | None = None
         self._gateway_log_fh: Any = None
+        self._droid_proc: subprocess.Popen[bytes] | None = None
+        self._droid_log_fh: Any = None
         self._tailnet_proc: subprocess.Popen[bytes] | None = None
         self._tailnet_log_fh: Any = None
         self._adopted_gateway = False
@@ -124,11 +135,49 @@ class StackSupervisor:
     def start(self) -> StackSupervisor:
         rotate_logs()
         self.ensure_gateway()
+        if self.enable_droid_bridge:
+            self.ensure_droid_bridge()
         if self.enable_tailnet:
             self.start_tailnet()
         self._watch_thread = threading.Thread(target=self._watch_loop, name='jaeger-supervisor', daemon=True)
         self._watch_thread.start()
         return self
+
+    def ensure_droid_bridge(self) -> bool:
+        """Start the headless Nexus Droid & Stream Deck bridge (:8799) owned by Jaeger AI.app."""
+        with self._lock:
+            if self._droid_proc is not None and self._droid_proc.poll() is None:
+                return True
+            if _port_open(self.droid_bridge_port):
+                return True
+            LOG_DIR.mkdir(parents=True, exist_ok=True)
+            if self._droid_log_fh is not None:
+                try:
+                    self._droid_log_fh.close()
+                except OSError:
+                    pass
+            self._droid_log_fh = (LOG_DIR / 'droid-bridge.log').open('ab')
+            py = _venv_python()
+            env = {
+                **os.environ,
+                'PYTHONDONTWRITEBYTECODE': '1',
+                'PYTHONPYCACHEPREFIX': str(Path.home() / '.cache/jaeger/pycache'),
+                'PYTHONPATH': str(REPO_ROOT),
+            }
+            self._droid_proc = subprocess.Popen(
+                [
+                    py, '-B', '-m', 'jaeger_ai.interfaces.nexus',
+                    '--legacy', '--browser', '--no-supervisor',
+                    '--port', str(self.droid_bridge_port),
+                    '--gateway', self.gateway_url,
+                ],
+                cwd=str(REPO_ROOT),
+                env=env,
+                stdout=self._droid_log_fh,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+            return True
 
     def ensure_gateway(self) -> bool:
         with self._lock:
@@ -237,9 +286,13 @@ class StackSupervisor:
                 or _port_open(18798)
             )
             gw_supervised = self._gateway_proc is not None and self._gateway_proc.poll() is None
+            droid_supervised = self._droid_proc is not None and self._droid_proc.poll() is None
             return {
                 'gateway_supervised': gw_supervised,
                 'gateway_pid': self._gateway_proc.pid if gw_supervised and self._gateway_proc else None,
+                'droid_bridge_supervised': droid_supervised,
+                'droid_bridge_pid': self._droid_proc.pid if droid_supervised and self._droid_proc else None,
+                'droid_bridge_port': self.droid_bridge_port,
                 'tailnet_configured': bool(TAILNET_BIN.is_file() and tailnet_cfg),
                 'tailnet_enabled': bool(self.enable_tailnet),
                 'tailnet_running': tailnet_running,
@@ -253,6 +306,11 @@ class StackSupervisor:
             try:
                 with self._lock:
                     gw_dead = self._gateway_proc is not None and self._gateway_proc.poll() is not None
+                    dr_dead = (
+                        self.enable_droid_bridge
+                        and self._droid_proc is not None
+                        and self._droid_proc.poll() is not None
+                    )
                     tn_dead = (
                         self.enable_tailnet
                         and self._tailnet_proc is not None
@@ -260,6 +318,8 @@ class StackSupervisor:
                     )
                 if gw_dead and not self._stop.is_set():
                     self.ensure_gateway()
+                if dr_dead and not self._stop.is_set():
+                    self.ensure_droid_bridge()
                 if tn_dead and not self._stop.is_set():
                     self.start_tailnet()
             except Exception:  # noqa: BLE001
@@ -292,13 +352,28 @@ class StackSupervisor:
     def stop_all(self, *, stop_adopted_gateway: bool = True) -> None:
         """Cleanly shut down every supervised child when quitting Jaeger AI.app."""
         self._stop.set()
+        # First put Droid cleanly to sleep (Headlights OFF, mic stopped, gimbal parked -85°)
+        if self.enable_droid_bridge and _port_open(self.droid_bridge_port):
+            try:
+                req = urllib.request.Request(
+                    f'http://127.0.0.1:{self.droid_bridge_port}/deck/action',
+                    data=json.dumps({'action': 'droid.sleep_mode'}).encode('utf-8'),
+                    headers={'Content-Type': 'application/json', 'X-Jaeger': '1'},
+                    method='POST',
+                )
+                urllib.request.urlopen(req, timeout=4.0).close()  # noqa: S310 (loopback)
+            except OSError:
+                pass
         with self._lock:
             gw_proc = self._gateway_proc
             self._gateway_proc = None
+            dr_proc = self._droid_proc
+            self._droid_proc = None
             tn_proc = self._tailnet_proc
             self._tailnet_proc = None
             adopted = self._adopted_gateway
             self._adopted_gateway = False
+        self._terminate_proc(dr_proc, timeout=3.5)
         self._terminate_proc(tn_proc, timeout=2.5)
         self._terminate_proc(gw_proc, timeout=5.0)
         if adopted and stop_adopted_gateway and _gateway_healthy(self.gateway_url):
@@ -313,11 +388,12 @@ class StackSupervisor:
                 )
             except (OSError, subprocess.SubprocessError):
                 pass
-        for fh in (self._gateway_log_fh, self._tailnet_log_fh):
+        for fh in (self._gateway_log_fh, self._droid_log_fh, self._tailnet_log_fh):
             if fh is not None:
                 try:
                     fh.close()
                 except OSError:
                     pass
         self._gateway_log_fh = None
+        self._droid_log_fh = None
         self._tailnet_log_fh = None
