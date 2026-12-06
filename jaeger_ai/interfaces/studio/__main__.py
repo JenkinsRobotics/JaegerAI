@@ -46,16 +46,21 @@ def _start_avatar_sleep_sync(operator, gateway) -> threading.Event:
         last_awake: bool | None = None
         last_sleep_push = 0.0
         drift_toggle = False
-        # Brief initial settle so the Avatar renderer finishes connecting
-        stop_ev.wait(1.2)
+        # Wait for Studio startup before touching avatar controls so /api/avatar never contends on boot
+        stop_ev.wait(3.0)
         while not stop_ev.is_set():
+            body_attached = getattr(operator.avatar, 'body', None) is not None
+            if not body_attached:
+                last_awake = None
+                stop_ev.wait(2.5)
+                continue
             awake = _is_droid_awake()
             now = time.monotonic()
             if awake is False:
-                if last_awake is not False or (now - last_sleep_push) >= 2.0:
+                if last_awake is not False or (now - last_sleep_push) >= 11.0:
                     drift_toggle = not drift_toggle
                     try:
-                        # Refresh before the 5 s TTL expires and lock gaze downward so idle saccades never fire
+                        # Refresh safely inside the 15 s TTL without contending on operator.avatar.lock
                         operator.avatar.control('emotion', 'sleepy', ttl_ms=15000)
                         operator.avatar.control('gaze', [0.0, -0.42 if drift_toggle else -0.40], ttl_ms=15000)
                         last_sleep_push = now
@@ -70,7 +75,7 @@ def _start_avatar_sleep_sync(operator, gateway) -> threading.Event:
                     except Exception:  # noqa: BLE001
                         pass
                 last_awake = True
-            stop_ev.wait(1.0)
+            stop_ev.wait(2.5)
 
     threading.Thread(target=_loop, name='jaeger-avatar-sleep-sync', daemon=True).start()
     return stop_ev

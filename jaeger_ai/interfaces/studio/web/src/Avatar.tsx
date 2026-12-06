@@ -78,7 +78,7 @@ export function Avatar({
       }
     };
     void syncSleep();
-    const timer = setInterval(() => { void syncSleep(); }, 1000);
+    const timer = setInterval(() => { void syncSleep(); }, 2000);
     return () => { active = false; clearInterval(timer); };
   }, [view.url]);
   useEffect(() => {
@@ -160,7 +160,7 @@ export function Avatar({
           <label>Height (px)<input aria-label="Avatar output height" type="number" min={16} max={2048} value={draft.height}
             onChange={e => setDraft({ ...draft, height: Number(e.target.value) })} /></label>
           {view.stream_url && <button onClick={() => navigator.clipboard.writeText(view.stream_url!).catch(e => setError(String(e)))}>Copy local stream URL</button>}
-          <button onClick={() => save(draft)}>Apply avatar</button>
+          <button onClick={() => save({ ...draft, enabled: true })}>Apply avatar</button>
         </fieldset>
       )}
       {view.url && !saving ? (
@@ -176,6 +176,8 @@ export function Avatar({
               flexDirection: "column",
               alignItems: "center",
               justifyContent: "center",
+              paddingBottom: 68,
+              boxSizing: "border-box",
               background: "radial-gradient(circle at 50% 46%, #0c1428 0%, #050811 58%, #020308 100%)",
               overflow: "hidden",
               userSelect: "none",
@@ -257,7 +259,12 @@ export function Avatar({
             {saving ? "Updating avatar…" : view.error ||
               "Choose your avatar library to show the robot’s face."}
           </p>
-          <button onClick={() => setSetup(true)}>Configure avatar</button>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            {!saving && !settings.enabled && view.catalog.length > 0 ? (
+              <button onClick={() => save({ ...settings, enabled: true, pack: settings.pack || "pill_bot" })}>Enable avatar</button>
+            ) : null}
+            <button onClick={() => setSetup(true)}>Configure avatar</button>
+          </div>
         </div>
       )}
       {(error || view.status) && <p role="alert">{error || view.status}</p>}

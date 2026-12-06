@@ -220,15 +220,17 @@ html, body, #root { height: 100%; height: 100dvh; min-width: 0; }
   display: flex;
   align-items: center;
   gap: 4px;
+  row-gap: 6px;
   margin-top: 6px;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
 }
 .operator-page .composer-footer .chat-controls {
   display: flex;
   align-items: center;
   gap: 2px;
-  flex: 1;
+  flex: 1 1 260px;
   min-width: 0;
+  overflow: hidden;
 }
 .operator-page .composer-footer .chat-controls > .composer-icon:first-child {
   margin-left: -4px;
@@ -237,6 +239,7 @@ html, body, #root { height: 100%; height: 100dvh; min-width: 0; }
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  margin-left: auto;
   flex: none;
 }
 .operator-page .composer-footer .composer-icon,
