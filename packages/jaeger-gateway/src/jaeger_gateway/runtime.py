@@ -9519,7 +9519,62 @@ class ModularGatewayRuntime:
                     parts.append("\nBackground subagent updates (received since your last turn):\n" + "\n".join(lines))
         except Exception:  # noqa: BLE001
             pass
+        if bool((ACTIVE_RUN_CONTEXT.get() or {}).get("voice_mode")):
+            parts.append(
+                "\nLIVE VOICE MODE (spoken aloud right now on the Primary Dispatch thread — full memory & tools remain active): "
+                "Respond naturally like a real person in 1–3 crisp spoken sentences. "
+                "Do NOT use markdown, bullet lists, headings, asterisks, raw URLs, file paths, or code blocks unless the owner explicitly asks you to spell them out. "
+                "Use natural contractions and spoken phrasing. "
+                "If a task needs heavy background work or specialist delegation, give a brief natural confirmation and report the outcome concisely."
+            )
         return "".join(parts)
+
+    def warm_primary_model(self, *, keep_alive: str = "15m") -> dict[str, Any]:
+        """Pre-warm the active primary Ollama model so turn 1 in live voice mode has zero cold-start lag."""
+        import urllib.request
+
+        t0 = time.monotonic()
+        try:
+            policy = self.routing.load()
+            model_name = str(getattr(policy, "primary_model", "") or self.active_model or "").strip()
+        except Exception:  # noqa: BLE001
+            model_name = str(self.active_model or "").strip()
+        if not model_name:
+            return {"ok": False, "warmed": False, "reason": "no_primary_model"}
+        # Strip provider prefix if present (e.g. ollama:qwen3.5:9b -> qwen3.5:9b)
+        ollama_model = model_name.split(":", 1)[1] if model_name.startswith("ollama:") else model_name
+        # Skip non-Ollama cloud prefixes like openai:/anthropic:/gemini:
+        if any(model_name.startswith(p) for p in ("openai:", "anthropic:", "gemini:", "google:", "mlx:", "gguf:")):
+            return {"ok": True, "warmed": False, "model": model_name, "reason": "non_ollama_provider"}
+        ollama_base = (os.environ.get("OLLAMA_HOST") or os.environ.get("JAEGER_OLLAMA_URL") or "http://127.0.0.1:11434").rstrip("/")
+        if not ollama_base.startswith(("http://", "https://")):
+            ollama_base = "http://" + ollama_base
+        ka = str(keep_alive or os.environ.get("JAEGER_OLLAMA_KEEP_ALIVE") or "15m")
+        payload = json.dumps({"model": ollama_model, "messages": [], "keep_alive": ka}).encode("utf-8")
+        req = urllib.request.Request(
+            f"{ollama_base}/api/chat",
+            data=payload,
+            method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=18.0) as resp:  # noqa: S310
+                _ = resp.read()
+            return {
+                "ok": True,
+                "warmed": True,
+                "model": ollama_model,
+                "keep_alive": ka,
+                "ms": round((time.monotonic() - t0) * 1000.0, 1),
+            }
+        except Exception as exc:  # noqa: BLE001
+            return {
+                "ok": False,
+                "warmed": False,
+                "model": ollama_model,
+                "error": f"{type(exc).__name__}: {exc}",
+                "ms": round((time.monotonic() - t0) * 1000.0, 1),
+            }
 
     def _learned_lessons_block(self, prompt: str) -> str:
         """Recall top Reflexion failure/correction/workflow lessons relevant to the current turn."""

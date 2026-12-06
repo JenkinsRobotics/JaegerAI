@@ -865,6 +865,7 @@ def create_gateway_app(
                 agent_id=agent_id,
                 embodiment=embodiment,
                 client_controls=body.get("client_controls"),
+                voice_mode=bool(body.get("voice_mode")),
             )
         except (RequestConflictError, RuntimeError) as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=409)
@@ -4262,8 +4263,23 @@ def create_gateway_app(
     app.router.add_get("/v1/models/jev/upstream", get_model_jev_upstream)
     app.router.add_post("/v1/research/run", run_deep_research)
     app.router.add_get("/v1/research/reports", list_research_reports_route)
+    async def post_system_warm(request: web.Request) -> web.Response:
+        try:
+            body = await request.json()
+            if not isinstance(body, dict):
+                body = {}
+        except Exception:  # noqa: BLE001
+            body = {}
+        keep_alive = str(body.get("keep_alive") or "15m")
+        if body.get("wait"):
+            res = await asyncio.to_thread(runtime.warm_primary_model, keep_alive=keep_alive)
+            return web.json_response(res)
+        asyncio.get_running_loop().run_in_executor(None, lambda: runtime.warm_primary_model(keep_alive=keep_alive))
+        return web.json_response({"ok": True, "warming": True, "keep_alive": keep_alive}, status=202)
+
     app.router.add_get("/v1/system/mode", get_system_mode)
     app.router.add_post("/v1/system/mode", set_system_mode)
+    app.router.add_post("/v1/system/warm", post_system_warm)
     app.router.add_get("/v1/system/modules", get_system_modules)
     app.router.add_post("/v1/system/modules", post_system_modules)
     app.router.add_post("/v1/system/modules/{module_id}", post_system_module_one)

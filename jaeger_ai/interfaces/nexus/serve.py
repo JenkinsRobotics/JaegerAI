@@ -793,7 +793,11 @@ class Screen:
             if self._is_module_enabled('headlights', default=False):
                 hl_res = self.headlights.set_power(True, reason='droid.wake_ritual', estop_latched=estop)
 
-            # Start native Apple hardware AEC full-duplex voice + warm chime
+            # Start native Apple hardware AEC full-duplex voice + warm chime + background primary model pre-warm
+            try:
+                self.bridge.gw.call('POST', '/v1/system/warm', {'keep_alive': '15m'}, timeout=1.5)
+            except Exception:  # noqa: BLE001
+                pass
             duplex_res = self.host_duplex.start() if not self.host_duplex.running else self.host_duplex.status()
             self.host_duplex.play_wake_chime()
 

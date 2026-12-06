@@ -278,6 +278,85 @@ def _resample_linear(mono: np.ndarray, src_rate: float, dst_rate: float) -> np.n
         return np.interp(x_new, x_old, mono).astype(np.float32, copy=False)
 
 
+class SpeechActivityClassifier:
+    """Zero-dependency-fallback local speech classifier (Silero ONNX -> WebRTC VAD -> RMS).
+
+    Runs in <1 ms on CPU per 20 ms 16 kHz block so steady room noise, fan hum, and low-level
+    ambient audio do not false-trigger voice turns.
+    """
+
+    def __init__(self, *, sample_rate: int = 16000, aggressiveness: int = 2, enabled: bool = True) -> None:
+        self.sample_rate = int(sample_rate)
+        self.aggressiveness = max(0, min(3, int(aggressiveness)))
+        self.backend = "rms"
+        self._webrtc: Any = None
+        self._silero: Any = None
+        self._silero_state: Any = None
+        self._silero_buf = np.zeros(0, dtype=np.float32)
+        self._silero_last_prob = 0.0
+        self._silero_threshold = 0.45
+        if not enabled:
+            return
+        # 1. Optional local Silero VAD ONNX (if installed at JAEGER_SILERO_VAD_PATH or ~/.jaeger/models/silero_vad.onnx)
+        silero_candidates = [
+            (os.environ.get("JAEGER_SILERO_VAD_PATH") or "").strip(),
+            os.path.expanduser("~/.jaeger/models/silero_vad.onnx"),
+        ]
+        for cand in silero_candidates:
+            if cand and os.path.isfile(cand):
+                try:
+                    import onnxruntime as ort  # type: ignore
+
+                    sess = ort.InferenceSession(cand, providers=["CPUExecutionProvider"])
+                    self._silero = sess
+                    self._silero_state = np.zeros((2, 1, 128), dtype=np.float32)
+                    self.backend = "silero_onnx"
+                    return
+                except Exception:  # noqa: BLE001
+                    break
+        # 2. Fast native C++ WebRTC VAD GMM speech classifier (<0.05 ms per 20 ms frame)
+        if self.sample_rate in (8000, 16000, 32000, 48000):
+            try:
+                import webrtcvad  # type: ignore
+
+                self._webrtc = webrtcvad.Vad(self.aggressiveness)
+                self.backend = "webrtcvad"
+            except Exception:  # noqa: BLE001
+                self._webrtc = None
+
+    def is_speech(self, block_f32: np.ndarray) -> bool:
+        if self._silero is not None and self.sample_rate == 16000:
+            self._silero_buf = np.concatenate([self._silero_buf, block_f32.astype(np.float32, copy=False)])
+            while self._silero_buf.size >= 512:
+                chunk = self._silero_buf[:512]
+                self._silero_buf = self._silero_buf[512:]
+                try:
+                    outs = self._silero.run(
+                        None,
+                        {
+                            "input": chunk[None, :],
+                            "state": self._silero_state,
+                            "sr": np.array(16000, dtype=np.int64),
+                        },
+                    )
+                    self._silero_last_prob = float(np.asarray(outs[0]).reshape(-1)[0])
+                    if len(outs) > 1:
+                        self._silero_state = outs[1]
+                except Exception:  # noqa: BLE001
+                    return True
+            return self._silero_last_prob >= self._silero_threshold
+        if self._webrtc is not None:
+            # WebRTC VAD accepts exact 10/20/30 ms PCM16 frames (320 samples @ 16 kHz = 20 ms)
+            frame_samples = int(self.sample_rate * 0.02)
+            if block_f32.size == frame_samples:
+                pcm16 = (np.clip(block_f32, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
+                try:
+                    return bool(self._webrtc.is_speech(pcm16, self.sample_rate))
+                except Exception:  # noqa: BLE001
+                    return True
+        return True
+
+
 class NativeFullDuplexAudio:
     """Single-AVAudioEngine full-duplex capture (with Apple AEC) + low-latency playback."""
 
@@ -372,11 +451,23 @@ class NativeFullDuplexAudio:
         self._last_partial_at = 0.0
         self._noise_floor = 0.0018
         self._vad_state = "off"
+        vad_env_aggr = (os.environ.get("JAEGER_DUPLEX_VAD_AGGRESSIVENESS") or "2").strip()
+        try:
+            vad_aggr = int(vad_env_aggr)
+        except ValueError:
+            vad_aggr = 2
+        vad_cls_enabled = (os.environ.get("JAEGER_DUPLEX_SPEECH_VAD") or "1").strip().lower() not in ("0", "false", "off")
+        self._speech_vad = SpeechActivityClassifier(
+            sample_rate=self.sample_rate,
+            aggressiveness=vad_aggr,
+            enabled=vad_cls_enabled,
+        )
 
         # Live telemetry
         self.barge_in_count = 0
         self.utterances_emitted = 0
         self.mic_vetoes = 0
+        self.vad_non_speech_drops = 0
         self.last_rms = 0.0
         self.last_interrupt_ms: float | None = None
         self.last_error = ""
@@ -595,6 +686,23 @@ class NativeFullDuplexAudio:
         pcm = (np.clip(swell, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
         self.play_pcm16(pcm, sample_rate=sr)
 
+    def play_thinking_earcon(self) -> None:
+        """Play a subtle 95 ms harmonic confirmation pulse when a live voice turn invokes a tool."""
+        if not self._running:
+            return
+        sr = self.playback_rate
+        dur_s = 0.095
+        n = max(1, int(sr * dur_s))
+        t = np.arange(n, dtype=np.float32) / float(sr)
+        half = n // 2
+        env = np.maximum(0.0, np.sin(np.linspace(0.0, math.pi, n, dtype=np.float32))) ** 1.4
+        f = np.where(np.arange(n) < half, 523.25, 659.25).astype(np.float32)
+        phase = np.cumsum(f, dtype=np.float64) / float(sr)
+        wave = (0.7 * np.sin(2.0 * math.pi * phase) + 0.3 * np.sin(4.0 * math.pi * phase)).astype(np.float32)
+        tone = 0.065 * env * wave
+        pcm = (np.clip(tone, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
+        self.play_pcm16(pcm, sample_rate=sr)
+
     def interrupt_playback(self) -> float:
         """Invalidate playback and wake its worker. Never stop the node on a Core Audio tap thread."""
         t0 = time.monotonic()
@@ -718,6 +826,7 @@ class NativeFullDuplexAudio:
 
         rms = float(np.sqrt(np.mean(block * block)))
         self.last_rms = round(rms, 5)
+        speech_classified = self._speech_vad.is_speech(block)
         speaking_now = self.is_playing
         in_start_grace = speaking_now and (ts - self._tts_started_at) < self.tts_start_grace_s
         base_thresh = max(self.vad_threshold, self._noise_floor * 3.0)
@@ -729,6 +838,11 @@ class NativeFullDuplexAudio:
             if not speaking_now and rms < base_thresh:
                 self._noise_floor = 0.96 * self._noise_floor + 0.04 * max(0.0008, rms)
             if rms >= thresh:
+                # Reject steady non-speech room/fan/TV rumble when the local speech classifier says non-speech
+                if not speaking_now and not speech_classified and rms < (thresh * 3.0):
+                    self.vad_non_speech_drops += 1
+                    self._barge_loud_ms = 0.0
+                    return
                 if speaking_now:
                     if in_start_grace:
                         return
@@ -830,9 +944,11 @@ class NativeFullDuplexAudio:
             "barge_in_count": self.barge_in_count,
             "utterances_emitted": self.utterances_emitted,
             "mic_vetoes": self.mic_vetoes,
+            "vad_backend": self._speech_vad.backend,
+            "vad_non_speech_drops": self.vad_non_speech_drops,
             "last_rms": self.last_rms,
             "noise_floor": round(self._noise_floor, 5),
-            "vad_threshold": round(max(self.vad_threshold, self._noise_floor * 2.4), 5),
+            "vad_threshold": round(max(self.vad_threshold, self._noise_floor * 3.0), 5),
             "last_interrupt_ms": self.last_interrupt_ms,
             "mic_health": self.surprise_gate.last_mic.reason,
             "last_error": self.last_error,
@@ -844,6 +960,7 @@ __all__ = [
     "EchoCheckResult",
     "NativeFullDuplexAudio",
     "OwnVoiceGuard",
+    "SpeechActivityClassifier",
     "avaudio_available",
     "list_coreaudio_devices",
 ]

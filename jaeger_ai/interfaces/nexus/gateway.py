@@ -562,7 +562,10 @@ class Bridge:
             raise RuntimeError(self.why or 'the Gateway is not ready yet')
         op = msg.get('op')
         if op == 'text':
-            body: dict = {'prompt': msg['text'], 'multitask_strategy': 'enqueue'}
+            strategy = str(msg.get('multitask_strategy') or 'enqueue').strip().lower() or 'enqueue'
+            body: dict = {'prompt': msg['text'], 'multitask_strategy': strategy}
+            if msg.get('voice_mode'):
+                body['voice_mode'] = True
             if self.character_id is not None:
                 body['character_id'] = self.character_id
             if self.embodiment:

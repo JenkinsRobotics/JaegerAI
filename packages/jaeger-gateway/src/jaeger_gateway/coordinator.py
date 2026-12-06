@@ -39,6 +39,7 @@ class _QueuedRun:
     agent_id: str | None = None
     embodiment: str | None = None
     client_controls: dict[str, Any] = field(default_factory=dict)
+    voice_mode: bool = False
 
 
 class RunCoordinator:
@@ -267,16 +268,18 @@ class RunCoordinator:
         agent_id: str | None = None,
         embodiment: str | None = None,
         client_controls: dict[str, Any] | None = None,
+        voice_mode: bool = False,
     ) -> tuple[str, Future[Mapping[str, Any]]]:
         """Admit a request idempotently with LangGraph-style multitask strategy (enqueue|reject|interrupt)."""
         strat = (multitask_strategy or "enqueue").strip().lower()
         dropped_items: list[_QueuedRun] = []
+        active_mb_to_abort: TurnMailbox | None = None
         with self._doorbell:
             is_busy = session_id in self._active_sessions or bool(self._queues.get(session_id))
             if strat == "reject" and is_busy:
                 raise RuntimeError(f"Session {session_id!r} already has an active or queued run")
             if strat == "interrupt" and is_busy:
-                # Supersede queued work and mint a fresh event generation to fence any active worker
+                # Supersede queued work, abort active turn mailbox (Realtime barge-in), and mint a fresh generation
                 pending = self._queues.get(session_id)
                 if pending:
                     while pending:
@@ -284,7 +287,11 @@ class RunCoordinator:
                         dropped_items.append(dropped)
                         if not dropped.future.done():
                             dropped.future.set_result({"ok": False, "verdict": "interrupted", "content": ""})
+                if session_id in self._active_sessions:
+                    active_mb_to_abort = self._mailboxes.get(session_id)
                 self._hub.open_generation(session_id)
+        if active_mb_to_abort is not None:
+            active_mb_to_abort.abort("Superseded by newer turn")
         for dropped in dropped_items:
             self._store.settle_request(
                 dropped.request_id,
@@ -312,6 +319,7 @@ class RunCoordinator:
             agent_id=agent_id,
             embodiment=embodiment,
             client_controls=dict(client_controls or {}),
+            voice_mode=bool(voice_mode),
         )
         with self._doorbell:
             self._queues.setdefault(session_id, deque()).append(item)
@@ -340,6 +348,9 @@ class RunCoordinator:
             self._store.settle_request(item.request_id, "running", {})
             self._store.set_session_status(item.session_id, "running")
             user_metadata: dict[str, Any] = {"request_id": item.request_id}
+            if item.voice_mode:
+                user_metadata["channel"] = "voice"
+                user_metadata["voice_mode"] = True
             if item.image_attachments:
                 user_metadata["images"] = [dict(img) for img in item.image_attachments]
             message_id = self._store.append_message(
@@ -350,6 +361,7 @@ class RunCoordinator:
                 "run.started",
                 {"request_id": item.request_id, "generation": gen, "prompt": item.prompt,
                  "created_at": time.time(), "message_id": message_id, "queue": remaining_q,
+                 "voice_mode": bool(item.voice_mode),
                  "images": [dict(img) for img in item.image_attachments]},
                 generation=gen,
             )
@@ -368,6 +380,7 @@ class RunCoordinator:
                 "agent_id": item.agent_id,
                 "embodiment": item.embodiment,
                 "client_controls": item.client_controls,
+                "voice_mode": bool(item.voice_mode),
                 "image_attachments": [dict(img) for img in item.image_attachments],
                 "outbound_media": [],
             }

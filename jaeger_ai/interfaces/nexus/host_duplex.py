@@ -23,6 +23,8 @@ from typing import Any
 from jaeger_droid import CrossSensorSurpriseGate, NativeFullDuplexAudio, OwnVoiceGuard
 
 _CLAUSE_SPLIT_RE = re.compile(r'([\s\S]*?(?:[.!?](?=\s|$)|\n\n))([\s\S]*)')
+_FIRST_CLAUSE_RE = re.compile(r'([\s\S]*?(?:[.!?;:](?=\s|$)|\s—\s|\n))([\s\S]*)')
+_FIRST_COMMA_RE = re.compile(r'([\s\S]{20,}?,(?=\s))([\s\S]*)')
 _WHISPER_NOISE_RE = re.compile(r'\[[^\]]*\]|\([^)]*\)')
 
 
@@ -37,17 +39,24 @@ def _clean_transcript_for_chat(text: str) -> str:
     return cleaned
 
 
-def _extract_clauses(buf: str, *, min_chars: int = 24) -> tuple[list[str], str]:
+def _extract_clauses(buf: str, *, min_chars: int = 24, first_clause: bool = False) -> tuple[list[str], str]:
     ready: list[str] = []
     rest = buf
-    while len(rest) >= min_chars:
-        m = _CLAUSE_SPLIT_RE.match(rest)
+    is_first = bool(first_clause)
+    while rest:
+        thresh = 12 if is_first else min_chars
+        if len(rest) < thresh:
+            break
+        m = _FIRST_CLAUSE_RE.match(rest) if is_first else _CLAUSE_SPLIT_RE.match(rest)
+        if not m and is_first and len(rest) >= 24:
+            m = _FIRST_COMMA_RE.match(rest)
         if not m:
             break
         cand = m.group(1).strip()
         tail = m.group(2)
         if cand:
             ready.append(cand)
+            is_first = False
         rest = tail
     return ready, rest
 
@@ -90,11 +99,13 @@ class HostFullDuplexController:
         self._active_gen = 0
         self._accept_reply = False
         self._turn_clauses = 0
+        self._tool_earcon_played = False
         self.last_partial = ""
         self.last_heard = ""
         self.own_voice_drops = 0
         self.media_bleed_drops = 0
         self.clauses_spoken = 0
+        self.tool_earcons_played = 0
         self.partial_replaced = 0
         self.utterances_dropped = 0
 
@@ -117,7 +128,20 @@ class HostFullDuplexController:
         self._event_thread.start()
         self._tts_thread.start()
         self._stt_thread.start()
+        # Non-blocking primary model warm-up so turn 1 in live voice mode avoids cold-start lag
+        threading.Thread(target=self._warm_gateway_model, name="jaeger-host-duplex-warm", daemon=True).start()
         return {"ok": True, **res, **self.status()}
+
+    def _warm_gateway_model(self) -> None:
+        try:
+            self._screen.bridge.gw.call("POST", "/v1/system/warm", {"keep_alive": "15m"}, timeout=3.0)
+        except Exception:  # noqa: BLE001
+            pass
+
+    @staticmethod
+    def _duplex_tts_engine() -> str | None:
+        eng = (os.environ.get("JAEGER_DUPLEX_TTS_ENGINE") or "").strip().lower()
+        return eng or None
 
     def stop(self) -> dict[str, Any]:
         self._stop_ev.set()
@@ -158,7 +182,7 @@ class HostFullDuplexController:
         if not cleaned or not self._audio.running:
             return {"ok": False, "spoken": False}
         gen = self._screen.cancel_scope.new_response()
-        sp = self._screen.speak(cleaned, generation=gen)
+        sp = self._screen.speak(cleaned, generation=gen, engine=self._duplex_tts_engine())
         pcm_b64 = str(sp.get("pcm") or "")
         if not pcm_b64 or sp.get("cancelled"):
             return {"ok": False, "spoken": False, "cancelled": bool(sp.get("cancelled"))}
@@ -291,8 +315,15 @@ class HostFullDuplexController:
             with self._lock:
                 self._active_gen = gen
                 self._delta_buf = ""
+                self._tool_earcon_played = False
             self.last_heard = heard
-            self._screen.bridge.send({"op": "text", "text": heard})
+            # Realtime API single-turn semantics: voice turns format for speech and interrupt stale queued/active runs
+            self._screen.bridge.send({
+                "op": "text",
+                "text": heard,
+                "voice_mode": True,
+                "multitask_strategy": "interrupt",
+            })
         except Exception:  # noqa: BLE001
             pass
 
@@ -314,6 +345,16 @@ class HostFullDuplexController:
                     self._accept_reply = True
                     self._delta_buf = ""
                     self._turn_clauses = 0
+                    self._tool_earcon_played = False
+            elif kind == "tool" and str(ev.get("phase") or "") == "running":
+                play_cue = False
+                with self._lock:
+                    if self._accept_reply and self._turn_clauses == 0 and not self._tool_earcon_played:
+                        self._tool_earcon_played = True
+                        play_cue = True
+                if play_cue:
+                    self._audio.play_thinking_earcon()
+                    self.tool_earcons_played += 1
             elif kind in ("delta", "text.delta"):
                 delta = str(ev.get("text") or ev.get("delta") or "")
                 if not delta:
@@ -323,7 +364,10 @@ class HostFullDuplexController:
                         continue
                     gen = self._active_gen
                     self._delta_buf += delta
-                    ready, self._delta_buf = _extract_clauses(self._delta_buf)
+                    ready, self._delta_buf = _extract_clauses(
+                        self._delta_buf,
+                        first_clause=(self._turn_clauses == 0),
+                    )
                     self._turn_clauses += len(ready)
                 for clause in ready:
                     self._tts_queue.put((gen, clause))
@@ -350,7 +394,7 @@ class HostFullDuplexController:
             if self._screen.cancel_scope.is_stale(gen):
                 continue
             try:
-                sp = self._screen.speak(clause, generation=gen)
+                sp = self._screen.speak(clause, generation=gen, engine=self._duplex_tts_engine())
                 if sp.get("cancelled") or self._screen.cancel_scope.is_stale(gen):
                     continue
                 pcm_b64 = str(sp.get("pcm") or "")
@@ -371,6 +415,8 @@ class HostFullDuplexController:
             "own_voice_drops": self.own_voice_drops,
             "media_bleed_drops": self.media_bleed_drops,
             "clauses_spoken": self.clauses_spoken,
+            "tool_earcons_played": self.tool_earcons_played,
+            "voice_mode_v2": True,
             "partial_replaced": self.partial_replaced,
             "utterances_dropped": self.utterances_dropped,
             "last_partial": self.last_partial[:140],

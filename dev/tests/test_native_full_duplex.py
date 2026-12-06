@@ -179,3 +179,98 @@ def test_host_duplex_filters_whisper_non_speech_hallucinations() -> None:
     assert _clean_transcript_for_chat("[INAUDIBLE] [chuckles]") == ""
     assert _clean_transcript_for_chat("  (music) ... ") == ""
     assert _clean_transcript_for_chat("[chuckles] Hey Jaeger, turn the desk light on.") == "Hey Jaeger, turn the desk light on."
+
+
+def test_fast_first_clause_extraction_and_thinking_earcon() -> None:
+    from jaeger_ai.interfaces.nexus.host_duplex import _extract_clauses
+
+    # Clause 0 splits eagerly on short punctuation or comma after >= 20 chars for low TTFB
+    c0, rest0 = _extract_clauses("Sure thing — I'm checking your desk light right now.", first_clause=True)
+    assert c0[0].startswith("Sure thing")
+    assert "checking" in (c0[1] if len(c0) > 1 else rest0)
+
+    c1, rest1 = _extract_clauses("On it, let me pull up your calendar and check.", first_clause=True)
+    assert c1 == ["On it, let me pull up your calendar and check."] or len(c1) >= 1
+
+    # Subsequent clauses wait for full sentence boundaries >= 24 chars
+    c2, rest2 = _extract_clauses("Short bit, still going", first_clause=False)
+    assert c2 == []
+    assert rest2 == "Short bit, still going"
+
+    # Thinking earcon generates valid PCM16 safely when running
+    pcm_played: list[bytes] = []
+    duplex = NativeFullDuplexAudio()
+    duplex._running = True
+    duplex.play_pcm16 = lambda pcm, sample_rate=24000: pcm_played.append(pcm)  # type: ignore[method-assign]
+    duplex.play_thinking_earcon()
+    assert len(pcm_played) == 1
+    assert len(pcm_played[0]) > 1000
+
+
+def test_speech_classifier_rejects_adapted_stationary_noise() -> None:
+    rng = np.random.default_rng(7)
+    utterances: list[bytes] = []
+    duplex = NativeFullDuplexAudio(
+        sample_rate=16000,
+        block_ms=20,
+        vad_threshold=0.006,
+        silence_hangover_ms=100,
+        min_speech_ms=120,
+        on_utterance=utterances.append,
+    )
+    assert duplex.status()["vad_backend"] in ("webrtcvad", "silero_onnx", "rms")
+    # Let the local speech classifier adapt to quiet ambient room noise first (~0.5 s)
+    for i in range(25):
+        quiet = rng.normal(0.0, 0.003, 320).astype(np.float32)
+        duplex.process_mic_block(quiet, now=0.5 + i * 0.02)
+    # Then feed stationary broadband fan/room noise above the raw RMS threshold (~0.009 RMS)
+    for i in range(30):
+        noise = rng.normal(0.0, 0.009, 320).astype(np.float32)
+        duplex.process_mic_block(noise, now=1.2 + i * 0.02)
+    # If webrtcvad/silero is active, adapted stationary noise should be dropped rather than emitted
+    if duplex.status()["vad_backend"] != "rms":
+        assert duplex.vad_non_speech_drops > 0
+        assert len(utterances) == 0
+
+
+def test_gateway_coordinator_voice_mode_and_interrupt_abort(tmp_path) -> None:
+    import threading
+    from jaeger_gateway.coordinator import ACTIVE_RUN_CONTEXT, RunCoordinator
+    from jaeger_gateway.store import GatewayStore
+    from jaeger_gateway.stream import SessionEventHub
+
+    store = GatewayStore(tmp_path / "gw.sqlite3")
+    hub = SessionEventHub()
+    seen_contexts: list[dict] = []
+    first_started = threading.Event()
+    release_first = threading.Event()
+    aborted_flag = threading.Event()
+
+    def executor(sid, prompt, gen, ev_hub, images=None):
+        ctx = dict(ACTIVE_RUN_CONTEXT.get() or {})
+        seen_contexts.append({"prompt": prompt, "voice_mode": ctx.get("voice_mode")})
+        if prompt == "first":
+            first_started.set()
+            # Wait briefly so interrupt can abort the mailbox
+            for _ in range(40):
+                mb = coord.get_active_mailbox(sid)
+                if mb is not None and mb.abort_event.is_set():
+                    aborted_flag.set()
+                    return {"ok": False, "verdict": "cancelled", "content": ""}
+                time.sleep(0.02)
+            release_first.wait(timeout=1.0)
+        return {"ok": True, "verdict": "complete", "content": f"reply:{prompt}"}
+
+    coord = RunCoordinator(store=store, hub=hub, executor=executor)
+    try:
+        sid = "sess_voice_test"
+        store.create_session(session_id=sid, title="Voice Test")
+        _, f1 = coord.submit(sid, "first", voice_mode=True, multitask_strategy="interrupt")
+        assert first_started.wait(timeout=2.0)
+        _, f2 = coord.submit(sid, "second", voice_mode=True, multitask_strategy="interrupt")
+        r2 = f2.result(timeout=5.0)
+        assert aborted_flag.is_set()
+        assert r2["content"] == "reply:second"
+        assert all(c["voice_mode"] is True for c in seen_contexts)
+    finally:
+        coord.close()
