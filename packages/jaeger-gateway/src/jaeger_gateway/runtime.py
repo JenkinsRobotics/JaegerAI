@@ -4760,14 +4760,15 @@ class ModularGatewayRuntime:
         )
         _reg(
             "save_operator_calibration",
-            "Save the operator's Her OS1 / B-Bot registration & personality/architecture calibration into Jaeger's "
-            "persistent identity so voice, communication style, candor, proactivity, and autonomy match how the owner wants to partner.",
+            "Save or update the assistant's persistent identity (ai_name, unit_id, owner_name, voice, personality, "
+            "communication style, candor, proactivity, and autonomy). ALWAYS call this whenever the owner sets or renames "
+            "the assistant's name or model/unit designation so the UI header, sidebar, and future turns stay in sync.",
             {
                 "type": "object",
                 "properties": {
                     "owner_name": {"type": "string"},
-                    "ai_name": {"type": "string"},
-                    "unit_id": {"type": "string", "description": "Optional hardware/unit designation such as JX-002"},
+                    "ai_name": {"type": "string", "description": "Assistant display name or nickname"},
+                    "unit_id": {"type": "string", "description": "Optional model, hardware, or unit designation"},
                     "voice_engine": {"type": "string", "enum": ["chatterbox_turbo", "qwen3_tts", "dia", "kokoro"]},
                     "voice_id": {"type": "string"},
                     "voice_preference": {"type": "string"},
@@ -4794,6 +4795,33 @@ class ModularGatewayRuntime:
             lambda args: self._save_operator_calibration(args),
             read_only=False,
             source="jaeger-cognition",
+        )
+        _reg(
+            "mcp_manage",
+            "Inspect, register, update, reload, or remove MCP servers safely through the Gateway's managed MCP store "
+            "(never edit ~/.jaeger/mcp_servers.json directly with file or shell tools).",
+            {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["status", "presets", "upsert", "reload", "delete"],
+                        "default": "status",
+                    },
+                    "name": {"type": "string", "description": "Server name (required for upsert/delete unless preset is set)"},
+                    "preset": {"type": "string", "description": "Optional built-in preset id"},
+                    "transport": {"type": "string", "enum": ["stdio", "streamable_http", "sse"]},
+                    "url": {"type": "string"},
+                    "command": {"type": "string"},
+                    "args": {"type": "array", "items": {"type": "string"}},
+                    "headers": {"type": "object"},
+                    "bearer_token": {"type": "string"},
+                    "connect": {"type": "boolean", "default": True},
+                },
+            },
+            lambda args: self._mcp_manage_tool(args),
+            read_only=False,
+            source="jaeger-mcp",
         )
         _reg(
             "inspect_image",
@@ -11048,6 +11076,26 @@ class ModularGatewayRuntime:
     def _reload_mcp_servers(self) -> list[dict[str, Any]]:
         configs = load_mcp_server_configs(self._mcp_config_path)
         return self.mcp.reload(configs, registry=self.tools)
+
+    def _mcp_manage_tool(self, args: Mapping[str, Any]) -> dict[str, Any]:
+        action = str(args.get("action") or "status").strip().lower()
+        if action == "status":
+            return {"ok": True, "servers": self.mcp.list_servers_health()}
+        if action == "presets":
+            from jaeger_mcp import list_mcp_presets
+            return {"ok": True, "presets": list_mcp_presets()}
+        if action == "reload":
+            return {"ok": True, "servers": self._reload_mcp_servers()}
+        if action == "delete":
+            name = str(args.get("name") or "").strip()
+            if not name:
+                return {"ok": False, "error": "Server name is required for delete."}
+            return {"ok": True, "servers": self._delete_mcp_server(name)}
+        if action == "upsert":
+            connect = bool(args.get("connect", True))
+            servers = self._upsert_mcp_server(args, connect=connect)
+            return {"ok": True, "servers": servers}
+        return {"ok": False, "error": f"Unsupported mcp_manage action: {action!r}"}
 
     def _apple_home_status(self) -> dict[str, Any]:
         from jaeger_macos import home_bridge_status

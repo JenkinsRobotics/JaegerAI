@@ -36,6 +36,15 @@ export function sessionKind(session?: string): "main" | "bot" | "focus" {
   return "focus";
 }
 
+export function formatAgentDisplayName(aiName?: string, unitId?: string, fallback = "Jaeger (Main)"): string {
+  const ai = String(aiName || "").trim();
+  const unit = String(unitId || "").trim();
+  if (!ai && !unit) return fallback;
+  if (!unit) return ai;
+  if (!ai) return unit;
+  return ai.toLowerCase().includes(unit.toLowerCase()) ? ai : `${unit} ${ai}`;
+}
+
 export function UnifiedChatSidebar({
   conversations,
   bots,
@@ -99,17 +108,20 @@ export function UnifiedChatSidebar({
       try {
         const res = await api<{ identity?: { ai_name?: string; unit_id?: string }; ai_name?: string; unit_id?: string }>("/v1/identity");
         const ident = res?.identity || res;
-        const ai = String(ident?.ai_name || "").trim();
-        const unit = String(ident?.unit_id || "").trim();
-        if (active && ai) {
-          setPrimaryLabel(unit ? `${ai} · ${unit} (Main)` : `${ai} (Main)`);
+        const label = formatAgentDisplayName(ident?.ai_name, ident?.unit_id, "");
+        if (active && label) {
+          setPrimaryLabel(label);
         }
       } catch {
         // default fallback label
       }
     };
     void loadIdentity();
-    return () => { active = false; };
+    window.addEventListener("focus", loadIdentity);
+    return () => {
+      active = false;
+      window.removeEventListener("focus", loadIdentity);
+    };
   }, []);
 
   const send = (path: string, body: object) =>

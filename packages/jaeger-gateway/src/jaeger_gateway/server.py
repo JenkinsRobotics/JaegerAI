@@ -3466,7 +3466,7 @@ def create_gateway_app(
             return web.json_response({"ok": False, "error": "mcp upsert unavailable"}, status=501)
         body = await request.json()
         try:
-            servers = mcp_upsert(body, connect=bool(body.get("connect", False)))
+            servers = await asyncio.to_thread(mcp_upsert, body, connect=bool(body.get("connect", False)))
             return web.json_response({"ok": True, "servers": servers}, status=201)
         except Exception as exc:  # noqa: BLE001
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
@@ -3474,14 +3474,20 @@ def create_gateway_app(
     async def delete_mcp_server(request: web.Request) -> web.Response:
         if mcp_delete is None:
             return web.json_response({"ok": False, "error": "mcp delete unavailable"}, status=501)
-        servers = mcp_delete(request.match_info["name"])
-        return web.json_response({"ok": True, "servers": servers})
+        try:
+            servers = await asyncio.to_thread(mcp_delete, request.match_info["name"])
+            return web.json_response({"ok": True, "servers": servers})
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
     async def reload_mcp_servers(_request: web.Request) -> web.Response:
         if mcp_reload is None:
             return web.json_response({"ok": False, "error": "mcp reload unavailable"}, status=501)
-        servers = mcp_reload()
-        return web.json_response({"ok": True, "servers": servers})
+        try:
+            servers = await asyncio.to_thread(mcp_reload)
+            return web.json_response({"ok": True, "servers": servers})
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(exc)}, status=502)
 
     async def droid_status(_request: web.Request) -> web.Response:
         if droid_embodiment is None:

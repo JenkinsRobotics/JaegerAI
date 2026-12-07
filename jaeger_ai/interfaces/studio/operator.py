@@ -216,6 +216,7 @@ class AIOperator(Operator):
             except GatewayError:
                 pass
         changed = self._prune_stale_gateway_conversations(seen_ids)
+        main_label = self._main_chat_display_name()
         with self.session_map.lock:
             known = set(self.session_map.mapping.values())
             for session in sessions:
@@ -226,12 +227,12 @@ class AIOperator(Operator):
                 if sid == MAIN_CHAT_SID:
                     if sid not in known:
                         self.store.add_conversation(key)
-                        self.store.update_conversation(key, name="Jaeger (Main)", pinned=True)
+                        self.store.update_conversation(key, name=main_label, pinned=True)
                         self.session_map.mapping[key] = sid
                         known.add(sid)
                         changed = True
                     else:
-                        self.store.update_conversation(key, pinned=True)
+                        self.store.update_conversation(key, name=main_label, pinned=True)
                     continue
                 if sid in known:
                     continue
@@ -253,17 +254,36 @@ class AIOperator(Operator):
         """Adopt existing Gateway conversations and prune deleted orphans without resetting context."""
         self.sync_gateway_sessions(min_interval=0.0, select_main=True)
 
+    def _main_chat_display_name(self) -> str:
+        """Resolve Main Dispatch Chat tab title from live Gateway identity (unit_id + ai_name)."""
+        try:
+            data = self.gateway.call("GET", "/v1/identity")
+            ident = data.get("identity") if isinstance(data, dict) else None
+            if isinstance(ident, dict):
+                ai = str(ident.get("ai_name") or "").strip()
+                unit = str(ident.get("unit_id") or "").strip()
+                if ai and unit:
+                    return ai if unit.lower() in ai.lower() else f"{unit} {ai}"
+                if ai:
+                    return ai
+                if unit:
+                    return unit
+        except Exception:  # noqa: BLE001
+            pass
+        return "Jaeger (Main)"
+
     def open_main_conversation(self):
         """Pin and select the single continuous Main Chat thread (sess_jaeger_chat)."""
         self.gateway.call("GET", "/v1/chat/session")
+        main_label = self._main_chat_display_name()
         with self.session_map.lock:
             if MAIN_CHAT_KEY not in self.session_map.mapping:
                 self.store.add_conversation(MAIN_CHAT_KEY)
-                self.store.update_conversation(MAIN_CHAT_KEY, name="Jaeger (Main)", pinned=True)
+                self.store.update_conversation(MAIN_CHAT_KEY, name=main_label, pinned=True)
                 self.session_map.mapping[MAIN_CHAT_KEY] = MAIN_CHAT_SID
                 self.session_map.save()
             else:
-                self.store.update_conversation(MAIN_CHAT_KEY, pinned=True)
+                self.store.update_conversation(MAIN_CHAT_KEY, name=main_label, pinned=True)
         return self.select_conversation(MAIN_CHAT_KEY)
 
     def open_bot_dm(self, bot_id: str):

@@ -334,16 +334,36 @@ class LiveMCPManager:
                 last_checked_at=time.time(),
             )
             return list(kept)
-        except Exception as exc:  # noqa: BLE001
-            await stack.aclose()
+        except BaseException as exc:  # noqa: BLE001
+            if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+                raise
+            try:
+                await stack.aclose()
+            except BaseException:  # noqa: BLE001 — anyio cancel-scope teardown after HTTP/transport failure
+                pass
+            known_secrets = {v for v in cfg.headers.values() if v} | {v for v in cfg.env.values() if v}
+            err_msg = self._format_connect_error(exc, known_secrets)
             self._health[cfg.name] = MCPServerHealth(
                 name=cfg.name,
                 transport=cfg.transport,
                 connected=False,
-                error=redact_secrets(str(exc))[:300],
+                error=err_msg[:300],
                 last_checked_at=time.time(),
             )
             return []
+
+    @staticmethod
+    def _format_connect_error(exc: BaseException, known_secrets: set[str] | None = None) -> str:
+        """Unwrap Python 3.12 BaseExceptionGroup / anyio CancelledError into a clear redacted error."""
+        parts: list[str] = []
+        sub = getattr(exc, "exceptions", None)
+        if sub:
+            for item in sub[:3]:
+                text = f"{type(item).__name__}: {item}".strip(": ")
+                if text:
+                    parts.append(text)
+        raw = "; ".join(parts) if parts else (f"{type(exc).__name__}: {exc}".strip(": ") or type(exc).__name__)
+        return redact_secrets(raw, known_secrets)
 
     def connect_all(self) -> list[dict[str, Any]]:
         """Connect to all enabled configured MCP servers and return budget-enforced tool specs."""
@@ -351,7 +371,19 @@ class LiveMCPManager:
             return []
         all_tools: list[dict[str, Any]] = []
         for cfg in self._configs.values():
-            all_tools.extend(self._run(self._connect_one(cfg), timeout=cfg.timeout_s + 5.0))
+            try:
+                all_tools.extend(self._run(self._connect_one(cfg), timeout=cfg.timeout_s + 5.0))
+            except BaseException as exc:  # noqa: BLE001
+                if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+                    raise
+                known_secrets = {v for v in cfg.headers.values() if v} | {v for v in cfg.env.values() if v}
+                self._health[cfg.name] = MCPServerHealth(
+                    name=cfg.name,
+                    transport=cfg.transport,
+                    connected=False,
+                    error=self._format_connect_error(exc, known_secrets)[:300],
+                    last_checked_at=time.time(),
+                )
         self._discovered_tools = all_tools
         return list(all_tools)
 

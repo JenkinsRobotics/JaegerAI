@@ -72,4 +72,33 @@ describe("UnifiedChatSidebar", () => {
     fireEvent.click(screen.getByRole("button", { name: "Fresh topic" }));
     await waitFor(() => expect(onFreshTopic).toHaveBeenCalledTimes(1));
   });
+
+  it("displays unit_id + ai_name cleanly as the Main Dispatch Chat label from /v1/identity", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        ok: true,
+        identity: { ai_name: "ARES", unit_id: "JP-02" },
+      }),
+    } as Response);
+
+    render(
+      <UnifiedChatSidebar
+        bots={[]}
+        conversations={[{ id: MAIN_CHAT_KEY, title: "Jaeger (Main)", created: 1, updated: 10, turns: 5, pinned: true }]}
+        selected={MAIN_CHAT_KEY}
+        busy={false}
+        ready={true}
+        floating={false}
+        onOpenMain={() => {}}
+        onOpenBot={() => {}}
+        onFreshTopic={() => {}}
+        onSelect={() => {}}
+        onNew={() => {}}
+        onClose={() => {}}
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByText("JP-02 ARES")).toBeTruthy());
+  });
 });

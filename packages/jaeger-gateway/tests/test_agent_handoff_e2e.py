@@ -227,3 +227,47 @@ def test_session_event_hub_async_waiters_scale_and_cleanup() -> None:
         assert sid not in hub._async_waiters  # noqa: SLF001
 
     asyncio.run(scenario())
+
+
+def test_mcp_connect_all_survives_cancelled_error_and_mcp_manage_tool_works(tmp_path: Path) -> None:
+    """Failing streamable_http MCP servers raising CancelledError/BaseExceptionGroup must
+    never crash connect_all() or /v1/mcp/reload, and mcp_manage must be registered.
+    """
+    from jaeger_mcp.client import LiveMCPManager, MCPServerConfig
+
+    bad_cfg = MCPServerConfig(
+        name="bad_remote",
+        transport="streamable_http",
+        url="https://example.invalid/mcp",
+        headers={"Authorization": "Bearer super-secret-token-xyz"},
+        enabled=True,
+    )
+    mgr = LiveMCPManager([bad_cfg])
+
+    async def boom(_cfg: MCPServerConfig) -> list[dict]:
+        raise asyncio.CancelledError("401 unauthorized Bearer super-secret-token-xyz")
+
+    mgr._connect_one = boom  # type: ignore[method-assign]
+    try:
+        tools = mgr.connect_all()
+        assert tools == []
+        health = mgr.list_servers_health()
+        assert len(health) == 1
+        assert health[0]["connected"] is False
+        assert health[0]["last_checked_at"] > 0
+        assert "super-secret-token-xyz" not in health[0]["error"]
+        assert "CancelledError" in health[0]["error"]
+    finally:
+        mgr.close()
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    runtime = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=ws, portable_core=True)
+    try:
+        status_res = runtime._mcp_manage_tool({"action": "status"})
+        assert status_res["ok"] is True
+        presets_res = runtime._mcp_manage_tool({"action": "presets"})
+        assert presets_res["ok"] is True
+        assert any(p.get("preset_id") == "playwright" for p in presets_res["presets"])
+    finally:
+        runtime.close()
