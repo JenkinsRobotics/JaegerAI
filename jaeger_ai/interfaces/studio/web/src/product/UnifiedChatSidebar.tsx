@@ -117,10 +117,13 @@ export function UnifiedChatSidebar({
       }
     };
     void loadIdentity();
+    const onIdentityUpdated = () => { void loadIdentity(); };
     window.addEventListener("focus", loadIdentity);
+    window.addEventListener("jaeger:identity-updated", onIdentityUpdated);
     return () => {
       active = false;
       window.removeEventListener("focus", loadIdentity);
+      window.removeEventListener("jaeger:identity-updated", onIdentityUpdated);
     };
   }, []);
 

@@ -75,27 +75,27 @@ const POST_HEADERS = {
 
 function shortKeyLabel(actionId: string, catalog: KeyActionSpec[]): { top: string; main: string; color: string } {
   const map: Record<string, { top: string; main: string; color: string }> = {
-    'mode.cycle': { top: 'STATE', main: 'MODE', color: '#6366f1' },
-    'autonomy.cycle': { top: 'AUTO', main: 'SCORE', color: '#a855f7' },
-    'approvals.approve_next': { top: 'GATE', main: 'APPROVE', color: '#f59e0b' },
-    'system.status': { top: 'VITALS', main: 'RAM/GPU', color: '#10b981' },
-    'estop.toggle': { top: 'SAFETY', main: 'E-STOP', color: '#ef4444' },
-    'duplex.toggle': { top: 'SENSE', main: 'MIC', color: '#06b6d4' },
-    'droid.eyes_cycle': { top: 'SENSE', main: 'EYES', color: '#10b981' },
-    'droid.wake_ritual': { top: 'CORE', main: 'WAKE', color: '#38bdf8' },
-    'droid.live_vision_toggle': { top: 'SENSE', main: 'VISION', color: '#a855f7' },
-    'screen.toggle': { top: 'SENSE', main: 'SCREEN', color: '#38bdf8' },
-    'watch.toggle': { top: 'SENSE', main: 'WATCH', color: '#ec4899' },
-    'droid.headlights_toggle': { top: 'DESK', main: 'LIGHTS', color: '#fbbf24' },
-    'audio.output_toggle': { top: 'MEDIA', main: 'AUDIO', color: '#06b6d4' },
-    'droid.look_now': { top: 'GLANCE', main: 'LOOK', color: '#38bdf8' },
-    'droid.sleep_mode': { top: 'STANDBY', main: 'SLEEP', color: '#f59e0b' },
-    'voice.interrupt': { top: 'CUT', main: 'STOP', color: '#f97316' },
-    'droid.camera_toggle': { top: 'LINK 2', main: 'CAM', color: '#22c55e' },
-    'droid.track_toggle': { top: 'GIMBAL', main: 'TRACK', color: '#14b8a6' },
-    'daily.brief': { top: 'ASSIST', main: 'BRIEF', color: '#818cf8' },
-    'webui.toggle': { top: 'UI', main: 'WEB UI', color: '#3b82f6' },
-    none: { top: '', main: 'BLANK', color: '#475569' },
+    'mode.cycle': { top: 'STATE', main: 'MODE', color: '#a5b4fc' },
+    'autonomy.cycle': { top: 'AUTO', main: 'SCORE', color: '#d8b4fe' },
+    'approvals.approve_next': { top: 'GATE', main: 'APPROVE', color: '#fcd34d' },
+    'system.status': { top: 'VITALS', main: 'RAM/GPU', color: '#6ee7b7' },
+    'estop.toggle': { top: 'SAFETY', main: 'E-STOP', color: '#fca5a5' },
+    'duplex.toggle': { top: 'SENSE', main: 'MIC', color: '#67e8f9' },
+    'droid.eyes_cycle': { top: 'SENSE', main: 'EYES', color: '#6ee7b7' },
+    'droid.wake_ritual': { top: 'CORE', main: 'WAKE', color: '#7dd3fc' },
+    'droid.live_vision_toggle': { top: 'SENSE', main: 'VISION', color: '#d8b4fe' },
+    'screen.toggle': { top: 'SENSE', main: 'SCREEN', color: '#7dd3fc' },
+    'watch.toggle': { top: 'SENSE', main: 'WATCH', color: '#f9a8d4' },
+    'droid.headlights_toggle': { top: 'DESK', main: 'LIGHTS', color: '#fde68a' },
+    'audio.output_toggle': { top: 'MEDIA', main: 'AUDIO', color: '#67e8f9' },
+    'droid.look_now': { top: 'GLANCE', main: 'LOOK', color: '#7dd3fc' },
+    'droid.sleep_mode': { top: 'STANDBY', main: 'SLEEP', color: '#fcd34d' },
+    'voice.interrupt': { top: 'CUT', main: 'STOP', color: '#fdba74' },
+    'droid.camera_toggle': { top: 'LINK 2', main: 'CAM', color: '#86efac' },
+    'droid.track_toggle': { top: 'GIMBAL', main: 'TRACK', color: '#5eead4' },
+    'daily.brief': { top: 'ASSIST', main: 'BRIEF', color: '#a5b4fc' },
+    'webui.toggle': { top: 'UI', main: 'WEB UI', color: '#93c5fd' },
+    none: { top: '', main: 'BLANK', color: '#cbd5e1' },
   };
   if (map[actionId]) return map[actionId];
   const found = catalog.find(a => a.id === actionId);
@@ -409,9 +409,9 @@ export function StreamDeckSettings() {
                 }}
                 title={`Key ${idx + 1}: ${actId}`}
               >
-                <span style={{ position: 'absolute', top: 4, left: 6, fontSize: 9, opacity: 0.45 }}>{idx + 1}</span>
+                <span style={{ position: 'absolute', top: 4, left: 6, fontSize: 9, color: '#cbd5e1' }}>{idx + 1}</span>
                 {standbyBlank ? (
-                  <span style={{ fontSize: 10, opacity: 0.55 }}>
+                  <span style={{ fontSize: 10, color: '#cbd5e1' }}>
                     {standbyMode === 'black' ? 'OFF' : 'PHOTO'}
                   </span>
                 ) : (

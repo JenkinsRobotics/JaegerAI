@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { Icon } from "../app-shell/AppShell";
 import { ConnectionCard } from "../integrations/ConnectionCard";
+import { GatewayMcpAddons } from "../integrations/GatewayMcpAddons";
 import { IntegrationItems } from "../integrations/IntegrationItems";
 import {
   rows,
@@ -84,6 +85,7 @@ export function IntegrationsPage(props: PageProps) {
             )}
           </div>
         </header>
+        <GatewayMcpAddons />
         <div className="library-bar">
           <div className="chips" role="group" aria-label="Integration scope">
             {[

@@ -2528,6 +2528,7 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
               <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
                 <input
                   type="file"
+                  aria-label="Upload avatar VRM, GLB, or portrait image"
                   accept=".vrm,.glb,.png,.webp,.jpg,.jpeg"
                   onChange={(e) => {
                     const f = e.target.files?.[0];

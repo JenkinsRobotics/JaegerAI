@@ -91,7 +91,6 @@ export function MenuPreview({
               : "Nexus menu preview"
           }
           className="menu-preview"
-          tabIndex={-1}
           src={`/?surface=menu&preview=1&style=${appearance.menu_style}`}
         />
       )}

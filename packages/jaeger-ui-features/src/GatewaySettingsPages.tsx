@@ -43,6 +43,7 @@ async function apiJson<T = Record<string, unknown>>(
 interface IdentityPayload {
   owner_name?: string;
   ai_name?: string;
+  unit_id?: string;
   personality?: string;
   mission?: string;
   voice_id?: string;
@@ -172,6 +173,7 @@ function OwnerModelSettings({ baseUrl }: { baseUrl: string }) {
 export function ProfileIdentitySettings({ baseUrl }: { baseUrl: string }) {
   const [ownerName, setOwnerName] = useState("");
   const [aiName, setAiName] = useState("");
+  const [unitId, setUnitId] = useState("");
   const [personality, setPersonality] = useState("");
   const [mission, setMission] = useState("");
   const [voiceId, setVoiceId] = useState("");
@@ -187,6 +189,7 @@ export function ProfileIdentitySettings({ baseUrl }: { baseUrl: string }) {
       const id = r.data.identity;
       setOwnerName(id.owner_name ?? "");
       setAiName(id.ai_name ?? "");
+      setUnitId(id.unit_id ?? "");
       setPersonality(id.personality ?? "");
       setMission(id.mission ?? "");
       setVoiceId(id.voice_id ?? "");
@@ -207,6 +210,7 @@ export function ProfileIdentitySettings({ baseUrl }: { baseUrl: string }) {
         body: JSON.stringify({
           owner_name: ownerName.trim(),
           ai_name: aiName.trim(),
+          unit_id: unitId.trim(),
           personality: personality.trim(),
           mission: mission.trim(),
           voice_id: voiceId.trim(),
@@ -236,6 +240,9 @@ export function ProfileIdentitySettings({ baseUrl }: { baseUrl: string }) {
         </Row>
         <Row title="Default assistant name" description="Personalize your default bot's name (defaults to Jaeger on the JaegerAI platform). Separate from optional Characters — renames your assistant across chat, briefings, and memory without creating a character mask.">
           <input className="jg-input" aria-label="AI name" placeholder="Jaeger" value={aiName} onChange={(e) => setAiName(e.target.value)} />
+        </Row>
+        <Row title="Model / Unit ID" description="Optional hardware or unit designation displayed alongside your assistant's name in Main Dispatch Chat (e.g. JP-02).">
+          <input className="jg-input" aria-label="Unit ID" placeholder="Optional unit designation" value={unitId} onChange={(e) => setUnitId(e.target.value)} />
         </Row>
         <Row title="Default voice ID" description="Kokoro / TTS voice identifier (e.g. af_heart, am_adam).">
           <input className="jg-input" aria-label="Voice ID" value={voiceId} onChange={(e) => setVoiceId(e.target.value)} />
@@ -590,10 +597,10 @@ export function AutonomyGovernorSettings({ baseUrl }: { baseUrl: string }) {
           <Switch name="Proactive autonomy" value={enabled} onChange={() => setEnabled((v) => !v)} />
         </Row>
         <Row title="Cooldown between actions (seconds)" description="Minimum wait time between autonomous background actions.">
-          <input className="jg-input" type="number" min={30} max={7200} value={cooldownS} onChange={(e) => setCooldownS(Number(e.target.value))} style={{ width: 110 }} />
+          <input className="jg-input" aria-label="Cooldown between actions (seconds)" type="number" min={30} max={7200} value={cooldownS} onChange={(e) => setCooldownS(Number(e.target.value))} style={{ width: 110 }} />
         </Row>
         <Row title="Max autonomous actions per hour" description="Hard hourly rate limit for self-initiated actions.">
-          <input className="jg-input" type="number" min={1} max={60} value={maxPerHour} onChange={(e) => setMaxPerHour(Number(e.target.value))} style={{ width: 110 }} />
+          <input className="jg-input" aria-label="Max autonomous actions per hour" type="number" min={1} max={60} value={maxPerHour} onChange={(e) => setMaxPerHour(Number(e.target.value))} style={{ width: 110 }} />
         </Row>
         <Row title="Active hours window (local 24h)" description="Jaeger stays quiet outside these hours.">
           <div className="jg-personal-actions">
@@ -682,7 +689,7 @@ export function DroidReflexControls({ baseUrl }: { baseUrl: string }) {
       </Row>
       <Row title="Idle auto-park timeout (seconds)" description="Seconds of inactivity before auto-parking the gimbal.">
         <div className="jg-personal-actions">
-          <input className="jg-input" type="number" min={30} max={7200} value={idleParkS} onChange={(e) => setIdleParkS(Number(e.target.value))} style={{ width: 96 }} />
+          <input className="jg-input" aria-label="Idle auto-park timeout (seconds)" type="number" min={30} max={7200} value={idleParkS} onChange={(e) => setIdleParkS(Number(e.target.value))} style={{ width: 96 }} />
           <button type="button" className="jg-btn" onClick={() => void saveReflex(autoPark, idleParkS)}>Save</button>
         </div>
       </Row>

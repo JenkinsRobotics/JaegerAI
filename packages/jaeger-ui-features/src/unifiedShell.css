@@ -1807,13 +1807,13 @@
 .jg-pill--ok {
   background: var(--jg-status-success-soft);
   border-color: color-mix(in srgb, var(--jg-status-success) 34%, transparent);
-  color: var(--jg-status-success);
+  color: color-mix(in srgb, var(--jg-status-success) 35%, var(--jg-text-primary));
 }
 
 .jg-pill--warn {
   background: var(--jg-status-warning-soft);
   border-color: color-mix(in srgb, var(--jg-status-warning) 34%, transparent);
-  color: var(--jg-status-warning);
+  color: color-mix(in srgb, var(--jg-status-warning) 35%, var(--jg-text-primary));
 }
 
 .jg-pill--danger {
