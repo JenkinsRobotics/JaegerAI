@@ -13,7 +13,7 @@ from .evidence import RetainedEvidenceStore, RetainedSummary
 from .web_search import web_search as run_web_search
 from .aider_search_replace import RelativeIndenter, search_and_replace
 from .arg_coercion import COMMON_PARAM_ALIASES, coerce_args
-from .builtins import register_builtin_tools
+from .builtins import register_builtin_tools, register_progressive_tool_bridge
 from .pty_manager import PtySessionError, PtySessionManager
 from .remote_exec import (
     ExecutionBackend,
@@ -123,6 +123,8 @@ __all__ = [
     "has_tool",
     "lint_guarded_edit",
     "register_builtin_tools",
+    "register_progressive_tool_bridge",
+    "run_web_search",
     "register_tool",
     "register_tool_from_function",
     "register_tool_instance",

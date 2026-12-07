@@ -96,6 +96,16 @@ def build_ui(*, skip_tests: bool = False) -> dict[str, Any]:
             ["node", str(studio_ui / "scripts" / "check-no-mock.mjs")],
             MAINSCREEN_DIST.parent,
         ),
+        (
+            "studio_bundle",
+            [
+                str(VENV_PY if VENV_PY.is_file() else Path(sys.executable)),
+                "-B",
+                "-c",
+                "from jaeger_ai.interfaces.studio.build import build; build()",
+            ],
+            REPO_ROOT,
+        ),
     ])
 
     for name, cmd, cwd in plan:
@@ -127,6 +137,18 @@ def build_backend(*, full: bool = False) -> dict[str, Any]:
     if not preflight["ok"]:
         return {"ok": False, "target": "backend", "failed_step": "import_preflight", "steps": steps}
 
+    ruff_bin = (VENV_PY.parent / "ruff") if VENV_PY.is_file() else None
+    if ruff_bin and ruff_bin.is_file():
+        lint = _run(
+            [str(ruff_bin), "check", "--no-cache", "packages/", "jaeger_ai/", "--select", "E9,F63,F7,F82,F811"],
+            cwd=REPO_ROOT,
+            timeout=60.0,
+        )
+        lint["step"] = "ruff_critical"
+        steps.append(lint)
+        if not lint["ok"]:
+            return {"ok": False, "target": "backend", "failed_step": "ruff_critical", "steps": steps}
+
     pytest_targets = (
         ["packages", "dev/tests"]
         if full
@@ -135,6 +157,8 @@ def build_backend(*, full: bool = False) -> dict[str, Any]:
             "packages/jaeger-cognition/tests",
             "packages/jaeger-gateway/tests/test_agent_bus.py",
             "packages/jaeger-gateway/tests/test_gateway.py",
+            "packages/jaeger-gateway/tests/test_subagent_delegation_e2e.py",
+            "packages/jaeger-gateway/tests/test_agent_handoff_e2e.py",
             "packages/jaeger-macos/tests/test_apple_home.py",
         ]
     )

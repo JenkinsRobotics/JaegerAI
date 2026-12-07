@@ -5,6 +5,7 @@ from pathlib import Path
 from urllib.parse import quote
 import base64
 import binascii
+import time
 import uuid
 
 from jaeger_agent.ui.service import Operator
@@ -32,6 +33,7 @@ class AIOperator(Operator):
         self.model_state = ModelState(gateway)
         self.gateway_history = GatewayHistory(gateway)
         self.session_map = SessionMap(Path(root) / "gateway-sessions.json", gateway)
+        self._last_gateway_sync = 0.0
         super().__init__(root, runtime_factory=self._gateway_runtime, background=background)
         self.project = project
         self._install_nonblocking_avatar_guard()
@@ -139,49 +141,121 @@ class AIOperator(Operator):
                 self.chat_images.pop(rid, None)
                 raise
 
-    def import_sessions(self):
-        """Adopt existing Gateway conversations without resetting or copying context."""
-        sessions = self.gateway.call("GET", "/v1/sessions?limit=1000").get("sessions", [])
-        known = set(self.session_map.mapping.values())
+    @staticmethod
+    def _is_internal_gateway_session(sid: str) -> bool:
+        return (
+            sid in {"sess_jaeger_agents", "sess_jaeger_test"}
+            or sid.startswith(("sess_bot_", "sess_job_", "sess_subagent_", "sess_auto_", "sess_agent_"))
+        )
+
+    def _prune_stale_gateway_conversations(self, seen_ids: set[str]) -> bool:
+        """Remove orphaned or internal gateway-* conversations deleted from Gateway."""
+        changed = False
+        try:
+            existing = list(self.store.conversations())
+        except Exception:  # noqa: BLE001
+            return False
+        existing_ids = {str(c.get("id") or "") for c in existing if isinstance(c, dict)}
+        active_session = getattr(self, "session", "")
+        is_busy = bool(getattr(self, "requests", None))
+        with self.session_map.lock:
+            candidates = set(existing_ids) | set(self.session_map.mapping.keys())
+            for cid in sorted(candidates):
+                if not cid or cid == MAIN_CHAT_KEY or cid.startswith("gateway-sess_bot_"):
+                    continue
+                sid = self.session_map.mapping.get(cid)
+                if not sid and cid.startswith("gateway-"):
+                    sid = cid[len("gateway-"):]
+                if not sid:
+                    continue
+                is_internal = (
+                    sid in {"sess_jaeger_agents", "sess_jaeger_test"}
+                    or sid.startswith(("sess_job_", "sess_subagent_", "sess_auto_", "sess_agent_"))
+                )
+                is_orphaned = (sid != MAIN_CHAT_SID and not sid.startswith("sess_bot_") and sid not in seen_ids)
+                if not (is_internal or is_orphaned):
+                    continue
+                if cid == active_session and is_busy:
+                    continue
+                if cid == active_session and MAIN_CHAT_KEY in existing_ids:
+                    try:
+                        self.select_conversation(MAIN_CHAT_KEY)
+                        active_session = MAIN_CHAT_KEY
+                    except Exception:  # noqa: BLE001
+                        pass
+                if cid in existing_ids:
+                    try:
+                        self.store.delete_conversation(cid)
+                        changed = True
+                    except Exception:  # noqa: BLE001
+                        pass
+                if cid in self.session_map.mapping:
+                    self.session_map.mapping.pop(cid, None)
+                    changed = True
+            if changed:
+                self.session_map.save()
+        return changed
+
+    def sync_gateway_sessions(self, *, min_interval: float = 0.0, select_main: bool = False) -> bool:
+        """Reconcile Studio's conversation list with live Gateway sessions (import new + prune deleted)."""
+        now = time.monotonic()
+        last = float(getattr(self, "_last_gateway_sync", 0.0))
+        if min_interval > 0.0 and (now - last) < min_interval:
+            return False
+        self._last_gateway_sync = now
+        try:
+            sessions = self.gateway.call("GET", "/v1/sessions?limit=1000").get("sessions", [])
+        except Exception:  # noqa: BLE001
+            return False
         seen_ids = {s["session_id"] for s in sessions if isinstance(s, dict) and s.get("session_id")}
         if MAIN_CHAT_SID not in seen_ids:
             try:
-                self.gateway.call("GET", f"/v1/sessions/{MAIN_CHAT_SID}/messages?page=latest")
+                self.gateway.call("GET", "/v1/chat/session")
                 sessions = [{"session_id": MAIN_CHAT_SID, "title": "Jaeger (Main)"}, *sessions]
+                seen_ids.add(MAIN_CHAT_SID)
             except GatewayError:
                 pass
-        for session in sessions:
-            sid = session["session_id"]
-            if (
-                sid in {"sess_jaeger_agents", "sess_jaeger_test"}
-                or sid.startswith(("sess_bot_", "sess_job_", "sess_subagent_", "sess_auto_", "sess_agent_"))
-            ):
-                continue  # Internal specialist/bot/diagnostic sessions stay out of the focus-chat list.
-            key = "gateway-" + sid
-            if sid == MAIN_CHAT_SID:
-                if sid not in known:
-                    self.store.add_conversation(key)
-                    self.store.update_conversation(key, name="Jaeger (Main)", pinned=True)
-                    self.session_map.mapping[key] = sid
-                    known.add(sid)
-                else:
-                    self.store.update_conversation(key, pinned=True)
-                continue
-            if sid in known:
-                continue
-            self.store.add_conversation(key)
-            self.store.update_conversation(key, name=session.get("title") or "Gateway conversation")
-            self.session_map.mapping[key] = sid
-        self.session_map.save()
-        if MAIN_CHAT_KEY in self.session_map.mapping:
+        changed = self._prune_stale_gateway_conversations(seen_ids)
+        with self.session_map.lock:
+            known = set(self.session_map.mapping.values())
+            for session in sessions:
+                sid = session["session_id"]
+                if self._is_internal_gateway_session(sid):
+                    continue  # Internal specialist/bot/diagnostic sessions stay out of the focus-chat list.
+                key = "gateway-" + sid
+                if sid == MAIN_CHAT_SID:
+                    if sid not in known:
+                        self.store.add_conversation(key)
+                        self.store.update_conversation(key, name="Jaeger (Main)", pinned=True)
+                        self.session_map.mapping[key] = sid
+                        known.add(sid)
+                        changed = True
+                    else:
+                        self.store.update_conversation(key, pinned=True)
+                    continue
+                if sid in known:
+                    continue
+                self.store.add_conversation(key)
+                self.store.update_conversation(key, name=session.get("title") or "Gateway conversation")
+                self.session_map.mapping[key] = sid
+                known.add(sid)
+                changed = True
+            if changed:
+                self.session_map.save()
+        if select_main and MAIN_CHAT_KEY in self.session_map.mapping:
             try:
                 self.select_conversation(MAIN_CHAT_KEY)
             except Exception:  # noqa: BLE001
                 pass
+        return changed
+
+    def import_sessions(self):
+        """Adopt existing Gateway conversations and prune deleted orphans without resetting context."""
+        self.sync_gateway_sessions(min_interval=0.0, select_main=True)
 
     def open_main_conversation(self):
         """Pin and select the single continuous Main Chat thread (sess_jaeger_chat)."""
-        self.gateway.call("GET", f"/v1/sessions/{MAIN_CHAT_SID}/messages?page=latest")
+        self.gateway.call("GET", "/v1/chat/session")
         with self.session_map.lock:
             if MAIN_CHAT_KEY not in self.session_map.mapping:
                 self.store.add_conversation(MAIN_CHAT_KEY)
@@ -222,25 +296,53 @@ class AIOperator(Operator):
             raise ValueError("Main Chat and Agent DMs stay pinned and cannot be deleted.")
         return super().delete_conversation(cid)
 
+    def _delete_conversation(self, session):
+        sid = None
+        with self.session_map.lock:
+            sid = self.session_map.mapping.pop(session, None)
+            if sid is not None:
+                self.session_map.save()
+        if not sid and str(session or "").startswith("gateway-"):
+            sid = str(session)[len("gateway-"):]
+        if sid and sid != MAIN_CHAT_SID and not sid.startswith("sess_bot_"):
+            try:
+                self.gateway.call("DELETE", "/v1/sessions/" + quote(sid, safe=""))
+            except GatewayError:
+                pass
+        return super()._delete_conversation(session)
+
     def conversation(self):
-        result = super().conversation()
-        sid = self.session_map.mapping.get(self.session)
+        if getattr(self, "gateway", None) is not None and getattr(self, "store", None) is not None:
+            self.sync_gateway_sessions(min_interval=3.0, select_main=False)
+        return self._with_gateway_history(super().conversation())
+
+    def _with_gateway_history(self, result):
+        # The selected session may change while Gateway history is in flight.
+        # Project the session captured alongside the other snapshot fields.
+        session = result['state']['session']
+        sid = self.session_map.mapping.get(session)
         if not sid:
             return result
         try:
-            result['history'] = turns(self.gateway_history.read(sid), self.session)
+            result['history'] = turns(self.gateway_history.read(sid), session)
         except GatewayError as exc:
             result['state']['error'] = str(exc)
             cached = self.gateway_history.cache.get(sid)
             if cached:
-                result['history'] = turns(cached, self.session)
+                result['history'] = turns(cached, session)
         return result
 
     def export_conversation(self, session):
         with self.lock:
             if not session or session != self.session:
                 raise ValueError("The conversation changed in another window. Review it before exporting.")
-            return self.conversation()
+            sid = self.session_map.mapping.get(session)
+            if not sid:
+                from jaeger_agent.ui.operator_conversations import export_conversation
+                return export_conversation(self, session)
+            result = super().conversation()
+        result['history'] = turns(self.gateway_history.read_all(sid), session)
+        return result
 
     def open_gateway_conversation(self, sid):
         # Verify existence before admitting an externally supplied deep link.

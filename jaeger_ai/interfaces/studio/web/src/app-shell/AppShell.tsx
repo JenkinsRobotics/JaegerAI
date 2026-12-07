@@ -172,7 +172,8 @@ export function AppShell({ id, brand, sections, current, onSelect, tools, settin
   return (
     <div className={`nx-app${wide ? ' nx-wide' : ''}${docked ? ' nx-docked' : ''}${header ? ' nx-has-header' : ''}`}>
       <aside className={`nx-sidebar nx-tray${wide ? '' : ' nx-collapsed'}`} aria-label={`${brand.name}${brand.suffix ? ` ${brand.suffix}` : ''} sections`}>
-        <button type="button" className="nx-brand" aria-expanded={wide} title={wide ? 'Show icons only' : 'Show section names'} onClick={widen}>
+        <button type="button" className="nx-brand" aria-expanded={wide} title={wide ? 'Show icons only' : 'Show section names'}
+          aria-label={wide ? 'Show icons only' : 'Show section names'} onClick={widen}>
           {mark ? <span className="nx-mark" aria-hidden="true">{mark}</span> : null}
           <span className="nx-wordmark"><b>{brand.name}</b>{brand.suffix ? <i>{brand.suffix}</i> : null}</span>
         </button>

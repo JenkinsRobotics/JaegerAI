@@ -1,14 +1,14 @@
 import {useEffect,useState} from 'react';
+import {subscribeStudioEvents} from '../sharedEvents';
 export function GatewayBrowser({session}:{session:string}){
  const [target,setTarget]=useState<{url:string;title?:string}|null>(null);
  useEffect(()=>{
-  const events=new EventSource('/events');
-  events.onmessage=event=>{
+  return subscribeStudioEvents(event=>{
    try{const row=JSON.parse(event.data);if(row.event!=='browser'||row.session!==session)return;
     const url=new URL(row.data.url);if(!['http:','https:'].includes(url.protocol)||url.origin===location.origin)return;
     setTarget({url:url.href,title:row.data.title});
    }catch{/* Ignore unrelated stream frames. */}
-  };return()=>events.close();
+  });
  },[session]);
  if(!target)return null;
  const url=new URL(target.url);

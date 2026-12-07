@@ -99,9 +99,17 @@ export function MindAutonomyPanel({
   useEffect(() => {
     void loadLiveMind();
     let es: EventSource | null = null;
+    const closeEs = () => {
+      if (es) {
+        es.close();
+        es = null;
+      }
+    };
     if (typeof EventSource === "function") {
       try {
         es = new EventSource(`${baseUrl}/v1/events/global`);
+        window.addEventListener("pagehide", closeEs);
+        window.addEventListener("beforeunload", closeEs);
         const onChange = () => void loadLiveMind();
         for (const ev of ["cognition.reflection", "cognition.state", "minecraft.changed", "minecraft.step", "droid.changed", "droid.auto_parked"]) {
           es.addEventListener(ev, onChange);
@@ -113,7 +121,9 @@ export function MindAutonomyPanel({
     const timer = window.setInterval(() => void loadLiveMind(), es ? 20000 : 10000);
     return () => {
       window.clearInterval(timer);
-      if (es) es.close();
+      window.removeEventListener("pagehide", closeEs);
+      window.removeEventListener("beforeunload", closeEs);
+      closeEs();
     };
   }, [baseUrl, loadLiveMind]);
 

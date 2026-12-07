@@ -39,6 +39,53 @@ class Gateway:
         yield 100, 'run.completed', {'request_id': self.rid, 'content': 'answer', 'verdict': 'complete', 'usage': {'prompt_tokens': 12}}
 
 
+def test_chat_export_releases_operator_lock_and_keeps_the_captured_session(monkeypatch):
+    from jaeger_agent.ui.service import Operator
+    from jaeger_ai.interfaces.studio.operator import AIOperator
+
+    operator = AIOperator.__new__(AIOperator)
+    operator.lock = threading.RLock()
+    operator.session = 'first'
+    operator.session_map = SimpleNamespace(mapping={'first': 'gateway-first', 'next': 'gateway-next'})
+    monkeypatch.setattr(Operator, 'conversation', lambda self: {'state': {'session': self.session}, 'history': []})
+
+    def read(session):
+        assert session == 'gateway-first'
+
+        def switch():
+            with operator.lock:
+                operator.session = 'next'
+
+        worker = threading.Thread(target=switch, daemon=True)
+        worker.start()
+        worker.join(timeout=1)
+        assert not worker.is_alive(), 'Gateway history read held the Operator lock'
+        return [{'id': 7, 'role': 'assistant', 'content': 'Captured reply'}]
+
+    operator.gateway_history = SimpleNamespace(read_all=read)
+    result = operator.export_conversation('first')
+    assert operator.session == 'next'
+    assert result['state']['session'] == result['history'][0]['session'] == 'first'
+    assert result['history'][0]['answer'] == 'Captured reply'
+
+
+def test_live_experience_import_failure_returns_a_service_error(caplog):
+    from jaeger_ai.interfaces.studio.host import Handler
+
+    handler = Handler.__new__(Handler)
+    handler.path = '/experience/?view=office'
+    handler.headers = {}
+    handler.trusted = Mock(return_value=True)
+    handler.reply = Mock()
+    handler.server = SimpleNamespace(live=SimpleNamespace(
+        url=Mock(side_effect=ModuleNotFoundError('Missing fixture dependency')),
+    ))
+
+    assert handler._proxy('GET')
+    assert handler.reply.call_args.args[0] == 503
+    assert 'Live experience startup failed' in caplog.text
+
+
 def runtime(tmp_path, gw=None):
     gw = gw or Gateway()
     store = SimpleNamespace(record=Mock())
@@ -306,6 +353,9 @@ def test_history_caps_huge_sessions_and_strips_bloated_metadata():
     assert got[-1]['id'] == 1000
     assert 'huge_blob' not in (got[-1].get('metadata') or {})
     assert got[-1]['metadata']['request_id'] == 'r1000'
+    exported = history.read_all('sess_huge')
+    assert [turn['id'] for turn in turns(exported, 'sess_huge')] == list(range(2, 1001, 2))
+    assert len(history.cache['sess_huge']) == 180
 
 
 def test_runtime_interrupt_does_not_block_on_inflight_runs_call(tmp_path):
@@ -387,5 +437,77 @@ def test_nonblocking_avatar_guard_defers_unready_live_body(tmp_path):
     assert called == [('emotion', 'thinking', 5000)]
     assert op.avatar.tools()['offers']['emotions'] == ['neutral', 'thinking']
     assert len(tools_called) == 1
+
+
+def test_sync_gateway_sessions_prunes_orphans_and_delete_propagates_to_gateway(tmp_path, monkeypatch):
+    from jaeger_agent.ui.service import Operator
+    from jaeger_ai.interfaces.studio.operator import AIOperator, MAIN_CHAT_KEY
+
+    class FakeStore:
+        def __init__(self):
+            self.rows = {
+                MAIN_CHAT_KEY: {'id': MAIN_CHAT_KEY, 'title': 'Jaeger (Main)'},
+                'gateway-sess_bot_coder': {'id': 'gateway-sess_bot_coder', 'title': 'Coder · Direct'},
+                'gateway-sess_live_focus': {'id': 'gateway-sess_live_focus', 'title': 'Live Focus'},
+                'gateway-sess_deleted_orphan': {'id': 'gateway-sess_deleted_orphan', 'title': 'Ghost Focus'},
+                'gateway-sess_job_123': {'id': 'gateway-sess_job_123', 'title': 'Job 123'},
+                'chat-local-new': {'id': 'chat-local-new', 'title': 'Local Draft'},
+            }
+        def conversations(self):
+            return list(self.rows.values())
+        def add_conversation(self, cid):
+            self.rows.setdefault(cid, {'id': cid, 'title': cid})
+        def update_conversation(self, cid, **kw):
+            self.rows.setdefault(cid, {'id': cid}).update(kw)
+        def delete_conversation(self, cid):
+            self.rows.pop(cid, None)
+
+    class FakeGw:
+        def __init__(self):
+            self.calls = []
+        def call(self, method, path, body=None, **kw):
+            self.calls.append((method, path, body))
+            if method == 'GET' and path.startswith('/v1/sessions'):
+                return {'sessions': [
+                    {'session_id': 'sess_jaeger_chat', 'title': 'Jaeger Chat'},
+                    {'session_id': 'sess_live_focus', 'title': 'Live Focus'},
+                ]}
+            return {'ok': True}
+
+    gw = FakeGw()
+    smap = SessionMap(tmp_path / 'gateway-sessions.json', gw)
+    smap.mapping = {
+        MAIN_CHAT_KEY: 'sess_jaeger_chat',
+        'gateway-sess_bot_coder': 'sess_bot_coder',
+        'gateway-sess_live_focus': 'sess_live_focus',
+        'gateway-sess_deleted_orphan': 'sess_deleted_orphan',
+        'gateway-sess_job_123': 'sess_job_123',
+    }
+    smap.save()
+
+    op = AIOperator.__new__(AIOperator)
+    op.gateway = gw
+    op.store = FakeStore()
+    op.session_map = smap
+    op.session = MAIN_CHAT_KEY
+    op.requests = {}
+    op._last_gateway_sync = 0.0
+
+    assert op.sync_gateway_sessions(min_interval=0.0) is True
+    assert 'gateway-sess_deleted_orphan' not in op.store.rows
+    assert 'gateway-sess_job_123' not in op.store.rows
+    assert 'gateway-sess_deleted_orphan' not in op.session_map.mapping
+    assert MAIN_CHAT_KEY in op.store.rows
+    assert 'gateway-sess_bot_coder' in op.store.rows
+    assert 'gateway-sess_live_focus' in op.store.rows
+    assert 'chat-local-new' in op.store.rows
+
+    deleted_super = []
+    monkeypatch.setattr(Operator, '_delete_conversation', lambda self, cid: deleted_super.append(cid))
+    op._delete_conversation('gateway-sess_live_focus')
+    assert ('DELETE', '/v1/sessions/sess_live_focus', None) in gw.calls
+    assert 'gateway-sess_live_focus' not in op.session_map.mapping
+    assert deleted_super == ['gateway-sess_live_focus']
+
 
 

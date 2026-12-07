@@ -22,7 +22,7 @@
   --aether-color-text-soft: #d3dfeb;
   --aether-color-text-dim: #a0b1c2;
   --aether-color-text-faint: #8193a7;
-  --aether-color-accent: #3b82f6;
+  --aether-color-accent: #2563eb;
   --aether-color-part: #36d6c3;
   --aether-color-joint: #8b87ff;
   --aether-color-hardware: #ff8a3d;
@@ -38,7 +38,7 @@
   --aether-color-shadow: #090f17;
   --aether-color-ok: #32cf84;
   --aether-color-warn: #e7a843;
-  --aether-color-error: #ff5a62;
+  --aether-color-error: #ff8086;
   --aether-color-scrim: rgba(6, 8, 11, 0.62);
   --aether-color-border-subtle: #2a3646;
   /* The viewport look. A viewport theme (core/assets/themes/viewports) overrides

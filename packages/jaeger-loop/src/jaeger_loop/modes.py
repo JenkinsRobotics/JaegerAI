@@ -20,7 +20,7 @@ class AgentMode(str, Enum):
     PLAN = "plan"
 
     @classmethod
-    def parse(cls, value: str | "AgentMode" | None) -> "AgentMode":
+    def parse(cls, value: str | AgentMode | None) -> AgentMode:
         if isinstance(value, cls):
             return value
         raw = (value or "build").strip().lower()

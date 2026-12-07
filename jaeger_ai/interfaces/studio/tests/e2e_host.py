@@ -19,6 +19,7 @@ async def serve(root):
     from aiohttp import web
     from jaeger_gateway import ModularGatewayRuntime
     from jaeger_models import CallableModel, ReplayModel
+    from jaeger_models.providers import _emit_delta
     from jaeger_ai.interfaces.studio.defaults import seed, PROJECT
     from jaeger_ai.interfaces.studio.gateway import Gateway
     from jaeger_ai.interfaces.studio.operator import AIOperator
@@ -27,14 +28,33 @@ async def serve(root):
     from jaeger_agent.ui.settings import load, save
 
     runtime = ModularGatewayRuntime(state_dir=root / 'gateway', workspace=root / 'workspace')
-    runtime.model = ReplayModel([
+    release_model = ReplayModel([
         {'content': '', 'tool_calls': [{'id': 'release-write', 'name': 'write_file',
             'arguments': {'path': 'release-evidence.txt', 'content': 'Studio 1.0.6 end-to-end'}}]},
         {'content': 'Created release-evidence.txt through the existing Gateway.'},
     ])
+    def primary_replay(messages, options):
+        prompt = next((message.get('content') for message in reversed(messages) if message.get('role') == 'user'), '')
+        if prompt == 'UI audit: ask Coder to verify the dispatcher brief.':
+            if messages[-1].get('role') == 'tool':
+                return {'content': 'Assigned the dispatcher brief to Coder.'}
+            return {'content': '', 'tool_calls': [{'id': 'audit-dispatch', 'name': 'coordinate_bots', 'arguments': {
+                'bot_ids': ['coder'], 'message': 'Read dispatcher-brief.txt and report its exact receipt.',
+                'reason': 'Verify dispatcher brief', 'reply': 'poll', 'consult': True,
+            }}]}
+        if prompt == 'UI audit: hold this turn for Stop.':
+            time.sleep(5)
+            _emit_delta('text', 'This token must be discarded after cancellation.')
+            return {'content': 'The audit turn completed without cancellation.'}
+        return release_model.complete(messages, **options)
+
+    runtime.model = CallableModel('local/mlx-qwen3-coder', primary_replay)
     (root / 'workspace').mkdir(exist_ok=True)
     (root / 'workspace' / 'office-brief.txt').write_text(
         f'Office acceptance receipt: OBSERVATORY-{uuid4().hex}\n', encoding='utf-8',
+    )
+    (root / 'workspace' / 'dispatcher-brief.txt').write_text(
+        f'Dispatcher acceptance receipt: DISPATCH-{uuid4().hex}\n', encoding='utf-8',
     )
 
     def research_replay(messages, _kwargs):
@@ -42,14 +62,14 @@ async def serve(root):
         # presented in the prompt or available to the model until the tool runs.
         tool_messages = [str(m.get('content') or '') for m in messages if m.get('role') == 'tool']
         for content in tool_messages:
-            match = re.search(r'OBSERVATORY-[0-9a-f]{32}', content)
+            match = re.search(r'(?:OBSERVATORY|DISPATCH)-[0-9a-f]{32}', content)
             if match:
                 time.sleep(8)  # Keep the genuine tool-backed run visible during UI polling.
-                return {'content': f'Verified the Office brief. Receipt {match[0]}.'}
+                return {'content': f'Verified the brief. Receipt {match[0]}.'}
         if tool_messages:
             raise RuntimeError('Office research replay did not receive the file receipt.')
-        return {'content': '', 'tool_calls': [{'id': 'office-read', 'name': 'read_file',
-            'arguments': {'path': 'office-brief.txt'}}]}
+        path = 'dispatcher-brief.txt' if any('dispatcher-brief.txt' in str(m.get('content') or '') for m in messages) else 'office-brief.txt'
+        return {'content': '', 'tool_calls': [{'id': 'office-read', 'name': 'read_file', 'arguments': {'path': path}}]}
 
     research_model = CallableModel('local/mlx-qwen3-coder', research_replay)
     runtime._background_model = lambda **_kwargs: research_model

@@ -34,6 +34,28 @@ export default defineConfig(({ mode }) => {
     },
     server: { host: "127.0.0.1", strictPort: true, proxy, fs: { allow: [here("."), here("../../../packages")] } },
     preview: { host: "127.0.0.1", strictPort: true, proxy },
-    build: { outDir: "dist", emptyOutDir: true },
+    build: {
+      outDir: "dist",
+      emptyOutDir: true,
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (id.includes("node_modules/three") || id.includes("node_modules/@pixiv/three-vrm")) {
+              return "vendor-three";
+            }
+            if (id.includes("node_modules/react-dom") || id.includes("node_modules/react/")) {
+              return "vendor-react";
+            }
+            if (id.includes("node_modules/lucide-react")) {
+              return "vendor-icons";
+            }
+            if (id.includes("node_modules/react-markdown") || id.includes("node_modules/remark-") || id.includes("node_modules/micromark") || id.includes("node_modules/mdast-")) {
+              return "vendor-markdown";
+            }
+            return undefined;
+          },
+        },
+      },
+    },
   };
 });

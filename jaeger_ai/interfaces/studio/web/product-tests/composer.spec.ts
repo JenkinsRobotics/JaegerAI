@@ -17,7 +17,11 @@ test('long chat history keeps the composer in a narrow viewport', async ({ page 
   await page.goto('/#chat');
 
   const history = page.getByRole('log', { name: 'Conversation' });
+  const rail = page.getByRole('slider', { name: 'Smart checkpoints' });
+  await rail.press('Home');
+  await rail.press('Enter');
   await expect(history.locator('.exchange')).toHaveCount(30);
+  await expect(history.getByText('Saved message 1', { exact: true })).toBeInViewport();
   await expect(page.getByRole('combobox', { name: 'Message the agent' })).toBeInViewport({ ratio: 1 });
   await expect.poll(() => history.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
 });

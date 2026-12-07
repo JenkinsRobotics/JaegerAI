@@ -111,10 +111,10 @@
   font-size: 10px;
 }
 .activity .activity-file .diff-added {
-  color: #7dce9b;
+  color: #86efac;
 }
 .activity .activity-file .diff-removed {
-  color: #f58b82;
+  color: #fca5a5;
 }
 .activity-diff {
   max-height: 340px;

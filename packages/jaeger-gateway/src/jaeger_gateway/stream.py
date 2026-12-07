@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
 import time
@@ -38,6 +39,7 @@ class SessionEventHub:
         self._stream = FencedEventStream()
         self._requests: dict[str, str] = {}
         self._doorbells: dict[str, threading.Condition] = {}
+        self._async_waiters: dict[str, set[tuple[asyncio.AbstractEventLoop, asyncio.Event]]] = {}
         self._active_waiters: int = 0
         self._last_reader_at: float = 0.0
 
@@ -56,13 +58,26 @@ class SessionEventHub:
                 self._doorbells[session_id] = cond
             return cond
 
+    def _notify_waiters_locked(self, session_id: str, cond: threading.Condition) -> None:
+        """Wake both synchronous Condition waiters and non-blocking asyncio SSE waiters."""
+        cond.notify_all()
+        waiters = self._async_waiters.get(session_id)
+        if not waiters:
+            return
+        for loop, ev in list(waiters):
+            try:
+                if not loop.is_closed():
+                    loop.call_soon_threadsafe(ev.set)
+            except RuntimeError:
+                pass
+
     def open_generation(self, session_id: str, *, floor_seq: int = 0, request_id: str = "") -> int:
         """Mint a new monotonic writer generation, fencing out any prior zombie worker."""
         cond = self._cond(session_id)
         with cond:
             gen = self._stream.open_attempt(session_id, floor_seq=floor_seq)
             self._requests[session_id] = request_id
-            cond.notify_all()
+            self._notify_waiters_locked(session_id, cond)
             return gen
 
     def publish(
@@ -71,7 +86,7 @@ class SessionEventHub:
         event: str,
         payload: Mapping[str, Any],
         *,
-        generation: int,
+        generation: int | None = None,
     ) -> dict[str, Any]:
         """Append a fenced event and ring the session doorbell. Raises StaleWriterError on zombie writes."""
         cond = self._cond(session_id)
@@ -79,9 +94,14 @@ class SessionEventHub:
             request_id = self._requests.get(session_id)
             if request_id and "request_id" not in payload:
                 payload = {**payload, "request_id": request_id}
+            effective_gen = (
+                self._stream.current_generation(session_id)
+                if generation is None
+                else generation
+            )
             env = self._stream.append(
                 session_id,
-                generation,
+                effective_gen,
                 event,
                 payload,
                 session_id=session_id,
@@ -101,7 +121,7 @@ class SessionEventHub:
                 if event == "tool.completed" and isinstance(payload.get("file_change"), dict):
                     receipt["fileChange"] = payload["file_change"]
                 self._save_tool_receipt(request_id, receipt)
-            cond.notify_all()
+            self._notify_waiters_locked(session_id, cond)
             return rec
 
     def publish_scheduled_result(self, session_id: str, *, message_id: int, job_id: str,
@@ -114,7 +134,7 @@ class SessionEventHub:
                 {"message_id": message_id, "job_id": job_id, "content": content, "created_at": created_at},
                 session_id=session_id,
             )
-            cond.notify_all()
+            self._notify_waiters_locked(session_id, cond)
 
     def replay_after(self, session_id: str, after_seq: int = 0) -> list[dict[str, Any]]:
         envs = self._stream.read_since(session_id, after_seq=after_seq)
@@ -217,6 +237,40 @@ class SessionEventHub:
                 self._active_waiters = max(0, self._active_waiters - 1)
                 self._last_reader_at = time.monotonic()
             return self.replay_after(session_id, after_seq=after_seq)
+
+    async def wait_for_events_async(
+        self,
+        session_id: str,
+        after_seq: int,
+        *,
+        timeout: float = 15.0,
+    ) -> list[dict[str, Any]]:
+        """Non-blocking asyncio wait for events > ``after_seq`` without consuming a worker thread."""
+        loop = asyncio.get_running_loop()
+        ev = asyncio.Event()
+        entry = (loop, ev)
+        with self._lock:
+            self._last_reader_at = time.monotonic()
+            items = self.replay_after(session_id, after_seq=after_seq)
+            if items:
+                return items
+            self._async_waiters.setdefault(session_id, set()).add(entry)
+            self._active_waiters += 1
+        try:
+            try:
+                await asyncio.wait_for(ev.wait(), timeout=max(0.01, float(timeout)))
+            except asyncio.TimeoutError:
+                pass
+        finally:
+            with self._lock:
+                waiters = self._async_waiters.get(session_id)
+                if waiters is not None:
+                    waiters.discard(entry)
+                    if not waiters:
+                        self._async_waiters.pop(session_id, None)
+                self._active_waiters = max(0, self._active_waiters - 1)
+                self._last_reader_at = time.monotonic()
+        return self.replay_after(session_id, after_seq=after_seq)
 
 
 def restore_saved_presentation(result: Mapping[str, Any], final_content: str) -> list[dict[str, Any]]:

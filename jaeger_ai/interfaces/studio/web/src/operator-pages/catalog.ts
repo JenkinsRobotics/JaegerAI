@@ -1,6 +1,8 @@
 import { PAGES } from '../robot/pages/registry';
 import { SETTINGS_ITEMS, SETTINGS_ALIASES } from '../settings/catalog';
+import { sections } from '../navigation';
 export const TITLES: Record<string, string> = {
+  ...Object.fromEntries(sections(() => null).flatMap(section => section.items.map(item => [item.id, item.label]))),
   ...Object.fromEntries(SETTINGS_ITEMS.map(p => [p.id, p.label])),
   "settings-home": "Settings", goals: "Goals", scheduled: "Scheduled tasks", scenes: "Scenes & interactions", sequences: "Motion sequences", bitmaps: "Bitmap editor",
   ...Object.fromEntries(PAGES.map(p => [p.id, p.label])),

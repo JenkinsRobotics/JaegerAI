@@ -37,7 +37,7 @@
 .chat-tab[data-current] { background: var(--aether-color-bg-control); color: var(--aether-color-text); }
 .operator-page .chat-tabs button { min-height: 0; border: 0; background: transparent; box-shadow: none; color: inherit; font: 400 12px var(--aether-font-family); cursor: pointer; }
 .operator-page .chat-tab > [role=tab] { min-width: 0; height: 30px; padding: 0 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.operator-page .chat-tab-close, .operator-page .chat-tab-new { display: grid; place-items: center; flex: none; width: 22px; height: 22px; padding: 0; border-radius: 6px; --nx-icon: 12px; }
+.operator-page .chat-tab-close, .operator-page .chat-tab-new { display: grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border-radius: 6px; --nx-icon: 12px; }
 .operator-page .chat-tab-close { margin-right: 4px; opacity: 0; } .chat-tab:hover .chat-tab-close, .chat-tab[data-current] .chat-tab-close, .chat-tab-close:focus-visible { opacity: 1; }
 .operator-page .chat-tab-new { width: 28px; height: 28px; color: var(--aether-color-text-dim); --nx-icon: 15px; }
 .operator-page :is(.chat-tab-close, .chat-tab-new):hover:not(:disabled) { background: var(--aether-color-bg-selected); color: var(--aether-color-text); }

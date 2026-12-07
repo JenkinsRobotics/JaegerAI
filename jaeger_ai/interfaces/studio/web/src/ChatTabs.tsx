@@ -13,15 +13,17 @@ export function ChatTabs({ open, conversations, selected, busy, onSelect, onClos
   onNew: () => void;
 }) {
   const tabs = open.map(id => conversations.find(c => c.id === id)).filter((c): c is ConversationSummary => !!c);
-  return <div className="chat-tabs" role="tablist" aria-label="Open chats">
-    {tabs.map(c => <div key={c.id} className="chat-tab" data-current={c.id === selected ? "" : undefined}
+  const tabIds = tabs.map((_, i) => `studio-chat-tab-${i}`);
+  return <div className="chat-tabs">
+    {tabs.length > 0 && <div className="sr-only" role="tablist" aria-label="Open chats" aria-owns={tabIds.join(" ")} />}
+    {tabs.map((c, index) => <div key={c.id} className="chat-tab" data-current={c.id === selected ? "" : undefined}
       onAuxClick={e => { if (e.button === 1 && !(busy && c.id === selected && tabs.length > 1)) { e.preventDefault(); onClose(c.id); } }}>
-      <button type="button" role="tab" tabIndex={c.id === selected ? 0 : -1} aria-selected={c.id === selected} disabled={busy && c.id !== selected} title={c.title} onClick={() => onSelect(c.id)}
+      <button id={tabIds[index]} type="button" role="tab" tabIndex={c.id === selected ? 0 : -1} aria-selected={c.id === selected} disabled={busy && c.id !== selected} title={c.title} onClick={() => onSelect(c.id)}
         onKeyDown={e => {
           if (busy || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
           e.preventDefault();
-          const index = tabs.indexOf(c), next = e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 : (index + (e.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
-          const buttons = e.currentTarget.closest('[role="tablist"]')?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+          const next = e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 : (index + (e.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+          const buttons = e.currentTarget.closest('.chat-tabs')?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
           buttons?.[next].focus(); onSelect(tabs[next].id);
         }}>{c.title}</button>
       <button type="button" className="chat-tab-close" aria-label={`Close the tab ${c.title}`} disabled={busy && c.id === selected && tabs.length > 1} onClick={() => onClose(c.id)}><Icon name="close" /></button>

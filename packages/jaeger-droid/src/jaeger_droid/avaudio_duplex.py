@@ -584,6 +584,8 @@ class NativeFullDuplexAudio:
                 print(f"[avaudio-duplex] input tap error: {exc}", file=sys.stderr)
 
         if use_split and target_out_id is not None:
+            eng_in = None
+            eng_out = None
             try:
                 eng_in = av.AVAudioEngine.alloc().init()
                 in_node = eng_in.inputNode()
@@ -648,15 +650,17 @@ class NativeFullDuplexAudio:
                 return {"ok": True, **self.status()}
             except Exception as split_exc:  # noqa: BLE001
                 self._aec_error = f"split routing fallback: {split_exc}"
-                try:
-                    eng_in.inputNode().removeTapOnBus_(0)
-                    eng_in.stop()
-                except Exception:  # noqa: BLE001
-                    pass
-                try:
-                    eng_out.stop()
-                except Exception:  # noqa: BLE001
-                    pass
+                if eng_in is not None:
+                    try:
+                        eng_in.inputNode().removeTapOnBus_(0)
+                        eng_in.stop()
+                    except Exception:  # noqa: BLE001
+                        pass
+                if eng_out is not None:
+                    try:
+                        eng_out.stop()
+                    except Exception:  # noqa: BLE001
+                        pass
 
         def _build_engine(*, enable_vp: bool) -> tuple[Any, Any, Any, Any, Any, bool]:
             eng = av.AVAudioEngine.alloc().init()
@@ -1056,11 +1060,12 @@ class NativeFullDuplexAudio:
                 self._emit_pcm(self._on_partial, self._speech_chunks)
         else:
             self._silence_ms += self.block_ms
-            if self._on_endpoint_probe is not None and self._silence_ms >= 350 and not self._endpoint_sent:
+            probe = self._on_endpoint_probe
+            if probe is not None and self._silence_ms >= 350 and not self._endpoint_sent:
                 self._endpoint_sent = True
                 revision, silence = self._endpoint_revision, self._silence_ms
                 blocks = max(1, math.ceil(8000 / self.block_ms))
-                self._emit_pcm(lambda pcm: self._on_endpoint_probe(pcm, revision, silence),
+                self._emit_pcm(lambda pcm, fn=probe, rev=revision, sil=silence: fn(pcm, rev, sil),
                                self._speech_chunks[-blocks:])
 
         endpoint_done = self._silence_ms >= 350 and self._endpoint_result == (self._endpoint_revision, True)

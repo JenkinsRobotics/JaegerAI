@@ -245,7 +245,18 @@ def create_gateway_app(
         request[ACTOR_KEY] = decision.actor
         return await handler(request)
 
-    app = web.Application(middlewares=[auth_middleware], client_max_size=40 * 1024 * 1024)
+    @web.middleware
+    async def error_boundary_middleware(request: web.Request, handler: Callable[..., Any]) -> web.StreamResponse:
+        try:
+            return await handler(request)
+        except json.JSONDecodeError:
+            return web.json_response({"ok": False, "error": "Invalid JSON body."}, status=400)
+        except ValueError as exc:
+            if "invalid literal for int()" in str(exc):
+                return web.json_response({"ok": False, "error": f"Invalid integer parameter: {exc}"}, status=400)
+            raise
+
+    app = web.Application(middlewares=[error_boundary_middleware, auth_middleware], client_max_size=40 * 1024 * 1024)
 
     async def health(_request: web.Request) -> web.Response:
         extra: dict[str, Any] = {}
@@ -298,7 +309,14 @@ def create_gateway_app(
         return None
 
     async def list_sessions(request: web.Request) -> web.Response:
-        limit = int(request.query.get("limit", "50"))
+        raw_limit = request.query.get("limit", "50")
+        try:
+            limit = int(raw_limit)
+        except (TypeError, ValueError):
+            return web.json_response({"ok": False, "error": "Invalid 'limit' query parameter."}, status=400)
+        if limit < 1:
+            return web.json_response({"ok": False, "error": "'limit' must be >= 1."}, status=400)
+        limit = min(limit, 5000)
         sessions = store.list_sessions(limit=limit)
         if not _owner_local_only(request):
             sessions = [
@@ -309,7 +327,20 @@ def create_gateway_app(
         return web.json_response({"ok": True, "sessions": sessions})
 
     async def create_session(request: web.Request) -> web.Response:
-        body = await request.json() if request.can_read_body else {}
+        if request.can_read_body:
+            raw = await request.text()
+            if raw.strip():
+                try:
+                    parsed = json.loads(raw)
+                except ValueError:
+                    return web.json_response({"ok": False, "error": "Invalid JSON body."}, status=400)
+                if not isinstance(parsed, dict):
+                    return web.json_response({"ok": False, "error": "Expected a JSON object body."}, status=400)
+                body = parsed
+            else:
+                body = {}
+        else:
+            body = {}
         sess = store.create_session(
             title=str(body.get("title") or "New Session"),
             workspace=str(body.get("workspace") or ""),
@@ -335,6 +366,8 @@ def create_gateway_app(
 
     async def delete_session(request: web.Request) -> web.Response:
         sid = request.match_info["session_id"]
+        if sid in {"sess_jaeger_chat", "sess_jaeger_agents", "sess_jaeger_test"}:
+            return web.json_response({"ok": False, "error": "Protected core session cannot be deleted."}, status=400)
         guard = _external_session_guard(request, sid)
         if guard is not None:
             return guard
@@ -1246,7 +1279,7 @@ def create_gateway_app(
             return resp
         try:
             while True:
-                nxt = await asyncio.to_thread(hub.wait_for_events, sid, cursor, timeout=10.0)
+                nxt = await hub.wait_for_events_async(sid, cursor, timeout=10.0)
                 if not nxt:
                     await resp.write(b": keepalive\n\n")
                     continue
@@ -2165,7 +2198,7 @@ def create_gateway_app(
     async def get_onboarding_status(_request: web.Request) -> web.Response:
         if onboarding_provider is None:
             return web.json_response({"ok": True, "completed": True})
-        return web.json_response({"ok": True, **onboarding_provider()})
+        return web.json_response({"ok": True, **(await asyncio.to_thread(onboarding_provider))})
 
     async def post_onboarding_complete(request: web.Request) -> web.Response:
         if not _is_owner_actor(request):
@@ -2175,19 +2208,19 @@ def create_gateway_app(
         body = await _strict_json_object(request)
         if isinstance(body, web.Response):
             return body
-        return web.json_response({"ok": True, **onboarding_completer(body)})
+        return web.json_response({"ok": True, **(await asyncio.to_thread(onboarding_completer, body))})
 
     async def get_cognition_briefing(_request: web.Request) -> web.Response:
         if briefing_provider is None:
             return web.json_response({"ok": True, "summary": "", "recent_actions": [], "active_goals": []})
-        return web.json_response({"ok": True, **briefing_provider()})
+        return web.json_response({"ok": True, **(await asyncio.to_thread(briefing_provider))})
 
     async def list_skills(_request: web.Request) -> web.Response:
-        items = skills_provider() if skills_provider is not None else []
+        items = (await asyncio.to_thread(skills_provider)) if skills_provider is not None else []
         return web.json_response({"ok": True, "skills": items, "count": len(items)})
 
     async def list_mcp_servers(_request: web.Request) -> web.Response:
-        items = mcp_provider() if mcp_provider is not None else []
+        items = (await asyncio.to_thread(mcp_provider)) if mcp_provider is not None else []
         return web.json_response({"ok": True, "servers": items, "count": len(items), "presets": list_mcp_presets()})
 
     async def get_mcp_presets(_request: web.Request) -> web.Response:
@@ -2218,12 +2251,16 @@ def create_gateway_app(
     async def get_agent_messages(request: web.Request) -> web.Response:
         if agent_bus_handler is None:
             return web.json_response({"ok": False, "error": "Agent bus unavailable."}, status=501)
+        try:
+            limit = max(1, min(int(request.query.get("limit") or "50"), 500))
+        except (TypeError, ValueError):
+            return web.json_response({"ok": False, "error": "Invalid 'limit' query parameter."}, status=400)
         payload = {
             "to": request.query.get("to") or "",
             "from": request.query.get("from") or "",
             "status": request.query.get("status") or "",
             "kind": request.query.get("kind") or "",
-            "limit": int(request.query.get("limit") or "50"),
+            "limit": limit,
         }
         try:
             return web.json_response(await asyncio.to_thread(agent_bus_handler, "list", payload))
@@ -3306,8 +3343,13 @@ def create_gateway_app(
     async def put_identity(request: web.Request) -> web.Response:
         if identity_store is None:
             return web.json_response({"ok": False, "error": "identity store unavailable"}, status=501)
-        body = await request.json()
-        prof = identity_store.update(**body)
+        body = await _strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        try:
+            prof = identity_store.update(**body)
+        except (TypeError, ValueError) as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
         return web.json_response({"ok": True, "identity": prof.to_dict()})
 
     async def owner_profile(request: web.Request) -> web.Response:

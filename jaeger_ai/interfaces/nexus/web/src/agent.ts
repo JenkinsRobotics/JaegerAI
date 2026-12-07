@@ -188,8 +188,14 @@ export function listen(on: (e: AgentEvent) => void): () => void {
     }
   }, 5_000);
 
+  const onPageHide = () => {
+    if (es) { try { es.close(); } catch { /* ignore */ } es = null; }
+  };
+
   document.addEventListener('visibilitychange', onVisibility);
   window.addEventListener('pageshow', onPageShow);
+  window.addEventListener('pagehide', onPageHide);
+  window.addEventListener('beforeunload', onPageHide);
   window.addEventListener('online', onOnline);
   window.addEventListener('focus', onFocus);
 
@@ -198,6 +204,8 @@ export function listen(on: (e: AgentEvent) => void): () => void {
     window.clearInterval(watchdog);
     document.removeEventListener('visibilitychange', onVisibility);
     window.removeEventListener('pageshow', onPageShow);
+    window.removeEventListener('pagehide', onPageHide);
+    window.removeEventListener('beforeunload', onPageHide);
     window.removeEventListener('online', onOnline);
     window.removeEventListener('focus', onFocus);
     if (es) { try { es.close(); } catch { /* ignore */ } }

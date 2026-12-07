@@ -1,6 +1,6 @@
 """jaeger-models: ModelCatalog, ModelRouter, StickyFallbackModel, Telemetry, Risk Cards & Evals."""
 
-from . import cache_health, decide, overlay, reasoning_tags
+from . import cache_health, overlay, reasoning_tags
 from .cache_health import CacheCollapseEvent, ConversationCacheMarkStore
 from .catalog import BUILTIN_PROFILES, ModelCatalog
 from .decide import (

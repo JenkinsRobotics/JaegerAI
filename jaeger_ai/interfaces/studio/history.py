@@ -50,6 +50,23 @@ class GatewayHistory:
         self.max_cached_rows = max(60, int(max_cached_rows))
         self.lock = threading.RLock()
 
+    def _read_older(self, path, max_pages=None):
+        page = self.gateway.call('GET', path + '?page=latest')
+        newest = [_compact_row(row) for row in (page.get('messages') or [])]
+        pages = [newest]
+        while pages[-1] and page.get('has_older') and (max_pages is None or len(pages) < max_pages):
+            before = pages[-1][0]['id']
+            page = self.gateway.call('GET', path + '?page=latest&before_id=' + str(before))
+            older = [_compact_row(row) for row in (page.get('messages') or []) if row['id'] < before]
+            if not older:
+                break
+            pages.append(older)
+        return [row for page_rows in reversed(pages) for row in page_rows]
+
+    def read_all(self, sid):
+        path = '/v1/sessions/' + quote(sid, safe='') + '/messages'
+        return self._read_older(path)
+
     def read(self, sid):
         path = '/v1/sessions/' + quote(sid, safe='') + '/messages'
         with self.lock:
@@ -66,17 +83,7 @@ class GatewayHistory:
                 if records[-1]['id'] == last or len(fresh) < 60:
                     break
         else:
-            page = self.gateway.call('GET', path + '?page=latest')
-            records = [_compact_row(r) for r in (page.get('messages') or [])]
-            pages_fetched = 1
-            while page.get('has_older') and records and pages_fetched < self.max_initial_pages:
-                before = records[0]['id']
-                page = self.gateway.call('GET', path + '?page=latest&before_id=' + str(before))
-                older = [_compact_row(row) for row in (page.get('messages') or []) if row['id'] < before]
-                if not older:
-                    break
-                records = older + records
-                pages_fetched += 1
+            records = self._read_older(path, self.max_initial_pages)
         if len(records) > self.max_cached_rows:
             records = records[-self.max_cached_rows:]
         with self.lock:

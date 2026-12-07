@@ -36,7 +36,7 @@
 .conversation-history nav {display:flex;flex-direction:column;gap:10px;overflow:auto;min-height:0}
 .conversation-history nav .history-open {display:flex;align-items:center;gap:10px;min-height:34px;padding:0 8px;flex:1;min-width:0}
 .conversation-history nav .history-open span {flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.conversation-history nav .history-open small {font-size:11px;color:var(--aether-color-text-faint);white-space:nowrap}
+.conversation-history nav .history-open small {font-size:11px;color:var(--aether-color-text-dim);white-space:nowrap}
 .conversation-history nav .history-row:has([aria-current=page]) {background:var(--aether-color-bg-selected);color:var(--aether-color-text-on-selected)}
 .conversation-history nav .history-row:has([aria-current=page]) .history-open:hover {background:transparent}
 .conversation-history .dim {padding:0 8px;font-size:12px;color:var(--dim)}

@@ -16,6 +16,7 @@ from .skills_guard import (
     ScanResult,
     format_scan_report,
     scan_skill,
+    scan_skill_cached,
     should_allow_install,
 )
 from .store import (
@@ -59,6 +60,7 @@ __all__ = [
     "parse_frontmatter",
     "rank_skills",
     "scan_skill",
+    "scan_skill_cached",
     "should_allow_install",
     "skill_linter",
     "skills_ast_audit",

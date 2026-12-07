@@ -129,6 +129,8 @@ export function DroidPage({ onNavigate }: { onNavigate?: (page: string) => void 
       }
       setStreamTick(t => t + 1);
       await refresh();
+    } catch {
+      setNotice('Droid controls could not reach the device service.');
     } finally {
       setBusy(false);
     }
@@ -152,6 +154,8 @@ export function DroidPage({ onNavigate }: { onNavigate?: (page: string) => void 
       }
       setStreamTick(t => t + 1);
       await refresh();
+    } catch {
+      setNotice(`${label}: device service unavailable.`);
     } finally {
       setBusy(false);
     }
@@ -159,7 +163,10 @@ export function DroidPage({ onNavigate }: { onNavigate?: (page: string) => void 
 
   useEffect(() => {
     if (typeof EventSource === 'undefined') return;
-    const es = new EventSource('/v1/sessions/sess_jaeger_chat/events');
+    const es = new EventSource('/v1/sessions/sess_jaeger_chat/events?after_seq=latest');
+    const closeEs = () => { es.close(); };
+    window.addEventListener('pagehide', closeEs);
+    window.addEventListener('beforeunload', closeEs);
     es.onmessage = ev => {
       try {
         const msg = JSON.parse(ev.data);
@@ -180,7 +187,11 @@ export function DroidPage({ onNavigate }: { onNavigate?: (page: string) => void 
         // ignore
       }
     };
-    return () => { es.close(); };
+    return () => {
+      window.removeEventListener('pagehide', closeEs);
+      window.removeEventListener('beforeunload', closeEs);
+      es.close();
+    };
   }, []);
 
   useEffect(() => {
@@ -252,21 +263,25 @@ export function DroidPage({ onNavigate }: { onNavigate?: (page: string) => void 
     }
   };
 
-  const toggleEstop = async () => {
+  const emergencyStop = async () => {
     setBusy(true);
     try {
       setNotice('E-Stop triggered — halting all hardware and restarting Jaeger AI into Wake standby…');
-      await fetch('/api/product/estop-restart', {
+      const restart = await fetch('/api/product/estop-restart', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Jaeger-Request': '1' },
         body: JSON.stringify({ reason: 'studio_droid_tab' }),
       });
+      const result = await restart.json().catch(() => ({}));
+      if (!restart.ok || !result.ok) throw new Error('Emergency stop and restart failed');
+      setNotice(result.restarting ? 'Emergency stop latched. Jaeger AI is restarting into standby.' : 'Emergency stop latched.');
     } catch {
-      await fetch('/v1/system/estop', {
+      const stop = await fetch('/v1/system/estop', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ active: true, reason: 'studio_droid_tab' }),
-      });
+      }).catch(() => null);
+      setNotice(stop?.ok ? 'Emergency stop latched. Restart was unavailable.' : 'Emergency stop could not be confirmed.');
     } finally {
       setBusy(false);
     }
@@ -292,16 +307,17 @@ export function DroidPage({ onNavigate }: { onNavigate?: (page: string) => void 
           <button type="button" disabled={busy} onClick={() => void lookNow()}>
             What Am I Holding?
           </button>
-          <button type="button" disabled={busy} onClick={() => void toggleEstop()}>
-            {estop ? 'E-Stop Resetting…' : 'E-Stop Reset'}
+          <button type="button" disabled={busy} onClick={() => void emergencyStop()}>
+            Emergency stop &amp; restart
           </button>
-          <a href="#stream-deck" style={{ alignSelf: 'center', fontSize: 13 }}>Stream Deck →</a>
+          {estop ? <span role="status">Emergency stop latched</span> : null}
+          <a href="#stream-deck" style={{ alignSelf: 'center', fontSize: 13, display: 'inline-flex', alignItems: 'center', minHeight: 28, padding: '0 4px' }}>Stream Deck →</a>
           {onNavigate ? <button type="button" onClick={() => onNavigate('chat')}>Back to Chat</button> : null}
         </div>
       </div>
 
       {notice ? (
-        <div style={{ padding: '8px 12px', borderRadius: 8, background: 'rgba(56,189,248,0.12)', fontSize: 13 }}>
+        <div role="status" style={{ padding: '8px 12px', borderRadius: 8, background: 'rgba(56,189,248,0.12)', fontSize: 13 }}>
           {notice}
         </div>
       ) : null}
@@ -586,6 +602,8 @@ export function DroidPage({ onNavigate }: { onNavigate?: (page: string) => void 
                   const j = await r.json().catch(() => ({}));
                   setRoomSummary(String(j.summary || j.error || 'Scanned'));
                   await refresh();
+                } catch {
+                  setRoomSummary('Room scan could not reach the device service.');
                 } finally {
                   setBusy(false);
                 }
@@ -596,7 +614,7 @@ export function DroidPage({ onNavigate }: { onNavigate?: (page: string) => void 
           </div>
           <div style={{ fontSize: 12.5, opacity: 0.85 }}>{roomSummary || 'Wake camera and click Scan Room to identify everyone in view.'}</div>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            <input type="text" placeholder="Name" value={enrollName} onChange={e => setEnrollName(e.target.value)} style={{ flex: 1, minWidth: 120 }} />
+            <input type="text" aria-label="Name to remember" placeholder="Name" value={enrollName} onChange={e => setEnrollName(e.target.value)} style={{ flex: 1, minWidth: 120 }} />
             <select aria-label="Role" value={enrollRole} onChange={e => setEnrollRole(e.target.value)}>
               <option value="owner">Owner</option>
               <option value="family">Family</option>
@@ -619,6 +637,8 @@ export function DroidPage({ onNavigate }: { onNavigate?: (page: string) => void 
                   setNotice(j.ok ? `Remembered ${enrollName.trim()}` : String(j.error || 'Enroll failed'));
                   if (j.ok) setEnrollName('');
                   await refresh();
+                } catch {
+                  setNotice('Face enrollment could not reach the device service.');
                 } finally {
                   setBusy(false);
                 }
@@ -680,6 +700,8 @@ export function DroidPage({ onNavigate }: { onNavigate?: (page: string) => void 
                 });
                 const j = await r.json().catch(() => ({}));
                 setNotice(j.ok ? 'OS1 calibration & voice preference saved.' : String(j.error || 'Calibration failed'));
+              } catch {
+                setNotice('Calibration could not reach the device service.');
               } finally {
                 setBusy(false);
               }

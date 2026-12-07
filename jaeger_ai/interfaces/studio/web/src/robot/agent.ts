@@ -11,8 +11,15 @@ export const health = (): Promise<Health | null> => fetch('health').then(r => (r
 /** Every event the agent sends from now on; returns a function that stops listening. */
 export function listen(on: (e: AgentEvent) => void): () => void {
   const es = new EventSource('agent/events');
+  const closeEs = () => es.close();
+  window.addEventListener('pagehide', closeEs);
+  window.addEventListener('beforeunload', closeEs);
   es.onmessage = m => { try { on(JSON.parse(m.data)); } catch { /* a keep-alive or a line that is not JSON */ } };
-  return () => es.close();
+  return () => {
+    window.removeEventListener('pagehide', closeEs);
+    window.removeEventListener('beforeunload', closeEs);
+    es.close();
+  };
 }
 
 /** Typed words for the agent. `who` is what the stage says about itself (Jaeger Avatar: the pack on stage). */

@@ -180,12 +180,11 @@ export function ComposerControls({ attachPhoto, attach, clipboard, input, select
     <button
       className="compose-model"
       title={pillTitle}
-      aria-label={`Model: ${runtimeBadge} ${modelLabel(activeId || 'Choose model')}`}
       aria-expanded={menu === 'effort' || menu === 'models'}
       onClick={() => toggle(menu === 'models' ? 'models' : 'effort')}
     >
-      <span className={`compose-runtime-badge is-${runtimeBadge.toLowerCase()}`} aria-hidden="true">
-        {isAuto ? <Sparkles size={11} /> : cloud ? <Cloud size={11} /> : <Cpu size={11} />}
+      <span className={`compose-runtime-badge is-${runtimeBadge.toLowerCase()}`}>
+        <span aria-hidden="true">{isAuto ? <Sparkles size={11} /> : cloud ? <Cloud size={11} /> : <Cpu size={11} />}</span>
         {runtimeBadge}
       </span>
       <span className="compose-model-name">{modelLabel(activeId || 'Choose model')}</span>

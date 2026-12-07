@@ -1,3 +1,4 @@
+import { subscribeStudioEvents } from "./sharedEvents";
 import { extendSections, productTitles, enginePages } from "./product/registry";
 import { ProductPage } from "./product/ProductPage";
 import { BOT_DM_PREFIX, MAIN_CHAT_KEY, UnifiedChatSidebar, sessionKind, type BotContact } from "./product/UnifiedChatSidebar";
@@ -15,6 +16,7 @@ import {
   useState,
   type ReactNode
 } from "react";
+import { flushSync } from "react-dom";
 import { Activity, type ActivityEvent } from "./Activity";
 import { DroidPage } from "./DroidPage";
 import { AgentMenu } from "./AgentMenu";
@@ -221,8 +223,8 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
       setPending(null); setEditing(false); setChatMenu(""); setError(""); setNotice("");
       setFoldTurnId(foldBySessionRef.current.get(session) ?? 0);
     }
-    if (value.history.length > 0 && !foldBySessionRef.current.has(session)) {
-      const latestId = value.history[value.history.length - 1].id;
+    if (!foldBySessionRef.current.has(session)) {
+      const latestId = value.history.at(-1)?.id ?? 0;
       foldBySessionRef.current.set(session, latestId);
       setFoldTurnId(latestId);
     }
@@ -241,18 +243,17 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
     }).catch(() => {
       if (active) { setState(s => ({ ...s, status: "offline", ready: false })); retry = setTimeout(load, 2500); }
     });
+    const readState = () => api<State>("/api/state").then(next => {
+      if (!active) return;
+      if (next.session !== sessionRef.current) return refresh();
+      setState(next);
+    });
     void load();
     const timer = window.setInterval(
-      () =>
-        api<State>("/api/state")
-          .then(s => s.session !== sessionRef.current ? refresh() : setState(s))
-          .catch(() =>
-            setState((s) => ({ ...s, status: "offline", ready: false })),
-          ),
+      () => readState().catch(() => setState((s) => ({ ...s, status: "offline", ready: false }))),
       2500,
     );
-    const es = new EventSource("/events");
-    es.onmessage = (message) => {
+    const unsubEvents = subscribeStudioEvents((message) => {
       const e = JSON.parse(message.data);
       if (e.event === "resync" || e.event === "conversation") {
         void load();
@@ -269,7 +270,7 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
       if (e.event === "assistant")
         setPending((p) => (p ? { ...p, answer: e.text } : p));
       if (e.event === "error") setError(e.text);
-      if (e.event === "queue" || e.event === "user" || e.event === "state") void api<State>('/api/state').then(setState).catch(() => {});
+      if (e.event === "queue" || e.event === "user" || e.event === "state") void readState().catch(() => {});
       if (e.event === "settings" || e.event === "appearance") void api<Settings>("/api/settings").then(setSettings).catch(() => { });
       if (e.event === "done") {
         const doneId = e.request_id || e.data?.request_id;
@@ -305,21 +306,25 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
           }
           return [...f, e].slice(-500);
         });
-    };
+    });
     return () => {
       active = false;
       clearTimeout(retry);
       window.clearInterval(timer);
-      es.close();
+      unsubEvents();
     };
   }, [refresh]);
-  // Live Gateway SSE stream: shows voice / Stream Deck / external turns streaming word-by-word in real time
+  // Live Gateway SSE stream: only attach on Chat view so non-chat pages & iframes never starve HTTP/1.1 sockets.
   useEffect(() => {
+    if (page !== "chat" && !compact) return;
     const sid = state.session || "";
     if (!sid.startsWith("gateway-")) return;
     const gwSid = sid.slice("gateway-".length);
     if (!gwSid) return;
     const gwEs = new EventSource(`/v1/sessions/${encodeURIComponent(gwSid)}/events?after_seq=latest`);
+    const closeGw = () => { gwEs.close(); };
+    window.addEventListener("pagehide", closeGw);
+    window.addEventListener("beforeunload", closeGw);
     const parse = (ev: Event) => {
       try {
         const raw = JSON.parse((ev as MessageEvent).data || "{}");
@@ -352,11 +357,23 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
         .then(() => setPending((p) => (!rid || p?.id === rid ? null : p)))
         .catch(() => undefined);
     };
+    const refreshLive = () => {
+      void refresh().catch(() => undefined);
+      void api<{ bots: BotContact[] }>("/v1/bots")
+        .then(({ bots: contacts }) => { if (Array.isArray(contacts)) setBots(contacts); })
+        .catch(() => undefined);
+    };
     gwEs.addEventListener("run.completed", finish);
     gwEs.addEventListener("run.cancelled", finish);
     gwEs.addEventListener("run.failed", finish);
-    return () => { gwEs.close(); };
-  }, [state.session, refresh]);
+    gwEs.addEventListener("bot.dm", refreshLive);
+    gwEs.addEventListener("subagent.completed", refreshLive);
+    return () => {
+      window.removeEventListener("pagehide", closeGw);
+      window.removeEventListener("beforeunload", closeGw);
+      gwEs.close();
+    };
+  }, [page, compact, state.session, refresh]);
 
   const activeFeedCount = state.status === "working" ? feed.length : 0;
   const hasLiveTurns = history.some((t) => t.id > foldTurnId);
@@ -365,16 +382,21 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
     if (!hasLiveTurns && !pending && foldTurnId > 0 && scrolledFoldRef.current !== sid) {
       scrolledFoldRef.current = sid;
       requestAnimationFrame(() => {
-        liveStartRef.current?.scrollIntoView?.({ block: "start" });
+        if (earlierShown > 0) {
+          liveStartRef.current?.scrollIntoView?.({ block: "start" });
+        } else if (messagesRef.current) {
+          messagesRef.current.scrollTop = 0;
+        }
       });
       return;
     }
     if (hasLiveTurns || pending || activeFeedCount > 0) {
       bottom.current?.scrollIntoView?.({ block: "end" });
     }
-  }, [state.session, history, pending, activeFeedCount, foldTurnId, hasLiveTurns]);
+  }, [state.session, history, pending, activeFeedCount, foldTurnId, hasLiveTurns, earlierShown]);
 
   const send = (steer?: boolean) => {
+    if (changingChat || state.session !== sessionRef.current || (mainPreview && state.session !== MAIN_CHAT_KEY)) return;
     if(parseCommand(draft)){void commands.run(draft);return;}
     if (sendingRef.current || (!draft.trim() && !images.length) || !["ready", "working"].includes(state.status)) return;
     sendingRef.current = true; setSending(true);
@@ -570,6 +592,11 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
                 checkpoints={checkpoints.current}
                 syncing={checkpoints.busy}
                 list={messagesRef}
+                onRevealTurn={turnId => {
+                  const earlier = history.filter(turn => turn.id > commands.hiddenBefore && turn.id <= foldTurnId);
+                  const index = earlier.findIndex(turn => turn.id === turnId);
+                  if (index >= 0) flushSync(() => setEarlierShown(count => Math.max(count, earlier.length - index)));
+                }}
                 onTogglePin={mid => void checkpoints.change("pin", mid)}
                 onRefresh={() => void checkpoints.change("refresh")}
               />
@@ -625,7 +652,7 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
                       ref={liveStartRef}
                       className="live-session-fold"
                       style={{
-                        minHeight: earlier.length ? "calc(100% - 8px)" : undefined,
+                        minHeight: shownEarlier.length ? "100%" : undefined,
                         display: "flex",
                         flexDirection: "column",
                         justifyContent: current.length === 0 && !pending ? "space-between" : "flex-start",
@@ -724,6 +751,7 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
   )));
   const navigateProduct = (target: string, text?: string) => {
     if (text) setDraft(draftRef.current ? draftRef.current + '\n\n' + text : text);
+    location.hash = target;
     setPage(target);
   };
   if (page in enginePages) content = <ProductPage page={enginePages[page]} theme={settings?.app?.theme} onNavigate={navigateProduct} />;
@@ -797,7 +825,7 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
       menus={menus}
       tray={<p className="tray-empty">The bottom tray. Nothing uses it yet.</p>}
     >
-      <div className="operator-page"><ApprovalRequests/>
+      <div className="operator-page" data-studio-route={route}><ApprovalRequests/>
         <h1 className="sr-only">{productTitles[page] || TITLES[page]}</h1>
         {(error || state.error) && (
           <div role="alert" className="banner error">

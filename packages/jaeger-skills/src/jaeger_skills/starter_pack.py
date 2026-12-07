@@ -28,15 +28,28 @@ description: Deliver a concise daily status brief covering goals, scheduled jobs
 """,
     "code-debug-verify": """---
 name: code-debug-verify
-description: Reproduce a bug, inspect relevant files, apply a minimal lint-guarded fix, and run verification tests.
+description: Systematically reproduce a bug with a failing real test, apply a minimal root-cause fix, and empirically verify end-to-end before claiming done.
 ---
 
-# Code Debug & Verify
+# Code Debug & Verify (Systematic Debugging + Verification Before Completion)
 
-1. Read the failing code and tests first (`read_file`, `search_files`).
-2. Reproduce the failure cleanly via `shell` or `execute_code`.
-3. Apply the smallest targeted edit (`edit_file` / `apply_patch`), then re-run the test suite to confirm zero regressions.
-4. Report exact file paths and test counts without fluff.
+1. **Reproduce before patching:** Read the failing code and tests (`read_file`, `search_files`), then reproduce the exact failure with a real command or failing test (`shell` / `execute_code`) — never guess from memory or mocks alone.
+2. **Trace root cause:** Inspect the exact call site, data shape, and integration seam where the error originates rather than silencing exceptions or patching symptoms.
+3. **Minimal targeted fix + regression test:** Apply the smallest clean edit (`edit_file` / `apply_patch`) and add a real regression test exercising the actual execution path (not a stubbed no-op).
+4. **Verify empirically before reporting:** Re-run the targeted test, static checks (`ruff` / `pyright` / `tsc`), and full relevant suite. Report exact file paths, command results, and counts; never claim fixed without observed passing output.
+""",
+    "ui-e2e-audit": """---
+name: ui-e2e-audit
+description: Audit a live web UI end-to-end using browser automation (Chrome DevTools / Playwright MCP) plus API contract checks to catch real console, network, and layout bugs.
+---
+
+# UI End-to-End Audit
+
+1. **Check live server & API health:** Verify the local UI and backend ports respond cleanly and inspect API payload shapes against frontend TypeScript types.
+2. **Use the right verification harness:** For JaegerAI, run `bash scripts/verify.sh all` (canonical `~/.jaeger/venv` backend + frontend + hygiene) and `bash scripts/verify-studio-ui.sh` (runs Studio under its dedicated `~/.jaeger/venvs/studio-agent-1.6.1/bin/python` runtime for all Studio Playwright E2E specs — do NOT assume `jaeger_agent` is missing just because it lives in the separate Studio venv).
+3. **Inspect rendered UI in a real browser:** Use connected browser MCP tools (`chrome_devtools` or `playwright`) to navigate every primary route/tab, take accessibility snapshots, click real interactive controls, and capture console errors plus non-2xx network responses.
+4. **Check responsive layout:** Test both desktop and narrow/mobile viewports for horizontal overflow, clipped controls, and dead buttons.
+5. **Verify after rebuild:** After patching UI code, rebuild (`jaeger_build(target='ui')`), reload the live page, and re-verify zero console/network errors before reporting completion.
 """,
     "web-research-brief": """---
 name: web-research-brief

@@ -1381,6 +1381,6 @@ class CheckBackStore:
             else:
                 rows = conn.execute(
                     "SELECT * FROM check_backs ORDER BY created_at DESC LIMIT ?",
-                    (max(1, min(int(limit), 100))),
+                    (max(1, min(int(limit), 100)),),
                 ).fetchall()
         return [self._row_to_item(r) for r in rows]

@@ -113,7 +113,7 @@
   flex: none; padding: 1px 6px; border-radius: 6px; font-size: 10.5px; font-weight: 700;
   border: 1px solid var(--aether-color-border-control); background: var(--aether-color-bg-panel); color: var(--aether-color-text-dim);
 }
-.work-prio[data-prio="1"] { border-color: var(--aether-color-accent); color: var(--aether-color-accent); }
+.work-prio[data-prio="1"] { border-color: var(--aether-color-accent-icon, var(--aether-color-accent)); color: var(--aether-color-accent-icon, var(--aether-color-accent)); }
 
 /* Persistent Goal Dossier drawer */
 .work-dossier { margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--aether-color-border-subtle); font-size: 12px; }

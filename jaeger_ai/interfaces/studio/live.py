@@ -3,8 +3,24 @@
 It is a presentation client of the same Gateway, not another agent runtime.
 The new shell keeps the entire live experience available during refinement.
 """
+from importlib import import_module
+from pathlib import Path
+import sys
 import threading
 from .build import LIVE
+
+
+def _load_droid_support():
+    try:
+        import_module('jaeger_droid')
+    except ModuleNotFoundError as error:
+        # Source launches use a separate Studio venv from the editable Gateway.
+        source = Path(__file__).resolve().parents[3] / 'packages/jaeger-droid/src'
+        if error.name != 'jaeger_droid' or not (source / 'jaeger_droid/__init__.py').is_file():
+            raise
+        if str(source) not in sys.path:
+            sys.path.append(str(source))
+        import_module('jaeger_droid')
 
 
 class LiveExperience:
@@ -16,6 +32,7 @@ class LiveExperience:
     def url(self, *, voice=False):
         with self.lock:
             if self.screen is None:
+                _load_droid_support()
                 from ..nexus import faces, serve, shell
                 from ..nexus.gateway import Bridge, Gateway
                 serve.SCREEN = LIVE

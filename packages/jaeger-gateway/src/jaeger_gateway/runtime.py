@@ -172,6 +172,7 @@ from jaeger_skills import (
     ensure_starter_skills,
     import_external_agent,
     scan_skill,
+    scan_skill_cached,
 )
 from jaeger_tools import (
     BrowserRunJudge,
@@ -186,8 +187,9 @@ from jaeger_tools import (
     discover_remote_routes,
     discover_tailscale_peers,
     register_builtin_tools,
+    register_progressive_tool_bridge,
     register_tailscale_peer,
-    web_search,
+    run_web_search,
 )
 from jaeger_vision import LiveVisionReasoner, RollingFrameBuffer
 from jaeger_youtube import (
@@ -517,6 +519,7 @@ class ModularGatewayRuntime:
             self._register_configured_channels()
         self.minecraft = MinecraftEmbodiment(self.state_dir)
         self.minecraft_skills = MinecraftSkillLibrary(self.state_dir)
+        self._skills_discovery_cache: tuple[float, tuple[tuple[str, float], ...], list[dict[str, Any]]] | None = None
         self.jp01 = JP01Embodiment(dry_run=True)
         self.voice_presence = RealtimeVoiceSession()
         self.vision = RollingFrameBuffer(max_frames=6, max_total_mb=24.0)
@@ -2220,6 +2223,7 @@ class ModularGatewayRuntime:
         answer_assignment_id: str = "",
         rework: bool = False,
         record_request_in_dm: bool = True,
+        requester: str = "chief",
     ) -> dict[str, Any]:
         """Chief of Staff coordination tool (OpenMausBot `coordinate_bots` pattern). Returns immediately."""
         clean_msg = str(message or "").strip()
@@ -2261,7 +2265,7 @@ class ModularGatewayRuntime:
                 assignee=bot.bot_id,
                 title=reason.strip()[:140] or clean_msg.splitlines()[0][:140],
                 brief=clean_msg,
-                requester="chief",
+                requester=str(requester or "chief"),
                 origin="person",
                 mode="consult" if consult else ("notify" if reply == "none" else "work"),
                 reply=reply,
@@ -2881,8 +2885,9 @@ class ModularGatewayRuntime:
                 "propose_scheduled_job", "propose_work_plan", "coordinate_bots", "task_board_add", "create_worker",
             })
         )
+        _REBOUND_META_TOOLS = frozenset({"tool_search", "tool_describe", "tool_call"})
         for name, spec in self.tools._tools.items():  # noqa: SLF001
-            if name in excluded:
+            if name in excluded or name in _REBOUND_META_TOOLS:
                 continue
             if read_only_child and not spec.read_only:
                 continue
@@ -2941,6 +2946,10 @@ class ModularGatewayRuntime:
                     return _handler(args)
                 spec = replace(spec, handler=_journal_effect)
             child_tools.register(spec)
+
+        # Rebind progressive tool discovery/dispatch to child_tools so subagents only
+        # discover and invoke tools actually permitted in their own registry.
+        register_progressive_tool_bridge(child_tools, include_tool_call=not read_only_child)
 
         safe_role_slug = re.sub(r"[^a-zA-Z0-9._-]+", "_", (role or "worker").strip().lower()).strip("._-") or "worker"
         scratch_dir = self.state_dir / "agent-workspaces" / safe_role_slug
@@ -3036,8 +3045,13 @@ class ModularGatewayRuntime:
             raise ValueError("task must be 1-12000 characters")
         clean_role = re.sub(r"[^a-z0-9_-]+", "_", (role or "worker").strip().lower())[:32] or "worker"
         parent_id = AGENT_SESSION_ID
+        origin_session = _TRUSTED_SUPERVISED_SESSION.get() or MAIN_CHAT_SESSION_ID
         allow_net = not bool(read_only)
-        parent_profile = SandboxProfile(workspace=self.workspace, allow_network=allow_net)
+        parent_profile = SandboxProfile(
+            workspace=self.workspace,
+            allow_network=allow_net,
+            read_only_default=bool(read_only),
+        )
         requested_profile = SandboxProfile(
             workspace=self.workspace,
             allow_network=allow_net,
@@ -3045,12 +3059,88 @@ class ModularGatewayRuntime:
         )
         dossier_block = self.dossiers.render_prompt_block(goal_id) if goal_id else ""
         full_task = f"{dossier_block}\n\n{clean_task}".strip() if dossier_block else clean_task
+        task_title = title or clean_task.splitlines()[0][:140]
+        t0 = time.monotonic()
 
         def _on_done(result: Mapping[str, Any]) -> None:
-            if goal_id:
-                summary = str(result.get("content") or "").strip()[:1200]
-                if summary:
-                    self.dossiers.record_run(goal_id, summary=summary)
+            res = dict(result or {})
+            aid = str(res.get("agent_id") or "")
+            summary = str(res.get("content") or "").strip()
+            verdict = str(res.get("verdict") or "complete").strip().lower()
+            steps = int(res.get("steps") or 0)
+            elapsed_ms = int((time.monotonic() - t0) * 1000)
+            try:
+                bg_model_id = (self._subagent_meta.get(aid) or {}).get("model_id", clean_role)
+                self._record_turn_telemetry(
+                    model_id=str(bg_model_id),
+                    prompt=clean_task[:400],
+                    result=res,
+                    elapsed_ms=elapsed_ms,
+                )
+            except Exception:  # noqa: BLE001
+                pass
+            if goal_id and summary:
+                try:
+                    self.dossiers.record_run(goal_id, summary=summary[:1200])
+                except Exception:  # noqa: BLE001
+                    pass
+            try:
+                self._append_agent_session(
+                    f"@{clean_role}",
+                    f"[{verdict} · {steps} steps] {task_title}\n\n{summary[:1600]}",
+                    kind="subagent_done",
+                    meta={"agent_id": aid, "role": clean_role, "goal_id": goal_id, "verdict": verdict, "steps": steps},
+                )
+            except Exception:  # noqa: BLE001
+                pass
+            is_roster_bot = self.bot_roster.get(clean_role) is not None
+            if is_roster_bot and summary:
+                try:
+                    self._append_bot_dm_message(
+                        clean_role,
+                        "assistant",
+                        summary[:6000],
+                        meta={"source": "delegate_task", "agent_id": aid, "goal_id": goal_id, "verdict": verdict, "steps": steps},
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
+            if not wait and origin_session and summary:
+                try:
+                    handoff_text = f"**@{clean_role} handoff ({verdict} · {steps} steps — {task_title})**\n\n{summary[:3000]}"
+                    self.store.append_message(
+                        origin_session,
+                        "assistant",
+                        handoff_text,
+                        metadata={
+                            "source": "subagent_handoff",
+                            "agent_id": aid,
+                            "role": clean_role,
+                            "goal_id": goal_id,
+                            "verdict": verdict,
+                            "steps": steps,
+                        },
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
+            done_payload = {
+                "agent_id": aid,
+                "role": clean_role,
+                "goal_id": goal_id,
+                "title": task_title,
+                "verdict": verdict,
+                "steps": steps,
+                "summary": summary[:600],
+                "ts": time.time(),
+            }
+            try:
+                self.global_bus.publish("subagent.completed", done_payload)
+            except Exception:  # noqa: BLE001
+                pass
+            if origin_session and self.hub is not None:
+                try:
+                    self.hub.publish(origin_session, "subagent.completed", done_payload)
+                except Exception:  # noqa: BLE001
+                    pass
 
         agent_id = self.subagents.spawn(
             full_task,
@@ -3061,7 +3151,7 @@ class ModularGatewayRuntime:
             parent_id=parent_id,
             max_steps=max(4, min(int(max_steps), 40)),
             goal_id=goal_id,
-            title=title or clean_task.splitlines()[0][:140],
+            title=task_title,
             is_autonomous=False,
             on_complete=_on_done,
         )
@@ -3073,6 +3163,22 @@ class ModularGatewayRuntime:
             "task": clean_task[:240],
             "started_at": time.time(),
         }
+        try:
+            self._append_agent_session(
+                "chief",
+                f"Delegated `{agent_id}` (@{clean_role}, read_only={bool(read_only)}): {task_title}",
+                kind="subagent_spawn",
+                meta={"agent_id": agent_id, "role": clean_role, "goal_id": goal_id, "read_only": bool(read_only)},
+            )
+            if self.bot_roster.get(clean_role) is not None:
+                self._append_bot_dm_message(
+                    clean_role,
+                    "user",
+                    f"Delegated from Jaeger: {task_title}\n\n{clean_task[:1200]}",
+                    meta={"source": "delegate_task", "agent_id": agent_id, "goal_id": goal_id, "read_only": bool(read_only)},
+                )
+        except Exception:  # noqa: BLE001
+            pass
         self.global_bus.publish(
             "subagent.spawned",
             {"agent_id": agent_id, "role": clean_role, "goal_id": goal_id, "read_only": bool(read_only), "task": clean_task[:120]},
@@ -5576,26 +5682,35 @@ class ModularGatewayRuntime:
         )
         _reg(
             "session_list",
-            "List and audit all stored chat sessions with message counts and categories (primary, scheduled_job, bot_dm, likely_junk, conversation). "
+            "List and audit all stored chat sessions with message counts, categories (primary, scheduled_job, bot_dm, likely_junk, conversation), "
+            "and UI sidebar sections (primary, bot_dm, focus_thread, scheduled_job, system). "
+            "In the Studio/Nexus Chat sidebar, isolated side conversations (non-primary, non-bot, non-scheduled user sessions) are displayed as 'Focus threads' (`ui_section='focus_thread'`). "
             "Use this instead of trying to read the SQLite database via shell.",
             {
                 "type": "object",
                 "properties": {
                     "limit": {"type": "integer", "default": 100, "minimum": 1, "maximum": 300},
                     "only_junk": {"type": "boolean", "default": False},
+                    "only_focus_threads": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": "Return only isolated Focus threads shown under 'Focus threads' in the Chat sidebar",
+                    },
                 },
             },
             lambda args: self._list_sessions_audit(
                 limit=int(args.get("limit") or 100),
                 only_junk=bool(args.get("only_junk", False)),
+                only_focus_threads=bool(args.get("only_focus_threads", False)),
             ),
             read_only=True,
             source="jaeger-gateway",
         )
         _reg(
             "session_delete",
-            "Safely delete specific non-primary chat sessions (or purge likely junk/test/empty/one-shot sessions when explicitly asked by the owner). "
-            "Never deletes primary sessions (sess_jaeger_chat, sess_jaeger_agents, sess_jaeger_test), the active session, or running sessions.",
+            "Safely delete specific non-primary chat sessions, delete all Focus threads (`delete_all_focus_threads=true`), "
+            "or purge likely junk/test/empty/one-shot sessions when explicitly asked by the owner. "
+            "Never deletes primary sessions (sess_jaeger_chat, sess_jaeger_agents, sess_jaeger_test), Agent DMs (when deleting focus threads), the active session, or running sessions.",
             {
                 "type": "object",
                 "properties": {
@@ -5609,6 +5724,11 @@ class ModularGatewayRuntime:
                         "default": False,
                         "description": "Delete sessions classified as likely_junk (empty, smoke tests, short New Conversation tests, one-shot completed job logs)",
                     },
+                    "delete_all_focus_threads": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": "Delete all isolated Focus threads (user side conversations shown under 'Focus threads' in the sidebar); preserves Main Chat, Agent DMs, Scheduled Jobs, and system sessions",
+                    },
                     "dry_run": {
                         "type": "boolean",
                         "default": False,
@@ -5619,6 +5739,7 @@ class ModularGatewayRuntime:
             lambda args: self._delete_sessions_safe(
                 session_ids=list(args.get("session_ids") or []),
                 purge_likely_junk=bool(args.get("purge_likely_junk", False)),
+                delete_all_focus_threads=bool(args.get("delete_all_focus_threads", False)),
                 dry_run=bool(args.get("dry_run", False)),
             ),
             read_only=False,
@@ -7960,7 +8081,7 @@ class ModularGatewayRuntime:
         fetch_pages: bool = True,
     ) -> dict[str, Any]:
         engine = DeepResearchEngine(
-            search_fn=lambda q, lim: web_search(q, limit=lim),
+            search_fn=lambda q, lim: run_web_search(q, limit=lim),
             model=self._base_model(),
             reports_dir=self.state_dir / "reports",
         )
@@ -8690,11 +8811,12 @@ class ModularGatewayRuntime:
                 self.identity.update(owner_name=clean_name)
             try:
                 note_part = f" — {notes.strip()}" if notes.strip() else ""
+                slug = re.sub(r"[^a-z0-9]+", "_", clean_name.lower()).strip("_") or "person"
                 self.memory.remember(
+                    f"person_{slug}",
                     f"Person known to Jaeger: {clean_name} (role: {clean_role}){note_part}",
-                    kind="fact",
-                    source="people_registry",
-                    importance=0.92 if clean_role == "owner" else 0.82,
+                    subject="owner",
+                    category="people",
                 )
             except Exception:  # noqa: BLE001
                 pass
@@ -8773,10 +8895,10 @@ class ModularGatewayRuntime:
                 pass
         try:
             self.memory.remember(
+                "os1_operator_calibration",
                 f"Operator OS1 calibration saved for {updated.owner_name}: {updated.personality}",
-                kind="preference",
-                source="os1_calibration",
-                importance=0.95,
+                subject="owner",
+                category="preference",
             )
         except Exception:  # noqa: BLE001
             pass
@@ -8814,14 +8936,53 @@ class ModularGatewayRuntime:
             return "likely_junk", f"short test/placeholder session ({cnt} msgs)"
         return "conversation", "user conversation"
 
-    def _list_sessions_audit(self, *, limit: int = 100, only_junk: bool = False) -> dict[str, Any]:
+    _INTERNAL_SESSION_PREFIXES = ("sess_bot_", "sess_job_", "sess_subagent_", "sess_auto_", "sess_agent_")
+
+    @classmethod
+    def _ui_section_for_session(cls, row: Mapping[str, Any]) -> str:
+        sid = str(row.get("session_id") or "")
+        if sid == MAIN_CHAT_SESSION_ID:
+            return "primary"
+        if sid.startswith("sess_bot_"):
+            return "bot_dm"
+        if sid.startswith("sess_job_"):
+            return "scheduled_job"
+        if sid in cls._PROTECTED_SESSIONS or sid.startswith(cls._INTERNAL_SESSION_PREFIXES):
+            return "system"
+        return "focus_thread"
+
+    @classmethod
+    def _is_focus_thread(cls, row: Mapping[str, Any]) -> bool:
+        return cls._ui_section_for_session(row) == "focus_thread"
+
+    def _list_sessions_audit(
+        self,
+        *,
+        limit: int = 100,
+        only_junk: bool = False,
+        only_focus_threads: bool = False,
+    ) -> dict[str, Any]:
         rows = self.store.list_sessions_with_counts(limit=limit)
-        counts: dict[str, int] = {"total": len(rows), "primary": 0, "scheduled_job": 0, "bot_dm": 0, "likely_junk": 0, "conversation": 0}
+        counts: dict[str, int] = {
+            "total": len(rows),
+            "primary": 0,
+            "scheduled_job": 0,
+            "bot_dm": 0,
+            "likely_junk": 0,
+            "conversation": 0,
+            "focus_threads": 0,
+        }
         items: list[dict[str, Any]] = []
         for r in rows:
             cat, reason = self._classify_session(r)
+            ui_section = self._ui_section_for_session(r)
+            is_focus = ui_section == "focus_thread"
             counts[cat] = counts.get(cat, 0) + 1
+            if is_focus:
+                counts["focus_threads"] += 1
             if only_junk and cat != "likely_junk":
+                continue
+            if only_focus_threads and not is_focus:
                 continue
             items.append({
                 "session_id": r["session_id"],
@@ -8829,6 +8990,8 @@ class ModularGatewayRuntime:
                 "status": r["status"],
                 "message_count": r["message_count"],
                 "category": cat,
+                "ui_section": ui_section,
+                "is_focus_thread": is_focus,
                 "reason": reason,
                 "updated_at": round(float(r.get("updated_at") or 0.0), 1),
             })
@@ -8839,6 +9002,7 @@ class ModularGatewayRuntime:
         *,
         session_ids: list[str] | None = None,
         purge_likely_junk: bool = False,
+        delete_all_focus_threads: bool = False,
         dry_run: bool = False,
     ) -> dict[str, Any]:
         run_ctx = ACTIVE_RUN_CONTEXT.get() or {}
@@ -8847,10 +9011,14 @@ class ModularGatewayRuntime:
         targets: list[str] = []
         skipped: list[dict[str, str]] = []
 
+        if delete_all_focus_threads:
+            for sid, r in rows.items():
+                if self._is_focus_thread(r) and sid not in targets:
+                    targets.append(sid)
         if purge_likely_junk:
             for sid, r in rows.items():
                 cat, _ = self._classify_session(r)
-                if cat == "likely_junk":
+                if cat == "likely_junk" and sid not in targets:
                     targets.append(sid)
         for sid in (session_ids or []):
             clean = str(sid or "").strip()
@@ -9406,7 +9574,7 @@ class ModularGatewayRuntime:
                 "When building or organizing a personal knowledge base on disk, first discover any existing Obsidian vaults (`~/Library/Application Support/obsidian/obsidian.json`) or knowledge directories to reference/bridge rather than duplicating them, and format new notes with YAML frontmatter, `[[wikilinks]]`, and a top-level MOC index so the folder opens directly as a graph-ready Obsidian vault. "
                 "When the owner asks you to connect to another one of their computers (such as a workstation or laptop), do NOT stop just because remote_hosts.json is empty: first call `remote_connect` (or `remote_discover`), which automatically checks existing saved `~/.ssh/config` profiles on this machine (authenticating out-of-band via OpenSSH without exposing private keys) AND active Tailscale peers, verifies the live hostname, registers the host, and enables `remote_exec` immediately. Only ask the owner to add the machine to Tailscale or run the exact 1-line SSH setup command if neither a saved SSH profile nor a Tailscale peer is reachable yet — never make a non-coder hand-edit JSON files. "
                 "When anything stops a task, name the exact source plainly: model refusal, Jaeger approval/policy, macOS permission, or host unreachable. "
-                "Use your real live tools: `execute_code` for quick Python checks, `session_list`/`session_delete`/`session_search`/`session_reset` to inspect, audit, search, or clean up chat sessions (NEVER try to shell into modular_gateway.sqlite3), `tool_search`/`tool_describe`/`tool_call` to discover or invoke specialized domain tools on demand, `index_workspace`/`search_workspace` for FTS5 file search, `remote_discover`/`remote_connect`/`tailscale_peers`/`tailscale_connect`/`remote_exec` for authorized remote machines, `minecraft_status`/`minecraft_act` for live Minecraft, `self_health`/`gateway_restart` to diagnose, heal, or restart your own runtime, and `web_search`/`web_fetch` for online research. "
+                "Use your real live tools: `execute_code` for quick Python checks, `session_list`/`session_delete`/`session_search`/`session_reset` to inspect, audit, search, or clean up chat sessions (NEVER try to shell into modular_gateway.sqlite3; in the Chat sidebar, non-main/non-bot/non-scheduled user chats are called **Focus threads** — use `session_list(only_focus_threads=true)` to inspect them and `session_delete(delete_all_focus_threads=true)` or explicit `session_ids` to remove them), `tool_search`/`tool_describe`/`tool_call` to discover or invoke specialized domain tools on demand, `index_workspace`/`search_workspace` for FTS5 file search, `remote_discover`/`remote_connect`/`tailscale_peers`/`tailscale_connect`/`remote_exec` for authorized remote machines, `minecraft_status`/`minecraft_act` for live Minecraft, `self_health`/`gateway_restart` to diagnose, heal, or restart your own runtime, and `web_search`/`web_fetch` for online research. "
                 "Never guess whether your build is stale or a tool is missing—call `self_health(action='diagnose')` to verify live facts, and use `self_health(action='repair', restart_if_stale=True)` when needed. "
                 "Inspect available tools and do safe independent work before declaring a blocker, ask before ambiguous destructive steps, and distinguish editing source files on disk from rebuilding/restarting the live Gateway or WebUI bundle."
                 "\nPersistent goals & autonomous tasks: Whenever the owner assigns a multi-step or ongoing project (indexing the system, organizing notes/reminders, building a video/software pipeline, or saying 'run in autonomous mode'), call `persistent_goals(mode='upsert', ...)` to register or update the durable goal and create a Work board card or scheduled job for concrete next steps so progress survives turn limits and restarts. Do not create duplicate goals when an active matching goal already exists—update its notes/status instead."
@@ -10222,8 +10390,26 @@ class ModularGatewayRuntime:
             if cached_probe is not None and (now - cached_at) < 15.0:
                 ollama_probe = cached_probe
             else:
-                ollama_probe = base.probe()
-                self._ollama_probe_cache = (now, ollama_probe)
+                probe_lock = getattr(self, "_ollama_probe_lock", None)
+                if probe_lock is None:
+                    probe_lock = threading.Lock()
+                    self._ollama_probe_lock = probe_lock
+                acquired = probe_lock.acquire(blocking=(cached_probe is None))
+                if not acquired and cached_probe is not None:
+                    # Stale-while-revalidate: avoid thundering herd under concurrent /health checks.
+                    ollama_probe = cached_probe
+                else:
+                    try:
+                        now2 = time.monotonic()
+                        cached_at2, cached_probe2 = getattr(self, "_ollama_probe_cache", (0.0, None))
+                        if cached_probe2 is not None and (now2 - cached_at2) < 15.0:
+                            ollama_probe = cached_probe2
+                        else:
+                            ollama_probe = base.probe()
+                            self._ollama_probe_cache = (time.monotonic(), ollama_probe)
+                    finally:
+                        if acquired:
+                            probe_lock.release()
         else:
             ollama_probe = {"ok": True}
         all_tools = list(self.tools.list_tools(limit=sys.maxsize))
@@ -10699,23 +10885,40 @@ class ModularGatewayRuntime:
             ("state", self.state_dir / "skills"),
             ("workspace", self.workspace / "skills"),
         ]
-        found: list[dict[str, Any]] = []
+        scan_cache_dir = self.state_dir / "skill-scan-cache"
+        # Fast fingerprint across skill directories to skip repeated disk walks / regex scans.
+        sig_parts: list[tuple[str, float, int]] = []
+        md_entries: list[tuple[str, Path]] = []
         for source_label, root in skills_dirs:
             if not root.is_dir():
                 continue
             for md in sorted(root.rglob("SKILL.md"))[:100]:
-                verdict = "safe"
                 try:
-                    verdict = scan_skill(md.parent, source="community").verdict
-                except Exception:  # noqa: BLE001
-                    verdict = "unknown"
-                found.append({
-                    "name": md.parent.name,
-                    "path": str(md),
-                    "source": source_label,
-                    "security_verdict": verdict,
-                })
-        for mc_skill in self.minecraft_skills.list_skills()[:50]:
+                    st = md.stat()
+                    sig_parts.append((str(md), st.st_mtime, st.st_size))
+                except OSError:
+                    sig_parts.append((str(md), 0.0, 0))
+                md_entries.append((source_label, md))
+        mc_list = list(self.minecraft_skills.list_skills()[:50])
+        cache_sig = (tuple(sig_parts), tuple(m.name for m in mc_list))
+        cached = getattr(self, "_discover_skills_cache", None)
+        if cached is not None and cached[0] == cache_sig:
+            return [dict(item) for item in cached[1]]
+
+        found: list[dict[str, Any]] = []
+        for source_label, md in md_entries:
+            verdict = "safe"
+            try:
+                verdict = scan_skill_cached(md.parent, source="community", cache_dir=scan_cache_dir)[0].verdict
+            except Exception:  # noqa: BLE001
+                verdict = "unknown"
+            found.append({
+                "name": md.parent.name,
+                "path": str(md),
+                "source": source_label,
+                "security_verdict": verdict,
+            })
+        for mc_skill in mc_list:
             found.append({
                 "name": mc_skill.name,
                 "path": f"minecraft://{mc_skill.name}",
@@ -10723,6 +10926,7 @@ class ModularGatewayRuntime:
                 "description": mc_skill.description,
                 "security_verdict": "verified_local",
             })
+        self._discover_skills_cache = (cache_sig, tuple(dict(item) for item in found))
         return found
 
     def _inspect_saved_image(self, *, path: str, prompt: str) -> dict[str, Any]:
@@ -11964,11 +12168,15 @@ class ModularGatewayRuntime:
         if self.store.get_session(sid) is None:
             bot = self.bot_roster.get(clean)
             label = bot.name if bot is not None else f"@{clean}"
-            self.store.create_session(
-                title=f"Direct Chat · {label}",
-                session_id=sid,
-                metadata={"kind": "bot_dm", "bot_id": clean, "internal": True},
-            )
+            try:
+                self.store.create_session(
+                    title=f"Direct Chat · {label}",
+                    session_id=sid,
+                    metadata={"kind": "bot_dm", "bot_id": clean, "internal": True},
+                )
+            except Exception:  # noqa: BLE001 — handle concurrent TOCTOU race on first bot DM creation
+                if self.store.get_session(sid) is None:
+                    raise
         return sid
 
     def _append_bot_dm_message(
@@ -11999,16 +12207,18 @@ class ModularGatewayRuntime:
                 clean_body,
                 metadata=msg_meta,
             )
-            self.global_bus.publish(
-                "bot.dm",
-                {
-                    "bot_id": clean_bot,
-                    "session_id": sid,
-                    "message_id": msg_id,
-                    "role": role,
-                    "preview": clean_body[:240],
-                },
-            )
+            dm_payload = {
+                "bot_id": clean_bot,
+                "session_id": sid,
+                "message_id": msg_id,
+                "role": role,
+                "preview": clean_body[:240],
+            }
+            self.global_bus.publish("bot.dm", dm_payload)
+            try:
+                self.hub.publish(sid, "bot.dm", dm_payload)
+            except Exception:  # noqa: BLE001
+                pass
             return msg_id
         except Exception:  # noqa: BLE001
             return None
@@ -12082,9 +12292,17 @@ class ModularGatewayRuntime:
             return {"ok": False, "error": f"Unknown bot '{bot_id}'"}
         sid = self._ensure_bot_dm_session(bot.bot_id)
         messages = self.store.list_messages(sid, limit=max(1, min(int(limit), 200)), latest=True)
-        records = self.assignments.list_assignments(assignee=bot.bot_id, requester=sid, limit=40)
+        seen_aids: set[str] = set()
+        records = []
+        for req_scope in (sid, "chief"):
+            for rec in self.assignments.list_assignments(assignee=bot.bot_id, requester=req_scope, limit=40):
+                if rec.assignment_id not in seen_aids:
+                    seen_aids.add(rec.assignment_id)
+                    records.append(rec)
+        records.sort(key=lambda a: float(getattr(a, "updated_at", 0.0) or 0.0), reverse=True)
+        records = records[:40]
         assignments = [a.to_dict() for a in records]
-        running = self.assignments.list_assignments(status="running", assignee=bot.bot_id, requester=sid, limit=1)
+        running = [a for a in records if a.status == "running"][:1]
         live = None
         if running:
             target = running[0]
@@ -12158,6 +12376,7 @@ class ModularGatewayRuntime:
             consult=(mode == "consult"),
             rework=bool(payload.get("rework", False)),
             record_request_in_dm=False,
+            requester=sid,
         )
         return {
             "ok": bool(dispatch.get("ok", True)),

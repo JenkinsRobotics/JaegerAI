@@ -27,6 +27,7 @@ export function StudioTopicRail({
   checkpoints,
   syncing,
   list,
+  onRevealTurn,
   onTogglePin,
   onRefresh,
 }: {
@@ -35,6 +36,7 @@ export function StudioTopicRail({
   checkpoints: StudioCheckpoint[];
   syncing?: boolean;
   list: RefObject<HTMLDivElement | null>;
+  onRevealTurn?: (turnId: number) => void;
   onTogglePin?: (messageId: number) => void;
   onRefresh?: () => void;
 }) {
@@ -131,7 +133,9 @@ export function StudioTopicRail({
     const target = items[i];
     if (!target) return;
     setActive(i);
-    document.getElementById(`studio-turn-${target.turnId}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    const id = `studio-turn-${target.turnId}`;
+    if (!document.getElementById(id)) onRevealTurn?.(target.turnId);
+    document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
   function position(y: number) {

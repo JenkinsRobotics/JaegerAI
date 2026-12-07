@@ -106,9 +106,17 @@ export function OfficeWorkspace({
     };
 
     let es: EventSource | null = null;
+    const closeEs = () => {
+      if (es) {
+        es.close();
+        es = null;
+      }
+    };
     if (!IS_TEST && typeof EventSource === "function") {
       try {
         es = new EventSource(`${baseUrl}/v1/events/global`);
+        window.addEventListener("pagehide", closeEs);
+        window.addEventListener("beforeunload", closeEs);
         es.onopen = () => setSseLive(true);
         es.onerror = () => setSseLive(false);
         const eventTypes = [
@@ -117,6 +125,7 @@ export function OfficeWorkspace({
           "office.tool_finished",
           "office.team_updated",
           "subagent.spawned",
+          "subagent.completed",
           "droid.changed",
           "droid.auto_parked",
           "minecraft.changed",
@@ -140,7 +149,9 @@ export function OfficeWorkspace({
     return () => {
       window.clearInterval(timer);
       if (debounceTimer !== undefined) window.clearTimeout(debounceTimer);
-      if (es) es.close();
+      window.removeEventListener("pagehide", closeEs);
+      window.removeEventListener("beforeunload", closeEs);
+      closeEs();
     };
   }, [baseUrl, loadOfficeState]);
 

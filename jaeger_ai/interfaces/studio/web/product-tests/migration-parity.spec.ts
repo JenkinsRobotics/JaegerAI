@@ -51,3 +51,28 @@ test("images are staged and sent separately from the text draft", async ({ page 
   expect(payload?.session).toBeTruthy();
   await expect(page.getByRole("img", { name: "pixel.png" })).toHaveCount(0);
 });
+
+test("Live stage attachment buttons open the file picker without adding hidden tab stops", async ({ page }) => {
+  await page.goto("/#ai-live");
+  const stage = page.frameLocator(".ai-feature iframe");
+  const add = stage.getByRole("button", { name: "Add attachment or choose capability" });
+  const editor = stage.getByRole("textbox", { name: /^Message / });
+  await editor.focus();
+  await page.keyboard.press("Tab");
+  await expect(add).toBeFocused();
+
+  await add.press("Enter");
+  const [files] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    stage.getByRole("button", { name: /Add photos & files/ }).press("Enter"),
+  ]);
+  await files.setFiles({ name: "sample.txt", mimeType: "text/plain", buffer: Buffer.from("Attachment audit") });
+  await expect(editor).toHaveValue("sample.txt:\nAttachment audit");
+
+  await add.press("Enter");
+  const [photos] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    stage.getByRole("button", { name: "Photo / Camera" }).press("Enter"),
+  ]);
+  expect(await photos.element().getAttribute("accept")).toBe("image/*");
+});

@@ -79,7 +79,7 @@ export function ChatControls({ settings, state, menu, onMenu, onSaved, onAttach,
     <button type="button" className="composer-icon" aria-label="Add to the message" title="Add files, tools, skills, or integrations" aria-expanded={menu === "add" || menu === "tools"} onClick={() => toggle("add")}><Icon name="plus" /></button>
     {leftSlot}
     <button type="button" className="composer-access" data-level={isGatewayDefault ? "gateway" : shownAccess} aria-label={accessAria} title={isGatewayDefault ? "Gateway permissions · click to adjust" : `${shownLabel} · click to adjust`} aria-expanded={menu === "permissions"} onClick={() => toggle("permissions")}>{shownLabel}</button>
-    <button type="button" className="composer-model" aria-label="Choose chat model" title={state.model ? `Model: ${state.model} (${local ? "Local" : state.provider})` : "Choose chat model"} aria-expanded={menu === "models"} onClick={() => toggle("models")}>
+    <button type="button" className="composer-model" aria-label={`${local ? "Local " : ""}${state.model || "Choose model"} — Choose chat model`} title={state.model ? `Model: ${state.model} (${local ? "Local" : state.provider})` : "Choose chat model"} aria-expanded={menu === "models"} onClick={() => toggle("models")}>
       {local ? <span className="chat-runtime">Local</span> : null}
       <span className="chat-model-name">{state.model || "Choose model"}</span>
       <span className="chat-model-caret" aria-hidden="true">⌄</span>

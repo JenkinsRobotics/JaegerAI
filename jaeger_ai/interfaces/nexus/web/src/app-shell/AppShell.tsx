@@ -83,7 +83,7 @@ export function AppShell({ id, brand, sections, current, onSelect, tools, settin
         aria-expanded={drawerOpen} onClick={() => setDrawer(true)}><Icon name="sidebar" /></button>}
       {drawerOpen && <button className="nx-drawer-shade" aria-label="Dismiss navigation" onClick={()=>setDrawer(false)} />}
       <aside id="nexus-navigation" className="nx-sidebar" aria-label={`${brand.name}${brand.suffix ? ` ${brand.suffix}` : ''} sidebar`}>
-        <button type="button" className="nx-nav-switch inside" aria-label="Close navigation" title="Close navigation"
+        <button type="button" className="nx-nav-switch inside" aria-label={`${brand.name} — Close navigation`} title="Close navigation"
           aria-controls="nexus-navigation" aria-expanded={true} onClick={() => {
             if (mobile) setDrawer(false);
             else toggle();
@@ -106,7 +106,7 @@ export function AppShell({ id, brand, sections, current, onSelect, tools, settin
         </div>
       </aside>
       <main className="nx-main">
-        {rail && <button type="button" className="nx-nav-switch outside" aria-label="Open navigation"
+        {rail && <button type="button" className="nx-nav-switch outside" aria-label={`${brand.name} — Open navigation`}
           aria-expanded={!rail} aria-controls="nexus-navigation" onClick={toggle}>
           <b>{brand.name}</b><Icon name="sidebar" />
         </button>}

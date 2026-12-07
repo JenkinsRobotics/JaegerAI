@@ -376,6 +376,9 @@ export function Droid({ onOpenChat }: { onOpenChat?: () => void }) {
   // Subscribe live to /agent/events SSE so the Droid tab shows Thinking, Planning, Tools & Vision in real time
   useEffect(() => {
     const es = new EventSource('agent/events');
+    const closeEs = () => { es.close(); };
+    window.addEventListener('pagehide', closeEs);
+    window.addEventListener('beforeunload', closeEs);
     const pushLog = (item: LiveActivityItem) => {
       setActivityLog(prev => {
         const idx = prev.findIndex(x => x.id === item.id);
@@ -441,6 +444,8 @@ export function Droid({ onOpenChat }: { onOpenChat?: () => void }) {
       }
     };
     return () => {
+      window.removeEventListener('pagehide', closeEs);
+      window.removeEventListener('beforeunload', closeEs);
       es.close();
     };
   }, []);

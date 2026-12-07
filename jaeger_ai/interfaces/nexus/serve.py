@@ -1770,6 +1770,20 @@ class Screen:
                     return self._json(screen.live_metrics.snapshot(cancel_scope=screen.cancel_scope))
                 if path == '/agent/voice/engines':
                     return self._json(screen.voice_engines())
+                if path == '/favicon.ico':
+                    icon = SCREEN / 'jaeger-mark.svg'
+                    if icon.is_file():
+                        data = icon.read_bytes()
+                        self.send_response(200)
+                        self.send_header('Content-Type', 'image/svg+xml')
+                        self.send_header('Content-Length', str(len(data)))
+                        self.send_header('Cache-Control', 'public, max-age=86400')
+                        self.end_headers()
+                        self.wfile.write(data)
+                    else:
+                        self.send_response(204)
+                        self.end_headers()
+                    return
                 if path == '/shell/pending':
                     p, screen.pending = screen.pending, None
                     return self._json({'destination': p})
@@ -1780,7 +1794,10 @@ class Screen:
                     self.path = '/workspace-bundle' + self.path
                 if not (SCREEN / 'index.html').is_file():
                     return self._json({'error': f'The screen is not built yet: {SCREEN}'}, 503)
-                super().do_GET()
+                try:
+                    super().do_GET()
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
 
             def _events(self):
                 b = screen.bridge
@@ -1791,18 +1808,28 @@ class Screen:
                 self.send_header('X-Accel-Buffering', 'no')
                 self.send_header('Connection', 'close')
                 self.end_headers()
+                self.close_connection = True
                 try:
+                    # Flush an immediate initial frame so EventSource transitions out of CONNECTING
+                    # without waiting KEEP seconds and proxies deliver headers promptly.
+                    self.wfile.write(b'data: {"event":"ping"}\n\n')
+                    self.wfile.flush()
+                    last_ping = time.monotonic()
                     while True:
                         try:
-                            e = q.get(timeout=KEEP)
+                            e = q.get(timeout=1.0)
                         except queue.Empty:
-                            self.wfile.write(b'data: {"event":"ping"}\n\n')
-                            self.wfile.flush()
+                            now = time.monotonic()
+                            if now - last_ping >= KEEP:
+                                self.wfile.write(b'data: {"event":"ping"}\n\n')
+                                self.wfile.flush()
+                                last_ping = now
                             continue
                         if e is None:
                             break
                         self.wfile.write(b'data: ' + json.dumps(e, separators=(',', ':')).encode() + b'\n\n')
                         self.wfile.flush()
+                        last_ping = time.monotonic()
                 except OSError:
                     pass
                 finally:
@@ -1891,8 +1918,6 @@ class Screen:
                         self._json({'error': 'Workspace Gateway request failed'}, 502)
                 finally:
                     conn.close()
-
-            do_PUT = do_PATCH = do_DELETE = workspace_api
 
             def do_PUT(self):
                 path = urlparse(self.path).path

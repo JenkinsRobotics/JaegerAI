@@ -998,8 +998,8 @@ export function Chat({ reference, clearReference, name, chat, session, suggestio
           {capability && <button type="button" className="compose-capability-badge" aria-label={'Remove ' + capability.label} onClick={() => setCapability(null)}>{capability.label} ×</button>}
           {composerInput && <ComposerInputs kind={composerInput} onClose={() => setComposerInput(null)} onAttach={file => add([file])} />}
           <div className="composer-row">
-            <input ref={pickPhoto} className="sr-file" type="file" accept="image/*" multiple onChange={e => { add(e.target.files); e.target.value = ''; }} />
-            <input ref={pick} className="sr-file" type="file" multiple onChange={e => { add(e.target.files); e.target.value = ''; }} />
+            <input ref={pickPhoto} hidden type="file" accept="image/*" multiple onChange={e => { add(e.target.files); e.target.value = ''; }} />
+            <input ref={pick} hidden type="file" multiple onChange={e => { add(e.target.files); e.target.value = ''; }} />
             <ComposerControls attachPhoto={() => pickPhoto.current?.click()} attach={() => pick.current?.click()} clipboard={() => setClip(c => !c)} modelChanged={setModel}
               input={setComposerInput} selectCapability={next => { setCapability(next); box.current?.focus(); }} />
             <button

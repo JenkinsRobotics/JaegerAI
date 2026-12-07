@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export interface AwakeningWizardProps {
   baseUrl: string;
@@ -42,9 +42,15 @@ export function AwakeningWizard({
   const [droidTestMsg, setDroidTestMsg] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const seededRef = useRef(false);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      seededRef.current = false;
+      return;
+    }
+    if (seededRef.current) return;
+    seededRef.current = true;
     if (initialOwnerName && initialOwnerName.toLowerCase() !== "owner") setOwnerName(initialOwnerName);
     if (initialAiName) setAiName(initialAiName);
     if (initialMission) setMission(initialMission);

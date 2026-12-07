@@ -626,7 +626,7 @@
 .jg-timeline--rail-only { background: transparent; align-items: center; }
 .jg-timeline--rail-only .jg-timeline-rail { width: 32px; max-height: 100%; border: 0; }
 .jg-timeline--rail-only .jg-timeline-marks { min-height: 0; padding: 4px 0; overflow: visible; }
-.jg-rail-stop { position: relative; min-height: 0; height: 10px; }
+.jg-rail-stop { position: relative; min-height: 24px; height: 24px; }
 .jg-rail-stop > .jg-timeline-mark { height: 100%; justify-items: start; padding-left: 4px; }
 .jg-rail-stop > .jg-timeline-mark span { height: 2px; width: 6px; opacity: .38; }
 .jg-rail-stop:focus-within > .jg-timeline-mark span,
@@ -689,7 +689,7 @@
 .jg-timeline-toggle { min-height: 40px; }
 .jg-timeline-toggle:hover, .jg-timeline-toggle[aria-expanded="true"] { background: var(--jg-surface-subtle); color: var(--jg-text-primary); }
 .jg-timeline-marks { display: flex; flex-direction: column; padding-block: 10px; overflow: auto; scrollbar-width: thin; }
-.jg-timeline-mark { flex: 0 0 14px; }
+.jg-timeline-mark { flex: 0 0 24px; min-height: 24px; min-width: 24px; }
 .jg-timeline-mark span { width: 7px; height: 2px; background: currentColor; opacity: .5; border-radius: 2px; transition: width 120ms ease, opacity 120ms ease; }
 .jg-timeline-mark:hover span, .jg-timeline-mark[aria-current="location"] span, .jg-timeline-mark[data-checkpoint] span {
   width: 12px;
@@ -1592,7 +1592,7 @@
   font-size: 0.74rem;
   font-weight: 600;
   letter-spacing: 0.03em;
-  color: var(--jg-text-muted);
+  color: var(--jg-text-secondary);
 }
 
 .jg-stat-value {
@@ -1801,7 +1801,7 @@
 .jg-pill--accent {
   background: var(--jg-accent-soft);
   border-color: color-mix(in srgb, var(--jg-accent) 32%, transparent);
-  color: var(--jg-accent);
+  color: color-mix(in srgb, var(--jg-accent) 55%, var(--jg-text-primary));
 }
 
 .jg-pill--ok {
@@ -1934,7 +1934,7 @@
 }
 .jg-composer textarea::placeholder { color: var(--jg-text-muted); opacity: .85; }
 .jg-composer .jg-accept-prediction {
-  align-self: flex-start; border: 0; padding: 4px 6px; background: transparent;
+  align-self: flex-start; min-height: 26px; display: inline-flex; align-items: center; border: 0; padding: 4px 6px; background: transparent;
   color: var(--jg-text-secondary); font: inherit; font-size: .75rem; cursor: pointer;
 }
 .jg-composer-actions .jg-approval-picker { order: -1; }

@@ -26,7 +26,7 @@ import {
 } from "lucide-react";
 import { useActivityRecorder } from "./ActivityHistory";
 import { notifyRunEvent, resolveSafeThemeColors, useSetting } from "./userPreferences";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ApprovalPart, ChatMessage, MessagePart, QueuedPromptItem, SessionSummary } from "@jaeger/ui-protocol";
 import { HttpSseTransport, SessionStore } from "@jaeger/ui-sdk";
 import {
@@ -42,28 +42,30 @@ import {
   type StudioClip,
 } from "@jaeger/ui-kit";
 import { AvatarStage, type VisemeFrame } from "@jaeger/ui-avatar";
-import { OfficeWorkspace } from "@jaeger/ui-office";
 import "./unifiedShell.css";
 import { AwakeningWizard } from "./AwakeningWizard";
 import { ConversationTimeline, type ConversationTopic } from "./ConversationTimeline";
 import { DroidVoice } from "./DroidVoice";
 import { MindAutonomyPanel } from "./MindAutonomyPanel";
 import { ReturnBriefingBanner } from "./ReturnBriefingBanner";
-import { SettingsWorkspace } from "./SettingsWorkspace";
-import { ResearchPage } from "./ResearchPage";
-import { ToolsPage } from "./ToolsPage";
 import { characterLibrary, type LibraryCharacter } from "./characters";
-import { TasksPage } from "./pages/TasksPage";
-import { YouTubePage } from "./pages/YouTubePage";
-import { MediaPage } from "./pages/MediaPage";
-import { IntegrationsPage } from "./pages/IntegrationsPage";
-import { SkillsPage } from "./pages/SkillsPage";
-import { GoalsPage } from "./pages/GoalsPage";
-import { MemoryPage } from "./pages/MemoryPage";
-import { ModelsPage, type ModelCatalogEntry, type ModelRoutingState } from "./pages/ModelsPage";
-import { CharactersPage } from "./pages/CharactersPage";
-import { FeedPage } from "./pages/FeedPage";
-import { CreatorPage } from "./pages/CreatorPage";
+import type { ModelCatalogEntry, ModelRoutingState } from "./pages/ModelsPage";
+
+const OfficeWorkspace = lazy(() => import("@jaeger/ui-office").then((m) => ({ default: m.OfficeWorkspace })));
+const SettingsWorkspace = lazy(() => import("./SettingsWorkspace").then((m) => ({ default: m.SettingsWorkspace })));
+const ResearchPage = lazy(() => import("./ResearchPage").then((m) => ({ default: m.ResearchPage })));
+const ToolsPage = lazy(() => import("./ToolsPage").then((m) => ({ default: m.ToolsPage })));
+const TasksPage = lazy(() => import("./pages/TasksPage").then((m) => ({ default: m.TasksPage })));
+const YouTubePage = lazy(() => import("./pages/YouTubePage").then((m) => ({ default: m.YouTubePage })));
+const MediaPage = lazy(() => import("./pages/MediaPage").then((m) => ({ default: m.MediaPage })));
+const IntegrationsPage = lazy(() => import("./pages/IntegrationsPage").then((m) => ({ default: m.IntegrationsPage })));
+const SkillsPage = lazy(() => import("./pages/SkillsPage").then((m) => ({ default: m.SkillsPage })));
+const GoalsPage = lazy(() => import("./pages/GoalsPage").then((m) => ({ default: m.GoalsPage })));
+const MemoryPage = lazy(() => import("./pages/MemoryPage").then((m) => ({ default: m.MemoryPage })));
+const ModelsPage = lazy(() => import("./pages/ModelsPage").then((m) => ({ default: m.ModelsPage })));
+const CharactersPage = lazy(() => import("./pages/CharactersPage").then((m) => ({ default: m.CharactersPage })));
+const FeedPage = lazy(() => import("./pages/FeedPage").then((m) => ({ default: m.FeedPage })));
+const CreatorPage = lazy(() => import("./pages/CreatorPage").then((m) => ({ default: m.CreatorPage })));
 
 interface GatewayRuntimeSnapshot {
   model?: string;
@@ -1560,20 +1562,22 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
   const backgroundTaskCount = (sending ? 1 : 0) + filteredWorkflows.length + filteredToolTasks.length;
 
   const modelPanel = (
-    <ModelsPage
-      baseUrl={baseUrl}
-      models={models}
-      activeModel={activeModel}
-      modelRouting={modelRouting}
-      onModelsUpdated={(nextModels, nextActive) => {
-        setModels(nextModels);
-        if (nextActive) setActiveModel(nextActive);
-      }}
-      onRoutingUpdated={(nextRouting, nextActive) => {
-        setModelRouting(nextRouting);
-        if (nextActive) setActiveModel(nextActive);
-      }}
-    />
+    <Suspense fallback={<div className="jg-content jg-muted" role="status">Loading models…</div>}>
+      <ModelsPage
+        baseUrl={baseUrl}
+        models={models}
+        activeModel={activeModel}
+        modelRouting={modelRouting}
+        onModelsUpdated={(nextModels, nextActive) => {
+          setModels(nextModels);
+          if (nextActive) setActiveModel(nextActive);
+        }}
+        onRoutingUpdated={(nextRouting, nextActive) => {
+          setModelRouting(nextRouting);
+          if (nextActive) setActiveModel(nextActive);
+        }}
+      />
+    </Suspense>
   );
 
   return (
@@ -1790,14 +1794,16 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
       <main className="jg-main jg-ushell__main">
         {dest === "characters" && (
           <div className="jg-content">
-            <CharactersPage
-              baseUrl={baseUrl}
-              models={models}
-              onOpenOffice={() => setDest("office")}
-              onActiveCharacterChanged={(nextId) => {
-                setIdentity((prev) => ({ ...prev, active_character_id: nextId }));
-              }}
-            />
+            <Suspense fallback={<div className="jg-muted" role="status">Loading characters…</div>}>
+              <CharactersPage
+                baseUrl={baseUrl}
+                models={models}
+                onOpenOffice={() => setDest("office")}
+                onActiveCharacterChanged={(nextId) => {
+                  setIdentity((prev) => ({ ...prev, active_character_id: nextId }));
+                }}
+              />
+            </Suspense>
           </div>
         )}
 
@@ -2259,7 +2265,7 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
                   <details className="jg-run-info" onToggle={e => {if(e.currentTarget.open) void loadPicker();}} onKeyDown={e => {
                     if(e.key === "Escape"){const el=e.currentTarget; el.open=false; el.querySelector("summary")?.focus();}
                   }}>
-                    <summary aria-label="Model and stream settings"><span>{modelName || "Model"} · <span className="jg-effort-name">{effort}</span></span><ChevronDown size={14} aria-hidden="true"/></summary>
+                    <summary aria-label={`${modelName || "Model"} · ${effort} — Model and stream settings`}><span>{modelName || "Model"} · <span className="jg-effort-name">{effort}</span></span><ChevronDown size={14} aria-hidden="true"/></summary>
                     <div className="jg-run-popover jg-model-picker">
                     {pickerPage === "effort" ? <>
                       <strong className="jg-effort-name">{effort}</strong>
@@ -2383,6 +2389,7 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
             </div>
           </div>
 
+        <Suspense fallback={<div className="jg-content jg-muted" role="status">Loading…</div>}>
         {dest === "feed" && (
           <FeedPage
             baseUrl={baseUrl}
@@ -2544,6 +2551,7 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
         )}
 
         {dest === "models" && modelPanel}
+        </Suspense>
 
       </main>
 

@@ -6,6 +6,7 @@ import { ChatControls, type ChatMenu } from "./ChatControls";
 import type { Conversation, Settings, State, Turn } from "./types";
 import { useCommands } from "./commands/useCommands";
 import { parseCommand, messageText } from "./commands/catalog";
+import { subscribeStudioEvents } from "./sharedEvents";
 import { useCommandCompletion } from "./commands/Completion";
 import { CommandResult } from "./commands/CommandResult";
 import "./rich-tui.css";
@@ -85,8 +86,7 @@ export function RichTUI() {
     const load = () => refresh().catch((e) => setMessage(String(e)));
     void load();
     const timer = setInterval(load, 2000);
-    const events = new EventSource("/events");
-    events.onmessage = (e) => {
+    const unsubEvents = subscribeStudioEvents((e) => {
       const item = JSON.parse(e.data);
       if (item.session && item.session !== sessionRef.current) {
         void load();
@@ -105,10 +105,10 @@ export function RichTUI() {
         setActivity("");
         void load();
       }
-    };
+    });
     return () => {
       clearInterval(timer);
-      events.close();
+      unsubEvents();
     };
   }, [refresh]);
   useEffect(() => {

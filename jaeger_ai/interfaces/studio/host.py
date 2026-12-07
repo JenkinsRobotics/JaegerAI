@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import logging
 import mimetypes
 import os
 from pathlib import Path
@@ -16,6 +17,59 @@ from jaeger_agent.ui import host as foundation
 
 
 class Handler(foundation.Handler):
+    def reply(self, code, data, content_type="application/json"):
+        try:
+            return super().reply(code, data, content_type)
+        except (BrokenPipeError, ConnectionResetError):
+            return None
+
+    def events(self):
+        import queue
+        import select
+        import socket
+        import time
+
+        try:
+            cursor = int(self.headers.get("Last-Event-ID", "0"))
+        except ValueError:
+            cursor = 0
+        listener = self.app.listen(cursor)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        try:
+            self.wfile.write(b": connected\n\n")
+            self.wfile.flush()
+            last_ping = time.monotonic()
+            while not self.app.closed:
+                try:
+                    event = listener.get(timeout=1.0)
+                    body = f"id: {event['id']}\ndata: {json.dumps(event, default=str)}\n\n".encode()
+                    self.wfile.write(body)
+                    self.wfile.flush()
+                    last_ping = time.monotonic()
+                except queue.Empty:
+                    try:
+                        readable, _, _ = select.select([self.connection], [], [], 0)
+                        if readable:
+                            peek = self.connection.recv(1, socket.MSG_PEEK)
+                            if not peek:
+                                break
+                    except OSError:
+                        break
+                    now = time.monotonic()
+                    if now - last_ping >= 15.0:
+                        self.wfile.write(b": keepalive\n\n")
+                        self.wfile.flush()
+                        last_ping = now
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        finally:
+            self.app.unlisten(listener)
+
     def trusted(self, mutation=False):
         from .origins import refused
         why = refused(self.headers, self.server.server_port, self.server.allowed_origins)
@@ -112,7 +166,12 @@ class Handler(foundation.Handler):
         live = self.path.startswith(('/experience/', '/agent/', '/shell/', '/composer/', '/avatars/'))
         from .gateway import Gateway
         wants_voice = urlsplit(self.path).path == '/experience/' and not parse_qs(urlsplit(self.path).query).get('view')
-        target = Gateway(self.server.live.url(voice=wants_voice), token='') if live else self.app.gateway
+        try:
+            target = Gateway(self.server.live.url(voice=wants_voice), token='') if live else self.app.gateway
+        except (ImportError, OSError):
+            logging.getLogger(__name__).exception('Live experience startup failed')
+            self.reply(503, {'error': 'Live experience failed to start. Check the Studio service log.'})
+            return True
         request = target.request(method, path)
         if method != 'GET':
             request.data = self.rfile.read(length) if length else None
@@ -132,15 +191,43 @@ class Handler(foundation.Handler):
             return True
         with response:
             self.send_response(response.status)
+            ctype = response.headers.get('Content-Type') or ''
+            is_sse = 'text/event-stream' in ctype.lower()
             for key in ('Content-Type', 'Content-Length', 'Content-Range', 'Cache-Control', 'Content-Disposition'):
                 if response.headers.get(key) is not None:
                     self.send_header(key, response.headers[key])
+            if is_sse:
+                self.send_header('Connection', 'close')
             self.send_header('X-Content-Type-Options', 'nosniff')
             self.end_headers()
             try:
-                while chunk := response.read1(65536):
-                    self.wfile.write(chunk)
-                    self.wfile.flush()
+                if is_sse:
+                    import select
+                    import socket
+
+                    up_fp = getattr(response, 'fp', None)
+                    up_raw = getattr(up_fp, 'raw', None)
+                    up_sock = getattr(up_raw, '_sock', None)
+                    if up_sock is not None:
+                        up_sock.settimeout(1.0)
+                    while True:
+                        try:
+                            chunk = response.read1(65536)
+                        except TimeoutError:
+                            readable, _, _ = select.select([self.connection], [], [], 0)
+                            if readable:
+                                peek = self.connection.recv(1, socket.MSG_PEEK)
+                                if not peek:
+                                    break
+                            continue
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                        self.wfile.flush()
+                else:
+                    while chunk := response.read1(65536):
+                        self.wfile.write(chunk)
+                        self.wfile.flush()
             except OSError:
                 pass
             self.close_connection = True
@@ -169,6 +256,18 @@ class Handler(foundation.Handler):
         if self._proxy("GET") or self._features():
             return
         path = urlsplit(self.path).path
+        if path == '/api/conversation/export':
+            if not self.trusted():
+                return
+            from .gateway import GatewayError
+            session = parse_qs(urlsplit(self.path).query).get('session', [''])[0]
+            try:
+                self.reply(200, self.app.export_conversation(session))
+            except ValueError as error:
+                self.reply(400, {'error': str(error)})
+            except GatewayError as error:
+                self.reply(502, {'error': str(error)})
+            return
         if path in {'/api/workspace', '/api/workspace/work', '/api/workspace/file', '/api/workspace/download', '/api/chat/bots', '/api/deck/state', '/api/deck/settings', '/api/deck/wallpapers'} or path.startswith('/api/deck/wallpaper-file/'):
             if not self.trusted():
                 return

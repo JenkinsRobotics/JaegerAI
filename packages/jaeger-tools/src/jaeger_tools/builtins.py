@@ -829,6 +829,28 @@ def register_builtin_tools(
             pass
 
     # 11. Progressive tool disclosure bridge (Hermes tools/tool_search.py pattern)
+    registered.extend(register_progressive_tool_bridge(registry, include_tool_call=True))
+
+    return registered
+
+
+def register_progressive_tool_bridge(
+    registry: ToolRegistry,
+    *,
+    include_tool_call: bool = True,
+) -> list[str]:
+    """Bind ``tool_search``, ``tool_describe``, and optionally ``tool_call`` to ``registry``.
+
+    Must be called per-registry (including isolated subagent registries) so tool
+    discovery and ``tool_call`` dispatch strictly reflect that registry's allowed
+    tools and wrappers rather than leaking the parent coordinator's registry.
+    """
+    added: list[str] = []
+
+    def _add_meta(spec: ToolSpec) -> None:
+        registry.register(spec)
+        added.append(spec.name)
+
     def _tool_search(args: Mapping[str, Any]) -> ToolResult:
         query = str(args.get("query") or "").strip()
         limit = max(1, min(int(args.get("limit") or 8), 25))
@@ -852,7 +874,7 @@ def register_builtin_tools(
             metadata={"matched_tools": [m["name"] for m in matches]},
         )
 
-    _add(ToolSpec(
+    _add_meta(ToolSpec(
         name="tool_search",
         description="Search all registered tools by keyword/capability. Matched tools are automatically promoted for direct calling.",
         schema={
@@ -901,7 +923,7 @@ def register_builtin_tools(
             metadata={"matched_tools": [f["name"] for f in found]},
         )
 
-    _add(ToolSpec(
+    _add_meta(ToolSpec(
         name="tool_describe",
         description="Return exact JSON parameter schemas for one or more deferred tools by name and activate them for direct calling.",
         schema={
@@ -921,42 +943,43 @@ def register_builtin_tools(
         tags=("meta", "schema", "describe", "tools"),
     ))
 
-    def _tool_call(args: Mapping[str, Any]) -> ToolResult:
-        target_name = str(args.get("name") or args.get("tool") or "").strip()
-        if not target_name:
-            return ToolResult("tool_call", False, error="name is required")
-        if target_name == "tool_call":
-            return ToolResult("tool_call", False, error="Recursive tool_call is not allowed")
-        inner_args = args.get("arguments")
-        if isinstance(inner_args, str):
-            try:
-                inner_args = json.loads(inner_args)
-            except Exception as exc:  # noqa: BLE001
-                return ToolResult("tool_call", False, error=f"Invalid JSON arguments: {exc}")
-        if inner_args is None:
-            inner_args = {}
-        if not isinstance(inner_args, Mapping):
-            return ToolResult("tool_call", False, error="arguments must be a JSON object")
-        return registry.execute(target_name, inner_args)
+    if include_tool_call:
+        def _tool_call(args: Mapping[str, Any]) -> ToolResult:
+            target_name = str(args.get("name") or args.get("tool") or "").strip()
+            if not target_name:
+                return ToolResult("tool_call", False, error="name is required")
+            if target_name == "tool_call":
+                return ToolResult("tool_call", False, error="Recursive tool_call is not allowed")
+            inner_args = args.get("arguments")
+            if isinstance(inner_args, str):
+                try:
+                    inner_args = json.loads(inner_args)
+                except Exception as exc:  # noqa: BLE001
+                    return ToolResult("tool_call", False, error=f"Invalid JSON arguments: {exc}")
+            if inner_args is None:
+                inner_args = {}
+            if not isinstance(inner_args, Mapping):
+                return ToolResult("tool_call", False, error="arguments must be a JSON object")
+            return registry.execute(target_name, inner_args)
 
-    _add(ToolSpec(
-        name="tool_call",
-        description="Invoke any registered deferred tool by exact name and JSON arguments (enforces full policy and sandbox rules).",
-        schema={
-            "type": "object",
-            "properties": {
-                "name": {"type": "string", "description": "Exact registered tool name"},
-                "arguments": {"type": "object", "description": "Arguments object for the target tool"},
+        _add_meta(ToolSpec(
+            name="tool_call",
+            description="Invoke any registered deferred tool by exact name and JSON arguments (enforces full policy and sandbox rules).",
+            schema={
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Exact registered tool name"},
+                    "arguments": {"type": "object", "description": "Arguments object for the target tool"},
+                },
+                "required": ["name"],
             },
-            "required": ["name"],
-        },
-        handler=_tool_call,
-        tier="write_local",
-        read_only=False,
-        tags=("meta", "dispatch", "tools"),
-    ))
+            handler=_tool_call,
+            tier="write_local",
+            read_only=False,
+            tags=("meta", "dispatch", "tools"),
+        ))
 
-    return registered
+    return added
 
 
-__all__ = ["register_builtin_tools"]
+__all__ = ["register_builtin_tools", "register_progressive_tool_bridge"]

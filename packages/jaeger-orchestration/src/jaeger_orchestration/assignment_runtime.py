@@ -319,6 +319,7 @@ class AssignmentRuntime:
             return {"ok": False, "error": "A check-back identity requires a root check-back assignment"}
 
         now = time.time()
+        aid = ""
         with self._lock, self._connect() as conn:
             if dispatch_request_id:
                 if parent_id or origin != "person" or not requester or len(dispatch_request_id) > 128:

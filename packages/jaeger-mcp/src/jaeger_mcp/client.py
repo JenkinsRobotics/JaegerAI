@@ -292,8 +292,7 @@ class LiveMCPManager:
                 cmd = cfg.command
                 args = list(cfg.args)
                 if cfg.sandbox_workspace and os.uname().sysname == "Darwin":
-                    wrapped = wrap_stdio_with_seatbelt([cmd, *args], workspace=cfg.sandbox_workspace)
-                    cmd, args = wrapped[0], wrapped[1:]
+                    cmd, args, _ = wrap_stdio_with_seatbelt(cmd, args)
                 env = {**os.environ, **dict(cfg.env)} if cfg.env else None
                 params = StdioServerParameters(command=cmd, args=args, env=env)
                 read, write = await stack.enter_async_context(stdio_client(params))
