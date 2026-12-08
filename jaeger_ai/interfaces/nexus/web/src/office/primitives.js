@@ -63,7 +63,9 @@ export function mesh(parent, geometry, material, x = 0, y = 0, z = 0) {
 export function box(parent, mat, w, h, d, x, y, z, color, glow = 0, radius = 0) {
   return mesh(
     parent,
-    radius ? new RoundedBoxGeometry(w, h, d, 2, Math.min(radius, w / 3, h / 3, d / 3)) : new THREE.BoxGeometry(w, h, d),
+    radius && !mat?.lowPoly
+      ? new RoundedBoxGeometry(w, h, d, 2, Math.min(radius, w / 3, h / 3, d / 3))
+      : new THREE.BoxGeometry(w, h, d),
     typeof color === 'object' ? color : mat(color, glow),
     x,
     y,
@@ -71,12 +73,15 @@ export function box(parent, mat, w, h, d, x, y, z, color, glow = 0, radius = 0) 
   );
 }
 export function sphere(parent, mat, r, x, y, z, color) {
-  return mesh(parent, new THREE.SphereGeometry(r, 40, 28), typeof color === 'object' ? color : mat(color), x, y, z);
+  const segW = mat?.lowPoly ? 10 : 40;
+  const segH = mat?.lowPoly ? 8 : 28;
+  return mesh(parent, new THREE.SphereGeometry(r, segW, segH), typeof color === 'object' ? color : mat(color), x, y, z);
 }
 export function cylinder(parent, mat, r1, r2, h, x, y, z, color) {
+  const seg = mat?.lowPoly ? 10 : 32;
   return mesh(
     parent,
-    new THREE.CylinderGeometry(r1, r2, h, 32),
+    new THREE.CylinderGeometry(r1, r2, h, seg),
     typeof color === 'object' ? color : mat(color),
     x,
     y,
@@ -84,13 +89,14 @@ export function cylinder(parent, mat, r1, r2, h, x, y, z, color) {
   );
 }
 export function tube(parent, points, radius, material) {
+  const lowPoly = Boolean(material?.userData?.lowPoly);
   return mesh(
     parent,
     new THREE.TubeGeometry(
       new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(...p))),
-      radius <= 0.01 ? 8 : 20,
+      lowPoly ? 4 : radius <= 0.01 ? 8 : 20,
       radius,
-      radius <= 0.01 ? 4 : 8,
+      lowPoly ? 3 : radius <= 0.01 ? 4 : 8,
       false,
     ),
     material,

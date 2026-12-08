@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import array
 import base64
 import queue
+import sys
 import threading
 import time
 from typing import Any
 
-import numpy as np
+try:
+    import numpy as np  # type: ignore[import-not-found]
+except ImportError:  # pragma: no cover - optional headless audio dep
+    np = None  # type: ignore[assignment]
 from jaeger_droid.audio_streams import MacPlaybackTapCapture
 
 
@@ -67,9 +72,20 @@ class LivePlaybackWatch:
             if voice is None or not voice.ready or not (voice.report or {}).get("hearing"):
                 self._last_error = "Local playback transcription requires the warmed Whisper voice worker"
                 continue
-            audio = np.frombuffer(pcm, dtype="<i2").astype(np.float32)
-            if not audio.size or float(np.mean(audio * audio)) < 64**2:
-                continue
+            if np is not None:
+                audio = np.frombuffer(pcm, dtype="<i2").astype(np.float32)
+                if not audio.size or float(np.mean(audio * audio)) < 64**2:
+                    continue
+            else:
+                usable = len(pcm) - (len(pcm) % 2)
+                if usable <= 0:
+                    continue
+                samples = array.array("h")
+                samples.frombytes(pcm[:usable])
+                if sys.byteorder != "little":
+                    samples.byteswap()
+                if not samples or (sum(s * s for s in samples) / len(samples)) < 64**2:
+                    continue
             try:
                 result = voice.hear(base64.b64encode(pcm).decode("ascii")).strip()
                 if result and not self._stop.is_set():

@@ -47,7 +47,7 @@ function openedWorkspace() {
 async function waitForFeature(page: Page, id: string) {
   const feature = page.locator('.ai-feature iframe');
   if (!await feature.count()) return;
-  await expect(page.locator('.ai-feature .ai-loading'), `${id} feature loads`).toHaveCount(0, { timeout: 8000 });
+  await expect(page.locator('.ai-feature .ai-loading'), `${id} feature loads`).toHaveCount(0, { timeout: 20000 });
   const frame = feature.contentFrame();
   await expect(frame.locator('body'), `${id} iframe presents a page`).toBeVisible({ timeout: 5000 });
   if (id === 'ai-tools') {
@@ -122,9 +122,9 @@ test('exercise search fields and native disclosures on every route', async ({ pa
           const label = await search.getAttribute('aria-label') ?? await search.getAttribute('placeholder');
           const original = await search.inputValue();
           const probe = 'UI audit search';
-          await search.fill(probe, { timeout: 10000 });
+          await search.fill(probe, { timeout: 25000 });
           await expect.soft(search, `${id}: ${label} accepts input`).toHaveValue(probe);
-          await search.fill(original, { timeout: 10000 });
+          await search.fill(original, { timeout: 25000 });
           await expect.soft(search, `${id}: ${label} restores its original value`).toHaveValue(original);
           report.push({ route: id, frame: frame.url().slice(origin.length), label, kind: 'search', restored: await search.inputValue() === original });
         }

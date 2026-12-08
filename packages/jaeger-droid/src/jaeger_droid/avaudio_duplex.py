@@ -348,10 +348,10 @@ class SpeechActivityClassifier:
         self._webrtc: Any = None
         self._silero: Any = None
         self._silero_state: Any = None
-        self._silero_buf = np.zeros(0, dtype=np.float32)
+        self._silero_buf = np.zeros(0, dtype=np.float32) if np is not None else []
         self._silero_last_prob = 0.0
         self._silero_threshold = 0.45
-        if not enabled:
+        if not enabled or np is None:
             return
         # 1. Optional local Silero VAD ONNX (if installed at JAEGER_SILERO_VAD_PATH or ~/.jaeger/models/silero_vad.onnx)
         silero_candidates = [
@@ -509,7 +509,7 @@ class NativeFullDuplexAudio:
         self._play_epoch = 0
 
         # VAD + pre-roll state
-        self._carry = np.zeros(0, dtype=np.float32)
+        self._carry = np.zeros(0, dtype=np.float32) if np is not None else []
         self._pre_roll: deque[np.ndarray] = deque(maxlen=self.pre_roll_blocks)
         self._speech_chunks: list[np.ndarray] = []
         self._in_speech = False

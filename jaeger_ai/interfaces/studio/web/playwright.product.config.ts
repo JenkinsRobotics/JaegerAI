@@ -4,15 +4,15 @@ export default defineConfig({
   testDir: './product-tests',
   workers: 1,
   retries: process.env.CI ? 1 : 0,
-  timeout: 60000,
-  expect: { timeout: 15000 },
+  timeout: process.env.CI ? 90000 : 60000,
+  expect: { timeout: process.env.CI ? 30000 : 15000 },
   outputDir: process.env.STUDIO_TEST_RESULTS || '/tmp/jaeger-ai-1.0.6-browser-results',
   use: {
     baseURL: `http://127.0.0.1:${port}`,
     viewport: { width: 1440, height: 980 },
     launchOptions: {
       args:
-        process.platform === 'darwin'
+        process.platform === 'darwin' && !process.env.PLAYWRIGHT_FORCE_SWIFTSHADER
           ? ['--enable-webgl', '--use-angle=metal']
           : ['--enable-webgl', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
       ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE

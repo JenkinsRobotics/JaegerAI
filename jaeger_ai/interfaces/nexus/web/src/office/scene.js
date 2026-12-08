@@ -9,6 +9,23 @@ import { buildObservatoryOfficer } from './observatoryOfficer.js';
 import { hasObservatoryOfficer } from './theme.ts';
 import { disposeMaterials } from './assets.js';
 
+let cachedSoftwareRenderer = null;
+
+function detectSoftwareRenderer(renderer) {
+  if (cachedSoftwareRenderer !== null) return cachedSoftwareRenderer;
+  try {
+    const gl = renderer.getContext();
+    const dbg = gl && gl.getExtension('WEBGL_debug_renderer_info');
+    const name = gl
+      ? String((dbg && gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) || gl.getParameter(gl.RENDERER) || '')
+      : '';
+    cachedSoftwareRenderer = /swiftshader|llvmpipe|softpipe|software|mesa offscreen|basic render driver/i.test(name);
+  } catch {
+    cachedSoftwareRenderer = false;
+  }
+  return cachedSoftwareRenderer;
+}
+
 export class OfficeScene {
   constructor(
     element,
@@ -40,52 +57,70 @@ export class OfficeScene {
     this.visible = true;
     this.disposed = false;
     this.frame = 0;
+    this.timer = 0;
     this.last = 0;
+    this.lastRenderMs = 0;
+    this.lastLayoutKey = '';
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(theme === 'observatory' ? 0x202a39 : 0xc8ccc8);
     this.camera = compact
       ? new THREE.PerspectiveCamera(36, 1, 0.1, 100)
       : new THREE.OrthographicCamera(-4, 4, 3, -3, 0.1, 120);
     this.renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: cachedSoftwareRenderer !== true,
       alpha: false,
       powerPreference: 'low-power',
     });
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, compact ? 1.5 : 1.25));
+    this.software = detectSoftwareRenderer(this.renderer);
+    this.renderer.setPixelRatio(this.software ? 0.6 : Math.min(devicePixelRatio || 1, compact ? 1.5 : 1.25));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1;
-    const pmrem = new THREE.PMREMGenerator(this.renderer),
-      environment = new RoomEnvironment();
-    this.environment = pmrem.fromScene(environment, 0.04);
-    this.scene.environment = this.environment.texture;
-    this.scene.environmentIntensity = 0.35;
-    environment.dispose();
-    pmrem.dispose();
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    if (this.software) {
+      this.environment = null;
+      this.renderer.shadowMap.enabled = false;
+    } else {
+      const pmrem = new THREE.PMREMGenerator(this.renderer),
+        environment = new RoomEnvironment();
+      this.environment = pmrem.fromScene(environment, 0.04);
+      this.scene.environment = this.environment.texture;
+      this.scene.environmentIntensity = 0.35;
+      environment.dispose();
+      pmrem.dispose();
+      this.renderer.shadowMap.enabled = true;
+      this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    }
     this.renderer.domElement.setAttribute('aria-hidden', 'true');
     element.appendChild(this.renderer.domElement);
-    this.scene.add(new THREE.HemisphereLight(0xe8f6ff, 0x756b5b, theme === 'observatory' ? 0.34 : 0.45));
+    this.scene.add(
+      new THREE.HemisphereLight(
+        0xe8f6ff,
+        0x756b5b,
+        this.software ? (theme === 'observatory' ? 0.68 : 0.85) : theme === 'observatory' ? 0.34 : 0.45,
+      ),
+    );
     const light = new THREE.DirectionalLight(theme === 'observatory' ? 0xffd7a4 : 0xffecd3, theme === 'observatory' ? 2.6 : 3.5);
     light.position.set(3, 12, 8);
-    light.castShadow = true;
-    light.shadow.mapSize.set(compact ? 1024 : 1024, compact ? 1024 : 1024);
-    const extent = Math.max(13, floor.bounds.bottom + 3);
-    Object.assign(light.shadow.camera, {
-      left: -extent,
-      right: extent,
-      top: extent,
-      bottom: -extent,
-      near: 0.1,
-      far: 50,
-    });
-    light.shadow.bias = -0.0005;
+    light.castShadow = !this.software;
+    if (!this.software) {
+      light.shadow.mapSize.set(compact ? 1024 : 1024, compact ? 1024 : 1024);
+      const extent = Math.max(13, floor.bounds.bottom + 3);
+      Object.assign(light.shadow.camera, {
+        left: -extent,
+        right: extent,
+        top: extent,
+        bottom: -extent,
+        near: 0.1,
+        far: 50,
+      });
+      light.shadow.bias = -0.0005;
+    }
     this.scene.add(light);
-    const fill = new THREE.DirectionalLight(0xc0dded, 0.6);
+    const fill = new THREE.DirectionalLight(0xc0dded, this.software ? 0.95 : 0.6);
     fill.position.set(-6, 3, -4);
     this.scene.add(fill);
     const mat = materials();
+    mat.lowPoly = this.software;
     this.actors = new Map();
     this.ownedMaterials = new Set();
     this.geometry = buildFloorGeometry(floor, mat, theme);
@@ -114,11 +149,42 @@ export class OfficeScene {
       const actor = { robot, motion };
       this.actors.set(desk.id, actor);
     });
+    if (this.software) {
+      const downgraded = new Map();
+      const convert = (m) => {
+        if (!m || (!m.isMeshStandardMaterial && !m.isMeshPhysicalMaterial)) return m;
+        if (downgraded.has(m)) return downgraded.get(m);
+        const next = new THREE.MeshLambertMaterial({
+          color: m.color ? m.color.clone() : 0xffffff,
+          map: m.map || null,
+          emissive: m.emissive ? m.emissive.clone() : 0x000000,
+          emissiveMap: m.emissiveMap || null,
+          emissiveIntensity: m.emissiveIntensity ?? 1,
+          transparent: Boolean(m.transparent),
+          opacity: m.opacity ?? 1,
+          depthWrite: m.depthWrite ?? true,
+          side: m.side ?? THREE.FrontSide,
+        });
+        downgraded.set(m, next);
+        this.ownedMaterials.add(next);
+        return next;
+      };
+      this.scene.traverse((obj) => {
+        if (!obj.isMesh || !obj.material) return;
+        obj.castShadow = false;
+        obj.receiveShadow = false;
+        obj.material = Array.isArray(obj.material) ? obj.material.map(convert) : convert(obj.material);
+      });
+      downgraded.forEach((_next, old) => old.dispose());
+    }
     this.reduced = matchMedia('(prefers-reduced-motion: reduce)');
     this.resize = () => {
       const { width, height } = element.getBoundingClientRect();
       if (!width || !height) return;
-      const ratio = this.style === 'pixel' ? 0.3 : Math.min(devicePixelRatio || 1, compact ? 1.5 : 1.25);
+      const ratio = this.style === 'pixel' ? 0.3 : this.software ? 0.6 : Math.min(devicePixelRatio || 1, compact ? 1.5 : 1.25);
+      const layoutKey = `${Math.round(width)}x${Math.round(height)}@${ratio}:${this.style}`;
+      if (layoutKey === this.lastLayoutKey && this.element.dataset.ready === 'true') return;
+      this.lastLayoutKey = layoutKey;
       if (ratio !== this.renderer.getPixelRatio()) this.renderer.setPixelRatio(ratio);
       this.renderer.setSize(width, height, false);
       const aspect = width / height;
@@ -154,7 +220,9 @@ export class OfficeScene {
     this.resizeObserver = new ResizeObserver(this.resize);
     this.resizeObserver.observe(element);
     this.intersection = new IntersectionObserver((entries) => {
-      this.visible = entries[0]?.isIntersecting ?? false;
+      const nextVisible = entries[0]?.isIntersecting ?? false;
+      if (nextVisible === this.visible) return;
+      this.visible = nextVisible;
       this.start();
     });
     this.intersection.observe(element);
@@ -184,12 +252,20 @@ export class OfficeScene {
     };
     this.renderer.domElement.addEventListener('click', this.onClick);
     this.resize();
-    this.start();
+    this.start(false);
   }
   limited() {
     return this.mode === 'off' || this.mode === 'reduced' || (this.mode === 'auto' && this.reduced.matches);
   }
   update(desks, mode, style, rules, floor, handoff, selectedId) {
+    const prevTableX = this.geometry.table?.position.x;
+    const changed =
+      mode !== this.mode ||
+      style !== this.style ||
+      selectedId !== this.selectedId ||
+      handoff !== this.handoff ||
+      prevTableX !== floor.table.x ||
+      desks !== this.desks;
     this.desks = desks;
     this.mode = mode;
     this.rules = rules;
@@ -200,15 +276,19 @@ export class OfficeScene {
     if (style !== this.style) {
       this.style = style;
       this.resize();
+      this.start(false);
+      return;
     }
-    this.start();
+    if (changed) this.start(true);
   }
   draw(force = false, stamp = performance.now()) {
     if (this.disposed) return;
     const reduced = this.limited(),
       elapsed = stamp / 1000;
-    if (!force && stamp - this.last < 1000 / (this.compact ? 12 : 24)) return;
-    this.last = stamp;
+    const minInterval = this.software
+      ? Math.max(400, this.lastRenderMs * 3)
+      : Math.max(1000 / (this.compact ? 12 : 24), this.lastRenderMs * 1.5);
+    if (!force && stamp - this.last < minInterval) return;
     this.desks.forEach((desk) => {
       const actor = this.actors.get(desk.id);
       if (!actor) return;
@@ -229,7 +309,11 @@ export class OfficeScene {
         this.camera.lookAt(pose.x, 0.95, pose.z);
       }
     }
+    const renderStart = performance.now();
     this.renderer.render(this.scene, this.camera);
+    const renderEnd = performance.now();
+    this.lastRenderMs = Math.max(0, renderEnd - renderStart);
+    this.last = renderEnd;
     this.element.dataset.ready = 'true';
   }
   needsAnimation() {
@@ -240,23 +324,39 @@ export class OfficeScene {
         ['typing', 'researching', 'thinking', 'waiting', 'sleeping', 'meeting'].includes(a.motion.pose.action),
     );
   }
-  start() {
+  start(forceDraw = true) {
     cancelAnimationFrame(this.frame);
     this.frame = 0;
+    window.clearTimeout(this.timer);
+    this.timer = 0;
     if (this.disposed || !this.visible || document.hidden) return;
-    this.draw(true);
+    if (forceDraw || this.element.dataset.ready !== 'true') this.draw(true);
     if (this.limited() || !this.needsAnimation()) return;
+    const scheduleNext = () => {
+      if (this.disposed || !this.visible || document.hidden || !this.needsAnimation()) return;
+      if (this.software) {
+        const delay = Math.max(350, Math.round(this.lastRenderMs * 2));
+        this.timer = window.setTimeout(() => {
+          this.timer = 0;
+          if (!this.disposed && this.visible && !document.hidden) this.frame = requestAnimationFrame(tick);
+        }, delay);
+      } else {
+        this.frame = requestAnimationFrame(tick);
+      }
+    };
     const tick = (stamp) => {
       if (this.disposed || !this.visible || document.hidden) return;
       this.draw(false, stamp);
-      if (this.needsAnimation()) this.frame = requestAnimationFrame(tick);
+      scheduleNext();
     };
-    this.frame = requestAnimationFrame(tick);
+    scheduleNext();
   }
   dispose() {
     this.disposed = true;
     delete this.element.dataset.ready;
     cancelAnimationFrame(this.frame);
+    window.clearTimeout(this.timer);
+    this.timer = 0;
     this.resizeObserver.disconnect();
     this.intersection.disconnect();
     document.removeEventListener('visibilitychange', this.onVisibility);
@@ -271,7 +371,7 @@ export class OfficeScene {
     });
     geometries.forEach((g) => g.dispose());
     disposeMaterials(mats);
-    this.environment.dispose();
+    this.environment?.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
     this.renderer.domElement.remove();

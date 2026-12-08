@@ -131,21 +131,25 @@ test('shared scenes follow live work, approvals, stop and connection loss', asyn
   page.on('pageerror', (error) => errors.push(error.message));
   let offline = false;
   await page.route('**/v1/office/state', async (route) => {
-    if (offline) {
-      await route.fulfill({ status: 503, body: 'offline' });
-      return;
+    try {
+      if (offline) {
+        await route.fulfill({ status: 503, body: 'offline' });
+        return;
+      }
+      const response = await route.fetch();
+      const office = await response.json();
+      for (const desk of office.rosterDesks) {
+        desk.state = desk.id === 'creator' ? 'needs_you' : desk.id === 'ops' ? 'estop' : 'working';
+        desk.currentTask = desk.id === 'researcher' ? 'Research the workspace documentation' : 'Implement the feature';
+      }
+      office.agents = office.rosterDesks.map((desk: { id: string }) => ({
+        id: desk.id,
+        activity: desk.id === 'researcher' ? 'reading' : 'typing',
+      }));
+      await route.fulfill({ json: office });
+    } catch {
+      // Ignore in-flight poll disposed during navigation or teardown.
     }
-    const response = await route.fetch();
-    const office = await response.json();
-    for (const desk of office.rosterDesks) {
-      desk.state = desk.id === 'creator' ? 'needs_you' : desk.id === 'ops' ? 'estop' : 'working';
-      desk.currentTask = desk.id === 'researcher' ? 'Research the workspace documentation' : 'Implement the feature';
-    }
-    office.agents = office.rosterDesks.map((desk: { id: string }) => ({
-      id: desk.id,
-      activity: desk.id === 'researcher' ? 'reading' : 'typing',
-    }));
-    await route.fulfill({ json: office });
   });
   await page.goto('/#ai-office');
   const frame = page.frameLocator('iframe[title="Live Office"]');
@@ -277,18 +281,22 @@ test('Illustrated switches original room art by task without a WebGL canvas or a
   const gated = new Promise<void>((resolve) => { releaseRenderer = resolve; });
   await page.route('**/experience/assets/scene-*.js', async (route) => { await gated; await route.continue(); });
   await page.route('**/v1/office/state', async (route) => {
-    const upstream = await route.fetch();
-    const state = await upstream.json();
-    state.rosterDesks = state.rosterDesks.map((desk: { id: string }) => ({
-      ...desk, state: ['coder', 'ops'].includes(desk.id) || (researching && desk.id === 'researcher') ? 'working' : 'idle',
-    }));
-    state.agents = [
-      { id: 'jaeger', activity: 'dreaming' },
-      { id: 'coder', activity: 'typing', currentTool: 'write_file' },
-      { id: 'ops', activity: 'typing', currentTool: 'write_file' },
-      { id: 'researcher', activity: researching ? 'reading' : 'idle', currentTool: researching ? 'read_file' : null },
-    ];
-    await route.fulfill({ json: state });
+    try {
+      const upstream = await route.fetch();
+      const state = await upstream.json();
+      state.rosterDesks = state.rosterDesks.map((desk: { id: string }) => ({
+        ...desk, state: ['coder', 'ops'].includes(desk.id) || (researching && desk.id === 'researcher') ? 'working' : 'idle',
+      }));
+      state.agents = [
+        { id: 'jaeger', activity: 'dreaming' },
+        { id: 'coder', activity: 'typing', currentTool: 'write_file' },
+        { id: 'ops', activity: 'typing', currentTool: 'write_file' },
+        { id: 'researcher', activity: researching ? 'reading' : 'idle', currentTool: researching ? 'read_file' : null },
+      ];
+      await route.fulfill({ json: state });
+    } catch {
+      // Ignore in-flight poll disposed during page.reload() or test teardown.
+    }
   });
   try {
     await page.goto('/#ai-office');

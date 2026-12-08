@@ -64,7 +64,7 @@ async def serve(root):
         for content in tool_messages:
             match = re.search(r'(?:OBSERVATORY|DISPATCH)-[0-9a-f]{32}', content)
             if match:
-                time.sleep(14)  # Keep the genuine tool-backed run visible during slow CI UI polling.
+                time.sleep(10)  # Keep the genuine tool-backed run visible during CI UI polling.
                 return {'content': f'Verified the brief. Receipt {match[0]}.'}
         if tool_messages:
             raise RuntimeError('Office research replay did not receive the file receipt.')

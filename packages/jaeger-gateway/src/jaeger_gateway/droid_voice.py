@@ -57,7 +57,10 @@ def transcribe_clip(
     require_speaker_gate: bool = True,
 ) -> dict[str, str]:
     from .speaker_gate import verify_voice
-    from .sound_gate import background_label
+    try:
+        from .sound_gate import background_label
+    except Exception:  # noqa: BLE001 - macOS SoundAnalysis framework optional on headless/non-macOS hosts
+        background_label = lambda _path: None  # noqa: E731
     ffmpeg = shutil.which("ffmpeg")
     whisper = shutil.which("whisper-cli")
     model = Path(os.environ.get("JAEGER_DROID_WHISPER_MODEL", "~/.whisper/ggml-base.en.bin")).expanduser()

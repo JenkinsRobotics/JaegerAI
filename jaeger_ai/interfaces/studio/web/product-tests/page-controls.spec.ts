@@ -59,8 +59,8 @@ test('Office opens the Agent Logs and each log filter selects its own feed', asy
   await page.addInitScript(() => localStorage.setItem('jaeger.office.motion', 'off'));
   await page.goto('/#ai-office');
   const experience = page.frameLocator('.ai-feature iframe');
-  await experience.locator('summary').filter({ hasText: 'Activity & system' }).click({ timeout: 15000 });
-  await experience.getByRole('button', { name: /^All Logs/ }).click({ timeout: 15000 });
+  await experience.locator('summary').filter({ hasText: 'Activity & system' }).click({ timeout: 30000 });
+  await experience.getByRole('button', { name: /^All Logs/ }).click({ timeout: 30000 });
   await expect(experience.getByRole('heading', { name: 'Agent Logs & Feeds' })).toBeVisible();
   await expect(page).toHaveURL(/#ai-logs$/, { timeout: 3000 });
   await page.reload();
