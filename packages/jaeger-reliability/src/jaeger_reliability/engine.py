@@ -274,6 +274,11 @@ def _coerce_value(val: Any, prop_schema: Mapping[str, Any], depth: int = 0) -> A
     if depth > 4:
         return val
     expected = prop_schema.get("type")
+    if expected == "string" and isinstance(val, (dict, list)):
+        try:
+            return json.dumps(val, ensure_ascii=False)
+        except (TypeError, ValueError):
+            return val
     if expected == "integer" and isinstance(val, str):
         try:
             return int(val.strip())

@@ -6,6 +6,8 @@ may narrow tool admission or reduce a work budget without changing other clients
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
+from typing import Any, Mapping
 
 from jaeger_contracts import ToolResult
 
@@ -60,7 +62,25 @@ class ClientToolGate:
 
     def on_tool_call(self, ctx, tool_name, arguments, call_next):
         controls = self.controls
-        name = str(arguments.get("name") or arguments.get("tool") or "") if tool_name == "tool_call" else tool_name
+        if tool_name == "tool_call" and isinstance(arguments, Mapping):
+            cur: Mapping[str, Any] = arguments
+            for _ in range(2):
+                cand = str(cur.get("name") or cur.get("tool") or cur.get("tool_name") or cur.get("function") or "").strip()
+                if cand:
+                    break
+                nested = cur.get("arguments") or cur.get("args") or cur.get("params") or cur.get("parameters") or cur.get("input")
+                if isinstance(nested, str):
+                    try:
+                        nested = json.loads(nested)
+                    except Exception:  # noqa: BLE001
+                        break
+                if isinstance(nested, Mapping):
+                    cur = nested
+                else:
+                    break
+            name = str(cur.get("name") or cur.get("tool") or cur.get("tool_name") or cur.get("function") or "").strip()
+        else:
+            name = tool_name
         spec = self.tools.get_spec(name)
         restricted = not controls.tools_enabled or controls.read_only_tools or bool(controls.disabled_tools)
         denied = (not controls.tools_enabled or name in controls.disabled_tools or tool_name in controls.disabled_tools

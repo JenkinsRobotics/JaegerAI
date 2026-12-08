@@ -152,6 +152,7 @@ def discover_tailscale_peers(
             "peers": [],
         }
     exec_fn = runner or subprocess.run
+    extra_kw: dict[str, Any] = {"encoding": "utf-8", "errors": "replace"} if runner is None else {}
     try:
         proc = exec_fn(
             [binary, "status", "--json"],
@@ -159,6 +160,7 @@ def discover_tailscale_peers(
             text=True,
             timeout=max(2.0, min(float(timeout_s), 20.0)),
             check=False,
+            **extra_kw,
         )
     except (OSError, subprocess.SubprocessError) as exc:
         return {"ok": False, "error": f"tailscale status failed: {exc}", "self": None, "peers": []}
@@ -303,6 +305,7 @@ def probe_ssh_alias(
         "hostname",
     ]
     exec_fn = runner or subprocess.run
+    extra_kw: dict[str, Any] = {"encoding": "utf-8", "errors": "replace"} if runner is None else {}
     try:
         proc = exec_fn(
             argv,
@@ -310,6 +313,7 @@ def probe_ssh_alias(
             text=True,
             timeout=max(2.0, min(float(timeout_s), 20.0)),
             check=False,
+            **extra_kw,
         )
     except (OSError, subprocess.SubprocessError) as exc:
         return {"reachable": False, "alias": clean, "error": redact_text(str(exc))[:400]}
@@ -358,6 +362,7 @@ def probe_tailscale_ssh(
     target = f"{user}@{hostname}" if user else hostname
     argv.extend(["--", target, "echo JAEGER_SSH_OK"])
     exec_fn = runner or subprocess.run
+    extra_kw: dict[str, Any] = {"encoding": "utf-8", "errors": "replace"} if runner is None else {}
     try:
         proc = exec_fn(
             argv,
@@ -365,6 +370,7 @@ def probe_tailscale_ssh(
             text=True,
             timeout=max(2.0, min(float(timeout_s), 20.0)),
             check=False,
+            **extra_kw,
         )
     except (OSError, subprocess.SubprocessError) as exc:
         return {
@@ -903,6 +909,8 @@ class LocalSubprocessBackend:
             cwd=str(self._workspace),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=max(1.0, min(float(timeout_s), 120.0)),
             env=env,
         )
@@ -1168,12 +1176,14 @@ class SSHBackend:
             effective_timeout = max(1.0, min(float(timeout_s), 120.0))
 
         exec_fn = self._runner or subprocess.run
+        extra_kw: dict[str, Any] = {"encoding": "utf-8", "errors": "replace"} if self._runner is None else {}
         try:
             proc = exec_fn(
                 argv,
                 capture_output=True,
                 text=True,
                 timeout=effective_timeout,
+                **extra_kw,
             )
         except subprocess.TimeoutExpired as exc:
             partial_out = redact_text(self._coerce_output(exc.stdout))[:16_000]

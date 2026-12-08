@@ -550,7 +550,7 @@ class AgentLoop:
         by_name = {str(t["name"]): t for t in all_tools}
         return [by_name[nm] for nm in self._active_tool_order if nm in by_name]
 
-    def _promote_tools(self, names: Sequence[str], *, max_total: int = 44) -> list[str]:
+    def _promote_tools(self, names: Sequence[str], *, max_total: int = 64) -> list[str]:
         """Append-only promote deferred tools to the tail (preserves LLM prompt KV-cache prefix)."""
         if not self._active_tool_order:
             return []
@@ -1141,14 +1141,45 @@ class AgentLoop:
 
                 if self._reliability is not None and self._reliability.check_loop(ctx.tool_history):
                     self._emit("turn.loop_halted", {"step": step})
+                    last_err = next(
+                        (
+                            f"{m.get('name')}: {str(m.get('content') or '').splitlines()[0][:180]}"
+                            for m in reversed(ctx.messages)
+                            if m.get("role") == "tool" and str(m.get("content") or "").startswith("ERROR:")
+                        ),
+                        "",
+                    )
+                    halt_msg = (
+                        f"Halted: repeated tool-call loop detected. Last error — {last_err}"
+                        if last_err
+                        else "Halted: repeated tool-call loop detected."
+                    )
                     return {
                         "verdict": TurnVerdict.LOOP_HALTED.value,
-                        "content": "Halted: repeated tool-call loop detected.",
+                        "content": halt_msg,
                         "steps": step,
                         "messages": ctx.messages,
                         "tool_calls": list(ctx.tool_history),
                         "usage": dict(usage_totals),
                     }
+
+                # Pre-halt loop breaker: if the last 2 consecutive calls were identical failures,
+                # inject an explicit recovery hint before the next identical retry triggers loop_halted.
+                if len(ctx.tool_history) >= 2 and not strategy_hint:
+                    h1, h2 = ctx.tool_history[-2], ctx.tool_history[-1]
+                    if (
+                        not h1.get("ok")
+                        and not h2.get("ok")
+                        and h1.get("tool") == h2.get("tool")
+                        and json.dumps(h1.get("arguments", {}), sort_keys=True, default=str)
+                        == json.dumps(h2.get("arguments", {}), sort_keys=True, default=str)
+                    ):
+                        strategy_hint = (
+                            f"LOOP WARNING: Your last 2 identical calls to `{h2.get('tool')}` both failed. "
+                            "Do NOT repeat the exact same call again or this turn will halt. "
+                            "Read the error message carefully, fix the argument shape/names (or call `tool_describe`), "
+                            "or change your approach."
+                        )
 
                 if strategy_hint and step < total_steps:
                     self._emit("turn.strategy_shift", {"step": step, "hint": strategy_hint})

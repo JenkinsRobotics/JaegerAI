@@ -28,6 +28,8 @@ from jaeger_contracts import (
     ToolResult,
 )
 
+from .arg_coercion import coerce_args
+
 ToolHandler = Callable[[Mapping[str, Any]], ToolResult]
 ApprovalHandler = Callable[[ActionProposal, PolicyVerdict], bool]
 
@@ -135,7 +137,24 @@ class ToolRegistry:
         if spec is None or not spec.is_available():
             return ToolResult(tool_name=tool_name, ok=False, error=f"Unknown or unavailable tool: {tool_name!r}")
 
-        args = dict(arguments)
+        args = coerce_args(dict(arguments), dict(spec.schema) if isinstance(spec.schema, Mapping) else None)
+        schema = spec.schema if isinstance(spec.schema, Mapping) else {}
+        required_keys = schema.get("required") if isinstance(schema.get("required"), Sequence) and not isinstance(schema.get("required"), (str, bytes)) else ()
+        if required_keys and spec.name != "tool_call":
+            missing = [
+                str(req)
+                for req in required_keys
+                if req not in args or args[req] is None
+            ]
+            if missing:
+                props = schema.get("properties") if isinstance(schema.get("properties"), Mapping) else {}
+                accepted = ", ".join(sorted(str(k) for k in props.keys()))
+                hint = f" Accepted properties: {accepted}." if accepted else ""
+                return ToolResult(
+                    tool_name=tool_name,
+                    ok=False,
+                    error=f"Missing required argument(s) for {spec.name}: {', '.join(missing)}.{hint}",
+                )
         wants_unsandboxed = spec.name == "shell" and bool(args.get("unsandboxed"))
         effective_sandboxed = self._sandbox is not None and not wants_unsandboxed
         if wants_unsandboxed and self._policy is None and self._autonomy_mode != AutonomyMode.FULL_ACCESS:
@@ -221,12 +240,21 @@ class ToolRegistry:
                 if k not in ("PYTHONHOME", "__PYVENV_LAUNCHER__")
             }
             env["PYTHONDONTWRITEBYTECODE"] = "1"
+            raw_timeout = args.get("timeout_s")
+            effective_timeout = timeout_s
+            if raw_timeout is not None:
+                try:
+                    effective_timeout = max(1.0, min(float(raw_timeout), 300.0))
+                except (TypeError, ValueError):
+                    effective_timeout = timeout_s
             proc = subprocess.run(
                 argv,
                 cwd=str(run_cwd),
                 capture_output=True,
                 text=True,
-                timeout=timeout_s,
+                encoding="utf-8",
+                errors="replace",
+                timeout=effective_timeout,
                 env=env,
             )
             out = (proc.stdout or "") + (("\n" + proc.stderr) if proc.stderr else "")
@@ -250,6 +278,7 @@ class ToolRegistry:
                 "properties": {
                     "command": {"type": "string"},
                     "cwd": {"type": "string"},
+                    "timeout_s": {"type": "number", "description": "Optional command timeout in seconds (1-300, default 30)"},
                     "unsandboxed": {"type": "boolean"},
                     "reason": {"type": "string"},
                 },

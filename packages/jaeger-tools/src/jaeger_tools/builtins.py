@@ -575,10 +575,23 @@ def register_builtin_tools(
         ))
 
         def _search_offload(args: Mapping[str, Any]) -> ToolResult:
+            raw_fname = str(args.get("filename") or args.get("path") or args.get("file_path") or args.get("file") or "").strip()
+            raw_pattern = str(args.get("pattern") or args.get("query") or args.get("regex") or "").strip()
+            if not raw_fname:
+                return ToolResult("search_offloaded_output", False, error="filename (or path) is required")
+            if not raw_pattern:
+                return ToolResult("search_offloaded_output", False, error="pattern (or query) is required")
+            # Normalize full offload paths (e.g. /Users/.../.jaeger/offload/foo.txt -> foo.txt)
+            fname = Path(raw_fname).name if ("/" in raw_fname or "\\" in raw_fname) else raw_fname
+            raw_max = args.get("max_matches") or args.get("max_results") or args.get("limit") or 25
+            try:
+                max_matches = max(1, min(int(raw_max), 200))
+            except (TypeError, ValueError):
+                max_matches = 25
             matches = memory.offloader.grep(
-                str(args["filename"]),
-                str(args["pattern"]),
-                max_matches=int(args.get("max_matches") or 25),
+                fname,
+                raw_pattern,
+                max_matches=max_matches,
             )
             return ToolResult("search_offloaded_output", True, output="\n".join(matches) or "(no matches)")
 
@@ -944,27 +957,80 @@ def register_progressive_tool_bridge(
     ))
 
     if include_tool_call:
-        def _tool_call(args: Mapping[str, Any]) -> ToolResult:
-            target_name = str(args.get("name") or args.get("tool") or "").strip()
+        _META_WRAPPER_KEYS = frozenset({"name", "tool", "tool_name", "function", "arguments", "args", "params", "parameters", "input"})
+
+        def _extract_target_and_args(raw: Mapping[str, Any]) -> tuple[str, Any, str | None]:
+            """Normalize flat, aliased, or double-wrapped `tool_call` payloads."""
+            cur: Mapping[str, Any] = raw
+            # Unwrap double-nested `{"arguments": {"name": "...", "arguments": {...}}}` (common model drift)
+            for _ in range(2):
+                has_name = bool(str(cur.get("name") or cur.get("tool") or cur.get("tool_name") or cur.get("function") or "").strip())
+                if has_name:
+                    break
+                nested = None
+                for k in ("arguments", "args", "params", "parameters", "input"):
+                    if k in cur and cur[k] is not None:
+                        nested = cur[k]
+                        break
+                if isinstance(nested, str):
+                    try:
+                        nested = json.loads(nested)
+                    except Exception:  # noqa: BLE001
+                        break
+                if isinstance(nested, Mapping):
+                    cur = nested
+                else:
+                    break
+
+            target_name = str(
+                cur.get("name") or cur.get("tool") or cur.get("tool_name") or cur.get("function") or ""
+            ).strip()
             if not target_name:
-                return ToolResult("tool_call", False, error="name is required")
-            if target_name == "tool_call":
-                return ToolResult("tool_call", False, error="Recursive tool_call is not allowed")
-            inner_args = args.get("arguments")
+                return (
+                    "",
+                    {},
+                    'Missing required "name". Expected: {"name": "<exact_tool_name>", "arguments": {...}}. Use tool_search to find exact names.',
+                )
+
+            inner_args: Any = None
+            for k in ("arguments", "args", "params", "parameters", "input"):
+                if k in cur and cur[k] is not None:
+                    inner_args = cur[k]
+                    break
             if isinstance(inner_args, str):
                 try:
                     inner_args = json.loads(inner_args)
                 except Exception as exc:  # noqa: BLE001
-                    return ToolResult("tool_call", False, error=f"Invalid JSON arguments: {exc}")
+                    return target_name, {}, f"Invalid JSON arguments for {target_name}: {exc}"
             if inner_args is None:
-                inner_args = {}
+                # Forward flat extra keys passed alongside `name` as the target's arguments
+                extra = {k: v for k, v in cur.items() if k not in _META_WRAPPER_KEYS}
+                inner_args = extra
             if not isinstance(inner_args, Mapping):
-                return ToolResult("tool_call", False, error="arguments must be a JSON object")
+                return target_name, {}, f"arguments for {target_name} must be a JSON object"
+            return target_name, dict(inner_args), None
+
+        def _tool_call(args: Mapping[str, Any]) -> ToolResult:
+            target_name, inner_args, err = _extract_target_and_args(args)
+            if err:
+                return ToolResult("tool_call", False, error=err)
+            if target_name == "tool_call":
+                return ToolResult("tool_call", False, error="Recursive tool_call is not allowed")
+            spec = registry.get_spec(target_name)
+            if spec is None or not spec.is_available():
+                query_hint = target_name.replace("mcp__", "").replace("__", " ").replace("_", " ").strip()
+                suggestions = [
+                    str(t["name"])
+                    for t in registry.list_tools(query=query_hint, limit=5)
+                    if isinstance(t, Mapping) and t.get("name")
+                ]
+                sug_msg = f" Did you mean one of: {', '.join(suggestions)}?" if suggestions else " Call tool_search to list available tools."
+                return ToolResult("tool_call", False, error=f"Unknown or unavailable tool: {target_name!r}.{sug_msg}")
             return registry.execute(target_name, inner_args)
 
         _add_meta(ToolSpec(
             name="tool_call",
-            description="Invoke any registered deferred tool by exact name and JSON arguments (enforces full policy and sandbox rules).",
+            description='Invoke any registered deferred tool by exact name and JSON arguments: {"name": "<tool>", "arguments": {...}} (enforces full policy and sandbox rules).',
             schema={
                 "type": "object",
                 "properties": {

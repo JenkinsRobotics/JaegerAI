@@ -9,10 +9,15 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 COMMON_PARAM_ALIASES: dict[str, tuple[str, ...]] = {
-    "target": ("url", "uri", "link", "path", "site", "website"),
+    "target": ("old_string", "old_text", "find", "url", "uri", "link", "path", "site", "website"),
+    "replacement": ("new_string", "new_text", "replace"),
     "query": ("q", "search_query", "text", "prompt", "term", "keyword", "keywords"),
     "url": ("target", "uri", "link"),
     "path": ("file_path", "filepath", "filename", "file"),
+    "filename": ("path", "file_path", "filepath", "file"),
+    "pattern": ("query", "regex", "search", "term"),
+    "max_matches": ("max_results", "limit"),
+    "host": ("alias", "hostname", "target"),
     "command": ("cmd", "script"),
     "expression": ("expr", "formula", "math"),
     "location": ("city", "place", "loc"),
@@ -80,6 +85,13 @@ def coerce_args(args: Any, schema: dict[str, Any] | None) -> dict[str, Any]:
                 out[key] = [value]
                 continue
             out[key] = [value]
+            continue
+
+        if expected == "string" and isinstance(value, (dict, list)):
+            try:
+                out[key] = json.dumps(value, ensure_ascii=False)
+            except (TypeError, ValueError):
+                pass
             continue
 
         if not isinstance(value, str):
