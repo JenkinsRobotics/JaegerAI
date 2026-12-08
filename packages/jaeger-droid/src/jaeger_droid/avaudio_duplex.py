@@ -28,7 +28,10 @@ import threading
 import time
 from typing import Any, Callable
 
-import numpy as np
+try:
+    import numpy as np
+except ImportError:  # pragma: no cover — optional on headless / Portable Core installs
+    np = None  # type: ignore[assignment]
 
 from .sensory_gate import VETO, CrossSensorSurpriseGate
 
@@ -168,6 +171,8 @@ def set_default_coreaudio_output(device_id: int) -> dict[str, Any]:
 
 
 def avaudio_available() -> bool:
+    if np is None:
+        return False
     try:
         import AVFoundation  # type: ignore  # noqa: F401
         return hasattr(AVFoundation, "AVAudioEngine")

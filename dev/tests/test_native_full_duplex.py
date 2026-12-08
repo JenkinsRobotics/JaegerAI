@@ -30,7 +30,9 @@ def test_interrupt_does_not_call_av_audio_graph_from_capture_callback():
     assert audio.last_interrupt_ms is not None
 
 import time
-import numpy as np
+import pytest
+
+np = pytest.importorskip("numpy")
 
 from jaeger_droid.avaudio_duplex import DuplexModeGate, NativeFullDuplexAudio, OwnVoiceGuard
 from jaeger_droid.sensory_gate import (

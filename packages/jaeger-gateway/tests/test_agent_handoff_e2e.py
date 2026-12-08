@@ -12,12 +12,16 @@ from pathlib import Path
 
 os.environ.setdefault("HYPOTHESIS_STORAGE_DIRECTORY", str(Path(tempfile.gettempdir()) / "jaeger-hypothesis"))
 
-from hypothesis import HealthCheck, settings
-from hypothesis.configuration import set_hypothesis_home_dir
-from hypothesis.stateful import RuleBasedStateMachine, rule, precondition
-import hypothesis.strategies as st
+try:
+    from hypothesis import HealthCheck, settings
+    from hypothesis.configuration import set_hypothesis_home_dir
+    from hypothesis.stateful import RuleBasedStateMachine, precondition, rule
+    import hypothesis.strategies as st
 
-set_hypothesis_home_dir(str(Path(tempfile.gettempdir()) / "jaeger-hypothesis"))
+    set_hypothesis_home_dir(str(Path(tempfile.gettempdir()) / "jaeger-hypothesis"))
+    _HAS_HYPOTHESIS = True
+except ImportError:  # pragma: no cover - optional dev dependency
+    _HAS_HYPOTHESIS = False
 
 from jaeger_gateway.runtime import AGENT_SESSION_ID, MAIN_CHAT_SESSION_ID, ModularGatewayRuntime
 from jaeger_models import ReplayModel
@@ -120,72 +124,73 @@ def test_background_delegate_task_mirrors_to_bot_dm_and_hands_off_to_main_chat(t
         runtime.close()
 
 
-class JaegerSessionAndDMStateMachine(RuleBasedStateMachine):
-    """Hypothesis stateful invariant test over Focus threads + Bot DM persistence + hub SSE delivery."""
+if _HAS_HYPOTHESIS:
 
-    def __init__(self) -> None:
-        super().__init__()
-        import tempfile
-        self._tmp = tempfile.TemporaryDirectory(prefix="jaeger_hyp_")
-        root = Path(self._tmp.name)
-        ws = root / "ws"
-        ws.mkdir()
-        self.runtime = ModularGatewayRuntime(state_dir=root / "state", workspace=ws, portable_core=True)
-        self.runtime.store.main_chat_session()
-        self.runtime.store.create_session(session_id="sess_job_series_keep", title="Scheduled Job keep")
-        self.focus_ids: set[str] = set()
-        self.bot_dm_counts: dict[str, int] = {"coder": 0, "ops": 0, "researcher": 0, "creator": 0}
+    class JaegerSessionAndDMStateMachine(RuleBasedStateMachine):
+        """Hypothesis stateful invariant test over Focus threads + Bot DM persistence + hub SSE delivery."""
 
-    @rule(title=st.text(alphabet="abcdefghijklmnopqrstuvwxyz0123456789 ", min_size=1, max_size=24))
-    def create_focus_thread(self, title: str) -> None:
-        clean = title.strip() or "Focus topic"
-        sess = self.runtime.store.create_session(title=clean)
-        sid = sess["session_id"]
-        self.runtime.store.append_message(sid, "user", f"hello {clean}")
-        self.focus_ids.add(sid)
-        audit = self.runtime._list_sessions_audit(only_focus_threads=True)
-        assert {s["session_id"] for s in audit["sessions"]} == self.focus_ids
+        def __init__(self) -> None:
+            super().__init__()
+            import tempfile
+            self._tmp = tempfile.TemporaryDirectory(prefix="jaeger_hyp_")
+            root = Path(self._tmp.name)
+            ws = root / "ws"
+            ws.mkdir()
+            self.runtime = ModularGatewayRuntime(state_dir=root / "state", workspace=ws, portable_core=True)
+            self.runtime.store.main_chat_session()
+            self.runtime.store.create_session(session_id="sess_job_series_keep", title="Scheduled Job keep")
+            self.focus_ids: set[str] = set()
+            self.bot_dm_counts: dict[str, int] = {"coder": 0, "ops": 0, "researcher": 0, "creator": 0}
 
-    @rule(bot_id=st.sampled_from(["coder", "ops", "researcher", "creator"]), body=st.text(alphabet="abcdefg ", min_size=2, max_size=30))
-    def post_bot_dm_message(self, bot_id: str, body: str) -> None:
-        clean = body.strip() or "ping"
-        sid = self.runtime._ensure_bot_dm_session(bot_id)
-        before = self.runtime.hub._stream.read_since(sid, after_seq=0)
-        before_seq = before[-1].seq if before else 0
-        msg_id = self.runtime._append_bot_dm_message(bot_id, "assistant", clean)
-        assert msg_id is not None
-        self.bot_dm_counts[bot_id] += 1
-        snap = self.runtime.get_bot_messages(bot_id, limit=200)
-        assert len(snap["messages"]) == self.bot_dm_counts[bot_id]
-        after = self.runtime.hub._stream.read_since(sid, after_seq=before_seq)
-        assert any(e.event_type == "bot.dm" for e in after)
+        @rule(title=st.text(alphabet="abcdefghijklmnopqrstuvwxyz0123456789 ", min_size=1, max_size=24))
+        def create_focus_thread(self, title: str) -> None:
+            clean = title.strip() or "Focus topic"
+            sess = self.runtime.store.create_session(title=clean)
+            sid = sess["session_id"]
+            self.runtime.store.append_message(sid, "user", f"hello {clean}")
+            self.focus_ids.add(sid)
+            audit = self.runtime._list_sessions_audit(only_focus_threads=True)
+            assert {s["session_id"] for s in audit["sessions"]} == self.focus_ids
 
-    @precondition(lambda self: bool(self.focus_ids))
-    @rule()
-    def purge_all_focus_threads_preserves_core_and_bots(self) -> None:
-        res = self.runtime._delete_sessions_safe(delete_all_focus_threads=True, dry_run=False)
-        assert res["deleted_count"] == len(self.focus_ids)
-        self.focus_ids.clear()
-        remaining = {s["session_id"] for s in self.runtime.store.list_sessions(limit=200)}
-        assert MAIN_CHAT_SESSION_ID in remaining
-        assert "sess_job_series_keep" in remaining
-        for bot_id, cnt in self.bot_dm_counts.items():
-            if cnt > 0:
-                assert f"sess_bot_{bot_id}" in remaining
+        @rule(bot_id=st.sampled_from(["coder", "ops", "researcher", "creator"]), body=st.text(alphabet="abcdefg ", min_size=2, max_size=30))
+        def post_bot_dm_message(self, bot_id: str, body: str) -> None:
+            clean = body.strip() or "ping"
+            sid = self.runtime._ensure_bot_dm_session(bot_id)
+            before = self.runtime.hub._stream.read_since(sid, after_seq=0)
+            before_seq = before[-1].seq if before else 0
+            msg_id = self.runtime._append_bot_dm_message(bot_id, "assistant", clean)
+            assert msg_id is not None
+            self.bot_dm_counts[bot_id] += 1
+            snap = self.runtime.get_bot_messages(bot_id, limit=200)
+            assert len(snap["messages"]) == self.bot_dm_counts[bot_id]
+            after = self.runtime.hub._stream.read_since(sid, after_seq=before_seq)
+            assert any(e.event_type == "bot.dm" for e in after)
 
-    def teardown(self) -> None:
-        self.runtime.close()
-        self._tmp.cleanup()
+        @precondition(lambda self: bool(self.focus_ids))
+        @rule()
+        def purge_all_focus_threads_preserves_core_and_bots(self) -> None:
+            res = self.runtime._delete_sessions_safe(delete_all_focus_threads=True, dry_run=False)
+            assert res["deleted_count"] == len(self.focus_ids)
+            self.focus_ids.clear()
+            remaining = {s["session_id"] for s in self.runtime.store.list_sessions(limit=200)}
+            assert MAIN_CHAT_SESSION_ID in remaining
+            assert "sess_job_series_keep" in remaining
+            for bot_id, cnt in self.bot_dm_counts.items():
+                if cnt > 0:
+                    assert f"sess_bot_{bot_id}" in remaining
 
+        def teardown(self) -> None:
+            self.runtime.close()
+            self._tmp.cleanup()
 
-TestJaegerStatefulInvariants = JaegerSessionAndDMStateMachine.TestCase
-TestJaegerStatefulInvariants.settings = settings(
-    max_examples=12,
-    stateful_step_count=10,
-    deadline=None,
-    database=None,
-    suppress_health_check=[HealthCheck.too_slow],
-)
+    TestJaegerStatefulInvariants = JaegerSessionAndDMStateMachine.TestCase
+    TestJaegerStatefulInvariants.settings = settings(
+        max_examples=12,
+        stateful_step_count=10,
+        deadline=None,
+        database=None,
+        suppress_health_check=[HealthCheck.too_slow],
+    )
 
 
 def test_session_event_hub_async_waiters_scale_and_cleanup() -> None:

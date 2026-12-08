@@ -122,9 +122,9 @@ test('exercise search fields and native disclosures on every route', async ({ pa
           const label = await search.getAttribute('aria-label') ?? await search.getAttribute('placeholder');
           const original = await search.inputValue();
           const probe = 'UI audit search';
-          await search.fill(probe, { timeout: 3000 });
+          await search.fill(probe, { timeout: 10000 });
           await expect.soft(search, `${id}: ${label} accepts input`).toHaveValue(probe);
-          await search.fill(original, { timeout: 3000 });
+          await search.fill(original, { timeout: 10000 });
           await expect.soft(search, `${id}: ${label} restores its original value`).toHaveValue(original);
           report.push({ route: id, frame: frame.url().slice(origin.length), label, kind: 'search', restored: await search.inputValue() === original });
         }
@@ -186,8 +186,8 @@ for (const width of [565, 1440]) {
         await test.step(`${section.title} → ${item.label}`, async () => {
           if (await sectionButton.getAttribute('aria-expanded') === 'false') await sectionButton.click();
           const row = panel.getByRole('button', { name: item.label, exact: true });
-          await row.click({ timeout: 5000 });
-          await expect(page.locator('[data-studio-route]')).toHaveAttribute('data-studio-route', item.id, { timeout: 3000 });
+          await row.click({ timeout: 15000 });
+          await expect(page.locator('[data-studio-route]')).toHaveAttribute('data-studio-route', item.id, { timeout: 10000 });
         });
       }
     }

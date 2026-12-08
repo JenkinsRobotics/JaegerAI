@@ -38,7 +38,9 @@ def test_smart_turn_endpointer_classifies_speech_then_silence() -> None:
 
 def test_smart_turn_calls_feature_extractor_and_onnx() -> None:
     from types import SimpleNamespace
-    import numpy as np
+    import pytest
+
+    np = pytest.importorskip("numpy")
 
     ep = SmartTurnEndpointer.__new__(SmartTurnEndpointer)
     ep._model_path = None

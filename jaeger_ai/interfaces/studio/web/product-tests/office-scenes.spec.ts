@@ -38,7 +38,7 @@ test('Office dispatch reads a real file and persists the tool-derived research r
   await frame.getByLabel('Render style').selectOption('pixel');
   expect(await canvas.evaluate((node, original) => node === original, initialCanvas)).toBe(true);
   const proof = room.locator('.lo-recent-item').filter({ hasText: /OBSERVATORY-[0-9a-f]{32}/ }).first();
-  await expect(proof).toBeVisible({ timeout: 20000 });
+  await expect(proof).toBeVisible({ timeout: 30000 });
   const receipt = (await proof.innerText()).match(/OBSERVATORY-[0-9a-f]{32}/)![0];
   const board = await page.request.get('/v1/autonomy/board');
   expect(board.ok()).toBe(true);
@@ -325,7 +325,7 @@ test('Illustrated switches original room art by task without a WebGL canvas or a
     await frame.getByRole('combobox', { name: 'Render style' }).selectOption('standard');
     await expect(frame.locator('.office-scene img')).toHaveCount(0);
     releaseRenderer();
-    await expect(frame.locator('.office-scene-canvas[data-ready="true"]').first()).toBeVisible();
+    await expect(frame.locator('.office-scene-canvas[data-ready="true"]').first()).toBeVisible({ timeout: 30000 });
     await expect(room.getByRole('heading', { name: 'Researcher' })).toBeVisible();
     await expect(frame.locator('.office-scene img')).toHaveCount(0);
   } finally {

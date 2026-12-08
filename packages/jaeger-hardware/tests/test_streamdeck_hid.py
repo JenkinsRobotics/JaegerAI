@@ -5,7 +5,7 @@ from __future__ import annotations
 import struct
 from pathlib import Path
 
-from PIL import Image
+import pytest
 
 from jaeger_hardware.streamdeck_hid import (
     DEFAULT_KEY_LAYOUT,
@@ -37,6 +37,7 @@ def test_v2_brightness_and_key_packet_encoding() -> None:
 
 
 def test_wallpaper_slicing_and_controller_settings_and_brightness(tmp_path: Path) -> None:
+    Image = pytest.importorskip("PIL.Image")
     wp = tmp_path / "wall.png"
     Image.new("RGB", (800, 480), (40, 120, 200)).save(wp, format="PNG")
     tiles = slice_wallpaper_to_keys(wp)
@@ -79,6 +80,7 @@ def test_wallpaper_slicing_and_controller_settings_and_brightness(tmp_path: Path
 
 
 def test_droid_cockpit_tiles_slideshow_and_custom_key_layout(tmp_path: Path) -> None:
+    Image = pytest.importorskip("PIL.Image")
     wp1 = tmp_path / "photo1.png"
     wp2 = tmp_path / "photo2.png"
     Image.new("RGB", (600, 360), (20, 90, 180)).save(wp1, format="PNG")

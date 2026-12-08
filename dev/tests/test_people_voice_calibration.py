@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import numpy as np
 import pytest
 
 from jaeger_cognition.identity import IdentityStore
@@ -107,6 +106,7 @@ def test_unnamed_first_boot_prompt_does_not_force_jaeger(tmp_path):
 
 
 def test_people_registry_multi_person_enrollment_matching_and_forget(tmp_path):
+    np = pytest.importorskip("numpy")
     reg = PeopleRegistry(state_dir=tmp_path)
     p1 = reg.register_person_profile(name="Alex", role="owner", notes="Builder")
     p2 = reg.register_person_profile(name="Sam", role="friend", notes="Designer")
@@ -211,7 +211,8 @@ def test_voice_worker_catalog_and_voice_resolution():
 
 
 def test_person_overlay_object_detector_and_snapshot():
-    import cv2
+    np = pytest.importorskip("numpy")
+    cv2 = pytest.importorskip("cv2")
     from jaeger_droid.person_overlay import COCO_CLASSES, PersonOverlay
 
     assert len(COCO_CLASSES) == 80

@@ -543,6 +543,7 @@ def test_ssh_backend_background_posix_windows_and_timeout_guidance(tmp_path: Pat
 
 
 def test_shell_and_execute_code_strip_inherited_pythonhome(tmp_path: Path, monkeypatch) -> None:
+    import sys
     from jaeger_authority import PolicyEngine, UnconfinedSandbox
     from jaeger_tools.builtins import register_builtin_tools
 
@@ -558,7 +559,8 @@ def test_shell_and_execute_code_strip_inherited_pythonhome(tmp_path: Path, monke
     assert r_exec.ok, f"execute_code failed: {r_exec.error} | {r_exec.output}"
     assert "ok None" in r_exec.output
 
-    r_sh = reg.execute("shell", {"command": "/usr/bin/python3 -c \"import os; print('sh_ok', os.environ.get('PYTHONHOME'))\""})
+    py_bin = "python" if sys.platform == "win32" else ("/usr/bin/python3" if Path("/usr/bin/python3").exists() else sys.executable)
+    r_sh = reg.execute("shell", {"command": f"{py_bin} -c \"import os; print('sh_ok', os.environ.get('PYTHONHOME'))\""})
     assert r_sh.ok, f"shell failed: {r_sh.error} | {r_sh.output}"
     assert "sh_ok None" in r_sh.output
 

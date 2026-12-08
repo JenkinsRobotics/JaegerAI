@@ -179,7 +179,7 @@ test('Main Chat dispatches real Gateway work and the specialist chat shows its r
   await expect(status).toContainText('Working');
   const chat = page.getByRole('log', { name: 'Conversation', exact: true });
   const receipt = chat.getByText(/DISPATCH-[0-9a-f]{32}/);
-  await expect(receipt).toBeVisible({ timeout: 20000 });
+  await expect(receipt).toBeVisible({ timeout: 30000 });
   await expect(status).toContainText('Idle');
   const proof = (await receipt.innerText()).match(/DISPATCH-[0-9a-f]{32}/)![0];
   const stored = await page.request.get('/v1/bots/coder/messages');

@@ -106,8 +106,8 @@ export function AppShell({ id, brand, sections, current, onSelect, tools, settin
   const menuTrigger = useRef<HTMLButtonElement | null>(null);
   const stay = () => window.clearTimeout(leaving.current);
   const close = () => { stay(); setPeek(null); };
-  const peekIn = (section: string) => { stay(); if (!docked && !menu) setPeek(section); };
-  const peekOut = () => { stay(); leaving.current = window.setTimeout(() => setPeek(null), 220); };   // time to cross from the button to the panel
+  const peekIn = (section: string) => { stay(); if (!docked && !narrow && !menu) setPeek(section); };
+  const peekOut = () => { stay(); if (!narrow) leaving.current = window.setTimeout(() => setPeek(null), 400); };   // time to cross from the button to the panel
   useEffect(() => {                                       // a press anywhere else shuts a floating panel
     if (!peek && !menu) return;
     const away = (e: PointerEvent) => {
@@ -204,7 +204,7 @@ export function AppShell({ id, brand, sections, current, onSelect, tools, settin
         </span>
       </header> : null}
       {docked ? <aside className="nx-dock" aria-label="Section pages">{panel(sections.find(s => s.id === active), false)}</aside> : null}
-      {!docked && peek ? <div className="nx-fly" role="group" aria-label="Section pages" onMouseEnter={stay} onMouseLeave={peekOut}>{panel(sections.find(s => s.id === peek), true)}</div> : null}
+      {!docked && peek ? <div className="nx-fly" role="group" aria-label="Section pages" onMouseEnter={stay} onMouseLeave={() => { if (!narrow) peekOut(); }}>{panel(sections.find(s => s.id === peek), true)}</div> : null}
       {menus?.filter(m => m.id === menu).map(m => <div key={m.id} className="nx-pop" role="dialog" aria-label={m.label}>{m.content(() => setMenu(null))}</div>)}
       {header?.newMenu && menu === NEW ? <div className="nx-pop nx-pop-top" role="dialog" aria-label={header.newLabel ?? 'New'}>{header.newMenu(() => setMenu(null))}</div> : null}
       <main className="nx-main">{children}</main>

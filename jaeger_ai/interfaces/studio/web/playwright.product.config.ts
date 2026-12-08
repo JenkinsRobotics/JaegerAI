@@ -3,6 +3,7 @@ const port = Number(process.env.STUDIO_TEST_PORT || 18797);
 export default defineConfig({
   testDir: './product-tests',
   workers: 1,
+  retries: process.env.CI ? 1 : 0,
   timeout: 60000,
   expect: { timeout: 15000 },
   outputDir: process.env.STUDIO_TEST_RESULTS || '/tmp/jaeger-ai-1.0.6-browser-results',

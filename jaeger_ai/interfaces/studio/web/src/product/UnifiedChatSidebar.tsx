@@ -40,7 +40,7 @@ export function formatAgentDisplayName(aiName?: string, unitId?: string, fallbac
   const ai = String(aiName || "").trim();
   const unit = String(unitId || "").trim();
   if (!ai && !unit) return fallback;
-  if (!unit) return ai;
+  if (!unit) return ai.toLowerCase() === "jaeger" ? fallback : ai;
   if (!ai) return unit;
   return ai.toLowerCase().includes(unit.toLowerCase()) ? ai : `${unit} ${ai}`;
 }

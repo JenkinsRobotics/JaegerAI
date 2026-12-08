@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.0.7-0A84FF?style=for-the-badge" alt="Version 1.0.7">
+  <img src="https://img.shields.io/badge/version-1.0.8-0A84FF?style=for-the-badge" alt="Version 1.0.8">
   <img src="https://img.shields.io/badge/license-Apache--2.0-2EA44F?style=for-the-badge" alt="Apache-2.0">
   <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-5B8DEF?style=for-the-badge" alt="macOS | Linux | Windows">
   <img src="https://img.shields.io/badge/python-3.11--3.12-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.11-3.12">
@@ -15,17 +15,18 @@
 
 ---
 
-## Version 1.0.7
+## Version 1.0.8
 
-Jaeger AI 1.0.7 builds on the Jaeger Agent 1.6.1 UI foundation with
-JaegerAI's single Gateway authority, unified Live Office (**3D**, **Pixel (3D)**,
-**Sprite Floor (2D)**, and **Illustrated** views), Studio migration parity
-(avatar action forwarding, Spelling Coach, multi-look character cards, chat
-checkpoints/pins, and staged image attachments), durable autonomy with verified
-work plans and completion receipts, and an owner-controlled private profile.
+Jaeger AI 1.0.8 pairs the Studio 1.6.1 shell and unified Live Office with full
+donor-ecosystem agent parity: cache-stable prompt caching (Anthropic
+`cache_control` + OpenAI `prompt_cache_key`), LLM-backed `ContextGuard`
+compaction, auto-loaded workspace `AGENTS.md`/`JAEGER.md`/`CLAUDE.md` rules,
+`@file` mentions, shadow-git turn checkpoints with `/diff`, `/rewind`, `/fork`,
+`/compress`, `/export`, and per-session `/plan`/`/build` modes, user lifecycle
+shell hooks, glob deny rules, native MCP OAuth 2.1 + Resources/Prompts/Pagination,
+and isolated Coder git worktrees verified across macOS, Linux, and Windows.
 See the [Studio architecture & launch notes](jaeger_ai/interfaces/studio/README.md),
-[1.0.5→1.0.7 migration parity checklist](dev/docs/MIGRATION_1.0.5_TO_1.0.7.md),
-and [autonomy roadmap](docs/autonomy-roadmap.md).
+[CHANGELOG](CHANGELOG.md), and [autonomy roadmap](docs/autonomy-roadmap.md).
 
 ## What is JaegerAI?
 
@@ -61,7 +62,7 @@ Choose the track that fits you best:
 
 **Jaeger Core** is the lightweight, portable edition. It gives you the full Gateway, chat, memory, model manager, and WebUI with **no Node.js, MLX, or native Mac tooling required** (only Python 3.11 or 3.12).
 
-1. Download **`jaeger-core-1.0.7.zip`** from [GitHub Releases](https://github.com/JenkinsRobotics/JaegerAI/releases/latest) and extract it.
+1. Download **`jaeger-core-1.0.8.zip`** from [GitHub Releases](https://github.com/JenkinsRobotics/JaegerAI/releases/latest) and extract it.
 2. Run the one-line installer for your system:
 
 | Platform | Install Command |

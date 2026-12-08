@@ -18,7 +18,10 @@ import re
 import time
 from typing import Any, Callable
 
-import numpy as np
+try:
+    import numpy as np
+except ImportError:  # pragma: no cover — optional on headless / Portable Core installs
+    np = None  # type: ignore[assignment]
 
 ACT_LOCAL = 1
 ABSTAIN_OR_ESCALATE = 0
@@ -298,12 +301,12 @@ class ElapsedTimePresenceTracker:
             self._states[name] = st
         else:
             self._decay(st, t)
-        charge = float(np.clip(confidence, 0.0, 1.0))
-        st.level = float(np.clip(st.level + (1.0 - st.level) * charge * 0.75, 0.0, 1.0))
+        charge = max(0.0, min(1.0, float(confidence)))
+        st.level = max(0.0, min(1.0, float(st.level + (1.0 - st.level) * charge * 0.75)))
         st.last_modality = modality
         if gaze is not None:
-            st.gaze_x = 0.6 * st.gaze_x + 0.4 * float(np.clip(gaze[0], -1.0, 1.0))
-            st.gaze_y = 0.6 * st.gaze_y + 0.4 * float(np.clip(gaze[1], -1.0, 1.0))
+            st.gaze_x = 0.6 * st.gaze_x + 0.4 * max(-1.0, min(1.0, float(gaze[0])))
+            st.gaze_y = 0.6 * st.gaze_y + 0.4 * max(-1.0, min(1.0, float(gaze[1])))
         return round(st.level, 4)
 
     def active_people(self, now: float | None = None) -> list[dict[str, Any]]:
