@@ -34,6 +34,7 @@ from .remote_exec import (
     ssh_setup_hint,
 )
 from .diagnostics import Diagnostic, DiagnosticReport, diagnose_file
+from .worktree import WorktreeInfo, WorktreeManager
 from .editors import (
     ApplyPatchEditor,
     EditEngine,
@@ -102,6 +103,8 @@ __all__ = [
     "ToolRouter",
     "ToolSpec",
     "ToolVisibility",
+    "WorktreeInfo",
+    "WorktreeManager",
     "arg_coercion",
     "build_repo_map",
     "builtins",

@@ -72,8 +72,20 @@ class BrowserWorkerManager:
             if worker.is_file() and node_bin.is_file():
                 return ("steel-bundle", [str(node_bin), str(worker)], {}, bundle)
 
-        # 2. Standalone Playwright worker using repo/system Node + Playwright
-        node_sys = shutil.which("node") or ("/opt/homebrew/bin/node" if Path("/opt/homebrew/bin/node").is_file() else "")
+        # 2. Standalone Playwright worker using repo/system Node + Playwright (Win/Mac/Linux)
+        node_sys = shutil.which("node") or next(
+            (
+                str(c)
+                for c in (
+                    Path("/opt/homebrew/bin/node"),
+                    Path("/usr/local/bin/node"),
+                    Path("/usr/bin/node"),
+                    Path("C:/Program Files/nodejs/node.exe"),
+                )
+                if c.is_file()
+            ),
+            "",
+        )
         if not node_sys:
             return None
         repo_candidates = [

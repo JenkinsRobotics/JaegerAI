@@ -26,6 +26,7 @@ from .coordinator import RunCoordinator
 from .droid_voice import detect_voice_intent, transcribe_clip
 from .modules import ModuleToggleRegistry
 from .store import MAIN_CHAT_SESSION_ID, GatewayStore, RequestConflictError
+from .routes_mcp_and_bots import register_mcp_and_bot_routes
 from .stream import SessionEventHub, format_sse
 from .tool_workspace import SourceConflict, ToolWorkspace
 from . import work_review
@@ -1316,35 +1317,6 @@ def create_gateway_app(
         ok = await asyncio.to_thread(permission_rule_deleter, rid)
         return web.json_response({"ok": ok, "rule_id": rid}, status=200 if ok else 404)
 
-    async def list_bots_route(_request: web.Request) -> web.Response:
-        if bots_status_getter is None:
-            return web.json_response({"ok": True, "bots": [], "count": 0})
-        return web.json_response(await asyncio.to_thread(bots_status_getter))
-
-    async def get_bot_messages_route(request: web.Request) -> web.Response:
-        if bot_messages_getter is None:
-            return web.json_response({"ok": False, "error": "bot messages unavailable"}, status=501)
-        bot_id = request.match_info["bot_id"]
-        try:
-            limit = int(request.query.get("limit") or "80")
-        except ValueError:
-            limit = 80
-        res = await asyncio.to_thread(bot_messages_getter, bot_id, limit=limit)
-        return web.json_response(res, status=200 if res.get("ok") else 404)
-
-    async def send_bot_dm_route(request: web.Request) -> web.Response:
-        if not _is_owner_actor(request):
-            return web.json_response({"ok": False, "error": "Bot DMs require owner access."}, status=403)
-        if bot_dm_sender is None:
-            return web.json_response({"ok": False, "error": "bot dm unavailable"}, status=501)
-        bot_id = request.match_info["bot_id"]
-        try:
-            body = await request.json()
-        except Exception:  # noqa: BLE001
-            body = {}
-        res = await asyncio.to_thread(bot_dm_sender, bot_id, body if isinstance(body, Mapping) else {})
-        return web.json_response(res, status=200 if res.get("ok") else 400)
-
     async def list_artifacts_route(request: web.Request) -> web.Response:
         if not _is_owner_actor(request):
             return web.json_response({"ok": False, "error": "Artifacts require owner access."}, status=403)
@@ -2218,14 +2190,6 @@ def create_gateway_app(
     async def list_skills(_request: web.Request) -> web.Response:
         items = (await asyncio.to_thread(skills_provider)) if skills_provider is not None else []
         return web.json_response({"ok": True, "skills": items, "count": len(items)})
-
-    async def list_mcp_servers(_request: web.Request) -> web.Response:
-        items = (await asyncio.to_thread(mcp_provider)) if mcp_provider is not None else []
-        return web.json_response({"ok": True, "servers": items, "count": len(items), "presets": list_mcp_presets()})
-
-    async def get_mcp_presets(_request: web.Request) -> web.Response:
-        presets = list_mcp_presets()
-        return web.json_response({"ok": True, "presets": presets, "count": len(presets)})
 
     async def get_apple_home_status(_request: web.Request) -> web.Response:
         if apple_home_status_getter is None:
@@ -3461,34 +3425,6 @@ def create_gateway_app(
         prof = identity_store.upsert_character(overlay, activate=bool(body.get("activate", True)))
         return web.json_response({"ok": True, "identity": prof.to_dict()}, status=201)
 
-    async def upsert_mcp_server(request: web.Request) -> web.Response:
-        if mcp_upsert is None:
-            return web.json_response({"ok": False, "error": "mcp upsert unavailable"}, status=501)
-        body = await request.json()
-        try:
-            servers = await asyncio.to_thread(mcp_upsert, body, connect=bool(body.get("connect", False)))
-            return web.json_response({"ok": True, "servers": servers}, status=201)
-        except Exception as exc:  # noqa: BLE001
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
-
-    async def delete_mcp_server(request: web.Request) -> web.Response:
-        if mcp_delete is None:
-            return web.json_response({"ok": False, "error": "mcp delete unavailable"}, status=501)
-        try:
-            servers = await asyncio.to_thread(mcp_delete, request.match_info["name"])
-            return web.json_response({"ok": True, "servers": servers})
-        except Exception as exc:  # noqa: BLE001
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
-
-    async def reload_mcp_servers(_request: web.Request) -> web.Response:
-        if mcp_reload is None:
-            return web.json_response({"ok": False, "error": "mcp reload unavailable"}, status=501)
-        try:
-            servers = await asyncio.to_thread(mcp_reload)
-            return web.json_response({"ok": True, "servers": servers})
-        except Exception as exc:  # noqa: BLE001
-            return web.json_response({"ok": False, "error": str(exc)}, status=502)
-
     async def droid_status(_request: web.Request) -> web.Response:
         if droid_embodiment is None:
             return web.json_response({"ok": False, "error": "droid embodiment unavailable"}, status=501)
@@ -4301,9 +4237,17 @@ def create_gateway_app(
     app.router.add_post("/v1/approvals/{approval_id}/resolve", resolve_approval)
     app.router.add_get("/v1/permissions/rules", list_permission_rules)
     app.router.add_delete("/v1/permissions/rules/{rule_id}", delete_permission_rule)
-    app.router.add_get("/v1/bots", list_bots_route)
-    app.router.add_get("/v1/bots/{bot_id}/messages", get_bot_messages_route)
-    app.router.add_post("/v1/bots/{bot_id}/chat", send_bot_dm_route)
+    register_mcp_and_bot_routes(
+        app,
+        is_owner_actor=_is_owner_actor,
+        bots_status_getter=bots_status_getter,
+        bot_messages_getter=bot_messages_getter,
+        bot_dm_sender=bot_dm_sender,
+        mcp_provider=mcp_provider,
+        mcp_upsert=mcp_upsert,
+        mcp_delete=mcp_delete,
+        mcp_reload=mcp_reload,
+    )
     app.router.add_get("/v1/artifacts", list_artifacts_route)
     app.router.add_get("/v1/artifacts/file", get_artifact_file_route)
     app.router.add_get("/v1/tools", list_tools)
@@ -4383,11 +4327,6 @@ def create_gateway_app(
     app.router.add_get("/v1/onboarding/status", get_onboarding_status)
     app.router.add_post("/v1/onboarding/complete", post_onboarding_complete)
     app.router.add_get("/v1/skills", list_skills)
-    app.router.add_get("/v1/mcp/servers", list_mcp_servers)
-    app.router.add_get("/v1/mcp/presets", get_mcp_presets)
-    app.router.add_post("/v1/mcp/servers", upsert_mcp_server)
-    app.router.add_delete("/v1/mcp/servers/{name}", delete_mcp_server)
-    app.router.add_post("/v1/mcp/reload", reload_mcp_servers)
     app.router.add_get("/v1/integrations/apple-home/status", get_apple_home_status)
     app.router.add_post("/v1/integrations/apple-home/setup", post_apple_home_setup)
     app.router.add_get("/v1/agents/messages", get_agent_messages)

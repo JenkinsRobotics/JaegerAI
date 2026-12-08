@@ -276,6 +276,92 @@ def register_builtin_tools(
         tags=("patch", "diff", "edit"),
     ))
 
+    # 5b. Live multi-language code diagnostics (AST + pyright/ruff/tsc/swiftc/cargo/go vet)
+    def _code_diagnostics(args: Mapping[str, Any]) -> ToolResult:
+        from .diagnostics import diagnose_file
+
+        raw = str(args.get("path") or "").strip()
+        if not raw:
+            return ToolResult("code_diagnostics", False, error="path is required")
+        target = _safe_resolve(ws, raw, allow_outside_workspace=_full_access())
+        if not target.is_file():
+            return ToolResult("code_diagnostics", False, error=f"File not found: {raw}")
+        report = diagnose_file(target, workspace=ws)
+        payload = {
+            "ok": report.ok,
+            "path": str(target),
+            "engine": report.engine,
+            "elapsed_ms": round(report.elapsed_ms, 1),
+            "errors": [d.format_short() for d in report.diagnostics if d.severity == "error"],
+            "warnings": [d.format_short() for d in report.diagnostics if d.severity != "error"],
+        }
+        return ToolResult("code_diagnostics", True, output=json.dumps(payload, ensure_ascii=False))
+
+    _add(ToolSpec(
+        name="code_diagnostics",
+        description="Run live static/LSP diagnostics (Python AST, pyright, ruff, tsc, swiftc, cargo, go vet) on a source file.",
+        schema={
+            "type": "object",
+            "properties": {"path": {"type": "string", "description": "Path to source file to diagnose"}},
+            "required": ["path"],
+        },
+        handler=_code_diagnostics,
+        tier="read_only",
+        read_only=True,
+        tags=("diagnostics", "lint", "typecheck", "lsp", "code"),
+    ))
+
+    # 5c. Isolated external Git worktrees for Coder subagents (zero in-repo junk)
+    def _git_worktree(args: Mapping[str, Any]) -> ToolResult:
+        from .worktree import WorktreeManager
+
+        action = str(args.get("action") or "list").strip().lower()
+        raw_repo = str(args.get("repo_path") or "").strip()
+        repo = _safe_resolve(ws, raw_repo, allow_outside_workspace=_full_access()) if raw_repo else ws
+        mgr = WorktreeManager()
+        if action == "list":
+            return ToolResult("git_worktree", True, output=json.dumps({"worktrees": mgr.list_worktrees(repo)}, ensure_ascii=False))
+        if action == "create":
+            info = mgr.create(
+                repo,
+                task_name=str(args.get("task_name") or args.get("name") or "task"),
+                base_ref=str(args.get("base_ref") or "HEAD"),
+            )
+            return ToolResult("git_worktree", True, output=json.dumps(info.to_dict(), ensure_ascii=False))
+        if action == "diff":
+            wt_raw = str(args.get("worktree_path") or args.get("path") or "").strip()
+            if not wt_raw:
+                return ToolResult("git_worktree", False, error="worktree_path is required for diff")
+            return ToolResult("git_worktree", True, output=json.dumps(mgr.diff(Path(wt_raw)), ensure_ascii=False))
+        if action == "remove":
+            wt_raw = str(args.get("worktree_path") or args.get("path") or "").strip()
+            if not wt_raw:
+                return ToolResult("git_worktree", False, error="worktree_path is required for remove")
+            res = mgr.remove(repo, Path(wt_raw), delete_branch=bool(args.get("delete_branch", False)))
+            return ToolResult("git_worktree", True, output=json.dumps(res, ensure_ascii=False))
+        return ToolResult("git_worktree", False, error=f"Unsupported git_worktree action: {action!r} (use create, list, diff, or remove)")
+
+    _add(ToolSpec(
+        name="git_worktree",
+        description="Create, list, diff, or remove an isolated external git worktree (~/.cache/jaeger/worktrees) so code edits never dirty the primary checkout.",
+        schema={
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["create", "list", "diff", "remove"]},
+                "repo_path": {"type": "string", "description": "Optional git repository path (defaults to workspace)"},
+                "task_name": {"type": "string", "description": "Short task slug for branch naming on create"},
+                "base_ref": {"type": "string", "description": "Base git ref (default HEAD)"},
+                "worktree_path": {"type": "string", "description": "Target worktree path for diff/remove"},
+                "delete_branch": {"type": "boolean", "description": "Also delete the temporary jaeger/wt-* branch on remove"},
+            },
+            "required": ["action"],
+        },
+        handler=_git_worktree,
+        tier="write_local",
+        read_only=False,
+        tags=("git", "worktree", "isolation", "coder", "branch"),
+    ))
+
     # 6. glob + search_files + repo_map
     def _glob(args: Mapping[str, Any]) -> ToolResult:
         pat = str(args.get("pattern") or "*").strip()

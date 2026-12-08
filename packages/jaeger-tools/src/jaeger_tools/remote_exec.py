@@ -20,6 +20,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import uuid
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -904,8 +905,13 @@ class LocalSubprocessBackend:
             if k not in ("PYTHONHOME", "__PYVENV_LAUNCHER__")
         }
         env["PYTHONDONTWRITEBYTECODE"] = "1"
+        if sys.platform == "win32":
+            ps = shutil.which("pwsh") or shutil.which("powershell")
+            local_argv = [ps, "-NoProfile", "-Command", command] if ps else ["cmd", "/c", command]
+        else:
+            local_argv = ["/bin/sh", "-c", command]
         proc = subprocess.run(
-            ["/bin/sh", "-c", command],
+            local_argv,
             cwd=str(self._workspace),
             capture_output=True,
             text=True,

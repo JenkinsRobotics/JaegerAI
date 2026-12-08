@@ -82,6 +82,38 @@ jobs:
           junk="$(git status --porcelain --ignored | grep -E '__pycache__|\.pytest_cache|\.jaeger_ai|\.jaeger_agent|jaeger_ai/interfaces/ui/dist' || true)"
           if [ -n "$junk" ]; then echo "$junk"; exit 1; fi
 
+  cross-platform-core:
+    name: Cross-Platform Core (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install core runtime and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "aiohttp>=3.10" "httpx>=0.27" "mcp>=1.0" "pydantic>=2.7" "pyyaml>=6.0" pytest pytest-asyncio
+      - name: Verify cross-platform installer dry-run and core tool/hygiene suites
+        shell: bash
+        run: |
+          SEP=":"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then SEP=";"; fi
+          STANDALONE_SRC="packages/jaeger-contracts/src${SEP}packages/jaeger-models/src${SEP}packages/jaeger-tools/src${SEP}packages/jaeger-loop/src${SEP}packages/jaeger-memory/src${SEP}packages/jaeger-authority/src${SEP}packages/jaeger-orchestration/src${SEP}packages/jaeger-reliability/src${SEP}packages/jaeger-events/src${SEP}packages/jaeger-gateway/src${SEP}packages/jaeger-mcp/src${SEP}packages/jaeger-skills/src${SEP}packages/jaeger-cognition/src${SEP}packages/jaeger-checkpoints/src${SEP}packages/jaeger-lsp/src${SEP}."
+          PYTHONPATH="${STANDALONE_SRC}" python -B -m pytest -q --no-header -p no:cacheprovider \
+            packages/jaeger-contracts/tests \
+            packages/jaeger-tools/tests \
+            packages/jaeger-loop/tests \
+            packages/jaeger-reliability/tests \
+            dev/tests/test_package_layering.py \
+            dev/tests/test_personal_data_hygiene.py \
+            dev/tests/test_cross_platform_install.py
+
   frontend:
     name: Frontend (@jaeger/ui-* & External Build)
     runs-on: ubuntu-latest

@@ -9,32 +9,32 @@ from jaeger_gateway.store import GatewayStore
 
 def test_heuristic_checkpoints_filter_noise_and_group_projects():
     msgs = [
-        {"id": 10, "role": "user", "content": "Kick off the Egypt 2026 NAS sha256 verification against my manifest", "created_at": 1000.0},
+        {"id": 10, "role": "user", "content": "Kick off the NAS sha256 verification against my backup manifest", "created_at": 1000.0},
         {"id": 11, "role": "user", "content": "hows it going", "created_at": 1050.0},
         {"id": 12, "role": "user", "content": "]", "created_at": 1060.0},
         {"id": 13, "role": "user", "content": "[SCHEDULED JOB FIRED NOW — job_id=abc] Check NAS", "created_at": 1070.0},
         {"id": 14, "role": "user", "content": "Now let's organize my Apple Reminders and Life OS notes using PARA", "created_at": 1200.0},
         {"id": 15, "role": "user", "content": "ok", "created_at": 1210.0},
-        {"id": 16, "role": "user", "content": "Design ARES autonomous reasoning identity for Jenkins Robotics lore", "created_at": 1400.0},
+        {"id": 16, "role": "user", "content": "Design creative worldbuilding storyboard and spatial lore map", "created_at": 1400.0},
         {"id": 17, "role": "user", "content": "What time is it?", "created_at": 1450.0},
     ]
     res = build_heuristic_checkpoints(msgs)
     cps = res["checkpoints"]
     assert len(cps) == 3
     assert [c["message_id"] for c in cps] == [10, 14, 16]
-    assert cps[0]["project"] == "Egypt 2026 / NAS"
-    assert cps[1]["project"] == "Life OS & Apple Apps"
-    assert cps[2]["project"] == "ARES & Worldbuilding"
-    assert res["active_project"] == "ARES & Worldbuilding"
+    assert cps[0]["project"] == "Storage & Backups"
+    assert cps[1]["project"] == "Life OS & Productivity"
+    assert cps[2]["project"] == "Creative & Worldbuilding"
+    assert res["active_project"] == "Creative & Worldbuilding"
 
 
 def test_merge_ai_checkpoints_preserves_pinned_and_rejects_unknown_ids():
     fallback = {
-        "active_project": "Egypt 2026 / NAS",
-        "checkpoints": [{"id": "cp_10", "message_id": 10, "title": "NAS Verify", "project": "Egypt 2026 / NAS", "summary": "", "turns": 2, "pinned": False, "auto": True}],
+        "active_project": "Storage & Backups",
+        "checkpoints": [{"id": "cp_10", "message_id": 10, "title": "NAS Verify", "project": "Storage & Backups", "summary": "", "turns": 2, "pinned": False, "auto": True}],
     }
-    pinned = [{"id": "cp_99", "message_id": 99, "title": "My Kept Milestone", "project": "ARES", "summary": "Keep forever", "turns": 1, "pinned": True, "auto": False}]
-    raw = '{"active_project":"Avatar & UI","checkpoints":[{"message_id":10,"project":"NAS","title":"Egypt Backup Check","summary":"Verified hashes","turns":3},{"message_id":99999,"project":"Fake","title":"Hallucinated","summary":"","turns":1}]}'
+    pinned = [{"id": "cp_99", "message_id": 99, "title": "My Kept Milestone", "project": "Creative & Worldbuilding", "summary": "Keep forever", "turns": 1, "pinned": True, "auto": False}]
+    raw = '{"active_project":"Avatar & UI","checkpoints":[{"message_id":10,"project":"NAS","title":"Backup Check","summary":"Verified hashes","turns":3},{"message_id":99999,"project":"Fake","title":"Hallucinated","summary":"","turns":1}]}'
     merged = merge_ai_checkpoints(raw, valid_message_ids={10, 14}, fallback=fallback, existing_pinned=pinned)
     ids = [c["message_id"] for c in merged["checkpoints"]]
     assert 10 in ids
@@ -46,7 +46,7 @@ def test_merge_ai_checkpoints_preserves_pinned_and_rejects_unknown_ids():
 def test_store_checkpoints_persist_and_toggle_pin(tmp_path):
     store = GatewayStore(tmp_path / "gw.sqlite3")
     sid = store.main_chat_session()["session_id"]
-    m1 = store.append_message(sid, "user", "Start Egypt 2026 NAS sha256 manifest backup verification")
+    m1 = store.append_message(sid, "user", "Start NAS sha256 manifest backup verification")
     store.append_message(sid, "assistant", "Started verification.")
     m2 = store.append_message(sid, "user", "Build Pill-Bot avatar LED HUD clock display for Jaeger Nexus UI")
     store.append_message(sid, "assistant", "Building HUD.")
@@ -56,10 +56,10 @@ def test_store_checkpoints_persist_and_toggle_pin(tmp_path):
     assert len(initial["checkpoints"]) == 2
     assert initial["active_project"] == "Avatar & Nexus UI"
 
-    pinned = store.toggle_checkpoint_pin(sid, message_id=m1, title="Egypt Backup Pin")
+    pinned = store.toggle_checkpoint_pin(sid, message_id=m1, title="Backup Pin")
     by_id = {c["message_id"]: c for c in pinned["checkpoints"]}
     assert by_id[m1]["pinned"] is True
-    assert by_id[m1]["title"] == "Egypt Backup Pin"
+    assert by_id[m1]["title"] == "Backup Pin"
 
     # Saving new auto checkpoints must NEVER drop pinned ones
     saved = store.save_session_checkpoints(

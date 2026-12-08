@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
@@ -227,7 +229,11 @@ class ToolRegistry:
                     or self._workspace in cand.parents
                 ):
                     run_cwd = cand
-            argv: list[str] = ["/bin/sh", "-c", cmd]
+            if sys.platform == "win32":
+                ps = shutil.which("pwsh") or shutil.which("powershell")
+                argv: list[str] = [ps, "-NoProfile", "-Command", cmd] if ps else ["cmd", "/c", cmd]
+            else:
+                argv = ["/bin/sh", "-c", cmd]
             if self._sandbox is not None and not unsandboxed:
                 profile = SandboxProfile(workspace=run_cwd, allow_network=allow_network)
                 spec = self._sandbox.prepare(argv, profile)

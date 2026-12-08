@@ -32,12 +32,12 @@ _STOPWORDS = frozenset({
 
 # High-signal project/workstream detectors (ordered specific -> general).
 _PROJECT_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("Egypt 2026 / NAS", re.compile(r"\b(?:egypt|nas|unas|sha256|manifest|personal-drive|backup)\b", re.I)),
+    ("Storage & Backups", re.compile(r"\b(?:nas|sha256|manifest|backup|storage|archive|checksum)\b", re.I)),
     ("Mail & Inbox Triage", re.compile(r"\b(?:mail|mailbox|mailboxes|inbox|email|yahoo|gmail|triage)\b", re.I)),
-    ("Life OS & Apple Apps", re.compile(r"\b(?:life\s*os|reminders?|apple\s*notes?|para|maslow|dock|calendar)\b", re.I)),
-    ("ARES & Worldbuilding", re.compile(r"\b(?:ares|jenkins\s*robotics|annanaki|annunaki|lore|world\s*map|spacial|spatial|channels?)\b", re.I)),
+    ("Life OS & Productivity", re.compile(r"\b(?:life\s*os|reminders?|apple\s*notes?|para|maslow|dock|calendar)\b", re.I)),
+    ("Creative & Worldbuilding", re.compile(r"\b(?:worldbuilding|lore|world\s*map|storyboard|spatial|channels?)\b", re.I)),
     ("Avatar & Nexus UI", re.compile(r"\b(?:avatar|pill-?bot|visor|blender|vrm|vita|sidebar|spell|composer|webui|nexus|hud|clock)\b", re.I)),
-    ("Jaeger Platform", re.compile(r"\b(?:jaeger|gateway|sqlite|commit|release|version|droid|jp01|cognition|memory|tool|skill|plugin|homeclaw)\b", re.I)),
+    ("Jaeger Platform", re.compile(r"\b(?:jaeger|gateway|sqlite|commit|release|version|droid|cognition|memory|tool|skill|plugin|homeclaw)\b", re.I)),
 )
 
 

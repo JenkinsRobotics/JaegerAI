@@ -197,10 +197,25 @@ class MinecraftEmbodiment:
             return MINEFLAYER_DIR
         return None
 
+    @staticmethod
+    def _find_node() -> str:
+        found = shutil.which("node")
+        if found:
+            return found
+        for cand in (
+            Path("/opt/homebrew/bin/node"),
+            Path("/usr/local/bin/node"),
+            Path("/usr/bin/node"),
+            Path("C:/Program Files/nodejs/node.exe"),
+        ):
+            if cand.is_file():
+                return str(cand)
+        return ""
+
     def bridge_info(self) -> dict[str, Any]:
         runtime_dir = self._resolve_runtime_dir()
         entry = (runtime_dir / "index.js") if runtime_dir else (MINEFLAYER_DIR / "index.js")
-        node_bin = shutil.which("node") or ("/opt/homebrew/bin/node" if Path("/opt/homebrew/bin/node").is_file() else "")
+        node_bin = self._find_node()
         return {
             "mineflayer_dir": str(runtime_dir or MINEFLAYER_DIR),
             "bridge_present": entry.is_file(),
@@ -243,7 +258,7 @@ class MinecraftEmbodiment:
         if _tcp_open(self._bridge_host, self._bridge_port, timeout=0.2):
             return True
         runtime_dir = self._resolve_runtime_dir()
-        node_bin = shutil.which("node") or ("/opt/homebrew/bin/node" if Path("/opt/homebrew/bin/node").is_file() else "")
+        node_bin = self._find_node()
         if runtime_dir is None or not node_bin:
             return False
         with self._lock:
