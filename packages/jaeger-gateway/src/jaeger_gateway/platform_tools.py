@@ -241,20 +241,25 @@ def register_platform_tools(self) -> None:
     )
     _reg(
         "mcp_manage",
-        "Inspect, register, update, reload, or remove MCP servers safely through the Gateway's managed MCP store "
-        "(never edit ~/.jaeger/mcp_servers.json directly with file or shell tools).",
+        "Inspect, register, update, reload, remove, or OAuth 2.1-authenticate MCP servers safely through the Gateway's managed MCP store "
+        "(never edit ~/.jaeger/mcp_servers.json directly, never hand-roll /tmp OAuth scripts, and never store OAuth tokens in memory_remember). "
+        "Use action='oauth_start' to initiate native browser PKCE OAuth (discovers .well-known metadata, registers client, opens browser, captures loopback callback, saves token securely, and hot-reloads MCP), "
+        "action='oauth_status' to check pending flow or token expiry, and action='oauth_refresh' to renew an expired token.",
         {
             "type": "object",
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["status", "presets", "upsert", "reload", "delete"],
+                    "enum": ["status", "presets", "upsert", "reload", "delete", "oauth_start", "oauth_status", "oauth_refresh"],
                     "default": "status",
                 },
-                "name": {"type": "string", "description": "Server name (required for upsert/delete unless preset is set)"},
+                "name": {"type": "string", "description": "Server name (required for upsert/delete/oauth_start/oauth_refresh unless preset is set)"},
                 "preset": {"type": "string", "description": "Optional built-in preset id"},
                 "transport": {"type": "string", "enum": ["stdio", "streamable_http", "sse"]},
-                "url": {"type": "string"},
+                "url": {"type": "string", "description": "Remote MCP server URL (e.g. https://api.monarch.com/mcp)"},
+                "scope": {"type": "string", "description": "Optional OAuth scope string for oauth_start (e.g. 'mcp:read mcp:write')"},
+                "flow_id": {"type": "string", "description": "Optional flow_id returned by oauth_start for oauth_status"},
+                "open_browser": {"type": "boolean", "default": True, "description": "Open system browser automatically on oauth_start"},
                 "command": {"type": "string"},
                 "args": {"type": "array", "items": {"type": "string"}},
                 "headers": {"type": "object"},

@@ -253,9 +253,16 @@ def remove_mcp_server_config(config_path: Path, name: str) -> list[MCPServerConf
 class LiveMCPManager:
     """Manages live MCP client sessions, schema budgets, health probes, and tool calls."""
 
-    def __init__(self, configs: Sequence[MCPServerConfig] = (), *, image_dir: Path | None = None) -> None:
+    def __init__(
+        self,
+        configs: Sequence[MCPServerConfig] = (),
+        *,
+        image_dir: Path | None = None,
+        oauth_manager: Any | None = None,
+    ) -> None:
         self._configs: dict[str, MCPServerConfig] = {c.name: c for c in configs if c.enabled}
         self._image_dir: Path | None = Path(image_dir).expanduser().resolve() if image_dir is not None else None
+        self._oauth = oauth_manager
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
@@ -287,6 +294,18 @@ class LiveMCPManager:
         from mcp.client.stdio import stdio_client
 
         stack = AsyncExitStack()
+        effective_headers = dict(cfg.headers)
+        oauth_secrets: set[str] = set()
+        if self._oauth is not None and cfg.transport in ("streamable_http", "sse"):
+            try:
+                tok = self._oauth.ensure_valid_token(cfg.name)
+                if tok is not None and tok.access_token:
+                    effective_headers["Authorization"] = f"{tok.token_type or 'Bearer'} {tok.access_token}"
+                    oauth_secrets.add(tok.access_token)
+                    if tok.refresh_token:
+                        oauth_secrets.add(tok.refresh_token)
+            except Exception:  # noqa: BLE001
+                pass
         try:
             if cfg.transport == "stdio":
                 cmd = cfg.command
@@ -300,13 +319,13 @@ class LiveMCPManager:
                 from mcp.client.streamable_http import streamablehttp_client
 
                 read, write, _ = await stack.enter_async_context(
-                    streamablehttp_client(cfg.url, headers=dict(cfg.headers) or None)
+                    streamablehttp_client(cfg.url, headers=effective_headers or None)
                 )
             elif cfg.transport == "sse":
                 from mcp.client.sse import sse_client
 
                 read, write = await stack.enter_async_context(
-                    sse_client(cfg.url, headers=dict(cfg.headers) or None)
+                    sse_client(cfg.url, headers=effective_headers or None)
                 )
             else:
                 raise ValueError(f"Unsupported MCP transport: {cfg.transport!r}")
@@ -341,7 +360,7 @@ class LiveMCPManager:
                 await stack.aclose()
             except BaseException:  # noqa: BLE001 — anyio cancel-scope teardown after HTTP/transport failure
                 pass
-            known_secrets = {v for v in cfg.headers.values() if v} | {v for v in cfg.env.values() if v}
+            known_secrets = {v for v in effective_headers.values() if v} | {v for v in cfg.env.values() if v} | oauth_secrets
             err_msg = self._format_connect_error(exc, known_secrets)
             self._health[cfg.name] = MCPServerHealth(
                 name=cfg.name,
@@ -376,7 +395,8 @@ class LiveMCPManager:
             except BaseException as exc:  # noqa: BLE001
                 if isinstance(exc, (KeyboardInterrupt, SystemExit)):
                     raise
-                known_secrets = {v for v in cfg.headers.values() if v} | {v for v in cfg.env.values() if v}
+                oauth_sec = self._oauth.store.known_secrets() if self._oauth is not None else set()
+                known_secrets = {v for v in cfg.headers.values() if v} | {v for v in cfg.env.values() if v} | oauth_sec
                 self._health[cfg.name] = MCPServerHealth(
                     name=cfg.name,
                     transport=cfg.transport,
@@ -417,9 +437,40 @@ class LiveMCPManager:
 
         timeout = cfg.timeout_s if cfg else 30.0
         try:
-            return self._run(_invoke(), timeout=timeout)
+            result = self._run(_invoke(), timeout=timeout)
         except Exception as exc:  # noqa: BLE001
-            return {"ok": False, "error": redact_secrets(str(exc), known_secrets)}
+            result = {"ok": False, "error": redact_secrets(str(exc), known_secrets)}
+
+        # Transparent 1-shot OAuth refresh + reconnect on expired/401 token errors
+        err_low = str(result.get("error") or "").lower()
+        if (
+            not result.get("ok")
+            and self._oauth is not None
+            and cfg is not None
+            and cfg.transport in ("streamable_http", "sse")
+            and any(k in err_low for k in ("401", "unauthorized", "expired", "invalid_token", "invalid token"))
+        ):
+            try:
+                refreshed = self._oauth.ensure_valid_token(server_name, force_refresh=True)
+                if refreshed is not None and refreshed.access_token:
+                    known_secrets.add(refreshed.access_token)
+                    self._run(self._reconnect_one(cfg), timeout=cfg.timeout_s + 5.0)
+                    session = self._sessions.get(server_name)
+                    if session is not None:
+                        result = self._run(_invoke(), timeout=timeout)
+            except Exception:  # noqa: BLE001
+                pass
+        return result
+
+    async def _reconnect_one(self, cfg: MCPServerConfig) -> list[dict[str, Any]]:
+        old_stack = self._stacks.pop(cfg.name, None)
+        self._sessions.pop(cfg.name, None)
+        if old_stack is not None:
+            try:
+                await old_stack.aclose()
+            except BaseException:  # noqa: BLE001
+                pass
+        return await self._connect_one(cfg)
 
     def register_into_registry(self, registry: Any) -> int:
         """Connect configured MCP servers and register every discovered tool into a ToolRegistry."""
@@ -458,7 +509,17 @@ class LiveMCPManager:
         return count
 
     def list_servers_health(self) -> list[dict[str, Any]]:
-        return [h.to_dict() for h in self._health.values()]
+        oauth_map = self._oauth.store.list_public() if self._oauth is not None else {}
+        out: list[dict[str, Any]] = []
+        for h in self._health.values():
+            row = h.to_dict()
+            cfg = self._configs.get(h.name)
+            if cfg is not None and cfg.url:
+                row["url"] = cfg.url
+            if h.name in oauth_map:
+                row["oauth"] = oauth_map[h.name]
+            out.append(row)
+        return out
 
     def reload(self, configs: Sequence[MCPServerConfig], *, registry: Any = None) -> list[dict[str, Any]]:
         """Hot-reload MCP connections & tools without restarting the host Gateway."""

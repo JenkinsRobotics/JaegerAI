@@ -86,6 +86,8 @@ from jaeger_loop import (
 )
 from jaeger_mcp import (
     LiveMCPManager,
+    MCPOAuthFlowManager,
+    MCPOAuthTokenStore,
     MCPServerConfig,
     build_preset_config,
     list_mcp_presets,
@@ -563,8 +565,16 @@ class ModularGatewayRuntime:
 
         self.cache_health = ConversationCacheMarkStore()
         self._mcp_config_path = self.state_dir / "mcp_servers.json"
+        self.mcp_oauth = MCPOAuthFlowManager(
+            MCPOAuthTokenStore(self.state_dir / "mcp_oauth_tokens.json"),
+            on_token_ready=self._on_mcp_oauth_token_ready,
+        )
         mcp_configs = load_mcp_server_configs(self._mcp_config_path)
-        self.mcp = LiveMCPManager(mcp_configs, image_dir=self.state_dir / "offload" / "mcp_images")
+        self.mcp = LiveMCPManager(
+            mcp_configs,
+            image_dir=self.state_dir / "offload" / "mcp_images",
+            oauth_manager=self.mcp_oauth,
+        )
         if mcp_configs and not portable_core:
             try:
                 self.mcp.register_into_registry(self.tools)
@@ -7060,7 +7070,10 @@ class ModularGatewayRuntime:
                 "in the current request, ask one concise clarifying question without calling tools. "
                 "Use minimum sufficient evidence: in a small scoped workspace, list/read the relevant files and run one "
                 "focused verification. Once the acceptance condition is met, stop; do not rerun alternate test frameworks, "
-                "probe unrelated input types, or search for hypothetical shadowing without evidence."
+                "probe unrelated input types, or search for hypothetical shadowing without evidence. "
+                "When the user says an action failed or you did it wrong, NEVER blindly repeat the exact same tool call or URL—inspect why it failed first. "
+                "For remote OAuth MCP servers, always use `mcp_manage(action='oauth_start' | 'oauth_refresh' | 'oauth_status')` instead of hand-rolling /tmp scripts or saving OAuth tokens in `memory_remember`. "
+                "When a capability was already verified in the immediately preceding turn, do not burn extra tool calls re-probing it."
                 "\nTask boundaries, indexing & Tailscale remote devices: Treat one-off constraints from earlier messages (such as 'no shell/git for this edit') as scoped ONLY to that specific task; "
                 "never carry temporary turn restrictions into unrelated later topics or claim shell/tools are 'off-limits this session'. Only E-Stop, approval gates, sandbox boundaries, and explicit standing owner rules persist. "
                 "Be action-first: when the owner asks you to index folders on this Mac (e.g. ~/Documents, ~/Desktop, ~/GitHub), call `index_workspace` and `search_workspace` directly instead of refusing. "
@@ -8534,7 +8547,68 @@ class ModularGatewayRuntime:
         self.mcp._configs = {c.name: c for c in configs if c.enabled}  # noqa: SLF001
         return self.mcp.list_servers_health()
 
+    def _on_mcp_oauth_token_ready(self, record: Any) -> None:
+        cfg = MCPServerConfig(
+            name=record.server_name,
+            transport="streamable_http",
+            url=record.mcp_url,
+            headers={"Authorization": f"{record.token_type or 'Bearer'} {record.access_token}"},
+            timeout_s=30.0,
+            enabled=True,
+        )
+        configs = save_mcp_server_config(self._mcp_config_path, cfg)
+        self.mcp.reload(configs, registry=self.tools)
+
+    def _mcp_oauth_start(self, body: Mapping[str, Any]) -> dict[str, Any]:
+        name = str(body.get("name") or "").strip()
+        url = str(body.get("url") or "").strip()
+        if name and not url:
+            existing = next((c for c in load_mcp_server_configs(self._mcp_config_path) if c.name == name), None)
+            if existing is not None and existing.url:
+                url = existing.url
+        if not name or not url:
+            return {"ok": False, "error": "Both 'name' and 'url' are required to start MCP OAuth."}
+        return self.mcp_oauth.start_flow(
+            server_name=name,
+            mcp_url=url,
+            scope=str(body.get("scope") or "").strip(),
+            client_id=str(body.get("client_id") or "").strip(),
+            client_secret=str(body.get("client_secret") or "").strip(),
+            client_name=f"{self.identity.get().ai_name or 'Jaeger AI'}",
+            open_browser=bool(body.get("open_browser", True)),
+        )
+
+    def _mcp_oauth_status(self, *, flow_id: str = "") -> dict[str, Any]:
+        if flow_id:
+            flow = self.mcp_oauth.get_flow_status(flow_id)
+            return {
+                "ok": flow is not None,
+                "flow": flow,
+                "tokens": self.mcp_oauth.store.list_public(),
+                "servers": self.mcp.list_servers_health(),
+            }
+        return {
+            "ok": True,
+            "flows": self.mcp_oauth.list_flows(),
+            "tokens": self.mcp_oauth.store.list_public(),
+            "servers": self.mcp.list_servers_health(),
+        }
+
+    def _mcp_oauth_refresh(self, name: str) -> dict[str, Any]:
+        clean = name.strip()
+        if not clean:
+            return {"ok": False, "error": "Server name is required for oauth_refresh."}
+        rec = self.mcp_oauth.ensure_valid_token(clean, force_refresh=True)
+        if rec is None:
+            return {"ok": False, "error": f"No OAuth credentials saved for '{clean}'. Run oauth_start first."}
+        return {
+            "ok": True,
+            "oauth": rec.to_public_dict(),
+            "servers": self.mcp.list_servers_health(),
+        }
+
     def _delete_mcp_server(self, name: str) -> list[dict[str, Any]]:
+        self.mcp_oauth.store.delete(name)
         configs = remove_mcp_server_config(self._mcp_config_path, name)
         return self.mcp.reload(configs, registry=self.tools)
 
@@ -8545,7 +8619,7 @@ class ModularGatewayRuntime:
     def _mcp_manage_tool(self, args: Mapping[str, Any]) -> dict[str, Any]:
         action = str(args.get("action") or "status").strip().lower()
         if action == "status":
-            return {"ok": True, "servers": self.mcp.list_servers_health()}
+            return {"ok": True, "servers": self.mcp.list_servers_health(), "oauth_tokens": self.mcp_oauth.store.list_public()}
         if action == "presets":
             from jaeger_mcp import list_mcp_presets
             return {"ok": True, "presets": list_mcp_presets()}
@@ -8560,6 +8634,12 @@ class ModularGatewayRuntime:
             connect = bool(args.get("connect", True))
             servers = self._upsert_mcp_server(args, connect=connect)
             return {"ok": True, "servers": servers}
+        if action == "oauth_start":
+            return self._mcp_oauth_start(args)
+        if action == "oauth_status":
+            return self._mcp_oauth_status(flow_id=str(args.get("flow_id") or "").strip())
+        if action == "oauth_refresh":
+            return self._mcp_oauth_refresh(str(args.get("name") or "").strip())
         return {"ok": False, "error": f"Unsupported mcp_manage action: {action!r}"}
 
     def _apple_home_status(self) -> dict[str, Any]:
@@ -9716,6 +9796,9 @@ class ModularGatewayRuntime:
             mcp_upsert=self._upsert_mcp_server,
             mcp_delete=self._delete_mcp_server,
             mcp_reload=self._reload_mcp_servers,
+            mcp_oauth_start=self._mcp_oauth_start,
+            mcp_oauth_status=self._mcp_oauth_status,
+            mcp_oauth_refresh=self._mcp_oauth_refresh,
             apple_home_status_getter=None if self.portable_core else self._apple_home_status,
             apple_home_setup_runner=None if self.portable_core else self._apple_home_setup,
             agent_bus_handler=self._agent_bus_http,
@@ -9767,6 +9850,8 @@ class ModularGatewayRuntime:
             self.pty.close_all()
         for manager in getattr(self, "_session_pty_managers", {}).values():
             manager.close_all()
+        if getattr(self, "mcp_oauth", None) is not None:
+            self.mcp_oauth.close()
         if getattr(self, "browser_manager", None) is not None:
             self.browser_manager.close()
         if getattr(self, "sysmon", None) is not None:

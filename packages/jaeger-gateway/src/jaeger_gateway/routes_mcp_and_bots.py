@@ -20,6 +20,9 @@ def register_mcp_and_bot_routes(
     mcp_upsert: Callable[..., list[dict[str, Any]]] | None = None,
     mcp_delete: Callable[[str], list[dict[str, Any]]] | None = None,
     mcp_reload: Callable[[], list[dict[str, Any]]] | None = None,
+    mcp_oauth_start: Callable[[Mapping[str, Any]], dict[str, Any]] | None = None,
+    mcp_oauth_status: Callable[..., dict[str, Any]] | None = None,
+    mcp_oauth_refresh: Callable[[str], dict[str, Any]] | None = None,
 ) -> None:
     """Register `/v1/bots*` and `/v1/mcp*` routes cleanly on the Gateway aiohttp app."""
 
@@ -88,6 +91,49 @@ def register_mcp_and_bot_routes(
         except Exception as exc:  # noqa: BLE001
             return web.json_response({"ok": False, "error": str(exc)}, status=502)
 
+    async def start_mcp_oauth(request: web.Request) -> web.Response:
+        if not is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "MCP OAuth requires owner access."}, status=403)
+        if mcp_oauth_start is None:
+            return web.json_response({"ok": False, "error": "mcp oauth unavailable"}, status=501)
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001
+            body = {}
+        try:
+            res = await asyncio.to_thread(mcp_oauth_start, body if isinstance(body, Mapping) else {})
+            return web.json_response(res, status=200 if res.get("ok") else 400)
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+    async def get_mcp_oauth_status(request: web.Request) -> web.Response:
+        if mcp_oauth_status is None:
+            return web.json_response({"ok": True, "flows": [], "tokens": {}})
+        flow_id = str(request.query.get("flow_id") or "").strip()
+        try:
+            res = await asyncio.to_thread(mcp_oauth_status, flow_id=flow_id)
+            return web.json_response(res)
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+    async def refresh_mcp_oauth(request: web.Request) -> web.Response:
+        if not is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "MCP OAuth refresh requires owner access."}, status=403)
+        if mcp_oauth_refresh is None:
+            return web.json_response({"ok": False, "error": "mcp oauth refresh unavailable"}, status=501)
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001
+            body = {}
+        name = str((body if isinstance(body, Mapping) else {}).get("name") or "").strip()
+        if not name:
+            return web.json_response({"ok": False, "error": "name is required"}, status=400)
+        try:
+            res = await asyncio.to_thread(mcp_oauth_refresh, name)
+            return web.json_response(res, status=200 if res.get("ok") else 400)
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
     app.router.add_get("/v1/bots", list_bots_route)
     app.router.add_get("/v1/bots/{bot_id}/messages", get_bot_messages_route)
     app.router.add_post("/v1/bots/{bot_id}/chat", send_bot_dm_route)
@@ -96,6 +142,9 @@ def register_mcp_and_bot_routes(
     app.router.add_post("/v1/mcp/servers", upsert_mcp_server)
     app.router.add_delete("/v1/mcp/servers/{name}", delete_mcp_server)
     app.router.add_post("/v1/mcp/reload", reload_mcp_servers)
+    app.router.add_post("/v1/mcp/oauth/start", start_mcp_oauth)
+    app.router.add_get("/v1/mcp/oauth/status", get_mcp_oauth_status)
+    app.router.add_post("/v1/mcp/oauth/refresh", refresh_mcp_oauth)
 
 
 __all__ = ["register_mcp_and_bot_routes"]

@@ -2,13 +2,22 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
 
+type McpOAuthInfo = {
+  scope?: string;
+  has_refresh_token?: boolean;
+  expires_in_s?: number | null;
+  expired?: boolean;
+};
+
 type McpServer = {
   name: string;
   transport: string;
+  url?: string;
   connected: boolean;
   tools_count: number;
   error?: string;
   last_checked_at?: number;
+  oauth?: McpOAuthInfo;
 };
 
 type McpPreset = {
@@ -33,6 +42,7 @@ export function GatewayMcpAddons() {
   const [command, setCommand] = useState('');
   const [argsText, setArgsText] = useState('');
   const [bearerToken, setBearerToken] = useState('');
+  const [oauthScope, setOauthScope] = useState('');
 
   const load = useCallback(async () => {
     try {
@@ -128,6 +138,80 @@ export function GatewayMcpAddons() {
       }
     } catch (err) {
       setNotice((err as Error).message || 'Could not save add-on.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const startOAuth = async (srvName: string, srvUrl: string, scopeStr = '') => {
+    const cleanName = srvName.trim();
+    const cleanUrl = srvUrl.trim();
+    if (!cleanName || !cleanUrl) {
+      setNotice('Enter both an add-on name and remote MCP server URL to connect via OAuth.');
+      return;
+    }
+    setBusy(true);
+    setNotice(`Starting OAuth 2.1 PKCE handshake for "${cleanName}"…`);
+    try {
+      const res = await fetch('/v1/mcp/oauth/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Jaeger-Request': '1' },
+        body: JSON.stringify({ name: cleanName, url: cleanUrl, scope: scopeStr.trim(), open_browser: true }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        flow_id?: string;
+        authorization_url?: string;
+        error?: string;
+      };
+      if (!res.ok || data.ok === false || !data.flow_id) {
+        setNotice(data.error || `OAuth start failed (HTTP ${res.status}).`);
+        return;
+      }
+      setNotice(`Browser authorization opened for "${cleanName}". Approve access in your browser to finish connecting.`);
+      const flowId = data.flow_id;
+      for (let i = 0; i < 60; i++) {
+        await new Promise((r) => setTimeout(r, 2000));
+        const st = await api<{ flow?: { status?: string; error?: string }; servers?: McpServer[] }>(
+          `/v1/mcp/oauth/status?flow_id=${encodeURIComponent(flowId)}`,
+        ).catch(() => null);
+        const status = st?.flow?.status;
+        if (status === 'completed') {
+          if (Array.isArray(st?.servers)) setServers(st.servers);
+          setNotice(`OAuth connected "${cleanName}" with automatic token refresh.`);
+          setShowCustom(false);
+          return;
+        }
+        if (status === 'error' || status === 'expired') {
+          setNotice(st?.flow?.error || `OAuth authorization ${status} for "${cleanName}".`);
+          return;
+        }
+      }
+    } catch (e) {
+      setNotice((e as Error).message || 'OAuth start failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const refreshOAuth = async (srvName: string) => {
+    setBusy(true);
+    setNotice('');
+    try {
+      const res = await fetch('/v1/mcp/oauth/refresh', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Jaeger-Request': '1' },
+        body: JSON.stringify({ name: srvName }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; servers?: McpServer[]; error?: string };
+      if (!res.ok || data.ok === false) {
+        setNotice(data.error || `OAuth refresh failed for "${srvName}".`);
+      } else {
+        if (Array.isArray(data.servers)) setServers(data.servers);
+        setNotice(`Refreshed OAuth token and reconnected "${srvName}".`);
+      }
+    } catch (e) {
+      setNotice((e as Error).message || 'OAuth refresh failed.');
     } finally {
       setBusy(false);
     }
@@ -240,14 +324,23 @@ export function GatewayMcpAddons() {
               </label>
               <label style={{ display: 'grid', gap: 4, fontSize: 12 }}>
                 Bearer token (optional)
-                <input aria-label="MCP bearer token" type="password" placeholder="Optional OAuth / API token" value={bearerToken} onChange={(e) => setBearerToken(e.target.value)} />
+                <input aria-label="MCP bearer token" type="password" placeholder="Optional static API token" value={bearerToken} onChange={(e) => setBearerToken(e.target.value)} />
+              </label>
+              <label style={{ display: 'grid', gap: 4, fontSize: 12 }}>
+                OAuth scopes (optional)
+                <input aria-label="MCP OAuth scopes" placeholder="e.g. mcp:read mcp:write" value={oauthScope} onChange={(e) => setOauthScope(e.target.value)} />
               </label>
             </div>
           )}
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
             <button type="submit" className="primary" disabled={busy}>
               Save &amp; connect add-on
             </button>
+            {transport !== 'stdio' && (
+              <button type="button" disabled={busy || !name.trim() || !url.trim()} onClick={() => void startOAuth(name, url, oauthScope)}>
+                Connect with OAuth
+              </button>
+            )}
           </div>
         </form>
       )}
@@ -286,6 +379,19 @@ export function GatewayMcpAddons() {
                   >
                     {srv.connected ? `Connected · ${srv.tools_count} tools` : 'Disconnected'}
                   </span>
+                  {srv.oauth && (
+                    <span
+                      style={{
+                        fontSize: 11,
+                        padding: '2px 8px',
+                        borderRadius: 999,
+                        border: '1px solid var(--aether-color-border-control, #46596f)',
+                        color: 'var(--aether-color-text-soft, var(--aether-color-text))',
+                      }}
+                    >
+                      OAuth{srv.oauth.scope ? ` · ${srv.oauth.scope}` : ''}{srv.oauth.has_refresh_token ? ' · auto-refresh' : ''}
+                    </span>
+                  )}
                 </div>
                 {srv.error && (
                   <p style={{ margin: '4px 0 0', fontSize: 11, color: 'var(--aether-color-text)', overflowWrap: 'anywhere' }}>
@@ -293,9 +399,21 @@ export function GatewayMcpAddons() {
                   </p>
                 )}
               </div>
-              <button type="button" disabled={busy} onClick={() => void removeServer(srv.name)}>
-                Remove
-              </button>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {srv.transport !== 'stdio' && srv.url && (
+                  <button type="button" disabled={busy} onClick={() => void startOAuth(srv.name, srv.url || '', srv.oauth?.scope || '')}>
+                    {srv.oauth ? 'Re-auth OAuth' : 'OAuth Connect'}
+                  </button>
+                )}
+                {srv.oauth?.has_refresh_token && (
+                  <button type="button" disabled={busy} onClick={() => void refreshOAuth(srv.name)}>
+                    Refresh token
+                  </button>
+                )}
+                <button type="button" disabled={busy} onClick={() => void removeServer(srv.name)}>
+                  Remove
+                </button>
+              </div>
             </div>
           ))}
         </div>

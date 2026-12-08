@@ -162,6 +162,9 @@ def create_gateway_app(
     mcp_upsert: Callable[..., list[dict[str, Any]]] | None = None,
     mcp_delete: Callable[[str], list[dict[str, Any]]] | None = None,
     mcp_reload: Callable[[], list[dict[str, Any]]] | None = None,
+    mcp_oauth_start: Callable[[Mapping[str, Any]], dict[str, Any]] | None = None,
+    mcp_oauth_status: Callable[..., dict[str, Any]] | None = None,
+    mcp_oauth_refresh: Callable[[str], dict[str, Any]] | None = None,
     apple_home_status_getter: Callable[[], dict[str, Any]] | None = None,
     apple_home_setup_runner: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     agent_bus_handler: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
@@ -4247,6 +4250,9 @@ def create_gateway_app(
         mcp_upsert=mcp_upsert,
         mcp_delete=mcp_delete,
         mcp_reload=mcp_reload,
+        mcp_oauth_start=mcp_oauth_start,
+        mcp_oauth_status=mcp_oauth_status,
+        mcp_oauth_refresh=mcp_oauth_refresh,
     )
     app.router.add_get("/v1/artifacts", list_artifacts_route)
     app.router.add_get("/v1/artifacts/file", get_artifact_file_route)
