@@ -224,7 +224,7 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
       setFoldTurnId(foldBySessionRef.current.get(session) ?? 0);
     }
     if (!foldBySessionRef.current.has(session)) {
-      const latestId = value.history.at(-1)?.id ?? 0;
+      const latestId = session === MAIN_CHAT_KEY ? (value.history.at(-1)?.id ?? 0) : 0;
       foldBySessionRef.current.set(session, latestId);
       setFoldTurnId(latestId);
     }
@@ -698,7 +698,7 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
           <CommandResult result={commands.result} busy={commands.busy} onAction={commands.action} onClose={commands.dismiss}/>
           <LiveWork state={state} events={feed} onQueue={updateQueue} onDetails={() => { setActivityVisible(true); localStorage.setItem('agent-activity-visible', '1'); }} />
           <Composer draft={draft} setDraft={setDraft} editing={editing} cancelEdit={() => { setEditing(false); setDraft(''); }}
-            key={state.session} images={images} onImages={changeImages} suggestion={suggestion} predictions={predictions}
+            key={state.session} targetLabel={selectedBot?.name} images={images} onImages={changeImages} suggestion={suggestion} predictions={predictions}
             togglePredictions={() => { localStorage.setItem("jaeger.webui.predictions", predictions ? "off" : "on"); setPredictions(!predictions); }}
             state={state} settings={settings} menu={chatMenu} setMenu={setChatMenu} busy={chatBusy} sending={sending} send={send}
             commandBusy={commands.busy} busyMode={commands.busyMode} recall={commands.recall}

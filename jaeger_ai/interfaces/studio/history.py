@@ -12,6 +12,9 @@ def turns(records, session):
             pending.append(row)
         elif row['role'] == 'assistant':
             meta = row.get('metadata') or {}
+            # Skip legacy transient "Work started on ..." status rows so real replies pair with user prompts.
+            if meta.get('status') == 'running' and str(row.get('content') or '').startswith('Work started on '):
+                continue
             result.append({'id': row['id'], 'session': session,
                            'user_message_ids': [item['id'] for item in pending],
                            'request_id': meta.get('request_id', ''),
@@ -32,6 +35,8 @@ def _compact_row(row):
         compact_meta['request_id'] = meta['request_id']
     if meta.get('verdict'):
         compact_meta['verdict'] = meta['verdict']
+    if meta.get('status'):
+        compact_meta['status'] = meta['status']
     if meta.get('media'):
         compact_meta['media'] = meta['media']
     return {

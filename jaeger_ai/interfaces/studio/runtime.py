@@ -92,6 +92,15 @@ class GatewayRuntime:
             session = self.sessions.resolve(session_key)
             if session.startswith("sess_bot_"):
                 bot_id = session.removeprefix("sess_bot_")
+                before_id = 0
+                try:
+                    snap = self.gateway.call("GET", "/v1/bots/" + quote(bot_id, safe="") + "/messages?limit=10")
+                    before_id = max(
+                        (int(m.get("id") or 0) for m in (snap.get("messages") or []) if isinstance(m, dict)),
+                        default=0,
+                    )
+                except (GatewayError, OSError, ValueError):
+                    before_id = 0
                 resp = self.gateway.call(
                     "POST",
                     "/v1/bots/" + quote(bot_id, safe="") + "/chat",
@@ -99,15 +108,35 @@ class GatewayRuntime:
                 )
                 if not resp.get("ok"):
                     return TurnResult(outcome="failed", error=str(resp.get("error") or f"Could not reach @{bot_id}"))
-                action = str(resp.get("action") or "dispatched")
-                ack = (
-                    f"Sent your reply to @{bot_id} — active assignment resumed."
-                    if action == "answered_question"
-                    else f"Dispatched to @{bot_id} — working in background; updates will appear in this DM and Live Office."
-                )
+                user_msg_id = int(resp.get("message_id") or 0)
+                floor_id = max(before_id, user_msg_id)
+                deadline = time.monotonic() + 120.0
+                while time.monotonic() < deadline and not self.closed.is_set() and not cancelled.is_set():
+                    try:
+                        poll = self.gateway.call("GET", "/v1/bots/" + quote(bot_id, safe="") + "/messages?limit=15")
+                        msgs = poll.get("messages") or []
+                        replies = [
+                            m for m in msgs
+                            if isinstance(m, dict)
+                            and int(m.get("id") or 0) > floor_id
+                            and m.get("role") == "assistant"
+                            and (m.get("metadata") or {}).get("status") != "running"
+                            and str(m.get("content") or "").strip()
+                        ]
+                        if replies:
+                            reply_text = str(replies[-1]["content"]).strip()
+                            if on_delta is not None:
+                                on_delta(reply_text)
+                            return TurnResult(outcome="completed", text=reply_text)
+                    except (GatewayError, OSError, ValueError):
+                        pass
+                    time.sleep(0.35)
+                if self.closed.is_set() or cancelled.is_set():
+                    return TurnResult(outcome="interrupted")
+                fallback = f"@{bot_id} is still working in the background — the reply will appear here once finished."
                 if on_delta is not None:
-                    on_delta(ack)
-                return TurnResult(outcome="completed", text=ack)
+                    on_delta(fallback)
+                return TurnResult(outcome="completed", text=fallback)
             path = "/v1/sessions/" + quote(session, safe="")
             payload = {"prompt": text, "request_id": request_id, "multitask_strategy": "enqueue",
                        "client_controls": {key: self.config[key] for key in ("tools_enabled", "read_only_tools", "disabled_tools", "system_prompt", "max_iterations", "max_tool_calls", "helpers_enabled") if key in self.config}}

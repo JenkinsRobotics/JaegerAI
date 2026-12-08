@@ -27,6 +27,7 @@ export function Composer({
   busyMode,
   recall,
   connectedBody = false,
+  targetLabel,
   images = [], onImages, suggestion, predictions, togglePredictions,
 }: {
   draft: string;
@@ -48,6 +49,7 @@ export function Composer({
   busyMode: "queue" | "steer";
   recall: (direction: -1 | 1, draft: string) => string;
   connectedBody?: boolean;
+  targetLabel?: string;
   images?: { name: string; url: string }[];
   onImages?: (images: { name: string; url: string }[]) => void;
   suggestion?: string;
@@ -165,7 +167,7 @@ export function Composer({
         placeholder={
           working && !connectedBody
             ? "Add a follow-up, or steer this task…"
-            : `Message ${state.robot_name || "Jaeger"}…`
+            : `Message ${targetLabel || state.robot_name || "Jaeger"}…`
         }
         value={draft}
         onChange={(e) => setDraft(e.target.value)}

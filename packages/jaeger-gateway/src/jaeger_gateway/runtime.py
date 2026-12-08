@@ -1978,8 +1978,19 @@ class ModularGatewayRuntime:
                 "started_at": time.time(),
             }
             if started.requester.startswith("sess_bot_"):
-                self._append_bot_dm_message(started.assignee, "assistant", f"Work started on {started.title}.",
-                                           meta={"assignment_id": assignment_id, "status": "running"})
+                status_payload = {
+                    "bot_id": started.assignee,
+                    "session_id": started.requester,
+                    "role": "status",
+                    "status": "running",
+                    "assignment_id": assignment_id,
+                    "title": started.title,
+                }
+                self.global_bus.publish("bot.dm", status_payload)
+                try:
+                    self.hub.publish(started.requester, "bot.dm", status_payload)
+                except Exception:  # noqa: BLE001
+                    pass
 
         agent_id = self.subagents.spawn(
             prompt,
@@ -2021,12 +2032,32 @@ class ModularGatewayRuntime:
             allow_network=not read_only,
             read_only_default=read_only,
         )
+        is_direct_dm = rec.origin == "person" and rec.requester.startswith("sess_bot_")
         mode_line = (
             "CONSULTATION MODE: Answer from what you know or quick read-only inspection. Do not modify files or run mutating commands."
             if read_only
-            else "WORK MODE: Execute this task end-to-end with your tools and report verified results (file paths, command outputs, artifacts)."
+            else (
+                "DIRECT 1-ON-1 CHAT WITH OWNER: If the owner is asking a conversational question (who you are, your capabilities, quick advice, or follow-up), reply directly and concisely right away without running unnecessary tools. If the owner asks you to inspect, build, debug, research, or run something, use your tools and report verified results."
+                if is_direct_dm
+                else "WORK MODE: Execute this task end-to-end with your tools and report verified results (file paths, command outputs, artifacts)."
+            )
         )
         extra = f"\n[Answer / Follow-up]: {rec.answer}\n" if rec.answer else ""
+        if is_direct_dm:
+            try:
+                recent_dm = [
+                    m for m in self.store.list_messages(rec.requester, limit=12, latest=True)
+                    if (m.get("metadata") or {}).get("status") != "running"
+                ][-8:]
+                if len(recent_dm) > 1:
+                    transcript = "\n".join(
+                        f"{m.get('role', 'user')}: {str(m.get('content') or '').strip()[:360]}"
+                        for m in recent_dm[:-1]
+                    )
+                    if transcript:
+                        extra = f"\n[Recent 1-on-1 DM Context]:\n{transcript}\n" + extra
+            except Exception:  # noqa: BLE001
+                pass
         if rec.outcome == "continue" and rec.result:
             extra += f"\n[Continuing in place — previous progress]: {rec.result[:600]}\n"
         if rec.outcome == "restart_rerun":
@@ -2075,11 +2106,12 @@ class ModularGatewayRuntime:
                     error=str(res.get("error") or ""),
                 )
                 asg = settled.get("assignment") or {}
-                if (rec.origin == "person" and full_content) or needs_q:
+                will_continue = asg.get("status") == "queued" and asg.get("outcome") == "continue"
+                if not will_continue and ((rec.origin == "person" and (full_content or res.get("error"))) or needs_q):
                     dm_text = (
                         f"Needs your input on **{rec.title}**:\n{needs_q}"
                         if needs_q
-                        else full_content[:6000]
+                        else (full_content[:6000] if full_content else f"I ran into an issue handling that request: {res.get('error')}")
                     )
                     self._append_bot_dm_message(
                         rec.assignee,
@@ -2093,7 +2125,7 @@ class ModularGatewayRuntime:
                             "ok_tool_calls": ev.ok_tool_calls,
                         },
                     )
-                if asg.get("status") == "queued" and asg.get("outcome") == "continue":
+                if will_continue:
                     self._run_assignment_worker(assignment_id)
                 elif rec.requester.startswith("sess_bot_") and asg.get("status") in ("completed", "failed", "cancelled"):
                     self._launch_dispatch_ready(rec.assignee, rec.requester)
@@ -2114,8 +2146,20 @@ class ModularGatewayRuntime:
                 "started_at": time.time(),
             }
             if started.requester == "chief" or started.requester.startswith("sess_bot_"):
-                self._append_bot_dm_message(rec.assignee, "assistant", f"Work started on {rec.title}.",
-                                            meta={"assignment_id": assignment_id, "status": "running"})
+                sid = self._ensure_bot_dm_session(rec.assignee)
+                status_payload = {
+                    "bot_id": rec.assignee,
+                    "session_id": sid,
+                    "role": "status",
+                    "status": "running",
+                    "assignment_id": assignment_id,
+                    "title": rec.title,
+                }
+                self.global_bus.publish("bot.dm", status_payload)
+                try:
+                    self.hub.publish(sid, "bot.dm", status_payload)
+                except Exception:  # noqa: BLE001
+                    pass
 
         agent_id = self.subagents.spawn(
             prompt,

@@ -276,11 +276,23 @@ def test_browser_activity_is_bound_to_the_operator_conversation(tmp_path):
 def test_bot_dm_turn_routes_directly_to_gateway_bot_chat(tmp_path):
     gw = Gateway()
     orig_call = gw.call
+    dispatched = {'sent': False}
 
     def bot_call(method, path, body=None, **kwargs):
         if path == '/v1/bots/coder/chat':
             gw.calls.append((method, path, body))
-            return {'ok': True, 'bot_id': 'coder', 'action': 'dispatched'}
+            dispatched['sent'] = True
+            return {'ok': True, 'bot_id': 'coder', 'action': 'dispatched', 'message_id': 10}
+        if path.startswith('/v1/bots/coder/messages'):
+            if not dispatched['sent']:
+                return {'ok': True, 'messages': []}
+            return {
+                'ok': True,
+                'messages': [
+                    {'id': 10, 'role': 'user', 'content': 'Check the build', 'metadata': {'source': 'bot_dm'}},
+                    {'id': 11, 'role': 'assistant', 'content': 'Build verified: all 74 tests pass.', 'metadata': {'source': 'bot_dm', 'status': 'completed'}},
+                ],
+            }
         return orig_call(method, path, body, **kwargs)
 
     gw.call = bot_call
@@ -289,9 +301,20 @@ def test_bot_dm_turn_routes_directly_to_gateway_bot_chat(tmp_path):
     deltas = []
     res = rt.run_turn('Check the build', session_key='gateway-sess_bot_coder', on_delta=deltas.append)
     assert res.outcome == 'completed'
-    assert '@coder' in res.text
-    assert deltas == [res.text]
+    assert res.text == 'Build verified: all 74 tests pass.'
+    assert deltas == ['Build verified: all 74 tests pass.']
     assert ('POST', '/v1/bots/coder/chat', {'message': 'Check the build'}) in gw.calls
+
+    # Legacy transient "Work started on ..." rows must be filtered out of history turn pairing
+    from jaeger_ai.interfaces.studio.history import turns
+    paired = turns([
+        {'id': 1, 'role': 'user', 'content': 'who are you', 'created_at': 1, 'metadata': {}},
+        {'id': 2, 'role': 'assistant', 'content': 'Work started on who are you.', 'created_at': 2, 'metadata': {'status': 'running'}},
+        {'id': 3, 'role': 'assistant', 'content': 'I am Coder, your engineering specialist.', 'created_at': 3, 'metadata': {'status': 'completed'}},
+    ], 'gateway-sess_bot_coder')
+    assert len(paired) == 1
+    assert paired[0]['user'] == 'who are you'
+    assert paired[0]['answer'] == 'I am Coder, your engineering specialist.'
 
 
 def test_unified_chat_routes_handle_bots_main_and_fresh_topic():
