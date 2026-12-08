@@ -17,6 +17,8 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
+from .safe_expr import evaluate_condition
+
 
 class WorkflowError(RuntimeError):
     """Raised on invalid workflow definitions or missing runs/steps."""
@@ -42,9 +44,10 @@ class WorkflowStep:
     requires_approval: bool = False
     idempotent: bool = False
     max_retries: int = 1
+    when: str = ""
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out = {
             "id": self.id,
             "name": self.name,
             "action": self.action,
@@ -54,6 +57,9 @@ class WorkflowStep:
             "idempotent": bool(self.idempotent),
             "max_retries": int(self.max_retries),
         }
+        if self.when:
+            out["when"] = self.when
+        return out
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "WorkflowStep":
@@ -71,6 +77,7 @@ class WorkflowStep:
             requires_approval=bool(data.get("requires_approval", False)),
             idempotent=bool(data.get("idempotent", False)),
             max_retries=max(1, int(data.get("max_retries", 1) or 1)),
+            when=str(data.get("when") or "").strip(),
         )
 
 
@@ -469,6 +476,22 @@ class WorkflowEngine:
                 progressed = False
                 for step in ready:
                     rec = run.records[step.id]
+                    if step.when:
+                        cond_ctx = {
+                            "state": run.context,
+                            **run.context,
+                            "outputs": {
+                                sid: r.output
+                                for sid, r in run.records.items()
+                                if r.status == StepStatus.COMPLETED.value
+                            },
+                        }
+                        if not bool(evaluate_condition(step.when, cond_ctx)):
+                            rec.status = StepStatus.SKIPPED.value
+                            rec.updated_at = time.time()
+                            progressed = True
+                            self._save(run)
+                            continue
                     if step.requires_approval and rec.approved is not True:
                         rec.status = StepStatus.WAITING_APPROVAL.value
                         rec.updated_at = time.time()

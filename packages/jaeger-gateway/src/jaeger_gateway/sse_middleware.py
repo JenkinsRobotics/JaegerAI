@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from contextvars import ContextVar
+from pathlib import Path
 import time
 import uuid
 from typing import Any, Mapping
@@ -185,4 +186,89 @@ class _SseLoopMiddleware:
             )
         return res
 
-__all__ = ['_SseLoopMiddleware', '_StoppedStream', '_TRUSTED_SUPERVISED_SESSION']
+
+_MUTATING_FILE_TOOLS = frozenset({"write_file", "edit_file", "apply_patch", "delete_file"})
+_MAX_DIFF_CAPTURE_BYTES = 256 * 1024
+
+
+class _CheckpointDiffMiddleware:
+    """Lazily captures a shadow-git workspace checkpoint on first file mutation per turn and tracks TurnDiffTracker."""
+
+    def __init__(
+        self,
+        *,
+        session_id: str,
+        workspace: Path,
+        shadow_store: Any,
+        turn_diff: Any,
+        checkpoint_manager: Any = None,
+    ) -> None:
+        self._session_id = session_id
+        self._workspace = workspace.expanduser().resolve()
+        self._shadow_store = shadow_store
+        self._turn_diff = turn_diff
+        self._checkpoint_manager = checkpoint_manager
+        self._snapshotted = False
+        self.last_checkpoint_id: str | None = None
+
+    def _resolve_target(self, arguments: Mapping[str, Any]) -> tuple[Path | None, str]:
+        raw = str(arguments.get("path") or arguments.get("file_path") or arguments.get("target") or "").strip()
+        if not raw:
+            return None, ""
+        p = Path(raw).expanduser()
+        if not p.is_absolute():
+            p = (self._workspace / p).resolve()
+        else:
+            p = p.resolve()
+        try:
+            rel = str(p.relative_to(self._workspace))
+        except ValueError:
+            rel = str(p)
+        return p, rel
+
+    @staticmethod
+    def _read_text_bounded(path: Path | None) -> str | None:
+        if path is None or not path.is_file():
+            return None
+        try:
+            if path.stat().st_size > _MAX_DIFF_CAPTURE_BYTES:
+                return None
+            return path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return None
+
+    def on_model_call(self, ctx: TurnContext, call_next: Any) -> Mapping[str, Any]:
+        return call_next(ctx)
+
+    def on_tool_call(self, ctx: TurnContext, tool_name: str, arguments: Mapping[str, Any], call_next: Any) -> Any:
+        if tool_name not in _MUTATING_FILE_TOOLS:
+            return call_next(tool_name, arguments)
+
+        if not self._snapshotted and self._workspace.is_dir():
+            self._snapshotted = True
+            label = f"turn:{self._session_id}:step{ctx.step}"
+            try:
+                cp = self._shadow_store.snapshot(self._workspace, label=label)
+                self.last_checkpoint_id = getattr(cp, "checkpoint_id", None)
+            except Exception:  # noqa: BLE001
+                pass
+            if self._checkpoint_manager is not None:
+                try:
+                    self._checkpoint_manager.ensure_checkpoint(self._workspace, reason=label)
+                except Exception:  # noqa: BLE001
+                    pass
+
+        target_path, rel_path = self._resolve_target(arguments)
+        before_text = self._read_text_bounded(target_path) if target_path is not None else None
+        result = call_next(tool_name, arguments)
+        if getattr(result, "ok", False) and target_path is not None and rel_path:
+            after_text = self._read_text_bounded(target_path)
+            if before_text != after_text:
+                try:
+                    self._turn_diff.record_edit(rel_path, before=before_text, after=after_text)
+                except Exception:  # noqa: BLE001
+                    pass
+        return result
+
+
+__all__ = ['_CheckpointDiffMiddleware', '_SseLoopMiddleware', '_StoppedStream', '_TRUSTED_SUPERVISED_SESSION']

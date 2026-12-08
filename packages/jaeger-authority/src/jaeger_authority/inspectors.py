@@ -7,7 +7,7 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Protocol, Sequence
+from typing import Callable, Mapping, Protocol, Sequence
 
 from jaeger_contracts import ActionProposal, AutonomyMode, DecisionKind, PolicyVerdict
 
@@ -301,6 +301,20 @@ class DestructiveAndEvasionInspector:
                     "shell_evasion",
                     proposal_id=proposal.proposal_id,
                 )
+            # Wire tirith pre-exec Unicode/homoglyph/injection scanner when enabled
+            try:
+                from . import tirith as _tirith
+                if _tirith.enabled():
+                    scan = _tirith.scan_command(cmd)
+                    if scan.blocked:
+                        return PolicyVerdict(
+                            DecisionKind.DENY,
+                            f"Blocked by tirith scanner: {scan.summary or 'security threat detected'}",
+                            "tirith",
+                            proposal_id=proposal.proposal_id,
+                        )
+            except Exception:  # noqa: BLE001
+                pass
 
         reason = destructive_reason(proposal.tool_name, proposal.arguments)
         if reason:
@@ -356,6 +370,46 @@ class PermissionRules:
     agent_allow: tuple[str, ...] = ()
     workspace_allow: tuple[str, ...] = ()
     source_grants: set[tuple[str, str]] = field(default_factory=set)
+
+    @classmethod
+    def load_from_files(cls, *paths: Path) -> PermissionRules:
+        """Merge glob allow/deny rules from JSON files (e.g. ~/.jaeger/permission_rules_glob.json, .jaeger/permissions.json)."""
+        import json as _json
+
+        agent_deny: list[str] = []
+        workspace_deny: list[str] = []
+        agent_allow: list[str] = []
+        workspace_allow: list[str] = []
+        for raw_p in paths:
+            p = Path(raw_p)
+            if not p.is_file():
+                continue
+            try:
+                data = _json.loads(p.read_text(encoding="utf-8"))
+            except Exception:  # noqa: BLE001
+                continue
+            if not isinstance(data, Mapping):
+                continue
+            for key, dest in (
+                ("agent_deny", agent_deny),
+                ("deny", agent_deny),
+                ("workspace_deny", workspace_deny),
+                ("agent_allow", agent_allow),
+                ("allow", agent_allow),
+                ("workspace_allow", workspace_allow),
+            ):
+                vals = data.get(key)
+                if isinstance(vals, list):
+                    for item in vals:
+                        s = str(item or "").strip()
+                        if s and s not in dest:
+                            dest.append(s)
+        return cls(
+            agent_deny=tuple(agent_deny),
+            workspace_deny=tuple(workspace_deny),
+            agent_allow=tuple(agent_allow),
+            workspace_allow=tuple(workspace_allow),
+        )
 
 
 class PrecedenceAndAutonomyInspector:

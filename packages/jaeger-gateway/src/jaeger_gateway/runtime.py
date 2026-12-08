@@ -25,6 +25,7 @@ from aiohttp import web
 from jaeger_authority import (
     DisabledProcessSandbox,
     MacOsSeatbeltSandbox,
+    PermissionRules,
     PolicyEngine,
     UnconfinedSandbox,
     evaluate_cloud_egress,
@@ -32,6 +33,7 @@ from jaeger_authority import (
 )
 from jaeger_avatar import AvatarLink, AvatarStore, discover_avatar_packs
 from jaeger_business import BusinessStore
+from jaeger_checkpoints import CheckpointManager, ShadowCheckpointStore, TurnDiffTracker
 from jaeger_channels import (
     ChannelConfigStore,
     ChannelHub,
@@ -62,6 +64,7 @@ from jaeger_cognition import (
     SpecialistAgent,
     WorldModelStore,
     compile_layered_system_prompt,
+    compile_project_context_block,
     export_character_card_v3,
     parse_character_card_json,
     parse_character_card_png,
@@ -81,8 +84,10 @@ from jaeger_loop import (
     AgentMode,
     LearningNudgeTracker,
     PlanModeMiddleware,
+    ShellHookMiddleware,
     TurnContext,
     TurnMailbox,
+    load_shell_hooks,
 )
 from jaeger_mcp import (
     LiveMCPManager,
@@ -185,9 +190,11 @@ from jaeger_tools import (
     SSHBackend,
     ToolRegistry,
     ToolSpec,
+    WorktreeManager,
     connect_remote_host,
     discover_remote_routes,
     discover_tailscale_peers,
+    expand_file_mentions,
     register_builtin_tools,
     register_progressive_tool_bridge,
     register_tailscale_peer,
@@ -236,7 +243,12 @@ from .stream import SessionEventHub
 
 from .office_state import build_office_state
 from .platform_tools import register_platform_tools
-from .sse_middleware import _SseLoopMiddleware, _StoppedStream, _TRUSTED_SUPERVISED_SESSION
+from .sse_middleware import (
+    _CheckpointDiffMiddleware,
+    _SseLoopMiddleware,
+    _StoppedStream,
+    _TRUSTED_SUPERVISED_SESSION,
+)
 
 _ACTIVE_TURN_CONTEXT: ContextVar[tuple[str, int] | None] = ContextVar(
     "jaeger_active_turn_context", default=None
@@ -519,11 +531,20 @@ class ModularGatewayRuntime:
             self.state_dir / "logs" / "tool_results",
         )
         self._safe_read_roots = safe_read_roots
+        glob_rules = PermissionRules.load_from_files(
+            self.state_dir / "permission_rules_glob.json",
+            self.workspace / ".jaeger" / "permissions.json",
+        )
         self.policy = PolicyEngine(
             read_allowed_roots=safe_read_roots,
+            rules=glob_rules,
             global_stop_fn=lambda: bool(self.governor.snapshot().get("estop_active")),
             embodiment_enabled=True,
         )
+        self.shadow_checkpoints = ShadowCheckpointStore(self.state_dir / "shadow_checkpoints")
+        self.checkpoint_manager = CheckpointManager(store_root=self.state_dir / "checkpoints")
+        self._turn_diffs: dict[str, TurnDiffTracker] = {}
+        self._session_modes: dict[str, AgentMode] = {}
         self._autonomy_mode = self._load_autonomy_mode()
         if portable_core and self._autonomy_mode == AutonomyMode.FULL_ACCESS:
             self._autonomy_mode = AutonomyMode.WORKSPACE_SANDBOX
@@ -574,6 +595,7 @@ class ModularGatewayRuntime:
             mcp_configs,
             image_dir=self.state_dir / "offload" / "mcp_images",
             oauth_manager=self.mcp_oauth,
+            schema_cache_path=self.state_dir / "mcp_schema_cache.json",
         )
         if mcp_configs and not portable_core:
             try:
@@ -2759,8 +2781,18 @@ class ModularGatewayRuntime:
         is_autonomous: bool = False,
     ) -> AgentLoop:
         """Build an isolated child AgentLoop inheriting PolicyEngine, E-Stop, Standing Grants, and two-way mailbox."""
+        child_workspace = (
+            effective_profile.workspace.expanduser().resolve()
+            if effective_profile is not None
+            else self.workspace
+        )
+        source_registry = (
+            self._tools_for_workspace(child_workspace)
+            if child_workspace != self.workspace and child_workspace.is_dir()
+            else self.tools
+        )
         child_tools = ToolRegistry(
-            workspace=effective_profile.workspace if effective_profile is not None else self.workspace,
+            workspace=child_workspace,
             policy=self.policy,
             sandbox=self.sandbox,
             autonomy_mode=self._autonomy_mode,
@@ -2777,7 +2809,7 @@ class ModularGatewayRuntime:
             })
         )
         _REBOUND_META_TOOLS = frozenset({"tool_search", "tool_describe", "tool_call"})
-        for name, spec in self.tools._tools.items():  # noqa: SLF001
+        for name, spec in source_registry._tools.items():  # noqa: SLF001
             if name in excluded or name in _REBOUND_META_TOOLS:
                 continue
             if read_only_child and not spec.read_only:
@@ -2928,6 +2960,7 @@ class ModularGatewayRuntime:
         max_steps: int = 28,
         goal_id: str = "",
         title: str = "",
+        isolate_worktree: bool = False,
     ) -> dict[str, Any]:
         if self.governor.snapshot().get("estop_active"):
             raise RuntimeError("Subagent delegation blocked while E-Stop is active.")
@@ -2938,19 +2971,36 @@ class ModularGatewayRuntime:
         parent_id = AGENT_SESSION_ID
         origin_session = _TRUSTED_SUPERVISED_SESSION.get() or MAIN_CHAT_SESSION_ID
         allow_net = not bool(read_only)
+        task_title = title or clean_task.splitlines()[0][:140]
+        target_workspace = self.workspace
+        worktree_info: dict[str, Any] | None = None
+        wt_manager: WorktreeManager | None = None
+        if isolate_worktree and not read_only and (self.workspace / ".git").exists():
+            try:
+                wt_manager = WorktreeManager(self.workspace)
+                wt = wt_manager.create(f"{clean_role}-{task_title[:32]}")
+                target_workspace = wt.path
+                worktree_info = {
+                    "name": wt.name,
+                    "branch": wt.branch,
+                    "path": str(wt.path),
+                    "base_ref": wt.base_ref,
+                }
+            except Exception:  # noqa: BLE001
+                wt_manager = None
+                worktree_info = None
         parent_profile = SandboxProfile(
-            workspace=self.workspace,
+            workspace=target_workspace,
             allow_network=allow_net,
             read_only_default=bool(read_only),
         )
         requested_profile = SandboxProfile(
-            workspace=self.workspace,
+            workspace=target_workspace,
             allow_network=allow_net,
             read_only_default=bool(read_only),
         )
         dossier_block = self.dossiers.render_prompt_block(goal_id) if goal_id else ""
         full_task = f"{dossier_block}\n\n{clean_task}".strip() if dossier_block else clean_task
-        task_title = title or clean_task.splitlines()[0][:140]
         t0 = time.monotonic()
 
         def _on_done(result: Mapping[str, Any]) -> None:
@@ -2960,6 +3010,18 @@ class ModularGatewayRuntime:
             verdict = str(res.get("verdict") or "complete").strip().lower()
             steps = int(res.get("steps") or 0)
             elapsed_ms = int((time.monotonic() - t0) * 1000)
+            wt_diff_text = ""
+            if wt_manager is not None and worktree_info is not None:
+                try:
+                    wt_diff_text = wt_manager.diff(worktree_info["name"])[:4000]
+                    worktree_info["diff_preview"] = wt_diff_text
+                    if wt_diff_text:
+                        summary = (
+                            f"{summary}\n\nIsolated worktree `{worktree_info['branch']}` (`{worktree_info['path']}`):\n"
+                            f"```diff\n{wt_diff_text[:2000]}\n```"
+                        ).strip()
+                except Exception:  # noqa: BLE001
+                    pass
             try:
                 bg_model_id = (self._subagent_meta.get(aid) or {}).get("model_id", clean_role)
                 self._record_turn_telemetry(
@@ -3053,6 +3115,7 @@ class ModularGatewayRuntime:
             "read_only": bool(read_only),
             "task": clean_task[:240],
             "started_at": time.time(),
+            **({"worktree": worktree_info} if worktree_info else {}),
         }
         try:
             self._append_agent_session(
@@ -5336,6 +5399,202 @@ class ModularGatewayRuntime:
         self.global_bus.publish("system.mode_changed", {"mode": self._agent_mode.value})
         return {"ok": True, "mode": self._agent_mode.value}
 
+    def _get_effective_session_mode(self, session_id: str) -> AgentMode:
+        return self._session_modes.get(session_id, self._agent_mode)
+
+    def _get_session_mode(self, session_id: str) -> dict[str, Any]:
+        override = session_id in self._session_modes
+        mode = self._get_effective_session_mode(session_id)
+        return {"ok": True, "session_id": session_id, "mode": mode.value, "override": override}
+
+    def _set_session_mode(self, session_id: str, mode: str) -> dict[str, Any]:
+        cleaned = (mode or "").strip().lower()
+        if cleaned in ("", "default"):
+            self._session_modes.pop(session_id, None)
+            effective = self._agent_mode
+            override = False
+        else:
+            effective = AgentMode.parse(cleaned)
+            self._session_modes[session_id] = effective
+            override = True
+        self.global_bus.publish(
+            "session.mode_changed",
+            {"session_id": session_id, "mode": effective.value, "override": override},
+        )
+        return {"ok": True, "session_id": session_id, "mode": effective.value, "override": override}
+
+    def _session_diff(self, session_id: str, checkpoint_id: str | None = None) -> dict[str, Any]:
+        ws = self._workspace_for_session(session_id)
+        tracker = self._turn_diffs.get(session_id)
+        changed_files = tracker.changed_files() if tracker is not None else []
+        in_memory_diff = tracker.unified_diff() if tracker is not None else ""
+        checkpoints: list[dict[str, Any]] = []
+        shadow_diff = ""
+        try:
+            cps = self.shadow_checkpoints.list_checkpoints(ws, limit=20)
+            checkpoints = [
+                {
+                    "checkpoint_id": c.checkpoint_id,
+                    "workspace": c.workspace,
+                    "label": c.label,
+                    "timestamp": c.timestamp,
+                }
+                for c in cps
+            ]
+            target_cp = checkpoint_id or (cps[0].checkpoint_id if cps else None)
+            if target_cp:
+                shadow_diff = self.shadow_checkpoints.diff(ws, target_cp)
+        except Exception:  # noqa: BLE001
+            pass
+        return {
+            "ok": True,
+            "session_id": session_id,
+            "workspace": str(ws),
+            "changed_files": changed_files,
+            "unified_diff": in_memory_diff or shadow_diff,
+            "shadow_diff": shadow_diff,
+            "checkpoints": checkpoints,
+        }
+
+    def _session_rewind(
+        self,
+        session_id: str,
+        *,
+        checkpoint_id: str | None = None,
+        message_id: int | None = None,
+    ) -> dict[str, Any]:
+        ws = self._workspace_for_session(session_id)
+        cps = self.shadow_checkpoints.list_checkpoints(ws, limit=20)
+        target_cp = checkpoint_id or (cps[0].checkpoint_id if cps else "")
+        restore_result: dict[str, Any] = {"ok": False, "restored_to": None}
+        if target_cp:
+            restore_result = self.shadow_checkpoints.restore(ws, target_cp)
+            tracker = self._turn_diffs.get(session_id)
+            if tracker is not None:
+                tracker.reset()
+        elif message_id is None:
+            return {"ok": False, "error": "No shadow checkpoints exist for this workspace yet."}
+        trimmed = 0
+        if message_id is not None:
+            with self.store._lock, self.store._connect() as conn:  # noqa: SLF001
+                cur = conn.execute(
+                    "DELETE FROM messages WHERE session_id = ? AND id > ?",
+                    (session_id, int(message_id)),
+                )
+                trimmed = int(cur.rowcount or 0)
+        return {
+            "ok": True,
+            "session_id": session_id,
+            "workspace": str(ws),
+            "restored_to": restore_result.get("restored_to"),
+            "undo_checkpoint_id": restore_result.get("undo_checkpoint_id"),
+            "trimmed_messages": trimmed,
+        }
+
+    def _session_fork(
+        self,
+        session_id: str,
+        *,
+        message_id: int | None = None,
+        title: str = "",
+    ) -> dict[str, Any]:
+        orig = self.store.get_session(session_id)
+        if orig is None:
+            return {"ok": False, "error": "session not found"}
+        msgs = self.store.list_messages(session_id)
+        if message_id is not None:
+            msgs = [m for m in msgs if int(m.get("id") or 0) <= int(message_id)]
+        fork_title = (title or f"Fork of {orig.get('title') or session_id}").strip()[:160]
+        meta = dict(orig.get("metadata") or {}) if isinstance(orig.get("metadata"), dict) else {}
+        meta["forked_from"] = session_id
+        if message_id is not None:
+            meta["forked_at_message_id"] = int(message_id)
+        new_sess = self.store.create_session(
+            title=fork_title,
+            workspace=str(orig.get("workspace") or ""),
+            metadata=meta,
+        )
+        new_sid = new_sess["session_id"]
+        for m in msgs:
+            self.store.append_message(
+                new_sid,
+                str(m.get("role") or "user"),
+                str(m.get("content") or ""),
+                metadata=m.get("metadata") if isinstance(m.get("metadata"), dict) else None,
+            )
+        if session_id in self._session_modes:
+            self._session_modes[new_sid] = self._session_modes[session_id]
+        return {"ok": True, "session": new_sess, "copied_messages": len(msgs)}
+
+    def _session_compress(self, session_id: str) -> dict[str, Any]:
+        """Run on-demand LLM-backed context compaction for a session while preserving searchable history."""
+        from jaeger_memory.context_guard import ContextBudget, ContextGuard
+
+        msgs = self.store.list_messages(session_id)
+        convo = [
+            {"role": str(m.get("role") or "user"), "content": str(m.get("content") or "")}
+            for m in msgs
+            if str(m.get("role") or "") in ("user", "assistant") and str(m.get("content") or "").strip()
+        ]
+        if len(convo) < 2:
+            return {"ok": True, "session_id": session_id, "compacted": False, "before_messages": len(convo), "summary": ""}
+
+        def _llm_sum(text: str) -> str:
+            resp = self.model.complete(
+                [
+                    {
+                        "role": "system",
+                        "content": (
+                            "Summarize this conversation into concise handoff notes preserving goals, "
+                            "key decisions, exact file paths, constraints, and open next steps."
+                        ),
+                    },
+                    {"role": "user", "content": text[:16_000]},
+                ],
+                temperature=0.0,
+                max_tokens=600,
+            )
+            return str(resp.get("content") or "").strip()
+
+        guard = ContextGuard(ContextBudget(ctx_window=1536, reserve_for_completion=256, safety_margin=64), summarizer=_llm_sum)
+        before_tokens = guard.estimate_messages_tokens(convo, system_prompt="", tools=())
+        summary_text = ""
+        try:
+            trimmed = guard.trim_to_fit(convo, system_prompt="", tools=())
+            for m in trimmed.messages:
+                if str(m.get("content") or "").startswith("[EARLIER CONTEXT"):
+                    summary_text = str(m["content"])
+                    break
+        except Exception:  # noqa: BLE001
+            summary_text = ""
+        if not summary_text:
+            try:
+                joined = "\n".join(f"{m['role']}: {m['content'][:400]}" for m in convo[-24:])
+                summary_text = _llm_sum(joined)
+            except Exception:  # noqa: BLE001
+                summary_text = "; ".join(m["content"][:100] for m in convo[-4:])
+        reset_info = self._reset_session_context(session_id, reason="session_compress")
+        if summary_text:
+            self.store.append_message(
+                session_id,
+                "assistant",
+                f"[Session context compressed]\n{summary_text}",
+                metadata={"source": "session_compress"},
+            )
+        after_tokens = guard.estimate_messages_tokens(
+            [{"role": "assistant", "content": summary_text}], system_prompt="", tools=()
+        )
+        return {
+            "ok": True,
+            "session_id": session_id,
+            "compacted": True,
+            "before_messages": len(convo),
+            "before_tokens_est": before_tokens,
+            "after_tokens_est": after_tokens,
+            "summary": summary_text,
+            "reset": reset_info,
+        }
+
     def _apple_calendar_tool(self, args: Mapping[str, Any]) -> dict[str, Any]:
         return self._native_macos_tool("calendar", args)
 
@@ -7120,6 +7379,23 @@ class ModularGatewayRuntime:
 
             turn_workspace = self._workspace_for_session(session_id)
             turn_tools = self._tools_for_workspace(turn_workspace)
+            effective_prompt, _expanded_mentions = expand_file_mentions(effective_prompt, turn_workspace)
+            project_context_block = compile_project_context_block(turn_workspace)
+            session_mode = self._get_effective_session_mode(session_id)
+            hook_rules = load_shell_hooks(
+                self.state_dir / "hooks.json",
+                turn_workspace / ".jaeger" / "hooks.json",
+            )
+            hook_mw = ShellHookMiddleware(hook_rules, workspace=turn_workspace)
+            turn_diff = self._turn_diffs.setdefault(session_id, TurnDiffTracker())
+            self.checkpoint_manager.new_turn()
+            checkpoint_mw = _CheckpointDiffMiddleware(
+                session_id=session_id,
+                workspace=turn_workspace,
+                shadow_store=self.shadow_checkpoints,
+                turn_diff=turn_diff,
+                checkpoint_manager=self.checkpoint_manager,
+            )
             progressive_enabled = os.environ.get("JAEGER_ALL_TOOLS", "").strip().lower() not in ("1", "true", "yes")
             loop = AgentLoop(
                 model=turn_model,
@@ -7130,8 +7406,10 @@ class ModularGatewayRuntime:
                 middlewares=[
                     PlanModeMiddleware(
                         is_read_only=turn_tools.is_read_only,
-                        mode_getter=lambda: self._agent_mode,
+                        mode_getter=lambda: self._get_effective_session_mode(session_id),
                     ),
+                    hook_mw,
+                    checkpoint_mw,
                     _SseLoopMiddleware(session_id, generation, hub, global_bus=self.global_bus,
                                        mailbox=self.coordinator.get_active_mailbox(session_id), model=turn_model),
                     ClientToolGate(client_controls, turn_tools),
@@ -7147,18 +7425,51 @@ class ModularGatewayRuntime:
                        "medium": "",
                        "high": "\nReasoning effort: high. Examine alternatives and verify important assumptions before answering."}[self.routing.load().reasoning_effort]
                     + static_rules
+                    + (("\n" + project_context_block) if project_context_block else "")
                     + self._live_runtime_truth_block(turn_workspace)
                     + owner_memory_block
                     + "\n" + PROFILE_DIRECTIVE
                     + effective_owner_profile_context
                     + digest_prompt_note
-                    + (("\n" + PLAN_MODE_SYSTEM_NOTE) if self._agent_mode == AgentMode.PLAN else "")
+                    + (("\n" + PLAN_MODE_SYSTEM_NOTE) if session_mode == AgentMode.PLAN else "")
                     + self._authorized_mode_prompt_note()
                 ),
                 volatile_system_suffix=self._awareness_brief() + "\n" + self._volatile_turn_tail(session_id, prompt),
             )
-            # Direct model-free slash commands: /reset and /health
+            # Direct model-free slash commands: /reset, /health, /plan, /build, /diff, /fork, /compress
             stripped_prompt = (prompt or "").strip()
+            if stripped_prompt in ("/plan", "/build"):
+                new_mode = stripped_prompt[1:]
+                mode_info = self._set_session_mode(session_id, new_mode)
+                text = (
+                    f"Session `{session_id}` switched to **{mode_info['mode'].upper()}** mode"
+                    + (" (read-only analysis — mutating tools blocked)." if mode_info["mode"] == "plan" else " (mutating tools enabled).")
+                )
+                hub.publish(session_id, "text.delta", {"delta": text}, generation=generation)
+                return {"content": text, "verdict": "complete", "tool_calls": [], "mode": mode_info}
+            if stripped_prompt == "/diff":
+                diff_info = self._session_diff(session_id)
+                diff_text = str(diff_info.get("unified_diff") or "").strip()
+                text = (
+                    f"**Changed files ({len(diff_info['changed_files'])}):** {', '.join(diff_info['changed_files']) or 'none'}\n\n"
+                    + (f"```diff\n{diff_text[:6000]}\n```" if diff_text else "No uncommitted file edits recorded yet.")
+                )
+                hub.publish(session_id, "text.delta", {"delta": text}, generation=generation)
+                return {"content": text, "verdict": "complete", "tool_calls": [], "diff": diff_info}
+            if stripped_prompt == "/fork":
+                fork_info = self._session_fork(session_id)
+                new_sid = (fork_info.get("session") or {}).get("session_id", "")
+                text = f"Forked session `{session_id}` into new Focus thread `{new_sid}` ({fork_info.get('copied_messages', 0)} messages copied)."
+                hub.publish(session_id, "text.delta", {"delta": text}, generation=generation)
+                return {"content": text, "verdict": "complete", "tool_calls": [], "fork": fork_info}
+            if stripped_prompt == "/compress":
+                comp_info = self._session_compress(session_id)
+                text = (
+                    f"Compressed session `{session_id}` ({comp_info.get('before_messages', 0)} messages → summary).\n\n"
+                    + str(comp_info.get("summary") or "")
+                ).strip()
+                hub.publish(session_id, "text.delta", {"delta": text}, generation=generation)
+                return {"content": text, "verdict": "complete", "tool_calls": [], "compress": comp_info}
             if stripped_prompt in ("/reset", "/reset chat"):
                 reset_info = self._reset_session_context(session_id, reason="slash_reset")
                 text = (
@@ -7206,6 +7517,13 @@ class ModularGatewayRuntime:
 
             turn_budget = client_controls.budget(self._turn_budget_profile())
             active_mailbox = self.coordinator.get_active_mailbox(session_id)
+            # Fire UserPromptSubmit lifecycle hooks before executing turn
+            if hook_rules:
+                for outcome in hook_mw.fire_event("UserPromptSubmit", {"session_id": session_id, "prompt": prompt}):
+                    if outcome.blocked:
+                        msg = f"Prompt blocked by lifecycle hook: {outcome.reason}"
+                        hub.publish(session_id, "text.delta", {"delta": msg}, generation=generation)
+                        return {"content": msg, "verdict": "blocked_by_hook", "tool_calls": []}
             turn_token = _ACTIVE_TURN_CONTEXT.set((session_id, generation))
             turn_started_mono = time.monotonic()
             try:
@@ -7222,6 +7540,15 @@ class ModularGatewayRuntime:
                 )
             finally:
                 _ACTIVE_TURN_CONTEXT.reset(turn_token)
+            if hook_rules:
+                hook_mw.fire_event(
+                    "Stop",
+                    {
+                        "session_id": session_id,
+                        "verdict": str(result.get("verdict") or ""),
+                        "tool_calls": len(result.get("tool_calls") or ()),
+                    },
+                )
             turn_elapsed_ms = int((time.monotonic() - turn_started_mono) * 1000)
             actual_base = getattr(turn_model, "active_model", turn_model)
             actual_model_id = getattr(actual_base, "model_id", actual_base.name)
@@ -7230,6 +7557,7 @@ class ModularGatewayRuntime:
                 prompt=effective_prompt,
                 result=result,
                 elapsed_ms=turn_elapsed_ms,
+                session_id=session_id,
             )
             if task_route != "default":
                 result["task_route"] = task_route
@@ -7443,6 +7771,7 @@ class ModularGatewayRuntime:
         prompt: str,
         result: Mapping[str, Any],
         elapsed_ms: int,
+        session_id: str = "",
     ) -> None:
         try:
             verdict = str(result.get("verdict") or "").strip().lower()
@@ -7465,6 +7794,27 @@ class ModularGatewayRuntime:
                 tps=tps,
                 http_status=http_status,
             )
+            if session_id:
+                collapse = self.cache_health.record(
+                    conversation_id=session_id,
+                    provider=provider,
+                    model=model_id or "unknown",
+                    cache_read_tokens=cached_tokens,
+                    compacted=bool(result.get("compacted")),
+                )
+                if collapse is not None:
+                    self.global_bus.publish(
+                        "cache.collapse",
+                        {
+                            "session_id": session_id,
+                            "provider": collapse.provider,
+                            "model": collapse.model,
+                            "previous_cached_tokens": collapse.previous_cached_tokens,
+                            "current_cached_tokens": collapse.current_cached_tokens,
+                            "missed_tokens": collapse.missed_tokens,
+                            "reason": collapse.reason,
+                        },
+                    )
         except Exception:  # noqa: BLE001
             pass
 
@@ -8640,6 +8990,29 @@ class ModularGatewayRuntime:
             return self._mcp_oauth_status(flow_id=str(args.get("flow_id") or "").strip())
         if action == "oauth_refresh":
             return self._mcp_oauth_refresh(str(args.get("name") or "").strip())
+        if action == "list_resources":
+            name = str(args.get("name") or "").strip()
+            if not name:
+                return {"ok": False, "error": "Server name is required for list_resources."}
+            return self.mcp.list_resources(name)
+        if action == "read_resource":
+            name = str(args.get("name") or "").strip()
+            uri = str(args.get("uri") or "").strip()
+            if not name or not uri:
+                return {"ok": False, "error": "Server name and uri are required for read_resource."}
+            return self.mcp.read_resource(name, uri)
+        if action == "list_prompts":
+            name = str(args.get("name") or "").strip()
+            if not name:
+                return {"ok": False, "error": "Server name is required for list_prompts."}
+            return self.mcp.list_prompts(name)
+        if action == "get_prompt":
+            name = str(args.get("name") or "").strip()
+            prompt_name = str(args.get("prompt_name") or "").strip()
+            if not name or not prompt_name:
+                return {"ok": False, "error": "Server name and prompt_name are required for get_prompt."}
+            pargs = args.get("arguments")
+            return self.mcp.get_prompt(name, prompt_name, pargs if isinstance(pargs, Mapping) else None)
         return {"ok": False, "error": f"Unsupported mcp_manage action: {action!r}"}
 
     def _apple_home_status(self) -> dict[str, Any]:
@@ -9840,6 +10213,16 @@ class ModularGatewayRuntime:
             bot_dm_sender=self.send_bot_dm,
             artifacts_getter=self.list_artifacts,
             artifact_file_resolver=self.resolve_artifact_file,
+            session_diff_getter=self._session_diff,
+            session_rewinder=self._session_rewind,
+            session_forker=self._session_fork,
+            session_compressor=self._session_compress,
+            session_mode_getter=self._get_session_mode,
+            session_mode_setter=self._set_session_mode,
+            mcp_resources_lister=self.mcp.list_resources,
+            mcp_resource_reader=self.mcp.read_resource,
+            mcp_prompts_lister=self.mcp.list_prompts,
+            mcp_prompt_getter=self.mcp.get_prompt,
         )
 
     def close(self) -> None:

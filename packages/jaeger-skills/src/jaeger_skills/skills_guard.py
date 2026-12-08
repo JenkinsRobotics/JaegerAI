@@ -923,6 +923,23 @@ def scan_skill(skill_path: Path, source: str = "community", *, trust_level: str 
                 findings.extend(scan_file(f, str(f.relative_to(skill_path)), skill=True))
     elif skill_path.is_file():
         findings.extend(scan_file(skill_path, skill_path.name, skill=True))
+    # Wire deep Python AST diagnostic audit for skill scripts (informational low severity)
+    try:
+        from .skills_ast_audit import ast_scan_path
+        for rel_py, lineno, pid, desc in ast_scan_path(skill_path):
+            findings.append(
+                Finding(
+                    pattern_id=f"ast_{pid}",
+                    severity="low",
+                    category="ast_audit",
+                    file=rel_py,
+                    line=lineno,
+                    match=pid,
+                    description=desc,
+                )
+            )
+    except Exception:  # noqa: BLE001
+        pass
     if trust == "community":
         findings = [_community_note(f) for f in findings]
     verdict = _determine_verdict(findings)

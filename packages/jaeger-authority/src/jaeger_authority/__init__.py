@@ -10,7 +10,7 @@ from .canonical import (
     is_owner_actor,
     is_untrusted_actor,
 )
-from . import guardrails, profiles
+from . import guardrails, profiles, tirith
 from .profiles import (
     list_seatbelt_profiles,
     load_codex_sbpl,
@@ -92,4 +92,5 @@ __all__ = [
     "redact_object",
     "redact_text",
     "shell_command_reason",
+    "tirith",
 ]

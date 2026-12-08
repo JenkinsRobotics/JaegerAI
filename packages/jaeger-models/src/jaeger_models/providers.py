@@ -8,6 +8,7 @@ sanitization, structured tool calls, thinking blocks, and prompt-cache usage met
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import time
@@ -502,6 +503,43 @@ class OllamaModel:
                 "arguments": args,
             })
 
+        if not tool_calls and tools and content:
+            ollama_tool_names = {
+                str((t.get("function") or {}).get("name") or t.get("name") or "")
+                for t in tools
+                if isinstance(t, Mapping)
+            } - {""}
+            if ollama_tool_names:
+                try:
+                    from jaeger_reliability.tool_repair import repair_plain_text_tool_calls
+                    repaired, scrubbed = repair_plain_text_tool_calls(content, allowed_tool_names=ollama_tool_names)
+                    if repaired:
+                        content = scrubbed
+                        for rtc in repaired:
+                            rfn = rtc.get("function") or {}
+                            rargs = rfn.get("arguments") or "{}"
+                            tool_calls.append({
+                                "id": str(rtc.get("id") or f"call_{uuid.uuid4().hex[:8]}"),
+                                "name": str(rfn.get("name") or ""),
+                                "arguments": json.loads(rargs) if isinstance(rargs, str) else dict(rargs),
+                            })
+                except Exception:  # noqa: BLE001
+                    pass
+
+        if content and "<think>" in content and "</think>" in content:
+            try:
+                from .reasoning_tags import remove_reasoning_content
+                cleaned = remove_reasoning_content(content, "think")
+                if cleaned != content:
+                    if not thinking:
+                        import re as _re
+                        m = _re.search(r"<think>(.*?)</think>", content, flags=_re.DOTALL)
+                        if m:
+                            thinking = m.group(1).strip()
+                    content = cleaned
+            except Exception:  # noqa: BLE001
+                pass
+
         return {
             "content": content,
             "thinking": thinking,
@@ -558,8 +596,35 @@ class OpenAICompatModel:
             payload["stream_options"] = {"include_usage": True}
         if max_tokens is not None:
             payload["max_tokens"] = int(max_tokens)
+        allowed_tool_names: set[str] | None = None
         if tools:
-            payload["tools"] = _to_openai_tools(tools)
+            oai_tools = _to_openai_tools(tools)
+            allowed_tool_names = {
+                str((t.get("function") or {}).get("name") or "")
+                for t in oai_tools
+                if isinstance(t, Mapping)
+            } - {""}
+            # Apply provider-specific schema sanitizers (Moonshot/Kimi & Gemini)
+            try:
+                from jaeger_reliability.moonshot_schema import is_moonshot_model, sanitize_moonshot_tools
+                if is_moonshot_model(self._model):
+                    oai_tools = sanitize_moonshot_tools(oai_tools)
+            except Exception:  # noqa: BLE001
+                pass
+            if "gemini" in self._model.lower():
+                try:
+                    from jaeger_reliability.gemini_schema import prepare_gemini_tool_parameters
+                    for t in oai_tools:
+                        fn = t.get("function")
+                        if isinstance(fn, dict) and isinstance(fn.get("parameters"), dict):
+                            fn["parameters"] = prepare_gemini_tool_parameters(fn["parameters"])
+                except Exception:  # noqa: BLE001
+                    pass
+            payload["tools"] = oai_tools
+        if "api.openai.com" in self._base_url:
+            sys_prefix = "".join(str(m.get("content") or "") for m in messages if m.get("role") == "system")
+            if sys_prefix:
+                payload["prompt_cache_key"] = "jaeger_" + hashlib.sha256(sys_prefix.encode("utf-8")).hexdigest()[:24]
 
         headers = {"Authorization": f"Bearer {self._api_key}"} if self._api_key else {}
         if streaming:
@@ -616,8 +681,25 @@ class OpenAICompatModel:
                     "name": slot["name"],
                     "arguments": args,
                 })
+            final_text = "".join(content_parts)
+            if not tool_calls and allowed_tool_names and final_text:
+                try:
+                    from jaeger_reliability.tool_repair import repair_plain_text_tool_calls
+                    repaired, scrubbed = repair_plain_text_tool_calls(final_text, allowed_tool_names=allowed_tool_names)
+                    if repaired:
+                        final_text = scrubbed
+                        for rtc in repaired:
+                            rfn = rtc.get("function") or {}
+                            rargs = rfn.get("arguments") or "{}"
+                            tool_calls.append({
+                                "id": str(rtc.get("id") or f"call_{uuid.uuid4().hex[:8]}"),
+                                "name": str(rfn.get("name") or ""),
+                                "arguments": json.loads(rargs) if isinstance(rargs, str) else dict(rargs),
+                            })
+                except Exception:  # noqa: BLE001
+                    pass
             return {
-                "content": "".join(content_parts),
+                "content": final_text,
                 "thinking": "".join(thinking_parts),
                 "tool_calls": tool_calls,
                 "usage": {
@@ -652,6 +734,22 @@ class OpenAICompatModel:
                 "name": str(fn.get("name") or ""),
                 "arguments": args,
             })
+        if not tool_calls and allowed_tool_names and content:
+            try:
+                from jaeger_reliability.tool_repair import repair_plain_text_tool_calls
+                repaired, scrubbed = repair_plain_text_tool_calls(content, allowed_tool_names=allowed_tool_names)
+                if repaired:
+                    content = scrubbed
+                    for rtc in repaired:
+                        rfn = rtc.get("function") or {}
+                        rargs = rfn.get("arguments") or "{}"
+                        tool_calls.append({
+                            "id": str(rtc.get("id") or f"call_{uuid.uuid4().hex[:8]}"),
+                            "name": str(rfn.get("name") or ""),
+                            "arguments": json.loads(rargs) if isinstance(rargs, str) else dict(rargs),
+                        })
+            except Exception:  # noqa: BLE001
+                pass
         usage = data.get("usage") or {}
         return {
             "content": content,
@@ -739,10 +837,16 @@ class AnthropicModel:
             "stream": streaming,
         }
         if system_parts:
-            payload["system"] = "\n\n".join(system_parts)
+            payload["system"] = [
+                {
+                    "type": "text",
+                    "text": "\n\n".join(system_parts),
+                    "cache_control": {"type": "ephemeral"},
+                }
+            ]
         if tools:
             sanitized = _to_openai_tools(tools)
-            payload["tools"] = [
+            anth_tools = [
                 {
                     "name": str((t.get("function") or {}).get("name") or t.get("name") or ""),
                     "description": str((t.get("function") or {}).get("description") or t.get("description") or ""),
@@ -755,6 +859,17 @@ class AnthropicModel:
                 }
                 for t in sanitized
             ]
+            if anth_tools:
+                anth_tools[-1]["cache_control"] = {"type": "ephemeral"}
+            payload["tools"] = anth_tools
+        # Mark penultimate turn with Anthropic ephemeral cache breakpoint for multi-step reuse
+        if len(anth_msgs) >= 3:
+            target_msg = anth_msgs[-2]
+            cval = target_msg.get("content")
+            if isinstance(cval, str) and cval:
+                target_msg["content"] = [{"type": "text", "text": cval, "cache_control": {"type": "ephemeral"}}]
+            elif isinstance(cval, list) and cval and isinstance(cval[-1], dict):
+                cval[-1] = {**cval[-1], "cache_control": {"type": "ephemeral"}}
 
         headers = {
             "x-api-key": self._api_key,
@@ -767,6 +882,7 @@ class AnthropicModel:
             input_tokens = 0
             output_tokens = 0
             cache_read_tokens = 0
+            cache_creation_tokens = 0
             for line in _post_stream_lines(
                 f"{self._base_url}/v1/messages",
                 payload,
@@ -784,6 +900,7 @@ class AnthropicModel:
                     u = (ev.get("message") or {}).get("usage") or {}
                     input_tokens = int(u.get("input_tokens") or 0)
                     cache_read_tokens = int(u.get("cache_read_input_tokens") or 0)
+                    cache_creation_tokens = int(u.get("cache_creation_input_tokens") or 0)
                 elif etype == "content_block_start":
                     idx = int(ev.get("index", 0))
                     blk = ev.get("content_block") or {}
@@ -827,6 +944,7 @@ class AnthropicModel:
                     "prompt_tokens": input_tokens,
                     "completion_tokens": output_tokens,
                     "cache_read_tokens": cache_read_tokens,
+                    "cache_creation_tokens": cache_creation_tokens,
                 },
                 "model": self._model,
                 "streamed": True,
@@ -857,6 +975,7 @@ class AnthropicModel:
                 "prompt_tokens": int(usage.get("input_tokens") or 0),
                 "completion_tokens": int(usage.get("output_tokens") or 0),
                 "cache_read_tokens": int(usage.get("cache_read_input_tokens") or 0),
+                "cache_creation_tokens": int(usage.get("cache_creation_input_tokens") or 0),
             },
             "model": self._model,
             "streamed": False,
@@ -882,8 +1001,14 @@ def build_default_model(
     model: str | None = None,
     ollama_url: str | None = None,
 ) -> Any:
-    """Resolve the active model provider from env or explicit override."""
-    chosen = (model or os.environ.get("JAEGER_GATEWAY_OLLAMA_MODEL") or "mistral-large-4:cloud").strip()
+    """Resolve the active model provider from env, ContextVar overlay, or explicit override."""
+    from .overlay import resolve_overlaid_model
+
+    chosen_raw = (model or os.environ.get("JAEGER_GATEWAY_OLLAMA_MODEL") or "mistral-large-4:cloud").strip()
+    overlaid = resolve_overlaid_model(chosen_raw)
+    if not isinstance(overlaid, str):
+        return overlaid
+    chosen = overlaid.strip() or chosen_raw
     if chosen.startswith("mlx:"):
         from .local_engine import MlxLocalModel
 

@@ -83,6 +83,14 @@ class PolicyEngine:
                 if (v := _run_inspector(insp, proposal)) is not None:
                     return replace(v, inspector_chain=tuple(ran), trace=tuple(trace))
 
+            # 1a. Explicit glob deny rules ALWAYS win (even in FULL_ACCESS mode)
+            if self._precedence.rules.agent_deny or self._precedence.rules.workspace_deny:
+                deny_check = self._precedence.inspect(proposal)
+                if deny_check is not None and deny_check.decision == DecisionKind.DENY:
+                    ran.append(self._precedence.name)
+                    trace.append({"check": self._precedence.name, "outcome": "deny", "reason": deny_check.reason})
+                    return replace(deny_check, inspector_chain=tuple(ran), trace=tuple(trace))
+
             # 1b. Authenticated owner FULL_ACCESS bypass (for non-destructive/non-evasion actions)
             if proposal.autonomy_mode == AutonomyMode.FULL_ACCESS and is_owner_actor(proposal.actor):
                 trace.append({"check": "owner_full_access", "outcome": "allow", "reason": "Owner full access"})

@@ -21,6 +21,12 @@ from .identity import CharacterOverlay, IdentityProfile, IdentityStore
 from .initiative import InitiativeEngine
 from .life_loop import CognitiveLifeLoop, CognitiveState, ProactiveHandler
 from .owner_model import OwnerModel
+from .project_context import (
+    INSTRUCTION_FILENAMES,
+    ProjectInstructionFile,
+    compile_project_context_block,
+    discover_project_instructions,
+)
 from .reflection import PostTaskReflector, ReflectionOutcome
 from .routine_learning import RoutineLearningStore
 from .synthesis import CognitiveGraphEngine
@@ -43,11 +49,13 @@ __all__ = [
     "GoalDossierStore",
     "IdentityProfile",
     "IdentityStore",
+    "INSTRUCTION_FILENAMES",
     "InitiativeEngine",
     "OwnerModel",
     "PerceptionEvent",
     "PostTaskReflector",
     "ProactiveHandler",
+    "ProjectInstructionFile",
     "ReflectionOutcome",
     "RoutineLearningStore",
     "SpecialistAgent",
@@ -56,6 +64,8 @@ __all__ = [
     "analyze_assistant_affect",
     "analyze_user_affect",
     "compile_layered_system_prompt",
+    "compile_project_context_block",
+    "discover_project_instructions",
     "export_character_card_v3",
     "parse_character_card_json",
     "parse_character_card_png",

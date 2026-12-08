@@ -17,6 +17,7 @@ import stat
 import tempfile
 from pathlib import Path
 
+from .merge import merge_skill_markdown
 from .skill_linter import ERROR, lint_skill
 from .skills_guard import scan_skill
 from .store import (
@@ -343,6 +344,17 @@ class WorkspaceSkillStore:
             return skill_file
         finally:
             shutil.rmtree(staging, ignore_errors=True)
+
+    def evolve(self, name: str, markdown: str, *, base_markdown: str | None = None) -> Path:
+        """Safely evolve an existing skill via three-way merge (preserving owner frontmatter/body edits)."""
+        clean = clean_skill_name(name)
+        try:
+            _, existing, _ = self._load_verified(clean)
+        except SkillStoreError:
+            return self.save(clean, markdown)
+        base = base_markdown if base_markdown is not None else existing
+        merged = merge_skill_markdown(base, existing, markdown)
+        return self.update(clean, merged.text)
 
     def load(self, name: str) -> str:
         """Return the stored SKILL.md body after rechecking scope, validator, scanner."""

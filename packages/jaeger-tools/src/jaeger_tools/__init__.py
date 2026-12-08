@@ -34,6 +34,7 @@ from .remote_exec import (
     ssh_setup_hint,
 )
 from .diagnostics import Diagnostic, DiagnosticReport, diagnose_file
+from .mentions import ExpandedMention, expand_file_mentions
 from .worktree import WorktreeInfo, WorktreeManager
 from .editors import (
     ApplyPatchEditor,
@@ -81,6 +82,7 @@ __all__ = [
     "EditEngine",
     "EditOutcome",
     "ExecutionBackend",
+    "ExpandedMention",
     "LocalSubprocessBackend",
     "PtySessionError",
     "PtySessionManager",
@@ -121,6 +123,7 @@ __all__ = [
     "register_tailscale_peer",
     "ssh_setup_hint",
     "diagnose_file",
+    "expand_file_mentions",
     "get_tool",
     "get_tools",
     "has_tool",

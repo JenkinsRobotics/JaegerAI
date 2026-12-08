@@ -1,6 +1,14 @@
 """jaeger-loop: standalone middleware-composable AgentLoop, state machine, mailbox, backstop & cancellation."""
 
-from . import backstop, budget, interrupt, modes, nudge, primitives, safety
+from . import backstop, budget, hooks, interrupt, modes, nudge, primitives, safety
+from .hooks import (
+    HookOutcome,
+    ShellHookMiddleware,
+    ShellHookRule,
+    VALID_HOOK_EVENTS,
+    load_shell_hooks,
+    run_shell_hook,
+)
 from .modes import PLAN_MODE_SYSTEM_NOTE, AgentMode, PlanModeMiddleware
 from .nudge import LearningNudgeTracker
 from .backstop import (
@@ -64,6 +72,7 @@ __all__ = [
     "CallProgress",
     "CancelScope",
     "CapabilityOrdering",
+    "HookOutcome",
     "LearningNudgeTracker",
     "LoopEffect",
     "LoopMiddleware",
@@ -79,6 +88,8 @@ __all__ = [
     "PLAN_MODE_SYSTEM_NOTE",
     "PlanModeMiddleware",
     "PostEditVerificationGuard",
+    "ShellHookMiddleware",
+    "ShellHookRule",
     "StaleCallTimeout",
     "TaskConvergenceController",
     "TurnBudget",
@@ -87,6 +98,7 @@ __all__ = [
     "TurnMailbox",
     "TurnVerdict",
     "TwoTierLoopDetector",
+    "VALID_HOOK_EVENTS",
     "WARN_IDENTICAL_CALLS",
     "WARN_SEMANTIC_FAILURES",
     "WARN_TOOL_CALLS",
@@ -96,16 +108,19 @@ __all__ = [
     "cancelled_tool_result",
     "collapse_generated_repetition",
     "extract_requested_artifacts",
+    "hooks",
     "instantiate_middlewares_for_run",
     "interrupt",
     "interruptible_call",
     "is_untrusted_tool",
+    "load_shell_hooks",
     "loop_halt_reason",
     "loop_warning",
     "partition_read_write_batches",
     "paths_overlap",
     "primitives",
     "protect_tool_result",
+    "run_shell_hook",
     "safety",
     "semantic_failure_signature",
     "sort_middlewares_by_capability",

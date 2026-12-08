@@ -34,6 +34,7 @@ from jaeger_memory.compactor import (
     estimate_compactor_tokens,
     should_compact,
 )
+from jaeger_memory.context_guard import ContextBudget, ContextGuard
 
 from .backstop import MAX_TOOL_CALLS
 
@@ -516,7 +517,30 @@ class AgentLoop:
         self._active_tool_order: list[str] = []
         self._active_tool_set: set[str] = set()
         self._deferred_catalog_block: str = ""
+        self._context_guard = ContextGuard(
+            ContextBudget(ctx_window=self._window),
+            summarizer=self._summarize_for_compaction,
+        )
         self._init_progressive_tools()
+
+    def _summarize_for_compaction(self, snippet_text: str) -> str:
+        """LLM-backed structured compaction summary (falls back gracefully to deterministic digest)."""
+        prompt = (
+            "Summarize this earlier conversation excerpt concisely for seamless continuation. "
+            "Preserve exact file paths, decisions made, tool outcomes, errors, and open next steps "
+            "in under 220 words:\n\n"
+            + snippet_text[:6000]
+        )
+        try:
+            resp = self._model.complete(
+                [{"role": "user", "content": prompt}],
+                tools=[],
+                temperature=0.1,
+                max_tokens=450,
+            )
+            return str(resp.get("content") or "").strip()
+        except Exception:  # noqa: BLE001
+            return ""
 
     def _init_progressive_tools(self) -> None:
         """Partition large tool catalogs into a cache-stable core prefix + append-only tail."""
@@ -654,11 +678,17 @@ class AgentLoop:
         return out if out is not None else messages
 
     def _compact(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Prune stale verbose tool outputs, then apply percentage-of-window compaction
-        (default 80%, JAEGER_COMPACT_AT) with a fixed-token fallback."""
-        messages = self._prune_stale_tool_outputs(messages)
+        """Preserve prompt/KV cache prefix while under budget; only prune/compact near threshold.
+
+        NEVER mutates historical tool results in-place while comfortably under the
+        context window — doing so busts Anthropic/OpenAI/Ollama KV prefix caches every step.
+        """
         window = self._window
         used = estimate_compactor_tokens(messages)
+        # Only prune stale tool outputs when genuinely approaching context pressure (>=65% of window)
+        if used >= int(window * 0.65):
+            messages = self._prune_stale_tool_outputs(messages)
+            used = estimate_compactor_tokens(messages)
         if should_compact(
             messages,
             ctx_window=window,
@@ -667,13 +697,24 @@ class AgentLoop:
             system_prompt=self._system_prompt,
         ):
             before = len(messages)
-            messages = compact_messages(
-                messages,
-                ctx_window=window,
-                used_tokens=used,
-                threshold=self._compact_threshold,
-                system_prompt=self._system_prompt,
-            )
+            try:
+                # Prefer ContextGuard with calibrated token budget + LLM summarizer
+                sys_msgs = [m for m in messages if m.get("role") == "system"]
+                non_sys = [m for m in messages if m.get("role") != "system"]
+                trim = self._context_guard.trim_to_fit(
+                    non_sys,
+                    system_prompt="\n\n".join(str(m.get("content") or "") for m in sys_msgs),
+                    tools=self._model_tool_schemas(),
+                )
+                messages = [*sys_msgs, *[dict(m) for m in trim.messages]]
+            except Exception:  # noqa: BLE001
+                messages = compact_messages(
+                    messages,
+                    ctx_window=window,
+                    used_tokens=used,
+                    threshold=self._compact_threshold,
+                    system_prompt=self._system_prompt,
+                )
             self._emit("context.compacted", {
                 "used_tokens": used,
                 "ctx_window": window,
@@ -847,11 +888,22 @@ class AgentLoop:
                 if not isinstance(u, Mapping):
                     return
                 try:
-                    usage_totals["prompt_tokens"] += max(0, int(u.get("prompt_tokens") or u.get("input_tokens") or 0))
+                    pt = max(0, int(u.get("prompt_tokens") or u.get("input_tokens") or 0))
+                    usage_totals["prompt_tokens"] += pt
                     usage_totals["completion_tokens"] += max(0, int(u.get("completion_tokens") or u.get("output_tokens") or 0))
                     usage_totals["cache_read_tokens"] += max(
-                        0, int(u.get("cache_read_tokens") or u.get("cached_tokens") or 0)
+                        0, int(u.get("cache_read_tokens") or u.get("cached_tokens") or u.get("cache_read_input_tokens") or 0)
                     )
+                    cc = max(0, int(u.get("cache_creation_tokens") or u.get("cache_creation_input_tokens") or 0))
+                    if cc > 0:
+                        usage_totals["cache_creation_tokens"] = usage_totals.get("cache_creation_tokens", 0) + cc
+                    if pt > 0:
+                        self._context_guard.observed_call(
+                            pt,
+                            ctx.messages,
+                            system_prompt=self._effective_system_prompt(),
+                            tools=self._model_tool_schemas(),
+                        )
                 except (TypeError, ValueError):
                     pass
 

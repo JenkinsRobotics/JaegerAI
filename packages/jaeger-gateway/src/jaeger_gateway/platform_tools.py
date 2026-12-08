@@ -241,22 +241,30 @@ def register_platform_tools(self) -> None:
     )
     _reg(
         "mcp_manage",
-        "Inspect, register, update, reload, remove, or OAuth 2.1-authenticate MCP servers safely through the Gateway's managed MCP store "
+        "Inspect, register, update, reload, remove, OAuth 2.1-authenticate, or query MCP Resources/Prompts safely through the Gateway's managed MCP store "
         "(never edit ~/.jaeger/mcp_servers.json directly, never hand-roll /tmp OAuth scripts, and never store OAuth tokens in memory_remember). "
         "Use action='oauth_start' to initiate native browser PKCE OAuth (discovers .well-known metadata, registers client, opens browser, captures loopback callback, saves token securely, and hot-reloads MCP), "
-        "action='oauth_status' to check pending flow or token expiry, and action='oauth_refresh' to renew an expired token.",
+        "action='oauth_status' to check pending flow or token expiry, action='oauth_refresh' to renew an expired token, "
+        "action='list_resources'/'read_resource' to inspect MCP resources, and action='list_prompts'/'get_prompt' to resolve MCP prompts.",
         {
             "type": "object",
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["status", "presets", "upsert", "reload", "delete", "oauth_start", "oauth_status", "oauth_refresh"],
+                    "enum": [
+                        "status", "presets", "upsert", "reload", "delete",
+                        "oauth_start", "oauth_status", "oauth_refresh",
+                        "list_resources", "read_resource", "list_prompts", "get_prompt",
+                    ],
                     "default": "status",
                 },
-                "name": {"type": "string", "description": "Server name (required for upsert/delete/oauth_start/oauth_refresh unless preset is set)"},
+                "name": {"type": "string", "description": "Server name (required for upsert/delete/oauth_start/oauth_refresh/resources/prompts unless preset is set)"},
                 "preset": {"type": "string", "description": "Optional built-in preset id"},
                 "transport": {"type": "string", "enum": ["stdio", "streamable_http", "sse"]},
                 "url": {"type": "string", "description": "Remote MCP server URL (e.g. https://api.monarch.com/mcp)"},
+                "uri": {"type": "string", "description": "MCP resource URI for action='read_resource'"},
+                "prompt_name": {"type": "string", "description": "MCP prompt name for action='get_prompt'"},
+                "arguments": {"type": "object", "description": "Optional arguments for action='get_prompt'"},
                 "scope": {"type": "string", "description": "Optional OAuth scope string for oauth_start (e.g. 'mcp:read mcp:write')"},
                 "flow_id": {"type": "string", "description": "Optional flow_id returned by oauth_start for oauth_status"},
                 "open_browser": {"type": "boolean", "default": True, "description": "Open system browser automatically on oauth_start"},
@@ -829,6 +837,11 @@ def register_platform_tools(self) -> None:
                 "timeout_s": {"type": "number", "default": 90.0},
                 "max_steps": {"type": "integer", "default": 28},
                 "goal_id": {"type": "string", "default": ""},
+                "isolate_worktree": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Run this subagent inside an isolated git worktree branch and attach its unified diff upon completion.",
+                },
             },
             "required": ["task"],
         },
@@ -840,6 +853,7 @@ def register_platform_tools(self) -> None:
             timeout_s=float(args.get("timeout_s") or 90.0),
             max_steps=int(args.get("max_steps") or 28),
             goal_id=str(args.get("goal_id") or ""),
+            isolate_worktree=bool(args.get("isolate_worktree", False)),
         ),
         read_only=False,
         source="jaeger-orchestration",

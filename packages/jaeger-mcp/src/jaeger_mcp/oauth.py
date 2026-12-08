@@ -38,6 +38,7 @@ class OAuthMetadata:
     registration_endpoint: str = ""
     revocation_endpoint: str = ""
     scopes_supported: tuple[str, ...] = ()
+    resource: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -47,6 +48,7 @@ class OAuthMetadata:
             "registration_endpoint": self.registration_endpoint,
             "revocation_endpoint": self.revocation_endpoint,
             "scopes_supported": list(self.scopes_supported),
+            "resource": self.resource,
         }
 
 
@@ -64,6 +66,7 @@ class OAuthTokenRecord:
     refresh_token: str = ""
     token_type: str = "Bearer"
     scope: str = ""
+    resource: str = ""
     expires_at: float = 0.0
     updated_at: float = 0.0
 
@@ -111,6 +114,7 @@ class OAuthTokenRecord:
             refresh_token=str(data.get("refresh_token") or ""),
             token_type=str(data.get("token_type") or "Bearer"),
             scope=str(data.get("scope") or ""),
+            resource=str(data.get("resource") or ""),
             expires_at=float(data.get("expires_at") or 0.0),
             updated_at=float(data.get("updated_at") or 0.0),
         )
@@ -176,6 +180,7 @@ def discover_oauth_metadata(
     base = _origin(mcp_url)
     auth_bases: list[str] = []
     resource_scopes: list[str] = []
+    advertised_resource = ""
 
     # 1. RFC 9728 Protected Resource Metadata (preferred by MCP Authorization Spec)
     parsed_mcp = urllib.parse.urlsplit(mcp_url.strip())
@@ -187,6 +192,8 @@ def discover_oauth_metadata(
         except Exception:  # noqa: BLE001
             continue
         if status == 200 and isinstance(body, dict):
+            if isinstance(body.get("resource"), str) and body["resource"].strip():
+                advertised_resource = body["resource"].strip()
             for srv in body.get("authorization_servers") or ():
                 if isinstance(srv, str) and srv.strip():
                     auth_bases.append(srv.strip().rstrip("/"))
@@ -222,6 +229,7 @@ def discover_oauth_metadata(
                         registration_endpoint=str(body.get("registration_endpoint") or "").strip(),
                         revocation_endpoint=str(body.get("revocation_endpoint") or "").strip(),
                         scopes_supported=tuple(scopes),
+                        resource=advertised_resource,
                     )
     raise RuntimeError(
         f"Could not discover OAuth 2.1 metadata for {mcp_url!r} "
@@ -267,6 +275,7 @@ def exchange_authorization_code(
     redirect_uri: str,
     code_verifier: str,
     client_secret: str = "",
+    resource: str = "",
     http_fn: Callable[..., tuple[int, dict[str, Any]]] = _http_json,
     timeout_s: float = 20.0,
 ) -> dict[str, Any]:
@@ -279,6 +288,8 @@ def exchange_authorization_code(
     }
     if client_secret:
         form["client_secret"] = client_secret
+    if resource.strip():
+        form["resource"] = resource.strip()
     status, body = http_fn(token_endpoint, method="POST", form_body=form, timeout_s=timeout_s)
     if status != 200 or not body.get("access_token"):
         err = body.get("error_description") or body.get("error") or f"HTTP {status}"
@@ -306,6 +317,8 @@ def refresh_oauth_access_token(
         form["client_secret"] = record.client_secret
     if record.scope:
         form["scope"] = record.scope
+    if record.resource:
+        form["resource"] = record.resource
     status, body = http_fn(record.token_endpoint, method="POST", form_body=form, timeout_s=timeout_s)
     if status != 200 or not body.get("access_token"):
         err = body.get("error_description") or body.get("error") or f"HTTP {status}"
@@ -325,6 +338,7 @@ def refresh_oauth_access_token(
         refresh_token=str(body.get("refresh_token") or record.refresh_token),
         token_type=str(body.get("token_type") or record.token_type or "Bearer"),
         scope=str(body.get("scope") or record.scope),
+        resource=record.resource,
         expires_at=now + expires_in if expires_in > 0 else 0.0,
         updated_at=now,
     )
@@ -469,6 +483,15 @@ class MCPOAuthFlowManager:
         self._http_fn = http_fn
         self._lock = threading.Lock()
         self._flows: dict[str, _PendingFlow] = {}
+        self._refresh_locks: dict[str, threading.Lock] = {}
+
+    def _server_refresh_lock(self, server_name: str) -> threading.Lock:
+        with self._lock:
+            lock = self._refresh_locks.get(server_name)
+            if lock is None:
+                lock = threading.Lock()
+                self._refresh_locks[server_name] = lock
+            return lock
 
     @property
     def store(self) -> MCPOAuthTokenStore:
@@ -572,6 +595,8 @@ class MCPOAuthFlowManager:
         }
         if resolved_scope:
             auth_params["scope"] = resolved_scope
+        if metadata.resource:
+            auth_params["resource"] = metadata.resource
         sep = "&" if "?" in metadata.authorization_endpoint else "?"
         auth_url = f"{metadata.authorization_endpoint}{sep}{urllib.parse.urlencode(auth_params)}"
 
@@ -660,6 +685,7 @@ class MCPOAuthFlowManager:
                 code=code,
                 redirect_uri=flow.redirect_uri,
                 code_verifier=flow.code_verifier,
+                resource=flow.metadata.resource,
                 http_fn=self._http_fn,
             )
             now = time.time()
@@ -677,6 +703,7 @@ class MCPOAuthFlowManager:
                 refresh_token=str(tok_body.get("refresh_token") or ""),
                 token_type=str(tok_body.get("token_type") or "Bearer"),
                 scope=str(tok_body.get("scope") or flow.scope),
+                resource=flow.metadata.resource,
                 expires_at=now + expires_in if expires_in > 0 else 0.0,
                 updated_at=now,
             )
@@ -699,7 +726,7 @@ class MCPOAuthFlowManager:
         force_refresh: bool = False,
         leeway_s: float = DEFAULT_REFRESH_LEEWAY_S,
     ) -> OAuthTokenRecord | None:
-        """Return a valid OAuth token record, auto-refreshing via refresh_token when near expiry."""
+        """Return a valid OAuth token record, serializing per-server refresh to protect rotating tokens."""
         record = self._store.get(server_name)
         if record is None:
             return None
@@ -707,11 +734,22 @@ class MCPOAuthFlowManager:
             return record
         if not record.refresh_token:
             return record
-        refreshed = refresh_oauth_access_token(record, http_fn=self._http_fn)
-        self._store.save(refreshed)
-        if self._on_token_ready is not None:
-            self._on_token_ready(refreshed)
-        return refreshed
+        srv_lock = self._server_refresh_lock(server_name)
+        with srv_lock:
+            # Double-check after acquiring per-server lock so concurrent 401s don't double-refresh
+            latest = self._store.get(server_name)
+            if latest is None:
+                return None
+            if not latest.is_expired(leeway_s=leeway_s):
+                if not force_refresh or latest.access_token != record.access_token:
+                    return latest
+            if not latest.refresh_token:
+                return latest
+            refreshed = refresh_oauth_access_token(latest, http_fn=self._http_fn)
+            self._store.save(refreshed)
+            if self._on_token_ready is not None:
+                self._on_token_ready(refreshed)
+            return refreshed
 
     def get_flow_status(self, flow_id: str) -> dict[str, Any] | None:
         with self._lock:

@@ -21,6 +21,8 @@ import threading
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
+from .computer_guard import check_app_automation_allowed
+
 try:
     import fcntl
 except ImportError:  # pragma: no cover — non-POSIX fallback
@@ -29,6 +31,7 @@ except ImportError:  # pragma: no cover — non-POSIX fallback
 _THREAD_LOCKS_GUARD = threading.Lock()
 _THREAD_LOCKS: dict[str, threading.RLock] = {}
 _SAFE_TARGET = re.compile(r"[^a-z0-9_-]+")
+_TELL_APP_RE = re.compile(r'tell\s+application\s+"([^"]+)"', re.IGNORECASE)
 
 
 def _timeout_error(timeout_seconds: float, target: str) -> str:
@@ -107,6 +110,26 @@ def run_applescript(
     runner: Callable[..., Any] | None = None,
 ) -> dict[str, Any]:
     """Run one bounded, cross-process-serialized ``osascript`` call. Never raises."""
+    # Fail-closed guard against automating sensitive apps (credential managers, Keychain, System Settings)
+    targets_to_check: list[str] = []
+    if target and target.strip().lower() != "global":
+        targets_to_check.append(target.strip())
+    for m in _TELL_APP_RE.finditer(script or ""):
+        app_ref = m.group(1).strip()
+        if app_ref:
+            targets_to_check.append(app_ref)
+    for app_target in targets_to_check:
+        decision = check_app_automation_allowed(app_target)
+        if not decision.allowed:
+            return {
+                "ok": False,
+                "success": False,
+                "exit_code": 1,
+                "timed_out": False,
+                "raw_output": "",
+                "moved_count": 0,
+                "error": f"Blocked by ComputerUseGuard: {decision.reason}",
+            }
     if platform.system() != "Darwin":
         return {
             "ok": False,

@@ -22,8 +22,12 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from .budget import enforce_mcp_schema_budget
-from .policy import agent_tool_name, redact_secrets
+from .policy import MCPToolPolicy, agent_tool_name, redact_secrets
+from .protocol import MCPPromptSpec, ReconnectPolicy
 from .sandbox import wrap_stdio_with_seatbelt
+from .schema_cache import CachedToolEntry, MCPSchemaCache
+
+MAX_MCP_PAGES = 50
 
 MAX_MCP_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MiB hard cap per image block
 _MIME_EXT: dict[str, str] = {
@@ -141,6 +145,25 @@ class MCPServerConfig:
     timeout_s: float = 30.0
     enabled: bool = True
     sandbox_workspace: str = ""
+    tool_policy: MCPToolPolicy = field(default_factory=MCPToolPolicy)
+    trust_annotations: bool = False
+
+
+def _extract_tool_annotations(tool_obj: Any) -> dict[str, Any]:
+    """Normalize MCP ToolAnnotations (readOnlyHint, destructiveHint, idempotentHint, openWorldHint)."""
+    raw = getattr(tool_obj, "annotations", None)
+    if raw is None and isinstance(tool_obj, Mapping):
+        raw = tool_obj.get("annotations")
+    if raw is None:
+        return {}
+    out: dict[str, Any] = {}
+    for key in ("title", "readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"):
+        val = getattr(raw, key, None)
+        if val is None and isinstance(raw, Mapping):
+            val = raw.get(key)
+        if val is not None:
+            out[key] = val
+    return out
 
 
 @dataclass
@@ -193,6 +216,8 @@ def load_mcp_server_configs(config_path: Path) -> list[MCPServerConfig]:
                 timeout_s=float(spec.get("timeout_s") or 30.0),
                 enabled=True,
                 sandbox_workspace=str(spec.get("sandbox_workspace") or ""),
+                tool_policy=MCPToolPolicy.from_dict(spec.get("tools") if isinstance(spec.get("tools"), dict) else None),
+                trust_annotations=bool(spec.get("trust_annotations", False)),
             )
         )
     return configs
@@ -259,10 +284,16 @@ class LiveMCPManager:
         *,
         image_dir: Path | None = None,
         oauth_manager: Any | None = None,
+        schema_cache_path: Path | None = None,
     ) -> None:
         self._configs: dict[str, MCPServerConfig] = {c.name: c for c in configs if c.enabled}
         self._image_dir: Path | None = Path(image_dir).expanduser().resolve() if image_dir is not None else None
         self._oauth = oauth_manager
+        self._schema_cache: MCPSchemaCache | None = (
+            MCPSchemaCache(schema_cache_path) if schema_cache_path is not None else None
+        )
+        self._reconnect_policy = ReconnectPolicy()
+        self._dirty_servers: set[str] = set()
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
@@ -273,6 +304,50 @@ class LiveMCPManager:
             for c in self._configs.values()
         }
         self._discovered_tools: list[dict[str, Any]] = []
+
+    @staticmethod
+    def _config_cache_entry(cfg: MCPServerConfig) -> dict[str, Any]:
+        return {
+            "name": cfg.name,
+            "command": cfg.command,
+            "args": list(cfg.args),
+            "url": cfg.url,
+            "auth": "oauth" if cfg.headers.get("Authorization") else "",
+            "sandbox": cfg.sandbox_workspace,
+            "env": dict(cfg.env),
+            "headers": dict(cfg.headers),
+            "tools": {
+                "include": list(cfg.tool_policy.include),
+                "exclude": list(cfg.tool_policy.exclude),
+                "max": cfg.tool_policy.max_tools,
+                "gated": cfg.tool_policy.gated,
+            },
+        }
+
+    def get_cached_tools(self, server_name: str) -> list[dict[str, Any]]:
+        """Read discovery-only cached schemas for fast startup introspection (never cached auth)."""
+        if self._schema_cache is None:
+            return []
+        cfg = self._configs.get(server_name)
+        digest = self._schema_cache.config_digest(self._config_cache_entry(cfg)) if cfg is not None else None
+        entries = self._schema_cache.get(server_name, expected_digest=digest)
+        if not entries:
+            return []
+        return [
+            {
+                "server": e.server_name,
+                "original_name": e.tool_name,
+                "name": e.agent_name,
+                "description": e.description,
+                "schema": e.input_schema,
+            }
+            for e in entries
+        ]
+
+    def dirty_servers(self) -> list[str]:
+        """Return server names that emitted ``notifications/tools/list_changed`` since last refresh."""
+        with self._lock:
+            return sorted(self._dirty_servers)
 
     def _ensure_loop(self) -> asyncio.AbstractEventLoop:
         with self._lock:
@@ -330,19 +405,80 @@ class LiveMCPManager:
             else:
                 raise ValueError(f"Unsupported MCP transport: {cfg.transport!r}")
 
-            session = await stack.enter_async_context(ClientSession(read, write))
+            async def _on_server_message(message: Any) -> None:
+                # Detect MCP notifications/tools/list_changed and invalidate discovery cache
+                root = getattr(message, "root", message)
+                method = str(getattr(root, "method", "") or "")
+                cls_name = type(root).__name__
+                if method == "notifications/tools/list_changed" or "ToolListChanged" in cls_name:
+                    with self._lock:
+                        self._dirty_servers.add(cfg.name)
+                    if self._schema_cache is not None:
+                        try:
+                            self._schema_cache.invalidate(cfg.name)
+                        except Exception:  # noqa: BLE001
+                            pass
+
+            try:
+                session = await stack.enter_async_context(
+                    ClientSession(read, write, message_handler=_on_server_message)
+                )
+            except TypeError:
+                session = await stack.enter_async_context(ClientSession(read, write))
             await session.initialize()
-            listed = await session.list_tools()
+
+            # Paginate list_tools across nextCursor (MCP 2025-03-26 pagination spec)
+            sdk_tools: list[Any] = []
+            cursor: str | None = None
+            for _ in range(MAX_MCP_PAGES):
+                try:
+                    listed = await session.list_tools(cursor=cursor) if cursor else await session.list_tools()
+                except TypeError:
+                    listed = await session.list_tools()
+                    sdk_tools.extend(getattr(listed, "tools", []) or [])
+                    break
+                sdk_tools.extend(getattr(listed, "tools", []) or [])
+                next_cur = getattr(listed, "nextCursor", None) or getattr(listed, "next_cursor", None)
+                if not next_cur or next_cur == cursor:
+                    break
+                cursor = str(next_cur)
+
+            allowed_names = set(cfg.tool_policy.filter_tools([str(getattr(t, "name", "")) for t in sdk_tools]))
             raw_tools: list[dict[str, Any]] = []
-            for t in getattr(listed, "tools", []) or []:
+            for t in sdk_tools:
+                if t.name not in allowed_names:
+                    continue
                 raw_tools.append({
                     "server": cfg.name,
                     "original_name": t.name,
                     "name": agent_tool_name(cfg.name, t.name),
                     "description": str(t.description or ""),
                     "schema": dict(getattr(t, "inputSchema", None) or {"type": "object", "properties": {}}),
+                    "annotations": _extract_tool_annotations(t),
                 })
             kept, _report = enforce_mcp_schema_budget(raw_tools)
+            if self._schema_cache is not None:
+                try:
+                    digest = self._schema_cache.config_digest(self._config_cache_entry(cfg))
+                    self._schema_cache.put(
+                        cfg.name,
+                        digest,
+                        [
+                            CachedToolEntry(
+                                server_name=cfg.name,
+                                tool_name=str(item["original_name"]),
+                                agent_name=str(item["name"]),
+                                description=str(item.get("description") or ""),
+                                input_schema=dict(item.get("schema") or {}),
+                            )
+                            for item in kept
+                        ],
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
+            with self._lock:
+                self._dirty_servers.discard(cfg.name)
+            self._reconnect_policy.record_success(cfg.name)
             self._stacks[cfg.name] = stack
             self._sessions[cfg.name] = session
             self._health[cfg.name] = MCPServerHealth(
@@ -460,7 +596,218 @@ class LiveMCPManager:
                         result = self._run(_invoke(), timeout=timeout)
             except Exception:  # noqa: BLE001
                 pass
+        # Safe bounded auto-reconnect for strictly read-only servers on transport/pipe break
+        if (
+            not result.get("ok")
+            and cfg is not None
+            and any(k in err_low for k in ("broken pipe", "connection reset", "closed", "eof", "disconnected"))
+        ):
+            srv_tools = [t["original_name"] for t in self._discovered_tools if t.get("server") == server_name]
+            strictly_ro = cfg.tool_policy.is_strictly_read_only_catalog(srv_tools)
+            if self._reconnect_policy.can_auto_reconnect(server_name, strictly_read_only=strictly_ro):
+                try:
+                    delay = self._reconnect_policy.next_delay(server_name)
+                    if delay > 0:
+                        time.sleep(min(delay, 2.0))
+                    self._run(self._reconnect_one(cfg), timeout=cfg.timeout_s + 5.0)
+                    session = self._sessions.get(server_name)
+                    if session is not None:
+                        result = self._run(_invoke(), timeout=timeout)
+                except Exception:  # noqa: BLE001
+                    pass
         return result
+
+    def list_resources(self, server_name: str) -> dict[str, Any]:
+        """List MCP resources exposed by a connected server (with nextCursor pagination)."""
+        session = self._sessions.get(server_name)
+        if session is None:
+            return {"ok": False, "error": f"MCP server '{server_name}' is not connected", "resources": []}
+        cfg = self._configs.get(server_name)
+        timeout = cfg.timeout_s if cfg else 30.0
+
+        async def _list() -> list[dict[str, Any]]:
+            out: list[dict[str, Any]] = []
+            cursor: str | None = None
+            for _ in range(MAX_MCP_PAGES):
+                try:
+                    res = await session.list_resources(cursor=cursor) if cursor else await session.list_resources()
+                except TypeError:
+                    res = await session.list_resources()
+                    for item in getattr(res, "resources", []) or []:
+                        out.append({
+                            "uri": str(getattr(item, "uri", "")),
+                            "name": str(getattr(item, "name", "")),
+                            "description": str(getattr(item, "description", "") or ""),
+                            "mimeType": str(getattr(item, "mimeType", "") or ""),
+                        })
+                    break
+                for item in getattr(res, "resources", []) or []:
+                    out.append({
+                        "uri": str(getattr(item, "uri", "")),
+                        "name": str(getattr(item, "name", "")),
+                        "description": str(getattr(item, "description", "") or ""),
+                        "mimeType": str(getattr(item, "mimeType", "") or ""),
+                    })
+                next_cur = getattr(res, "nextCursor", None) or getattr(res, "next_cursor", None)
+                if not next_cur or next_cur == cursor:
+                    break
+                cursor = str(next_cur)
+            return out
+
+        try:
+            resources = self._run(_list(), timeout=timeout)
+            return {"ok": True, "server": server_name, "count": len(resources), "resources": resources}
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "server": server_name, "error": str(exc), "resources": []}
+
+    def read_resource(self, server_name: str, uri: str) -> dict[str, Any]:
+        """Read a single MCP resource URI from a connected server."""
+        session = self._sessions.get(server_name)
+        if session is None:
+            return {"ok": False, "error": f"MCP server '{server_name}' is not connected"}
+        cfg = self._configs.get(server_name)
+        known_secrets: set[str] = set()
+        if cfg is not None:
+            known_secrets.update(v for v in cfg.headers.values() if v)
+            known_secrets.update(v for v in cfg.env.values() if v)
+        if self._oauth is not None:
+            known_secrets.update(self._oauth.store.known_secrets())
+        timeout = cfg.timeout_s if cfg else 30.0
+
+        async def _read() -> dict[str, Any]:
+            res = await session.read_resource(uri)
+            contents = getattr(res, "contents", []) or []
+            parts: list[str] = []
+            blobs: list[dict[str, Any]] = []
+            for c in contents:
+                txt = getattr(c, "text", None)
+                if txt is not None:
+                    parts.append(str(txt))
+                elif getattr(c, "blob", None):
+                    mime = str(getattr(c, "mimeType", "") or "application/octet-stream")
+                    b_out, imgs = extract_mcp_content(
+                        [{"type": "resource", "resource": {"mimeType": mime, "blob": getattr(c, "blob")}}],
+                        image_dir=self._image_dir,
+                        server_name=server_name,
+                        tool_name="read_resource",
+                        secrets=known_secrets,
+                    )
+                    if b_out:
+                        parts.append(b_out)
+                    blobs.extend(imgs)
+            return {
+                "ok": True,
+                "server": server_name,
+                "uri": uri,
+                "content": redact_secrets("\n".join(parts), known_secrets),
+                "images": blobs,
+            }
+
+        try:
+            return self._run(_read(), timeout=timeout)
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "server": server_name, "uri": uri, "error": redact_secrets(str(exc), known_secrets)}
+
+    def list_prompts(self, server_name: str) -> dict[str, Any]:
+        """List MCP prompts exposed by a connected server (with nextCursor pagination)."""
+        session = self._sessions.get(server_name)
+        if session is None:
+            return {"ok": False, "error": f"MCP server '{server_name}' is not connected", "prompts": []}
+        cfg = self._configs.get(server_name)
+        timeout = cfg.timeout_s if cfg else 30.0
+
+        async def _list() -> list[dict[str, Any]]:
+            specs: list[MCPPromptSpec] = []
+            cursor: str | None = None
+            for _ in range(MAX_MCP_PAGES):
+                try:
+                    res = await session.list_prompts(cursor=cursor) if cursor else await session.list_prompts()
+                except TypeError:
+                    res = await session.list_prompts()
+                    for p in getattr(res, "prompts", []) or []:
+                        args = tuple(
+                            {
+                                "name": str(getattr(a, "name", "")),
+                                "description": str(getattr(a, "description", "") or ""),
+                                "required": bool(getattr(a, "required", False)),
+                            }
+                            for a in (getattr(p, "arguments", None) or ())
+                        )
+                        specs.append(MCPPromptSpec(
+                            server_name=server_name,
+                            name=str(getattr(p, "name", "")),
+                            description=str(getattr(p, "description", "") or ""),
+                            arguments=args,
+                        ))
+                    break
+                for p in getattr(res, "prompts", []) or []:
+                    args = tuple(
+                        {
+                            "name": str(getattr(a, "name", "")),
+                            "description": str(getattr(a, "description", "") or ""),
+                            "required": bool(getattr(a, "required", False)),
+                        }
+                        for a in (getattr(p, "arguments", None) or ())
+                    )
+                    specs.append(MCPPromptSpec(
+                        server_name=server_name,
+                        name=str(getattr(p, "name", "")),
+                        description=str(getattr(p, "description", "") or ""),
+                        arguments=args,
+                    ))
+                next_cur = getattr(res, "nextCursor", None) or getattr(res, "next_cursor", None)
+                if not next_cur or next_cur == cursor:
+                    break
+                cursor = str(next_cur)
+            return [
+                {
+                    "name": s.name,
+                    "qualified_name": s.qualified_name,
+                    "description": s.description,
+                    "arguments": list(s.arguments),
+                }
+                for s in specs
+            ]
+
+        try:
+            prompts = self._run(_list(), timeout=timeout)
+            return {"ok": True, "server": server_name, "count": len(prompts), "prompts": prompts}
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "server": server_name, "error": str(exc), "prompts": []}
+
+    def get_prompt(
+        self,
+        server_name: str,
+        prompt_name: str,
+        arguments: Mapping[str, str] | None = None,
+    ) -> dict[str, Any]:
+        """Resolve an MCP prompt template from a connected server."""
+        session = self._sessions.get(server_name)
+        if session is None:
+            return {"ok": False, "error": f"MCP server '{server_name}' is not connected"}
+        cfg = self._configs.get(server_name)
+        timeout = cfg.timeout_s if cfg else 30.0
+
+        async def _get() -> dict[str, Any]:
+            res = await session.get_prompt(prompt_name, dict(arguments or {}))
+            msgs: list[dict[str, Any]] = []
+            for m in getattr(res, "messages", []) or []:
+                role = str(getattr(m, "role", "user"))
+                content = getattr(m, "content", None)
+                text = getattr(content, "text", None) if content is not None else None
+                msgs.append({"role": role, "content": str(text if text is not None else content or "")})
+            return {
+                "ok": True,
+                "server": server_name,
+                "prompt": prompt_name,
+                "description": str(getattr(res, "description", "") or ""),
+                "messages": msgs,
+            }
+
+        try:
+            return self._run(_get(), timeout=timeout)
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "server": server_name, "prompt": prompt_name, "error": str(exc)}
 
     async def _reconnect_one(self, cfg: MCPServerConfig) -> list[dict[str, Any]]:
         old_stack = self._stacks.pop(cfg.name, None)
@@ -494,14 +841,32 @@ class LiveMCPManager:
 
                 return _handler
 
+            cfg = self._configs.get(srv)
+            annotations = spec.get("annotations") if isinstance(spec.get("annotations"), Mapping) else {}
+            policy_ro = cfg.tool_policy.is_read_only(orig) if cfg is not None else False
+            trust_ann = bool(cfg.trust_annotations) if cfg is not None else False
+            is_destructive = annotations.get("destructiveHint") is True
+            if policy_ro and not is_destructive:
+                is_read_only = True
+                tier = "read_only"
+            elif is_destructive:
+                is_read_only = False
+                tier = "external_effect"
+            elif trust_ann and annotations.get("readOnlyHint") is True:
+                is_read_only = True
+                tier = "read_only"
+            else:
+                is_read_only = False
+                tier = "write_local"
+
             registry.register(
                 ToolSpec(
                     name=namespaced,
                     description=spec.get("description") or f"MCP tool {orig} on {srv}",
                     schema=spec.get("schema") or {"type": "object", "properties": {}},
                     handler=_make_handler(srv, orig, namespaced),
-                    read_only=False,
-                    tier="write_local",
+                    read_only=is_read_only,
+                    tier=tier,
                     source=f"mcp:{srv}",
                 )
             )

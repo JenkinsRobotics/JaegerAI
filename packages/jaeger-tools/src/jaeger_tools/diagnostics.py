@@ -559,10 +559,46 @@ def diagnose_file(
                 for d in ext_diags:
                     if (d.line, d.message) not in seen:
                         diags.append(d)
-    elif suffix in (".ts", ".tsx", ".js", ".jsx"):
+    elif suffix in (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"):
         ext = _diagnose_typescript(target, ws, timeout_s)
         if ext is not None:
             engine, diags = ext
+        elif suffix in (".js", ".mjs", ".cjs"):
+            try:
+                from jaeger_lsp.diagnostics import check_file_diagnostics as _lsp_check
+                lsp_rep = _lsp_check(target, timeout_s=timeout_s)
+                engine = lsp_rep.checker
+                diags = [
+                    Diagnostic(
+                        path=d.file,
+                        line=d.line,
+                        col=d.col,
+                        severity=d.severity,
+                        message=d.message,
+                        source=d.source or lsp_rep.checker,
+                    )
+                    for d in lsp_rep.diagnostics
+                ]
+            except Exception:  # noqa: BLE001
+                pass
+    elif suffix == ".json":
+        try:
+            from jaeger_lsp.diagnostics import check_file_diagnostics as _lsp_check
+            lsp_rep = _lsp_check(target, timeout_s=timeout_s)
+            engine = lsp_rep.checker
+            diags = [
+                Diagnostic(
+                    path=d.file,
+                    line=d.line,
+                    col=d.col,
+                    severity=d.severity,
+                    message=d.message,
+                    source=d.source or "json",
+                )
+                for d in lsp_rep.diagnostics
+            ]
+        except Exception:  # noqa: BLE001
+            pass
     elif suffix == ".swift":
         ext = _diagnose_swift(target, timeout_s)
         if ext is not None:

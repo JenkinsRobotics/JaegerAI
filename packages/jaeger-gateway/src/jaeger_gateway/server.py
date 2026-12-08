@@ -27,6 +27,7 @@ from .droid_voice import detect_voice_intent, transcribe_clip
 from .modules import ModuleToggleRegistry
 from .store import MAIN_CHAT_SESSION_ID, GatewayStore, RequestConflictError
 from .routes_mcp_and_bots import register_mcp_and_bot_routes
+from .routes_sessions_ext import register_session_ext_routes
 from .stream import SessionEventHub, format_sse
 from .tool_workspace import SourceConflict, ToolWorkspace
 from . import work_review
@@ -194,6 +195,16 @@ def create_gateway_app(
     bot_dm_sender: Callable[[str, Mapping[str, Any]], dict[str, Any]] | None = None,
     artifacts_getter: Callable[..., dict[str, Any]] | None = None,
     artifact_file_resolver: Callable[[str], Path | None] | None = None,
+    session_diff_getter: Callable[[str, str | None], dict[str, Any]] | None = None,
+    session_rewinder: Callable[..., dict[str, Any]] | None = None,
+    session_forker: Callable[..., dict[str, Any]] | None = None,
+    session_compressor: Callable[[str], dict[str, Any]] | None = None,
+    session_mode_getter: Callable[[str], dict[str, Any]] | None = None,
+    session_mode_setter: Callable[[str, str], dict[str, Any]] | None = None,
+    mcp_resources_lister: Callable[[str], dict[str, Any]] | None = None,
+    mcp_resource_reader: Callable[[str, str], dict[str, Any]] | None = None,
+    mcp_prompts_lister: Callable[[str], dict[str, Any]] | None = None,
+    mcp_prompt_getter: Callable[[str, str, Mapping[str, str] | None], dict[str, Any]] | None = None,
 ) -> web.Application:
     """Create the standalone aiohttp Gateway + optional static WebUI application."""
     policy = auth or GatewayAuthPolicy(allow_loopback_unauthenticated=True)
@@ -4253,6 +4264,22 @@ def create_gateway_app(
         mcp_oauth_start=mcp_oauth_start,
         mcp_oauth_status=mcp_oauth_status,
         mcp_oauth_refresh=mcp_oauth_refresh,
+    )
+    register_session_ext_routes(
+        app,
+        store=store,
+        is_owner_actor=_is_owner_actor,
+        external_session_guard=_external_session_guard,
+        session_diff_getter=session_diff_getter,
+        session_rewinder=session_rewinder,
+        session_forker=session_forker,
+        session_compressor=session_compressor,
+        session_mode_getter=session_mode_getter,
+        session_mode_setter=session_mode_setter,
+        mcp_resources_lister=mcp_resources_lister,
+        mcp_resource_reader=mcp_resource_reader,
+        mcp_prompts_lister=mcp_prompts_lister,
+        mcp_prompt_getter=mcp_prompt_getter,
     )
     app.router.add_get("/v1/artifacts", list_artifacts_route)
     app.router.add_get("/v1/artifacts/file", get_artifact_file_route)
