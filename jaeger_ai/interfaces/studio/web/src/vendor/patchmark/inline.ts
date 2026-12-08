@@ -419,7 +419,8 @@ class InlineParser {
       canOpen = leftFlanking
       canClose = rightFlanking
     }
-    if (cc === C_TILDE && numdelims > 2) {
+    // Require double-tilde `~~` for strikethrough so single `~` (e.g. `~1hr`, `~/.jaeger/`) never strikes through text.
+    if (cc === C_TILDE && numdelims !== 2) {
       canOpen = false
       canClose = false
     }
