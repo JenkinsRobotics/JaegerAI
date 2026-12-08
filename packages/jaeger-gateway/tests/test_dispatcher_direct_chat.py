@@ -35,8 +35,12 @@ def test_dispatcher_assignment_is_visible_in_specialist_chat(tmp_path):
         messages = runtime.get_bot_messages("coder")["messages"]
         assert [item["content"] for item in messages] == [
             "Dispatcher: Review the release checklist",
-            "Work started on Review the release checklist.",
         ]
+        bot_events = runtime.hub._stream.read_since("sess_bot_coder", after_seq=0)  # noqa: SLF001
+        assert any(
+            e.event_type == "bot.dm" and e.payload.get("status") == "running"
+            for e in bot_events
+        )
         finish.set()
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
