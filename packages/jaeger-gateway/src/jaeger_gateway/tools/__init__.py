@@ -57,6 +57,7 @@ def register_all_platform_tools(runtime: Any) -> None:
     from .tools_coding_workspace import register_coding_workspace_tools
     from .tools_core_chat import register_core_chat_tools
     from .tools_droid_vision import register_droid_vision_tools
+    from .tools_grokbot_team import register_grokbot_team_tools
     from .tools_home_control import register_home_control_tools
     from .tools_media_browser import register_media_browser_tools
     from .tools_memory_goals import register_memory_goals_tools
@@ -73,6 +74,7 @@ def register_all_platform_tools(runtime: Any) -> None:
     register_remote_nodes_tools(runtime, reg)
     register_memory_goals_tools(runtime, reg)
     register_orchestration_schedule_tools(runtime, reg)
+    register_grokbot_team_tools(runtime, reg)
 
 
 __all__ = ["ToolRegFn", "make_tool_registrar", "register_all_platform_tools"]

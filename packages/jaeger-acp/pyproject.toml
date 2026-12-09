@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jaeger-acp"
+version = "0.1.0"
+description = "Agent Client Protocol (ACP) JSON-RPC stdio adapter, login-shell PATH hydration, git worktree isolation & cross-agent fallback bridge"
+requires-python = ">=3.11"
+dependencies = []
+
+[tool.setuptools.packages.find]
+where = ["src"]

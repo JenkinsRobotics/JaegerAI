@@ -1,0 +1,248 @@
+"""Platform tools for Grok Bot team workflows: per-bot Routines, Progress Notes, Follow-Ups, Async Bot DMs & Live Pages."""
+
+from __future__ import annotations
+
+from typing import Any, Mapping
+
+from ..runtime_modules.grokbot_rooms_service import import_team_pack_markdown, post_room_message
+from ..runtime_modules.grokbot_team_service import send_async_bot_message
+
+
+def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
+    """Register Wave 1 & Wave 2 team/routine/page tools onto runtime.tools."""
+
+    def _save_routine(args: Mapping[str, Any]) -> dict[str, Any]:
+        r = runtime.routines.save_routine(
+            bot_id=str(args.get("bot_id") or "chief"),
+            name=str(args.get("name") or ""),
+            instruction=str(args.get("instruction") or ""),
+            trigger_type=str(args.get("trigger_type") or "cron"),
+            cron_expr=str(args.get("cron_expr") or ""),
+            interval_s=args.get("interval_s"),
+            timezone=str(args.get("timezone") or "UTC"),
+            folder=str(args.get("folder") or ""),
+            enabled=bool(args.get("enabled", True)),
+            routine_id=str(args.get("routine_id") or ""),
+        )
+        return {"ok": True, "routine": r.to_dict()}
+
+    def _list_routines(args: Mapping[str, Any]) -> dict[str, Any]:
+        bot_id = str(args.get("bot_id") or "").strip() or None
+        items = [r.to_dict() for r in runtime.routines.list_routines(bot_id=bot_id)]
+        return {"ok": True, "routines": items, "count": len(items)}
+
+    def _save_progress(args: Mapping[str, Any]) -> dict[str, Any]:
+        return runtime.routines.save_progress(
+            str(args.get("routine_id") or ""),
+            bot_id=str(args.get("bot_id") or "chief"),
+            content=str(args.get("content") or ""),
+        )
+
+    def _read_progress(args: Mapping[str, Any]) -> dict[str, Any]:
+        rid = str(args.get("routine_id") or "")
+        note = runtime.routines.read_progress(rid, bot_id=str(args.get("bot_id") or "chief"))
+        return {"ok": True, "routine_id": rid, "content": note}
+
+    def _follow_up(args: Mapping[str, Any]) -> dict[str, Any]:
+        item = runtime.follow_ups.schedule(
+            bot_id=str(args.get("bot_id") or "chief"),
+            minutes=float(args.get("minutes") or 15.0),
+            note=str(args.get("note") or ""),
+            room_id=str(args.get("room_id") or ""),
+            chain=int(args.get("chain") or 0),
+        )
+        return {"ok": True, "follow_up": item.to_dict()}
+
+    def _cancel_follow_up(args: Mapping[str, Any]) -> dict[str, Any]:
+        fid = str(args.get("follow_up_id") or "")
+        return {"ok": runtime.follow_ups.cancel(fid), "follow_up_id": fid}
+
+    def _message_bot(args: Mapping[str, Any]) -> dict[str, Any]:
+        return send_async_bot_message(
+            runtime,
+            source_bot_id=str(args.get("source_bot_id") or "chief"),
+            target_bot_id=str(args.get("target_bot_id") or ""),
+            text=str(args.get("text") or ""),
+            hops=int(args.get("hops") or 0),
+            dispatch=bool(args.get("dispatch", True)),
+        )
+
+    def _upsert_live_page(args: Mapping[str, Any]) -> dict[str, Any]:
+        page = runtime.live_pages.upsert_page(
+            title=str(args.get("title") or ""),
+            content=str(args.get("content") or ""),
+            slug=str(args.get("slug") or ""),
+            bot_id=str(args.get("bot_id") or "chief"),
+            fmt=str(args.get("format") or "markdown"),
+            summary=str(args.get("summary") or ""),
+            pinned=args.get("pinned") if "pinned" in args else None,
+        )
+        runtime.global_bus.publish("page.updated", {"page_id": page.page_id, "slug": page.slug, "bot_id": page.bot_id})
+        return {"ok": True, "page": page.to_dict()}
+
+    def _list_live_pages(args: Mapping[str, Any]) -> dict[str, Any]:
+        bot_id = str(args.get("bot_id") or "").strip() or None
+        pages = [p.to_dict() for p in runtime.live_pages.list_pages(bot_id=bot_id)]
+        return {"ok": True, "pages": pages, "count": len(pages)}
+
+    def _list_rooms(args: Mapping[str, Any]) -> dict[str, Any]:
+        kind = str(args.get("kind") or "").strip() or None
+        items = [r.to_dict() for r in runtime.rooms.list_rooms(kind=kind)]
+        return {"ok": True, "rooms": items, "count": len(items)}
+
+    def _post_room_message(args: Mapping[str, Any]) -> dict[str, Any]:
+        return post_room_message(
+            runtime,
+            str(args.get("room_id") or ""),
+            sender=str(args.get("sender") or "chief"),
+            sender_kind="bot",
+            text=str(args.get("text") or ""),
+            reply_to_id=str(args.get("reply_to_id") or ""),
+            async_turn=bool(args.get("async_turn", True)),
+        )
+
+    def _import_team_pack(args: Mapping[str, Any]) -> dict[str, Any]:
+        return import_team_pack_markdown(runtime, str(args.get("markdown") or ""))
+
+    reg(
+        "save_routine",
+        "Create or update a per-bot recurring routine (cron, interval, webhook, or event) with durable progress note.",
+        {
+            "type": "object",
+            "properties": {
+                "bot_id": {"type": "string", "description": "Owning bot ID (e.g. chief, coder, ops, researcher)"},
+                "name": {"type": "string"},
+                "instruction": {"type": "string"},
+                "trigger_type": {"type": "string", "enum": ["cron", "interval", "webhook", "event"]},
+                "cron_expr": {"type": "string"},
+                "interval_s": {"type": "number"},
+                "folder": {"type": "string"},
+                "routine_id": {"type": "string"},
+            },
+            "required": ["name", "instruction"],
+        },
+        _save_routine,
+    )
+    reg(
+        "list_routines",
+        "List stateful per-bot routines and their next run times.",
+        {"type": "object", "properties": {"bot_id": {"type": "string"}}},
+        _list_routines,
+        read_only=True,
+    )
+    reg(
+        "save_progress",
+        "Replace a routine's durable Progress Note (<= 2000 tokens, cursor/state only; no secrets).",
+        {
+            "type": "object",
+            "properties": {
+                "routine_id": {"type": "string"},
+                "bot_id": {"type": "string"},
+                "content": {"type": "string"},
+            },
+            "required": ["routine_id", "content"],
+        },
+        _save_progress,
+    )
+    reg(
+        "read_progress",
+        "Read the owning bot's current Progress Note for a routine.",
+        {
+            "type": "object",
+            "properties": {"routine_id": {"type": "string"}, "bot_id": {"type": "string"}},
+            "required": ["routine_id"],
+        },
+        _read_progress,
+        read_only=True,
+    )
+    reg(
+        "follow_up",
+        "Schedule a one-shot silent-capable follow-up check (reply '(pass)' when firing if nothing changed).",
+        {
+            "type": "object",
+            "properties": {
+                "bot_id": {"type": "string"},
+                "minutes": {"type": "number", "description": "Delay in minutes (1 to 43200)"},
+                "note": {"type": "string"},
+                "room_id": {"type": "string"},
+            },
+            "required": ["minutes", "note"],
+        },
+        _follow_up,
+    )
+    reg(
+        "cancel_follow_up",
+        "Cancel a pending one-shot follow-up by ID.",
+        {"type": "object", "properties": {"follow_up_id": {"type": "string"}}, "required": ["follow_up_id"]},
+        _cancel_follow_up,
+    )
+    reg(
+        "message_bot",
+        "Send an asynchronous message to another specialist bot without blocking the current turn.",
+        {
+            "type": "object",
+            "properties": {
+                "source_bot_id": {"type": "string"},
+                "target_bot_id": {"type": "string"},
+                "text": {"type": "string"},
+            },
+            "required": ["target_bot_id", "text"],
+        },
+        _message_bot,
+    )
+    reg(
+        "upsert_live_page",
+        "Create or update a persistent Live Page dashboard (Markdown or sandboxed HTML) in Studio.",
+        {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string"},
+                "content": {"type": "string"},
+                "slug": {"type": "string"},
+                "bot_id": {"type": "string"},
+                "format": {"type": "string", "enum": ["markdown", "html"]},
+                "summary": {"type": "string"},
+                "pinned": {"type": "boolean"},
+            },
+            "required": ["title", "content"],
+        },
+        _upsert_live_page,
+    )
+    reg(
+        "list_live_pages",
+        "List persistent bot-built Live Pages and dashboards.",
+        {"type": "object", "properties": {"bot_id": {"type": "string"}}},
+        _list_live_pages,
+        read_only=True,
+    )
+    reg(
+        "list_rooms",
+        "List multi-bot Group Rooms and Context Channels.",
+        {"type": "object", "properties": {"kind": {"type": "string", "enum": ["group", "channel"]}}},
+        _list_rooms,
+        read_only=True,
+    )
+    reg(
+        "post_room_message",
+        "Post a message into a Group Room or Context Channel (supports @mentions and quote-replies).",
+        {
+            "type": "object",
+            "properties": {
+                "room_id": {"type": "string"},
+                "sender": {"type": "string"},
+                "text": {"type": "string"},
+                "reply_to_id": {"type": "string"},
+            },
+            "required": ["room_id", "text"],
+        },
+        _post_room_message,
+    )
+    reg(
+        "import_team_pack",
+        "Import a 1-file TEAM.md pack to install specialist bots, rooms, routines, and pages.",
+        {"type": "object", "properties": {"markdown": {"type": "string"}}, "required": ["markdown"]},
+        _import_team_pack,
+    )
+
+
+__all__ = ["register_grokbot_team_tools"]

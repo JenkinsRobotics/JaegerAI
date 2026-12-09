@@ -11,6 +11,9 @@ import { isSettingsRoute, settingsTarget } from "./settings/catalog";
 import { settingsRoute } from "./settings/SettingsRoutes";
 import { SettingsSurface } from "./settings/SettingsSurface";
 import { StudioChatView } from "./StudioChatView";
+import { LivePagesView } from "./team/LivePagesView";
+import { RoomsView } from "./team/RoomsView";
+import { RoutinesAcpView } from "./team/RoutinesAcpView";
 import type { StudioSessionController } from "./useStudioSession";
 import { Efficiency } from "./work/Efficiency";
 import { WorkCenter } from "./work/WorkCenter";
@@ -29,6 +32,19 @@ export function StudioRouteSwitch({
   if (page === "chat") {
     content = <StudioChatView compact={compact} session={session} />;
   }
+  if (page === "rooms") content = <RoomsView />;
+  if (page === "pages") {
+    content = (
+      <LivePagesView
+        onAskBot={(prompt) => {
+          session.setDraft(prompt);
+          location.hash = "chat";
+          setPage("chat");
+        }}
+      />
+    );
+  }
+  if (page === "routines") content = <RoutinesAcpView />;
   if (page === "workspace") {
     content = <Panes id="workspace" panes={[{ id: "workspace", title: "Workspace", content: <Workspace tick={`${state.status}${state.queued}`} /> }]} />;
   }

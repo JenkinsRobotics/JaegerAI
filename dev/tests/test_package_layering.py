@@ -20,6 +20,8 @@ STANDALONE_PACKAGE_SRC_ROOTS = [
     "packages/jaeger-checkpoints/src",
     "packages/jaeger-loop/src",
     "packages/jaeger-orchestration/src",
+    "packages/jaeger-rooms/src",
+    "packages/jaeger-acp/src",
     "packages/jaeger-skills/src",
     "packages/jaeger-cognition/src",
     "packages/jaeger-avatar/src",

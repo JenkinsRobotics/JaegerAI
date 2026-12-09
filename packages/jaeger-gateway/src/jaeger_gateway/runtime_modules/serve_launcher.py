@@ -52,6 +52,8 @@ from .execution_mode_service import (
     set_session_mode,
 )
 from .health_restart_service import gateway_restart, self_health
+from .grokbot_rooms_service import export_team_pack_markdown, import_team_pack_markdown, post_room_message
+from .grokbot_team_service import send_async_bot_message, trigger_routine_webhook
 from .mcp_registry_service import (
     delete_mcp_server,
     mcp_oauth_refresh,
@@ -293,6 +295,20 @@ def build_runtime_app(
             "hive_node": rt.hive_node,
             "ros2_bridge": rt.ros2_bridge,
             "refresh_devices": lambda: refresh_device_registry(rt),
+        },
+        grokbot_team={
+            "routines": getattr(rt, "routines", None),
+            "follow_ups": getattr(rt, "follow_ups", None),
+            "bot_exchanges": getattr(rt, "bot_exchanges", None),
+            "live_pages": getattr(rt, "live_pages", None),
+            "provider_rests": getattr(rt, "provider_rests", None),
+            "rooms": getattr(rt, "rooms", None),
+            "acp_bridge": getattr(rt, "acp_bridge", None),
+            "trigger_routine_webhook": lambda rid, tok, pl=None: trigger_routine_webhook(rt, rid, tok, pl),
+            "send_async_bot_message": lambda **kw: send_async_bot_message(rt, **kw),
+            "post_room_message": lambda rid, **kw: post_room_message(rt, rid, **kw),
+            "import_team_pack": lambda md: import_team_pack_markdown(rt, md),
+            "export_team_pack": lambda **kw: export_team_pack_markdown(rt, **kw),
         },
     )
 

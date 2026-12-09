@@ -51,6 +51,8 @@ CORE_PKGS=(
   jaeger-checkpoints
   jaeger-loop
   jaeger-orchestration
+  jaeger-rooms
+  jaeger-acp
   jaeger-skills
   jaeger-mcp
   jaeger-macos

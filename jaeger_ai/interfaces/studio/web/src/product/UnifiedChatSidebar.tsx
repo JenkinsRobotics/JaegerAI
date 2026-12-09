@@ -85,6 +85,7 @@ export function UnifiedChatSidebar({
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [error, setError] = useState("");
   const [topicNote, setTopicNote] = useState("");
+  const [syncBadges, setSyncBadges] = useState<Record<string, { dot?: string; waiting?: number; unread?: number }>>({});
   const close = useRef(onClose);
   close.current = onClose;
   const busyMenu = useRef(false);
@@ -124,8 +125,18 @@ export function UnifiedChatSidebar({
     const onIdentityUpdated = () => { void loadIdentity(); };
     window.addEventListener("focus", loadIdentity);
     window.addEventListener("jaeger:identity-updated", onIdentityUpdated);
+    const ac = new AbortController();
+    fetch("/v1/sync/badges", { signal: ac.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (active && data && typeof data.badges === "object" && data.badges) {
+          setSyncBadges(data.badges as Record<string, { dot?: string; waiting?: number; unread?: number }>);
+        }
+      })
+      .catch(() => undefined);
     return () => {
       active = false;
+      ac.abort();
       window.removeEventListener("focus", loadIdentity);
       window.removeEventListener("jaeger:identity-updated", onIdentityUpdated);
     };
@@ -228,12 +239,17 @@ export function UnifiedChatSidebar({
             {foundBots.map(bot => {
               const botKey = `${BOT_DM_PREFIX}${bot.bot_id}`;
               const isSelected = selected === botKey;
+              const syncDot = syncBadges[bot.bot_id]?.dot;
               const badge =
                 bot.waiting_count > 0
                   ? `${bot.waiting_count} needs you`
                   : bot.presence === "working"
                     ? "Working"
-                    : "Idle";
+                    : syncDot === "amber"
+                      ? "Waiting"
+                      : syncDot === "white"
+                        ? "Unread"
+                        : "Idle";
               return (
                 <div key={bot.bot_id} className="history-row ucs-bot-row" role="listitem">
                   <button

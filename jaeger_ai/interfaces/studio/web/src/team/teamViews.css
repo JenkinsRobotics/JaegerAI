@@ -1,0 +1,298 @@
+/* Adaptive native Studio styles for Group Rooms, Live Pages, Bot Routines & ACP Agents. */
+
+.jg-team-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+  min-height: 0;
+  padding: 12px;
+  overflow: auto;
+  color: var(--ink);
+  container-type: inline-size;
+}
+
+.jg-team-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.jg-team-head h2 {
+  font-size: 1rem;
+  letter-spacing: -0.01em;
+  text-transform: none;
+  color: var(--ink);
+  margin: 0;
+}
+
+.jg-team-head p {
+  margin: 2px 0 0;
+  font-size: 0.84rem;
+  color: var(--dim);
+}
+
+.jg-team-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.jg-team-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--panel2);
+  color: var(--ink);
+  font-size: 0.84rem;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.jg-team-btn.primary {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: transparent;
+}
+
+.jg-team-btn.danger {
+  color: var(--hot);
+}
+
+.jg-team-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.jg-team-split {
+  display: grid;
+  grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
+  gap: 12px;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.jg-team-list,
+.jg-team-detail,
+.jg-team-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 12px;
+}
+
+.jg-team-list {
+  overflow-y: auto;
+}
+
+.jg-team-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.jg-team-row:hover {
+  background: var(--panel2);
+}
+
+.jg-team-row[aria-current="true"] {
+  background: var(--panel2);
+  border-color: var(--accent);
+}
+
+.jg-team-row-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+
+.jg-team-row-meta strong {
+  font-size: 0.9rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jg-team-row-meta small {
+  font-size: 0.78rem;
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jg-sync-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex: 0 0 auto;
+}
+
+.jg-sync-dot.amber {
+  background: #f59e0b;
+}
+
+.jg-sync-dot.white {
+  background: #e2e8f0;
+}
+
+.jg-team-messages {
+  flex: 1 1 auto;
+  min-height: 180px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 4px;
+}
+
+.jg-room-msg {
+  background: var(--panel2);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+
+.jg-room-msg-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.8rem;
+  color: var(--dim);
+}
+
+.jg-room-msg-head strong {
+  color: var(--ink);
+}
+
+.jg-room-quote {
+  border-left: 3px solid var(--accent);
+  padding: 4px 8px;
+  font-size: 0.78rem;
+  color: var(--dim);
+  background: var(--panel);
+  border-radius: 6px;
+}
+
+.jg-room-reactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.jg-rx-chip {
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.jg-team-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--panel2);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px;
+}
+
+.jg-team-form input,
+.jg-team-form textarea,
+.jg-team-form select {
+  width: 100%;
+  max-width: 100%;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+}
+
+.jg-team-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.jg-team-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  border: 1px solid var(--line);
+  background: var(--panel2);
+  color: var(--dim);
+}
+
+.jg-team-pill.ok {
+  color: #22c55e;
+  border-color: rgba(34, 197, 94, 0.35);
+}
+
+.jg-team-pill.warn {
+  color: #f59e0b;
+  border-color: rgba(245, 158, 11, 0.35);
+}
+
+.jg-page-markdown {
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+  max-width: 76ch;
+}
+
+.jg-page-markdown pre {
+  overflow-x: auto;
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--panel2);
+  border: 1px solid var(--line);
+}
+
+@container (max-width: 680px) {
+  .jg-team-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (pointer: coarse) {
+  .jg-team-btn,
+  .jg-team-row,
+  .jg-rx-chip {
+    min-height: 44px;
+  }
+}

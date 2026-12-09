@@ -14,6 +14,17 @@ from .board import (
     OneShotReminderStore,
 )
 from .roster import BotRoster, DEFAULT_SPECIALISTS, SpecialistBot
+from .routines import (
+    BotExchangeStore,
+    BotRoutine,
+    FollowUpItem,
+    FollowUpStore,
+    RoutineError,
+    RoutineStore,
+    collapse_consecutive_exchanges,
+    is_silent_pass,
+    validate_kept_note,
+)
 from .task_board import (
     BOARD_OPEN_STATES,
     BOARD_TERMINAL_STATES,
@@ -86,7 +97,9 @@ __all__ = [
     "BOARD_TERMINAL_STATES",
     "BoardCard",
     "BoardError",
+    "BotExchangeStore",
     "BotRoster",
+    "BotRoutine",
     "CheckBackItem",
     "CheckBackStore",
     "Command",
@@ -98,6 +111,8 @@ __all__ = [
     "DeepResearchEngine",
     "DurableMailbox",
     "FencedJob",
+    "FollowUpItem",
+    "FollowUpStore",
     "GraphInterrupt",
     "KANBAN_COLUMNS",
     "KanbanBoard",
@@ -108,6 +123,8 @@ __all__ = [
     "PressureAction",
     "ResearchReport",
     "ResearchSource",
+    "RoutineError",
+    "RoutineStore",
     "RunAuthorization",
     "ScopedVariables",
     "Send",
@@ -128,9 +145,11 @@ __all__ = [
     "WorkflowRun",
     "WorkflowStep",
     "bind_authorization",
+    "collapse_consecutive_exchanges",
     "current_authorization",
     "interrupt",
     "intersect_sandbox_profiles",
+    "is_silent_pass",
     "list_research_reports",
     "next_cron_time",
     "parse_check_back_when",
@@ -138,4 +157,5 @@ __all__ = [
     "probe_system_snapshot",
     "safe_fetch_text",
     "validate_cron",
+    "validate_kept_note",
 ]

@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from jaeger_acp import AcpAgentBridge
 from jaeger_authority import (
     DisabledProcessSandbox,
     MacOsSeatbeltSandbox,
@@ -33,16 +34,24 @@ from jaeger_hardware import ChassisProfile, DeviceRegistry, EStopLatch, SafetySu
 from jaeger_loop import AgentMode, LearningNudgeTracker, TurnMailbox
 from jaeger_mcp import LiveMCPManager, MCPOAuthFlowManager, MCPOAuthTokenStore, load_mcp_server_configs
 from jaeger_memory import LocalWikiStore, PersistentLearningStore, SqliteStateMemory
-from jaeger_models import ConversationCacheMarkStore, ProviderConfigStore, load_secrets_into_env
+from jaeger_models import (
+    ConversationCacheMarkStore,
+    ProviderConfigStore,
+    SharedProviderRestRegistry,
+    load_secrets_into_env,
+)
 from jaeger_orchestration import (
     AssignmentRuntime,
+    BotExchangeStore,
     BotRoster,
     CheckBackStore,
     DryRunSimulator,
     DurableMailbox,
+    FollowUpStore,
     KanbanBoard,
     OneShotReminderStore,
     ResourceGovernor,
+    RoutineStore,
     SubagentOrchestrator,
     SystemMonitor,
     TaskBoard,
@@ -50,6 +59,7 @@ from jaeger_orchestration import (
     WorkflowEngine,
 )
 from jaeger_reliability import ReliabilityEngine
+from jaeger_rooms import RoomStore, RoomTurnRouter
 from jaeger_tools import BrowserRunJudge, PtySessionManager, RemoteHostRegistry, RetainedEvidenceStore, SiteGotchasStore, SSHBackend, ToolRegistry, register_builtin_tools
 
 from ..auth import GatewayAuthPolicy
@@ -57,6 +67,7 @@ from ..authorized_tasks import AuthorizedGrantStore, AuthorizedTaskEngine
 from ..browser_manager import BrowserWorkerManager
 from ..coordinator import RunCoordinator
 from ..global_events import GlobalEventBus
+from ..live_pages import LivePageStore
 from ..modules import ModuleToggleRegistry
 from ..permissions import OwnerPermissionAllowlist
 from ..soak import SoakMonitor
@@ -82,6 +93,7 @@ from .droid_embodiment_bridge import (
     unload_resident_ollama_models,
 )
 from .execution_mode_service import load_autonomy_mode
+from .grokbot_team_service import routines_and_follow_ups_tick
 from .memory_wiki_service import evolve_auto_skill, read_auto_skill, save_auto_skill, sync_memory_md
 from .predictive_synthesis import discover_work_plans, predictive_synthesis_tick
 from .runtime_config_helpers import _env_truthy, default_ui_dir, probe_app_version, probe_git_commit
@@ -104,6 +116,8 @@ def _init_core_stores(rt: Any, *, state_dir: Path | None, workspace: Path | None
     rt.state_dir.mkdir(parents=True, exist_ok=True)
     load_secrets_into_env(rt.state_dir)
     rt.provider_config = ProviderConfigStore(rt.state_dir)
+    rt.provider_rests = SharedProviderRestRegistry()
+    rt.live_pages = LivePageStore(rt.state_dir)
     default_workspace = rt.state_dir / "workspace" if portable_core else Path.cwd()
     rt.workspace = (
         Path(workspace).expanduser().resolve()
@@ -240,6 +254,12 @@ def _init_autonomy_and_orchestration(rt: Any, *, portable_core: bool) -> None:
     rt.dossiers = GoalDossierStore(rt.state_dir)
     rt.mailbox = DurableMailbox(rt.state_dir)
     rt.bot_roster = BotRoster(rt.state_dir)
+    rt.routines = RoutineStore(rt.state_dir)
+    rt.follow_ups = FollowUpStore(rt.state_dir)
+    rt.bot_exchanges = BotExchangeStore(rt.state_dir)
+    rt.rooms = RoomStore(rt.state_dir)
+    rt.room_router = RoomTurnRouter(rt.rooms)
+    rt.acp_bridge = AcpAgentBridge(workspace=rt.workspace, rests=rt.provider_rests)
     rt.undo_receipts = UndoReceiptStore()
     rt.assignments = AssignmentRuntime(
         rt.state_dir,
@@ -275,6 +295,7 @@ def _init_autonomy_and_orchestration(rt: Any, *, portable_core: bool) -> None:
     )
     reconcile_board_results(rt)
     rt.cognition.register_proactive_handler("check_back_and_assignments", lambda ctx: check_back_and_assignments_tick(rt, ctx))
+    rt.cognition.register_proactive_handler("routines_and_follow_ups", lambda ctx: routines_and_follow_ups_tick(rt, ctx))
 
 
 def _init_tools_models_and_coordinator(

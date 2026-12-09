@@ -126,6 +126,22 @@ ENFORCED_MODULAR_FILES = (
     "packages/jaeger-gateway/src/jaeger_gateway/nexus_http_compat.py",
     "packages/jaeger-gateway/src/jaeger_gateway/nexus_media_compat.py",
     "packages/jaeger-gateway/src/jaeger_gateway/nexus_screen_helpers.py",
+    # Grok Bot Waves 1-3 modular additions
+    "packages/jaeger-orchestration/src/jaeger_orchestration/routines.py",
+    "packages/jaeger-models/src/jaeger_models/fallback_chain.py",
+    "packages/jaeger-gateway/src/jaeger_gateway/live_pages.py",
+    "packages/jaeger-gateway/src/jaeger_gateway/routes_grokbot.py",
+    "packages/jaeger-gateway/src/jaeger_gateway/routes_rooms_acp.py",
+    "packages/jaeger-gateway/src/jaeger_gateway/tools/tools_grokbot_team.py",
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/grokbot_team_service.py",
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/grokbot_rooms_service.py",
+    "packages/jaeger-rooms/src/jaeger_rooms/store.py",
+    "packages/jaeger-rooms/src/jaeger_rooms/router.py",
+    "packages/jaeger-rooms/src/jaeger_rooms/team_pack.py",
+    "packages/jaeger-acp/src/jaeger_acp/registry.py",
+    "packages/jaeger-acp/src/jaeger_acp/client.py",
+    "packages/jaeger-acp/src/jaeger_acp/worktree.py",
+    "packages/jaeger-acp/src/jaeger_acp/bridge.py",
 )
 
 

@@ -15,25 +15,40 @@ from typing import Any, Mapping
 
 
 class GlobalEventBus:
-    """Thread-safe monotonic pub/sub event bus bridging sync workers and async SSE streams."""
+    """Thread-safe monotonic pub/sub event bus with Codync-style `rev` sync & unread/waiting dots."""
 
     def __init__(self, *, max_history: int = 120) -> None:
         self._lock = threading.RLock()
         self._seq = 0
         self._history: deque[dict[str, Any]] = deque(maxlen=max(20, int(max_history)))
         self._subscribers: list[tuple[asyncio.AbstractEventLoop, asyncio.Queue[dict[str, Any]]]] = []
+        self._chat_latest_rev: dict[str, int] = {}
+        self._chat_read_rev: dict[str, int] = {}
+        self._chat_waiting_cards: dict[str, int] = {}
 
     def publish(self, event: str, payload: Mapping[str, Any] | None = None) -> dict[str, Any]:
         """Publish an event from any thread and wake all connected SSE clients immediately."""
+        pl = dict(payload or {})
         with self._lock:
             self._seq += 1
+            rev = self._seq
             rec = {
-                "seq": self._seq,
+                "seq": rev,
+                "rev": rev,
                 "event": str(event or "system.update"),
-                "payload": dict(payload or {}),
+                "payload": pl,
                 "timestamp": time.time(),
             }
             self._history.append(rec)
+            chat_id = str(pl.get("room_id") or pl.get("bot_id") or pl.get("session_id") or "").strip()
+            if chat_id:
+                if event in ("bot.dm", "room.message", "scheduled.result"):
+                    self._chat_latest_rev[chat_id] = rev
+                elif event == "approval.requested":
+                    self._chat_latest_rev[chat_id] = rev
+                    self._chat_waiting_cards[chat_id] = self._chat_waiting_cards.get(chat_id, 0) + 1
+                elif event == "approval.resolved":
+                    self._chat_waiting_cards[chat_id] = max(0, self._chat_waiting_cards.get(chat_id, 0) - 1)
             subs = list(self._subscribers)
 
         for loop, queue in subs:
@@ -43,6 +58,35 @@ class GlobalEventBus:
             except RuntimeError:
                 pass
         return rec
+
+    def mark_read(self, chat_id: str, *, rev: int | None = None) -> dict[str, Any]:
+        cid = str(chat_id or "").strip()
+        with self._lock:
+            target = self._seq if rev is None else max(0, min(int(rev), self._seq))
+            self._chat_read_rev[cid] = max(self._chat_read_rev.get(cid, 0), target)
+            return self.chat_badge(cid)
+
+    def chat_badge(self, chat_id: str) -> dict[str, Any]:
+        cid = str(chat_id or "").strip()
+        with self._lock:
+            latest = self._chat_latest_rev.get(cid, 0)
+            read = self._chat_read_rev.get(cid, 0)
+            waiting = self._chat_waiting_cards.get(cid, 0)
+            unread = 1 if latest > read else 0
+            dot = "amber" if waiting > 0 else ("white" if unread > 0 else "none")
+            return {
+                "chat_id": cid,
+                "latest_rev": latest,
+                "read_rev": read,
+                "waiting": waiting,
+                "unread": unread + waiting,
+                "dot": dot,
+            }
+
+    def all_badges(self) -> dict[str, dict[str, Any]]:
+        with self._lock:
+            ids = set(self._chat_latest_rev) | set(self._chat_read_rev) | set(self._chat_waiting_cards)
+            return {cid: self.chat_badge(cid) for cid in sorted(ids)}
 
     @staticmethod
     def _safe_put(queue: asyncio.Queue[dict[str, Any]], rec: dict[str, Any]) -> None:

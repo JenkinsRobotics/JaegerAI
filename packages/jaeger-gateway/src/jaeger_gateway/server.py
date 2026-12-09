@@ -21,6 +21,7 @@ from .routes_channels_remote import register_channels_remote_routes
 from .routes_droid_os import register_droid_os_routes
 from .routes_embodiment import register_embodiment_routes
 from .routes_feed_youtube import register_feed_youtube_routes
+from .routes_grokbot import register_grokbot_routes
 from .routes_helpers import ACTOR_KEY, SCOPES_KEY, external_session_guard, is_owner_actor
 from .routes_identity import register_identity_routes
 from .routes_jobs_routines import register_jobs_routines_routes
@@ -29,6 +30,7 @@ from .routes_memory_research import register_memory_research_routes
 from .routes_models import register_models_routes
 from .routes_nexus_compat import register_nexus_compat_routes
 from .routes_office_avatar import register_office_avatar_routes
+from .routes_rooms_acp import register_rooms_acp_routes
 from .routes_runs_ws import register_runs_ws_routes
 from .routes_sessions import register_session_routes
 from .routes_sessions_ext import register_session_ext_routes
@@ -208,6 +210,7 @@ def create_gateway_app(
     mcp_prompts_lister: Callable[[str], dict[str, Any]] | None = None,
     mcp_prompt_getter: Callable[[str, str, Mapping[str, str] | None], dict[str, Any]] | None = None,
     droid_os: Mapping[str, Any] | None = None,
+    grokbot_team: Mapping[str, Any] | None = None,
 ) -> web.Application:
     """Create the standalone aiohttp Gateway + optional static WebUI application."""
     policy = auth or GatewayAuthPolicy(allow_loopback_unauthenticated=True)
@@ -275,6 +278,8 @@ def create_gateway_app(
         on_approval_resolved=on_approval_resolved, on_approvals_polled=on_approvals_polled,
     )
     register_jobs_routines_routes(app, store=store)
+    register_grokbot_routes(app, grokbot_team=grokbot_team, global_bus=global_bus)
+    register_rooms_acp_routes(app, grokbot_team=grokbot_team, global_bus=global_bus)
     register_mcp_and_bot_routes(
         app, is_owner_actor=is_owner_actor, bots_status_getter=bots_status_getter, bot_messages_getter=bot_messages_getter,
         bot_dm_sender=bot_dm_sender, mcp_provider=mcp_provider, mcp_upsert=mcp_upsert, mcp_delete=mcp_delete,
