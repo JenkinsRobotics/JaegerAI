@@ -367,10 +367,16 @@
   .nx-app.jg-shell-root > .nx-tray .nx-cat {
     flex: 0 1 auto;
     width: auto;
-    min-width: 44px;
-    min-height: 44px;
-    padding: 0 10px;
+    min-width: 34px;
+    min-height: 34px;
+    padding: 0 8px;
     justify-content: center;
+  }
+  .nx-app.jg-shell-root > .nx-header.jg-glass-chrome {
+    min-height: calc(36px + var(--safe-top));
+  }
+  .nx-app.jg-shell-root.nx-has-header {
+    --nx-top: calc(36px + var(--safe-top));
   }
   .nx-app.jg-shell-root > .nx-tray .nx-cat .nx-label {
     display: none;
@@ -455,10 +461,16 @@
   .nx-app.jg-shell-root > .nx-tray .nx-cat {
     flex: 0 1 auto;
     width: auto;
-    min-width: 44px;
-    min-height: 44px;
-    padding: 0 10px;
+    min-width: 34px;
+    min-height: 34px;
+    padding: 0 8px;
     justify-content: center;
+  }
+  .nx-app.jg-shell-root > .nx-header.jg-glass-chrome {
+    min-height: calc(36px + var(--safe-top));
+  }
+  .nx-app.jg-shell-root.nx-has-header {
+    --nx-top: calc(36px + var(--safe-top));
   }
   .nx-app.jg-shell-root > .nx-tray .nx-cat .nx-label {
     display: none;
@@ -486,6 +498,26 @@
     max-height: calc(var(--jg-vvh, 100dvh) - var(--nx-top) - 64px - var(--safe-bottom));
     overflow-y: auto;
   }
+}
+
+/* Preserve Apple HIG 44x44pt touch targets on coarse-pointer phones/tablets while keeping fine-pointer narrow Mac windows sleek */
+@media (pointer: coarse) {
+  .nx-app.jg-shell-root > .nx-tray .nx-cat {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 10px;
+  }
+  .nx-app.jg-shell-root > .nx-header.jg-glass-chrome {
+    min-height: calc(48px + var(--safe-top));
+  }
+  .nx-app.jg-shell-root.nx-has-header {
+    --nx-top: calc(48px + var(--safe-top));
+  }
+}
+[data-pointer="coarse"] .nx-app.jg-shell-root > .nx-tray .nx-cat {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 10px;
 }
 
 /* Hide bottom pill bar when iOS soft keyboard is open to preserve transcript space */

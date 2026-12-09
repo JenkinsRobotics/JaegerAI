@@ -387,7 +387,7 @@ export function StudioChatPane({
               )}
             </div>
           </div>
-          {stick.showJumpButton && (
+          {stick.showJumpButton && (shownEarlier.length > 0 || currentItems.length > 0) && (
             <button
               type="button"
               className="jump-to-latest"
