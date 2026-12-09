@@ -44,3 +44,9 @@ def install_product_menu():
         info['CFBundleDisplayName'] = 'Jaeger AI'
     # The shared desktop imports this factory at window creation time.
     native.install = install
+    try:
+        from jaeger_agent.ui import titlebar
+        from .native_tiling import apply_native_titlebar_tiling
+        titlebar.draw_under = apply_native_titlebar_tiling
+    except Exception:
+        pass
