@@ -23,18 +23,22 @@ export function cleanSpeechText(raw: string): string {
     .trim();
 }
 
-/** Extract complete speakable sentences from a streaming buffer, returning [readySentences, remainder]. */
-export function extractReadySentences(buffer: string, minChars = 28): [string[], string] {
+/** Extract complete speakable clauses/sentences from a streaming buffer, returning [readySentences, remainder]. */
+export function extractReadySentences(buffer: string, minChars = 22, firstClause = false): [string[], string] {
   const ready: string[] = [];
   let rest = buffer;
+  let isFirst = firstClause;
   // Split after sentence-ending punctuation followed by whitespace, or on blank-line paragraph break
   const re = /([\s\S]*?(?:[.!?](?=\s|$)|\n\n))([\s\S]*)/;
-  while (rest.length >= minChars) {
-    const m = re.exec(rest);
+  const firstRe = /([\s\S]*?(?:[.!?;:](?=\s|$)|\s—\s|\n))([\s\S]*)/;
+  const firstCommaRe = /([\s\S]{14,}?,(?=\s))([\s\S]*)/;
+  while (rest.length >= (isFirst ? 10 : minChars)) {
+    let m = (isFirst ? firstRe : re).exec(rest);
+    if (!m && isFirst && rest.length >= 16) m = firstCommaRe.exec(rest);
     if (!m) break;
     const candidate = m[1].trim();
     const tail = m[2];
-    if (candidate.length < minChars && tail.length > 0 && !candidate.endsWith('\n\n')) {
+    if (!isFirst && candidate.length < minChars && tail.length > 0 && !candidate.endsWith('\n\n')) {
       // Accumulate tiny fragments ("OK.", "1.") with the next sentence for natural cadence
       const m2 = re.exec(tail);
       if (!m2) break;
@@ -46,7 +50,10 @@ export function extractReadySentences(buffer: string, minChars = 28): [string[],
       }
       break;
     }
-    if (candidate) ready.push(candidate);
+    if (candidate) {
+      ready.push(candidate);
+      isFirst = false;
+    }
     rest = tail;
   }
   return [ready, rest];
@@ -117,7 +124,7 @@ export function createSentenceStreamer(opts: {
     pushDelta(delta: string) {
       if (!delta || interrupted) return;
       rawBuf += delta;
-      const [ready, rest] = extractReadySentences(rawBuf);
+      const [ready, rest] = extractReadySentences(rawBuf, 22, spokenChars === 0);
       rawBuf = rest;
       for (const s of ready) enqueue(s);
     },
@@ -249,11 +256,11 @@ export async function startVoiceConversation(opts: {
 
       if (rms > activeThresh) {
         consecutiveLoudMs += frameMs;
-        const onsetRequiredMs = speakingNow ? 220 : 140;
+        const onsetRequiredMs = speakingNow ? 150 : 100;
         if (consecutiveLoudMs >= onsetRequiredMs) {
           // If assistant is currently speaking or busy, trigger instant barge-in!
           if ((speakingNow || busyNow) && Date.now() > bargeInCooldownUntil) {
-            bargeInCooldownUntil = Date.now() + 900;
+            bargeInCooldownUntil = Date.now() + 600;
             opts.onBargeIn();
           }
           inSpeech = true;
@@ -286,7 +293,7 @@ export async function startVoiceConversation(opts: {
       silenceMs += frameMs;
     }
 
-    if (opts.checkTurn && silenceMs >= 350 && !endpointSent && !endpointPending) {
+    if (opts.checkTurn && silenceMs >= 260 && !endpointSent && !endpointPending) {
       endpointSent = endpointPending = true;
       const revision = endpointRevision;
       const parts = speechChunks.slice(-Math.ceil(8000 / frameMs));
@@ -298,7 +305,7 @@ export async function startVoiceConversation(opts: {
       }).catch(() => { /* Retain RMS timeout if the local endpoint is unavailable. */ })
         .finally(() => { endpointPending = false; });
     }
-    if (silenceMs >= 950 || speechMs >= 25_000) {
+    if (silenceMs >= 550 || speechMs >= 25_000) {
       finishUtterance();
     }
   };

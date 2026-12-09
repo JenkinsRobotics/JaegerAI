@@ -114,3 +114,93 @@ def test_estop_pauses_the_loop() -> None:
         time.sleep(0.02)
     reasoner.stop()
     assert reasoner.status()["frames_seen"] >= 1
+
+
+def test_camera_stream_auto_reconnects_after_ffmpeg_eof(monkeypatch) -> None:
+    import io
+    import shutil
+    from jaeger_vision.live import CameraStream
+
+    class FakeProc:
+        def __init__(self, payload: bytes) -> None:
+            self.stdout = io.BytesIO(payload)
+            self._rc: int | None = None
+
+        def poll(self) -> int | None:
+            return self._rc
+
+        def terminate(self) -> None:
+            self._rc = 0
+
+        def kill(self) -> None:
+            self._rc = -9
+
+        def wait(self, timeout: float | None = None) -> int:
+            self._rc = 0 if self._rc is None else self._rc
+            return self._rc
+
+    spawns = {"n": 0}
+
+    def fake_spawn(self, ffmpeg: str):
+        spawns["n"] += 1
+        return FakeProc(f"\xff\xd8FRAME-{spawns['n']}\xff\xd9".encode("latin1"))
+
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/ffmpeg" if name == "ffmpeg" else None)
+    monkeypatch.setattr(CameraStream, "_spawn_ffmpeg", fake_spawn)
+
+    cam = CameraStream("0", auto_reconnect=True, max_consecutive_restarts=4)
+    assert cam.start() is True
+    try:
+        deadline = time.time() + 4.0
+        while time.time() < deadline and cam.restart_count < 1:
+            time.sleep(0.05)
+        assert cam.restart_count >= 1
+        assert spawns["n"] >= 2
+        latest = cam.latest()
+        assert latest is not None and latest.startswith(b"\xff\xd8FRAME-")
+    finally:
+        cam.stop()
+
+
+def test_presence_sentry_stranger_enrollment_and_away_mode_alerts() -> None:
+    from jaeger_vision import PresenceSentry
+
+    now = {"t": 100.0}
+    privacy_off = {"val": False}
+    alerts: list[str] = []
+    prompts: list[str] = []
+
+    sentry = PresenceSentry(
+        stranger_frames_threshold=3,
+        stranger_cooldown_s=60.0,
+        sentry_cooldown_s=30.0,
+        privacy_off_check=lambda: privacy_off["val"],
+        on_stranger=lambda p: prompts.append(p.suggested_prompt),
+        on_sentry_alert=lambda a, _jpg: alerts.append(a.reason),
+        clock=lambda: now["t"],
+    )
+
+    unknown = [{"recognized": False, "name": ""}]
+    # Requires 3 consecutive frames before politely greeting a stranger
+    assert sentry.evaluate(faces=unknown)["stranger_prompt"] is None
+    assert sentry.evaluate(faces=unknown)["stranger_prompt"] is None
+    res3 = sentry.evaluate(faces=unknown)
+    assert res3["stranger_prompt"] is not None and len(prompts) == 1
+    assert alerts == []  # Sentry away mode is OFF by default
+
+    # Cooldown suppresses immediate repeat prompt
+    now["t"] = 110.0
+    assert sentry.evaluate(faces=unknown)["stranger_prompt"] is None
+
+    # Arming Sentry mode emits motion/person alerts with snapshot flag
+    sentry.set_sentry_armed(True)
+    res_alert = sentry.evaluate(faces=unknown, scene_changed=True, snapshot_jpeg=b"\xff\xd8JPG\xff\xd9")
+    assert res_alert["sentry_alert"] is not None
+    assert res_alert["sentry_alert"].has_snapshot is True
+    assert alerts == ["person_detected"]
+
+    # Privacy-off suppresses all evaluations fail-closed
+    privacy_off["val"] = True
+    now["t"] = 200.0
+    sup = sentry.evaluate(faces=unknown, scene_changed=True)
+    assert sup["suppressed"] == "safety_or_privacy" and sup["sentry_alert"] is None

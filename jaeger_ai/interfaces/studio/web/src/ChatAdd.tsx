@@ -10,7 +10,7 @@ const LARGEST = 16_000;      // characters of a file put into the message
 export function ChatAdd({ onAttach, onTools, onPage, onClose, budget = LARGEST }: {
   budget?: number;
   /** Text to put at the end of the message being written. */
-  onAttach: (text: string) => void;
+  onAttach: (text: string) => boolean | void;
   onTools: () => void;
   onPage: (id: string) => void;
   onClose: () => void;
@@ -34,7 +34,10 @@ export function ChatAdd({ onAttach, onTools, onPage, onClose, budget = LARGEST }
         const content = heading + text.slice(0, room) + (text.length > room || file.size > room * 4 + 4 ? tail : "\n```\n");
         added.push(content); left -= content.length;
       }
-      if (added.length) { onAttach(added.join("")); onClose(); }
+      if (added.length) {
+        if (onAttach(added.join("")) !== false) onClose();
+        else setError("The message is full. Shorten it before adding more files.");
+      }
     } catch (e) { setError((e as Error).message); }
     finally { if (picker.current) picker.current.value = ""; }
   };

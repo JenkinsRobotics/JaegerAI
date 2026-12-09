@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from './audit-fixture';
 
 test("1.0.5 spelling coach and multiple appearances survive the Studio migration", async ({ page }) => {
   await page.goto("/#chat");
@@ -37,7 +37,7 @@ test("images are staged and sent separately from the text draft", async ({ page 
   let payload: { text: string; images: string[]; session: string } | undefined;
   await page.route("**/api/chat/attachments", async route => {
     payload = route.request().postDataJSON();
-    await route.fulfill({ json: { ok: true } });
+    await route.fulfill({ json: { ok: true, request_id: "fixture-image-receipt" } });
   });
   const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==";
   await page.locator('.composer input[type=file][accept*="image/png"]').setInputFiles({

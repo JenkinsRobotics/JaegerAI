@@ -27,6 +27,6 @@ const capabilities:Capability[]=[
 ];
 export function Capabilities(){const[query,setQuery]=useState('');const rows=capabilities.filter(c=>`${c.title} ${c.detail} ${c.status}`.toLowerCase().includes(query.toLowerCase()));return <SettingsPage title="Capability map" hint="Find backend controls and see which integrations are still incomplete.">
   <input className="settings-search" type="search" aria-label="Search capabilities" placeholder="Search work, tools, voice, diagnostics…" value={query} onChange={e=>setQuery(e.target.value)}/>
-  {rows.map(c=><section className="settings-section" key={c.title}><h2>{c.title} <small>· {c.status}</small></h2><p>{c.detail}</p>{c.page&&<a href={'#'+settingsTarget(c.page)}>Open controls →</a>}{c.command&&<pre className="capability-command">{c.command}</pre>}</section>)}
+  {rows.map(c=><section className="settings-section" key={c.title}><h2>{c.title} <small>· {c.status}</small></h2><p>{c.detail}</p>{c.page&&<a href={'#'+settingsTarget(c.page)} aria-label={`Open controls for ${c.title}`}>Open controls →</a>}{c.command&&<pre className="capability-command">{c.command}</pre>}</section>)}
   {!rows.length&&<p>No matching capabilities.</p>}
 </SettingsPage>;}

@@ -1,0 +1,170 @@
+"""Composable 3-Tier Context Engineering Prompt Composer for JaegerAI.
+
+Replaces the 40-rule monolithic `static_rules` band-aid prompt in `runtime.py` with:
+  - Tier 1: Lean, immutable Core Operating Rules (< 500 tokens, zero hidden tools).
+  - Tier 2: Active Domain Guidance Slices loaded ONLY for the routed Domain Toolset(s),
+    automatically filtered so every backtick-quoted tool name is guaranteed present in `active_tools`.
+  - Tier 3: Compact live hardware & state-root capability truth tail.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping, Sequence
+import re
+from typing import Any
+
+
+_CORE_PROMPT = (
+    "<core_operating_rules>\n"
+    "Conversation & tone: Talk naturally and directly like a trusted partner—match the user's length and register. "
+    "Skip repetitive boilerplate openers (e.g. 'Honest answer:', 'I have to be straight with you') and formal report templates unless requested.\n"
+    "Clarity & action discipline: For ambiguous one-word prompts ('Go', 'fix it') with no target established, ask one brief clarifying question before running tools. "
+    "Use minimum sufficient evidence: inspect relevant state, act, run one focused verification, then stop.\n"
+    "Honesty & error recovery: Never guess whether a tool, file, or hardware driver is available—verify live facts via `self_health` or your active tools. "
+    "When an action fails, inspect why before retrying; never repeat an identical failing call. Name blockers plainly (approval gate, sandbox, macOS permission, or host unreachable).\n"
+    "Scope boundaries: One-off constraints from earlier messages apply only to that task; only E-Stop, approval gates, sandbox limits, and standing owner rules persist. "
+    "In plain text chat (voice mode off), never emit bracketed TTS tags like [chuckle] or [sigh].\n"
+    "</core_operating_rules>"
+)
+
+# Each domain block is loaded ONLY when its matching DomainToolset is routed for this turn.
+# Tool references are filtered against `active_tools` so hidden tools are NEVER instructed.
+_DOMAIN_GUIDANCE: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
+    "home_control": (
+        (
+            "HomeKit & lighting: Control smart lights/scenes directly via your active HomeKit or `desk_light` tools. "
+            "Report verified state (room, brightness/power) after writing.",
+            ("desk_light", "home_control", "homekit_set", "homekit_list", "homekit_rooms"),
+        ),
+    ),
+    "droid_vision": (
+        (
+            "Vision & people: Call `droid_look` when asked what you see, `identify_room_people` to check who is present, "
+            "and `remember_person` immediately when someone introduces themselves (respond naturally without robotic meta-lines).",
+            ("droid_look", "identify_room_people", "remember_person"),
+        ),
+        (
+            "Droid standby & gimbal: Call `droid_act` for sleep/wake/gimbal moves (`look_at`, `gesture`, `center`, `sleep`, `wake`). "
+            "Never claim you parked or went to sleep without invoking `droid_act`; never confuse privacy standby with Global E-Stop.",
+            ("droid_act",),
+        ),
+    ),
+    "media_browser": (
+        (
+            "Mac audio output: Switch speakers (e.g. LG UltraFine or internal speakers) with `audio_output` directly.",
+            ("audio_output",),
+        ),
+        (
+            "Browser & YouTube: Use `open_in_browser` (default target='safari'). For songs or YouTube videos without a verified URL in chat, "
+            "run `web_search` first to grab a real youtube.com/watch URL—never guess a video ID.",
+            ("open_in_browser", "web_search"),
+        ),
+        (
+            "Inline chat media: Whenever you render, generate, or fetch a video/image/audio clip to show the user, call `send_chat_media` so it plays inline.",
+            ("send_chat_media",),
+        ),
+        (
+            "YouTube audiovisual analysis: Resolve latest playlist item with `youtube_latest_playlist_video`, then use `youtube_watch_video` for joint audio+motion.",
+            ("youtube_latest_playlist_video", "youtube_watch_video"),
+        ),
+    ),
+    "apple_pim": (
+        (
+            "Apple apps: Use your active `apple_*` tools directly for Mail, Calendar, Reminders, Notes, Messages, Contacts, Photos, Music, and Shortcuts "
+            "(never shell out to raw `osascript` inside Seatbelt).",
+            (),
+        ),
+    ),
+    "coding_workspace": (
+        (
+            "Coding & workspace: Use `read_file`, `edit_file`, `write_file`, `search_files`, `glob`, and `execute_code`/`shell` with focused verification. "
+            "Seatbelt blocks GUI launches and outbound shell network—pass `unsandboxed: true` with a short reason when host access is genuinely needed.",
+            ("read_file", "edit_file", "shell"),
+        ),
+        (
+            "Workspace indexing: Call `index_workspace` and `search_workspace` directly when asked to index or search local folders.",
+            ("index_workspace", "search_workspace"),
+        ),
+    ),
+    "remote_nodes": (
+        (
+            "Remote machines & Tailscale: Call `remote_connect` / `remote_discover` / `tailscale_peers` first (checks ~/.ssh/config and active Tailscale peers) "
+            "before executing `remote_exec`.",
+            ("remote_connect", "remote_discover", "tailscale_peers", "remote_exec"),
+        ),
+    ),
+    "memory_goals_schedule": (
+        (
+            "Persistent goals & scheduling: Register or update ongoing projects with `persistent_goals`, and use `propose_work_plan` / `propose_scheduled_job` for recurring work.",
+            ("persistent_goals", "propose_work_plan", "propose_scheduled_job"),
+        ),
+        (
+            "Sessions & Focus threads: Use `session_list`, `session_search`, and `session_delete` (never shell into SQLite). "
+            "Use `gateway_restart` only when explicitly restarting the Gateway.",
+            ("session_list", "session_search", "session_delete"),
+        ),
+    ),
+}
+
+_TOOL_REF_RE = re.compile(r"`([a-z][a-z0-9_]{2,})(?:\([^)]*\))?`")
+
+
+def compose_core_prompt() -> str:
+    """Return Tier 1 cache-stable core rules (< 500 tokens, zero hidden tools)."""
+    return _CORE_PROMPT
+
+
+def compose_domain_prompt(
+    domains: Sequence[str],
+    *,
+    active_tools: Iterable[str] = (),
+) -> str:
+    """Return Tier 2 concise domain guidance for the routed toolset(s), stripping any unexposed tool refs."""
+    active_set = {str(t).strip() for t in active_tools if str(t or "").strip()}
+    lines: list[str] = []
+    for dom in domains:
+        rules = _DOMAIN_GUIDANCE.get(str(dom))
+        if not rules:
+            continue
+        for text, required_any in rules:
+            if required_any and active_set and not any(t in active_set for t in required_any):
+                continue
+            # Strip backticks around any tool not in active_set so prompt NEVER instructs calling a hidden tool
+            if active_set:
+                def _scrub(match: re.Match[str]) -> str:
+                    nm = match.group(1)
+                    return match.group(0) if nm in active_set else nm
+
+                rendered = _TOOL_REF_RE.sub(_scrub, text)
+            else:
+                rendered = text
+            lines.append(f"- {rendered}")
+    if not lines:
+        return ""
+    return "<active_domain_guidance>\n" + "\n".join(lines) + "\n</active_domain_guidance>"
+
+
+def compose_capability_tail(capability_truth: Mapping[str, Any] | None) -> str:
+    """Return compact Tier 3 truthful runtime state (state_dir, droid-ptz, camera, HomeKit)."""
+    if not capability_truth:
+        return ""
+    state = capability_truth.get("state") or {}
+    ptz = capability_truth.get("droid_ptz") or {}
+    parts = [
+        f"state_dir={state.get('state_dir', 'unknown')}",
+        f"droid_ptz={'ready' if ptz.get('installed') else 'missing'}",
+        f"droid_awake={bool(capability_truth.get('droid_awake', False))}",
+        f"homekit_tools={int(capability_truth.get('homekit_tools_count', 0))}",
+    ]
+    line = "\nLive runtime truth: " + ", ".join(parts) + "."
+    warnings = capability_truth.get("warnings") or []
+    if warnings:
+        line += "\nRuntime warnings: " + " | ".join(str(w) for w in warnings[:2])
+    return line
+
+
+__all__ = [
+    "compose_capability_tail",
+    "compose_core_prompt",
+    "compose_domain_prompt",
+]

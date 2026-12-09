@@ -26,6 +26,7 @@ from .coordinator import RunCoordinator
 from .droid_voice import detect_voice_intent, transcribe_clip
 from .modules import ModuleToggleRegistry
 from .store import MAIN_CHAT_SESSION_ID, GatewayStore, RequestConflictError
+from .routes_droid_os import register_droid_os_routes
 from .routes_mcp_and_bots import register_mcp_and_bot_routes
 from .routes_sessions_ext import register_session_ext_routes
 from .stream import SessionEventHub, format_sse
@@ -33,6 +34,7 @@ from .tool_workspace import SourceConflict, ToolWorkspace
 from . import work_review
 
 ACTOR_KEY: Any = web.RequestKey("actor", str) if hasattr(web, "RequestKey") else "actor"
+SCOPES_KEY: Any = web.RequestKey("scopes", frozenset) if hasattr(web, "RequestKey") else "scopes"
 _ARTIFACT_ATTACHMENT_EXTS = frozenset({".html", ".htm", ".xhtml", ".svg", ".xml", ".js", ".mjs"})
 SUPPORTED_EXTERNAL_CHANNELS = frozenset({"telegram", "discord", "slack", "imessage", "webhook"})
 
@@ -205,6 +207,7 @@ def create_gateway_app(
     mcp_resource_reader: Callable[[str, str], dict[str, Any]] | None = None,
     mcp_prompts_lister: Callable[[str], dict[str, Any]] | None = None,
     mcp_prompt_getter: Callable[[str, str, Mapping[str, str] | None], dict[str, Any]] | None = None,
+    droid_os: Mapping[str, Any] | None = None,
 ) -> web.Application:
     """Create the standalone aiohttp Gateway + optional static WebUI application."""
     policy = auth or GatewayAuthPolicy(allow_loopback_unauthenticated=True)
@@ -254,10 +257,21 @@ def create_gateway_app(
                 )
         if request.path == "/health" or not request.path.startswith("/v1/"):
             return await handler(request)
-        decision = policy.verify_http(request.headers, remote_addr=request.remote or "")
+        if request.path == "/v1/ws" and "websocket" in (request.headers.get("Upgrade") or "").lower():
+            ws_headers = dict(request.headers)
+            q_tok = (request.query.get("token") or "").strip()
+            if q_tok and "authorization" not in {k.lower() for k in ws_headers}:
+                ws_headers["Authorization"] = f"Bearer {q_tok}"
+            decision = policy.verify_websocket(
+                ws_headers,
+                remote_addr=request.remote or "",
+            )
+        else:
+            decision = policy.verify_http(request.headers, remote_addr=request.remote or "")
         if not decision.allowed:
             return web.json_response({"ok": False, "error": decision.reason}, status=401)
         request[ACTOR_KEY] = decision.actor
+        request[SCOPES_KEY] = decision.scopes
         return await handler(request)
 
     @web.middleware
@@ -2388,23 +2402,55 @@ def create_gateway_app(
             return web.json_response({"ok": False, "error": "governor unavailable"}, status=501)
         body = await request.json()
         reason = str(body.get("reason") or "operator_api")
+        ctx = dict(droid_os or {})
+        safety_sup = ctx.get("safety_supervisor")
+        headless_voice = ctx.get("headless_voice")
+        expr_sync = ctx.get("expression_sync")
         if bool(body.get("active", True)):
             governor.trigger_estop(reason)
+            if safety_sup is not None:
+                safety_sup.engage_estop(reason, source="operator")
             if minecraft_embodiment is not None:
                 minecraft_embodiment.estop(reason)
             if jp01_embodiment is not None:
                 jp01_embodiment.estop(reason)
             if droid_embodiment is not None:
                 droid_embodiment.estop(reason)
+            if live_vision_controller is not None and callable(live_vision_controller.get("stop")):
+                try:
+                    live_vision_controller["stop"](reason=f"estop:{reason}")
+                except Exception:  # noqa: BLE001
+                    pass
+            if headless_voice is not None:
+                try:
+                    headless_voice.stop(reason=f"estop:{reason}")
+                except Exception:  # noqa: BLE001
+                    pass
+            if expr_sync is not None:
+                try:
+                    expr_sync.on_estop(reason=reason)
+                except Exception:  # noqa: BLE001
+                    pass
         else:
+            scopes = request.get(SCOPES_KEY, frozenset())
+            if not _is_owner_actor(request) or ("*" not in scopes and "estop:release" not in scopes):
+                return web.json_response(
+                    {"ok": False, "error": "E-Stop release requires authenticated owner privileges."},
+                    status=403,
+                )
             governor.release_estop()
+            if safety_sup is not None:
+                safety_sup.release_estop(source="operator")
             if minecraft_embodiment is not None:
                 minecraft_embodiment.release_estop()
-            if jp01_embodiment is not None:
+            if jp01_embodiment is not None and getattr(jp01_embodiment.latch, "engaged", False):
                 jp01_embodiment.latch.release(source="operator")
             if droid_embodiment is not None:
                 droid_embodiment.release_estop()
-        return web.json_response({"ok": True, "resources": governor.snapshot()})
+        payload: dict[str, Any] = {"ok": True, "resources": governor.snapshot()}
+        if safety_sup is not None:
+            payload["safety"] = safety_sup.status()
+        return web.json_response(payload)
 
     async def get_cognition_state(_request: web.Request) -> web.Response:
         if cognition_loop is None:
@@ -3903,6 +3949,17 @@ def create_gateway_app(
         goals = learning_store.list_goals(domain=domain, status=status)
         return web.json_response({"ok": True, "goals": [g.to_dict() for g in goals], "count": len(goals)})
 
+    def goal_response(goal, *, status_changed: bool, status: int) -> web.Response:
+        response: dict[str, Any] = {"ok": True, "goal": goal.to_dict()}
+        if status_changed and on_goal_status_change is not None and str(goal.status).lower() in ("paused", "completed"):
+            try:
+                cascade = on_goal_status_change(goal.goal_id, goal.status)
+                if cascade:
+                    response["cascade_cancelled"] = cascade
+            except Exception:  # noqa: BLE001
+                pass
+        return web.json_response(response, status=status)
+
     async def upsert_goal(request: web.Request) -> web.Response:
         if learning_store is None:
             return web.json_response({"ok": False, "error": "learning store unavailable"}, status=501)
@@ -3919,16 +3976,25 @@ def create_gateway_app(
             checkpoint=dict(body.get("checkpoint") or {}),
             notes=str(body.get("notes") or ""),
         )
-        cascade = None
-        if on_goal_status_change is not None and str(goal.status).lower() in ("paused", "completed"):
-            try:
-                cascade = on_goal_status_change(goal.goal_id, goal.status)
-            except Exception:  # noqa: BLE001
-                cascade = None
-        resp_body: dict[str, Any] = {"ok": True, "goal": goal.to_dict()}
-        if cascade:
-            resp_body["cascade_cancelled"] = cascade
-        return web.json_response(resp_body, status=201)
+        return goal_response(goal, status_changed=True, status=201)
+
+    async def edit_goal(request: web.Request) -> web.Response:
+        if learning_store is None:
+            return web.json_response({"ok": False, "error": "learning store unavailable"}, status=501)
+        body = await request.json()
+        if not isinstance(body, dict) or not body or body.keys() - {"title", "status", "notes"}:
+            return web.json_response({"ok": False, "error": "Send changes to the goal title, status or notes"}, status=400)
+        if any(not isinstance(value, str) for value in body.values()):
+            return web.json_response({"ok": False, "error": "Goal changes must be text"}, status=400)
+        changes = {field: value.strip() for field, value in body.items()}
+        if "title" in changes and not changes["title"]:
+            return web.json_response({"ok": False, "error": "title is required"}, status=400)
+        if "status" in changes and changes["status"] not in {"planned", "active", "paused", "completed", "abandoned"}:
+            return web.json_response({"ok": False, "error": "Unknown goal status"}, status=400)
+        goal = learning_store.edit_goal(request.match_info["goal_id"], **changes)
+        if goal is None:
+            return web.json_response({"ok": False, "error": "Goal not found"}, status=404)
+        return goal_response(goal, status_changed="status" in changes, status=200)
 
     async def list_facts(_request: web.Request) -> web.Response:
         if memory_store is None:
@@ -4281,6 +4347,15 @@ def create_gateway_app(
         mcp_prompts_lister=mcp_prompts_lister,
         mcp_prompt_getter=mcp_prompt_getter,
     )
+    register_droid_os_routes(
+        app,
+        droid_os=droid_os,
+        actor_key=ACTOR_KEY,
+        scopes_key=SCOPES_KEY,
+        is_owner_actor=_is_owner_actor,
+        governor=governor,
+        droid_embodiment=droid_embodiment,
+    )
     app.router.add_get("/v1/artifacts", list_artifacts_route)
     app.router.add_get("/v1/artifacts/file", get_artifact_file_route)
     app.router.add_get("/v1/tools", list_tools)
@@ -4609,6 +4684,7 @@ def create_gateway_app(
     app.router.add_post("/v1/work/review", review_work)
     app.router.add_get("/v1/work/apple-reminders", work_reminders)
     app.router.add_post("/v1/memory/goals", upsert_goal)
+    app.router.add_patch("/v1/memory/goals/{goal_id}", edit_goal)
     app.router.add_get("/v1/memory/wiki", list_wiki_pages)
     app.router.add_post("/v1/memory/wiki", write_wiki_page)
     app.router.add_get("/v1/execution-mode", get_execution_mode)

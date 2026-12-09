@@ -8,35 +8,49 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-_WAKE_PREFIX = r"(?:(?:hey|hi|ok|okay)\s+)?(?:(?:jaeger|jager|yeager|yager|truth|droid)\s+)?(?:please\s+)?"
-_TRAILING_SUFFIX = r"(?:\s+(?:now|please|jaeger|jager|yeager|yager|truth|droid)){0,2}"
-
-_SLEEP_COMMAND_RE = re.compile(
-    rf"^{_WAKE_PREFIX}"
-    r"(?:"
-    r"go\s+to\s+sleep"
-    r"|park\s+(?:the\s+)?camera"
-    r"|(?:turn\s+off|shut\s+off|shut\s+down|power\s+down|disable|stop)\s+(?:the\s+)?droid(?:\s+mode)?"
-    r"|(?:exit|leave)\s+(?:the\s+)?droid\s+mode"
-    r"|(?:turn|shut|power)\s+(?:the\s+)?droid(?:\s+mode)?\s+(?:off|down)"
-    r"|droid\s+mode\s+off"
-    r"|droid\s+(?:go\s+to\s+)?sleep"
-    r")"
-    rf"{_TRAILING_SUFFIX}$",
-    re.IGNORECASE,
-)
-
-_ADDRESSED_SLEEP_RE = re.compile(
-    r"^(?:(?:hey|hi|ok|okay)\s+)?"
-    r"(?:jaeger|jager|yeager|yager|truth|droid)\s+"
-    r"(?:please\s+)?"
-    r"sleep"
-    r"(?:\s+(?:now|please)){0,2}$",
-    re.IGNORECASE,
-)
+_DEFAULT_WAKE_ALIASES = ("jaeger", "jager", "yeager", "yager", "droid", "assistant")
 
 
-def detect_voice_intent(transcript: str) -> str | None:
+def _wake_alias_pattern(extra_aliases: tuple[str, ...] = ()) -> str:
+    env_raw = os.environ.get("JAEGER_WAKE_ALIASES", "")
+    env_aliases = tuple(tok.strip().lower() for tok in env_raw.split(",") if tok.strip())
+    merged = []
+    for a in (*_DEFAULT_WAKE_ALIASES, *env_aliases, *(x.strip().lower() for x in extra_aliases if x.strip())):
+        if a and a not in merged:
+            merged.append(a)
+    return "|".join(re.escape(a) for a in merged)
+
+
+def _build_sleep_patterns(extra_aliases: tuple[str, ...] = ()) -> tuple[re.Pattern[str], re.Pattern[str]]:
+    aliases = _wake_alias_pattern(extra_aliases)
+    wake_prefix = rf"(?:(?:hey|hi|ok|okay)\s+)?(?:(?:{aliases})\s+)?(?:please\s+)?"
+    trailing_suffix = rf"(?:\s+(?:now|please|{aliases})){{0,2}}"
+    sleep_re = re.compile(
+        rf"^{wake_prefix}"
+        r"(?:"
+        r"go\s+to\s+sleep"
+        r"|park\s+(?:the\s+)?camera"
+        r"|(?:turn\s+off|shut\s+off|shut\s+down|power\s+down|disable|stop)\s+(?:the\s+)?droid(?:\s+mode)?"
+        r"|(?:exit|leave)\s+(?:the\s+)?droid\s+mode"
+        r"|(?:turn|shut|power)\s+(?:the\s+)?droid(?:\s+mode)?\s+(?:off|down)"
+        r"|droid\s+mode\s+off"
+        r"|droid\s+(?:go\s+to\s+)?sleep"
+        r")"
+        rf"{trailing_suffix}$",
+        re.IGNORECASE,
+    )
+    addressed_re = re.compile(
+        r"^(?:(?:hey|hi|ok|okay)\s+)?"
+        rf"(?:{aliases})\s+"
+        r"(?:please\s+)?"
+        r"sleep"
+        r"(?:\s+(?:now|please)){0,2}$",
+        re.IGNORECASE,
+    )
+    return sleep_re, addressed_re
+
+
+def detect_voice_intent(transcript: str, *, extra_aliases: tuple[str, ...] = ()) -> str | None:
     """Detect explicit local Droid voice commands (e.g. privacy sleep) without conversational false triggers."""
     raw = (transcript or "").strip()
     if not raw or "?" in raw:
@@ -45,7 +59,8 @@ def detect_voice_intent(transcript: str) -> str | None:
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     if not cleaned:
         return None
-    if _SLEEP_COMMAND_RE.fullmatch(cleaned) or _ADDRESSED_SLEEP_RE.fullmatch(cleaned):
+    sleep_re, addressed_re = _build_sleep_patterns(extra_aliases)
+    if sleep_re.fullmatch(cleaned) or addressed_re.fullmatch(cleaned):
         return "sleep"
     return None
 

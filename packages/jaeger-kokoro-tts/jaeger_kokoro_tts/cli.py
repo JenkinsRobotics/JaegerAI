@@ -181,8 +181,7 @@ def _cmd_soak(args) -> int:
     audio driver and communicates with Kokoro over the bus. It is intended
     for release qualification on the actual robot or development machine.
     """
-    from jaeger_os.nodes.audio_io import AudioIONode
-    from jaeger_os.transport import InProcBus, topics
+    from ._bus_compat import AudioIONode, InProcBus, topics
 
     from . import make_tts_node
 

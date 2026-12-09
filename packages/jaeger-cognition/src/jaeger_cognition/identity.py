@@ -19,6 +19,7 @@ from typing import Any
 
 from .owner_model import PROFILE_DIRECTIVE, OwnerModel
 from .routine_learning import RoutineLearningStore
+from .synthesis import CognitiveGraphEngine
 
 @dataclass(slots=True)
 class CharacterOverlay:
@@ -62,7 +63,18 @@ class IdentityStore:
         self._dir = Path(state_dir)
         self._dir.mkdir(parents=True, exist_ok=True)
         self._path = self._dir / "identity.json"
-        self.owner_model = OwnerModel(self._dir)
+        learning_store: Any = None
+        try:
+            from jaeger_memory.learning import PersistentLearningStore
+
+            learning_store = PersistentLearningStore(self._dir)
+        except Exception:  # noqa: BLE001
+            learning_store = None
+        self.owner_model = OwnerModel(
+            self._dir,
+            learning_store=learning_store,
+            graph=CognitiveGraphEngine(self._dir),
+        )
         self.routine_learning = RoutineLearningStore(self._dir, owner_model=self.owner_model)
         self._lock = threading.RLock()
         if not self._path.is_file():

@@ -1,5 +1,5 @@
-/** The composer's two voice buttons: a microphone that writes what you say into the message, and voice mode, where
- *  the agent listens and answers aloud in turns (half duplex: it does not listen while it speaks). */
+/** The composer's two voice buttons: a microphone that writes what you say into the message, and voice mode,
+ *  which drives Jaeger's unified full-duplex audio engine (with automatic half-duplex fallback off-macOS). */
 import { useEffect, useRef, useState } from "react";
 import { type Settings, type State } from "./App";
 import { api } from "./api";
@@ -27,7 +27,17 @@ export function VoiceButtons({ settings, busy, onText, onSaved, onError, beforeV
   const voiceMode = inVoiceMode(settings);
   const run = async (work: () => Promise<void>) => {
     setWaiting(true);
-    try { await work(); } catch (e) { onError((e as Error).message); setRecording(false); } finally { setWaiting(false); }
+    onError("");
+    try {
+      await work();
+    } catch (error) {
+      if (mounted.current) {
+        onError((error as Error).message);
+        setRecording(false);
+      }
+    } finally {
+      if (mounted.current) setWaiting(false);
+    }
   };
   const dictate = () => run(async () => {
     if (!recording) {
@@ -51,7 +61,7 @@ export function VoiceButtons({ settings, busy, onText, onSaved, onError, beforeV
       aria-label={recording ? "Stop and write what I said" : "Dictate"} title={voiceMode ? "Voice mode is listening" : recording ? "Stop and write what I said" : "Dictate: speak, and it is written into the message"}
       onClick={dictate}><Icon name="mic" /></button>
     <button type="button" className={`composer-icon composer-voice${voiceMode ? " on" : ""}`} aria-pressed={voiceMode} disabled={waiting || recording || (busy && !voiceMode)}
-      aria-label={voiceMode ? "Leave voice mode" : "Voice mode"} title={voiceMode ? "Leave voice mode" : "Voice mode: talk with the agent in turns"}
+      aria-label={voiceMode ? "Leave voice mode" : "Voice mode"} title={voiceMode ? "Leave voice mode" : "Voice mode: hands-free full-duplex conversation"}
       onClick={mode}><Icon name="waveform" /></button>
   </>;
 }

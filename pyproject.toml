@@ -18,6 +18,7 @@ jaeger-avatar = { workspace = true }
 jaeger-business = { workspace = true }
 jaeger-channels = { workspace = true }
 jaeger-checkpoints = { workspace = true }
+jaeger-choreography = { workspace = true }
 jaeger-cognition = { workspace = true }
 jaeger-contracts = { workspace = true }
 jaeger-droid = { workspace = true }
@@ -37,9 +38,11 @@ jaeger-orchestration = { workspace = true }
 jaeger-protocols = { workspace = true }
 jaeger-realtime = { workspace = true }
 jaeger-reliability = { workspace = true }
+jaeger-satellite = { workspace = true }
 jaeger-skills = { workspace = true }
 jaeger-tools = { workspace = true }
 jaeger-vision = { workspace = true }
+jaeger-wake = { workspace = true }
 jaeger-whisper-stt = { workspace = true }
 jaeger-youtube = { workspace = true }
 
@@ -86,3 +89,8 @@ namespaces = true
 # (dev/tests/test_ci_hygiene.py forbids it).
 addopts = "-p no:cacheprovider"
 asyncio_default_fixture_loop_scope = "function"
+pythonpath = [
+    "packages/jaeger-wake/src",
+    "packages/jaeger-choreography/src",
+    "packages/jaeger-satellite/src",
+]

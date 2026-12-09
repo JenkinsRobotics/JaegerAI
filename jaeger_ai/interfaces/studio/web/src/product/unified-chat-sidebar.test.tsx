@@ -66,7 +66,7 @@ describe("UnifiedChatSidebar", () => {
     fireEvent.click(screen.getByText("Invoice audit draft"));
     expect(onSelect).toHaveBeenCalledWith("gateway-sess_focus_1");
 
-    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    fireEvent.click(screen.getByRole("button", { name: /^New focus chat$/ }));
     expect(onNew).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole("button", { name: "Fresh topic" }));

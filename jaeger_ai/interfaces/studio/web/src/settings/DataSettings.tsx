@@ -18,6 +18,8 @@ export function DataSettings() {
     );
   }, []);
   async function download(kind: "settings" | "export") {
+    setError("");
+    setNotice("");
     try {
       const value = await api(
         kind === "settings" ? "/api/settings" : "/api/settings/export",
@@ -39,6 +41,7 @@ export function DataSettings() {
   async function restore() {
     setBusy(true);
     setError("");
+    setNotice("");
     try {
       const data = JSON.parse(text);
       if (!data || typeof data !== "object" || !data.agent)

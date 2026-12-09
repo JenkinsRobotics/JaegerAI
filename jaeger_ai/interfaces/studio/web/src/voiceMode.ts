@@ -1,4 +1,4 @@
-// Voice mode: the agent listens on the microphone and answers aloud, in turns (half duplex).
+// Voice mode: hands-free full-duplex voice conversation (routed through HostFullDuplexController on macOS).
 import { type Settings, type State } from "./App";
 import { api } from "./api";
 

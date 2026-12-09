@@ -113,7 +113,13 @@ class GatewayAuthPolicy:
             return AuthDecision(allowed=True, actor=actor, scopes=frozenset({"*"}))
 
         if self.allow_private_network_unauthenticated and self._is_private_or_tailscale(remote_addr):
-            return AuthDecision(allowed=True, actor="owner:lan", scopes=frozenset({"*"}))
+            # Unauthenticated LAN callers are restricted to non-privileged read/chat scopes;
+            # hardware actuation and E-Stop release require authenticated owner tokens or loopback.
+            return AuthDecision(
+                allowed=True,
+                actor="owner:lan",
+                scopes=frozenset({"read", "chat", "observe"}),
+            )
 
         return AuthDecision(allowed=False, reason="missing credentials (fail-closed)")
 

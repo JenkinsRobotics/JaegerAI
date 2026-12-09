@@ -156,6 +156,7 @@ export function MinecraftRadarPeek({ baseUrl, onClose }: MinecraftRadarPeekProps
   }, [radar]);
 
   const sendAction = async (action: string, params: Record<string, unknown> = {}) => {
+    if (busy) return false;
     setBusy(true);
     setNotice("");
     try {
@@ -165,10 +166,13 @@ export function MinecraftRadarPeek({ baseUrl, onClose }: MinecraftRadarPeekProps
         body: JSON.stringify({ action, params }),
       });
       const d = (await r.json()) as { ok?: boolean; summary?: string; error?: string };
-      setNotice(d.summary || (d.ok ? `Sent ${action}` : d.error || "Action failed"));
-      await fetchRadar();
+      const succeeded = r.ok && d.ok === true;
+      setNotice(succeeded ? d.summary || `Sent ${action}` : d.error || d.summary || "Action failed");
+      if (succeeded) await fetchRadar();
+      return succeeded;
     } catch {
       setNotice("Could not reach Minecraft control endpoint.");
+      return false;
     } finally {
       setBusy(false);
     }
@@ -203,16 +207,16 @@ export function MinecraftRadarPeek({ baseUrl, onClose }: MinecraftRadarPeekProps
         </button>
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "auto 1fr", gap: 12, alignItems: "start" }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "start" }}>
         <canvas
           ref={canvasRef}
           width={238}
           height={238}
           aria-label="Top-down Minecraft terrain and entity radar"
-          style={{ width: 204, height: 204, borderRadius: 8, border: "1px solid var(--jg-border-subtle)", imageRendering: "pixelated" }}
+          style={{ width: 204, maxWidth: "100%", height: "auto", aspectRatio: "1", borderRadius: 8, border: "1px solid var(--jg-border-subtle)", imageRendering: "pixelated" }}
         />
 
-        <div style={{ display: "flex", flexDirection: "column", gap: 8, minWidth: 200 }}>
+        <div style={{ display: "flex", flex: "1 1 200px", flexDirection: "column", gap: 8, minWidth: 0 }}>
           {/* Reflex mode toggles */}
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
             {MODE_KEYS.map((key) => {
@@ -221,6 +225,7 @@ export function MinecraftRadarPeek({ baseUrl, onClose }: MinecraftRadarPeekProps
                 <button
                   key={key}
                   type="button"
+                  aria-pressed={on}
                   disabled={busy}
                   className={on ? "jg-btn jg-btn-primary" : "jg-btn-ghost"}
                   style={{ fontSize: 11.5, padding: "4px 8px" }}
@@ -236,6 +241,7 @@ export function MinecraftRadarPeek({ baseUrl, onClose }: MinecraftRadarPeekProps
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
             <input
               className="jg-input"
+              aria-label="Minecraft player username"
               placeholder={players[0]?.username ? `Player (${players[0].username})` : "Player username"}
               value={playerTarget}
               onChange={(e) => setPlayerTarget(e.target.value)}
@@ -270,20 +276,23 @@ export function MinecraftRadarPeek({ baseUrl, onClose }: MinecraftRadarPeekProps
           {/* In-game chat bar */}
           <form
             style={{ display: "flex", gap: 6 }}
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault();
-              const msg = chatDraft.trim();
-              if (!msg) return;
-              setChatDraft("");
-              void sendAction("chat", { message: msg });
+              const submitted = chatDraft;
+              const message = submitted.trim();
+              if (busy || !message) return;
+              if (await sendAction("chat", { message })) {
+                setChatDraft(current => current === submitted ? "" : current);
+              }
             }}
           >
             <input
               className="jg-input"
+              aria-label="Minecraft chat message"
               placeholder="Send in-game Minecraft chat…"
               value={chatDraft}
               onChange={(e) => setChatDraft(e.target.value)}
-              style={{ flex: 1 }}
+              style={{ flex: 1, minWidth: 0 }}
             />
             <button type="submit" className="jg-btn jg-btn-primary" disabled={busy || !chatDraft.trim()}>
               Say

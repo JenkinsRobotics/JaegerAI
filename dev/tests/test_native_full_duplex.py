@@ -2,6 +2,46 @@
 
 from __future__ import annotations
 
+import pytest
+
+
+def test_nexus_pages_can_start_when_native_audio_initialization_fails(monkeypatch, tmp_path):
+    import json
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from urllib.error import HTTPError
+    from urllib.request import Request, urlopen
+
+    from jaeger_ai.interfaces.nexus import host_duplex, serve
+
+    native = Mock(side_effect=TypeError("Fixture audio constructor is incompatible"))
+    monkeypatch.setattr(host_duplex, "NativeFullDuplexAudio", native)
+    monkeypatch.setenv("JAEGER_DISABLE_NATIVE_DECK", "1")
+    monkeypatch.setattr(serve, "_issue_native_token", lambda: "fixture")
+    monkeypatch.setattr(serve.shell, "load", lambda: {})
+    monkeypatch.setattr(serve, "SCREEN", tmp_path)
+    (tmp_path / "index.html").write_text("Embedded Studio fixture", encoding="utf-8")
+
+    screen = serve.Screen(SimpleNamespace(), SimpleNamespace(), {}).start()
+    try:
+        with urlopen(screen.url + "?view=assignments", timeout=2) as response:
+            assert response.read() == b"Embedded Studio fixture"
+        with urlopen(screen.url + "duplex/status", timeout=2) as response:
+            assert json.load(response)["audio"]["running"] is False
+        native.assert_not_called()
+
+        start = Request(screen.url + "duplex/start", data=b"{}", headers={"X-Jaeger": "fixture"})
+        with pytest.raises(HTTPError) as error:
+            urlopen(start, timeout=2)
+        with error.value as response:
+            assert response.code == 503
+            assert "Fixture audio constructor" in json.load(response)["error"]
+        with urlopen(screen.url + "?view=logs", timeout=2) as response:
+            assert response.read() == b"Embedded Studio fixture"
+    finally:
+        screen.stop()
+    native.assert_called_once()
+
 
 def test_interrupt_does_not_call_av_audio_graph_from_capture_callback():
     import threading
@@ -410,3 +450,255 @@ def test_audio_output_tool_lists_and_matches_devices_without_hardware_mutation(m
     missing = rt._audio_output_tool({"action": "set_output", "device": "nonexistent bluetooth speaker"})
     assert missing["ok"] is False
     assert "No matching output device" in missing["error"]
+
+
+def test_avaudio_stuck_playback_recovery_and_input_stall_watchdog() -> None:
+    duplex = NativeFullDuplexAudio()
+    # Tightened v1.0.9 full-duplex turn latency defaults
+    assert duplex.barge_in_ms == 150
+    assert abs(duplex.tts_start_grace_s - 0.18) < 1e-6
+    assert duplex.silence_hangover_ms == 460
+    assert duplex.endpoint_probe_ms == 260
+
+    # Simulate CoreAudio dropping a buffer completion callback while play queue is empty
+    duplex._running = True
+    duplex._playing = True
+    duplex._queued_buffers = 2
+    duplex._play_deadline_mono = 100.0
+    assert duplex.check_playback_stuck(now=99.0) is False
+    assert duplex._playing is True
+    assert duplex.check_playback_stuck(now=100.5) is True
+    assert duplex._playing is False
+    assert duplex._queued_buffers == 0
+    assert duplex.stuck_playback_recoveries == 1
+
+    # Simulate CoreAudio input tap stall beyond watchdog timeout
+    duplex._last_input_cb_at = 200.0
+    assert duplex.check_input_stall(now=203.0) is False
+    assert duplex.check_input_stall(now=207.0) is True
+    st = duplex.status()
+    assert st["stuck_playback_recoveries"] == 1
+    assert st["watchdog_restarts"] == 0
+
+
+def test_voice_worker_auto_restart_supervisor_and_cancel_tts(tmp_path, monkeypatch) -> None:
+    import sys
+    import jaeger_ai.interfaces.nexus.voice as voice_mod
+
+    fake_worker = tmp_path / "fake_voice_worker.py"
+    fake_worker.write_text(
+        "import json, sys\n"
+        "print(json.dumps({'ready': True, 'why': '', 'report': {'engine': 'kokoro'}}), flush=True)\n"
+        "for line in sys.stdin:\n"
+        "    msg = json.loads(line)\n"
+        "    op = msg.get('op')\n"
+        "    if op == 'ping':\n"
+        "        print(json.dumps({'id': msg['id'], 'ok': True, 'pong': True}), flush=True)\n"
+        "    elif op == 'cancel_tts':\n"
+        "        print(json.dumps({'id': msg['id'], 'ok': True, 'cancelled': True}), flush=True)\n"
+        "    elif op == 'crash':\n"
+        "        sys.exit(1)\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(voice_mod, "WORKER", fake_worker)
+
+    v = voice_mod.Voice(python=sys.executable, auto_restart=True, max_consecutive_crashes=3).start()
+    try:
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline and not v.ready:
+            time.sleep(0.02)
+        assert v.ready is True
+        assert v.ping(timeout=2.0) is True
+        assert v.cancel_tts().get("cancelled") is True
+
+        # Trigger a sudden worker crash; supervisor must auto-restart and recover readiness
+        with pytest.raises(RuntimeError):
+            v._ask({"op": "crash"}, timeout=2.0)
+
+        deadline = time.monotonic() + 6.0
+        while time.monotonic() < deadline and (v.restart_count < 1 or not v.ready):
+            time.sleep(0.05)
+        assert v.restart_count >= 1
+        assert v.ready is True
+        assert v.ping(timeout=2.0) is True
+    finally:
+        v.close()
+        restarts_after_close = v.restart_count
+        time.sleep(0.15)
+        assert v.restart_count == restarts_after_close
+
+
+def test_host_duplex_fast_path_replaces_stale_and_skips_room_check_when_watch_off(monkeypatch) -> None:
+    import base64
+    from jaeger_ai.interfaces.nexus.host_duplex import HostFullDuplexController
+    from jaeger_ai.interfaces.nexus.live_turn import CancelScope, LiveMultimodalMetrics
+
+    monkeypatch.delenv("JAEGER_DUPLEX_TTS_ENGINE", raising=False)
+    assert HostFullDuplexController._duplex_tts_engine() == "kokoro"
+    monkeypatch.setenv("JAEGER_DUPLEX_TTS_ENGINE", "auto")
+    assert HostFullDuplexController._duplex_tts_engine() is None
+    monkeypatch.delenv("JAEGER_DUPLEX_TTS_ENGINE", raising=False)
+
+    gw_calls: list[tuple[str, str, dict]] = []
+    bridge_sends: list[dict] = []
+    cancel_tts_calls: list[int] = []
+
+    class FakeGW:
+        def call(self, method: str, path: str, body: dict | None = None, timeout: float = 1.0):
+            gw_calls.append((method, path, dict(body or {})))
+            if path == "/v1/watch/room-check":
+                return 200, {"accepted": True}
+            return 200, {"ok": True}
+
+    class FakeVoice:
+        def cancel_tts(self):
+            cancel_tts_calls.append(1)
+            return {"ok": True, "cancelled": True}
+
+    class FakeBridge:
+        def __init__(self):
+            self.gw = FakeGW()
+            self.voice = FakeVoice()
+
+        def send(self, payload: dict):
+            bridge_sends.append(dict(payload))
+            return {"ok": True}
+
+    class FakeWatchLive:
+        running = False
+
+    class FakeScreen:
+        def __init__(self):
+            self.bridge = FakeBridge()
+            self.watch_live = FakeWatchLive()
+            self.cancel_scope = CancelScope()
+            self.live_metrics = LiveMultimodalMetrics()
+            self.spoken_engines: list[str | None] = []
+
+        def transcribe(self, pcm_b64: str) -> str:
+            return "turn on the desk light"
+
+        def speak(self, text: str, *, generation: int, engine: str | None = None) -> dict:
+            self.spoken_engines.append(engine)
+            return {"pcm": base64.b64encode(b"\x00\x00" * 120).decode("ascii"), "rate": 24000, "ms": 12}
+
+    screen = FakeScreen()
+    ctrl = HostFullDuplexController(screen)
+
+    # Replace-with-newest utterance queue semantics
+    ctrl._on_utterance_pcm(b"old-pcm")
+    ctrl._on_utterance_pcm(b"new-pcm")
+    assert ctrl._final_pcm == b"new-pcm"
+    assert ctrl.utterances_dropped == 1
+
+    # Watch-Along OFF -> ZERO /v1/watch/room-check HTTP calls on utterance or speak_direct
+    ctrl._handle_utterance(b"\x01\x00" * 160)
+    assert len(bridge_sends) == 1
+    assert bridge_sends[0]["text"] == "turn on the desk light"
+    assert not any(p == "/v1/watch/room-check" for _, p, _ in gw_calls)
+
+    ctrl._audio = ctrl._create_audio()
+    ctrl._audio._running = True
+    ctrl._audio.play_pcm16 = lambda pcm, sample_rate=24000: None  # type: ignore[method-assign]
+    sp = ctrl.speak_direct("Ready.")
+    assert sp["spoken"] is True
+    assert screen.spoken_engines == ["kokoro"]
+    assert not any(p == "/v1/watch/room-check" for _, p, _ in gw_calls)
+
+    # Watch-Along ON -> /v1/watch/room-check IS consulted
+    screen.watch_live.running = True
+    ctrl._handle_utterance(b"\x01\x00" * 160)
+    assert any(p == "/v1/watch/room-check" for _, p, _ in gw_calls)
+
+    # Barge-in interrupt forwards cancel_tts asynchronously to Voice worker
+    ctrl.interrupt(defer_gateway=True, playback_stop_requested=True)
+    deadline = time.monotonic() + 2.0
+    while time.monotonic() < deadline and not cancel_tts_calls:
+        time.sleep(0.01)
+    assert len(cancel_tts_calls) == 1
+
+
+def test_nexus_browser_voice_routes_match_full_duplex_fast_path() -> None:
+    import json
+    import urllib.request
+    from jaeger_ai.interfaces.nexus.serve import Screen
+
+    gw_calls: list[tuple[str, str, dict]] = []
+    bridge_sends: list[dict] = []
+    cancel_tts_calls: list[int] = []
+
+    class FakeGW:
+        def call(self, method: str, path: str, body: dict | None = None, timeout: float = 1.0):
+            gw_calls.append((method, path, dict(body or {})))
+            return 200, {"accepted": True}
+
+    class FakeVoice:
+        ready = True
+        why = ""
+        report = {"hearing": True, "engine": "kokoro"}
+
+        def hear(self, pcm_b64: str) -> str:
+            return "[chuckles] hey jaeger check status"
+
+        def say(self, text: str, *, voice=None, engine=None, instruct=None) -> dict:
+            return {"pcm": "AAAA", "rate": 24000, "ms": 15, "engine": engine or "kokoro", "voice": voice or "af_heart"}
+
+        def cancel_tts(self) -> dict:
+            cancel_tts_calls.append(1)
+            return {"ok": True, "cancelled": True}
+
+    class FakeBridge:
+        def __init__(self):
+            self.gw = FakeGW()
+            self.voice = FakeVoice()
+            self.character_id = "jaeger"
+
+        def send(self, payload: dict):
+            bridge_sends.append(dict(payload))
+            return {"ok": True}
+
+        def listen(self):
+            import queue
+            return queue.Queue()
+
+        def unlisten(self, q):
+            pass
+
+    class FakeActions:
+        def run(self, name, arg):
+            return {}
+
+    screen = Screen(FakeBridge(), FakeActions(), {"name": "Jaeger", "faces": [{"id": "jaeger", "voice": "af_heart"}]}, port=0).start()
+    try:
+        def _post(path: str, payload: dict) -> dict:
+            req = urllib.request.Request(
+                screen.url.rstrip("/") + path,
+                data=json.dumps(payload).encode("utf-8"),
+                method="POST",
+                headers={"Content-Type": "application/json", "X-Jaeger": "1"},
+            )
+            with urllib.request.urlopen(req, timeout=3.0) as resp:  # noqa: S310
+                return json.loads(resp.read().decode("utf-8"))
+
+        # Watch-Along OFF -> /agent/audio cleans Whisper tags, skips /v1/watch/room-check, and sets voice_mode+interrupt
+        res_audio = _post("/agent/audio", {"pcm": "AAAA"})
+        assert res_audio["heard"] == "hey jaeger check status"
+        assert bridge_sends[-1]["voice_mode"] is True
+        assert bridge_sends[-1]["multitask_strategy"] == "interrupt"
+        assert not any(p == "/v1/watch/room-check" for _, p, _ in gw_calls)
+
+        # /agent/speak with live generation defaults to fast Kokoro and skips /v1/watch/room-check when Watch-Along OFF
+        res_speak = _post("/agent/speak", {"text": "On it.", "generation": res_audio["generation"]})
+        assert res_speak["ok"] is True
+        assert res_speak["engine"] == "kokoro"
+        assert not any(p == "/v1/watch/room-check" for _, p, _ in gw_calls)
+
+        # /agent/interrupt cancels Voice worker TTS asynchronously even when host_duplex is not running
+        res_int = _post("/agent/interrupt", {})
+        assert res_int["ok"] is True
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline and not cancel_tts_calls:
+            time.sleep(0.01)
+        assert len(cancel_tts_calls) == 1
+    finally:
+        screen.stop()

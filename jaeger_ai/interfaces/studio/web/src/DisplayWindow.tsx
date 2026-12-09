@@ -33,7 +33,7 @@ export function DisplayWindow() {
       <div className="pane-body">
         <Avatar popped settings={settings.avatar} onSettings={avatar => setSettings({ ...settings, avatar })} extra={<>
           <button type="button" aria-label="Open the chat" title="Open the chat" onClick={openChat}><Icon name="comment" /></button>
-          <button type="button" aria-label={voice ? "Leave voice mode" : "Voice mode"} title={voice ? "Leave voice mode" : "Voice mode: talk with the agent in turns"}
+          <button type="button" aria-label={voice ? "Leave voice mode" : "Voice mode"} title={voice ? "Leave voice mode" : "Voice mode: hands-free full-duplex conversation"}
             aria-pressed={voice} disabled={waiting} onClick={() => void toggleVoice()}><Icon name="waveform" /></button>
         </>} />
       </div>

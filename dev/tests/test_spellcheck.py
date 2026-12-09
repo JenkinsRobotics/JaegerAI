@@ -58,6 +58,19 @@ def test_check_text_detects_typos_on_macos():
     assert 'propmt' in words and 'prompt' in words['propmt']['suggestions']
 
 
+def test_check_text_preserves_browser_offsets_after_non_bmp_characters():
+    sample = '🧭 `charicter 🧪` untill 🦾 untill'
+    result = spellcheck.check_text(sample)
+    if result['engine'] == 'unavailable':
+        pytest.skip('macOS NSSpellChecker unavailable on this platform')
+    text_utf16 = sample.encode('utf-16-le')
+    expected_words = [(18, 24), (28, 34)]
+    assert [(issue['start'], issue['end']) for issue in result['issues']] == expected_words
+    for issue in result['issues']:
+        encoded = text_utf16[2 * issue['start']:2 * issue['end']]
+        assert encoded.decode('utf-16-le') == issue['word'] == 'untill'
+
+
 def test_classic_visor_2d_face_is_preserved_alongside_pillbot_default():
     all_faces = {f['id']: f for f in faces.faces()}
     assert 'jaeger' in all_faces

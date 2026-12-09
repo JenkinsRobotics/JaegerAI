@@ -30,6 +30,7 @@ export function LegacyUpgrade() {
     setError("");
     setResult(undefined);
     setPlan(undefined);
+    setCredentials(false);
     try {
       const next = await api<Plan>("/api/updates/legacy/preview", { source });
       setPlan(next);

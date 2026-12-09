@@ -255,7 +255,10 @@ export function Avatar({
       {/* Floating over the foot of the avatar: its output in a window of its own, its settings, and closing the view. */}
       <div className="avatar-float" role="toolbar" aria-label="Avatar view controls">
         {view.url && !popped ? <button type="button" aria-label="Pop out the avatar as a display window" title="Pop out as a display window"
-          onClick={() => void popOutAvatar()}><Icon name="window" /></button> : null}
+          onClick={() => {
+            setError("");
+            void popOutAvatar().catch(failure => setError(failure instanceof Error ? failure.message : String(failure)));
+          }}><Icon name="window" /></button> : null}
         {!droidAsleep ? <AvatarTools look={`${settings.pack}/${settings.representation}/${view.url}`} /> : null}
         {extra}
         <button type="button" aria-label="Configure avatar" title="Avatar settings" aria-expanded={setup} disabled={saving} onClick={() => {setDraft(settings); setSetup(!setup);}}><Icon name="settings" /></button>

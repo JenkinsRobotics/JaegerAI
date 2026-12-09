@@ -6,7 +6,7 @@ export type Player = { id: string; look: string; size: number; fps: number; view
 import { call, Refused } from './api.ts';
 export { Refused };
 
-export const looks = () => call<Look[]>('looks');
+export const looks = (signal?: AbortSignal) => call<Look[]>('looks', undefined, signal);
 export const players = () => call<Player[]>('players');
 export const openPlayer = (look: string, size: number, fps = 30) => call<Player>('players', { look, size, fps });
 export const control = (id: string, op: string, value?: unknown) => call<{ ok: boolean; error?: string }>(`players/${id}/control`, { op, value });

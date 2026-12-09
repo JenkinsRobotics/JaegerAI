@@ -116,5 +116,8 @@ def make_audio_session_node(bus: Any, config: dict[str, Any]) -> AudioSessionNod
     read — it overlays the instance settings, so an app can pick an STT
     method in its jaeger.toml without a Mind installed.
     """
-    from jaeger_os.nodes.runtime import _build_audio_session_node
-    return _build_audio_session_node(bus, config)
+    from ._bus_compat import AudioSession
+    from .node import AudioSessionNode
+
+    adapter = config.get("adapter") if isinstance(config, dict) else None
+    return AudioSessionNode(bus=bus, session=AudioSession(adapter=adapter))

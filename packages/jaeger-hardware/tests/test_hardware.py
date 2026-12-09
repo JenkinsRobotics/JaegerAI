@@ -265,3 +265,52 @@ def test_nexus_station_bridge_snapshot_safety_and_polite_control() -> None:
         blocked = locked_bridge.run_command("home_arm", allow_write=True)
         assert blocked["ok"] is False
         assert "Operator-Bench" in blocked["error"]
+
+
+def test_servo_bus_feetech_framing_find_by_moving_and_crc_config() -> None:
+    from jaeger_hardware import (
+        ServoCalibrationWizard,
+        SimulatedServoBus,
+        decode_feetech_packet,
+        encode_feetech_packet,
+    )
+
+    pkt = encode_feetech_packet(servo_id=2, instruction=0x03, params=b"\x2a\x00\x08")
+    assert decode_feetech_packet(pkt) == (2, 0x03, b"\x2a\x00\x08")
+    with pytest.raises(ValueError, match="checksum mismatch"):
+        decode_feetech_packet(pkt[:-1] + bytes([pkt[-1] ^ 0xFF]))
+
+    bus = SimulatedServoBus([1, 2])
+    estop = {"active": True}
+    armed = {"val": False}
+    wiz = ServoCalibrationWizard(bus, estop_check=lambda: estop["active"], armed_check=lambda: armed["val"])
+
+    # Find-by-Moving blocked under E-Stop and when disarmed
+    assert wiz.find_by_moving(1)["error"] == "estop_latched"
+    estop["active"] = False
+    assert wiz.find_by_moving(1)["error"] == "motion_disarmed"
+    armed["val"] = True
+    fbm = wiz.find_by_moving(1, twitch_deg=6.0)
+    assert fbm["ok"] is True and fbm["moved"] is True and bus.read_position_deg(1) == 0.0
+
+    # Reject invalid min >= max limits
+    with pytest.raises(ValueError, match="must be < max_deg"):
+        wiz.set_calibration(servo_id=1, joint_name="head_pan", min_deg=30.0, center_deg=30.0, max_deg=10.0)
+
+    wiz.set_calibration(servo_id=1, joint_name="head_pan", min_deg=-40.0, center_deg=0.0, max_deg=40.0, max_current_ma=800.0)
+    cmd = wiz.command_joint(1, 99.0)
+    assert cmd["ok"] is True and cmd["target_deg"] == 40.0  # safely clamped
+
+    # Over-current trips fail-closed and disables torque
+    bus._currents_ma[1] = 1200.0
+    oc = wiz.command_joint(1, 10.0)
+    assert oc["ok"] is False and "over_current" in oc["error"]
+
+    # Checksummed backup & restore detects corruption
+    exported = wiz.export_verified_config()
+    wiz2 = ServoCalibrationWizard(SimulatedServoBus([1, 2]))
+    restored = wiz2.import_verified_config(exported)
+    assert restored[1].joint_name == "head_pan" and restored[1].max_deg == 40.0
+    corrupted = exported.replace("40.0", "99.0")
+    with pytest.raises(ValueError, match="checksum mismatch"):
+        wiz2.import_verified_config(corrupted)

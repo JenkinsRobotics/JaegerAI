@@ -66,6 +66,8 @@ export function Logs({ onOpenOfficeWork }: { onOpenOfficeWork: () => void }) {
   const [checkBacks, setCheckBacks] = useState<CheckBackRow[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [refresh, setRefresh] = useState(0);
+  const [cancelling, setCancelling] = useState<string | null>(null);
+  const [cancelError, setCancelError] = useState('');
 
   useEffect(() => {
     const controller = new AbortController();
@@ -98,11 +100,19 @@ export function Logs({ onOpenOfficeWork }: { onOpenOfficeWork: () => void }) {
   }, [refresh]);
 
   async function cancelCheckBack(id: string) {
+    setCancelling(id);
+    setCancelError('');
     try {
-      await fetch(`/v1/autonomy/check-backs/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
+      const response = await fetch(`/v1/autonomy/check-backs/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
+      const receipt = await response.json().catch(() => null);
+      if (!response.ok || receipt?.ok !== true || receipt.check_id !== id) {
+        throw new Error(receipt?.error || 'Gateway did not confirm this check-back cancellation.');
+      }
       setRefresh(n => n + 1);
-    } catch {
-      // ignore
+    } catch (error) {
+      setCancelError(error instanceof Error ? error.message : 'Could not cancel this check-back.');
+    } finally {
+      setCancelling(null);
     }
   }
 
@@ -209,6 +219,7 @@ export function Logs({ onOpenOfficeWork }: { onOpenOfficeWork: () => void }) {
           <div className="work-section-head">
             <h2 id="logs-cb-title"><Clock size={17} aria-hidden="true" /> Scheduled Check-Backs ({checkBacks.length})</h2>
           </div>
+          {cancelError && <p className="work-flag" role="alert">{cancelError}</p>}
           {checkBacks.length === 0 ? (
             <p className="work-empty">No pending check-backs.</p>
           ) : (
@@ -218,7 +229,11 @@ export function Logs({ onOpenOfficeWork }: { onOpenOfficeWork: () => void }) {
                   <div className="work-queue-top">
                     <span className="work-pill">{cb.when_text}</span>
                     <strong>{cb.note}</strong>
-                    <button type="button" className="work-mini-btn" style={{ marginInlineStart: 'auto' }} onClick={() => void cancelCheckBack(cb.check_id)}>Cancel</button>
+                    <button type="button" className="work-mini-btn" style={{ marginInlineStart: 'auto' }}
+                      aria-label={`Cancel check-back: ${cb.note}`} disabled={cancelling !== null}
+                      onClick={() => void cancelCheckBack(cb.check_id)}>
+                      {cancelling === cb.check_id ? 'Cancelling…' : 'Cancel'}
+                    </button>
                   </div>
                 </div>
               ))}

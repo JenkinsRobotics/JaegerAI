@@ -44,9 +44,45 @@ _CUE_CATEGORY = {
 class OwnerModel:
     """A private projection alongside identity.json. It is not included in identity exports."""
 
-    def __init__(self, state_dir: Path) -> None:
+    def __init__(self, state_dir: Path, *, learning_store=None, graph=None) -> None:
         self.path = Path(state_dir) / "owner_profile.json"
         self._lock = threading.RLock()
+        # Optional uncapped durable sinks. When present, every accepted first-person
+        # owner report is mirrored to persistent learning memory and the cognition
+        # graph even when the 300-entry profile cap rejects the JSON entry.
+        self._learning_store = learning_store
+        self._graph = graph
+
+    def _mirror_to_sinks(self, *, value: str, category: str, session_id: str, message_id: int) -> None:
+        """Best-effort mirror into uncapped sinks; a sink failure must never break profile capture."""
+        if self._learning_store is not None:
+            try:
+                self._learning_store.record(
+                    kind="owner_report",
+                    summary=value,
+                    tags=[category, "owner-stated", f"session:{session_id}", f"msg:{message_id}"],
+                    confidence=0.9,
+                    subject="owner",
+                )
+            except Exception:
+                pass
+        if self._graph is not None:
+            try:
+                import hashlib
+
+                digest = hashlib.sha256(value.strip().casefold().encode("utf-8")).hexdigest()[:12]
+                node_id = f"owner-fact-{message_id}-{digest}"
+                self._graph.upsert_node(
+                    node_id=node_id,
+                    kind="owner_fact",
+                    label=value,
+                    salience=0.85,
+                    attributes={"category": category, "source": "chat",
+                                "session_id": session_id, "message_id": message_id,
+                                "status": "reported"},
+                )
+            except Exception:
+                pass
 
     def _read(self) -> dict:
         try:
@@ -129,13 +165,17 @@ class OwnerModel:
             if not data["learning"]:
                 return False
             value = match[0]
+            category = _CUE_CATEGORY[match["cue"].casefold()]
             key = f"chat-{message_id}"
             if key in data["entries"] or any(e["value"].casefold() == value.casefold() for e in data["entries"].values()):
                 return False
+            # Mirror to the uncapped durable sinks FIRST so the fact survives even
+            # when the capped profile JSON rejects the entry below.
+            self._mirror_to_sinks(value=value, category=category, session_id=session_id, message_id=message_id)
             if len(data["entries"]) >= 300:
-                return False
+                return True
             data["entries"][key] = {
-                "key": key, "category": _CUE_CATEGORY[match["cue"].casefold()], "value": value,
+                "key": key, "category": category, "value": value,
                 "status": "reported", "source": {"kind": "chat", "session_id": session_id,
                                                 "message_id": message_id}, "updated_at": time.time(),
             }

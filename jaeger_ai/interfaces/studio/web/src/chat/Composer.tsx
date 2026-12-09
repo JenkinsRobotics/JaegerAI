@@ -7,6 +7,10 @@ import { parseCommand } from "../commands/catalog";
 import { useCommandCompletion } from "../commands/Completion";
 import { useSpellingCoach } from "./SpellingCoach";
 
+export type DraftImage = { name: string; url: string };
+const attachmentLimit = 6;
+const attachmentError = "Attach up to six JPEG or PNG images, at most 4 MiB each.";
+
 export function Composer({
   draft,
   setDraft,
@@ -50,8 +54,8 @@ export function Composer({
   recall: (direction: -1 | 1, draft: string) => string;
   connectedBody?: boolean;
   targetLabel?: string;
-  images?: { name: string; url: string }[];
-  onImages?: (images: { name: string; url: string }[]) => void;
+  images?: DraftImage[];
+  onImages?: (update: (current: DraftImage[]) => DraftImage[]) => void;
   suggestion?: string;
   predictions?: boolean;
   togglePredictions?: () => void;
@@ -63,6 +67,7 @@ export function Composer({
   // File reads and dictation finish asynchronously while the user can type.
   const latestDraft = useRef(draft);
   latestDraft.current = draft;
+  const draftLimit = connectedBody ? 4000 : 16000;
   const [clip, setClip] = useState<string | null>(null);
   const [reading, setReading] = useState(false);
   const alive = useRef(false);
@@ -77,18 +82,21 @@ export function Composer({
   }, [draft]);
   async function attach(files: File[]) {
     if (!onImages || reading || sending || !files.length) return;
-    if (images.length + files.length > 6 || files.some(f => !["image/jpeg", "image/png"].includes(f.type) || f.size > 4 * 1024 * 1024)) {
-      onError("Attach up to six JPEG or PNG images, at most 4 MiB each."); return;
+    if (images.length + files.length > attachmentLimit || files.some(f => !["image/jpeg", "image/png"].includes(f.type) || f.size > 4 * 1024 * 1024)) {
+      onError(attachmentError); return;
     }
     setReading(true);
     try {
-      const added = await Promise.all(files.map(file => new Promise<{ name: string; url: string }>((resolve, reject) => {
+      const added = await Promise.all(files.map(file => new Promise<DraftImage>((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve({ name: file.name, url: String(reader.result) });
         reader.onerror = () => reject(reader.error);
         reader.readAsDataURL(file);
       })));
-      if (alive.current) onImages([...images, ...added]);
+      onImages(current => {
+        if (current.length + added.length > attachmentLimit) throw new Error(attachmentError);
+        return [...current, ...added];
+      });
     } catch (error) { if (alive.current) onError(String(error)); }
     finally { if (alive.current) setReading(false); }
   }
@@ -122,7 +130,7 @@ export function Composer({
         <div className="studio-clipboard-head">
           <strong>Clipboard preview</strong>
           <div className="studio-clipboard-actions">
-            <button type="button" className="studio-clipboard-insert" onClick={() => { setDraft((latestDraft.current + clip).slice(0, 16000)); setClip(null); }}>Insert clipboard text</button>
+            <button type="button" className="studio-clipboard-insert" onClick={() => { setDraft((latestDraft.current + clip).slice(0, draftLimit)); setClip(null); }}>Insert clipboard text</button>
             <button type="button" className="studio-clipboard-close" onClick={() => setClip(null)}>Close preview</button>
           </div>
         </div>
@@ -132,7 +140,7 @@ export function Composer({
         {images.map((image, index) => (
           <span key={index} className="studio-image-card">
             <img src={image.url} alt={image.name} />
-            <button type="button" className="studio-image-remove" disabled={sending || reading} onClick={() => onImages?.(images.filter((_, i) => i !== index))} aria-label={`Remove ${image.name}`}>×</button>
+            <button type="button" className="studio-image-remove" disabled={sending || reading} onClick={() => onImages?.(current => current.filter(item => item !== image))} aria-label={`Remove ${image.name}`}>×</button>
           </span>
         ))}
         {working && <small className="studio-image-note" role="status">Finish or stop the current task to send images.</small>}
@@ -162,7 +170,7 @@ export function Composer({
         {...completion.inputProps}
         {...spelling.inputProps}
         rows={1}
-        maxLength={connectedBody ? 4000 : 16000}
+        maxLength={draftLimit}
         aria-label="Message the agent"
         placeholder={
           working && !connectedBody
@@ -277,8 +285,14 @@ export function Composer({
                 menu={menu}
                 onMenu={setMenu}
                 onSaved={onSaved}
-                attachmentBudget={16000 - draft.length}
-                onAttach={(text) => setDraft(latestDraft.current + text)}
+                attachmentBudget={draftLimit - draft.length}
+                onAttach={(text) => {
+                  const next = latestDraft.current + text;
+                  if (next.length > draftLimit) return false;
+                  latestDraft.current = next;
+                  setDraft(next);
+                  return true;
+                }}
                 onPage={onPage}
                 leftSlot={utilityButtons}
               />
@@ -297,13 +311,15 @@ export function Composer({
                   settings={settings}
                   busy={busy}
                   onError={onError}
-                  onText={(text) =>
-                    setDraft(
-                      latestDraft.current
-                        ? `${latestDraft.current.trimEnd()} ${text}`
-                        : text,
-                    )
-                  }
+                  onText={(text) => {
+                    const current = latestDraft.current.trimEnd();
+                    const next = current ? `${current} ${text}` : text;
+                    if (next.length > draftLimit) {
+                      onError("The transcription did not fit. Shorten the draft and try dictating again.");
+                      return;
+                    }
+                    setDraft(next);
+                  }}
                   onSaved={onSaved}
                 />
               )}

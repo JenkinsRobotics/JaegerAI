@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 type DroidStatusPayload = {
   awake?: boolean;
@@ -41,6 +41,16 @@ type CalibrationPayload = {
   };
 };
 
+type SafetyStatus = {
+  estop_engaged?: boolean;
+  estop_reason?: string;
+  armed?: boolean;
+  boot_id?: string;
+  arm_epoch?: number;
+  persisted?: boolean;
+  watchdog?: { running?: boolean; tripped?: boolean; timeout_s?: number };
+};
+
 export function DroidPage({ onNavigate }: { onNavigate?: (page: string) => void }) {
   const [droid, setDroid] = useState<DroidStatusPayload | null>(null);
   const [watch, setWatch] = useState<WatchStatusPayload | null>(null);
@@ -54,7 +64,7 @@ export function DroidPage({ onNavigate }: { onNavigate?: (page: string) => void 
   const [cal, setCal] = useState({
     owner_name: '',
     ai_name: 'Jaeger',
-    voice_engine: 'chatterbox_turbo',
+    voice_engine: 'kokoro',
     voice_id: 'default',
     architecture_mode: 'co_builder',
     social_style: 'warm_casual',
@@ -64,7 +74,32 @@ export function DroidPage({ onNavigate }: { onNavigate?: (page: string) => void 
   const [lookResult, setLookResult] = useState<string>('');
   const [notice, setNotice] = useState<string>('');
   const [busy, setBusy] = useState(false);
+  const [estopNotice, setEstopNotice] = useState('');
+  const [estopPending, setEstopPending] = useState(false);
+  const estopRequest = useRef(false);
+  const safetyRevision = useRef(0);
   const [streamTick, setStreamTick] = useState(0);
+  const [safetyState, setSafetyState] = useState<SafetyStatus | null>(null);
+  const [powerState, setPowerState] = useState<{
+    tier?: string;
+    source?: string;
+    telemetry_known?: boolean;
+    percent?: number | null;
+    estimated_runtime_min?: number | null;
+    stale?: boolean;
+  } | null>(null);
+  const [deviceManifest, setDeviceManifest] = useState<{
+    device_count?: number;
+    ready_count?: number;
+    profile?: { profile_name?: string; chassis_class?: string };
+    manifest?: { devices?: Array<{ device_id: string; kind: string; label: string; status: string; simulated?: boolean }> };
+  } | null>(null);
+  const [hiveState, setHiveState] = useState<{
+    identity?: { node_id?: string; display_name?: string };
+    active_peer_count?: number;
+    outbox_count?: number;
+    inbox_count?: number;
+  } | null>(null);
   const [modState, setModState] = useState<{
     preset?: string;
     presets?: Array<{ id: string; label: string; description: string }>;
@@ -85,16 +120,30 @@ export function DroidPage({ onNavigate }: { onNavigate?: (page: string) => void 
   } | null>(null);
 
   const refresh = useCallback(async () => {
+    const revision = safetyRevision.current;
+    const refreshStatus = async <T,>(path: string, apply: (status: T) => void) => {
+      try {
+        const response = await fetch(path, { cache: 'no-store', signal: AbortSignal.timeout(6000) });
+        if (!response.ok) return;
+        const status = await response.json() as T;
+        if (safetyRevision.current === revision) apply(status);
+      } catch {
+        // Keep the last confirmed status until this read can recover.
+      }
+    };
+    void refreshStatus<DroidStatusPayload>('/v1/droid/status', setDroid);
+    void refreshStatus<SafetyStatus>('/v1/safety', setSafetyState);
     try {
-      const [dRes, wRes, pRes, detRes, mRes, deckRes] = await Promise.all([
-        fetch('/v1/droid/status', { cache: 'no-store' }),
+      const [wRes, pRes, detRes, mRes, deckRes, pwrRes, devRes, hiveRes] = await Promise.all([
         fetch('/v1/watch/status', { cache: 'no-store' }),
         fetch('/v1/droid/people', { cache: 'no-store' }),
         fetch('/v1/droid/detections', { cache: 'no-store' }),
         fetch('/v1/system/modules', { cache: 'no-store' }),
         fetch('/api/deck/state', { cache: 'no-store' }),
+        fetch('/v1/power', { cache: 'no-store' }).catch(() => null),
+        fetch('/v1/devices', { cache: 'no-store' }).catch(() => null),
+        fetch('/v1/hive/status', { cache: 'no-store' }).catch(() => null),
       ]);
-      if (dRes.ok) setDroid(await dRes.json());
       if (wRes.ok) setWatch(await wRes.json());
       if (pRes.ok) {
         const pj = await pRes.json();
@@ -107,6 +156,9 @@ export function DroidPage({ onNavigate }: { onNavigate?: (page: string) => void 
       }
       if (mRes.ok) setModState(await mRes.json());
       if (deckRes.ok) setDeckState(await deckRes.json());
+      if (pwrRes?.ok) setPowerState(await pwrRes.json());
+      if (devRes?.ok) setDeviceManifest(await devRes.json());
+      if (hiveRes?.ok) setHiveState(await hiveRes.json());
     } catch {
       // Gateway offline
     }
@@ -263,41 +315,77 @@ export function DroidPage({ onNavigate }: { onNavigate?: (page: string) => void 
     }
   };
 
-  const emergencyStop = async () => {
-    setBusy(true);
+  const changeEstop = async (active: boolean) => {
+    if (estopRequest.current) return;
+    estopRequest.current = true;
+    setEstopPending(true);
+    setEstopNotice('');
+    const failureMessage = active ? 'Emergency stop could not be confirmed.' : 'E-Stop release could not be confirmed.';
     try {
-      setNotice('E-Stop triggered — halting all hardware and restarting Jaeger AI into Wake standby…');
-      const restart = await fetch('/api/product/estop-restart', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Jaeger-Request': '1' },
-        body: JSON.stringify({ reason: 'studio_droid_tab' }),
-      });
-      const result = await restart.json().catch(() => ({}));
-      if (!restart.ok || !result.ok) throw new Error('Emergency stop and restart failed');
-      setNotice(result.restarting ? 'Emergency stop latched. Jaeger AI is restarting into standby.' : 'Emergency stop latched.');
-    } catch {
-      const stop = await fetch('/v1/system/estop', {
+      const res = await fetch('/v1/system/estop', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ active: true, reason: 'studio_droid_tab' }),
-      }).catch(() => null);
-      setNotice(stop?.ok ? 'Emergency stop latched. Restart was unavailable.' : 'Emergency stop could not be confirmed.');
+        body: JSON.stringify({ active, reason: active ? 'studio_droid_tab' : 'studio_operator_release' }),
+        signal: AbortSignal.timeout(6000),
+      });
+      const result: { ok?: boolean; error?: string; resources?: { estop_active?: boolean }; safety?: SafetyStatus } =
+        await res.json().catch(() => ({}));
+      const reportedLatch = result.resources?.estop_active ?? result.safety?.estop_engaged;
+      if (!res.ok || result.ok !== true || (typeof reportedLatch === 'boolean' && reportedLatch !== active)) {
+        setEstopNotice(result.error || failureMessage);
+        return;
+      }
+      // Older telemetry must not replace the acknowledged latch state.
+      safetyRevision.current++;
+      setDroid(current => ({ ...current, estop_latched: active, estop_active: active }));
+      setSafetyState(current => ({ ...current, ...result.safety, estop_engaged: active, armed: false }));
+      setEstopNotice(active
+        ? 'Durable E-Stop latched (persisted across restart). Release & re-arm explicitly to resume motion.'
+        : 'E-Stop released. Physical actuators remain DISARMED until explicitly armed.');
+    } catch {
+      setEstopNotice(failureMessage);
+    } finally {
+      estopRequest.current = false;
+      setEstopPending(false);
+      void refresh();
+    }
+  };
+
+  const toggleArmMotion = async () => {
+    if (estop || estopRequest.current) return;
+    const revision = safetyRevision.current;
+    setBusy(true);
+    setEstopNotice('');
+    const armed = Boolean(safetyState?.armed);
+    try {
+      const res = await fetch(armed ? '/v1/safety/disarm' : '/v1/safety/arm', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: 'studio_operator' }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (safetyRevision.current === revision && !estopRequest.current) {
+        setNotice(res.ok && data.ok !== false ? (armed ? 'Actuators DISARMED.' : 'Actuators ARMED (epoch fenced).') : String(data.error || 'Arm toggle failed'));
+      }
+      await refresh();
+    } catch {
+      if (safetyRevision.current === revision && !estopRequest.current) setNotice('Could not reach safety supervisor.');
     } finally {
       setBusy(false);
     }
   };
 
   const awake = Boolean(droid?.awake);
-  const estop = Boolean(droid?.estop_latched || droid?.estop_active);
+  const estop = Boolean(safetyState?.estop_engaged || droid?.estop_latched || droid?.estop_active);
   const pose = droid?.pose || {};
 
   return (
     <div style={{ padding: '20px 24px 36px', maxWidth: 1080, margin: '0 auto', display: 'grid', gap: 16 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
         <div>
-          <h2 style={{ margin: 0, fontSize: 20 }}>Droid &amp; Live Gimbal</h2>
+          <h2 style={{ margin: 0, fontSize: 20 }}>Droid OS &amp; Embodiment</h2>
           <p style={{ margin: '4px 0 0', opacity: 0.7, fontSize: 13 }}>
-            Insta360 Link 2 motorized gimbal, fresh-frame local vision, watch-along memory, and fail-closed safety
+            Chassis-independent robotics runtime: local vision, headless voice, durable E-Stop, power &amp; Hive status
           </p>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -307,15 +395,54 @@ export function DroidPage({ onNavigate }: { onNavigate?: (page: string) => void 
           <button type="button" disabled={busy} onClick={() => void lookNow()}>
             What Am I Holding?
           </button>
-          <button type="button" disabled={busy} onClick={() => void emergencyStop()}>
-            Emergency stop &amp; restart
+          <button type="button" disabled={estopPending} onClick={() => void changeEstop(true)}>
+            Emergency Stop (Latch)
           </button>
+          {estop ? (
+            <button type="button" disabled={busy || estopPending} onClick={() => void changeEstop(false)}>
+              Release E-Stop
+            </button>
+          ) : (
+            <button type="button" disabled={busy || estopPending} onClick={() => void toggleArmMotion()}>
+              {safetyState?.armed ? 'Disarm Motion' : 'Arm Motion'}
+            </button>
+          )}
           {estop ? <span role="status">Emergency stop latched</span> : null}
           <a href="#stream-deck" style={{ alignSelf: 'center', fontSize: 13, display: 'inline-flex', alignItems: 'center', minHeight: 28, padding: '0 4px' }}>Stream Deck →</a>
           {onNavigate ? <button type="button" onClick={() => onNavigate('chat')}>Back to Chat</button> : null}
         </div>
       </div>
 
+      {(safetyState || powerState || deviceManifest || hiveState) ? (
+        <section style={{ padding: 14, borderRadius: 12, border: '1px solid var(--border, rgba(255,255,255,0.12))', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 10, fontSize: 12.5 }}>
+          <div>
+            <div style={{ opacity: 0.65, fontSize: 11, textTransform: 'uppercase' }}>Safety Supervisor</div>
+            <div>E-Stop: <b>{estop ? 'LATCHED' : 'CLEAR'}</b> · Motion: <b>{safetyState?.armed ? 'ARMED' : 'DISARMED'}</b></div>
+            <div style={{ opacity: 0.72 }}>Epoch #{safetyState?.arm_epoch ?? 0} · {safetyState?.persisted ? 'Persisted lock' : 'Volatile'}</div>
+          </div>
+          <div>
+            <div style={{ opacity: 0.65, fontSize: 11, textTransform: 'uppercase' }}>Power &amp; Battery</div>
+            <div>Tier: <b>{String(powerState?.tier || 'unknown').toUpperCase()}</b>{powerState?.percent != null ? ` (${powerState.percent}%)` : ''}</div>
+            <div style={{ opacity: 0.72 }}>{powerState?.telemetry_known ? `Runtime: ${powerState?.estimated_runtime_min ?? '?'} min` : 'Telemetry unknown (honest fallback)'}</div>
+          </div>
+          <div>
+            <div style={{ opacity: 0.65, fontSize: 11, textTransform: 'uppercase' }}>Device Registry</div>
+            <div>Profile: <b>{deviceManifest?.profile?.profile_name || 'default'}</b> ({deviceManifest?.ready_count ?? 0}/{deviceManifest?.device_count ?? 0} ready)</div>
+            <div style={{ opacity: 0.72 }}>Chassis: {deviceManifest?.profile?.chassis_class || 'generic'}</div>
+          </div>
+          <div>
+            <div style={{ opacity: 0.65, fontSize: 11, textTransform: 'uppercase' }}>Hive Mind Node</div>
+            <div>Node: <b>{hiveState?.identity?.node_id || 'local'}</b></div>
+            <div style={{ opacity: 0.72 }}>Peers: {hiveState?.active_peer_count ?? 0} · Outbox: {hiveState?.outbox_count ?? 0} · Inbox: {hiveState?.inbox_count ?? 0}</div>
+          </div>
+        </section>
+      ) : null}
+
+      {estopNotice && (
+        <div role="status" style={{ padding: '8px 12px', borderRadius: 8, background: 'rgba(56,189,248,0.12)', fontSize: 13 }}>
+          {estopNotice}
+        </div>
+      )}
       {notice ? (
         <div role="status" style={{ padding: '8px 12px', borderRadius: 8, background: 'rgba(56,189,248,0.12)', fontSize: 13 }}>
           {notice}
@@ -456,20 +583,20 @@ export function DroidPage({ onNavigate }: { onNavigate?: (page: string) => void 
                 type="button"
                 disabled={busy}
                 onClick={() => void runDeckAction('audio.output_toggle', {}, 'Switched media audio output')}
-                title="Jaeger voice always stays on Mac Studio Speakers; this switches Safari/media output"
+                title="Voice output stays on the configured host speaker; this switches browser/media output"
               >
                 Media Audio: <b>{deckState.audio_output?.default_name || deckState.audio_output?.short_label || 'Monitor'}</b>
               </button>
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => void runDeckAction('droid.headlights_toggle', {}, 'Toggled Desk Light')}
+                onClick={() => void runDeckAction('droid.headlights_toggle', {}, 'Toggled Aux Light')}
                 style={{
                   borderColor: deckState.headlights?.lit ? '#fbbf24' : undefined,
                   background: deckState.headlights?.lit ? 'rgba(251,191,36,0.16)' : undefined,
                 }}
               >
-                Desk Light: <b>{deckState.headlights?.lit ? 'ON' : 'OFF'}</b>
+                Aux Light: <b>{deckState.headlights?.lit ? 'ON' : 'OFF'}</b>
               </button>
             </div>
           </div>
@@ -545,7 +672,7 @@ export function DroidPage({ onNavigate }: { onNavigate?: (page: string) => void 
             <button type="button" disabled={busy} onClick={() => void act('track_person', { enabled: !pose.tracking })}>
               {pose.tracking ? 'Stop Track' : 'Track Me'}
             </button>
-            <button type="button" disabled={busy} onClick={() => void act('look_around')}>Scan Room</button>
+            <button type="button" disabled={busy} onClick={() => void act('look_around')}>Scan Surroundings</button>
           </div>
           {lookResult ? <div style={{ fontSize: 12.5, padding: 8, borderRadius: 8, background: 'rgba(255,255,255,0.04)' }}>{lookResult}</div> : null}
           {liveObjects.length ? (
@@ -609,10 +736,10 @@ export function DroidPage({ onNavigate }: { onNavigate?: (page: string) => void 
                 }
               }}
             >
-              Scan Room
+              Identify People
             </button>
           </div>
-          <div style={{ fontSize: 12.5, opacity: 0.85 }}>{roomSummary || 'Wake camera and click Scan Room to identify everyone in view.'}</div>
+          <div style={{ fontSize: 12.5, opacity: 0.85 }}>{roomSummary || 'Wake the camera and click Identify People to check who is in view.'}</div>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             <input type="text" aria-label="Name to remember" placeholder="Name" value={enrollName} onChange={e => setEnrollName(e.target.value)} style={{ flex: 1, minWidth: 120 }} />
             <select aria-label="Role" value={enrollRole} onChange={e => setEnrollRole(e.target.value)}>

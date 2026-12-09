@@ -1,7 +1,8 @@
 /** Character drafts, revision conflicts and persistence; independent of the panel layout. */
-import { useEffect, useState } from "react";
-import { said } from "../../api";
+import { useEffect, useRef, useState } from "react";
+import { Refused, said } from "../../api";
 import {
+  checkDocument,
   loadDocument,
   saveDocument,
   type Document,
@@ -14,8 +15,9 @@ export function useCharacterDocument(pack: string, refresh: () => void) {
   const [profile, setProfile] = useState(""),
     [look, setLook] = useState("");
   const [message, setMessage] = useState(""),
-    [error, setError] = useState(""),
-    [busy, setBusy] = useState(false);
+    [error, setError] = useState("");
+  const [operation, setOperation] = useState<"save" | "reload" | "check" | null>(null);
+  const pending = useRef(false);
   const cacheKey = `character-draft:${pack}`;
   const discard = () => {
     try {
@@ -28,15 +30,6 @@ export function useCharacterDocument(pack: string, refresh: () => void) {
     setLoaded(r);
     setDraft(r.document);
     discard();
-  };
-  const reload = async () => {
-    setError("");
-    setMessage("");
-    try {
-      accept(await loadDocument(pack));
-    } catch (e) {
-      setError(said(e));
-    }
   };
   useEffect(() => {
     let live = true;
@@ -103,27 +96,36 @@ export function useCharacterDocument(pack: string, refresh: () => void) {
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
-  const run = async (fn: () => Promise<void>) => {
-    setBusy(true);
+  async function run<T>(kind: NonNullable<typeof operation>, fn: () => Promise<T>) {
+    if (pending.current) throw new Refused("A character operation is already running.");
+    pending.current = true;
+    setOperation(kind);
     setMessage("");
     setError("");
     try {
-      await fn();
-    } catch (e) {
-      setError(said(e));
+      return await fn();
     } finally {
-      setBusy(false);
+      pending.current = false;
+      setOperation(null);
     }
-  };
+  }
+  const showError = (failure: unknown) => setError(said(failure));
+  const reload = () => run("reload", async () => accept(await loadDocument(pack))).catch(showError);
   const save = () =>
-    run(async () => {
+    run("save", async () => {
       if (!draft || !loaded) return;
-      accept(await saveDocument(pack, draft, loaded.revision));
+      const saved = await saveDocument(pack, draft, loaded.revision);
+      setLoaded(saved);
+      setDraft(current => current === draft ? saved.document : current);
       refresh();
       setMessage(
         "Character saved. A backup of the previous pack was kept. Activate the avatar to use the saved character and appearance live.",
       );
-    });
+    }).catch(showError);
+  const validate = (candidate: Document) => run("check", async () => {
+    if (!loaded) throw new Refused("Load the avatar pack before validating changes.");
+    return (await checkDocument(pack, candidate, loaded.revision)).document;
+  });
   return {
     loaded,
     draft,
@@ -135,11 +137,11 @@ export function useCharacterDocument(pack: string, refresh: () => void) {
     message,
     setMessage,
     error,
-    busy,
+    busy: operation !== null,
+    editingLocked: operation === "reload" || operation === "check",
     dirty,
     reload,
     save,
-    run,
-    discard,
+    validate,
   };
 }

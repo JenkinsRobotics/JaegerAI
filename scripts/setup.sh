@@ -78,6 +78,9 @@ COMPANION_PKGS=(
 DROID_PKGS=(
   jaeger-droid
   jaeger-hardware
+  jaeger-wake
+  jaeger-choreography
+  jaeger-satellite
 )
 
 SELECTED=("${CORE_PKGS[@]}")
@@ -160,6 +163,99 @@ if [[ "${PROFILE}" == "companion" || "${PROFILE}" == "droid" || "${PROFILE}" == 
       fi
     )
   fi
+fi
+
+# Best-effort provisioning of the droid-ptz UVC gimbal driver (Insta360 Link 2).
+# host_droid._resolve_droid_ptz() consumes ${STATE_DIR}/droid/bin/droid-ptz, so the
+# installer is the only missing link between a fresh setup and live gimbal control.
+# Non-fatal by design: setup must succeed on machines without the camera or network.
+provision_droid_ptz() {
+  local droid_bin="${STATE_DIR}/droid/bin"
+  local linkcam_url="${JAEGER_LINKCAM_CLI_URL:-https://raw.githubusercontent.com/fmontes/linkcam/main/bin/linkcam-cli}"
+  local clone_url="${JAEGER_LINKCAM_REPO:-https://github.com/fmontes/linkcam.git}"
+  mkdir -p "${droid_bin}" 2>/dev/null || return 1
+  echo "[jaeger-setup] Provisioning droid-ptz gimbal driver into ${droid_bin}..."
+  if [[ ! -x "${droid_bin}/linkcam-cli" ]]; then
+    if command -v curl >/dev/null 2>&1; then
+      # linkcam ships prebuilt universal binaries in bin/, so no compile is needed.
+      if curl -fsSL --connect-timeout 10 "${linkcam_url}" -o "${droid_bin}/linkcam-cli" 2>/dev/null; then
+        chmod +x "${droid_bin}/linkcam-cli" 2>/dev/null || true
+      else
+        rm -f "${droid_bin}/linkcam-cli"
+      fi
+    fi
+    if [[ ! -x "${droid_bin}/linkcam-cli" ]] && command -v git >/dev/null 2>&1; then
+      # Fallback: clone the repo and use its committed prebuilt binary.
+      local clone_dir
+      clone_dir="$(mktemp -d "${TMPDIR:-/tmp}/jaeger-linkcam.XXXXXX")" || return 1
+      if git clone --depth 1 "${clone_url}" "${clone_dir}" >/dev/null 2>&1 \
+         && [[ -f "${clone_dir}/bin/linkcam-cli" ]]; then
+        cp -f "${clone_dir}/bin/linkcam-cli" "${droid_bin}/linkcam-cli" 2>/dev/null || true
+        chmod +x "${droid_bin}/linkcam-cli" 2>/dev/null || true
+      fi
+      rm -rf "${clone_dir}" 2>/dev/null || true
+    fi
+  fi
+  if [[ ! -x "${droid_bin}/linkcam-cli" ]]; then
+    echo "[jaeger-setup] Skipping droid-ptz shim: linkcam-cli unavailable (offline?); gimbal falls back to linkctl."
+    return 0
+  fi
+  # droid-ptz shim: translate host_droid's droid-ptz CLI into linkcam-cli calls.
+  # Contract: droid-ptz abs <pan_arcsec> <tilt_arcsec> | droid-ptz zoom <100-400> | droid-ptz info
+  cat > "${droid_bin}/droid-ptz" <<'SHIM' || return 1
+#!/bin/sh
+# Jaeger shim: translate host_droid's droid-ptz CLI into linkcam-cli calls
+# droid-ptz abs <pan_arcsec> <tilt_arcsec> | droid-ptz zoom <100-400> | droid-ptz info
+BIN="$(dirname "$0")/linkcam-cli"
+cmd="${1:-}"; shift 2>/dev/null || true
+  abs)
+    pan=$(awk "BEGIN{printf \"%.2f\", $1/3600}")
+    tilt=$(awk "BEGIN{printf \"%.2f\", $2/3600}")
+    "$BIN" pan "$pan" >/dev/null 2>&1 && "$BIN" tilt "$tilt" >/dev/null 2>&1
+    ;;
+  zoom)
+    z=$(awk "BEGIN{printf \"%.2f\", $1/100}")
+    "$BIN" zoom "$z" >/dev/null 2>&1
+    ;;
+  info)
+    "$BIN" status --json 2>/dev/null | python3 -c '
+import sys, json
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    print(json.dumps({"ok": False})); sys.exit(0)
+if not isinstance(d, dict):
+    print(json.dumps({"ok": False})); sys.exit(0)
+def num(*keys):
+    for k in keys:
+        v = d.get(k)
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            return float(v)
+    return None
+pan_u, tilt_u = num("panUnits"), num("tiltUnits")
+if pan_u is not None and tilt_u is not None:
+    pan_arcsec, tilt_arcsec = int(round(pan_u)), int(round(tilt_u))
+else:
+    pan = num("pan", "pan_deg", "panDeg")
+    tilt = num("tilt", "tilt_deg", "tiltDeg")
+    if pan is None or tilt is None:
+        print(json.dumps({"ok": False})); sys.exit(0)
+    pan_arcsec, tilt_arcsec = int(round(pan * 3600)), int(round(tilt * 3600))
+zoom = num("zoom", "zoom_cur", "zoomCur")
+zoom_cur = int(round(zoom * 100)) if zoom is not None else 100
+print(json.dumps({"ok": True, "pantilt_cur": [pan_arcsec, tilt_arcsec], "zoom_cur": zoom_cur}))
+' 2>/dev/null || echo '{"ok":false}'
+    ;;
+  *) echo '{"ok":false,"error":"unknown cmd"}' >&2; exit 1 ;;
+esac
+SHIM
+  chmod +x "${droid_bin}/droid-ptz" 2>/dev/null || return 1
+  echo "[jaeger-setup] droid-ptz shim installed at ${droid_bin}/droid-ptz"
+  return 0
+}
+
+if [[ "${PROFILE}" == "droid" || "${PROFILE}" == "full" ]]; then
+  provision_droid_ptz || echo "[jaeger-setup] droid-ptz provisioning skipped (best-effort, non-fatal)."
 fi
 
 if [[ "${SKIP_UI}" -eq 0 && -d "${REPO_ROOT}/jaeger_ai/interfaces/ui" ]]; then

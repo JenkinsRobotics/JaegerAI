@@ -17,7 +17,9 @@ export function AvatarTools({ look }: { look: string }) {
   const [error, setError] = useState("");
   useEffect(() => {
     let current = true;
-    const load = () => api<Tools>("/api/avatar/tools").then(next => { if (current) setTools(next); }, () => undefined);
+    const load = () => api<Partial<Tools> | null>("/api/avatar/tools").then(next => {
+      if (current) setTools({ view: next?.view ?? null, offers: next?.offers ?? {} });
+    }, () => undefined);
     void load();
     const again = setTimeout(load, 4000);        // a live look says what it offers once its page has loaded
     return () => { current = false; clearTimeout(again); };

@@ -23,7 +23,7 @@ import { AgentMenu } from "./AgentMenu";
 import { AgentIcon } from "./AgentIcon";
 import { Avatar } from "./Avatar";
 import { type ChatMenu } from "./ChatControls";
-import { Composer } from "./chat/Composer";
+import { Composer, type DraftImage } from "./chat/Composer";
 import { useCheckpoints, useNextPrompt } from "./chat/useChatParity";
 import { ChatWelcome } from "./chat/ChatWelcome";
 import { BodySession } from "./robot/BodySession";
@@ -162,9 +162,11 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
     answer: string;
   } | null>(null);
   const [feed, setFeed] = useState<ActivityEvent[]>([]);
-  const [avatarVisible, setAvatarVisible] = useState(
-    () => !compact && localStorage.getItem("agent-avatar-visible") !== "0" && (typeof window === "undefined" || window.innerWidth >= 960),
-  );
+  const [avatarVisible, setAvatarVisible] = useState(() => {
+    if (compact) return false;
+    const saved = localStorage.getItem("agent-avatar-visible");
+    return saved === null ? window.innerWidth >= 960 : saved === "1";
+  });
   const [draft, updateDraft] = useState("");
   const setDraft = (value: string) => { draftRef.current = value; updateDraft(value); };
   const [chatMenu, setChatMenu] = useState<ChatMenu>("");
@@ -174,14 +176,15 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [predictions, setPredictions] = useState(() => localStorage.getItem("jaeger.webui.predictions") !== "off");
-  const imagesBySession = useRef(new Map<string, { name: string; url: string }[]>());
-  const [images, setImages] = useState<{ name: string; url: string }[]>([]);
+  const imagesBySession = useRef(new Map<string, DraftImage[]>());
+  const [images, setImages] = useState<DraftImage[]>([]);
   const checkpoints = useCheckpoints(state.session, history.at(-1)?.id, !compact && route === "chat", setError);
   const suggestion = useNextPrompt(state.session, history.at(-1)?.answer || "", state.status === "ready" && !pending && route === "chat", predictions);
-  const changeImages = (next: typeof images) => {
-    if (next.length) imagesBySession.current.set(sessionRef.current, next);
-    else imagesBySession.current.delete(sessionRef.current);
-    setImages(next);
+  const changeImages = (session: string, update: (current: DraftImage[]) => DraftImage[]) => {
+    const next = update(imagesBySession.current.get(session) ?? []);
+    if (next.length) imagesBySession.current.set(session, next);
+    else imagesBySession.current.delete(session);
+    if (session === sessionRef.current) setImages(next);
   };
 
   const bottom = useRef<HTMLDivElement>(null);
@@ -401,19 +404,25 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
     if (sendingRef.current || (!draft.trim() && !images.length) || !["ready", "working"].includes(state.status)) return;
     sendingRef.current = true; setSending(true);
     const text = draft;
+    const session = state.session;
     void act(async () => {
       const steering = !images.length && (steer ?? (state.status==='working' && commands.busyMode==='steer'));
-      const result = await api<{ delivery?: string }>(images.length ? '/api/chat/attachments' : steering ? '/api/chat/steer' : '/api/chat', {
-        text: messageText(text), session: state.session,
+      const result = await api<{ ok?: boolean; request_id?: string; delivery?: string; error?: string }>(images.length ? '/api/chat/attachments' : steering ? '/api/chat/steer' : '/api/chat', {
+        text: messageText(text), session,
         ...(images.length ? { images: images.map(image => image.url.split(",", 2)[1]) } : {}),
       });
-      commands.remember(text);
-      if (sessionRef.current === state.session) {
-        if (draftRef.current === text) setDraft("");
-        if (images.length) changeImages([]);
+      if (result?.ok !== true || typeof result.request_id !== 'string' || !result.request_id.trim()) {
+        throw new Error(result?.error || 'Studio could not confirm this message was sent. Check the chat before retrying.');
       }
-      setEditing(false);
-      if (steering && result.delivery === 'queued') setNotice('The active turn ended; your message is queued as a follow-up.');
+      commands.remember(text);
+      if (images.length) changeImages(session, current => current.filter(image => !images.includes(image)));
+      if (sessionRef.current === session) {
+        if (draftRef.current === text) setDraft("");
+        setEditing(false);
+        if (steering && result.delivery === 'queued') setNotice('The active turn ended; your message is queued as a follow-up.');
+      } else {
+        if (drafts.current.get(session) === text) drafts.current.delete(session);
+      }
       await refresh();
     }).finally(() => { sendingRef.current = false; setSending(false); });
   };
@@ -435,8 +444,8 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
       await refresh();
     } finally { setChangingChat(false); }
   });
-  const openMainChat = () => act(async () => {
-    if (!compact) { location.hash = "chat"; setPage("chat"); }
+  const openMainChat = (stayInView = false) => act(async () => {
+    if (!compact && !stayInView) { location.hash = "chat"; setPage("chat"); }
     resumeTabs();
     if (sessionRef.current === MAIN_CHAT_KEY) return;
     const cachedDraft = drafts.current.get(MAIN_CHAT_KEY) ?? "";
@@ -464,7 +473,7 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
     } finally { setChangingChat(false); }
   });
   const freshTopic = async () => {
-    await api("/api/chat/fresh-topic", { session: state.session });
+    await api("/api/chat/fresh-topic", { session: MAIN_CHAT_KEY });
     await refresh();
   };
   const chatKind = sessionKind(state.session);
@@ -568,14 +577,14 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
     content = <Panes id="chat" panes={[{ id: "chat", title: "Conversation", content: <div className="empty">
       <h2>No chats open</h2>
       <p>Open a saved conversation from the left sidebar.</p>
-      <button type="button" disabled={chatBusy && state.session !== MAIN_CHAT_KEY} onClick={() => void openMainChat()}>Open Main Chat</button>
+      <button type="button" disabled={chatBusy && state.session !== MAIN_CHAT_KEY} onClick={() => void openMainChat(true)}>Open Main Chat</button>
     </div> }]} />;
   } else if (page === "chat")
     content = (() => {
       const chat = (<>
         <GatewayBrowser key={state.session} session={state.session || ''} />
         {compact ? null : <ChatTabs open={tabs} conversations={conversations} selected={state.session} busy={chatBusy}
-          onSelect={id => { if (id !== state.session) void (id === MAIN_CHAT_KEY ? openMainChat() : changeChat(id)); }} onClose={closeTab} onNew={() => void changeChat()} />}
+          onSelect={id => { if (id !== state.session) void (id === MAIN_CHAT_KEY ? openMainChat(true) : changeChat(id)); }} onClose={closeTab} onNew={() => void changeChat()} />}
         <section className="card conversation" data-chat-session={state.session}>
           <div className="conversation-actions">
             {selectedBot && <div className="dim" role="status" aria-label={`${selectedBot.name} work status`}>
@@ -698,7 +707,8 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
           <CommandResult result={commands.result} busy={commands.busy} onAction={commands.action} onClose={commands.dismiss}/>
           <LiveWork state={state} events={feed} onQueue={updateQueue} onDetails={() => { setActivityVisible(true); localStorage.setItem('agent-activity-visible', '1'); }} />
           <Composer draft={draft} setDraft={setDraft} editing={editing} cancelEdit={() => { setEditing(false); setDraft(''); }}
-            key={state.session} targetLabel={selectedBot?.name} images={images} onImages={changeImages} suggestion={suggestion} predictions={predictions}
+            key={state.session} targetLabel={selectedBot?.name} images={images}
+            onImages={update => changeImages(state.session || "robot", update)} suggestion={suggestion} predictions={predictions}
             togglePredictions={() => { localStorage.setItem("jaeger.webui.predictions", predictions ? "off" : "on"); setPredictions(!predictions); }}
             state={state} settings={settings} menu={chatMenu} setMenu={setChatMenu} busy={chatBusy} sending={sending} send={send}
             commandBusy={commands.busy} busyMode={commands.busyMode} recall={commands.recall}
@@ -737,6 +747,9 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
       conversations={conversations}
       bots={bots}
       selected={allClosed && !compact ? undefined : state.session}
+      hasDraft={id => Boolean(
+        (id === state.session ? draft : drafts.current.get(id))?.trim() || imagesBySession.current.get(id)?.length
+      )}
       busy={chatBusy}
       ready={state.ready}
       floating={floating}
@@ -771,7 +784,7 @@ function OperatorApp({ compact = false }: { compact?: boolean }) {
     {
       id: "context", label: "Context", icon: <ContextRing used={contextUsed(state, settings)} />, content: close => settings
         ? <ContextMenu state={state} settings={settings} busy={chatBusy} onSaved={(next, current) => { setSettings(next); setState(current); }}
-          onNewChat={() => { close(); newChat(); }} onTasks={() => { close(); visit("tasks"); }} />
+          onNewChat={() => { close(); visit("chat"); newChat(); }} onTasks={() => { close(); visit("tasks"); }} />
         : <div className="nx-pop-head">Loading…</div>
     },
     {

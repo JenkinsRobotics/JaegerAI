@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './audit-fixture';
 import { readFile } from 'node:fs/promises';
 import { SETTINGS_ITEMS } from '../src/settings/catalog';
 
@@ -109,7 +109,7 @@ test('first-run setup can be finished or skipped in the embedded workspace', asy
   await page.route('**/v1/onboarding/complete', async route => {
     submitted = route.request().postDataJSON();
     completed = true;
-    await route.fulfill({ json: { ok: true, identity: { owner_name: 'Audit Owner', ai_name: 'Audit Assistant' } } });
+    await route.fulfill({ json: { ok: true, completed: true, identity: { owner_name: 'Audit Owner', ai_name: 'Audit Assistant' } } });
   });
   const workspace = page.frameLocator('.ai-feature iframe');
   const setup = workspace.getByRole('dialog', { name: 'Jaeger Day-1 Awakening Setup' });

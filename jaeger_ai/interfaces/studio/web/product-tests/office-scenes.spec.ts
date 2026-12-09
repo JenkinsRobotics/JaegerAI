@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './audit-fixture';
 
 test('Office dispatch reads a real file and persists the tool-derived research receipt', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('jaeger.office.motion', 'reduced'));

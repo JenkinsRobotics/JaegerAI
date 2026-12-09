@@ -8,6 +8,18 @@ import {
   type Act,
   type Cadence,
 } from "./types";
+
+type Limits = Pick<Cadence["config"], "cooldown_s" | "max_actions_per_hour" | "steps_per_goal">;
+const limitKeys = ["cooldown_s", "max_actions_per_hour", "steps_per_goal"] as const;
+
+async function configureCadence(changes: Partial<Cadence["config"]>) {
+  const receipt = await api<Partial<Cadence["config"]> & { ok?: boolean; error?: string }>("/api/work/cadence", changes);
+  if (!receipt || receipt.ok === false ||
+      Object.entries(changes).some(([key, value]) => receipt[key as keyof Cadence["config"]] !== value)) {
+    throw new Error(receipt?.error || "Gateway did not confirm the cadence settings.");
+  }
+}
+
 function CadenceSettings({
   config,
   busy,
@@ -19,21 +31,19 @@ function CadenceSettings({
   act: Act;
   refresh: () => Promise<void>;
 }) {
-  const [cooldown, setCooldown] = useState(config.cooldown_s / 60),
-    [hourly, setHourly] = useState(config.max_actions_per_hour),
-    [steps, setSteps] = useState(config.steps_per_goal);
+  const [draft, setDraft] = useState<Partial<Limits>>({});
+  const values = { ...config, ...draft };
+  const changed = limitKeys.filter(key => draft[key] !== undefined && draft[key] !== config[key]);
   return (
     <form
       className="space-goal-form"
       onSubmit={(e) => {
         e.preventDefault();
+        if (busy || !changed.length) return;
         void act(async () => {
-          await api("/api/work/cadence", {
-            cooldown_s: Math.round(cooldown * 60),
-            max_actions_per_hour: hourly,
-            steps_per_goal: steps,
-          });
+          await configureCadence(Object.fromEntries(changed.map(key => [key, values[key]])));
           await refresh();
+          setDraft({});
         });
       }}
     >
@@ -45,8 +55,9 @@ function CadenceSettings({
             min={1}
             max={1440}
             required
-            value={cooldown}
-            onChange={(e) => setCooldown(Number(e.target.value))}
+            disabled={busy}
+            value={values.cooldown_s / 60}
+            onChange={(e) => setDraft(current => ({ ...current, cooldown_s: Math.round(Number(e.target.value) * 60) }))}
           />
         </label>
         <label>
@@ -56,8 +67,9 @@ function CadenceSettings({
             min={1}
             max={12}
             required
-            value={hourly}
-            onChange={(e) => setHourly(Number(e.target.value))}
+            disabled={busy}
+            value={values.max_actions_per_hour}
+            onChange={(e) => setDraft(current => ({ ...current, max_actions_per_hour: Number(e.target.value) }))}
           />
         </label>
         <label>
@@ -67,8 +79,9 @@ function CadenceSettings({
             min={1}
             max={10}
             required
-            value={steps}
-            onChange={(e) => setSteps(Number(e.target.value))}
+            disabled={busy}
+            value={values.steps_per_goal}
+            onChange={(e) => setDraft(current => ({ ...current, steps_per_goal: Number(e.target.value) }))}
           />
         </label>
       </div>
@@ -76,7 +89,7 @@ function CadenceSettings({
         <small>
           Limits apply to both automatic and “Step next goal” requests.
         </small>
-        <button disabled={busy}>Save cadence limits</button>
+        <button disabled={busy || !changed.length}>Save cadence limits</button>
       </div>
     </form>
   );
@@ -95,20 +108,33 @@ export function Autonomy({
   refresh: () => Promise<void>;
 }) {
   const cadence = data.cadence;
+  const configure = (changes: Partial<Cadence["config"]>) =>
+    void act(async () => {
+      await configureCadence(changes);
+      await refresh();
+    });
   const change = (path: string, body: unknown) =>
     void act(async () => {
-      await api(path, body);
+      const receipt = await api<{ ok?: boolean; error?: string; request_id?: string }>(path, body);
+      if (receipt?.ok === false) throw new Error(receipt.error || "Gateway rejected the cadence action.");
+      if (path === "/api/work/cadence/step" &&
+        (typeof receipt?.request_id !== "string" || !receipt.request_id.trim())) {
+        throw new Error("Gateway did not confirm the goal step.");
+      }
+      if (path === "/api/work/cadence/goal" && receipt?.ok !== true) {
+        throw new Error("Gateway did not confirm the goal enrollment.");
+      }
       await refresh();
     });
   return (
     <section className="work-section">
-      <section className="settings-section"><h3>Ready-card pickup</h3><label className="toggle"><input type="checkbox" role="switch" checked={!!cadence.config.dispatch_ready} disabled={busy} onChange={e=>change('/api/work/cadence',{dispatch_ready:e.target.checked})}/><span>Run enabled cards while idle</span></label><p>Only cards marked “Allow automatic pickup” in Next are eligible. Paused goals, review holds and active work are respected. Pickup has its own budget at the hourly limit below and rotates with scheduled work, goal steps and Deep Think.</p></section>
+      <section className="settings-section"><h3>Ready-card pickup</h3><label className="toggle"><input type="checkbox" role="switch" checked={!!cadence.config.dispatch_ready} disabled={busy} onChange={e=>configure({dispatch_ready:e.target.checked})}/><span>Run enabled cards while idle</span></label><p>Only cards marked “Allow automatic pickup” in Next are eligible. Paused goals, review holds and active work are respected. Pickup has its own budget at the hourly limit below and rotates with scheduled work, goal steps and Deep Think.</p></section>
       <div className="workspace-actions">
         <h3>Goal cadence · {cadence.config.enabled ? "Enabled" : "Paused"}</h3>
         <button
           disabled={busy}
           onClick={() =>
-            change("/api/work/cadence", { enabled: !cadence.config.enabled })
+            configure({ enabled: !cadence.config.enabled })
           }
         >
           {cadence.config.enabled ? "Pause cadence" : "Enable cadence"}
@@ -153,7 +179,6 @@ export function Autonomy({
         <p className="workspace-feedback">{cadence.waiting_for}</p>
       )}
       <CadenceSettings
-        key={JSON.stringify(cadence.config)}
         config={cadence.config}
         {...{ busy, act, refresh }}
       />

@@ -46,8 +46,7 @@ def _record(
     """
     import numpy as np
 
-    from jaeger_os.nodes.audio_io import AudioIONode
-    from jaeger_os.transport import InProcBus, topics
+    from .._bus_compat import AudioIONode, InProcBus, topics
 
     bus = InProcBus()
     chunks: list[np.ndarray] = []

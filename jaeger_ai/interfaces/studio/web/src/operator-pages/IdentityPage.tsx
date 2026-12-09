@@ -1,5 +1,5 @@
 /** settings page: owns its catalog queries and form state, plus live Gateway identity sync. */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { formatAgentDisplayName } from '../product/UnifiedChatSidebar';
 import { SettingsPage as SettingsFrame } from '../SettingsPage';
@@ -25,47 +25,49 @@ const EMPTY_IDENTITY: GatewayIdentity = {
   personality: '',
   mission: '',
 };
+const identityFields = Object.keys(EMPTY_IDENTITY) as (keyof GatewayIdentity)[];
+
+function normalizeIdentity(identity: Partial<GatewayIdentity>) {
+  return Object.fromEntries(identityFields.map(key => [key, String(identity[key] ?? '')])) as GatewayIdentity;
+}
 
 export function IdentityPage(props: PageProps) {
   const { settings, setSettings } = props;
   const { saveButton } = usePageControls(props);
   const [identity, setIdentity] = useState<GatewayIdentity>(EMPTY_IDENTITY);
+  const [confirmedIdentity, setConfirmedIdentity] = useState<GatewayIdentity>();
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [identityBusy, setIdentityBusy] = useState(false);
   const [identityNotice, setIdentityNotice] = useState('');
+  const pending = useRef(false);
 
   useEffect(() => {
     let active = true;
-    void api<{ identity?: Partial<GatewayIdentity> }>('/v1/identity')
+    void api<{ ok?: boolean; identity?: Partial<GatewayIdentity> }>('/v1/identity')
       .then((res) => {
         if (!active) return;
-        const id = res?.identity || {};
-        setIdentity({
-          ai_name: String(id.ai_name || ''),
-          unit_id: String(id.unit_id || ''),
-          owner_name: String(id.owner_name || ''),
-          voice_id: String(id.voice_id || ''),
-          personality: String(id.personality || ''),
-          mission: String(id.mission || ''),
-        });
+        if (!res.ok || !res.identity) throw new Error('Gateway identity unavailable');
+        const saved = normalizeIdentity(res.identity);
+        setIdentity(saved);
+        setConfirmedIdentity(saved);
       })
       .catch(() => {
         if (active) setIdentityNotice('Gateway identity unavailable right now.');
       });
     return () => { active = false; };
-  }, []);
+  }, [loadAttempt]);
 
+  const canEdit = Boolean(confirmedIdentity) && !identityBusy;
+  const changed = confirmedIdentity
+    ? identityFields.filter(key => identity[key].trim() !== confirmedIdentity[key])
+    : [];
   const saveGatewayIdentity = async () => {
+    if (!canEdit || !changed.length || pending.current) return;
+    pending.current = true;
     setIdentityBusy(true);
     setIdentityNotice('');
     try {
-      const payload = {
-        ai_name: identity.ai_name.trim(),
-        unit_id: identity.unit_id.trim(),
-        owner_name: identity.owner_name.trim(),
-        voice_id: identity.voice_id.trim(),
-        personality: identity.personality.trim(),
-        mission: identity.mission.trim(),
-      };
+      const payload = Object.fromEntries(changed.map(key => [key, identity[key].trim()]));
       const res = await fetch('/v1/identity', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', 'X-Jaeger-Request': '1' },
@@ -76,20 +78,19 @@ export function IdentityPage(props: PageProps) {
         setIdentityNotice(data.error || `Could not save identity (HTTP ${res.status}).`);
         return;
       }
-      const saved = data.identity || payload;
-      setIdentity({
-        ai_name: String(saved.ai_name ?? payload.ai_name),
-        unit_id: String(saved.unit_id ?? payload.unit_id),
-        owner_name: String(saved.owner_name ?? payload.owner_name),
-        voice_id: String(saved.voice_id ?? payload.voice_id),
-        personality: String(saved.personality ?? payload.personality),
-        mission: String(saved.mission ?? payload.mission),
-      });
+      if (data.ok !== true || !data.identity) {
+        setIdentityNotice('Gateway did not confirm the saved identity.');
+        return;
+      }
+      const saved = normalizeIdentity(data.identity);
+      setIdentity(saved);
+      setConfirmedIdentity(saved);
       window.dispatchEvent(new CustomEvent('jaeger:identity-updated', { detail: saved }));
       setIdentityNotice('Saved to ~/.jaeger/identity.json and synced to Main Dispatch Chat.');
     } catch (e) {
       setIdentityNotice((e as Error).message || 'Could not save identity.');
     } finally {
+      pending.current = false;
       setIdentityBusy(false);
     }
   };
@@ -104,6 +105,7 @@ export function IdentityPage(props: PageProps) {
         <Field label="Agent name" hint="Primary assistant name or nickname stored in ~/.jaeger/identity.json">
           <input
             aria-label="Agent name"
+            disabled={!canEdit}
             value={identity.ai_name}
             placeholder="Jaeger"
             onChange={(e) => setIdentity({ ...identity, ai_name: e.target.value })}
@@ -112,6 +114,7 @@ export function IdentityPage(props: PageProps) {
         <Field label="Model / Unit ID" hint="Optional hardware or unit designation shown before the agent name in Main Dispatch Chat">
           <input
             aria-label="Model / Unit ID"
+            disabled={!canEdit}
             value={identity.unit_id}
             placeholder="e.g. JP-02"
             onChange={(e) => setIdentity({ ...identity, unit_id: e.target.value })}
@@ -123,6 +126,7 @@ export function IdentityPage(props: PageProps) {
         <Field label="Owner name" hint="How your assistant addresses you in chat and briefings">
           <input
             aria-label="Owner name"
+            disabled={!canEdit}
             value={identity.owner_name}
             onChange={(e) => setIdentity({ ...identity, owner_name: e.target.value })}
           />
@@ -130,6 +134,7 @@ export function IdentityPage(props: PageProps) {
         <Field label="Default voice ID" hint="TTS voice identifier (e.g. af_heart, am_adam)">
           <input
             aria-label="Default voice ID"
+            disabled={!canEdit}
             value={identity.voice_id}
             onChange={(e) => setIdentity({ ...identity, voice_id: e.target.value })}
           />
@@ -137,6 +142,7 @@ export function IdentityPage(props: PageProps) {
         <Field label="Personality" hint="Communication posture and tone across turns">
           <textarea
             aria-label="Personality"
+            disabled={!canEdit}
             rows={2}
             value={identity.personality}
             onChange={(e) => setIdentity({ ...identity, personality: e.target.value })}
@@ -145,16 +151,23 @@ export function IdentityPage(props: PageProps) {
         <Field label="Mission" hint="Standing context guiding proactive help and long-horizon work">
           <textarea
             aria-label="Mission"
+            disabled={!canEdit}
             rows={2}
             value={identity.mission}
             onChange={(e) => setIdentity({ ...identity, mission: e.target.value })}
           />
         </Field>
         <div className="settings-buttons" style={{ alignItems: 'center', gap: 10 }}>
-          <button type="button" className="primary" disabled={identityBusy} onClick={() => void saveGatewayIdentity()}>
+          <button type="button" className="primary" disabled={!canEdit || !changed.length} onClick={() => void saveGatewayIdentity()}>
             {identityBusy ? 'Saving identity…' : 'Save agent identity'}
           </button>
           {identityNotice && <span role="status" className="dim">{identityNotice}</span>}
+          {!confirmedIdentity && identityNotice && (
+            <button type="button" onClick={() => {
+              setIdentityNotice('');
+              setLoadAttempt(attempt => attempt + 1);
+            }}>Retry loading identity</button>
+          )}
         </div>
       </Card>
 

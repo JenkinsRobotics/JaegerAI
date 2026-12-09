@@ -1,6 +1,6 @@
 import { EmailDelivery } from "./EmailDelivery";
 import { useSetting } from "./userPreferences";
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Row, Switch } from "./BrowserSettings";
 
 export function Card({
@@ -138,18 +138,7 @@ export function GeneralSettings({ children }: { children?: ReactNode }) {
 }
 
 export function NotificationSettings({ baseUrl }: { baseUrl: string }) {
-  const [adapters, setAdapters] = useState<string[]>([]);
-
-  useEffect(() => {
-    void fetch(`${baseUrl}/v1/channels/status`, { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (d && Array.isArray(d.configured_adapters)) {
-          setAdapters(d.configured_adapters.filter((a: string) => a !== "local_log"));
-        }
-      })
-      .catch(() => {});
-  }, [baseUrl]);
+  const [adapters, setAdapters] = useState<string[] | null>(null);
 
   return (
     <div className="jg-browser-settings">
@@ -157,12 +146,12 @@ export function NotificationSettings({ baseUrl }: { baseUrl: string }) {
         <h1>Notifications &amp; Channels</h1>
         <p>Live Gateway email delivery and external messaging channels (Telegram, Discord, Slack, iMessage).</p>
       </header>
-      <EmailDelivery baseUrl={baseUrl} />
+      <EmailDelivery baseUrl={baseUrl} onAdaptersChange={setAdapters} />
       <Card
         title="Connected Messaging Channels"
         description="Managed by the Gateway ChannelHub. Configure new tokens via ./jaeger channels setup."
       >
-        {adapters.length === 0 ? (
+        {adapters === null ? <p role="status">Channel status unavailable.</p> : adapters.length === 0 ? (
           <Row title="No external channels configured" description="Run ./jaeger channels setup in terminal to connect Telegram, Discord, Slack, or iMessage.">
             <span className="jg-muted">Local only</span>
           </Row>

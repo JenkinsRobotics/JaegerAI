@@ -149,11 +149,7 @@ def _cmd_run(args) -> int:
         # The framework's log-line shape, not a private one: a CLI run
         # and the same engine under a supervisor print identically, so
         # a log pasted into a bug report reads the same either way.
-        from jaeger_os import topics
-        from jaeger_os.app.logging import kv, log
-        from jaeger_os.core.audio import AudioSession
-        from jaeger_os.nodes.audio_io import AudioIONode
-        from jaeger_os.transport import InProcBus
+        from ._bus_compat import AudioIONode, AudioSession, InProcBus, kv, log, topics
         from .node import AudioSessionNode
     except ImportError as exc:
         print(f"`run` needs jaeger-os for the mic driver ({exc}).\n"
@@ -393,8 +389,7 @@ def _cmd_doctor(args) -> int:
     """
     import numpy as np
 
-    from jaeger_os.nodes.audio_io import AudioIONode
-    from jaeger_os.transport import InProcBus, topics
+    from ._bus_compat import AudioIONode, InProcBus, topics
 
     bus = InProcBus()
     audio = AudioIONode(

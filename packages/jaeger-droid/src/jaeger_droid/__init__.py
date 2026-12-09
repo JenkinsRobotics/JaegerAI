@@ -22,9 +22,26 @@ from .avaudio_duplex import (
     list_coreaudio_devices,
     set_default_coreaudio_output,
 )
+from .expression_sync import (
+    DoAReading,
+    ExpressionKeyframe,
+    ExpressionSynchronizer,
+    LayeredMotionBlender,
+    PrimaryMove,
+    SoundDoATracker,
+    minimum_jerk,
+)
 from .host_droid import HostDroidEmbodiment, discover_host_peripherals
 from .people import DetectedFace, PeopleRegistry, RoomPeopleScan
 from .reflex import DroidReflexController
+from .supervisor import (
+    BargeInFrame,
+    InterruptionCoordinator,
+    SleepAwareSupervisor,
+    SupervisedService,
+    render_launchd_plist,
+)
+from .voice_service import HeadlessVoiceService, SimulatedAudioDuplex
 from .sensory_gate import (
     ABSTAIN_OR_ESCALATE,
     ACT_LOCAL,
@@ -43,8 +60,10 @@ __all__ = [
     "ACT_LOCAL",
     "AttributionDecision",
     "AudioStreamSource",
+    "BargeInFrame",
     "CrossSensorSurpriseGate",
     "DetectedFace",
+    "DoAReading",
     "DroidReflexController",
     "DualStreamAudioHub",
     "DuplexModeGate",
@@ -52,13 +71,23 @@ __all__ = [
     "ElapsedTimePresenceTracker",
     "EpistemicRoute",
     "EpistemicTurnRouter",
+    "ExpressionKeyframe",
+    "ExpressionSynchronizer",
+    "HeadlessVoiceService",
     "HostDroidEmbodiment",
+    "InterruptionCoordinator",
+    "LayeredMotionBlender",
     "MacPlaybackTapCapture",
     "NativeFullDuplexAudio",
     "OwnVoiceGuard",
     "PeopleRegistry",
+    "PrimaryMove",
     "RoomPeopleScan",
     "SenseHealth",
+    "SimulatedAudioDuplex",
+    "SleepAwareSupervisor",
+    "SoundDoATracker",
+    "SupervisedService",
     "TranscriptSegment",
     "VETO",
     "WakeDecision",
@@ -66,6 +95,8 @@ __all__ = [
     "avaudio_available",
     "find_internal_speaker_device",
     "list_coreaudio_devices",
+    "minimum_jerk",
+    "render_launchd_plist",
     "set_default_coreaudio_output",
     "default_audio_tap_bin",
     "default_audio_tap_source",

@@ -25,4 +25,9 @@ if [[ -z "${PLAYWRIGHT_CHROMIUM_EXECUTABLE:-}" && -x "$system_chrome" ]]; then
     export PLAYWRIGHT_CHROMIUM_EXECUTABLE="$system_chrome"
   fi
 fi
-npm exec -- playwright test --config=playwright.product.config.ts --reporter=line,json "$@"
+test_status=0
+npm exec -- playwright test --config=playwright.product.config.ts --reporter=line,json "$@" || test_status=$?
+if [[ -f "$PLAYWRIGHT_JSON_OUTPUT_FILE" ]]; then
+  "$AGENT_PYTHON" -B "$repo/scripts/summarize-studio-controls.py" "$PLAYWRIGHT_JSON_OUTPUT_FILE" "$audit/control-evidence.json"
+fi
+exit "$test_status"

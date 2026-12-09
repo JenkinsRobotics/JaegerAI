@@ -2002,7 +2002,10 @@ class Screen:
                             return self._json(screen.host_duplex.interrupt())
                         new_gen = screen.cancel_scope.cancel()
                         screen.live_metrics.record('barge_in', generation=new_gen)
-                        res = screen.bridge.send({'op': 'interrupt'})
+                        voice = getattr(screen.bridge, 'voice', None)
+                        if voice is not None and hasattr(voice, 'cancel_tts'):
+                            threading.Thread(target=voice.cancel_tts, name='jaeger-browser-cancel-tts', daemon=True).start()
+                        res = screen.bridge.send({'op': 'interrupt', 'reason': 'Voice barge-in'})
                         return self._json({**(res if isinstance(res, dict) else {'ok': True}), 'generation': new_gen})
                     elif path == '/duplex/start':
                         return self._json(screen.host_duplex.start())
@@ -2023,20 +2026,31 @@ class Screen:
                     elif path == '/agent/speak':
                         gen = body.get('generation')
                         text = str(body.get('text', ''))[:4000]
-                        result = screen.speak(text, voice=body.get('voice'), generation=int(gen) if isinstance(gen, int) else None)
+                        req_engine = str(body.get('engine') or '').strip() or None
+                        if req_engine is None and isinstance(gen, int):
+                            req_engine = screen.host_duplex._duplex_tts_engine()
+                        result = screen.speak(
+                            text,
+                            voice=body.get('voice'),
+                            generation=int(gen) if isinstance(gen, int) else None,
+                            engine=req_engine,
+                        )
                         if result.get('pcm'):
                             screen.host_duplex.own_voice_guard.record_assistant_speech(text)
-                            try:
-                                screen.bridge.gw.call('POST', '/v1/watch/room-check',
-                                                      {'assistant_playback': text}, timeout=0.3)
-                            except (RuntimeError, OSError):
-                                pass
+                            watch_live = getattr(screen, 'watch_live', None)
+                            if watch_live is not None and getattr(watch_live, 'running', False):
+                                try:
+                                    screen.bridge.gw.call('POST', '/v1/watch/room-check',
+                                                          {'assistant_playback': text}, timeout=0.35)
+                                except (RuntimeError, OSError):
+                                    pass
                         return self._json(result)
                     elif path == '/agent/turn-check':
                         return self._json(screen.smart_turn.evaluate_pcm16(str(body.get('pcm', '')), trailing_silence_ms=float(body.get('trailing_silence_ms') or 0.0)))
                     elif path in ('/agent/audio', '/agent/transcribe'):
                         gen = screen.cancel_scope.generation
-                        heard = screen.transcribe(str(body.get('pcm', '')))
+                        raw_heard = screen.transcribe(str(body.get('pcm', '')))
+                        heard = host_duplex._clean_transcript_for_chat(raw_heard) if path == '/agent/audio' else raw_heard.strip()
                         filtered_reason = ''
                         if heard:
                             if screen.cancel_scope.is_stale(gen):
@@ -2045,15 +2059,22 @@ class Screen:
                             if own.is_own_voice:
                                 screen.live_metrics.record('own_voice_rejected', similarity=own.similarity)
                                 return self._json({'heard': '', 'filtered': 'own_voice_filtered'})
-                            st_chk, chk = screen.bridge.gw.call('POST', '/v1/watch/room-check', {'text': heard}, timeout=2.0)
-                            if st_chk == 200 and isinstance(chk, dict) and chk.get('accepted') is False:
-                                filtered_reason = str(chk.get('reason') or 'speaker_bleed_filtered')
-                                screen.live_metrics.record('room_bleed_filtered', text=heard[:120], overlap=chk.get('overlap_ratio'))
-                            elif path == '/agent/audio':
+                            watch_live = getattr(screen, 'watch_live', None)
+                            if watch_live is not None and getattr(watch_live, 'running', False):
+                                st_chk, chk = screen.bridge.gw.call('POST', '/v1/watch/room-check', {'text': heard}, timeout=0.35)
+                                if st_chk == 200 and isinstance(chk, dict) and chk.get('accepted') is False:
+                                    filtered_reason = str(chk.get('reason') or 'speaker_bleed_filtered')
+                                    screen.live_metrics.record('room_bleed_filtered', text=heard[:120], overlap=chk.get('overlap_ratio'))
+                            if not filtered_reason and path == '/agent/audio':
                                 if screen.cancel_scope.is_stale(gen):
                                     return self._json({'heard': '', 'filtered': 'stale_utterance'})
                                 gen = screen.cancel_scope.new_response()
-                                screen.bridge.send({'op': 'text', 'text': heard})
+                                screen.bridge.send({
+                                    'op': 'text',
+                                    'text': heard,
+                                    'voice_mode': True,
+                                    'multitask_strategy': 'interrupt',
+                                })
                         out = {'heard': '' if filtered_reason else heard, 'generation': gen}
                         if filtered_reason:
                             out['filtered'] = filtered_reason

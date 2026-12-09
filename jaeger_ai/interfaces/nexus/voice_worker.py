@@ -422,64 +422,134 @@ def main():
         return
 
     import numpy as np
+    import queue
+    import threading
+
+    emit_lock = threading.Lock()
+    orig_emit = emit
+
+    def safe_emit(obj: dict) -> None:
+        with emit_lock:
+            orig_emit(obj)
+
+    tts_lock = threading.Lock()
+    stt_lock = threading.Lock()
+    tts_cancel_gen = 0
+    tts_gen_lock = threading.Lock()
+    tts_q: queue.Queue[dict | None] = queue.Queue(maxsize=32)
+    stt_q: queue.Queue[dict | None] = queue.Queue(maxsize=32)
+
+    def _tts_worker() -> None:
+        nonlocal hearing
+        while True:
+            r = tts_q.get()
+            if r is None:
+                return
+            began, rid, op = time.time(), r.get('id'), r.get('op')
+            req_gen = int(r.get('_gen') or 0)
+            try:
+                if op == 'say':
+                    with tts_gen_lock:
+                        if req_gen != tts_cancel_gen:
+                            safe_emit({'id': rid, 'rate': 24000, 'pcm': '', 'marks': [], 'cancelled': True, 'ms': 0})
+                            continue
+                    text = _clean_for_speech(str(r.get('text', '')))
+                    if not text:
+                        safe_emit({'id': rid, 'rate': 24000, 'pcm': '', 'marks': [], 'ms': 0})
+                        continue
+                    with tts_lock:
+                        audio, rate, marks, used_engine, used_voice = tts.synth(
+                            text,
+                            voice=str(r.get('voice') or '').strip() or None,
+                            engine=str(r.get('engine') or '').strip() or None,
+                            instruct=str(r.get('instruct') or '').strip() or None,
+                        )
+                    with tts_gen_lock:
+                        if req_gen != tts_cancel_gen:
+                            safe_emit({'id': rid, 'rate': rate, 'pcm': '', 'marks': [], 'cancelled': True, 'ms': round((time.time() - began) * 1000)})
+                            continue
+                    pcm = (np.clip(audio, -1.0, 1.0) * 32767).astype('<i2').tobytes()
+                    safe_emit({
+                        'id': rid,
+                        'rate': rate,
+                        'pcm': base64.b64encode(pcm).decode(),
+                        'marks': marks,
+                        'engine': used_engine,
+                        'voice': used_voice,
+                        'ms': round((time.time() - began) * 1000),
+                    })
+                elif op == 'set_engine':
+                    with tts_lock:
+                        rep = tts._activate(
+                            str(r.get('engine') or 'auto'),
+                            voice=str(r.get('voice') or '').strip() or None,
+                            instruct=r.get('instruct') if 'instruct' in r else None,
+                            ref_audio=r.get('ref_audio') if 'ref_audio' in r else None,
+                        )
+                    safe_emit({'id': rid, 'ok': True, 'voice': rep, 'ms': round((time.time() - began) * 1000)})
+                elif op == 'sleep':
+                    with tts_lock:
+                        tts._release_current()
+                    with stt_lock:
+                        hearing = None
+                    gc.collect()
+                    safe_emit({'id': rid, 'ok': True, 'sleeping': True, 'ms': round((time.time() - began) * 1000)})
+                elif op == 'engines':
+                    safe_emit({'id': rid, 'ok': True, 'voice': tts.report()})
+            except Exception as exc:  # noqa: BLE001
+                safe_emit({'id': rid, 'error': f'{type(exc).__name__}: {exc}'})
+
+    def _stt_worker() -> None:
+        """Dedicated STT thread so active TTS synthesis NEVER blocks barge-in transcription."""
+        while True:
+            r = stt_q.get()
+            if r is None:
+                return
+            began, rid = time.time(), r.get('id')
+            try:
+                pcm = np.frombuffer(base64.b64decode(r.get('pcm', '')), dtype='<i2').astype(np.float32) / 32768
+                with stt_lock:
+                    h_inst = _ensure_hearing()
+                    if h_inst is not None:
+                        segs = h_inst.transcribe(pcm, language='en')
+                        text = ' '.join((getattr(s, 'text', '') or '').strip() for s in segs).strip()
+                        safe_emit({'id': rid, 'text': text, 'ms': round((time.time() - began) * 1000)})
+                        continue
+                safe_emit({'id': rid, 'error': 'use gateway transcribe'})
+            except Exception as exc:  # noqa: BLE001
+                safe_emit({'id': rid, 'error': f'{type(exc).__name__}: {exc}'})
+
+    t_tts = threading.Thread(target=_tts_worker, name='voice-worker-tts', daemon=True)
+    t_stt = threading.Thread(target=_stt_worker, name='voice-worker-stt', daemon=True)
+    t_tts.start()
+    t_stt.start()
 
     for line in sys.stdin:
         try:
             r = json.loads(line)
         except ValueError:
             continue
-        began, rid = time.time(), r.get('id')
-        try:
-            op = r.get('op')
-            if op == 'say':
-                text = _clean_for_speech(str(r.get('text', '')))
-                if not text:
-                    emit({'id': rid, 'rate': 24000, 'pcm': '', 'marks': [], 'ms': 0})
-                    continue
-                audio, rate, marks, used_engine, used_voice = tts.synth(
-                    text,
-                    voice=str(r.get('voice') or '').strip() or None,
-                    engine=str(r.get('engine') or '').strip() or None,
-                    instruct=str(r.get('instruct') or '').strip() or None,
-                )
-                pcm = (np.clip(audio, -1.0, 1.0) * 32767).astype('<i2').tobytes()
-                emit({
-                    'id': rid,
-                    'rate': rate,
-                    'pcm': base64.b64encode(pcm).decode(),
-                    'marks': marks,
-                    'engine': used_engine,
-                    'voice': used_voice,
-                    'ms': round((time.time() - began) * 1000),
-                })
-            elif op == 'set_engine':
-                rep = tts._activate(
-                    str(r.get('engine') or 'auto'),
-                    voice=str(r.get('voice') or '').strip() or None,
-                    instruct=r.get('instruct') if 'instruct' in r else None,
-                    ref_audio=r.get('ref_audio') if 'ref_audio' in r else None,
-                )
-                emit({'id': rid, 'ok': True, 'voice': rep, 'ms': round((time.time() - began) * 1000)})
-            elif op == 'sleep':
-                tts._release_current()
-                hearing = None
-                gc.collect()
-                emit({'id': rid, 'ok': True, 'sleeping': True, 'ms': round((time.time() - began) * 1000)})
-            elif op == 'engines':
-                emit({'id': rid, 'ok': True, 'voice': tts.report()})
-            elif op == 'hear':
-                pcm = np.frombuffer(base64.b64decode(r.get('pcm', '')), dtype='<i2').astype(np.float32) / 32768
-                h_inst = _ensure_hearing()
-                if h_inst is not None:
-                    segs = h_inst.transcribe(pcm, language='en')
-                    text = ' '.join((getattr(s, 'text', '') or '').strip() for s in segs).strip()
-                    emit({'id': rid, 'text': text, 'ms': round((time.time() - began) * 1000)})
-                    continue
-                emit({'id': rid, 'error': 'use gateway transcribe'})
-            else:
-                emit({'id': rid, 'error': f'unknown op {op!r}'})
-        except Exception as exc:  # noqa: BLE001
-            emit({'id': rid, 'error': f'{type(exc).__name__}: {exc}'})
+        op = r.get('op')
+        rid = r.get('id')
+        if op == 'ping':
+            safe_emit({'id': rid, 'ok': True, 'ts': time.time()})
+        elif op == 'hear':
+            stt_q.put(r)
+        elif op == 'cancel_tts':
+            with tts_gen_lock:
+                tts_cancel_gen += 1
+            safe_emit({'id': rid, 'ok': True, 'cancelled': True})
+        elif op in ('say', 'set_engine', 'sleep', 'engines'):
+            with tts_gen_lock:
+                r['_gen'] = tts_cancel_gen
+            tts_q.put(r)
+        else:
+            safe_emit({'id': rid, 'error': f'unknown op {op!r}'})
+
+    tts_q.put(None)
+    stt_q.put(None)
+    t_tts.join(timeout=2.0)
+    t_stt.join(timeout=2.0)
 
 
 if __name__ == '__main__':

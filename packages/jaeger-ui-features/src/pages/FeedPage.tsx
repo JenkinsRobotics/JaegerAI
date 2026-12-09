@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Bookmark,
   Check,
@@ -56,7 +56,7 @@ function relativeTime(ts: number): string {
 function openInSidebarBrowser(url: string) {
   try {
     if (window.parent && window.parent !== window) {
-      window.parent.postMessage({ type: "jaeger.open_browser", url }, "*");
+      window.parent.postMessage({ type: "jaeger.open_browser", url }, location.origin);
       return;
     }
   } catch {
@@ -72,129 +72,126 @@ export function FeedPage({
   baseUrl: string;
   onPromotedToCreator?: () => void;
 }) {
+  type View = "unread" | "saved" | "all";
   const [subTab, setSubTab] = useState<"feed" | "sources" | "research">("feed");
-  const [filter, setFilter] = useState<"unread" | "saved" | "all">("unread");
+  const [filter, setFilter] = useState<View>("unread");
+  const filterRef = useRef<View>("unread");
+  const readRevision = useRef(0);
+  const [loadedView, setLoadedView] = useState<View>();
   const [sources, setSources] = useState<FeedSource[]>([]);
   const [items, setItems] = useState<FeedItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [savedCount, setSavedCount] = useState(0);
   const [newSource, setNewSource] = useState("");
   const [filterShorts, setFilterShorts] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
+  const [pending, setPending] = useState<string[]>([]);
+  const writing = useRef(new Set<string>());
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [loadError, setLoadError] = useState("");
 
-  const loadFeed = useCallback(
-    async (view = filter) => {
-      try {
-        const r = await fetch(`${baseUrl}/v1/feed?view=${encodeURIComponent(view)}&limit=80`);
-        if (!r.ok) return;
-        const d = await r.json();
-        setSources(Array.isArray(d.sources) ? d.sources : []);
-        setItems(Array.isArray(d.items) ? d.items : []);
-        setUnreadCount(Number(d.unread_count ?? 0));
-        setSavedCount(Number(d.saved_count ?? 0));
-      } catch {
-        // ignore transient network errors
+  const loadFeed = useCallback(async () => {
+    const view = filterRef.current;
+    const revision = ++readRevision.current;
+    setLoadError("");
+    try {
+      const response = await fetch(`${baseUrl}/v1/feed?view=${view}&limit=80`);
+      const data = await response.json().catch(() => ({}));
+      if (revision !== readRevision.current) return;
+      if (!response.ok || data.ok === false) throw new Error(data.error || "Could not load the feed.");
+      setSources(Array.isArray(data.sources) ? data.sources : []);
+      setItems(Array.isArray(data.items) ? data.items : []);
+      setUnreadCount(Number(data.unread_count ?? 0));
+      setSavedCount(Number(data.saved_count ?? 0));
+      setLoadedView(view);
+    } catch (failure) {
+      if (revision === readRevision.current) {
+        setLoadError(failure instanceof Error ? failure.message : "Could not load the feed.");
       }
-    },
-    [baseUrl, filter],
-  );
+    }
+  }, [baseUrl]);
 
   useEffect(() => {
-    void loadFeed(filter);
-  }, [loadFeed, filter]);
+    void loadFeed();
+    return () => { ++readRevision.current; };
+  }, [loadFeed]);
 
-  const addSource = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const val = newSource.trim();
-    if (!val || busy) return;
-    setBusy(true);
+  const selectFilter = (view: View) => {
+    if (filterRef.current === view) return;
+    filterRef.current = view;
+    setFilter(view);
+    void loadFeed();
+  };
+
+  const mutate = async (
+    action: string,
+    path: string,
+    options: RequestInit,
+    failureMessage: string,
+    after?: (data: { source?: FeedSource; refreshed?: number; added?: number; error?: string; results?: { ok?: boolean }[] }) => void,
+  ) => {
+    if (writing.current.has(action)) return;
+    writing.current.add(action);
+    setPending([...writing.current]);
     setError("");
     setNotice("");
     try {
-      const r = await fetch(`${baseUrl}/v1/feed/sources`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: val, filter_shorts: filterShorts, fetch_now: true }),
-      });
-      const d = await r.json().catch(() => ({}));
-      if (!r.ok || !d.ok) {
-        setError(d.error || "Could not follow that source.");
-      } else {
-        setNewSource("");
-        setNotice(
-          d.error
-            ? `Followed ${d.source?.title || val} (initial fetch note: ${d.error})`
-            : `Following ${d.source?.title || val} — pulled ${d.added ?? 0} recent items.`,
-        );
-        await loadFeed(filter);
+      const response = await fetch(`${baseUrl}/v1/feed${path}`, options);
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data.ok !== true) {
+        setError(data.error || failureMessage);
+        return;
       }
+      after?.(data);
+      await loadFeed();
+    } catch {
+      setError(failureMessage);
     } finally {
-      setBusy(false);
+      writing.current.delete(action);
+      setPending([...writing.current]);
     }
   };
 
-  const refreshAll = async () => {
-    if (refreshing) return;
-    setRefreshing(true);
-    setError("");
-    setNotice("");
-    try {
-      const r = await fetch(`${baseUrl}/v1/feed/refresh`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: "{}",
+  const jsonPost = (data: object): RequestInit => ({
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
+  });
+
+  const addSource = (event: React.FormEvent) => {
+    event.preventDefault();
+    const submitted = newSource;
+    const url = submitted.trim();
+    if (!url) return;
+    void mutate("follow", "/sources", jsonPost({ url, filter_shorts: filterShorts, fetch_now: true }),
+      "Could not follow that source.", (data) => {
+        setNewSource((current) => current === submitted ? "" : current);
+        const title = data.source?.title || url;
+        setNotice(data.error
+          ? `Followed ${title} (initial fetch note: ${data.error})`
+          : `Following ${title} — pulled ${data.added ?? 0} recent items.`);
       });
-      const d = await r.json().catch(() => ({}));
-      if (r.ok && d.ok) {
-        setNotice(`Checked ${d.refreshed ?? 0} sources · ${d.added ?? 0} new items.`);
-        await loadFeed(filter);
-      }
-    } finally {
-      setRefreshing(false);
-    }
   };
 
-  const updateItem = async (item: FeedItem, patch: { seen?: boolean; saved?: boolean }) => {
-    const r = await fetch(`${baseUrl}/v1/feed/items/${encodeURIComponent(item.item_id)}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(patch),
-    });
-    if (r.ok) {
-      await loadFeed(filter);
-    }
-  };
+  const refreshAll = () => mutate("refresh", "/refresh", jsonPost({}), "Could not refresh the feed.", (data) => {
+    const failed = data.results?.filter(result => result.ok === false).length ?? 0;
+    setNotice(`Checked ${data.refreshed ?? 0} sources · ${data.added ?? 0} new items.${failed ? ` ${failed} failed to refresh.` : ""}`);
+  });
 
-  const markCaughtUp = async () => {
-    const r = await fetch(`${baseUrl}/v1/feed/caught-up`, { method: "POST" });
-    if (r.ok) {
-      setNotice("All caught up — enjoy the rest of your day.");
-      await loadFeed(filter);
-    }
-  };
+  const updateItem = (item: FeedItem, patch: { seen?: boolean; saved?: boolean }) =>
+    mutate(`item:${item.item_id}`, `/items/${encodeURIComponent(item.item_id)}`, jsonPost(patch), "Could not update this item.");
 
-  const promoteToCreator = async (item: FeedItem) => {
-    const r = await fetch(`${baseUrl}/v1/feed/items/${encodeURIComponent(item.item_id)}/promote`, {
-      method: "POST",
-    });
-    if (r.ok) {
+  const markCaughtUp = () => mutate("caught-up", "/caught-up", jsonPost({}), "Could not mark the feed caught up.",
+    () => setNotice("All caught up — enjoy the rest of your day."));
+
+  const promoteToCreator = (item: FeedItem) => mutate(
+    `item:${item.item_id}`, `/items/${encodeURIComponent(item.item_id)}/promote`, jsonPost({}), "Could not create an idea from this item.",
+    () => {
       setNotice(`Saved "${item.title}" to Creator Pipeline as a new idea.`);
-      await loadFeed(filter);
       onPromotedToCreator?.();
-    }
-  };
+    },
+  );
 
-  const removeSource = async (sourceId: string) => {
-    const r = await fetch(`${baseUrl}/v1/feed/sources/${encodeURIComponent(sourceId)}`, {
-      method: "DELETE",
-    });
-    if (r.ok) {
-      await loadFeed(filter);
-    }
-  };
+  const removeSource = (sourceId: string) =>
+    mutate(`source:${sourceId}`, `/sources/${encodeURIComponent(sourceId)}`, { method: "DELETE" }, "Could not unfollow this source.");
 
   return (
     <div className="jg-content jg-workspace-page">
@@ -208,14 +205,14 @@ export function FeedPage({
             <button
               type="button"
               className="jg-btn-ghost"
-              disabled={refreshing || sources.length === 0}
+              disabled={pending.includes("refresh") || (sources.length === 0 && !loadError)}
               onClick={() => void refreshAll()}
             >
               <RefreshCw size={14} aria-hidden="true" />
-              <span>{refreshing ? "Refreshing…" : "Refresh Feed"}</span>
+              <span>{pending.includes("refresh") ? "Refreshing…" : "Refresh Feed"}</span>
             </button>
             {unreadCount > 0 && subTab === "feed" && (
-              <button type="button" className="jg-btn" onClick={() => void markCaughtUp()}>
+              <button type="button" className="jg-btn" disabled={pending.includes("caught-up")} onClick={() => void markCaughtUp()}>
                 <CheckCheck size={14} aria-hidden="true" />
                 <span>Mark Caught Up</span>
               </button>
@@ -228,6 +225,7 @@ export function FeedPage({
         <button
           type="button"
           className={subTab === "feed" ? "jg-btn jg-btn-primary" : "jg-btn-ghost"}
+          aria-pressed={subTab === "feed"}
           onClick={() => setSubTab("feed")}
         >
           <Rss size={14} aria-hidden="true" />
@@ -236,6 +234,7 @@ export function FeedPage({
         <button
           type="button"
           className={subTab === "sources" ? "jg-btn jg-btn-primary" : "jg-btn-ghost"}
+          aria-pressed={subTab === "sources"}
           onClick={() => setSubTab("sources")}
         >
           <Plus size={14} aria-hidden="true" />
@@ -244,6 +243,7 @@ export function FeedPage({
         <button
           type="button"
           className={subTab === "research" ? "jg-btn jg-btn-primary" : "jg-btn-ghost"}
+          aria-pressed={subTab === "research"}
           onClick={() => setSubTab("research")}
         >
           <Compass size={14} aria-hidden="true" />
@@ -252,15 +252,17 @@ export function FeedPage({
       </div>
 
       {notice && (
-        <div className="jg-card jg-glass-card" style={{ padding: "10px 14px" }}>
+        <div className="jg-card jg-glass-card" role="status" style={{ padding: "10px 14px" }}>
           <span className="jg-muted">{notice}</span>
         </div>
       )}
       {error && (
-        <div className="jg-card jg-glass-card" style={{ padding: "10px 14px" }}>
+        <div className="jg-card jg-glass-card" role="alert" style={{ padding: "10px 14px" }}>
           <strong>Could not update feed:</strong> <span className="jg-muted">{error}</span>
         </div>
       )}
+
+      {loadError && <p role="alert">{loadError}</p>}
 
       {subTab === "research" ? (
         <ResearchPage baseUrl={baseUrl} />
@@ -281,6 +283,7 @@ export function FeedPage({
             <form className="jg-inline-form" onSubmit={(e) => void addSource(e)}>
               <input
                 className="jg-input"
+                aria-label="Feed source URL or handle"
                 value={newSource}
                 placeholder="e.g. @mkbhd, https://www.youtube.com/@veritasium, r/robotics, or https://blog.example.com/feed"
                 onChange={(e) => setNewSource(e.target.value)}
@@ -293,9 +296,9 @@ export function FeedPage({
                 />
                 Hide Shorts
               </label>
-              <button type="submit" className="jg-btn jg-btn-primary" disabled={busy || !newSource.trim()}>
+              <button type="submit" className="jg-btn jg-btn-primary" disabled={pending.includes("follow") || !newSource.trim()}>
                 <Plus size={14} aria-hidden="true" />
-                <span>{busy ? "Adding…" : "Follow"}</span>
+                <span>{pending.includes("follow") ? "Adding…" : "Follow"}</span>
               </button>
             </form>
           </SectionCard>
@@ -313,44 +316,53 @@ export function FeedPage({
                 />
               ) : (
                 <div className="jg-list-stack">
-                  {sources.map((src) => (
-                    <div key={src.source_id} className="jg-list-row">
-                      <div className="jg-list-row-copy">
-                        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                          <strong>{src.title}</strong>
-                          <StatusBadge tone="accent">{src.kind}</StatusBadge>
-                          {src.filter_shorts && src.kind === "youtube" && (
-                            <StatusBadge tone="ok">Shorts Hidden</StatusBadge>
+                  {sources.map((src) => {
+                    const title = src.title.trim() || src.feed_url;
+                    const sourceName = sources.some(other => other.source_id !== src.source_id && other.title.trim() === title)
+                      ? `${title} (${src.feed_url})`
+                      : title;
+                    return (
+                      <div key={src.source_id} className="jg-list-row">
+                        <div className="jg-list-row-copy">
+                          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                            <strong>{src.title}</strong>
+                            <StatusBadge tone="accent">{src.kind}</StatusBadge>
+                            {src.filter_shorts && src.kind === "youtube" && (
+                              <StatusBadge tone="ok">Shorts Hidden</StatusBadge>
+                            )}
+                          </div>
+                          <span className="jg-muted">
+                            {src.feed_url}
+                            {src.last_fetched_at ? ` · Updated ${relativeTime(src.last_fetched_at)}` : ""}
+                          </span>
+                          {src.last_error && (
+                            <span className="jg-muted">Last error: {src.last_error}</span>
                           )}
                         </div>
-                        <span className="jg-muted">
-                          {src.feed_url}
-                          {src.last_fetched_at ? ` · Updated ${relativeTime(src.last_fetched_at)}` : ""}
-                        </span>
-                        {src.last_error && (
-                          <span className="jg-muted">Last error: {src.last_error}</span>
-                        )}
+                        <div className="jg-list-row-actions">
+                          <button
+                            type="button"
+                            className="jg-btn-ghost"
+                            aria-label={`Open ${sourceName}`}
+                            onClick={() => openInSidebarBrowser(src.url)}
+                          >
+                            <ExternalLink size={13} aria-hidden="true" />
+                            <span>Open</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="jg-btn-ghost"
+                            aria-label={`Unfollow ${sourceName}`}
+                            disabled={pending.includes(`source:${src.source_id}`)}
+                            onClick={() => void removeSource(src.source_id)}
+                          >
+                            <Trash2 size={13} aria-hidden="true" />
+                            <span>Unfollow</span>
+                          </button>
+                        </div>
                       </div>
-                      <div className="jg-list-row-actions">
-                        <button
-                          type="button"
-                          className="jg-btn-ghost"
-                          onClick={() => openInSidebarBrowser(src.url)}
-                        >
-                          <ExternalLink size={13} aria-hidden="true" />
-                          <span>Open</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="jg-btn-ghost"
-                          onClick={() => void removeSource(src.source_id)}
-                        >
-                          <Trash2 size={13} aria-hidden="true" />
-                          <span>Unfollow</span>
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </SectionCard>
@@ -365,7 +377,8 @@ export function FeedPage({
                       key={v}
                       type="button"
                       className={filter === v ? "jg-btn" : "jg-btn-ghost"}
-                      onClick={() => setFilter(v)}
+                      aria-pressed={filter === v}
+                      onClick={() => selectFilter(v)}
                     >
                       {v === "unread" ? `Unread (${unreadCount})` : v === "saved" ? `Saved (${savedCount})` : "All"}
                     </button>
@@ -373,7 +386,9 @@ export function FeedPage({
                 </div>
               }
             >
-              {sources.length === 0 ? (
+              {loadedView !== filter ? (
+                loadError ? null : <p role="status">Loading feed…</p>
+              ) : sources.length === 0 ? (
                 <EmptyState
                   icon={<Rss size={22} />}
                   title="Build your calm personal feed"
@@ -437,6 +452,7 @@ export function FeedPage({
                           <button
                             type="button"
                             className="jg-btn-ghost"
+                            disabled={pending.includes(`item:${item.item_id}`)}
                             onClick={() => void updateItem(item, { saved: !item.saved })}
                           >
                             <Bookmark size={13} aria-hidden="true" />
@@ -445,6 +461,7 @@ export function FeedPage({
                           <button
                             type="button"
                             className="jg-btn-ghost"
+                            disabled={pending.includes(`item:${item.item_id}`)}
                             onClick={() => void promoteToCreator(item)}
                           >
                             <Sparkles size={13} aria-hidden="true" />
@@ -453,6 +470,7 @@ export function FeedPage({
                           <button
                             type="button"
                             className="jg-btn-ghost"
+                            disabled={pending.includes(`item:${item.item_id}`)}
                             onClick={() => void updateItem(item, { seen: !item.seen })}
                           >
                             <Check size={13} aria-hidden="true" />

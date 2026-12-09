@@ -332,12 +332,20 @@ class SubagentOrchestrator:
         with self._lock:
             live_mb = self._live_mailboxes.get(recipient)
         if live_mb is not None:
-            if kind == "abort" and hasattr(live_mb, "post_abort"):
-                live_mb.post_abort(clean_msg)
-                delivered_live = True
-            elif hasattr(live_mb, "post_steer"):
-                live_mb.post_steer(f"[Message from {sender}]: {clean_msg}")
-                delivered_live = True
+            if kind == "abort":
+                if hasattr(live_mb, "abort"):
+                    live_mb.abort(clean_msg)
+                    delivered_live = True
+                elif hasattr(live_mb, "post_abort"):
+                    live_mb.post_abort(clean_msg)
+                    delivered_live = True
+            else:
+                if hasattr(live_mb, "steer"):
+                    live_mb.steer(f"[Message from {sender}]: {clean_msg}", sender=sender)
+                    delivered_live = True
+                elif hasattr(live_mb, "post_steer"):
+                    live_mb.post_steer(f"[Message from {sender}]: {clean_msg}")
+                    delivered_live = True
         if self._events is not None:
             self._events.publish(
                 "subagent.message",
@@ -383,9 +391,13 @@ class SubagentOrchestrator:
                 return False
             if rec["status"] == "running":
                 rec["status"] = "cancelled"
-        if live_mb is not None and hasattr(live_mb, "post_abort"):
-            live_mb.post_abort(reason)
-            return True
+        if live_mb is not None:
+            if hasattr(live_mb, "abort"):
+                live_mb.abort(reason)
+                return True
+            if hasattr(live_mb, "post_abort"):
+                live_mb.post_abort(reason)
+                return True
         return False
 
     def get_agent(self, agent_id: str) -> dict[str, Any] | None:

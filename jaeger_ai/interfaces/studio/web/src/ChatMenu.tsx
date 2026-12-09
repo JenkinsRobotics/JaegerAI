@@ -3,12 +3,13 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ConversationSummary } from "./ConversationHistory";
 
 export type ChatChange = { name?: string; pinned?: boolean; folder?: string };
+export type ChatMenuAnchor = { x: number; y: number; trigger: HTMLButtonElement | null };
 
 export function ChatMenu({ chat, folders, at, onChange, onRename, onDelete, onClose }: {
   chat: ConversationSummary;
   folders: string[];
   /** Where the menu opens, in the window. */
-  at: { x: number; y: number };
+  at: ChatMenuAnchor;
   onChange: (change: ChatChange) => void;
   onRename: () => void;
   onDelete: () => void;
@@ -16,8 +17,7 @@ export function ChatMenu({ chat, folders, at, onChange, onRename, onDelete, onCl
 }) {
   const root = useRef<HTMLDivElement>(null);
   const close = useRef(onClose); close.current = onClose;
-  const trigger = useRef(document.activeElement as HTMLElement | null);
-  const [position, setPosition] = useState(at);
+  const [position, setPosition] = useState({ x: at.x, y: at.y });
   const [sure, setSure] = useState(false);
   useLayoutEffect(() => {
     const rect = root.current?.getBoundingClientRect();
@@ -27,11 +27,17 @@ export function ChatMenu({ chat, folders, at, onChange, onRename, onDelete, onCl
   const [group, setGroup] = useState("");
 
   useEffect(() => {
-    const away = (e: PointerEvent) => { if (!(e.target as Element).closest?.(".chat-menu")) close.current(); };
-    const key = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); trigger.current?.focus(); close.current(); } };
+    const trigger = at.trigger;
+    const away = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node) || root.current?.contains(target)) return;
+      if (trigger?.getAttribute("aria-haspopup") === "menu" && trigger.contains(target)) return;
+      close.current();
+    };
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); trigger?.focus(); close.current(); } };
     document.addEventListener("pointerdown", away); document.addEventListener("keydown", key, true);
     return () => { document.removeEventListener("pointerdown", away); document.removeEventListener("keydown", key, true); };
-  }, []);
+  }, [at.trigger]);
   const act = (change: ChatChange) => { onChange(change); close.current(); };
   return <div ref={root} className="chat-menu nx-pop" role="menu" aria-label={`Options for ${chat.title}`}
     style={{ left: position.x, top: position.y, maxHeight: "calc(100vh - 16px)", overflowY: "auto" }}>

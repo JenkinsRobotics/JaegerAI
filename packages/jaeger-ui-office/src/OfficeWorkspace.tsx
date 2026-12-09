@@ -57,6 +57,7 @@ export function OfficeWorkspace({
     window.matchMedia("(prefers-reduced-motion: reduce)").matches,
   );
   const [actionNotice, setActionNotice] = useState("");
+  const [stepPending, setStepPending] = useState(false);
   const [sseLive, setSseLive] = useState(false);
   const [showMcPeek, setShowMcPeek] = useState(false);
   const dragRef = useRef<{ active: boolean; moved: boolean; startX: number; startY: number; panX: number; panY: number }>({
@@ -229,6 +230,8 @@ export function OfficeWorkspace({
   };
 
   const triggerAutonomousStep = async () => {
+    if (stepPending) return;
+    setStepPending(true);
     setActionNotice("Running one safe autonomous step…");
     try {
       const r = await fetch(`${baseUrl}/v1/cognition/autonomy`, {
@@ -237,7 +240,7 @@ export function OfficeWorkspace({
         body: JSON.stringify({ trigger_now: true }),
       });
       const d = await r.json().catch(() => ({}));
-      if (r.ok) {
+      if (r.ok && d.ok !== false) {
         setActionNotice(d.triggered?.summary || "Autonomous step evaluated.");
         await loadOfficeState();
       } else {
@@ -245,6 +248,8 @@ export function OfficeWorkspace({
       }
     } catch {
       setActionNotice("Gateway unreachable.");
+    } finally {
+      setStepPending(false);
     }
   };
 
@@ -329,7 +334,7 @@ export function OfficeWorkspace({
           >
             {reducedMotion ? "Resume Motion" : "Reduced Motion"}
           </button>}
-          <button type="button" className="jg-btn" onClick={() => void triggerAutonomousStep()}>
+          <button type="button" className="jg-btn" disabled={stepPending} onClick={() => void triggerAutonomousStep()}>
             Run Step
           </button>
         </div>
@@ -438,6 +443,7 @@ export function OfficeWorkspace({
               <button
                 key={a.id}
                 type="button"
+                aria-pressed={selectedAgent?.id === a.id}
                 className={selectedAgent?.id === a.id ? "jg-btn jg-btn-primary" : "jg-btn-ghost"}
                 style={{ fontSize: 11.5, padding: "4px 8px" }}
                 onClick={() => setSelectedId(a.id)}

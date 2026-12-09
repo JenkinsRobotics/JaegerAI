@@ -1,0 +1,280 @@
+"""Deterministic ACI Domain Toolset Router (<= 24 active schemas per turn).
+
+Replaces 145-tool flat catalog roulette with 8 orthogonal, typed Domain Toolsets
+(Anthropic ACI + pydantic-ai FunctionToolset + jaeger-module-agent toolset scoping).
+
+Runs in <1 ms on every turn BEFORE Step 1 so the model immediately receives the exact full
+JSON schemas for the user's intent without fragile `tool_search -> tool_describe -> tool_call`
+chains, while capping active schemas at `max_active=24`.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+import re
+
+
+@dataclass(frozen=True)
+class DomainToolset:
+    name: str
+    description: str
+    exact_tools: tuple[str, ...] = ()
+    prefixes: tuple[str, ...] = ()
+    patterns: tuple[re.Pattern[str], ...] = ()
+
+    def matches_tool(self, tool_name: str) -> bool:
+        nm = str(tool_name or "").strip()
+        if nm in self.exact_tools:
+            return True
+        return any(nm.startswith(pref) for pref in self.prefixes)
+
+    def score_prompt(self, prompt_text: str) -> int:
+        if not prompt_text:
+            return 0
+        hits = 0
+        for pat in self.patterns:
+            if pat.search(prompt_text):
+                hits += 1
+        return hits
+
+
+@dataclass(frozen=True)
+class ToolsetPlan:
+    domains: tuple[str, ...]
+    active_tools: tuple[str, ...]
+    deferred_tools: tuple[str, ...]
+
+
+def _rx(*exprs: str) -> tuple[re.Pattern[str], ...]:
+    return tuple(re.compile(e, re.IGNORECASE) for e in exprs)
+
+
+DEFAULT_DOMAIN_TOOLSETS: tuple[DomainToolset, ...] = (
+    DomainToolset(
+        name="home_control",
+        description="HomeKit / HomeClaw smart lighting, scenes, rooms, and desk lamp control",
+        exact_tools=("desk_light", "home_control", "homekit_set", "homekit_list", "homekit_rooms"),
+        prefixes=("homekit_", "home_", "mcp_homeclaw"),
+        patterns=_rx(
+            r"\b(?:light|lights|lamp|headlights?|nanoleaf|bulb|dim|brightness|homekit|homeclaw|thermostat|garage\s+door|smart\s+plug|mood\s+light)\b",
+            r"\b(?:turn|switch|toggle|set)\b.*\b(?:lights?|lamp|scene|brightness)\b",
+        ),
+    ),
+    DomainToolset(
+        name="droid_vision",
+        description="Live camera vision, 2-axis PTZ gimbal control, gestures, people recognition & standby",
+        exact_tools=(
+            "droid_look",
+            "droid_act",
+            "identify_room_people",
+            "remember_person",
+            "live_vision_start",
+            "live_vision_stop",
+            "live_vision_status",
+            "avatar_perform",
+            "switch_character",
+            "save_operator_calibration",
+        ),
+        prefixes=("droid_", "live_vision_", "jp01_"),
+        patterns=_rx(
+            r"\b(?:what\s+do\s+you\s+see|see\s+right\s+now|look\s+(?:through|around|over|at)|camera|gimbal|ptz|pan|tilt|nod\s+your\s+head|center\s+the\s+camera|park\s+the\s+camera)\b",
+            r"\b(?:who\s+is\s+in\s+the\s+room|how\s+many\s+people|people\s+are\s+present|sitting\s+at\s+the\s+desk|remember\s+(?:their|his|her|my\s+friend'?s?)\s+face|meet\s+[A-Z][a-z]+|learn\b.*\bface)\b",
+            r"\b(?:droid\s+mode|wake\s+up\s+droid|go\s+to\s+sleep|stand\s+down|turn\s+off\s+the\s+camera)\b",
+        ),
+    ),
+    DomainToolset(
+        name="media_browser",
+        description="Mac audio speaker routing, Safari/browser URL opening, YouTube playback & inline chat media",
+        exact_tools=(
+            "audio_output",
+            "open_in_browser",
+            "send_chat_media",
+            "watch_along_recall",
+            "web_search",
+            "youtube_latest_playlist_video",
+            "youtube_watch_video",
+            "youtube_analyze_video",
+        ),
+        prefixes=("youtube_", "watch_along_"),
+        patterns=_rx(
+            r"\b(?:audio\s+output|speaker|speakers|lg\s+ultrafine|internal\s+speakers|safari\s+sound|switch\s+mac\s+audio)\b",
+            r"\b(?:youtube|safari|in\s+my\s+browser|open\s+https?://|play\s+.*(?:song|video|music|lo-?fi|synthwave|hip\s*hop|stream))\b",
+            r"\b(?:rendered|render|generated\s+clip|inline|send\s+that\s+(?:png|video|clip)|show\s+me\s+the\s+video|watch[\s-]?along)\b",
+        ),
+    ),
+    DomainToolset(
+        name="apple_pim",
+        description="Native macOS Apple Mail, Calendar, Reminders, Notes, Messages, Contacts, Photos, Music & Shortcuts",
+        exact_tools=(
+            "apple_mail",
+            "apple_calendar",
+            "apple_reminders",
+            "apple_notes",
+            "apple_messages",
+            "apple_contacts",
+            "apple_photos",
+            "apple_music",
+            "apple_shortcuts",
+        ),
+        prefixes=("apple_", "macos_"),
+        patterns=_rx(
+            r"\b(?:apple\s+mail|unread\s+.*mail|recent\s+emails?|email|inbox|imessage)\b",
+            r"\b(?:apple\s+calendar|calendar\s+events?|on\s+my\s+.*calendar|reminder|reminders|apple\s+notes|notes\s+for)\b",
+            r"\b(?:apple\s+contacts|contacts|apple\s+music|recent\s+photos|apple\s+photos|find\s+my\s+shortcut|shortcuts?)\b",
+        ),
+    ),
+    DomainToolset(
+        name="coding_workspace",
+        description="Workspace files, code editing, tests, shell execution, git, and FTS workspace search/indexing",
+        exact_tools=(
+            "read_file",
+            "write_file",
+            "edit_file",
+            "apply_patch",
+            "search_files",
+            "glob",
+            "shell",
+            "execute_code",
+            "index_workspace",
+            "search_workspace",
+            "code_diagnostics",
+            "git_worktree",
+        ),
+        prefixes=("git_", "lsp_"),
+        patterns=_rx(
+            r"(?:\b[\w-]+\.(?:py|ts|tsx|js|jsx|rs|go|sh|toml|yaml|yml|json|md)\b|\bpytest\b|\bcodebase\b|\brepo\b|\brefactor\b|\bpackages/|\b_resolve_)",
+            r"\b(?:index\s+(?:my\s+)?~?/|indexed\s+workspace|workspace\s+index|fts\s+workspace|run\s+(?:tests?|pytest|build)|fix\s+the\s+.*bug|read\s+.*file|edit\s+.*code)\b",
+        ),
+    ),
+    DomainToolset(
+        name="remote_nodes",
+        description="Tailscale peers, SSH remote host discovery/connection, and remote command execution",
+        exact_tools=("remote_discover", "remote_connect", "remote_exec", "tailscale_peers", "tailscale_connect"),
+        prefixes=("remote_", "tailscale_"),
+        patterns=_rx(
+            r"\b(?:tailscale|ssh\s+hosts?|remote\s+(?:gpu|machine|workstation|host|exec)|linux\s+workstation|nvidia-smi)\b",
+        ),
+    ),
+    DomainToolset(
+        name="memory_goals_schedule",
+        description="Persistent goals, work plans, scheduled jobs, Focus thread session management, and delegation",
+        exact_tools=(
+            "persistent_goals",
+            "propose_work_plan",
+            "propose_scheduled_job",
+            "list_scheduled_jobs",
+            "manage_scheduled_job",
+            "delegate_task",
+            "session_search",
+            "session_list",
+            "session_delete",
+            "session_reset",
+            "gateway_restart",
+        ),
+        prefixes=("session_", "goal_"),
+        patterns=_rx(
+            r"\b(?:persistent\s+goal|project\s+goals?|top-priority\s+.*goal|work\s+plan|scheduled?\s+(?:a\s+)?(?:recurring\s+)?job|cron)\b",
+            r"\b(?:focus\s+threads?|chat\s+sidebar|past\s+chat\s+sessions?|chat\s+sessions?|delete\s+old\s+.*threads?|restart\s+gateway)\b",
+        ),
+    ),
+    DomainToolset(
+        name="core_chat",
+        description="Lightweight always-available core memory, web search, self-health & overflow tool_search",
+        exact_tools=(
+            "self_health",
+            "memory_recall",
+            "memory_remember",
+            "memory_list",
+            "memory_forget",
+            "web_search",
+            "web_fetch",
+            "tool_search",
+            "tool_describe",
+            "tool_call",
+        ),
+        prefixes=(),
+        patterns=_rx(
+            r"\b(?:self[\s_-]?health|diagnostics|stale|state\s*dir|gateway\s+build)\b",
+        ),
+    ),
+)
+
+
+class DomainToolsetRouter:
+    """Routes any user prompt in <1 ms to its matching Domain Toolset(s), capped at <= 24 tools."""
+
+    def __init__(self, toolsets: Sequence[DomainToolset] = DEFAULT_DOMAIN_TOOLSETS) -> None:
+        self._toolsets = tuple(toolsets)
+        self._by_name = {ts.name: ts for ts in self._toolsets}
+
+    @property
+    def toolsets(self) -> tuple[DomainToolset, ...]:
+        return self._toolsets
+
+    def classify_domains(self, prompt_text: str, *, max_domains: int = 2) -> tuple[str, ...]:
+        scored: list[tuple[int, int, str]] = []
+        for idx, ts in enumerate(self._toolsets):
+            if ts.name == "core_chat":
+                continue
+            sc = ts.score_prompt(prompt_text)
+            if sc > 0:
+                scored.append((-sc, idx, ts.name))
+        if not scored:
+            return ("core_chat",)
+        scored.sort()
+        picked = [name for _, _, name in scored[: max(1, int(max_domains))]]
+        if "core_chat" not in picked:
+            picked.append("core_chat")
+        return tuple(picked)
+
+    def select(
+        self,
+        prompt_text: str,
+        *,
+        available_tools: Iterable[str],
+        max_active: int = 24,
+        max_domains: int = 2,
+    ) -> ToolsetPlan:
+        cap = max(6, min(int(max_active), 32))
+        avail = [str(t).strip() for t in available_tools if str(t or "").strip()]
+        avail_set = set(avail)
+        domains = self.classify_domains(prompt_text, max_domains=max_domains)
+
+        active: list[str] = []
+        seen: set[str] = set()
+
+        def _add(name: str) -> None:
+            if len(active) < cap and name in avail_set and name not in seen:
+                active.append(name)
+                seen.add(name)
+
+        # 1. Promote ALL tools belonging to the matched specialized domain(s) FIRST (prioritized over core_chat)
+        for dom_name in domains:
+            if dom_name == "core_chat":
+                continue
+            ts = self._by_name.get(dom_name)
+            if ts is None:
+                continue
+            for exact in ts.exact_tools:
+                _add(exact)
+            for nm in avail:
+                if ts.matches_tool(nm):
+                    _add(nm)
+
+        # 2. Always guarantee overflow escape hatch (`tool_search`, `tool_describe`, `tool_call`) + core tools up to cap
+        core_ts = self._by_name.get("core_chat")
+        if core_ts is not None:
+            for exact in core_ts.exact_tools:
+                _add(exact)
+
+        deferred = [nm for nm in avail if nm not in seen]
+        return ToolsetPlan(domains=domains, active_tools=tuple(active), deferred_tools=tuple(deferred))
+
+
+__all__ = [
+    "DEFAULT_DOMAIN_TOOLSETS",
+    "DomainToolset",
+    "DomainToolsetRouter",
+    "ToolsetPlan",
+]

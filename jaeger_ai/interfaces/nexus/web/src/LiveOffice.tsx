@@ -129,6 +129,25 @@ function relTime(ts?: number): string {
   return `${Math.floor(diff / 86400)}d ago`;
 }
 
+function pollFeed<T>(path: string, report: (value: T | null) => void) {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout>;
+  const poll = async () => {
+    const value = await fetch(path, {
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(6000)]),
+      cache: 'no-store',
+    }).then(response => response.ok ? response.json() : null).catch(() => null);
+    if (controller.signal.aborted) return;
+    report(value);
+    timer = setTimeout(poll, 3500);
+  };
+  void poll();
+  return () => {
+    controller.abort();
+    clearTimeout(timer);
+  };
+}
+
 export function LiveOffice({
   onOpenChat,
   onOpenWork,
@@ -168,37 +187,18 @@ export function LiveOffice({
   const [answerText, setAnswerText] = useState<string>('');
   const [assignText, setAssignText] = useState<string>('');
   const [busy, setBusy] = useState<boolean>(false);
+  const [stopping, setStopping] = useState(false);
+  const actionVersion = useRef(0);
   const [notice, setNotice] = useState<string>('');
   const [refresh, setRefresh] = useState<number>(0);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    const poll = async () => {
-      const [offRes, monRes] = await Promise.allSettled([
-        fetch('/v1/office/state', {
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(6000)]),
-          cache: 'no-store',
-        }).then((r) => (r.ok ? r.json() : null)),
-        fetch('/v1/system/monitor', {
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(6000)]),
-          cache: 'no-store',
-        }).then((r) => (r.ok ? r.json() : null)),
-      ]);
-      if (controller.signal.aborted) return;
-      if (offRes.status === 'fulfilled' && offRes.value) {
-        setOffice(offRes.value as OfficePayload);
-        setLastSeen(Date.now());
-      } else setLastSeen(0);
-      if (monRes.status === 'fulfilled' && monRes.value) setSysmon(monRes.value as SysMonSnapshot);
-      timer = setTimeout(poll, 3500);
-    };
-    void poll();
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
-  }, [refresh]);
+  useEffect(() => pollFeed<OfficePayload>('/v1/office/state', (value) => {
+    if (value) setOffice(value);
+    setLastSeen(value ? Date.now() : 0);
+  }), [refresh]);
+  useEffect(() => pollFeed<SysMonSnapshot>('/v1/system/monitor', (value) => {
+    if (value) setSysmon(value);
+  }), []);
 
   const desks = useMemo<RosterDesk[]>(() => office?.rosterDesks || [], [office]);
   const { sceneDesks, connected } = useSceneDesks(desks, office?.agents, lastSeen);
@@ -247,92 +247,71 @@ export function LiveOffice({
   const upNextAll = chiefDesk?.upNext || [];
   const feedItems = office?.activityFeed || [];
 
-  async function toggleAutonomy() {
-    if (busy || !office) return;
-    setBusy(true);
-    try {
-      await fetch('/v1/cognition/autonomy', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ enabled: !office.autonomyEnabled }),
-      });
-      setNotice(office.autonomyEnabled ? 'Autonomy paused.' : 'Autonomy resumed.');
-      setRefresh((n) => n + 1);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function submitTask(title: string, forBot: string) {
-    const clean = title.trim();
-    if (!clean || busy) return;
-    setBusy(true);
+  async function runOfficeAction(
+    path: string, payload: object, success: string, failure: string,
+    onSuccess?: () => void, stop = false,
+  ) {
+    if (stopping || (busy && !stop)) return;
+    const version = ++actionVersion.current;
+    const setPending = stop ? setStopping : setBusy;
+    setPending(true);
     setNotice('');
     try {
-      const r = await fetch('/v1/autonomy/board/items', {
+      const response = await fetch(path, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: clean,
-          brief: clean,
-          for_bot: forBot,
-          priority: 1,
-        }),
+        body: JSON.stringify(payload),
       });
-      const body = await r.json().catch(() => ({}));
-      if (!r.ok || !body.ok) throw new Error(body.error || 'Could not queue task');
-      setNotice(`Dispatched "${clean.slice(0, 56)}"${forBot ? ` to @${forBot}` : ''}.`);
-      setQuickTaskText('');
-      setAssignText('');
-      setQuickTaskOpen(false);
+      const result = await response.json().catch(() => ({}));
+      if (version !== actionVersion.current) return;
+      if (!response.ok || result.ok !== true) {
+        setNotice(result.error || failure);
+        return;
+      }
+      setNotice(success);
+      onSuccess?.();
       setRefresh((n) => n + 1);
-    } catch (err) {
-      setNotice((err as Error).message);
+    } catch {
+      if (version === actionVersion.current) setNotice(failure);
     } finally {
-      setBusy(false);
+      setPending(false);
     }
   }
 
-  async function steerActive(kind: 'steer' | 'abort') {
-    if (!selected?.agentId || busy) return;
-    if (kind === 'steer' && !steerText.trim()) return;
-    setBusy(true);
-    try {
-      const r = await fetch(`/v1/autonomy/subagents/${encodeURIComponent(selected.agentId)}/message`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: kind === 'abort' ? 'Stopped from Live Office' : steerText.trim(),
-          kind,
-        }),
-      });
-      if (r.ok) {
-        setNotice(kind === 'abort' ? `Stopped ${selected.name}.` : `Sent live instruction to ${selected.name}.`);
-        setSteerText('');
-        setRefresh((n) => n + 1);
-      }
-    } finally {
-      setBusy(false);
-    }
+  function toggleAutonomy() {
+    if (!office) return;
+    const enabled = !office.autonomyEnabled;
+    return runOfficeAction('/v1/cognition/autonomy', { enabled },
+      enabled ? 'Autonomy resumed.' : 'Autonomy paused.', 'Could not change autonomy.');
   }
 
-  async function answerBlocked() {
-    if (!selected?.boardItemId || !answerText.trim() || busy) return;
-    setBusy(true);
-    try {
-      const r = await fetch(`/v1/autonomy/board/items/${encodeURIComponent(selected.boardItemId)}/move`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ move: 'answer', text: answerText.trim() }),
+  function submitTask(title: string, forBot: string) {
+    const clean = title.trim();
+    if (!clean) return;
+    return runOfficeAction('/v1/autonomy/board/items', { title: clean, brief: clean, for_bot: forBot, priority: 1 },
+      `Dispatched "${clean.slice(0, 56)}"${forBot ? ` to @${forBot}` : ''}.`, 'Could not queue task.', () => {
+        setQuickTaskText('');
+        setAssignText('');
+        setQuickTaskOpen(false);
       });
-      if (r.ok) {
-        setNotice(`Answered — ${selected.name} resumed immediately.`);
-        setAnswerText('');
-        setRefresh((n) => n + 1);
-      }
-    } finally {
-      setBusy(false);
-    }
+  }
+
+  function steerActive(kind: 'steer' | 'abort') {
+    if (!selected?.agentId) return;
+    const stop = kind === 'abort';
+    const message = stop ? 'Stopped from Live Office' : steerText.trim();
+    if (!message) return;
+    return runOfficeAction(`/v1/autonomy/subagents/${encodeURIComponent(selected.agentId)}/message`, { message, kind },
+      stop ? `Stop requested for ${selected.name}.` : `Sent live instruction to ${selected.name}.`,
+      stop ? `Could not stop ${selected.name}.` : `Could not steer ${selected.name}.`,
+      () => setSteerText((draft) => draft === steerText ? '' : draft), stop);
+  }
+
+  function answerBlocked() {
+    if (!selected?.boardItemId || !answerText.trim()) return;
+    return runOfficeAction(`/v1/autonomy/board/items/${encodeURIComponent(selected.boardItemId)}/move`,
+      { move: 'answer', text: answerText.trim() }, `Answer sent to ${selected.name}.`,
+      `Could not answer ${selected.name}.`, () => setAnswerText(''));
   }
 
   const curSys = sysmon?.current;
@@ -571,7 +550,7 @@ export function LiveOffice({
                   value={answerText}
                   onChange={(e) => setAnswerText(e.target.value)}
                 />
-                <button type="submit" className="lo-btn primary" disabled={busy || !answerText.trim()}>
+                <button type="submit" className="lo-btn primary" disabled={busy || stopping || !answerText.trim()}>
                   <Send size={13} aria-hidden="true" /> Answer
                 </button>
               </div>
@@ -594,13 +573,14 @@ export function LiveOffice({
                   value={steerText}
                   onChange={(e) => setSteerText(e.target.value)}
                 />
-                <button type="submit" className="lo-btn" disabled={busy || !steerText.trim()}>
+                <button type="submit" className="lo-btn" disabled={busy || stopping || !steerText.trim()}>
                   <Send size={13} aria-hidden="true" /> Steer
                 </button>
                 <button
                   type="button"
                   className="lo-btn danger"
                   aria-label={`Stop ${selected.name}`}
+                  disabled={stopping}
                   onClick={() => void steerActive('abort')}
                 >
                   <Square size={12} aria-hidden="true" />
@@ -625,7 +605,7 @@ export function LiveOffice({
                   value={assignText}
                   onChange={(e) => setAssignText(e.target.value)}
                 />
-                <button type="submit" className="lo-btn primary" disabled={busy || !assignText.trim()}>
+                <button type="submit" className="lo-btn primary" disabled={busy || stopping || !assignText.trim()}>
                   <Plus size={13} aria-hidden="true" /> Run
                 </button>
               </div>
@@ -739,7 +719,7 @@ export function LiveOffice({
                     <option value="off">Off</option>
                   </select>
                 </label>
-                <button type="button" className="lo-btn" disabled={busy || !office} onClick={() => void toggleAutonomy()}>
+                <button type="button" className="lo-btn" disabled={busy || stopping || !office} onClick={() => void toggleAutonomy()}>
                   {office?.autonomyEnabled
                     ? <><Pause size={13} aria-hidden="true" /> Pause autonomy</>
                     : <><Play size={13} aria-hidden="true" /> Resume autonomy</>}
@@ -791,7 +771,7 @@ export function LiveOffice({
                 </option>
               ))}
           </select>
-          <button type="submit" className="lo-btn primary" disabled={busy || !quickTaskText.trim()}>
+          <button type="submit" className="lo-btn primary" disabled={busy || stopping || !quickTaskText.trim()}>
             Dispatch
           </button>
           <button type="button" className="lo-icon-btn" aria-label="Close" onClick={() => setQuickTaskOpen(false)}>

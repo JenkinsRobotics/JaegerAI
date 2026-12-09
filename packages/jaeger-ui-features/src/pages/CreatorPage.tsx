@@ -26,16 +26,29 @@ const STAGES: Array<{ id: string; label: string }> = [
 
 const CHANNELS = ["YouTube", "X / Social", "Instagram", "TikTok", "Newsletter", "Multi-Platform"] as const;
 
+async function creatorRequest<T>(url: string, fallback: string, body?: object): Promise<T> {
+  const response = await fetch(url, body && {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || data?.ok !== true) {
+    throw new Error(data?.error || data?.reason || fallback);
+  }
+  return data as T;
+}
+
 export function CreatorPage({
   baseUrl,
   episodes,
   mediaArchive,
-  onEpisodesChange,
+  onEpisodeSaved,
 }: {
   baseUrl: string;
   episodes: YouTubeEpisode[];
   mediaArchive: MediaArchiveItem[];
-  onEpisodesChange: (next: YouTubeEpisode[]) => void;
+  onEpisodeSaved: (episode: YouTubeEpisode) => void;
 }) {
   const [subTab, setSubTab] = useState<"pipeline" | "outputs">("pipeline");
   const [title, setTitle] = useState("");
@@ -43,94 +56,84 @@ export function CreatorPage({
   const [topic, setTopic] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
 
-  const reloadEpisodes = async () => {
-    const r = await fetch(`${baseUrl}/v1/youtube/episodes`);
-    if (r.ok) {
-      const d = await r.json();
-      onEpisodesChange(d.episodes ?? []);
-    }
-  };
-
-  const createProject = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!title.trim() || busy) return;
+  async function act(action: () => Promise<void>) {
+    if (busy) return;
     setBusy(true);
     setNotice("");
+    setError("");
     try {
-      const r = await fetch(`${baseUrl}/v1/youtube/episodes`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title: title.trim(),
-          topic: `[${channel}] ${topic.trim()}`.trim(),
-          target_duration_s: 480,
-        }),
-      });
-      if (r.ok) {
-        setTitle("");
-        setTopic("");
-        setNotice(`Created "${title.trim()}" in Idea stage.`);
-        await reloadEpisodes();
-      }
+      await action();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Creator request failed. Try again.");
     } finally {
       setBusy(false);
     }
+  }
+
+  const createProject = (e: React.FormEvent) => {
+    e.preventDefault();
+    const projectTitle = title.trim();
+    if (!projectTitle) return;
+    void act(async () => {
+      const { episode } = await creatorRequest<{ episode?: YouTubeEpisode }>(
+        `${baseUrl}/v1/youtube/episodes`, "Gateway did not confirm the new project.",
+        { title: projectTitle, topic: `[${channel}] ${topic.trim()}`.trim(), target_duration_s: 480 },
+      );
+      if (!episode?.episode_id || episode.title !== projectTitle || episode.stage !== "idea") {
+        throw new Error("Gateway did not confirm the new project.");
+      }
+      onEpisodeSaved(episode);
+      setTitle(current => current === title ? "" : current);
+      setTopic(current => current === topic ? "" : current);
+      setNotice(`Created "${projectTitle}" in Idea stage.`);
+    });
   };
 
-  const advanceStage = async (ep: YouTubeEpisode, targetStage: string, approve = false) => {
-    setNotice("");
-    const r = await fetch(`${baseUrl}/v1/youtube/episodes/${encodeURIComponent(ep.episode_id)}/advance`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
+  const advanceStage = (ep: YouTubeEpisode, targetStage: string, approve = false) => act(async () => {
+    const { episode } = await creatorRequest<{ episode?: YouTubeEpisode }>(
+      `${baseUrl}/v1/youtube/episodes/${encodeURIComponent(ep.episode_id)}/advance`,
+      "Gateway did not confirm the project stage.",
+      {
         stage: targetStage,
         ...(approve ? { owner_approved: true, approval_note: "Approved in Creator Pipeline" } : {}),
-      }),
-    });
-    if (r.ok) {
-      await reloadEpisodes();
-      setNotice(
-        approve
-          ? `Approved "${ep.title}" — ready to publish.`
-          : `Moved "${ep.title}" to ${STAGES.find((s) => s.id === targetStage)?.label ?? targetStage}.`,
-      );
-    } else {
-      const d = await r.json().catch(() => ({}));
-      setNotice(d.reason || "Could not advance stage (owner approval required before Ready).");
+      },
+    );
+    if (episode?.episode_id !== ep.episode_id || episode.stage !== targetStage || (approve && episode.owner_approved !== true)) {
+      throw new Error("Gateway did not confirm the project stage.");
     }
-  };
+    onEpisodeSaved(episode);
+    setNotice(approve
+      ? `Approved "${ep.title}" — ready to publish.`
+      : `Moved "${ep.title}" to ${STAGES.find(s => s.id === targetStage)?.label ?? targetStage}.`);
+  });
 
-  const exportOtio = async (ep: YouTubeEpisode) => {
-    const r = await fetch(`${baseUrl}/v1/youtube/episodes/${encodeURIComponent(ep.episode_id)}/otio?fps=24`);
-    if (!r.ok) return;
-    const d = await r.json();
-    if (d.otio) {
-      const blob = new Blob([JSON.stringify(d.otio, null, 2)], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `${ep.episode_id}.otio`;
-      a.click();
-      URL.revokeObjectURL(url);
-      setNotice(`Exported ${ep.episode_id}.otio — ready to open in Aether Studio or DaVinci Resolve.`);
-    }
-  };
+  const exportOtio = (ep: YouTubeEpisode) => act(async () => {
+    const failure = "Gateway did not return a handoff timeline.";
+    const { otio } = await creatorRequest<{ otio?: object }>(
+      `${baseUrl}/v1/youtube/episodes/${encodeURIComponent(ep.episode_id)}/otio?fps=24`, failure,
+    );
+    if (!otio || typeof otio !== "object") throw new Error(failure);
+    const blob = new Blob([JSON.stringify(otio, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${ep.episode_id}.otio`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setNotice(`Exported ${ep.episode_id}.otio — ready to open in Aether Studio or DaVinci Resolve.`);
+  });
 
-  const linkToWorkGoal = async (ep: YouTubeEpisode) => {
-    const r = await fetch(`${baseUrl}/v1/memory/goals`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        domain: "youtube",
-        title: `Publish: ${ep.title}`,
-        priority: 1,
-      }),
-    });
-    if (r.ok) {
-      setNotice(`Linked "${ep.title}" as an active goal in your Work tab.`);
-    }
-  };
+  const linkToWorkGoal = (ep: YouTubeEpisode) => act(async () => {
+    const goalTitle = `Publish: ${ep.title}`;
+    const failure = "Gateway did not confirm the Work goal.";
+    const { goal } = await creatorRequest<{ goal?: { goal_id: string; title: string } }>(
+      `${baseUrl}/v1/memory/goals`, failure, { domain: "youtube", title: goalTitle, priority: 1 },
+    );
+    if (!goal?.goal_id || goal.title !== goalTitle) throw new Error(failure);
+    setNotice(`Linked "${ep.title}" as an active goal in your Work tab.`);
+  });
 
   const inProgressCount = episodes.filter((e) => e.stage !== "ready_to_publish").length;
   const approvedCount = episodes.filter((e) => e.owner_approved).length;
@@ -191,9 +194,9 @@ export function CreatorPage({
         </div>
       </SectionCard>
 
-      {notice && (
-        <div className="jg-card jg-glass-card" style={{ padding: "10px 14px" }}>
-          <span className="jg-muted">{notice}</span>
+      {(notice || error) && (
+        <div className="jg-card jg-glass-card" role={error ? "alert" : "status"} style={{ padding: "10px 14px" }}>
+          <span className="jg-muted">{error || notice}</span>
         </div>
       )}
 
@@ -233,7 +236,7 @@ export function CreatorPage({
           title="Content Pipeline"
           subtitle="Add a video, post, or series concept. Link directly to your Work tab goals and export .otio timelines when handing off to edit."
         >
-          <form className="jg-inline-form" onSubmit={(e) => void createProject(e)} style={{ flexWrap: "wrap" }}>
+          <form className="jg-inline-form" onSubmit={createProject} style={{ flexWrap: "wrap" }}>
             <input
               className="jg-input"
               value={title}
@@ -290,14 +293,15 @@ export function CreatorPage({
                           className="jg-input"
                           style={{ width: "auto", padding: "4px 8px", fontSize: 12 }}
                           value={ep.stage}
+                          disabled={busy}
                           aria-label={`Stage for ${ep.title}`}
                           onChange={(e) => {
                             const next = e.target.value;
-                            void advanceStage(ep, next, next === "ready_to_publish");
+                            void advanceStage(ep, next);
                           }}
                         >
                           {STAGES.map((s) => (
-                            <option key={s.id} value={s.id}>
+                            <option key={s.id} value={s.id} disabled={s.id === "ready_to_publish" && !ep.owner_approved}>
                               {s.label}
                             </option>
                           ))}
@@ -305,6 +309,7 @@ export function CreatorPage({
                         <button
                           type="button"
                           className="jg-btn-ghost"
+                          disabled={busy}
                           onClick={() => void linkToWorkGoal(ep)}
                         >
                           <Target size={13} aria-hidden="true" />
@@ -313,6 +318,7 @@ export function CreatorPage({
                         <button
                           type="button"
                           className="jg-btn-ghost"
+                          disabled={busy}
                           onClick={() => void exportOtio(ep)}
                         >
                           <Download size={13} aria-hidden="true" />
@@ -322,6 +328,7 @@ export function CreatorPage({
                           <button
                             type="button"
                             className="jg-btn"
+                            disabled={busy}
                             onClick={() => void advanceStage(ep, "ready_to_publish", true)}
                           >
                             Approve to Publish

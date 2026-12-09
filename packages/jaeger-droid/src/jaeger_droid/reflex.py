@@ -25,16 +25,18 @@ class DroidReflexController:
         sleep_fn: Callable[[], Any],
         on_event: Callable[[str, Mapping[str, Any]], None] | None = None,
         auto_park_enabled: bool = True,
-        idle_park_s: float = 600.0,
+        idle_park_s: float = 1800.0,
         check_interval_s: float = 15.0,
+        is_busy: Callable[[], bool] | None = None,
     ) -> None:
         self._is_awake = is_awake
         self._is_estop = is_estop
         self._sleep_fn = sleep_fn
         self._on_event = on_event
+        self._is_busy = is_busy
         self._lock = threading.RLock()
         self._auto_park_enabled = bool(auto_park_enabled)
-        self._idle_park_s = max(30.0, min(float(idle_park_s), 3600.0))
+        self._idle_park_s = max(30.0, min(float(idle_park_s), 86400.0))
         self._check_interval_s = max(1.0, float(check_interval_s))
         self._last_interaction_at = time.time()
         self._last_interaction_reason = "init"
@@ -58,7 +60,7 @@ class DroidReflexController:
             if auto_park_enabled is not None:
                 self._auto_park_enabled = bool(auto_park_enabled)
             if idle_park_s is not None:
-                self._idle_park_s = max(30.0, min(float(idle_park_s), 3600.0))
+                self._idle_park_s = max(30.0, min(float(idle_park_s), 86400.0))
         return self.status()
 
     def status(self, *, now: float | None = None) -> dict[str, Any]:
@@ -84,6 +86,13 @@ class DroidReflexController:
             return {"acted": False, "reason": "estop"}
         if not self._is_awake():
             return {"acted": False, "reason": "already_asleep"}
+        if self._is_busy is not None:
+            try:
+                if self._is_busy():
+                    self.touch("active_session", now=ts)
+                    return {"acted": False, "reason": "active_session"}
+            except Exception:  # noqa: BLE001
+                pass
         with self._lock:
             enabled = self._auto_park_enabled
             threshold = self._idle_park_s

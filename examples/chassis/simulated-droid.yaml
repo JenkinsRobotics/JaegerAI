@@ -1,0 +1,65 @@
+# Example Droid OS Chassis Profile — 100% Simulated CI / Bench Profile
+# Enables full offline & headless acceptance testing without physical hardware.
+
+profile_name: simulated-droid
+node_id: droid-sim-001
+chassis_class: simulated_cart
+ptz_enabled: true
+bust_passive_shell: false
+mobility_enabled: true
+
+capture:
+  default_enabled: false
+  disable_firmware_auto_tracking: true
+  max_ring_frames: 6
+  max_ring_mb: 24
+
+safety:
+  estop_lock_file: estop.lock
+  receipt_log_file: actuator_receipts.jsonl
+  watchdog_timeout_ms: 250
+  require_explicit_arm: true
+
+power:
+  driver: simulated
+  usable_wh: 1000.0
+  low_power_pct: 20
+  critical_shutdown_pct: 10
+
+devices:
+  - device_id: primary_camera
+    kind: camera
+    driver: simulated_camera
+    label: Simulated RGB Camera
+    simulated: true
+    capabilities: [capture, stream, vision]
+
+  - device_id: primary_audio
+    kind: audio
+    driver: simulated_audio
+    label: Simulated Full-Duplex Audio
+    simulated: true
+    capabilities: [audio_in, audio_out, barge_in_cancel]
+
+  - device_id: head_ptz
+    kind: ptz
+    driver: simulated_ptz
+    label: Simulated Head Gimbal
+    simulated: true
+    requires_arm: true
+    capabilities: [look_at, center]
+    limits:
+      pan_deg: [-145.0, 145.0]
+      tilt_deg: [-90.0, 90.0]
+
+  - device_id: expressive_bust
+    kind: bust
+    driver: simulated_bust
+    label: Simulated Expressive Bust
+    simulated: true
+    requires_arm: true
+    capabilities: [head_move, expression, lip_sync, led]
+    limits:
+      pan_deg: [-60.0, 60.0]
+      tilt_deg: [-30.0, 30.0]
+      jaw: [0.0, 1.0]

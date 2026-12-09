@@ -1,5 +1,5 @@
 /** Keep unsaved workspace edits when changing sections or reloading this window. */
-export type OpenFile = {path: string; text: string; cut: boolean; revision: string | null};
+export type OpenFile = {path: string; text: string; cut: boolean; revision: string | null; read_only?: boolean};
 type Draft = {open: OpenFile; name: string; text: string};
 const KEY = 'agent-workspace-file-draft';
 export function readWorkspaceDraft(): Draft | null {

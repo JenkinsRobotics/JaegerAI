@@ -14,6 +14,7 @@ from .inspectors import (
     BoundaryAndSecretsInspector,
     ControlPlaneInspector,
     DestructiveAndEvasionInspector,
+    HardwareSafetyInspector,
     PermissionRules,
     PrecedenceAndAutonomyInspector,
     ToolInspector,
@@ -45,6 +46,7 @@ class PolicyEngine:
         self._pre_hook = pre_hook
         self._safety_inspectors: tuple[ToolInspector, ...] = (
             ActorTrustInspector(),
+            HardwareSafetyInspector(),
             BoundaryAndSecretsInspector(
                 extra_denied_paths=extra_denied_paths,
                 read_allowed_roots=read_allowed_roots,

@@ -35,6 +35,7 @@ export function GatewayMcpAddons() {
   const [presets, setPresets] = useState<McpPreset[]>([]);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
+  const [authorizationUrl, setAuthorizationUrl] = useState('');
   const [showCustom, setShowCustom] = useState(false);
   const [name, setName] = useState('');
   const [transport, setTransport] = useState<'streamable_http' | 'stdio' | 'sse'>('streamable_http');
@@ -43,6 +44,26 @@ export function GatewayMcpAddons() {
   const [argsText, setArgsText] = useState('');
   const [bearerToken, setBearerToken] = useState('');
   const [oauthScope, setOauthScope] = useState('');
+
+  const confirmServers = (items: McpServer[] | undefined, target?: { name: string; present: boolean }) => {
+    if (!Array.isArray(items) || !items.every(server => typeof server?.name === 'string') ||
+        (target && items.some(server => server.name === target.name) !== target.present)) {
+      throw new Error('Gateway did not confirm the MCP add-on change.');
+    }
+    setServers(items);
+    return items;
+  };
+
+  const finishCustom = () => {
+    setName('');
+    setTransport('streamable_http');
+    setUrl('');
+    setCommand('');
+    setArgsText('');
+    setBearerToken('');
+    setOauthScope('');
+    setShowCustom(false);
+  };
 
   const load = useCallback(async () => {
     try {
@@ -67,7 +88,7 @@ export function GatewayMcpAddons() {
       if (!res.ok || data.ok === false) {
         setNotice(data.error || `Reload failed (HTTP ${res.status}).`);
       } else {
-        if (Array.isArray(data.servers)) setServers(data.servers);
+        confirmServers(data.servers);
         setNotice('MCP add-ons reloaded from ~/.jaeger/mcp_servers.json.');
       }
     } catch (e) {
@@ -90,8 +111,11 @@ export function GatewayMcpAddons() {
       if (!res.ok || data.ok === false) {
         setNotice(data.error || `Could not install preset ${presetId}.`);
       } else {
-        if (Array.isArray(data.servers)) setServers(data.servers);
-        setNotice(`Installed and connected MCP add-on "${presetId}".`);
+        const confirmed = confirmServers(data.servers, { name: presetId, present: true });
+        const connected = confirmed.find(server => server.name === presetId)?.connected === true;
+        setNotice(connected
+          ? `Installed and connected MCP add-on "${presetId}".`
+          : `Installed MCP add-on "${presetId}". Connection is unavailable.`);
       }
     } catch (e) {
       setNotice((e as Error).message || 'Could not install preset.');
@@ -102,12 +126,13 @@ export function GatewayMcpAddons() {
 
   const saveCustom = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    const cleanName = name.trim();
+    if (busy || !cleanName) return;
     setBusy(true);
     setNotice('');
     try {
       const body: Record<string, unknown> = {
-        name: name.trim(),
+        name: cleanName,
         transport,
         connect: true,
       };
@@ -127,14 +152,9 @@ export function GatewayMcpAddons() {
       if (!res.ok || data.ok === false) {
         setNotice(data.error || `Could not save add-on (HTTP ${res.status}).`);
       } else {
-        if (Array.isArray(data.servers)) setServers(data.servers);
-        setNotice(`Saved MCP add-on "${name.trim()}".`);
-        setName('');
-        setUrl('');
-        setCommand('');
-        setArgsText('');
-        setBearerToken('');
-        setShowCustom(false);
+        confirmServers(data.servers, { name: cleanName, present: true });
+        setNotice(`Saved MCP add-on "${cleanName}".`);
+        finishCustom();
       }
     } catch (err) {
       setNotice((err as Error).message || 'Could not save add-on.');
@@ -143,7 +163,7 @@ export function GatewayMcpAddons() {
     }
   };
 
-  const startOAuth = async (srvName: string, srvUrl: string, scopeStr = '') => {
+  const startOAuth = async (srvName: string, srvUrl: string, scopeStr = '', onConnected?: () => void) => {
     const cleanName = srvName.trim();
     const cleanUrl = srvUrl.trim();
     if (!cleanName || !cleanUrl) {
@@ -151,6 +171,7 @@ export function GatewayMcpAddons() {
       return;
     }
     setBusy(true);
+    setAuthorizationUrl('');
     setNotice(`Starting OAuth 2.1 PKCE handshake for "${cleanName}"…`);
     try {
       const res = await fetch('/v1/mcp/oauth/start', {
@@ -162,24 +183,33 @@ export function GatewayMcpAddons() {
         ok?: boolean;
         flow_id?: string;
         authorization_url?: string;
+        browser_opened?: boolean;
         error?: string;
       };
       if (!res.ok || data.ok === false || !data.flow_id) {
         setNotice(data.error || `OAuth start failed (HTTP ${res.status}).`);
         return;
       }
-      setNotice(`Browser authorization opened for "${cleanName}". Approve access in your browser to finish connecting.`);
+      const fallbackUrl = data.browser_opened === false && /^https?:\/\//i.test(data.authorization_url ?? '')
+        ? data.authorization_url : undefined;
+      setAuthorizationUrl(fallbackUrl ?? '');
+      setNotice(data.browser_opened === false
+        ? `Could not open browser authorization for "${cleanName}".`
+        : `Browser authorization opened for "${cleanName}". Approve access in your browser to finish connecting.`);
       const flowId = data.flow_id;
-      for (let i = 0; i < 60; i++) {
+      // Give the Gateway's five-minute authorization window time to expire.
+      for (let i = 0; i < 151; i++) {
         await new Promise((r) => setTimeout(r, 2000));
-        const st = await api<{ flow?: { status?: string; error?: string }; servers?: McpServer[] }>(
+        const st = await api<{ ok?: boolean; flow?: { status?: string; error?: string }; servers?: McpServer[] }>(
           `/v1/mcp/oauth/status?flow_id=${encodeURIComponent(flowId)}`,
         ).catch(() => null);
         const status = st?.flow?.status;
         if (status === 'completed') {
-          if (Array.isArray(st?.servers)) setServers(st.servers);
-          setNotice(`OAuth connected "${cleanName}" with automatic token refresh.`);
-          setShowCustom(false);
+          const confirmed = confirmServers(st?.ok === false ? undefined : st?.servers, { name: cleanName, present: true });
+          const connected = confirmed.find(server => server.name === cleanName)?.connected === true;
+          setNotice(connected ? `OAuth connected "${cleanName}" with automatic token refresh.`
+            : `Authorized "${cleanName}" with OAuth. Connection is unavailable.`);
+          onConnected?.();
           return;
         }
         if (status === 'error' || status === 'expired') {
@@ -187,9 +217,11 @@ export function GatewayMcpAddons() {
           return;
         }
       }
+      setNotice(`OAuth authorization timed out for "${cleanName}". Try connecting again.`);
     } catch (e) {
       setNotice((e as Error).message || 'OAuth start failed.');
     } finally {
+      setAuthorizationUrl('');
       setBusy(false);
     }
   };
@@ -207,8 +239,10 @@ export function GatewayMcpAddons() {
       if (!res.ok || data.ok === false) {
         setNotice(data.error || `OAuth refresh failed for "${srvName}".`);
       } else {
-        if (Array.isArray(data.servers)) setServers(data.servers);
-        setNotice(`Refreshed OAuth token and reconnected "${srvName}".`);
+        const confirmed = confirmServers(data.servers, { name: srvName, present: true });
+        const connected = confirmed.find(server => server.name === srvName)?.connected === true;
+        setNotice(connected ? `Refreshed OAuth token and reconnected "${srvName}".`
+          : `Refreshed OAuth token for "${srvName}". Connection is unavailable.`);
       }
     } catch (e) {
       setNotice((e as Error).message || 'OAuth refresh failed.');
@@ -229,7 +263,7 @@ export function GatewayMcpAddons() {
       if (!res.ok || data.ok === false) {
         setNotice(data.error || `Could not remove ${srvName}.`);
       } else {
-        if (Array.isArray(data.servers)) setServers(data.servers);
+        confirmServers(data.servers, { name: srvName, present: false });
         setNotice(`Removed MCP add-on "${srvName}".`);
       }
     } catch (e) {
@@ -277,6 +311,7 @@ export function GatewayMcpAddons() {
           {notice}
         </p>
       )}
+      {authorizationUrl && <a href={authorizationUrl} target="_blank" rel="noreferrer">Open authorization in a new tab</a>}
 
       {showCustom && (
         <form
@@ -337,7 +372,7 @@ export function GatewayMcpAddons() {
               Save &amp; connect add-on
             </button>
             {transport !== 'stdio' && (
-              <button type="button" disabled={busy || !name.trim() || !url.trim()} onClick={() => void startOAuth(name, url, oauthScope)}>
+              <button type="button" disabled={busy || !name.trim() || !url.trim()} onClick={() => void startOAuth(name, url, oauthScope, finishCustom)}>
                 Connect with OAuth
               </button>
             )}

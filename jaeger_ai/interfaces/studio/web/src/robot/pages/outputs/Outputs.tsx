@@ -59,8 +59,16 @@ export function Outputs({ go }: { go: (id: string) => void }) {
   const flip = (o: Output, on: boolean) => {
     const display = displays.find(d => d.id === o.id);
     if (display) void run(async () => { await (on ? popOut(display) : closeWindow(display.id)); setOpen(await openWindows()); });
-    else if (o.type === 'speaker') void saveVoice({ speak_replies: on });
-    else if (o.type === 'microphone') void saveVoice(on ? { enabled: true, microphone_enabled: true } : { microphone_enabled: false });
+    else if (o.type === 'speaker') {
+      // Starting the shared pipeline must not resume a previously configured microphone.
+      void saveVoice(on && voice?.enabled === false
+        ? { enabled: true, speak_replies: true, microphone_enabled: false }
+        : { speak_replies: on });
+    } else if (o.type === 'microphone') {
+      void saveVoice(on && voice?.enabled === false
+        ? { enabled: true, microphone_enabled: true, speak_replies: false }
+        : { microphone_enabled: on });
+    }
   };
   const create = () => { const next = added(displays, 512); keep(next); setChosen(next[next.length - 1].id); setDetails(true); localStorage.setItem('outputs-details', '1'); setFind(''); setKind(k => (k === 'sound' ? 'all' : k)); };
   const remove = (d: VirtualDisplay) => { void run(async () => { setStartupIds(await setStartup(d, false)); await closeWindow(d.id); keep(displays.filter(r => r.id !== d.id)); setChosen(''); }); };

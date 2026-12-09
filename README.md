@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.0.8-0A84FF?style=for-the-badge" alt="Version 1.0.8">
+  <img src="https://img.shields.io/badge/version-1.0.9-0A84FF?style=for-the-badge" alt="Version 1.0.9">
   <img src="https://img.shields.io/badge/license-Apache--2.0-2EA44F?style=for-the-badge" alt="Apache-2.0">
   <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-5B8DEF?style=for-the-badge" alt="macOS | Linux | Windows">
   <img src="https://img.shields.io/badge/python-3.11--3.12-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.11-3.12">
@@ -15,16 +15,18 @@
 
 ---
 
-## Version 1.0.8
+## Version 1.0.9
 
-Jaeger AI 1.0.8 pairs the Studio 1.6.1 shell and unified Live Office with full
-donor-ecosystem agent parity: cache-stable prompt caching (Anthropic
-`cache_control` + OpenAI `prompt_cache_key`), LLM-backed `ContextGuard`
-compaction, auto-loaded workspace `AGENTS.md`/`JAEGER.md`/`CLAUDE.md` rules,
-`@file` mentions, shadow-git turn checkpoints with `/diff`, `/rewind`, `/fork`,
-`/compress`, `/export`, and per-session `/plan`/`/build` modes, user lifecycle
-shell hooks, glob deny rules, native MCP OAuth 2.1 + Resources/Prompts/Pagination,
-and isolated Coder git worktrees verified across macOS, Linux, and Windows.
+Jaeger AI 1.0.9 extends JaegerAI into **Droid OS** — a chassis-independent,
+fail-closed robotics & embodied-AI runtime spanning all 30 standalone Python
+packages and 6 React UI packages: durable disk-persisted E-Stop + out-of-band
+`SafetySupervisorDaemon` (250 ms dead-man watchdog, `boot_id`/`arm_epoch`
+fencing), `ChassisProfile` + `DeviceRegistry`, single-owner `SharedCameraHub`
+and governed `LiveVisionReasoner`, Gateway-owned `HeadlessVoiceService`,
+honest `PowerManager` load shedding, Reachy-inspired `LayeredMotionBlender` +
+`SoundDoATracker` + `AnimatronicBustDriver`, REP-103 `SpatialWorldStore`,
+sub-20 ms reflexive `MobilityController`, optional `ROS2ZenohBridge`,
+multi-node `HiveMeshNode`, native authenticated `/v1/ws`, and `./jaeger droid sim`.
 See the [Studio architecture & launch notes](jaeger_ai/interfaces/studio/README.md),
 [CHANGELOG](CHANGELOG.md), and [autonomy roadmap](docs/autonomy-roadmap.md).
 
@@ -62,7 +64,7 @@ Choose the track that fits you best:
 
 **Jaeger Core** is the lightweight, portable edition. It gives you the full Gateway, chat, memory, model manager, and WebUI with **no Node.js, MLX, or native Mac tooling required** (only Python 3.11 or 3.12).
 
-1. Download **`jaeger-core-1.0.8.zip`** from [GitHub Releases](https://github.com/JenkinsRobotics/JaegerAI/releases/latest) and extract it.
+1. Download **`jaeger-core-1.0.9.zip`** from [GitHub Releases](https://github.com/JenkinsRobotics/JaegerAI/releases/latest) and extract it.
 2. Run the one-line installer for your system:
 
 | Platform | Install Command |

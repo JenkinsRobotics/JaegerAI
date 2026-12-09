@@ -59,6 +59,14 @@ type DeckStateResponse = {
   };
 };
 
+const BRIGHTNESS_CONTROLS = [
+  { key: 'awake_brightness', label: 'Awake Cockpit Brightness', min: 10, max: 100, fallback: 90 },
+  { key: 'idle_brightness', label: 'Daytime Standby Brightness', min: 5, max: 100, fallback: 55 },
+  { key: 'quiet_brightness', label: 'Night / Quiet-Hours Brightness', min: 0, max: 50, fallback: 8 },
+] as const;
+type BrightnessField = (typeof BRIGHTNESS_CONTROLS)[number]['key'];
+const rangeKeys = new Set(['ArrowLeft', 'ArrowRight', 'ArrowDown', 'ArrowUp', 'Home', 'End', 'PageUp', 'PageDown']);
+
 const INTERVAL_OPTIONS = [
   { value: 30, label: '30 seconds' },
   { value: 120, label: '2 minutes' },
@@ -110,14 +118,17 @@ export function StreamDeckSettings() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const writing = useRef(false);
+  const refreshSequence = useRef(0);
 
-  const [awakeBright, setAwakeBright] = useState(90);
-  const [idleBright, setIdleBright] = useState(55);
-  const [quietBright, setQuietBright] = useState(8);
-  const [quietStart, setQuietStart] = useState(22);
-  const [quietEnd, setQuietEnd] = useState(6);
+  const [brightnessDraft, setBrightnessDraft] = useState<Partial<Record<BrightnessField, number>>>({});
+  const [quietStartDraft, setQuietStartDraft] = useState<number | null>(null);
+  const [quietEndDraft, setQuietEndDraft] = useState<number | null>(null);
+  const quietStart = quietStartDraft ?? deck?.quiet_window?.start_hour ?? 22;
+  const quietEnd = quietEndDraft ?? deck?.quiet_window?.end_hour ?? 6;
 
   const refresh = useCallback(async () => {
+    const sequence = ++refreshSequence.current;
     try {
       const [sRes, wRes] = await Promise.all([
         fetch('/api/deck/state', { cache: 'no-store' }),
@@ -125,38 +136,44 @@ export function StreamDeckSettings() {
       ]);
       if (sRes.ok) {
         const data: DeckStateResponse = await sRes.json();
-        setDeck(data);
-        const cfg = data.native_deck?.settings;
-        if (cfg) {
-          setAwakeBright(cfg.awake_brightness ?? 90);
-          setIdleBright(cfg.idle_brightness ?? 55);
-          setQuietBright(cfg.quiet_brightness ?? 8);
-        }
-        if (data.quiet_window) {
-          setQuietStart(data.quiet_window.start_hour ?? 22);
-          setQuietEnd(data.quiet_window.end_hour ?? 6);
-        }
+        if (sequence === refreshSequence.current) setDeck(data);
       }
       if (wRes.ok) {
         const wj = await wRes.json();
-        setWallpapers(Array.isArray(wj.wallpapers) ? wj.wallpapers : []);
+        if (sequence === refreshSequence.current) setWallpapers(Array.isArray(wj.wallpapers) ? wj.wallpapers : []);
       }
     } catch {
-      setNotice('Droid bridge offline — open Jaeger AI.app to manage Stream Deck.');
+      if (sequence === refreshSequence.current) setNotice('Droid bridge offline — open Jaeger AI.app to manage Stream Deck.');
     }
   }, []);
 
   useEffect(() => {
     void refresh();
     const id = window.setInterval(() => {
-      void refresh();
+      if (!writing.current) void refresh();
     }, 4000);
-    return () => window.clearInterval(id);
+    return () => {
+      window.clearInterval(id);
+      refreshSequence.current++;
+    };
   }, [refresh]);
 
-  const saveSettings = async (patch: Record<string, unknown>, message?: string) => {
+  const beginWrite = () => {
+    if (writing.current) return false;
+    writing.current = true;
+    refreshSequence.current++;
     setBusy(true);
     setNotice('');
+    return true;
+  };
+
+  const finishWrite = () => {
+    writing.current = false;
+    setBusy(false);
+  };
+
+  const saveSettings = async (patch: Record<string, unknown>, message?: string) => {
+    if (!beginWrite()) return false;
     try {
       const res = await fetch('/api/deck/settings', {
         method: 'POST',
@@ -164,22 +181,26 @@ export function StreamDeckSettings() {
         body: JSON.stringify(patch),
       });
       const data = await res.json().catch(() => ({ ok: false }));
-      if (!res.ok || data.ok === false) {
+      if (!res.ok || data.ok !== true) {
         setNotice(String(data.error || 'Could not update Stream Deck settings'));
-      } else if (message) {
-        setNotice(message);
+        return false;
       }
       await refresh();
+      if (message) setNotice(message);
+      return true;
+    } catch {
+      setNotice('Could not update Stream Deck settings. Try again.');
+      return false;
     } finally {
-      setBusy(false);
+      finishWrite();
     }
   };
 
   const handleFileUpload = async (files: FileList | null) => {
-    if (!files || files.length === 0) return;
-    setBusy(true);
-    setNotice('');
+    if (!files || files.length === 0 || !beginWrite()) return;
     try {
+      let saved = 0;
+      let failure = '';
       for (const file of Array.from(files)) {
         const dataUrl = await new Promise<string>((resolve, reject) => {
           const reader = new FileReader();
@@ -197,24 +218,24 @@ export function StreamDeckSettings() {
           }),
         });
         const data = await res.json().catch(() => ({ ok: false }));
-        if (!res.ok || data.ok === false) {
-          setNotice(String(data.error || `Upload failed for ${file.name}`));
+        if (!res.ok || data.ok !== true) {
+          failure = String(data.error || `Upload failed for ${file.name}`);
           break;
         }
+        saved++;
       }
-      setNotice('Photo saved locally to ~/.jaeger/deck-wallpapers/ and synced to Stream Deck.');
-      await refresh();
+      if (saved) await refresh();
+      setNotice(failure || (saved === 1 ? 'Photo saved locally.' : `${saved} photos saved locally.`));
     } catch (err) {
       setNotice(err instanceof Error ? err.message : String(err));
     } finally {
-      setBusy(false);
+      finishWrite();
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
 
   const deletePhoto = async (name: string) => {
-    setBusy(true);
-    setNotice('');
+    if (!beginWrite()) return;
     try {
       const res = await fetch('/api/deck/wallpapers/delete', {
         method: 'POST',
@@ -222,14 +243,16 @@ export function StreamDeckSettings() {
         body: JSON.stringify({ name }),
       });
       const data = await res.json().catch(() => ({ ok: false }));
-      if (!res.ok || data.ok === false) {
+      if (!res.ok || data.ok !== true) {
         setNotice(String(data.error || 'Delete failed'));
       } else {
         setNotice(`Removed ${name}`);
       }
       await refresh();
+    } catch {
+      setNotice(`Could not remove ${name}. Try again.`);
     } finally {
-      setBusy(false);
+      finishWrite();
     }
   };
 
@@ -245,8 +268,7 @@ export function StreamDeckSettings() {
     const cur = [...(deck?.native_deck?.settings?.key_layout || deck?.native_deck?.default_key_layout || [])];
     if (cur.length !== 15) return;
     cur[keyIndex] = actionId;
-    await saveSettings({ key_layout: cur }, `Updated key ${keyIndex + 1} → ${actionId}`);
-    setSelectedKey(null);
+    if (await saveSettings({ key_layout: cur }, `Updated key ${keyIndex + 1} → ${actionId}`)) setSelectedKey(null);
   };
 
   const nd = deck?.native_deck;
@@ -257,6 +279,15 @@ export function StreamDeckSettings() {
   const standbyMode = cfg?.standby_mode || 'photo';
   const wallpaperMode = deck?.deck_wallpaper_mode || cfg?.wallpaper_mode || 'auto';
   const activeWallpaper = wallpapers.find(w => w.active) || wallpapers[0] || null;
+  const showStandbyWallpaper = standbyMode !== 'black' &&
+    (deck?.deck_wallpaper_visible ?? (wallpaperMode === 'on' || (wallpaperMode === 'auto' && !deck?.quiet_hours)));
+
+  const commitBrightness = async (key: BrightnessField, value: number) => {
+    const saved = cfg?.[key] ?? BRIGHTNESS_CONTROLS.find(control => control.key === key)?.fallback;
+    if (value === saved || await saveSettings({ [key]: value })) {
+      setBrightnessDraft(current => ({ ...current, [key]: undefined }));
+    }
+  };
 
   const groupedCatalog = catalog.reduce<Record<string, KeyActionSpec[]>>((acc, item) => {
     (acc[item.group] ||= []).push(item);
@@ -270,6 +301,7 @@ export function StreamDeckSettings() {
     >
       {notice ? (
         <div
+          role="status"
           style={{
             padding: '10px 14px',
             borderRadius: 10,
@@ -316,13 +348,14 @@ export function StreamDeckSettings() {
           <div>
             <h2 style={{ margin: 0 }}>Live 5×3 Key Map</h2>
             <p style={{ margin: '4px 0 0' }}>
-              Click any key in Awake mode to reassign it. Center key 8 stays your WAKE / Core iris in Standby.
+              Select a key in Awake mode to reassign it. Standby shows the configured Wake keys and any latched E-Stop.
             </p>
           </div>
           <div style={{ display: 'flex', gap: 8 }}>
             <button
               type="button"
               disabled={busy}
+              aria-pressed={previewMode === 'awake'}
               onClick={() => setPreviewMode('awake')}
               style={{ opacity: previewMode === 'awake' ? 1 : 0.6 }}
             >
@@ -331,7 +364,8 @@ export function StreamDeckSettings() {
             <button
               type="button"
               disabled={busy}
-              onClick={() => setPreviewMode('standby')}
+              aria-pressed={previewMode === 'standby'}
+              onClick={() => { setPreviewMode('standby'); setSelectedKey(null); }}
               style={{ opacity: previewMode === 'standby' ? 1 : 0.6 }}
             >
               Standby Preview
@@ -360,7 +394,7 @@ export function StreamDeckSettings() {
             overflow: 'hidden',
           }}
         >
-          {previewMode === 'standby' && standbyMode !== 'black' && activeWallpaper ? (
+          {previewMode === 'standby' && showStandbyWallpaper && activeWallpaper ? (
             <img
               src={`/api${activeWallpaper.url}`}
               alt="Standby wallpaper preview"
@@ -380,13 +414,19 @@ export function StreamDeckSettings() {
           {Array.from({ length: 15 }, (_, idx) => {
             const actId = keyLayout[idx] || 'none';
             const meta = shortKeyLabel(actId, catalog);
-            const isCenterWake = actId === 'droid.wake_ritual';
+            const isWake = actId === 'droid.wake_ritual';
+            const latchedStop = previewMode === 'standby' && actId === 'estop.toggle' && deck?.estop_latched;
             const isSelected = selectedKey === idx;
-            const standbyBlank = previewMode === 'standby' && !isCenterWake;
+            const standbyBlank = previewMode === 'standby' && !isWake && !latchedStop;
+            const actionLabel = catalog.find(action => action.id === actId)?.label || [meta.top, meta.main].filter(Boolean).join(' ');
+            const keyLabel = standbyBlank ? 'Inactive in standby' : latchedStop ? 'Emergency stop latched' : actionLabel;
             return (
               <button
                 key={idx}
                 type="button"
+                disabled={busy || previewMode === 'standby' || keyLayout.length !== 15}
+                aria-label={`Key ${idx + 1}: ${keyLabel}`}
+                aria-pressed={isSelected}
                 onClick={() => setSelectedKey(isSelected ? null : idx)}
                 style={{
                   position: 'relative',
@@ -396,7 +436,7 @@ export function StreamDeckSettings() {
                     ? '2px solid #38bdf8'
                     : `1.5px solid ${standbyBlank ? 'rgba(255,255,255,0.16)' : meta.color}`,
                   background: standbyBlank
-                    ? (standbyMode === 'black' ? '#04060a' : 'rgba(6,10,16,0.34)')
+                    ? (showStandbyWallpaper && activeWallpaper ? 'rgba(6,10,16,0.34)' : '#04060a')
                     : 'rgba(13,20,32,0.92)',
                   color: '#f8fafc',
                   display: 'flex',
@@ -404,7 +444,7 @@ export function StreamDeckSettings() {
                   alignItems: 'center',
                   justifyContent: 'center',
                   gap: 3,
-                  cursor: 'pointer',
+                    cursor: previewMode === 'awake' && !busy ? 'pointer' : 'default',
                   padding: 6,
                 }}
                 title={`Key ${idx + 1}: ${actId}`}
@@ -412,7 +452,7 @@ export function StreamDeckSettings() {
                 <span style={{ position: 'absolute', top: 4, left: 6, fontSize: 9, color: '#cbd5e1' }}>{idx + 1}</span>
                 {standbyBlank ? (
                   <span style={{ fontSize: 10, color: '#cbd5e1' }}>
-                    {standbyMode === 'black' ? 'OFF' : 'PHOTO'}
+                    {showStandbyWallpaper && activeWallpaper ? 'PHOTO' : 'OFF'}
                   </span>
                 ) : (
                   <>
@@ -420,7 +460,7 @@ export function StreamDeckSettings() {
                       {meta.top}
                     </span>
                     <span style={{ fontSize: 12, fontWeight: 700 }}>
-                      {isCenterWake && previewMode === 'standby' ? 'WAKE' : meta.main}
+                      {isWake && previewMode === 'standby' ? 'WAKE' : latchedStop ? 'LATCHED' : meta.main}
                     </span>
                   </>
                 )}
@@ -457,6 +497,7 @@ export function StreamDeckSettings() {
                         key={item.id}
                         type="button"
                         disabled={busy}
+                        aria-pressed={active}
                         onClick={() => void setKeyAction(selectedKey, item.id)}
                         title={item.hint}
                         style={{
@@ -509,6 +550,7 @@ export function StreamDeckSettings() {
                 key={mode}
                 type="button"
                 disabled={busy}
+                aria-pressed={standbyMode === mode}
                 onClick={() => void saveSettings({ standby_mode: mode }, `Standby style set to ${mode}.`)}
                 style={{
                   border: standbyMode === mode ? '1.5px solid #38bdf8' : undefined,
@@ -527,6 +569,7 @@ export function StreamDeckSettings() {
                 key={wm}
                 type="button"
                 disabled={busy}
+                aria-pressed={wallpaperMode === wm}
                 onClick={() => void saveSettings({ wallpaper_mode: wm }, `Wallpaper schedule set to ${wm}.`)}
                 style={{
                   border: wallpaperMode === wm ? '1.5px solid #38bdf8' : undefined,
@@ -542,6 +585,7 @@ export function StreamDeckSettings() {
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
               <span style={{ fontSize: 13, opacity: 0.75, minWidth: 120 }}>Rotate every</span>
               <select
+                aria-label="Slideshow interval"
                 value={cfg?.slideshow_interval_s || 300}
                 disabled={busy}
                 onChange={e => void saveSettings({ slideshow_interval_s: Number(e.target.value) }, 'Updated slideshow interval.')}
@@ -586,6 +630,7 @@ export function StreamDeckSettings() {
                   <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, opacity: 0.85, cursor: 'pointer' }}>
                     <input
                       type="checkbox"
+                      aria-label={`Include ${wp.name} in slideshow`}
                       checked={wp.in_gallery}
                       disabled={busy}
                       onChange={() => void toggleInSlideshow(wp)}
@@ -595,6 +640,7 @@ export function StreamDeckSettings() {
                   <div style={{ display: 'flex', gap: 6 }}>
                     <button
                       type="button"
+                      aria-label={wp.active ? `Active wallpaper: ${wp.name}` : `Use ${wp.name} now`}
                       disabled={busy || wp.active}
                       onClick={() => void saveSettings({ wallpaper_path: wp.path, standby_mode: standbyMode === 'black' ? 'photo' : standbyMode }, `Active wallpaper set to ${wp.name}`)}
                       style={{ flex: 1, fontSize: 11.5 }}
@@ -602,7 +648,7 @@ export function StreamDeckSettings() {
                       {wp.active ? 'Active' : 'Use Now'}
                     </button>
                     {!wp.legacy ? (
-                      <button type="button" disabled={busy} onClick={() => void deletePhoto(wp.name)} style={{ fontSize: 11.5 }}>
+                      <button type="button" aria-label={`Remove ${wp.name}`} disabled={busy} onClick={() => void deletePhoto(wp.name)} style={{ fontSize: 11.5 }}>
                         Remove
                       </button>
                     ) : null}
@@ -617,46 +663,31 @@ export function StreamDeckSettings() {
       <section className="settings-section">
         <h2>Hardware Brightness &amp; Quiet Hours</h2>
         <div style={{ display: 'grid', gap: 12, maxWidth: 540 }}>
-          <label style={{ display: 'grid', gap: 4 }}>
-            <span style={{ fontSize: 13 }}>Awake Cockpit Brightness: <strong>{awakeBright}%</strong></span>
-            <input
-              type="range"
-              min={10}
-              max={100}
-              value={awakeBright}
-              onChange={e => setAwakeBright(Number(e.target.value))}
-              onMouseUp={() => void saveSettings({ awake_brightness: awakeBright })}
-              onTouchEnd={() => void saveSettings({ awake_brightness: awakeBright })}
-            />
-          </label>
-          <label style={{ display: 'grid', gap: 4 }}>
-            <span style={{ fontSize: 13 }}>Daytime Standby Brightness: <strong>{idleBright}%</strong></span>
-            <input
-              type="range"
-              min={5}
-              max={100}
-              value={idleBright}
-              onChange={e => setIdleBright(Number(e.target.value))}
-              onMouseUp={() => void saveSettings({ idle_brightness: idleBright })}
-              onTouchEnd={() => void saveSettings({ idle_brightness: idleBright })}
-            />
-          </label>
-          <label style={{ display: 'grid', gap: 4 }}>
-            <span style={{ fontSize: 13 }}>Night / Quiet-Hours Brightness: <strong>{quietBright}%</strong></span>
-            <input
-              type="range"
-              min={0}
-              max={50}
-              value={quietBright}
-              onChange={e => setQuietBright(Number(e.target.value))}
-              onMouseUp={() => void saveSettings({ quiet_brightness: quietBright })}
-              onTouchEnd={() => void saveSettings({ quiet_brightness: quietBright })}
-            />
-          </label>
+          {BRIGHTNESS_CONTROLS.map(({ key, label, min, max, fallback }) => {
+            const value = brightnessDraft[key] ?? cfg?.[key] ?? fallback;
+            return (
+              <label key={key} style={{ display: 'grid', gap: 4 }}>
+                <span style={{ fontSize: 13 }}>{label}: <strong>{value}%</strong></span>
+                <input
+                  aria-label={label}
+                  type="range"
+                  min={min}
+                  max={max}
+                  value={value}
+                  disabled={busy || !cfg}
+                  onChange={e => setBrightnessDraft(current => ({ ...current, [key]: Number(e.target.value) }))}
+                  onPointerUp={e => void commitBrightness(key, e.currentTarget.valueAsNumber)}
+                  onKeyUp={e => {
+                    if (rangeKeys.has(e.key)) void commitBrightness(key, e.currentTarget.valueAsNumber);
+                  }}
+                />
+              </label>
+            );
+          })}
           <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
             <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
               Quiet starts
-              <select value={quietStart} onChange={e => setQuietStart(Number(e.target.value))}>
+              <select aria-label="Quiet starts" disabled={busy} value={quietStart} onChange={e => setQuietStartDraft(Number(e.target.value))}>
                 {Array.from({ length: 24 }, (_, h) => (
                   <option key={h} value={h}>{String(h).padStart(2, '0')}:00</option>
                 ))}
@@ -664,7 +695,7 @@ export function StreamDeckSettings() {
             </label>
             <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
               ends
-              <select value={quietEnd} onChange={e => setQuietEnd(Number(e.target.value))}>
+              <select aria-label="Quiet ends" disabled={busy} value={quietEnd} onChange={e => setQuietEndDraft(Number(e.target.value))}>
                 {Array.from({ length: 24 }, (_, h) => (
                   <option key={h} value={h}>{String(h).padStart(2, '0')}:00</option>
                 ))}
@@ -673,7 +704,13 @@ export function StreamDeckSettings() {
             <button
               type="button"
               disabled={busy}
-              onClick={() => void saveSettings({ quiet_start_hour: quietStart, quiet_end_hour: quietEnd }, `Quiet hours saved (${String(quietStart).padStart(2, '0')}:00–${String(quietEnd).padStart(2, '0')}:00).`)}
+              onClick={async () => {
+                const message = `Quiet hours saved (${String(quietStart).padStart(2, '0')}:00–${String(quietEnd).padStart(2, '0')}:00).`;
+                if (await saveSettings({ quiet_start_hour: quietStart, quiet_end_hour: quietEnd }, message)) {
+                  setQuietStartDraft(null);
+                  setQuietEndDraft(null);
+                }
+              }}
             >
               Save Quiet Hours
             </button>

@@ -22,6 +22,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -205,6 +206,7 @@ class SqliteStateMemory:
         self._state_dir = state_dir.expanduser().resolve()
         self._state_dir.mkdir(parents=True, exist_ok=True)
         self._db_path = self._state_dir / "jaeger_memory.sqlite3"
+        self._lock = threading.RLock()
         self._summarizer = summarizer
         self.offloader = ToolOutputOffloader(self._state_dir, max_inline_chars=max_inline_tool_chars)
         self._init_db()
@@ -214,8 +216,9 @@ class SqliteStateMemory:
         return "jaeger_memory_sqlite"
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self._db_path))
+        conn = sqlite3.connect(str(self._db_path), timeout=5.0, check_same_thread=False)
         conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA busy_timeout=5000;")
         return conn
 
     def _init_db(self) -> None:

@@ -17,6 +17,7 @@ export type Goal = {
   title: string;
   description: string;
   status: string;
+  domain?: string;
 };
 export type Work = {
   current?: CurrentStatus;

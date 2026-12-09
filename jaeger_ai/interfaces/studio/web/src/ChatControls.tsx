@@ -18,11 +18,12 @@ export function ChatControls({ settings, state, menu, onMenu, onSaved, onAttach,
   attachmentBudget?: number;
   settings: Settings; state: State; menu: ChatMenu; onMenu: (menu: ChatMenu) => void;
   /** Text to put at the end of the message being written, and opening one of the app's pages: for the "+" menu. */
-  onAttach: (text: string) => void; onPage: (id: string) => void;
+  onAttach: (text: string) => boolean | void; onPage: (id: string) => void;
   onSaved: (settings: Settings, state: State) => void;
   leftSlot?: ReactNode;
 }) {
   const root = useRef<HTMLDivElement>(null);
+  const modelSearch = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState(settings);
   const [models, setModels] = useState<Model[]>([]);
   const [tools, setTools] = useState<Tool[]>([]);
@@ -90,7 +91,8 @@ export function ChatControls({ settings, state, menu, onMenu, onSaved, onAttach,
       {loading ? <p>Loading…</p> : <>
         {menu === "add" && <ChatAdd budget={attachmentBudget} onAttach={onAttach} onPage={onPage} onTools={() => onMenu("tools")} onClose={() => onMenu("")} />}
         {menu === "models" && <>
-          <label>Search models<input value={filter} onChange={e => setFilter(e.target.value)} placeholder="Installed or discovered models" /></label>
+          <label>Search models<input ref={modelSearch} value={filter} onChange={e => setFilter(e.target.value)} placeholder="Installed or discovered models" /></label>
+          {filter && <button type="button" onClick={() => { setFilter(""); modelSearch.current?.focus(); }}>Clear model search</button>}
           <div className="chat-options">{models.filter(m => m.id.toLowerCase().includes(filter.toLowerCase())).map(m => <button type="button" disabled={blocked} key={m.source+m.id} aria-pressed={m.id === state.model} onClick={() => save({agent: m.path ? { provider:"llama_cpp", model:m.id, model_path:m.path, base_url:"", api_key_env:"" } : {model:m.id, model_path:""}})}>
             <span>{m.id}</span><small>{m.path ? "Local" : "Provider"}{m.id === state.model ? " ✓" : ""}</small>
           </button>)}</div>

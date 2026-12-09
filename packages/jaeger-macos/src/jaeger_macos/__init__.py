@@ -33,6 +33,14 @@ from .home import (
 )
 from .imessage import SEND_IMESSAGE_SCRIPT, decode_attributed_body, send_imessage
 from .mail import ALIAS_GROUPS, MAIL_RESOLVER_AS, alias_candidates, resolve_mailbox_call
+from .media_pim import (
+    check_find_my_shortcut,
+    list_photo_albums,
+    music_control,
+    music_now_playing,
+    recent_photos,
+    search_contacts,
+)
 from .notes import (
     LIST_FOLDERS_SCRIPT,
     create_note,
@@ -99,6 +107,12 @@ __all__ = [
     "SEND_IMESSAGE_SCRIPT",
     "decode_attributed_body",
     "send_imessage",
+    "check_find_my_shortcut",
+    "list_photo_albums",
+    "music_control",
+    "music_now_playing",
+    "recent_photos",
+    "search_contacts",
     "probe_tcc_status",
     "request_automation_permission",
     "request_device_permission",

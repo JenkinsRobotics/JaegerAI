@@ -11,8 +11,11 @@ export function PermissionRules() {
     setBusy(true); setError('');
     try {
       const response = await fetch('/workspace-api/v1/permissions/rules/' + encodeURIComponent(id), { method: 'DELETE' });
-      if (!response.ok) throw new Error((await response.json()).error || 'Could not revoke rule');
-      await reload();
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || result.ok !== true || result.rule_id !== id) {
+        throw new Error(result.error || 'Gateway did not confirm that the rule was revoked.');
+      }
+      setRules(current => current.filter(rule => rule.rule_id !== id));
     } catch (e) { setError(String(e)); } finally { setBusy(false); }
   }
   return <section className="settings-section">
@@ -22,7 +25,7 @@ export function PermissionRules() {
     {!rules.length && !error && <p>No saved rules.</p>}
     {rules.map(rule => <div className="setting-row" key={rule.rule_id}>
       <div><b>{rule.label}</b><p><code>{rule.pattern}</code></p></div>
-      <button disabled={busy} onClick={() => void revoke(rule.rule_id)}>Revoke</button>
+      <button type="button" aria-label={`Revoke ${rule.label}: ${rule.pattern}`} disabled={busy} onClick={() => void revoke(rule.rule_id)}>Revoke</button>
     </div>)}
   </section>;
 }

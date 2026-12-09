@@ -12,14 +12,17 @@ from typing import Callable, Mapping, Protocol, Sequence
 from jaeger_contracts import ActionProposal, AutonomyMode, DecisionKind, PolicyVerdict
 
 from .canonical import (
+    HARDWARE_TOOL_IDS,
     IDENTITY_TOOL_IDS,
     KNOWN_ACTION_TYPES,
     KNOWN_TIERS,
     MEMORY_WRITE_TOOL_IDS,
+    MOTORIZED_HARDWARE_TOOL_IDS,
     OWNER_MANAGEMENT_TOOL_IDS,
     PRIVILEGED_TOOL_IDS,
     SHELL_TOOL_IDS,
     canonical_tool_id,
+    is_hardware_tool,
     is_owner_actor,
     is_untrusted_actor,
 )
@@ -72,7 +75,12 @@ class ControlPlaneInspector:
 
     def inspect(self, proposal: ActionProposal) -> PolicyVerdict | None:
         raw_name = str(proposal.tool_name or "").strip().lower()
-        if not self._embodiment_enabled and (raw_name.startswith("mc_") or "minecraft" in raw_name):
+        embodiment_tool = (
+            raw_name.startswith("mc_")
+            or "minecraft" in raw_name
+            or is_hardware_tool(raw_name, tier=proposal.tier)
+        )
+        if not self._embodiment_enabled and embodiment_tool:
             return PolicyVerdict(
                 DecisionKind.DENY,
                 "Embodiment is disabled until the control-plane release gate passes.",
@@ -125,7 +133,11 @@ class ActorTrustInspector:
         actor = proposal.actor
 
         if is_untrusted_actor(actor):
-            if tool in PRIVILEGED_TOOL_IDS or tool in ("write_file", "delete_file"):
+            if (
+                tool in PRIVILEGED_TOOL_IDS
+                or is_hardware_tool(tool, tier=proposal.tier)
+                or tool in ("write_file", "delete_file")
+            ):
                 return PolicyVerdict(
                     DecisionKind.DENY,
                     f"Untrusted actor {actor!r} cannot run privileged tool {tool!r}.",
@@ -410,6 +422,56 @@ class PermissionRules:
             agent_allow=tuple(agent_allow),
             workspace_allow=tuple(workspace_allow),
         )
+
+
+class HardwareSafetyInspector:
+    """Non-overridable hardware safety gate (runs BEFORE FULL_ACCESS).
+
+    - Rejects any non-owner / untrusted / remote peer actor from invoking hardware tools.
+    - Prevents AutonomyMode.FULL_ACCESS from silently bypassing human approval for
+      motorized physical actuation (mobility bases, animatronic busts, raw hardware acts)
+      unless the proposal carries an explicit owner approval stamp.
+    """
+
+    name = "hardware_safety"
+
+    def inspect(self, proposal: ActionProposal) -> PolicyVerdict | None:
+        tool = canonical_tool_id(proposal.tool_name)
+        if not is_hardware_tool(tool, tier=proposal.tier):
+            return None
+        actor = proposal.actor
+        if is_untrusted_actor(actor):
+            return PolicyVerdict(
+                DecisionKind.DENY,
+                f"Actor {actor!r} is not permitted to control physical hardware ({tool!r}).",
+                self.name,
+                granted_by="hardware_safety",
+                proposal_id=proposal.proposal_id,
+            )
+        # Raw motor/PWM writes are never allowed directly from the LLM layer
+        raw_args = proposal.arguments or {}
+        if any(k in raw_args for k in ("raw_pwm", "pwm_duty", "direct_motor_write")):
+            return PolicyVerdict(
+                DecisionKind.DENY,
+                f"Direct raw PWM/motor writes are forbidden from {tool!r}; use bounded typed intents.",
+                self.name,
+                granted_by="hardware_safety",
+                proposal_id=proposal.proposal_id,
+            )
+        # Motorized actuators require explicit owner approval even under FULL_ACCESS
+        is_motorized = tool in MOTORIZED_HARDWARE_TOOL_IDS or bool(raw_args.get("motorized"))
+        owner_approved = bool(raw_args.get("owner_approved")) or bool(
+            (getattr(proposal, "context", None) or {}).get("owner_approved")
+        )
+        if is_motorized and not owner_approved:
+            return PolicyVerdict(
+                DecisionKind.REQUIRE_APPROVAL,
+                f"Motorized hardware actuation ({tool!r}) requires explicit owner approval.",
+                self.name,
+                granted_by="hardware_safety",
+                proposal_id=proposal.proposal_id,
+            )
+        return None
 
 
 class PrecedenceAndAutonomyInspector:

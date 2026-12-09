@@ -28,6 +28,13 @@ interface AppleHomeStatus {
   homekit_tools_count?: number;
 }
 
+interface McpConfirmation {
+  name: string;
+  present: boolean;
+  after?: () => void;
+  busy?: string;
+}
+
 export function IntegrationsPage({
   baseUrl,
   servers,
@@ -78,6 +85,32 @@ export function IntegrationsPage({
     }
   };
 
+  const updateMcp = async (path: string, request: RequestInit, success: string, confirmation?: McpConfirmation) => {
+    setPresetBusy(confirmation?.busy ?? "mcp");
+    setNotice("");
+    try {
+      const response = await fetch(`${baseUrl}/v1/mcp/${path}`, request);
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || result.ok === false) {
+        setNotice(result.error || `MCP request failed (HTTP ${response.status}).`);
+        return;
+      }
+      const confirmed = result.servers;
+      if (!Array.isArray(confirmed) || !confirmed.every(server => typeof server?.name === "string") ||
+          (confirmation && confirmed.some(server => server.name === confirmation.name) !== confirmation.present)) {
+        setNotice("Gateway did not confirm the MCP server change.");
+        return;
+      }
+      onServersChange(confirmed);
+      confirmation?.after?.();
+      setNotice(success);
+    } catch {
+      setNotice("Gateway unreachable.");
+    } finally {
+      setPresetBusy("");
+    }
+  };
+
   const connectedCount = servers.filter((s) => s.connected).length;
   const totalTools = servers.reduce((sum, s) => sum + (s.tools_count || 0), 0);
 
@@ -92,12 +125,9 @@ export function IntegrationsPage({
           <button
             type="button"
             className="jg-btn"
+            disabled={presetBusy !== ""}
             onClick={async () => {
-              const r = await fetch(`${baseUrl}/v1/mcp/reload`, { method: "POST" });
-              if (r.ok) {
-                onServersChange((await r.json()).servers ?? []);
-                setNotice("Hot-reloaded MCP servers.");
-              }
+              await updateMcp("reload", { method: "POST" }, "Hot-reloaded MCP servers.");
               void loadAppleHome();
             }}
           >
@@ -132,6 +162,7 @@ export function IntegrationsPage({
               className="jg-input"
               aria-label="Aether Studio MCP URL"
               placeholder="http://127.0.0.1:8780/mcp"
+              disabled={presetBusy !== ""}
               value={mcpAetherUrl}
               onChange={(e) => setMcpAetherUrl(e.target.value)}
             />
@@ -140,6 +171,7 @@ export function IntegrationsPage({
               type="password"
               aria-label="Aether Studio Bearer Token"
               placeholder="Agent Connection Bearer Token (optional)"
+              disabled={presetBusy !== ""}
               value={mcpAetherToken}
               onChange={(e) => setMcpAetherToken(e.target.value)}
             />
@@ -147,34 +179,18 @@ export function IntegrationsPage({
               type="button"
               className="jg-btn jg-btn-primary"
               disabled={presetBusy !== ""}
-              onClick={async () => {
-                setPresetBusy("aether_studio");
-                setNotice("");
-                try {
-                  const r = await fetch(`${baseUrl}/v1/mcp/servers`, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({
-                      preset: "aether_studio",
-                      url: mcpAetherUrl.trim() || "http://127.0.0.1:8780/mcp",
-                      bearer_token: mcpAetherToken.trim() || undefined,
-                      connect: true,
-                    }),
-                  });
-                  const d = await r.json();
-                  if (r.ok) {
-                    onServersChange(d.servers ?? []);
-                    setMcpAetherToken("");
-                    setNotice("Saved Aether Studio MCP preset.");
-                  } else {
-                    setNotice(d.error || "Could not add Aether Studio preset.");
-                  }
-                } catch {
-                  setNotice("Gateway unreachable.");
-                } finally {
-                  setPresetBusy("");
-                }
-              }}
+              onClick={() => void updateMcp("servers", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  preset: "aether_studio",
+                  url: mcpAetherUrl.trim() || "http://127.0.0.1:8780/mcp",
+                  bearer_token: mcpAetherToken.trim() || undefined,
+                  connect: true,
+                }),
+              }, "Saved Aether Studio MCP preset.", {
+                name: "aether_studio", present: true, busy: "aether_studio", after: () => setMcpAetherToken(""),
+              })}
             >
               {presetBusy === "aether_studio" ? "Connecting…" : "Connect Aether Studio"}
             </button>
@@ -195,28 +211,11 @@ export function IntegrationsPage({
               type="button"
               className="jg-btn jg-preset-card-cta"
               disabled={presetBusy !== ""}
-              onClick={async () => {
-                setPresetBusy("rea");
-                setNotice("");
-                try {
-                  const r = await fetch(`${baseUrl}/v1/mcp/servers`, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ preset: "rea", connect: true }),
-                  });
-                  const d = await r.json();
-                  if (r.ok) {
-                    onServersChange(d.servers ?? []);
-                    setNotice("Saved REA MCP preset.");
-                  } else {
-                    setNotice(d.error || "Could not add REA preset.");
-                  }
-                } catch {
-                  setNotice("Gateway unreachable.");
-                } finally {
-                  setPresetBusy("");
-                }
-              }}
+              onClick={() => void updateMcp("servers", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ preset: "rea", connect: true }),
+              }, "Saved REA MCP preset.", { name: "rea", present: true, busy: "rea" })}
             >
               {presetBusy === "rea" ? "Connecting…" : "Connect REA"}
             </button>
@@ -350,39 +349,41 @@ export function IntegrationsPage({
       >
         <form
           className="jg-inline-form"
-          onSubmit={async (e) => {
+          onSubmit={(e) => {
             e.preventDefault();
-            if (!mcpNewName.trim() || !mcpNewUrl.trim()) return;
-            const r = await fetch(`${baseUrl}/v1/mcp/servers`, {
+            const name = mcpNewName.trim();
+            if (presetBusy || !name || !mcpNewUrl.trim()) return;
+            void updateMcp("servers", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
-                name: mcpNewName.trim(),
+                name,
                 transport: "streamable_http",
                 url: mcpNewUrl.trim(),
                 connect: true,
               }),
+            }, "Saved MCP server.", { name, present: true, after: () => {
+                setMcpNewName("");
+                setMcpNewUrl("");
+              },
             });
-            if (r.ok) {
-              setMcpNewName("");
-              setMcpNewUrl("");
-              onServersChange((await r.json()).servers ?? []);
-            }
           }}
         >
           <input
             className="jg-input"
             placeholder="Name (e.g. aether_studio)"
             value={mcpNewName}
+            disabled={presetBusy !== ""}
             onChange={(e) => setMcpNewName(e.target.value)}
           />
           <input
             className="jg-input"
             placeholder="HTTP MCP URL"
             value={mcpNewUrl}
+            disabled={presetBusy !== ""}
             onChange={(e) => setMcpNewUrl(e.target.value)}
           />
-          <button type="submit" className="jg-btn jg-btn-primary">+ Connect</button>
+          <button type="submit" className="jg-btn jg-btn-primary" disabled={presetBusy !== ""}>+ Connect</button>
         </form>
 
         {servers.length === 0 ? (
@@ -406,10 +407,10 @@ export function IntegrationsPage({
                   <button
                     type="button"
                     className="jg-btn-ghost"
-                    onClick={async () => {
-                      const r = await fetch(`${baseUrl}/v1/mcp/servers/${encodeURIComponent(m.name)}`, { method: "DELETE" });
-                      if (r.ok) onServersChange((await r.json()).servers ?? []);
-                    }}
+                    aria-label={`Remove ${m.name}`}
+                    disabled={presetBusy !== ""}
+                    onClick={() => void updateMcp(`servers/${encodeURIComponent(m.name)}`, { method: "DELETE" },
+                      `Removed MCP server "${m.name}".`, { name: m.name, present: false })}
                   >
                     <Trash2 size={13} aria-hidden="true" />
                     <span>Remove</span>

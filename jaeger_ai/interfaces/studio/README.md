@@ -1,4 +1,4 @@
-# Jaeger AI Studio — 1.0.8
+# Jaeger AI Studio — 1.0.9
 
 This branch makes the complete Jaeger Agent **1.6.1 interface** the Jaeger AI
 application shell. The application and menu bar are named **Jaeger AI**. A fresh
@@ -98,6 +98,13 @@ Operator against temporary state with deterministic inference. It checks a real
 file-writing tool turn, durable inline activity, Live Office, assignments, logs,
 and foundation navigation at 1440px desktop, 820px tablet and 390px phone widths.
 The test fixture opens no microphone and changes no personal workspace.
+
+Run `scripts/verify-studio-ui.sh` from the repository root for the route inventory
+and product browser checks. The command prints the temporary report directory
+and writes `control-evidence.json` alongside the Playwright results. This report
+links observed browser actions to matching discovered controls by route,
+frame, viewport, element type and label. Each action includes its test outcome.
+Discovered controls without an associated action stay visible, as do ambiguous matches.
 
 `checkpoints.py` persists tool evidence using Agent's checkpoint store. Recovery
 checks the authoritative Gateway run first and refuses to duplicate running or

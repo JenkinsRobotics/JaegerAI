@@ -94,6 +94,9 @@ class Handler(foundation.Handler):
         return None
 
     def route(self, method, path, body):
+        if method == 'POST' and path == '/texts/file' and body.get('create_only') is True:
+            self.route_reply(*self._create_editor_file(body))
+            return True
         if method == 'POST' and path == '/api/chat/clipboard':
             origin = urlsplit(self.headers.get('Origin', ''))
             host = urlsplit('//' + self.headers.get('Host', ''))
@@ -144,6 +147,31 @@ class Handler(foundation.Handler):
             self.route_reply(*found)
             return True
         return super().route(method, path, body)
+
+    def _create_editor_file(self, body):
+        from tempfile import TemporaryDirectory
+
+        from jaeger_agent.ui.robot.settings import atomic_write
+        from jaeger_agent.ui.robot.texts import NEW_IN, contained
+
+        texts = self.server.screen.texts
+        relative, text = body.get('path'), body.get('text')
+        target = contained(texts.root, relative)
+        if Path(relative).parent.as_posix() not in NEW_IN:
+            raise ValueError(f"New files are made in {', '.join(NEW_IN)}")
+        problem = texts.check(relative, text)
+        if problem:
+            raise ValueError(problem)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        # Publish the complete file atomically while refusing to replace another save.
+        with TemporaryDirectory(dir=target.parent, prefix='.studio-new-') as directory:
+            staged = Path(directory) / target.name
+            atomic_write(staged, text)
+            try:
+                os.link(staged, target)
+            except FileExistsError:
+                return 409, {'error': 'A file with that name already exists. Open it to edit it, or choose a different name.'}
+        return 200, {'path': relative, 'kind': texts.kind_of(relative)}
 
     def _proxy(self, method):
         path = self._gateway_path()
@@ -256,6 +284,11 @@ class Handler(foundation.Handler):
         if self._proxy("GET") or self._features():
             return
         path = urlsplit(self.path).path
+        if path == '/api/settings':
+            if not self.trusted():
+                return
+            self.reply(200, self.app.projected_settings())
+            return
         if path == '/api/conversation/export':
             if not self.trusted():
                 return
@@ -430,6 +463,7 @@ def create_server(operator, *, port, dist, feature_dist):
     server.feature_dist = Path(feature_dist)
     from .live import LiveExperience
     server.live = LiveExperience(operator.gateway)
+    operator._live_experience = server.live
     server.screen.config.update(title="Jaeger AI", name=operator.settings.robot_name,
                                 product="jaeger-ai", foundation_version="1.6.1")
     return server

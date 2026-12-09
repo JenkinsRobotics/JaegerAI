@@ -15,6 +15,10 @@ const sourceNames = {capture: 'Captured here', reminder: 'Apple Reminders', goal
 const tierColors = ['#9771d4', '#537fbe', '#428e91', '#aa7954', '#729153'];
 type AppleReminder = {id: string; title: string; due?: string};
 
+function isGuided(style: Coaching['style'] | undefined, reviewedCount: number) {
+  return style === 'guided' || (style === 'adaptive' && reviewedCount < 3);
+}
+
 async function request<T>(path: string, body?: object, signal?: AbortSignal): Promise<T> {
   const response = await fetch(path, {
     cache: 'no-store', signal,
@@ -44,6 +48,8 @@ export function WorkReview({sources, onCoachDraft}: {sources: WorkSource[]; onCo
   const [selectedList, setSelectedList] = useState('');
   const [reminders, setReminders] = useState<WorkSource[]>([]);
   const editorForm = useRef<HTMLFormElement>(null);
+  const focusMinutes = useRef<HTMLInputElement>(null);
+  const focusDay = useRef<HTMLInputElement>(null);
   const editorKey = editor ? sourceKey(editor) : review ? 'weekly-review' : '';
   useEffect(() => {
     if (editorKey) editorForm.current?.scrollIntoView({block: 'nearest'});
@@ -79,8 +85,8 @@ export function WorkReview({sources, onCoachDraft}: {sources: WorkSource[]; onCo
   const filtered = (tier ? pyramidItems : items).filter(item => matchesView(item, view, today) && (!area || area === item.area)
     && (!tier || (tier === 'unassigned' ? !item.need : tier === item.need)));
   const coaching = data?.coaching;
-  const guided = coaching?.style === 'guided' || (coaching?.style === 'adaptive' &&
-    (data?.items.filter(item => item.reviewed_at !== null).length ?? 0) < 3);
+  const reviewedCount = data?.items.filter(item => item.reviewed_at !== null).length ?? 0;
+  const guided = isGuided(coaching?.style, reviewedCount);
   const edit = (item: WorkItem) => {
     setReview(null);
     setMinutes('30');
@@ -96,7 +102,7 @@ export function WorkReview({sources, onCoachDraft}: {sources: WorkSource[]; onCo
   };
   function draftGuide() {
     if (!review) return;
-    const style = review.style === 'brief' || (review.style === 'adaptive' && !guided) ? 'Keep prompts brief.' : 'Use one short worked example when helpful.';
+    const style = isGuided(review.style, reviewedCount) ? 'Use one short worked example when helpful.' : 'Keep prompts brief.';
     const text = [
       'Help me review work one item at a time. Do not file, schedule, or act without asking.',
       'Ask for a next action. Explain whether it is a finite project or an ongoing area. Offer a needs label only if I want one.',
@@ -106,6 +112,14 @@ export function WorkReview({sources, onCoachDraft}: {sources: WorkSource[]; onCo
     onCoachDraft(text);
   }
   const savedEditor = data?.items.find(item => editor && sourceKey(item) === sourceKey(editor));
+  function logFocus() {
+    if (!editor || !focusMinutes.current?.reportValidity() || !focusDay.current?.reportValidity()) return;
+    void save({
+      action: 'focus', kind: editor.kind, source_id: editor.source_id,
+      minutes: Number(minutes), entry_id: crypto.randomUUID(),
+      ...(focusDate === today ? {} : {recorded_at: new Date(focusDate + 'T12:00:00').getTime() / 1000}),
+    }, () => setNotice('Focus recorded using the saved life area and need.'));
+  }
 
   return <section className="work-review" aria-label="Life and work">
     {error && <p className="review-feedback" role="alert">{error}</p>}
@@ -183,7 +197,8 @@ export function WorkReview({sources, onCoachDraft}: {sources: WorkSource[]; onCo
           })}
         </div>
         <div className="focus-meta">
-          <button type="button" className="work-chat-link" onClick={() => {setView('all'); setArea(''); setTier('unassigned');}}>
+          <button type="button" className="work-chat-link" aria-pressed={tier === 'unassigned'}
+            onClick={() => {setView('all'); setArea(''); setTier(current => current === 'unassigned' ? '' : 'unassigned');}}>
             Unassigned ({pyramidItems.filter(item => !item.need).length})
           </button>
           <button type="button" className="work-chat-link" onClick={openReview} disabled={!data}><BookOpen size={14} aria-hidden="true" /> Weekly review</button>
@@ -240,12 +255,10 @@ export function WorkReview({sources, onCoachDraft}: {sources: WorkSource[]; onCo
       <div className="review-actions">
         <button type="submit" className="ghost" disabled={pending}>Save review</button>
         {savedEditor?.area && savedEditor.need && <div className="review-log">
-          <label>Focus minutes <input type="number" min={1} max={1440} value={minutes} onChange={event => setMinutes(event.target.value)} /></label>
-          <label>Focus date <input type="date" value={focusDate} max={today} onChange={event => setFocusDate(event.target.value)} /></label>
-          <button type="button" className="ghost" disabled={pending || !minutes || !focusDate || editor.area !== savedEditor.area || editor.need !== savedEditor.need} onClick={() =>
-            void save({action: 'focus', kind: editor.kind, source_id: editor.source_id, minutes: Number(minutes), entry_id: crypto.randomUUID(),
-              ...(focusDate === today ? {} : {recorded_at: new Date(focusDate + 'T12:00:00').getTime() / 1000})},
-              () => setNotice('Focus recorded using the saved life area and need.'))}>Log focus</button>
+          <label>Focus minutes <input ref={focusMinutes} type="number" min={1} max={1440} value={minutes} onChange={event => setMinutes(event.target.value)} /></label>
+          <label>Focus date <input ref={focusDay} type="date" value={focusDate} max={today} onChange={event => setFocusDate(event.target.value)} /></label>
+          <button type="button" className="ghost" disabled={pending || !minutes || !focusDate || editor.area !== savedEditor.area || editor.need !== savedEditor.need}
+            onClick={logFocus}>Log focus</button>
         </div>}
       </div>
     </form>}

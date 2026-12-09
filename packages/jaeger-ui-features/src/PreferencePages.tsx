@@ -6,17 +6,16 @@ import { Card } from "./PersonalSettings";
 import { Row, Switch } from "./BrowserSettings";
 import { DroidReflexControls } from "./GatewaySettingsPages";
 
-export function AppearanceSettings({ children }: { children?: ReactNode }) {
-  const [mode, setMode] = useSetting("mode");
+export function AppearanceSettings({ children, mode, theme, setMode }: {
+  children?: ReactNode;
+  mode: string;
+  theme: string;
+  setMode: (mode: string) => void;
+}) {
   const [bg, setBg] = useSetting("background");
   const [fg, setFg] = useSetting("foreground");
-  const isDark =
-    mode === "Dark" ||
-    (mode === "System" &&
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-color-scheme: dark)").matches);
-  const activeTheme = isDark ? "dark" : "light";
-  const safe = resolveSafeThemeColors(activeTheme, bg, fg);
+  const isDark = theme === "dark";
+  const safe = resolveSafeThemeColors(theme, bg, fg);
   const defaultBg = isDark ? "#0b0e14" : "#eef0f4";
   const defaultFg = isDark ? "#eef2f8" : "#111827";
   const colors = [safe.bg || defaultBg, safe.fg || defaultFg];
@@ -30,8 +29,6 @@ export function AppearanceSettings({ children }: { children?: ReactNode }) {
   );
   const restoreDefaults = () => {
     setMode("System");
-    setBg("");
-    setFg("");
     setAccent("Theme default");
     setFont("System");
     setStatus("Restored readable theme defaults.");
@@ -59,8 +56,6 @@ export function AppearanceSettings({ children }: { children?: ReactNode }) {
                 data-mode={m}
                 onClick={() => {
                   setMode(m);
-                  setBg("");
-                  setFg("");
                   setStatus(`Switched to ${m} mode.`);
                 }}
               >

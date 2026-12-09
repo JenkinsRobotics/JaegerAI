@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import {
   Activity,
   Bell,
@@ -26,6 +26,7 @@ import {
   ProfileIdentitySettings,
   RemoteDevicesSettings,
   SystemHealthSettings,
+  type RuntimeToggle,
 } from "./GatewaySettingsPages";
 import { GeneralSettings, NotificationSettings } from "./PersonalSettings";
 import { AppearanceSettings, VoiceSettings } from "./PreferencePages";
@@ -68,16 +69,24 @@ export function SettingsWorkspace({
   panels,
   baseUrl,
   sessionId,
+  estop,
+  idleLife,
+  appearance,
 }: {
   baseUrl: string;
   sessionId: string;
   panels: Record<string, ReactNode>;
+  estop: RuntimeToggle;
+  idleLife: RuntimeToggle;
+  appearance: { mode: string; theme: string; setMode: (mode: string) => void };
 }) {
   const [selected, setSelected] = useState("General");
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("All");
   const [filterOpen, setFilterOpen] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
+  const categoryListId = useId();
+  const categoryToggle = useRef<HTMLButtonElement>(null);
 
   const matches = groups
     .filter((g) => filter === "All" || filter === g.name)
@@ -95,10 +104,10 @@ export function SettingsWorkspace({
 
   const pages: Record<string, ReactNode> = {
     General: <GeneralSettings>{panels.General}</GeneralSettings>,
-    Appearance: <AppearanceSettings>{panels.Appearance}</AppearanceSettings>,
+    Appearance: <AppearanceSettings {...appearance}>{panels.Appearance}</AppearanceSettings>,
     "Profile & Identity": <ProfileIdentitySettings baseUrl={baseUrl} />,
-    "Permissions & Safety": <PermissionsSafetySettings baseUrl={baseUrl} />,
-    "Autonomy & Governor": <AutonomyGovernorSettings baseUrl={baseUrl} />,
+    "Permissions & Safety": <PermissionsSafetySettings baseUrl={baseUrl} estop={estop} />,
+    "Autonomy & Governor": <AutonomyGovernorSettings baseUrl={baseUrl} idleLife={idleLife} />,
     "Models & JEV": panels.Models,
     "Voice & Droid": <VoiceSettings baseUrl={baseUrl} />,
     Avatar: (
@@ -132,8 +141,10 @@ export function SettingsWorkspace({
           <button
             type="button"
             className="jg-category-toggle"
-            onClick={() => setNavOpen(!navOpen)}
+            ref={categoryToggle}
+            onClick={() => setNavOpen((open) => !open)}
             aria-expanded={navOpen}
+            aria-controls={categoryListId}
           >
             {active || "Categories"} <ChevronDown size={14} />
           </button>
@@ -148,7 +159,10 @@ export function SettingsWorkspace({
           </button>
         </div>
         {filterOpen && (
-          <select aria-label="Category group" value={filter} onChange={(e) => setFilter(e.target.value)}>
+          <select aria-label="Category group" value={filter} onChange={(e) => {
+            setFilter(e.target.value);
+            setNavOpen(true);
+          }}>
             {["All", ...groups.map((g) => g.name)].map((g) => (
               <option key={g}>{g}</option>
             ))}
@@ -167,7 +181,7 @@ export function SettingsWorkspace({
             }}
           />
         </label>
-        <div className="jg-settings-groups">
+        <div className="jg-settings-groups" id={categoryListId}>
           {matches.map((g) => (
             <div key={g.name}>
               <h2>{g.name}</h2>
@@ -179,6 +193,7 @@ export function SettingsWorkspace({
                   onClick={() => {
                     setSelected(name);
                     setNavOpen(false);
+                    if (categoryToggle.current?.getClientRects().length) categoryToggle.current.focus();
                   }}
                 >
                   <Icon size={16} strokeWidth={1.65} />

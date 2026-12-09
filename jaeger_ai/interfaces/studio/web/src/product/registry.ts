@@ -1,5 +1,6 @@
 /** JaegerAI additions. Every Agent 1.6.1 route remains in the base navigation. */
 import type {ShellSection} from '../app-shell/AppShell';
+import {MAIN_CHAT_SESSION_ID} from './UnifiedChatSidebar';
 
 export const productPages = {
   'ai-office': {title: 'Live Office', path: '/experience/?view=office'},
@@ -51,7 +52,7 @@ export function productPage(id: string) {
 
 /** Engine-owned screens use JaegerAI's authoritative controls under the same shell. */
 export const enginePages: Record<string, ProductPageId> = {
-  models: 'ai-models', 'runtime-settings': 'ai-models', credentials: 'ai-models',
+  models: 'ai-models',
   skills: 'ai-skills',
   helpers: 'ai-assignments', subagents: 'ai-office',
 };
@@ -62,5 +63,6 @@ export function productURL(page: string, theme: string) {
   url.searchParams.set('nexus', '1');
   url.searchParams.set('foundation', '1');
   url.searchParams.set('theme', theme);
+  if (url.searchParams.get('view') === 'assignments') url.searchParams.set('job_session', MAIN_CHAT_SESSION_ID);
   return url.pathname + url.search;
 }

@@ -494,6 +494,8 @@ class AgentLoop:
         verify_after_edit: bool = False,
         progressive_tools: bool = False,
         core_tools: Sequence[str] | None = None,
+        toolset_router: Any = None,
+        max_active_tools: int = 24,
         workspace: Path | None = None,
         volatile_system_suffix: str = "",
     ) -> None:
@@ -513,6 +515,8 @@ class AgentLoop:
         self._verify_after_edit = bool(verify_after_edit)
         self._progressive_tools = bool(progressive_tools)
         self._core_tools = frozenset(core_tools) if core_tools is not None else _CORE_DIRECT_TOOLS
+        self._toolset_router = toolset_router
+        self._max_active_tools = max(8, min(int(max_active_tools), 32))
         self._workspace = workspace
         self._active_tool_order: list[str] = []
         self._active_tool_set: set[str] = set()
@@ -796,13 +800,37 @@ class AgentLoop:
         return bool(spec and getattr(spec, "read_only", False))
 
     def _execute_tool_batch(
-        self, ctx: TurnContext, tool_calls: Sequence[Mapping[str, Any]]
+        self,
+        ctx: TurnContext,
+        tool_calls: Sequence[Mapping[str, Any]],
+        *,
+        cancel_scope: Any = None,
     ) -> list[tuple[Mapping[str, Any], ToolResult]]:
-        """RW-lock-partitioned execution: parallel for consecutive read-only calls, serial for writes."""
+        """RW-lock-partitioned execution with cooperative CancelScope checks between tools."""
+        def _is_cancelled() -> bool:
+            if cancel_scope is None:
+                return False
+            checker = getattr(cancel_scope, "cancelled", None)
+            if callable(checker):
+                return bool(checker())
+            return bool(getattr(cancel_scope, "is_cancelled", False))
+
         results: list[tuple[Mapping[str, Any], ToolResult]] = []
         i = 0
         n = len(tool_calls)
         while i < n:
+            if _is_cancelled():
+                tc = tool_calls[i]
+                results.append((
+                    tc,
+                    ToolResult(
+                        tool_name=str(tc.get("name") or ""),
+                        ok=False,
+                        error="Cancelled by CancelScope/barge-in before execution.",
+                    ),
+                ))
+                i += 1
+                continue
             if self._is_read_only(str(tool_calls[i].get("name") or "")):
                 batch: list[Mapping[str, Any]] = []
                 while i < n and self._is_read_only(str(tool_calls[i].get("name") or "")):
@@ -815,7 +843,17 @@ class AgentLoop:
                             for tc in batch
                         ]
                         for tc, fut in futs:
-                            results.append((tc, fut.result()))
+                            if _is_cancelled() and fut.cancel():
+                                results.append((
+                                    tc,
+                                    ToolResult(
+                                        tool_name=str(tc.get("name") or ""),
+                                        ok=False,
+                                        error="Cancelled by CancelScope/barge-in.",
+                                    ),
+                                ))
+                            else:
+                                results.append((tc, fut.result()))
                 else:
                     tc = batch[0]
                     results.append((tc, self._invoke_tool(ctx, str(tc.get("name") or ""), tc.get("arguments", {}))))
@@ -824,6 +862,29 @@ class AgentLoop:
                 results.append((tc, self._invoke_tool(ctx, str(tc.get("name") or ""), tc.get("arguments", {}))))
                 i += 1
         return results
+
+    def _apply_turn_toolset_routing(self, prompt: str) -> None:
+        """Deterministically pre-promote the matching Domain Toolset(s) before Step 1 (<= 24 schemas)."""
+        if not self._progressive_tools or self._toolset_router is None:
+            return
+        all_tools = [t for t in (self._tools.list_tools() or ()) if isinstance(t, Mapping) and t.get("name")]
+        if len(all_tools) <= _PROGRESSIVE_THRESHOLD:
+            return
+        all_names = [str(t["name"]) for t in all_tools]
+        if not ({"tool_search", "tool_call"} <= set(all_names)):
+            return
+        plan = self._toolset_router.select(
+            prompt,
+            available_tools=all_names,
+            max_active=self._max_active_tools,
+        )
+        if not plan.active_tools:
+            return
+        self._active_tool_order = list(plan.active_tools)
+        self._active_tool_set = set(plan.active_tools)
+        deferred_set = set(plan.deferred_tools)
+        deferred = [t for t in all_tools if str(t["name"]) in deferred_set]
+        self._deferred_catalog_block = _format_deferred_catalog(deferred)
 
     def run_turn(
         self,
@@ -843,6 +904,7 @@ class AgentLoop:
 
         saved_middlewares = self._middlewares
         self._middlewares = instantiate_middlewares_for_run(saved_middlewares, self._session_id)
+        self._apply_turn_toolset_routing(prompt)
         try:
             messages: list[dict[str, Any]] = [
                 {"role": "system", "content": self._effective_system_prompt()},
@@ -1054,7 +1116,7 @@ class AgentLoop:
                         "usage": dict(usage_totals),
                     }
 
-                batch_results = self._execute_tool_batch(ctx, tool_calls)
+                batch_results = self._execute_tool_batch(ctx, tool_calls, cancel_scope=cancel_scope)
                 tool_calls_made += len(batch_results)
                 strategy_hint: str | None = None
                 for tc, res in batch_results:

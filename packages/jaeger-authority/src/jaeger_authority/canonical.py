@@ -52,9 +52,38 @@ TOOL_ALIASES: Mapping[str, str] = {
 }
 
 SHELL_TOOL_IDS = frozenset({"shell", "remote_shell"})
+HARDWARE_TOOL_PREFIXES = (
+    "droid_",
+    "jp01_",
+    "hardware_",
+    "actuator_",
+    "mobility_",
+    "bust_",
+    "safety_",
+)
+HARDWARE_TOOL_IDS = frozenset({
+    "droid_act",
+    "droid_wake",
+    "droid_sleep",
+    "droid_track",
+    "droid_scan",
+    "jp01_act",
+    "hardware_act",
+    "mobility_move",
+    "mobility_cmd_vel",
+    "bust_act",
+})
+MOTORIZED_HARDWARE_TOOL_IDS = frozenset({
+    "jp01_act",
+    "mobility_move",
+    "mobility_cmd_vel",
+    "bust_act",
+    "hardware_act",
+})
 PRIVILEGED_TOOL_IDS = frozenset({
     "shell", "remote_shell", "code_exec", "deploy", "git_push", "computer_control",
     "pty_send", "pty_stop", "channel_send", "manage_scheduled_job",
+    *HARDWARE_TOOL_IDS,
 })
 IDENTITY_TOOL_IDS = frozenset({"set_name", "update_soul", "adjust_trait"})
 OWNER_MANAGEMENT_TOOL_IDS = frozenset({"settings_set", "session_manage", "session_organize"})
@@ -65,7 +94,7 @@ MEMORY_WRITE_TOOL_IDS = frozenset({
     "human_needs_add_goal", "human_needs_propose_opportunity", "human_needs_record_outcome",
 })
 OWNER_ACTOR_PREFIXES = ("owner", "human")
-UNTRUSTED_ACTOR_PREFIXES = ("guest", "untrusted", "external_agent", "helper", "mcp", "a2a")
+UNTRUSTED_ACTOR_PREFIXES = ("guest", "untrusted", "external_agent", "helper", "mcp", "a2a", "peer", "remote")
 KNOWN_TIERS = frozenset({"read_only", "write_local", "external_effect", "hardware", "privileged"})
 KNOWN_ACTION_TYPES = frozenset({"tool_call"})
 
@@ -83,6 +112,15 @@ def canonical_tool_id(name: Any) -> str:
             if tail in TOOL_ALIASES:
                 return TOOL_ALIASES[tail]
     return raw
+
+
+def is_hardware_tool(name: Any, *, tier: str = "") -> bool:
+    if str(tier or "").strip().lower() == "hardware":
+        return True
+    tool = canonical_tool_id(name)
+    if not tool:
+        return False
+    return tool in HARDWARE_TOOL_IDS or any(tool.startswith(p) for p in HARDWARE_TOOL_PREFIXES)
 
 
 def is_owner_actor(actor: str) -> bool:

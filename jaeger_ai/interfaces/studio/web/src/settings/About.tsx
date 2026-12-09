@@ -12,7 +12,19 @@ export function About() {
   const [error,setError]=useState('');
   const [build, setBuild] = useState<Build>(), row = useRef<HTMLDivElement>(null);
   useEffect(() => { api<Build>('/api/updates').then(setBuild, e => setError(String(e))); }, []);
-  const turn = (by: number) => row.current?.scrollBy({ left: by * row.current.clientWidth * .8, behavior: 'smooth' });
+  const turn = (direction: number) => {
+    const carousel = row.current;
+    if (!carousel) return;
+    const cards = Array.from(carousel.children);
+    if (cards.length < 2) return;
+    const first = cards[0].getBoundingClientRect().left;
+    const offsets = cards.map(card => card.getBoundingClientRect().left - first);
+    const current = offsets.reduce((nearest, offset, index) =>
+      Math.abs(offset - carousel.scrollLeft) < Math.abs(offsets[nearest] - carousel.scrollLeft) ? index : nearest, 0);
+    const step = Math.max(1, Math.floor(carousel.clientWidth / offsets[1]));
+    const target = Math.min(cards.length - 1, Math.max(0, current + direction * step));
+    carousel.scrollTo({ left: offsets[target], behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  };
   return (
     <SettingsPage title="About" hint="Jaeger AI by Jenkins Robotics.">
       {error&&<p role="alert">{error}</p>}

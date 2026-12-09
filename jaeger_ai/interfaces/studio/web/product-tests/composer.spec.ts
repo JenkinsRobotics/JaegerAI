@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './audit-fixture';
 import type { Conversation } from '../src/types';
 
 test('long chat history keeps the composer in a narrow viewport', async ({ page }) => {

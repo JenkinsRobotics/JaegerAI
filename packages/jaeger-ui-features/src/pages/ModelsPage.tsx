@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   CheckCircle2,
   ChevronDown,
@@ -207,6 +207,12 @@ interface EvalCard {
 }
 
 type ModelsSubTab = "overview" | "library" | "connections" | "compare";
+const MODEL_SECTIONS = [
+  { id: "overview", label: "Overview", icon: Sparkles },
+  { id: "library", label: "Library", icon: Download },
+  { id: "connections", label: "Connections", icon: KeyRound },
+  { id: "compare", label: "Compare", icon: FlaskConical },
+] as const;
 type LibraryFilter = "recommended" | "on_device" | "cloud";
 type CompareMode = "models" | "router";
 
@@ -286,10 +292,22 @@ export function ModelsPage({
   onRoutingUpdated?: (nextRouting: ModelRoutingState, nextActive?: string) => void;
 }) {
   const [subTab, setSubTab] = useState<ModelsSubTab>("overview");
+  const tabsId = useId();
   const [loading, setLoading] = useState(false);
+  const catalogueRevision = useRef(0);
+  const routingRevision = useRef(0);
+  const routingPending = useRef(0);
+  const routingWrites = useRef(Promise.resolve());
+  const [savingRouting, setSavingRouting] = useState(false);
   const [notice, setNotice] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [sensitivityDraft, setSensitivityDraft] = useState<number>();
+  const sensitivityTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const sensitivityRevision = useRef(0);
+  const sensitivity = sensitivityDraft ?? modelRouting.jev_min_confidence ?? 0.5;
+
+  useEffect(() => () => clearTimeout(sensitivityTimer.current), []);
 
   const [models, setModels] = useState<ModelCatalogEntry[]>(initialModels);
   const [runningModels, setRunningModels] = useState<RunningModel[]>([]);
@@ -314,10 +332,8 @@ export function ModelsPage({
   const [pullBusyId, setPullBusyId] = useState("");
 
   // Connections editor state
-  const [editingProvider, setEditingProvider] = useState<string>("");
-  const [draftApiKey, setDraftApiKey] = useState("");
-  const [draftBaseUrl, setDraftBaseUrl] = useState("");
-  const [providerBusy, setProviderBusy] = useState("");
+  const [providerDraft, setProviderDraft] = useState<{ id: string; apiKey: string; baseUrl: string }>();
+  const [busyProviders, setBusyProviders] = useState<ReadonlySet<string>>(() => new Set());
 
   // Compare & Smart Auto Dry-Run state
   const [compareMode, setCompareMode] = useState<CompareMode>("models");
@@ -340,25 +356,39 @@ export function ModelsPage({
   }, [initialModels, models.length]);
 
   const refreshAll = useCallback(async () => {
+    const revision = ++catalogueRevision.current;
+    const savedRouting = routingRevision.current;
+    const read = (path: string) => fetch(`${baseUrl}${path}`, { signal: AbortSignal.timeout(8000) })
+      .then(r => r.ok ? r.json() : null).catch(() => null);
     setLoading(true);
     setErrorMsg("");
+    void read("/v1/models/providers").then((data) => {
+      if (!data || revision !== catalogueRevision.current) return;
+      setProviders(Array.isArray(data.providers) ? data.providers : []);
+      setCloudCatalog(Array.isArray(data.cloud_catalog) ? data.cloud_catalog : []);
+    });
+    void read("/v1/models/cookbook?modality=all").then((data) => {
+      if (data && revision === catalogueRevision.current) setCookbook(data);
+    });
+    void read("/v1/models/telemetry?window_days=7&live=false").then((data) => {
+      if (data && revision === catalogueRevision.current) setTelemetry(data);
+    });
     try {
-      const [mRes, pRes, cRes, tRes] = await Promise.all([
-        fetch(`${baseUrl}/v1/models`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
-        fetch(`${baseUrl}/v1/models/providers`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
-        fetch(`${baseUrl}/v1/models/cookbook?modality=all`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
-        fetch(`${baseUrl}/v1/models/telemetry?window_days=7&live=false`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
-      ]);
+      const mRes = await read("/v1/models");
+      if (revision !== catalogueRevision.current) return;
       if (mRes) {
         const list: ModelCatalogEntry[] = Array.isArray(mRes.models) ? mRes.models : [];
         setModels(list);
         setRunningModels(Array.isArray(mRes.running_models) ? mRes.running_models : []);
-        setJevActive(Boolean(mRes.jev_active));
         setJevEngine(mRes.jev_engine ?? null);
         setOnDevice(mRes.on_device ?? null);
         setLastJevDecision(mRes.last_jev_decision ?? null);
-        if (mRes.routing) onRoutingUpdated?.(mRes.routing, mRes.active);
-        onModelsUpdated?.(list, mRes.active || activeModel);
+        const freshRouting = savedRouting === routingRevision.current && !routingPending.current;
+        if (freshRouting) {
+          setJevActive(Boolean(mRes.jev_active));
+          if (mRes.routing) onRoutingUpdated?.(mRes.routing, mRes.active);
+        }
+        onModelsUpdated?.(list, freshRouting ? mRes.active : undefined);
         setSelectedTestModels((prev) => {
           if (prev.length) return prev;
           const picks = [
@@ -370,19 +400,13 @@ export function ModelsPage({
           const uniq = Array.from(new Set(picks)).slice(0, 2);
           return uniq.length ? uniq : list.slice(0, 2).map((x) => x.id);
         });
+      } else {
+        setErrorMsg("Could not load models from Jaeger Gateway.");
       }
-      if (pRes) {
-        setProviders(Array.isArray(pRes.providers) ? pRes.providers : []);
-        setCloudCatalog(Array.isArray(pRes.cloud_catalog) ? pRes.cloud_catalog : []);
-      }
-      if (cRes) setCookbook(cRes);
-      if (tRes) setTelemetry(tRes);
-    } catch {
-      setErrorMsg("Could not reach Jaeger Gateway.");
     } finally {
-      setLoading(false);
+      if (revision === catalogueRevision.current) setLoading(false);
     }
-  }, [activeModel, baseUrl, onModelsUpdated, onRoutingUpdated]);
+  }, [baseUrl, onModelsUpdated, onRoutingUpdated]);
 
   useEffect(() => {
     void refreshAll();
@@ -400,26 +424,62 @@ export function ModelsPage({
   const cloudModels = useMemo(() => models.filter((m) => m.is_cloud), [models]);
   const installedIds = useMemo(() => new Set(models.map((m) => m.id)), [models]);
 
-  const saveRouting = async (patch: Partial<ModelRoutingState>, successText?: string) => {
-    setErrorMsg("");
-    setNotice("");
-    try {
-      const res = await fetch(`${baseUrl}/v1/routing`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(patch),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setErrorMsg(data.error || "Could not save model settings.");
-        return;
+  const saveRouting = (patch: Partial<ModelRoutingState>, successText?: string) => {
+    routingRevision.current++;
+    routingPending.current++;
+    setSavingRouting(true);
+    const write = routingWrites.current.then(async () => {
+      setErrorMsg("");
+      setNotice("");
+      try {
+        const res = await fetch(`${baseUrl}/v1/routing`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(patch),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.ok === false) {
+          setErrorMsg(data.error || "Could not save model settings.");
+          return;
+        }
+        if (!data.routing || typeof data.routing !== "object" || Array.isArray(data.routing)) {
+          setErrorMsg("Gateway could not confirm the routing settings.");
+          return;
+        }
+        onRoutingUpdated?.(data.routing, data.active);
+        if (typeof data.jev_active === "boolean") setJevActive(data.jev_active);
+        if (Object.entries(patch).some(([key, value]) => (data.routing[key] ?? "") !== value)) {
+          setErrorMsg("Gateway returned different routing settings than requested.");
+        } else if (successText) {
+          setNotice(successText);
+        }
+      } catch {
+        setErrorMsg("Gateway unreachable while saving settings.");
+      } finally {
+        routingRevision.current++;
+        if (--routingPending.current === 0) setSavingRouting(false);
       }
-      if (data.routing) onRoutingUpdated?.(data.routing, data.active);
-      setJevActive(Boolean(data.jev_active));
-      if (successText) setNotice(successText);
-    } catch {
-      setErrorMsg("Gateway unreachable while saving settings.");
-    }
+    });
+    routingWrites.current = write;
+    return write;
+  };
+
+  const commitSensitivity = (value: number, revision: number) => {
+    clearTimeout(sensitivityTimer.current);
+    sensitivityTimer.current = undefined;
+    void saveRouting(
+      { jev_min_confidence: value },
+      `Sensitivity updated to ${Math.round(value * 100)}%.`,
+    ).finally(() => {
+      if (revision === sensitivityRevision.current) setSensitivityDraft(undefined);
+    });
+  };
+
+  const changeSensitivity = (value: number) => {
+    setSensitivityDraft(value);
+    const revision = ++sensitivityRevision.current;
+    clearTimeout(sensitivityTimer.current);
+    sensitivityTimer.current = setTimeout(() => commitSensitivity(value, revision), 250);
   };
 
   const assignModel = async (
@@ -441,7 +501,7 @@ export function ModelsPage({
 
   const handleInstallModel = async (modelId: string, provider: string, label?: string) => {
     const clean = modelId.trim();
-    if (!clean) return;
+    if (!clean || pullBusyId) return;
     setPullBusyId(clean);
     setErrorMsg("");
     setNotice("");
@@ -452,7 +512,7 @@ export function ModelsPage({
         body: JSON.stringify({ model: clean, provider, label }),
       });
       const data = await res.json();
-      if (!res.ok) {
+      if (!res.ok || data.ok === false) {
         setErrorMsg(data.error || `Could not download ${clean}.`);
       } else {
         setNotice(
@@ -460,7 +520,7 @@ export function ModelsPage({
             ? `Added ${label || clean} to your models.`
             : `Downloaded ${label || clean} — ready to use on this Mac.`
         );
-        setCustomPullModel("");
+        setCustomPullModel((current) => current.trim() === clean ? "" : current);
         await refreshAll();
       }
     } catch {
@@ -471,6 +531,7 @@ export function ModelsPage({
   };
 
   const handleInstallJevEngine = async (variant: "q4_k_m" | "q8_0" = "q4_k_m") => {
+    if (jevInstalling) return;
     setJevInstalling(true);
     setErrorMsg("");
     setNotice("");
@@ -481,7 +542,7 @@ export function ModelsPage({
         body: JSON.stringify({ variant }),
       });
       const data = await res.json();
-      if (!res.ok) {
+      if (!res.ok || data.ok === false) {
         setErrorMsg(data.error || "Could not install built-in router.");
       } else {
         if (data.status) setJevEngine(data.status);
@@ -501,10 +562,11 @@ export function ModelsPage({
   const handleCheckUpstream = async () => {
     setUpstreamChecking(true);
     setErrorMsg("");
+    setNotice("");
     try {
       const res = await fetch(`${baseUrl}/v1/models/jev/upstream`);
       const data = await res.json();
-      if (!res.ok) {
+      if (!res.ok || data.ok === false) {
         setErrorMsg(data.error || "Could not check upstream releases.");
       } else {
         setUpstreamInfo(data);
@@ -521,14 +583,21 @@ export function ModelsPage({
     }
   };
 
+  const editProvider = (provider: ProviderStatus) => {
+    setProviderDraft({ id: provider.id, apiKey: "", baseUrl: provider.base_url || provider.default_base_url || "" });
+  };
+
   const handleSaveProvider = async (providerId: string, clearKey = false) => {
-    setProviderBusy(providerId);
+    const draft = providerDraft?.id === providerId ? providerDraft : undefined;
+    setBusyProviders((current) => new Set(current).add(providerId));
     setErrorMsg("");
     setNotice("");
     try {
       const body: Record<string, unknown> = { clear_api_key: clearKey };
-      if (!clearKey && draftApiKey.trim()) body.api_key = draftApiKey.trim();
-      if (draftBaseUrl.trim()) body.base_url = draftBaseUrl.trim();
+      if (!clearKey && draft) {
+        if (draft.apiKey.trim()) body.api_key = draft.apiKey.trim();
+        if (draft.baseUrl.trim()) body.base_url = draft.baseUrl.trim();
+      }
       const res = await fetch(`${baseUrl}/v1/models/providers/${encodeURIComponent(providerId)}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -539,14 +608,17 @@ export function ModelsPage({
         setErrorMsg(data.error || `Failed to save ${providerId}.`);
       } else {
         setNotice(clearKey ? `Disconnected ${providerId}.` : `Connected ${providerId} securely.`);
-        setDraftApiKey("");
-        setEditingProvider("");
+        setProviderDraft((current) => current === draft ? undefined : current);
         await refreshAll();
       }
     } catch {
       setErrorMsg(`Gateway unreachable while saving ${providerId}.`);
     } finally {
-      setProviderBusy("");
+      setBusyProviders((current) => {
+        const remaining = new Set(current);
+        remaining.delete(providerId);
+        return remaining;
+      });
     }
   };
 
@@ -716,32 +788,43 @@ export function ModelsPage({
       </div>
 
       {/* ── APPLE SEGMENTED CONTROL ────────────────────────────────────── */}
-      <div className="jg-mh-tabs" role="tablist" aria-label="Models sections">
-        {(
-          [
-            { id: "overview", label: "Overview", icon: <Sparkles size={14} aria-hidden="true" /> },
-            { id: "library", label: "Library", icon: <Download size={14} aria-hidden="true" /> },
-            { id: "connections", label: "Connections", icon: <KeyRound size={14} aria-hidden="true" /> },
-            { id: "compare", label: "Compare", icon: <FlaskConical size={14} aria-hidden="true" /> },
-          ] as const
-        ).map((tab) => (
+      <div className="jg-mh-tabs" role="tablist" aria-label="Models sections"
+        onKeyDown={(event) => {
+          const count = MODEL_SECTIONS.length;
+          const current = MODEL_SECTIONS.findIndex((section) => section.id === subTab);
+          const nextByKey: Record<string, number | undefined> = {
+            ArrowLeft: (current + count - 1) % count,
+            ArrowRight: (current + 1) % count,
+            Home: 0,
+            End: count - 1,
+          };
+          const next = nextByKey[event.key];
+          if (typeof next !== "number") return;
+          event.preventDefault();
+          setSubTab(MODEL_SECTIONS[next].id);
+          event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
+        }}>
+        {MODEL_SECTIONS.map(({ id, label, icon: Icon }) => (
           <button
-            key={tab.id}
+            key={id}
+            id={`${tabsId}-${id}`}
             type="button"
             role="tab"
-            aria-selected={subTab === tab.id}
-            className={`jg-mh-tab ${subTab === tab.id ? "is-active" : ""}`}
-            onClick={() => setSubTab(tab.id)}
+            aria-selected={subTab === id}
+            aria-controls={`${tabsId}-panel`}
+            tabIndex={subTab === id ? 0 : -1}
+            className={`jg-mh-tab ${subTab === id ? "is-active" : ""}`}
+            onClick={() => setSubTab(id)}
           >
-            {tab.icon}
-            <span>{tab.label}</span>
+            <Icon size={14} aria-hidden="true" />
+            <span>{label}</span>
           </button>
         ))}
       </div>
 
-      {(notice || errorMsg) && (
+      {(notice || errorMsg || savingRouting) && (
         <div className={`jg-mh-toast ${errorMsg ? "is-error" : "is-ok"}`} role="status">
-          <span>{errorMsg || notice}</span>
+          <span>{errorMsg || (savingRouting ? "Saving model settings…" : notice)}</span>
           <button
             type="button"
             className="jg-btn jg-btn-sm"
@@ -755,6 +838,7 @@ export function ModelsPage({
         </div>
       )}
 
+      <div className="jg-mh-tab-panel" id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${subTab}`}>
       {/* ══════════════════════════════════════════════════════════════════
           TAB 1: OVERVIEW (ZERO-SCROLL, HUMAN-FIRST)
          ══════════════════════════════════════════════════════════════════ */}
@@ -764,6 +848,9 @@ export function ModelsPage({
             <button
               type="button"
               className={`jg-mh-mode-card ${routingMode === "jev" ? "is-selected" : ""}`}
+              aria-labelledby={`${tabsId}-adaptive-name`}
+              aria-describedby={`${tabsId}-adaptive-description`}
+              aria-pressed={routingMode === "jev"}
               onClick={() =>
                 void saveRouting({ routing_mode: "jev" }, "Switched to Adaptive Auto-Routing (Local ↔ Cloud).")
               }
@@ -773,12 +860,12 @@ export function ModelsPage({
               </span>
               <div className="jg-mh-mode-copy">
                 <div className="jg-mh-mode-head">
-                  <strong>Adaptive Auto-Routing (Local ↔ Cloud)</strong>
+                  <strong id={`${tabsId}-adaptive-name`}>Adaptive Auto-Routing (Local ↔ Cloud)</strong>
                   <StatusBadge tone={routingMode === "jev" ? "accent" : "default"}>
                     {routingMode === "jev" ? "Active" : "Privacy-First"}
                   </StatusBadge>
                 </div>
-                <p>
+                <p id={`${tabsId}-adaptive-description`}>
                   Classifies each message on-device (~60 ms) to keep private or simple turns on your Mac and send heavy tasks to Cloud. Local turns use ~8–14 GB RAM; Cloud turns answer in ~1–2 s.
                 </p>
               </div>
@@ -787,6 +874,9 @@ export function ModelsPage({
             <button
               type="button"
               className={`jg-mh-mode-card ${routingMode === "primary_fallback" ? "is-selected" : ""}`}
+              aria-labelledby={`${tabsId}-primary-name`}
+              aria-describedby={`${tabsId}-primary-description`}
+              aria-pressed={routingMode === "primary_fallback"}
               onClick={() =>
                 void saveRouting({ routing_mode: "primary_fallback" }, "Switched to Primary + Offline Backup.")
               }
@@ -796,12 +886,12 @@ export function ModelsPage({
               </span>
               <div className="jg-mh-mode-copy">
                 <div className="jg-mh-mode-head">
-                  <strong>Primary + Offline Backup</strong>
+                  <strong id={`${tabsId}-primary-name`}>Primary + Offline Backup</strong>
                   <StatusBadge tone={routingMode === "primary_fallback" ? "accent" : "default"}>
                     {routingMode === "primary_fallback" ? "Active" : "Fastest"}
                   </StatusBadge>
                 </div>
-                <p>
+                <p id={`${tabsId}-primary-description`}>
                   Always runs your chosen Main Model (e.g. Cloud at ~1–2 s with 0 GB local VRAM for ComfyUI &amp; Voice), and fails over automatically to a local model if offline.
                 </p>
               </div>
@@ -1173,22 +1263,25 @@ export function ModelsPage({
 
                 <label className="jg-mh-field">
                   <span className="jg-mh-field-label">
-                    Cloud Escalation Sensitivity: {Math.round((modelRouting.jev_min_confidence ?? 0.5) * 100)}%
+                    Cloud Escalation Sensitivity: {Math.round(sensitivity * 100)}%
                   </span>
                   <input
                     type="range"
+                    aria-label="Cloud Escalation Sensitivity"
+                    aria-valuetext={`${Math.round(sensitivity * 100)}%`}
+                    aria-describedby={`${tabsId}-sensitivity-description`}
                     min={0.1}
                     max={0.95}
                     step={0.05}
-                    value={modelRouting.jev_min_confidence ?? 0.5}
-                    onChange={(e) =>
-                      void saveRouting(
-                        { jev_min_confidence: Number(e.target.value) },
-                        `Sensitivity updated to ${Math.round(Number(e.target.value) * 100)}%.`
-                      )
-                    }
+                    value={sensitivity}
+                    onChange={(e) => changeSensitivity(e.currentTarget.valueAsNumber)}
+                    onBlur={() => {
+                      if (sensitivityDraft !== undefined && sensitivityTimer.current !== undefined) {
+                        commitSensitivity(sensitivityDraft, sensitivityRevision.current);
+                      }
+                    }}
                   />
-                  <span className="jg-mh-field-hint">
+                  <span className="jg-mh-field-hint" id={`${tabsId}-sensitivity-description`}>
                     Lower keeps more chats on-device; higher escalates to cloud sooner.
                   </span>
                 </label>
@@ -1291,18 +1384,21 @@ export function ModelsPage({
             <div className="jg-mh-pill-group" role="group" aria-label="Library filter">
               {(
                 [
-                  { id: "recommended", label: "Recommended" },
-                  { id: "on_device", label: `On-Device · Free (${localModels.length} ready)` },
-                  { id: "cloud", label: `Cloud (${cloudModels.length} ready)` },
+                  { id: "recommended", label: "Recommended", count: undefined },
+                  { id: "on_device", label: "On-Device · Free", count: localModels.length },
+                  { id: "cloud", label: "Cloud", count: cloudModels.length },
                 ] as const
               ).map((f) => (
                 <button
                   key={f.id}
                   type="button"
                   className={`jg-mh-filter-pill ${libraryFilter === f.id ? "is-active" : ""}`}
+                  aria-label={f.label}
+                  aria-description={f.count === undefined ? undefined : `${f.count} ready`}
+                  aria-pressed={libraryFilter === f.id}
                   onClick={() => setLibraryFilter(f.id)}
                 >
-                  {f.label}
+                  {f.label}{f.count === undefined ? "" : ` (${f.count} ready)`}
                 </button>
               ))}
             </div>
@@ -1351,6 +1447,7 @@ export function ModelsPage({
                 </select>
                 <input
                   className="jg-input"
+                  aria-label="Custom model ID"
                   value={customPullModel}
                   onChange={(e) => setCustomPullModel(e.target.value)}
                   placeholder={
@@ -1419,6 +1516,7 @@ export function ModelsPage({
                               <button
                                 type="button"
                                 className="jg-btn jg-btn-sm"
+                                aria-label={`Use Everyday: ${item.label}`}
                                 onClick={() => void assignModel(item.id, "jev_local_model")}
                               >
                                 Use Everyday
@@ -1426,6 +1524,7 @@ export function ModelsPage({
                               <button
                                 type="button"
                                 className="jg-btn jg-btn-sm"
+                                aria-label={`Set Main: ${item.label}`}
                                 onClick={() => void assignModel(item.id, "primary")}
                               >
                                 Set Main
@@ -1435,7 +1534,8 @@ export function ModelsPage({
                             <button
                               type="button"
                               className="jg-btn jg-btn-primary jg-btn-sm"
-                              disabled={pullBusyId === item.id}
+                              aria-label={`${pullBusyId === item.id ? "Downloading" : "Get"} ${item.label}`}
+                              disabled={Boolean(pullBusyId)}
                               onClick={() => void handleInstallModel(item.id, item.provider, item.label)}
                             >
                               <Download size={13} aria-hidden="true" />
@@ -1477,6 +1577,7 @@ export function ModelsPage({
                               <button
                                 type="button"
                                 className="jg-btn jg-btn-sm"
+                                aria-label={`Use Everyday: ${friendlyModelName(m)}`}
                                 onClick={() => void assignModel(m.id, "jev_local_model")}
                               >
                                 Use Everyday
@@ -1484,6 +1585,7 @@ export function ModelsPage({
                               <button
                                 type="button"
                                 className="jg-btn jg-btn-sm"
+                                aria-label={`Set Main: ${friendlyModelName(m)}`}
                                 onClick={() => void assignModel(m.id, "primary")}
                               >
                                 Set Main
@@ -1543,6 +1645,7 @@ export function ModelsPage({
                               <button
                                 type="button"
                                 className="jg-btn jg-btn-sm"
+                                aria-label={`Deep Thinking: ${cm.label}`}
                                 onClick={() => void assignModel(cm.id, "jev_cloud_model")}
                               >
                                 Deep Thinking
@@ -1550,6 +1653,7 @@ export function ModelsPage({
                               <button
                                 type="button"
                                 className="jg-btn jg-btn-sm"
+                                aria-label={`Set Main: ${cm.label}`}
                                 onClick={() => void assignModel(cm.id, "primary")}
                               >
                                 Set Main
@@ -1559,7 +1663,8 @@ export function ModelsPage({
                             <button
                               type="button"
                               className="jg-btn jg-btn-primary jg-btn-sm"
-                              disabled={pullBusyId === cm.id}
+                              aria-label={`${pullBusyId === cm.id ? "Adding" : "Add"} ${cm.label}`}
+                              disabled={Boolean(pullBusyId)}
                               onClick={() => void handleInstallModel(cm.id, cm.provider, cm.label)}
                             >
                               {pullBusyId === cm.id ? "Adding…" : "Add"}
@@ -1568,10 +1673,11 @@ export function ModelsPage({
                             <button
                               type="button"
                               className="jg-btn jg-btn-sm"
+                              aria-label={`Connect provider for ${cm.label}`}
                               onClick={() => {
                                 setSubTab("connections");
-                                setEditingProvider(cm.provider);
-                                setDraftApiKey("");
+                                const provider = providers.find((entry) => entry.id === cm.provider);
+                                if (provider) editProvider(provider);
                               }}
                             >
                               Connect
@@ -1619,7 +1725,7 @@ export function ModelsPage({
             </div>
 
             {providers.map((p) => {
-              const isEditing = editingProvider === p.id;
+              const draft = providerDraft?.id === p.id ? providerDraft : undefined;
               const isOllama = p.id === "ollama";
               return (
                 <div key={p.id} className="jg-mh-grouped-row">
@@ -1648,7 +1754,7 @@ export function ModelsPage({
                         <button
                           type="button"
                           className="jg-btn jg-btn-sm"
-                          disabled={providerBusy === p.id}
+                          disabled={busyProviders.has(p.id)}
                           onClick={() => void handleSaveProvider(p.id, true)}
                           title="Remove saved API key"
                         >
@@ -1659,21 +1765,16 @@ export function ModelsPage({
                         type="button"
                         className="jg-btn jg-btn-sm"
                         onClick={() => {
-                          if (isEditing) {
-                            setEditingProvider("");
-                          } else {
-                            setEditingProvider(p.id);
-                            setDraftApiKey("");
-                            setDraftBaseUrl(p.base_url || p.default_base_url || "");
-                          }
+                          if (draft) setProviderDraft(undefined);
+                          else editProvider(p);
                         }}
                       >
-                        {isEditing ? "Cancel" : p.configured ? "Edit" : "Set Up"}
+                        {draft ? "Cancel" : p.configured ? "Edit" : "Set Up"}
                       </button>
                     </div>
                   </div>
 
-                  {isEditing && (
+                  {draft && (
                     <div className="jg-mh-picker-grid" style={{ paddingTop: 6 }}>
                       {p.api_key_env && (
                         <label className="jg-mh-field">
@@ -1681,8 +1782,8 @@ export function ModelsPage({
                           <input
                             type="password"
                             className="jg-input"
-                            value={draftApiKey}
-                            onChange={(e) => setDraftApiKey(e.target.value)}
+                            value={draft.apiKey}
+                            onChange={(e) => setProviderDraft({ ...draft, apiKey: e.target.value })}
                             placeholder={p.has_api_key ? "Enter new key to replace…" : "Paste your API key"}
                             autoComplete="off"
                           />
@@ -1694,8 +1795,8 @@ export function ModelsPage({
                           <input
                             type="text"
                             className="jg-input"
-                            value={draftBaseUrl}
-                            onChange={(e) => setDraftBaseUrl(e.target.value)}
+                            value={draft.baseUrl}
+                            onChange={(e) => setProviderDraft({ ...draft, baseUrl: e.target.value })}
                             placeholder={p.default_base_url}
                           />
                         </label>
@@ -1704,11 +1805,11 @@ export function ModelsPage({
                         <button
                           type="button"
                           className="jg-btn jg-btn-primary jg-btn-sm"
-                          disabled={providerBusy === p.id}
+                          disabled={busyProviders.has(p.id)}
                           onClick={() => void handleSaveProvider(p.id, false)}
                         >
                           <CheckCircle2 size={13} aria-hidden="true" />
-                          <span>{providerBusy === p.id ? "Saving…" : "Save Connection"}</span>
+                          <span>{busyProviders.has(p.id) ? "Saving…" : "Save Connection"}</span>
                         </button>
                         <span className="jg-mh-field-hint">
                           Stored locally in ~/.jaeger/secrets.env (chmod 0600) — never in git.
@@ -1944,6 +2045,7 @@ export function ModelsPage({
           )}
         </>
       )}
+      </div>
     </div>
   );
 }

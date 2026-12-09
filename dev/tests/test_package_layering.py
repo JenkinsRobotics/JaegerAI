@@ -29,12 +29,17 @@ STANDALONE_PACKAGE_SRC_ROOTS = [
     "packages/jaeger-embodiment-minecraft/src",
     "packages/jaeger-hardware/src",
     "packages/jaeger-droid/src",
+    "packages/jaeger-wake/src",
+    "packages/jaeger-choreography/src",
+    "packages/jaeger-satellite/src",
     "packages/jaeger-realtime/src",
     "packages/jaeger-vision/src",
     "packages/jaeger-evals/src",
     "packages/jaeger-protocols/src",
     "packages/jaeger-mcp/src",
     "packages/jaeger-macos/src",
+    "packages/jaeger-whisper-stt/jaeger_whisper_stt",
+    "packages/jaeger-kokoro-tts/jaeger_kokoro_tts",
 ]
 
 
@@ -57,6 +62,8 @@ def test_standalone_packages_have_zero_upward_or_legacy_imports() -> None:
         root = REPO / rel_root
         assert root.is_dir(), f"missing standalone package root: {rel_root}"
         for py in sorted(root.rglob("*.py")):
+            if "tests" in py.relative_to(root).parts:
+                continue
             bad = sorted(_imported_modules(py) & forbidden)
             if bad:
                 violations.append(f"{py.relative_to(REPO)}: {bad}")

@@ -29,6 +29,7 @@ from .project_context import (
 )
 from .reflection import PostTaskReflector, ReflectionOutcome
 from .routine_learning import RoutineLearningStore
+from .spatial import SpatialWorldStore
 from .synthesis import CognitiveGraphEngine
 from .world_model import PerceptionEvent, WorldFact, WorldModelStore
 
@@ -58,6 +59,7 @@ __all__ = [
     "ProjectInstructionFile",
     "ReflectionOutcome",
     "RoutineLearningStore",
+    "SpatialWorldStore",
     "SpecialistAgent",
     "WorldFact",
     "WorldModelStore",

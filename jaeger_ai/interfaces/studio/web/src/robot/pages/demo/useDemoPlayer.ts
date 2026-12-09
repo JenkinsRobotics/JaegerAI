@@ -5,18 +5,22 @@ import { said } from '../../api.ts';
 import { closePlayer, openPlayer, players, type Player } from '../../players.ts';
 
 export function useDemoPlayer(look: string, size: number): { player: Player | null; note: string } {
-  const [player, setPlayer] = useState<Player | null>(null), [note, setNote] = useState('');
+  const [stage, setStage] = useState<{ look: string; size: number; player: Player | null; note: string }>();
   useEffect(() => {
-    setPlayer(null); setNote('');
+    setStage(undefined);
     if (!look) return;
     let gone = false, id = '';
+    const show = (player: Player | null, note = '') => {
+      if (!gone) setStage({ look, size, player, note });
+    };
     openPlayer(look, size).then(p => {
       if (gone) return void closePlayer(p.id).catch(() => undefined);
-      id = p.id; setPlayer(p);
-    }, e => { if (!gone) setNote(said(e)); });
+      id = p.id;
+      show(p);
+    }, e => show(null, said(e)));
     // What a look offers and its status arrive after its page has loaded.
-    const timer = setInterval(() => { if (id) players().then(all => { const mine = all.find(p => p.id === id); if (mine && !gone) setPlayer(mine); }, () => undefined); }, 1500);
+    const timer = setInterval(() => { if (id) players().then(all => { const mine = all.find(p => p.id === id); if (mine) show(mine); }, () => undefined); }, 1500);
     return () => { gone = true; clearInterval(timer); if (id) closePlayer(id).catch(() => undefined); };
   }, [look, size]);
-  return { player, note };
+  return stage?.look === look && stage.size === size ? stage : { player: null, note: '' };
 }

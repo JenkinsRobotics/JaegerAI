@@ -15,6 +15,7 @@ export function Updates() {
   const [connectionError,setConnectionError]=useState('');
   const [busy, setBusy] = useState(false), [restarting, setRestarting] = useState(false);
   const [selected, setSelected] = useState<string[] | null>(null);
+  const [automaticChoice, setAutomaticChoice] = useState<boolean | null>(null);
   const [reinstall, setReinstall] = useState(false);
   const [reviewed,setReviewed]=useState(false);
   async function refresh() {
@@ -40,6 +41,11 @@ export function Updates() {
     try { await api(path, body); await refresh(); }
     catch (e) { setError(String(e)); }
     finally { setBusy(false); }
+  }
+  async function changeAutomatic(automatic: boolean) {
+    setAutomaticChoice(automatic);
+    await action('/api/updates/preferences', { automatic });
+    setAutomaticChoice(null);
   }
   async function restart() {
     setBusy(true); setError('');
@@ -70,7 +76,7 @@ export function Updates() {
       <div className="setting-row"><b>{state.product_name || 'Jaeger Agent'} · Running version</b><span>{state.version}</span></div>
       <div className="setting-row"><b>Installation</b><span>{state.installation === 'package' ? 'Packaged application' : state.installation === 'source' ? 'Source checkout' : 'Managed by host application'}</span></div>
       <div className="setting-row"><label htmlFor="automatic-updates">Check automatically at startup and daily</label>
-        <input id="automatic-updates" type="checkbox" checked={state.automatic !== false} disabled={locked} onChange={e => void action('/api/updates/preferences', {automatic:e.target.checked})}/></div>
+        <input id="automatic-updates" type="checkbox" checked={automaticChoice ?? state.automatic !== false} disabled={locked} onChange={e => void changeAutomatic(e.target.checked)}/></div>
       {state.latest_release && <div className="setting-row"><b>Latest release</b><a href={state.release_url} target="_blank" rel="noreferrer">{state.latest_release}</a></div>}
       {state.pending_version ? <p role="status">{state.pending_version} is prepared. You are still running {state.version} until restart.</p>
         : state.latest_release && !state.update_available && !state.installing && <p role="status">Up to date</p>}

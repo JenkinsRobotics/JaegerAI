@@ -426,13 +426,16 @@ class NativeFullDuplexAudio:
         prefer_internal_speakers: bool = True,
         input_device_id: int | None = None,
         output_device_id: int | None = None,
-        barge_in_ms: int = 200,
-        tts_start_grace_ms: int = 250,
-        silence_hangover_ms: int = 650,
-        min_speech_ms: int = 300,
+        barge_in_ms: int = 150,
+        tts_start_grace_ms: int = 180,
+        silence_hangover_ms: int = 460,
+        endpoint_probe_ms: int = 260,
+        min_speech_ms: int = 260,
         max_speech_ms: int = 14000,
         pre_roll_ms: int = 360,
         partial_interval_ms: int = 900,
+        input_watchdog_timeout_s: float = 6.0,
+        playback_stuck_grace_s: float = 2.0,
         vad_threshold: float | None = None,
         on_utterance: Callable[[bytes], None] | None = None,
         on_partial: Callable[[bytes], None] | None = None,
@@ -464,8 +467,11 @@ class NativeFullDuplexAudio:
         self.barge_in_ms = int(barge_in_ms)
         self.tts_start_grace_s = float(tts_start_grace_ms) / 1000.0
         self.silence_hangover_ms = int(silence_hangover_ms)
+        self.endpoint_probe_ms = max(120, int(endpoint_probe_ms))
         self.min_speech_ms = int(min_speech_ms)
         self.max_speech_ms = int(max_speech_ms)
+        self._input_watchdog_timeout_s = max(2.0, float(input_watchdog_timeout_s))
+        self._playback_stuck_grace_s = max(0.5, float(playback_stuck_grace_s))
         self.pre_roll_blocks = max(3, int(math.ceil(pre_roll_ms / max(1, self.block_ms))))
         self.partial_interval_s = max(0.35, float(partial_interval_ms) / 1000.0)
         if vad_threshold is not None:
@@ -502,11 +508,16 @@ class NativeFullDuplexAudio:
         self._play_q: queue.Queue[tuple[int, np.ndarray] | None] = queue.Queue()
         self._pending_player_stop: float | None = None
         self._play_worker: threading.Thread | None = None
+        self._watchdog_thread: threading.Thread | None = None
         self._stop_ev = threading.Event()
         self._queued_buffers = 0
         self._playing = False
         self._tts_started_at = 0.0
+        self._play_deadline_mono = 0.0
         self._play_epoch = 0
+        self._last_input_cb_at = 0.0
+        self._input_callbacks = 0
+        self._last_watchdog_restart_at = 0.0
 
         # VAD + pre-roll state
         self._carry = np.zeros(0, dtype=np.float32) if np is not None else []
@@ -540,6 +551,8 @@ class NativeFullDuplexAudio:
         self.last_rms = 0.0
         self.last_interrupt_ms: float | None = None
         self.last_error = ""
+        self.watchdog_restarts = 0
+        self.stuck_playback_recoveries = 0
 
     @property
     def running(self) -> bool:
@@ -547,8 +560,88 @@ class NativeFullDuplexAudio:
 
     @property
     def is_playing(self) -> bool:
+        self.check_playback_stuck()
         with self._lock:
             return self._playing or self._queued_buffers > 0
+
+    def check_playback_stuck(self, *, now: float | None = None) -> bool:
+        """Auto-clear stuck ``_playing=True`` if CoreAudio dropped a buffer completion callback."""
+        ts = time.monotonic() if now is None else float(now)
+        with self._lock:
+            if not (self._playing or self._queued_buffers > 0):
+                return False
+            if not self._play_q.empty():
+                return False
+            if self._play_deadline_mono <= 0.0 or ts <= self._play_deadline_mono:
+                return False
+            self._queued_buffers = 0
+            self._playing = False
+            self._play_deadline_mono = 0.0
+            self.stuck_playback_recoveries += 1
+            return True
+
+    def check_input_stall(self, *, now: float | None = None) -> bool:
+        """Return True if the live CoreAudio input tap has stopped firing beyond the watchdog threshold."""
+        ts = time.monotonic() if now is None else float(now)
+        if not self._running or self._last_input_cb_at <= 0.0:
+            return False
+        return (ts - self._last_input_cb_at) > self._input_watchdog_timeout_s
+
+    def _start_watchdog_locked(self) -> None:
+        self._last_input_cb_at = time.monotonic()
+        if self._watchdog_thread is None or not self._watchdog_thread.is_alive():
+            self._watchdog_thread = threading.Thread(
+                target=self._watchdog_loop,
+                name="jaeger-duplex-watchdog",
+                daemon=True,
+            )
+            self._watchdog_thread.start()
+
+    def _watchdog_loop(self) -> None:
+        while not self._stop_ev.wait(1.0):
+            if self._stop_ev.is_set():
+                return
+            self.check_playback_stuck()
+            now = time.monotonic()
+            stalled = (not self._running) or self.check_input_stall(now=now)
+            if stalled and (now - self._last_watchdog_restart_at) >= max(5.0, self._input_watchdog_timeout_s):
+                self._last_watchdog_restart_at = now
+                self._restart_audio_engines()
+
+    def _restart_audio_engines(self) -> bool:
+        """Self-heal silent AVAudioEngine stalls (e.g. CoreAudio route/config change)."""
+        if self._stop_ev.is_set():
+            return False
+        try:
+            self.watchdog_restarts += 1
+            self.last_error = "input_tap_stalled_restarting"
+            self._teardown_engines_only()
+            # Re-run full engine setup cleanly without spawning duplicate worker threads
+            self._running = False
+            self.start()
+            return True
+        except Exception as exc:  # noqa: BLE001
+            self.last_error = f"watchdog_restart_failed: {exc}"
+            return False
+
+    def _teardown_engines_only(self) -> None:
+        try:
+            if self._player is not None:
+                self._player.stop()
+            if self._play_engine is not None:
+                self._play_engine.stop()
+            if self._engine is not None:
+                self._engine.inputNode().removeTapOnBus_(0)
+                self._engine.stop()
+        except Exception:  # noqa: BLE001
+            pass
+        finally:
+            self._engine = None
+            self._play_engine = None
+            self._player = None
+            self._play_fmt = None
+            self._vp_active = False
+            self._split_audio_routing = False
 
     def start(self) -> dict[str, Any]:
         """Start full-duplex audio, routing Jaeger's voice to Mac internal speakers without ducking other audio."""
@@ -650,8 +743,10 @@ class NativeFullDuplexAudio:
                 self._running = True
                 self._vad_state = "listening"
                 self.last_error = ""
-                self._play_worker = threading.Thread(target=self._playback_loop, name="jaeger-duplex-play", daemon=True)
-                self._play_worker.start()
+                if self._play_worker is None or not self._play_worker.is_alive():
+                    self._play_worker = threading.Thread(target=self._playback_loop, name="jaeger-duplex-play", daemon=True)
+                    self._play_worker.start()
+                self._start_watchdog_locked()
                 return {"ok": True, **self.status()}
             except Exception as split_exc:  # noqa: BLE001
                 self._aec_error = f"split routing fallback: {split_exc}"
@@ -788,12 +883,16 @@ class NativeFullDuplexAudio:
         self._running = True
         self._vad_state = "listening"
         self.last_error = ""
-        self._play_worker = threading.Thread(target=self._playback_loop, name="jaeger-duplex-play", daemon=True)
-        self._play_worker.start()
+        if self._play_worker is None or not self._play_worker.is_alive():
+            self._play_worker = threading.Thread(target=self._playback_loop, name="jaeger-duplex-play", daemon=True)
+            self._play_worker.start()
+        self._start_watchdog_locked()
         return {"ok": True, **self.status()}
 
     def stop(self) -> None:
-        if not self._running:
+        watchdog_alive = self._watchdog_thread is not None and self._watchdog_thread.is_alive()
+        play_alive = self._play_worker is not None and self._play_worker.is_alive()
+        if not self._running and not watchdog_alive and not play_alive:
             return
         self._stop_ev.set()
         self._running = False
@@ -804,6 +903,8 @@ class NativeFullDuplexAudio:
             pass
         if self._play_worker is not None and self._play_worker.is_alive():
             self._play_worker.join(timeout=1.5)
+        if self._watchdog_thread is not None and self._watchdog_thread.is_alive() and self._watchdog_thread is not threading.current_thread():
+            self._watchdog_thread.join(timeout=1.5)
         try:
             if self._player is not None:
                 self._player.stop()
@@ -829,9 +930,12 @@ class NativeFullDuplexAudio:
         arr = np.frombuffer(pcm_bytes, dtype="<i2").astype(np.float32) / 32768.0
         if sample_rate != self.playback_rate:
             arr = _resample_linear(arr, float(sample_rate), float(self.playback_rate))
+        dur_s = float(arr.size) / float(max(1, self.playback_rate))
+        now_m = time.monotonic()
         with self._lock:
             if not self._playing and self._queued_buffers == 0:
-                self._tts_started_at = time.monotonic()
+                self._tts_started_at = now_m
+            self._play_deadline_mono = max(now_m, self._play_deadline_mono) + dur_s + self._playback_stuck_grace_s
             self._playing = True
             self._play_q.put_nowait((self._play_epoch, arr))
 
@@ -895,6 +999,7 @@ class NativeFullDuplexAudio:
                     break
             self._queued_buffers = 0
             self._playing = False
+            self._play_deadline_mono = 0.0
             if self._player is not None and self._running:
                 self._pending_player_stop = t0
                 self._play_q.put_nowait(None)
@@ -970,6 +1075,8 @@ class NativeFullDuplexAudio:
                         self._queued_buffers = max(0, self._queued_buffers - 1)
 
     def _on_input_buffer(self, buffer: Any) -> None:
+        self._last_input_cb_at = time.monotonic()
+        self._input_callbacks += 1
         n_frames = int(buffer.frameLength())
         if n_frames <= 0:
             return
@@ -1066,14 +1173,14 @@ class NativeFullDuplexAudio:
         else:
             self._silence_ms += self.block_ms
             probe = self._on_endpoint_probe
-            if probe is not None and self._silence_ms >= 350 and not self._endpoint_sent:
+            if probe is not None and self._silence_ms >= self.endpoint_probe_ms and not self._endpoint_sent:
                 self._endpoint_sent = True
                 revision, silence = self._endpoint_revision, self._silence_ms
                 blocks = max(1, math.ceil(8000 / self.block_ms))
                 self._emit_pcm(lambda pcm, fn=probe, rev=revision, sil=silence: fn(pcm, rev, sil),
                                self._speech_chunks[-blocks:])
 
-        endpoint_done = self._silence_ms >= 350 and self._endpoint_result == (self._endpoint_revision, True)
+        endpoint_done = self._silence_ms >= self.endpoint_probe_ms and self._endpoint_result == (self._endpoint_revision, True)
         if endpoint_done or self._silence_ms >= self._effective_hangover_ms or self._speech_ms >= self.max_speech_ms:
             chunks = self._speech_chunks
             dur_ms = self._speech_ms
@@ -1143,6 +1250,10 @@ class NativeFullDuplexAudio:
             "last_interrupt_ms": self.last_interrupt_ms,
             "mic_health": self.surprise_gate.last_mic.reason,
             "last_error": self.last_error,
+            "watchdog_restarts": self.watchdog_restarts,
+            "stuck_playback_recoveries": self.stuck_playback_recoveries,
+            "input_callbacks": self._input_callbacks,
+            "last_input_age_s": round(max(0.0, time.monotonic() - self._last_input_cb_at), 2) if self._last_input_cb_at > 0 else None,
         }
 
 

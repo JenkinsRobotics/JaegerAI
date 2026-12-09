@@ -1,6 +1,6 @@
 """jaeger-loop: standalone middleware-composable AgentLoop, state machine, mailbox, backstop & cancellation."""
 
-from . import backstop, budget, hooks, interrupt, modes, nudge, primitives, safety
+from . import backstop, budget, hooks, interrupt, modes, nudge, primitives, safety, toolsets
 from .hooks import (
     HookOutcome,
     ShellHookMiddleware,
@@ -56,6 +56,12 @@ from .primitives import (
     TwoTierLoopDetector,
     instantiate_middlewares_for_run,
     sort_middlewares_by_capability,
+)
+from .toolsets import (
+    DEFAULT_DOMAIN_TOOLSETS,
+    DomainToolset,
+    DomainToolsetRouter,
+    ToolsetPlan,
 )
 from .safety import (
     cancelled_tool_result,

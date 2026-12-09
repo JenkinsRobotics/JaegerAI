@@ -868,14 +868,128 @@ Usage:
   ./jaeger channels [status|setup]  Inspect messaging channels or run interactive channel setup wizard
   ./jaeger remote [list|add|remove] Manage owner-allowlisted SSH remote hosts (e.g. rack PC)
   ./jaeger autonomy [status|on|off|step|log] Control & audit Jaeger's persistent self-actions
+  ./jaeger droid [status|doctor|estop|arm|sim] Manage Droid OS safety, devices, power & simulation
   ./jaeger minecraft [status|connect|...]    Inspect or connect Jaeger's live Mineflayer Minecraft body
   ./jaeger doctor [--json]          Verify all modular packages, binaries, WebUI & Gateway
   ./jaeger setup [flags]            Run one-command reproducible setup (scripts/setup.sh)
-  ./jaeger verify [target]          Run full verification suite (scripts/verify.sh)
+  ./jaeger verify [all|evals|backend|frontend|full] Run verification, consistency evals & jaeger-devtools gates
   ./jaeger open                     Open the Jaeger WebUI in the default browser ({_webui_url()})
   ./jaeger app                      Open the installed Jaeger AI macOS desktop & menubar app
 """
     )
+
+
+def _cmd_droid(rest: list[str]) -> int:
+    sub = rest[0] if rest else "status"
+    as_json = "--json" in rest
+    if sub == "sim":
+        from jaeger_hardware import (
+            ChassisProfile,
+            DeviceRegistry,
+            MobilityController,
+            PowerManager,
+            SafetySupervisorDaemon,
+            SimulatedAnimatronicBustDriver,
+            SimulatedDiffDriveDriver,
+            SimulatedPowerDriver,
+        )
+        from jaeger_droid import ExpressionSynchronizer
+
+        profile_path = REPO_ROOT / "examples" / "chassis" / "simulated-droid.yaml"
+        profile = ChassisProfile.load(profile_path) if profile_path.is_file() else ChassisProfile()
+        reg = DeviceRegistry(profile=profile)
+        sup = SafetySupervisorDaemon(watchdog_timeout_s=0.25)
+        bust = SimulatedAnimatronicBustDriver(device_id="sim_bust_0")
+        base = SimulatedDiffDriveDriver(device_id="sim_mobility_0")
+        sup.register_actuator(bust)
+        sup.register_mobility(base)
+        sup.arm(source="operator")
+        sup.heartbeat(source="cli_sim")
+        expr = ExpressionSynchronizer(supervisor=sup, device_id="sim_bust_0")
+        expr.doa.update(18.0, speech_detected=True, confidence=0.95)
+        expr.blender.set_gaze_offset(pan_deg=expr.doa.active_gaze_pan_deg() or 0.0)
+        expr.blender.set_speech_rms(0.45)
+        pose_rec = expr.blender.step(force=True)
+        mob = MobilityController(supervisor=sup, driver=base)
+        move_rec = mob.command_twist(0.25, 0.0)
+        veto = mob.update_proximity(min_distance_m=0.2)
+        pwr = PowerManager(driver=SimulatedPowerDriver(percent=78.0, watts_draw=45.0, usable_wh=600.0))
+        summary = {
+            "ok": bool(pose_rec and pose_rec.ok and move_rec.ok and veto.get("vetoed")),
+            "profile": profile.profile_name,
+            "devices": len(reg.list_devices()),
+            "bust_confirmed": bool(pose_rec and pose_rec.confirmed_pose),
+            "reflex_veto_ms": veto.get("latency_ms"),
+            "power_tier": pwr.sample().tier.value,
+        }
+        if as_json:
+            print(json.dumps(summary, indent=2))
+        else:
+            print(f"Droid OS Simulation Self-Test: {'PASS' if summary['ok'] else 'FAIL'}")
+            print(f"  Profile : {summary['profile']} ({summary['devices']} devices)")
+            print(f"  Bust HAL: pose_confirmed={summary['bust_confirmed']} · DoA gaze={expr.doa.active_gaze_pan_deg()} deg")
+            print(f"  Mobility: reflexive obstacle halt in {summary['reflex_veto_ms']} ms")
+            print(f"  Power   : tier={summary['power_tier']}")
+        return 0 if summary["ok"] else 1
+    if sub == "doctor":
+        checks: dict[str, bool] = {}
+        for mod in (
+            "jaeger_contracts",
+            "jaeger_hardware",
+            "jaeger_droid",
+            "jaeger_vision",
+            "jaeger_cognition",
+            "jaeger_protocols",
+            "jaeger_orchestration",
+            "jaeger_authority",
+        ):
+            try:
+                __import__(mod)
+                checks[mod] = True
+            except Exception:  # noqa: BLE001
+                checks[mod] = False
+        out = {"ok": all(checks.values()), "modules": checks}
+        if as_json:
+            print(json.dumps(out, indent=2))
+        else:
+            print(f"Droid OS Doctor: {'ALL GREEN' if out['ok'] else 'ISSUES FOUND'}")
+            for k, v in checks.items():
+                print(f"  {k:<24} {'OK' if v else 'MISSING'}")
+        return 0 if out["ok"] else 1
+    if sub == "estop":
+        reason = " ".join(a for a in rest[1:] if a != "--json").strip() or "cli_estop"
+        res = _api_json("POST", "/v1/system/estop", {"active": True, "reason": reason})
+        print(json.dumps(res, indent=2) if as_json else f"E-Stop LATCHED ({reason}).")
+        return 0
+    if sub == "release-estop":
+        res = _api_json("POST", "/v1/system/estop", {"active": False, "reason": "cli_operator_release"})
+        print(json.dumps(res, indent=2) if as_json else "E-Stop released (actuators remain DISARMED).")
+        return 0
+    if sub == "arm":
+        res = _api_json("POST", "/v1/safety/arm", {"reason": "cli_operator_arm"})
+        print(json.dumps(res, indent=2) if as_json else f"Safety arm: {res.get('armed')}")
+        return 0
+    if sub == "disarm":
+        res = _api_json("POST", "/v1/safety/disarm", {"reason": "cli_operator_disarm"})
+        print(json.dumps(res, indent=2) if as_json else f"Safety disarmed (armed={res.get('armed')}).")
+        return 0
+    if sub == "status":
+        safety = _api_json("GET", "/v1/safety")
+        power = _api_json("GET", "/v1/power")
+        devices = _api_json("GET", "/v1/devices")
+        hive = _api_json("GET", "/v1/hive/status")
+        combined = {"safety": safety, "power": power, "devices": devices, "hive": hive}
+        if as_json:
+            print(json.dumps(combined, indent=2))
+            return 0
+        print("JaegerAI Droid OS Status")
+        print(f"  Safety : estop={'LATCHED' if safety.get('estop_engaged') else 'CLEAR'} · armed={safety.get('armed')} · epoch={safety.get('arm_epoch')}")
+        print(f"  Power  : tier={power.get('tier', 'unknown')} · known={power.get('telemetry_known')} · pct={power.get('percent')}")
+        print(f"  Devices: {devices.get('ready_count', 0)}/{devices.get('device_count', 0)} ready ({(devices.get('profile') or {}).get('profile_name', 'default')})")
+        print(f"  Hive   : node={(hive.get('identity') or {}).get('node_id', 'local')} · peers={hive.get('active_peer_count', 0)}")
+        return 0
+    print("Usage: ./jaeger droid [status | doctor | estop [reason] | release-estop | arm | disarm | sim] [--json]")
+    return 2
 
 
 def _cmd_soak(rest: list[str]) -> int:
@@ -976,6 +1090,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_remote(rest)
     if cmd == "autonomy":
         return _cmd_autonomy(rest)
+    if cmd == "droid":
+        return _cmd_droid(rest)
     if cmd == "minecraft":
         return _cmd_minecraft(rest)
     if cmd == "doctor":

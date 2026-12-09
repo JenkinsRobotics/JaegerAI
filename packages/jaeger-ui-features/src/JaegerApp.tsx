@@ -26,7 +26,7 @@ import {
 } from "lucide-react";
 import { useActivityRecorder } from "./ActivityHistory";
 import { notifyRunEvent, resolveSafeThemeColors, useSetting } from "./userPreferences";
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ApprovalPart, ChatMessage, MessagePart, QueuedPromptItem, SessionSummary } from "@jaeger/ui-protocol";
 import { HttpSseTransport, SessionStore } from "@jaeger/ui-sdk";
 import {
@@ -42,6 +42,7 @@ import {
   type StudioClip,
 } from "@jaeger/ui-kit";
 import { AvatarStage, type VisemeFrame } from "@jaeger/ui-avatar";
+import { uploadAvatar, type AvatarRecord } from "./avatarUpload";
 import "./unifiedShell.css";
 import { AwakeningWizard } from "./AwakeningWizard";
 import { ConversationTimeline, type ConversationTopic } from "./ConversationTimeline";
@@ -128,16 +129,6 @@ interface CognitionSnapshot {
   tick_count?: number;
   uptime_s?: number;
   last_action?: string;
-}
-
-interface AvatarRecord {
-  avatar?: {
-    mode?: "3d_vrm" | "2d_character" | "rive";
-    display_name?: string;
-    asset_sha?: string | null;
-  };
-  asset?: { uri?: string; format?: string; name?: string } | null;
-  live?: { emotion?: string; intensity?: number; state?: string; amplitude?: number };
 }
 
 interface SkillRow {
@@ -327,20 +318,40 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
-  const [mode,setStoredMode] = useSetting("mode");
+  const [storedMode,setStoredMode] = useSetting("mode");
+  const foundation = new URLSearchParams(location.search).has("foundation");
+  const [hostMode, setHostMode] = useState(() =>
+    foundation ? new URLSearchParams(location.search).get("theme") : null,
+  );
+  const mode = hostMode === "dark" ? "Dark" : hostMode === "light" ? "Light" : hostMode === "system" ? "System" : storedMode;
+  const [background, setBackground] = useSetting("background"), [foreground, setForeground] = useSetting("foreground");
   const setMode: typeof setStoredMode = next => {
     setStoredMode(next);
-    if (new URLSearchParams(location.search).has('foundation')) {
-      window.parent.postMessage({type:'jaeger-ai-theme', theme:next === 'System' ? 'system' : next.toLowerCase()}, location.origin);
+    if (foundation) {
+      const theme = next.toLowerCase();
+      setHostMode(theme);
+      window.parent.postMessage({ type: "jaeger-ai-theme", theme }, location.origin);
     }
   };
+  const setAppearanceMode = (next: string) => {
+    setMode(next);
+    setBackground("");
+    setForeground("");
+  };
+  useEffect(() => {
+    if (!foundation) return;
+    const receiveTheme = (event: MessageEvent) => {
+      if (event.source !== window.parent || event.origin !== location.origin || event.data?.type !== "jaeger-studio-theme") return;
+      const theme = event.data.theme;
+      if (theme === "system" || theme === "light" || theme === "dark") setHostMode(theme);
+    };
+    window.addEventListener("message", receiveTheme);
+    return () => window.removeEventListener("message", receiveTheme);
+  }, [foundation]);
   const [systemDark,setSystemDark] = useState(() =>
     typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: dark)").matches : true,
   );
-  const hostTheme = new URLSearchParams(location.search).has("foundation") ? new URLSearchParams(location.search).get("theme") : null;
-  const theme = hostTheme === "dark" || hostTheme === "light" ? hostTheme
-    : mode === "System" || hostTheme === "system" ? (systemDark ? "dark" : "light") : mode.toLowerCase();
-  const [background] = useSetting("background"), [foreground] = useSetting("foreground");
+  const theme = mode === "System" ? (systemDark ? "dark" : "light") : mode.toLowerCase();
   const [accent] = useSetting("accent"), [font] = useSetting("font");
   const [sendShortcut] = useSetting("sendShortcut"), [contextUsage] = useSetting("contextUsage");
   const [voiceEnabled] = useSetting("voiceEnabled"), [keepAwake] = useSetting("keepAwake");
@@ -402,6 +413,13 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
   const [approvalModeError, setApprovalModeError] = useState("");
   const approvalMenuRef = useRef<HTMLDivElement | null>(null);
   const [resources, setResources] = useState<ResourceSnapshot>({});
+  const resourceCommands = useRef(new Set<"idle_life_enabled" | "estop_active">());
+  const resourceRevision = useRef(0);
+  const [idleLifeBusy, setIdleLifeBusy] = useState(false);
+  const [estopBusy, setEstopBusy] = useState(false);
+  const [resourceFeedback, setResourceFeedback] = useState<Partial<Record<
+    "idle_life_enabled" | "estop_active", { text: string; error?: boolean }
+  >>>({});
   const [cognition, setCognition] = useState<CognitionSnapshot>({});
   const [avatarRec, setAvatarRec] = useState<AvatarRecord>({});
   const [visemes, setVisemes] = useState<VisemeFrame[]>([]);
@@ -410,7 +428,17 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
   const [mcpServers, setMcpServers] = useState<McpServerRow[]>([]);
   const [workflows, setWorkflows] = useState<WorkflowRow[]>([]);
   const [episodes, setEpisodes] = useState<Array<{ episode_id: string; title: string; stage: string; assigned_role: string; owner_approved: boolean; timeline_clips: StudioClip[] }>>([]);
+  const episodeReadRevision = useRef(0);
+  const refreshEpisodes = () => {
+    const revision = ++episodeReadRevision.current;
+    return fetchJson(`${baseUrl}/v1/youtube/episodes`).then(data => {
+      if (revision === episodeReadRevision.current && data.ok === true && Array.isArray(data.episodes)) {
+        setEpisodes(data.episodes);
+      }
+    });
+  };
   const [dryRunResult, setDryRunResult] = useState<string>("");
+  const [dryRunError, setDryRunError] = useState("");
   const [dryRunBusy, setDryRunBusy] = useState(false);
 
   const [learning, setLearning] = useState<LearningRow[]>([]);
@@ -420,9 +448,20 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
   const [models, setModels] = useState<ModelCatalogEntry[]>([]);
   const [activeModel, setActiveModel] = useState("");
   const [modelRouting, setModelRouting] = useState<ModelRoutingState>({});
+  const modelRoutingRevision = useRef(0);
+  const updateModels = useCallback((nextModels: ModelCatalogEntry[], nextActive?: string) => {
+    setModels(nextModels);
+    if (nextActive) setActiveModel(nextActive);
+  }, []);
+  const updateModelRouting = useCallback((nextRouting: ModelRoutingState, nextActive?: string) => {
+    modelRoutingRevision.current++;
+    setModelRouting(nextRouting);
+    if (nextActive) setActiveModel(nextActive);
+  }, []);
   const [awakeningOpen, setAwakeningOpen] = useState(false);
   const [onboardingDroidAvailable, setOnboardingDroidAvailable] = useState(false);
   const [avatarUploadMsg, setAvatarUploadMsg] = useState("");
+  const [avatarUploadBusy, setAvatarUploadBusy] = useState(false);
   const [identity, setIdentity] = useState<{ ai_name?: string; owner_name?: string; mission?: string; active_character_id?: string | null; characters?: Record<string, LibraryCharacter> }>({});
   const [identityLoaded, setIdentityLoaded] = useState(false);
   const [characterPending, setCharacterPending] = useState(false);
@@ -463,6 +502,7 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
   }, [theme, background, foreground, accent, font]);
 
   useEffect(() => {
+    if (awakeningOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey)) return;
       const key = e.key.toLowerCase();
@@ -479,7 +519,7 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [awakeningOpen]);
 
   if (!transportRef.current) {
     transportRef.current = new HttpSseTransport({ baseUrl });
@@ -496,6 +536,7 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
   };
 
   const refreshSystem = async () => {
+    const revision = resourceRevision.current;
     const [rHealth, rRes, rCog, rAva] = await Promise.all([
       fetchJson(`${baseUrl}/health`),
       fetchJson(`${baseUrl}/v1/system/resources`),
@@ -508,7 +549,9 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
     } else if (typeof rHealth.elevated === "boolean") {
       setApprovalMode(rHealth.elevated ? "full_access" : "workspace_sandbox");
     }
-    if (rRes.resources) setResources(rRes.resources);
+    if (rRes.resources && revision === resourceRevision.current && resourceCommands.current.size === 0) {
+      setResources(rRes.resources);
+    }
     if (rCog.cognition) setCognition(rCog.cognition);
     if (rAva.avatar) setAvatarRec(rAva as AvatarRecord);
   };
@@ -545,11 +588,14 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
         setApprovalModeError(String(data.error || `Failed to switch approval mode (${resp.status})`));
         return;
       }
-      const applied = (data.autonomy_mode || nextMode) as ApprovalModeId;
-      setApprovalMode(applied);
+      if (data.autonomy_mode !== nextMode) {
+        setApprovalModeError("The Gateway could not confirm this approval mode.");
+        return;
+      }
+      setApprovalMode(nextMode);
       setHealth((prev) => ({
         ...prev,
-        autonomy_mode: applied,
+        autonomy_mode: nextMode,
         elevated: Boolean(data.elevated),
         sandbox: typeof data.sandbox === "string" ? data.sandbox : prev.sandbox,
       }));
@@ -811,7 +857,7 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
     } else if (dest === "tasks") {
       void fetchJson(`${baseUrl}/v1/workflows`).then((d) => setWorkflows(d.workflows ?? []));
     } else if (dest === "creator" || dest === "youtube" || dest === "studio") {
-      void fetchJson(`${baseUrl}/v1/youtube/episodes`).then((d) => setEpisodes(d.episodes ?? []));
+      void refreshEpisodes();
       void fetchJson(`${baseUrl}/v1/media/archive`).then((d) => setMediaArchive(d.items ?? []));
     } else if (dest === "media") {
       void fetchJson(`${baseUrl}/v1/media/archive`).then((d) => setMediaArchive(d.items ?? []));
@@ -820,11 +866,13 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
       void fetchJson(`${baseUrl}/v1/memory/learning`).then((d) => setLearning(d.entries ?? []));
     } else if (dest === "goals") {
       void fetchJson(`${baseUrl}/v1/memory/goals`).then((d) => setGoals(d.goals ?? []));
-    } else if (dest === "models" || dest === "settings") {
+    } else if (dest === "settings" || dest === "characters") {
+      const revision = modelRoutingRevision.current;
       void fetchJson(`${baseUrl}/v1/models`).then((d) => {
+        if (revision !== modelRoutingRevision.current) return;
         setModels(d.models ?? []);
-        setActiveModel(d.active ?? "");
-        if (d.routing) setModelRouting(d.routing);
+        if (d.routing) updateModelRouting(d.routing, d.active);
+        else if (d.active) setActiveModel(d.active);
       });
     } else if (dest === "droid") {
       void fetchJson(`${baseUrl}/v1/droid/devices?refresh=1`).then((d) => {
@@ -858,7 +906,7 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
         idle_park_s: Number(d.reflex.idle_park_s || 600),
       });
     }
-    if (typeof d.estop_active === "boolean") {
+    if (typeof d.estop_active === "boolean" && !resourceCommands.current.has("estop_active")) {
       setResources((prev) => (prev.estop_active === d.estop_active ? prev : { ...prev, estop_active: d.estop_active }));
     }
   };
@@ -882,7 +930,7 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
   }, [dest, baseUrl]);
 
   const wakeDroid = async (): Promise<boolean> => {
-    droidEpochRef.current += 1;
+    const epoch = ++droidEpochRef.current;
     setDroidBusy(true);
     setDroidStatusMsg("Waking Droid…");
     try {
@@ -892,6 +940,7 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
         body: JSON.stringify({ reason: "ui_operator" }),
       });
       const d = await r.json().catch(() => ({}));
+      if (epoch !== droidEpochRef.current) return false;
       applyDroidSnapshot(d);
       if (r.ok && d.ok !== false) {
         setDroidSleeping(false);
@@ -914,7 +963,7 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
   };
 
   const sleepDroid = async (): Promise<boolean> => {
-    droidEpochRef.current += 1;
+    const epoch = ++droidEpochRef.current;
     setDroidBusy(true);
     setDroidPreview(false);
     setDroidStatusMsg("Parking camera and putting Droid to sleep…");
@@ -925,6 +974,7 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
         body: JSON.stringify({ reason: "ui_operator" }),
       });
       const d = await r.json().catch(() => ({}));
+      if (epoch !== droidEpochRef.current) return false;
       applyDroidSnapshot(d);
       if (r.ok && d.ok !== false) {
         setDroidSleeping(true);
@@ -944,6 +994,7 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
   };
 
   useEffect(() => {
+    const revision = modelRoutingRevision.current;
     void fetchJson(`${baseUrl}/v1/identity`).then((d) => {
       if (d.identity) {
         setIdentity(d.identity);
@@ -953,13 +1004,15 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
       }
     });
     void fetchJson(`${baseUrl}/v1/onboarding/status`).then((d) => {
-      if (d.model_routing) setModelRouting(d.model_routing);
+      if (d.model_routing && revision === modelRoutingRevision.current) {
+        updateModelRouting(d.model_routing);
+      }
       if (typeof d.droid_available === "boolean") setOnboardingDroidAvailable(d.droid_available);
       if (d.completed === false && readPreference("jaeger.onboarding.dismissed") !== "1") {
         setAwakeningOpen(true);
       }
     });
-  }, [baseUrl]);
+  }, [baseUrl, updateModelRouting]);
 
   useEffect(() => {
     if (!awakeningOpen || models.length > 0) return;
@@ -1006,14 +1059,20 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
   const levels = ["low", "medium", "high"];
   const effort = modelRouting.reasoning_effort || "medium";
   async function loadPicker() {
+    const revision = modelRoutingRevision.current;
     setPickerPage("effort");
     setPickerError("");
     try {
       const response = await fetch(baseUrl + "/v1/models");
       if (!response.ok) throw Error("Could not load models");
       const data = await response.json();
-      setModels(data.models); setActiveModel(data.active); setModelRouting(data.routing ?? {});
-    } catch {setPickerError("Could not load models. Reopen to retry.");}
+      if (revision !== modelRoutingRevision.current) return;
+      setModels(data.models ?? []);
+      if (data.active) setActiveModel(data.active);
+      if (data.routing) setModelRouting(data.routing);
+    } catch {
+      if (revision === modelRoutingRevision.current) setPickerError("Could not load models. Reopen to retry.");
+    }
   }
   async function pick(value: string, kind: "model" | "effort") {
     setPickerBusy(true); setPickerError("");
@@ -1023,9 +1082,13 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
         body: JSON.stringify(kind === "model" ? {model:value} : {reasoning_effort:value}),
       });
       const data = await response.json();
-      if (!response.ok || !data.ok || (kind === "effort" && data.routing?.reasoning_effort !== value))
+      const confirmed = kind === "model"
+        ? typeof data.active === "string" && Boolean(data.active.trim())
+          && (data.active === value || data.routing?.primary === value)
+        : data.routing?.reasoning_effort === value;
+      if (!response.ok || !data.ok || !confirmed)
         throw Error(data.error || "The Gateway could not save this selection.");
-      setActiveModel(data.active); setModelRouting(data.routing); setPickerPage("effort");
+      updateModelRouting(data.routing, data.active); setPickerPage("effort");
     } catch (error) {setPickerError(error instanceof Error ? error.message : "Could not save selection.");}
     finally {setPickerBusy(false);}
   }
@@ -1133,6 +1196,10 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
     const imgs = voiceText ? [] : pendingImages;
     const files = voiceText ? [] : pendingFiles;
     const hasAttachments = imgs.length > 0 || files.length > 0;
+    if (mode === "steer" && hasAttachments) {
+      setTopicNotice("Use Queue to send messages with attachments.");
+      return false;
+    }
     const isMidRunAction = sending || mode === "queue" || mode === "steer";
     const readyToSubmit = isMidRunAction
       ? historyState !== "loading" && Boolean(activeSessionId)
@@ -1185,7 +1252,7 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            prompt: text,
+            prompt: effectiveText,
             request_id: rid,
             multitask_strategy: "enqueue",
             ...(imgs.length ? { images: imgs } : {}),
@@ -1256,13 +1323,22 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
   const stopActiveRun = async () => {
     if (!activeSessionId || stopBusy) return;
     setStopBusy(true);
+    setHistoryError("");
+    setTopicNotice("");
     try {
       const resp = await fetch(`${baseUrl}/v1/sessions/${encodeURIComponent(activeSessionId)}/cancel`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ reason: "Stopped by owner" }),
       });
-      if (resp.ok) setTopicNotice("Stop requested — finishing current step cleanly.");
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || data.ok !== true) {
+        setHistoryError(data.error || "Could not send stop signal to Jaeger.");
+      } else if (data.cancelled === false) {
+        setTopicNotice(data.message || "No active run.");
+      } else {
+        setTopicNotice("Stop requested — finishing current step cleanly.");
+      }
     } catch {
       setHistoryError("Could not send stop signal to Jaeger.");
     } finally {
@@ -1329,44 +1405,96 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
   };
 
   const runSafeDryRun = async () => {
+    if (dryRunBusy) return;
+    const name = "YouTube Episode Launch Pipeline";
+    const steps = [
+      { id: "s1", name: "Playlist Research", action: "youtube_research", read_only: true },
+      { id: "s2", name: "Script Draft", action: "write_script", read_only: true },
+      { id: "s3", name: "Kokoro MLX Voiceover", action: "tts_render", read_only: true },
+      { id: "s4", name: "Publish to YouTube", action: "youtube_publish", side_effect: true },
+    ];
+    const sideEffectCount = steps.filter(step => step.side_effect === true).length;
+    const failure = "Gateway did not confirm the workflow simulation.";
     setDryRunBusy(true);
+    setDryRunResult("");
+    setDryRunError("");
     try {
       const res = await fetch(`${baseUrl}/v1/workflows/dry-run`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: "YouTube Episode Launch Pipeline",
-          steps: [
-            { id: "s1", name: "Playlist Research", action: "youtube_research", read_only: true },
-            { id: "s2", name: "Script Draft", action: "write_script", read_only: true },
-            { id: "s3", name: "Kokoro MLX Voiceover", action: "tts_render", read_only: true },
-            { id: "s4", name: "Publish to YouTube", action: "youtube_publish", side_effect: true },
-          ],
-        }),
+        body: JSON.stringify({ name, steps }),
       });
-      if (res.ok) {
-        const d = await res.json();
-        setDryRunResult(
-          `Dry-Run OK: ${d.dry_run.total_steps} steps simulated, ${d.dry_run.total_side_effect_steps} side-effect step(s) safely intercepted.`,
-        );
+      const data = await res.json().catch(() => null);
+      if (!res.ok || data?.ok !== true) throw new Error(data?.error || failure);
+      const report = data.dry_run;
+      if (report?.workflow_name !== name || report.estimated_ok !== true ||
+        report.total_steps !== steps.length || report.total_side_effect_steps !== sideEffectCount ||
+        !Array.isArray(report.steps) || report.steps.length !== steps.length ||
+        !steps.every((step, index) => {
+          const entry = report.steps[index];
+          return entry?.step_id === step.id && entry.action === step.action &&
+            entry.would_have_side_effects === (step.side_effect === true);
+        })) {
+        throw new Error(failure);
       }
+      setDryRunResult(`Dry-Run OK: ${steps.length} steps simulated, ${sideEffectCount} side-effect step(s) safely intercepted.`);
+    } catch (error) {
+      setDryRunError(error instanceof Error ? error.message : failure);
     } finally {
       setDryRunBusy(false);
     }
   };
 
-  const toggleIdleLife = async () => {
-    const next = !resources.idle_life_enabled;
-    const res = await fetch(`${baseUrl}/v1/system/idle-life`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ enabled: next }),
-    });
-    if (res.ok) {
-      const d = await res.json();
-      setResources(d.resources ?? {});
+  const changeResource = async (key: "idle_life_enabled" | "estop_active", next: boolean) => {
+    if (resourceCommands.current.has(key)) return;
+    const isEstop = key === "estop_active";
+    const setBusy = isEstop ? setEstopBusy : setIdleLifeBusy;
+    const label = isEstop ? "Emergency Stop" : "Idle Minecraft Life";
+    const feedback = (text: string, error = false) =>
+      setResourceFeedback(previous => ({ ...previous, [key]: text ? { text, error } : undefined }));
+    resourceCommands.current.add(key);
+    resourceRevision.current++;
+    if (isEstop) droidEpochRef.current++;
+    setBusy(true);
+    feedback("");
+    try {
+      const res = await fetch(`${baseUrl}/v1/system/${isEstop ? "estop" : "idle-life"}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(isEstop ? { active: next, reason: "ui_operator_button" } : { enabled: next }),
+        signal: AbortSignal.timeout(10000),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.ok !== true) {
+        feedback(data.error || `Could not update ${label}.`, true);
+        return;
+      }
+      const confirmed = data.resources?.[key];
+      if (typeof confirmed !== "boolean") {
+        feedback(`Gateway could not confirm ${label} state.`, true);
+        return;
+      }
+      setResources(previous => ({
+        ...previous,
+        [key]: confirmed,
+        ...(!isEstop && typeof data.resources.idle_life_status === "string"
+          ? { idle_life_status: data.resources.idle_life_status }
+          : {}),
+      }));
+      if (isEstop && confirmed) setDroidStatusMsg("");
+      feedback(confirmed !== next ? `Gateway did not apply the requested ${label} state.`
+        : isEstop ? (confirmed ? "Emergency Stop latched." : "Emergency Stop released.")
+        : (confirmed ? "Idle Minecraft Life allowed." : "Idle Minecraft Life paused."), confirmed !== next);
+    } catch {
+      feedback(`Could not reach the Gateway to update ${label}.`, true);
+    } finally {
+      if (isEstop) droidEpochRef.current++;
+      resourceRevision.current++;
+      resourceCommands.current.delete(key);
+      setBusy(false);
     }
   };
+  const toggleIdleLife = () => changeResource("idle_life_enabled", !resources.idle_life_enabled);
 
   const startFreshTopic = async () => {
     setDest("chat");
@@ -1394,18 +1522,7 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
     }
   };
 
-  const toggleEstop = async () => {
-    const next = !resources.estop_active;
-    const res = await fetch(`${baseUrl}/v1/system/estop`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ active: next, reason: "ui_operator_button" }),
-    });
-    if (res.ok) {
-      const d = await res.json();
-      setResources(d.resources ?? {});
-    }
-  };
+  const toggleEstop = () => changeResource("estop_active", !resources.estop_active);
 
   const triggerAvatarVisemeTest = async () => {
     const res = await fetch(
@@ -1430,33 +1547,16 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
   };
 
   const handleAvatarUpload = async (file: File) => {
+    setAvatarUploadBusy(true);
     setAvatarUploadMsg("Uploading...");
-    const b64 = await new Promise<string>((resolve, reject) => {
-      const r = new FileReader();
-      r.onload = () => resolve(String(r.result || ""));
-      r.onerror = () => reject(r.error);
-      r.readAsDataURL(file);
-    });
-    const up = await fetch(`${baseUrl}/v1/avatars/assets`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: file.name, data_base64: b64 }),
-    });
-    if (!up.ok) {
-      const err = await up.json().catch(() => ({ error: "Upload failed" }));
-      setAvatarUploadMsg(`Error: ${err.error}`);
-      return;
-    }
-    const { asset } = await up.json();
-    const mode = asset.format === "vrm" || asset.format === "glb" ? "3d_vrm" : "2d_character";
-    const bind = await fetch(`${baseUrl}/v1/avatars/jaeger`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ asset_sha: asset.sha256, mode, display_name: "Jaeger" }),
-    });
-    if (bind.ok) {
-      setAvatarRec(await bind.json());
+    try {
+      const { record, asset } = await uploadAvatar(baseUrl, file);
+      setAvatarRec(record);
       setAvatarUploadMsg(`Loaded ${asset.name} (${asset.format.toUpperCase()})`);
+    } catch (error) {
+      setAvatarUploadMsg(`Error: ${error instanceof Error ? error.message : "Avatar upload failed."}`);
+    } finally {
+      setAvatarUploadBusy(false);
     }
   };
 
@@ -1568,14 +1668,8 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
         models={models}
         activeModel={activeModel}
         modelRouting={modelRouting}
-        onModelsUpdated={(nextModels, nextActive) => {
-          setModels(nextModels);
-          if (nextActive) setActiveModel(nextActive);
-        }}
-        onRoutingUpdated={(nextRouting, nextActive) => {
-          setModelRouting(nextRouting);
-          if (nextActive) setActiveModel(nextActive);
-        }}
+        onModelsUpdated={updateModels}
+        onRoutingUpdated={updateModelRouting}
       />
     </Suspense>
   );
@@ -1652,7 +1746,7 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
           <div className="jg-ushell__title">{currentViewLabel}</div>
         </div>
         <div className="jg-ushell__header-end">
-          <button type="button" className={`jg-btn ${resources.estop_active ? "jg-btn-danger" : ""}`} onClick={() => void toggleEstop()}>
+          <button type="button" disabled={estopBusy} className={`jg-btn ${resources.estop_active ? "jg-btn-danger" : ""}`} onClick={() => void toggleEstop()}>
             {resources.estop_active ? "E-STOP ON" : "E-Stop"}
           </button>
           <button type="button" className="jg-ushell__icon-btn jg-ushell__theme" onClick={() => setMode(theme === "dark" ? "Light" : "Dark")}>
@@ -1792,6 +1886,9 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
       </aside>
 
       <main className="jg-main jg-ushell__main">
+        {Object.entries(resourceFeedback).map(([key, feedback]) => feedback && (
+          <p key={key} className="jg-status-banner" role={feedback.error ? "alert" : "status"}>{feedback.text}</p>
+        ))}
         {dest === "characters" && (
           <div className="jg-content">
             <Suspense fallback={<div className="jg-muted" role="status">Loading characters…</div>}>
@@ -1834,6 +1931,11 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
                     {droidSleeping ? "Turn On Droid Mode" : "Turn Off Droid Mode"}
                   </span>
                 </button>
+                {baseUrl === "/workspace-api" && (
+                  <button type="button" className="jg-btn jg-btn-danger" disabled={estopBusy} onClick={() => void toggleEstop()}>
+                    {resources.estop_active ? "Release Emergency Stop" : "Trigger Emergency Stop"}
+                  </button>
+                )}
               </div>
               {droidPreview && !resources.estop_active && !droidSleeping && (
                 <img className="jg-droid-preview" src={`${baseUrl}/v1/droid/camera-stream`}
@@ -2339,7 +2441,7 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
                           </button>
                         );
                       })}
-                      {approvalModeError && <div className="jg-approval-error">{approvalModeError}</div>}
+                      {approvalModeError && <div className="jg-approval-error" role="alert">{approvalModeError}</div>}
                     </div>
                   )}
                 </div>
@@ -2349,8 +2451,10 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
                       <button
                         type="button"
                         className="jg-btn"
-                        disabled={(!prompt.trim() && pendingImages.length === 0 && pendingFiles.length === 0) || historyState === "loading"}
-                        title="Inject into Jaeger's active run immediately (Alt+Enter)"
+                        disabled={!prompt.trim() || pendingImages.length > 0 || pendingFiles.length > 0 || historyState === "loading"}
+                        title={pendingImages.length || pendingFiles.length
+                          ? "Use Queue to send messages with attachments."
+                          : "Inject into Jaeger's active run immediately (Alt+Enter)"}
                         onClick={() => void sendPrompt(undefined, "steer")}
                       >
                         Steer
@@ -2404,7 +2508,13 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
             baseUrl={baseUrl}
             episodes={episodes}
             mediaArchive={mediaArchive}
-            onEpisodesChange={(next) => setEpisodes(next as typeof episodes)}
+            onEpisodeSaved={episode => {
+              const record = episode as (typeof episodes)[number];
+              setEpisodes(current => current.some(item => item.episode_id === record.episode_id)
+                ? current.map(item => item.episode_id === record.episode_id ? record : item)
+                : [record, ...current]);
+              void refreshEpisodes();
+            }}
           />
         )}
 
@@ -2430,9 +2540,9 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
               onDryRun={() => void runSafeDryRun()}
               dryRunBusy={dryRunBusy}
             />
-            {dryRunResult && (
-              <div className="jg-card jg-glass-card">
-                <strong>Safe-Mode Dry-Run Result:</strong> <span className="jg-muted">{dryRunResult}</span>
+            {(dryRunResult || dryRunError) && (
+              <div className="jg-card jg-glass-card" role={dryRunError ? "alert" : "status"}>
+                {dryRunError || <><strong>Safe-Mode Dry-Run Result:</strong> <span className="jg-muted">{dryRunResult}</span></>}
               </div>
             )}
           </div>
@@ -2473,7 +2583,11 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
         )}
 
         {dest === "settings" && (
-          <SettingsWorkspace baseUrl={baseUrl} sessionId={activeSessionId} panels={{
+          <SettingsWorkspace baseUrl={baseUrl} sessionId={activeSessionId}
+            appearance={{ mode, theme, setMode: setAppearanceMode }}
+            estop={{ active: Boolean(resources.estop_active), busy: estopBusy, toggle: toggleEstop }}
+            idleLife={{ active: Boolean(resources.idle_life_enabled), busy: idleLifeBusy, toggle: toggleIdleLife }}
+            panels={{
             General: (<div className="jg-card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
               <h3 style={{ margin: 0 }}>32 GB Apple Silicon Governor & Body Controls</h3>
               <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
@@ -2482,12 +2596,13 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
                 <span className="jg-pill">Cognitive Mode: {liveCogMode}</span>
               </div>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                <button type="button" className="jg-btn" onClick={() => void toggleIdleLife()}>
+                <button type="button" className="jg-btn" disabled={idleLifeBusy} onClick={() => void toggleIdleLife()}>
                   {resources.idle_life_enabled ? "Pause Idle Minecraft Life" : "Allow Idle Minecraft Life"}
                 </button>
                 <button
                   type="button"
                   className={`jg-btn ${resources.estop_active ? "jg-btn-danger" : ""}`}
+                  disabled={estopBusy}
                   onClick={() => void toggleEstop()}
                 >
                   {resources.estop_active ? "Release Emergency Stop" : "Trigger Emergency Stop"}
@@ -2530,19 +2645,21 @@ export function JaegerApp({ baseUrl = "" }: JaegerAppProps) {
                   type="file"
                   aria-label="Upload avatar VRM, GLB, or portrait image"
                   accept=".vrm,.glb,.png,.webp,.jpg,.jpeg"
+                  disabled={avatarUploadBusy}
                   onChange={(e) => {
-                    const f = e.target.files?.[0];
+                    const f = e.currentTarget.files?.[0];
+                    e.currentTarget.value = "";
                     if (f) void handleAvatarUpload(f);
                   }}
                 />
                 <button type="button" className="jg-btn" onClick={() => void triggerAvatarVisemeTest()}>
                   Test Kokoro Viseme Sync
                 </button>
-                {avatarUploadMsg && <span className="jg-muted">{avatarUploadMsg}</span>}
+                {avatarUploadMsg && <span className="jg-muted" role="status">{avatarUploadMsg}</span>}
               </div>
             </div>),
             Appearance: <div className="jg-card jg-settings-row"><label htmlFor="jg-settings-theme">Color theme</label>
-              <select className="jg-input" id="jg-settings-theme" value={theme} onChange={e => setMode(e.target.value === "dark" ? "Dark" : "Light")}>
+              <select className="jg-input" id="jg-settings-theme" value={theme} onChange={e => setAppearanceMode(e.target.value === "dark" ? "Dark" : "Light")}>
                 <option value="light">Light</option><option value="dark">Dark</option>
               </select></div>,
             Models: modelPanel,

@@ -9,7 +9,7 @@ export function OutputGrid({ outputs, chosen, viewer, order, onChoose, onSwitch,
   return (
     <div className="pack-gallery output-grid">{outputs.map(o => (
       <div key={o.id} className="pack-card" role="button" tabIndex={0} aria-pressed={chosen === o.id} onClick={() => onChoose(o.id)} onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onChoose(o.id); } }}>
-        <span className="pack-art output-art"><OutputPreview output={o} viewer={viewer} order={order} live /></span>
+        <span className="output-art"><OutputPreview output={o} viewer={viewer} order={order} live /></span>
         <span className="output-line"><b>{o.name}</b><Switch busy={busy} output={o} onSwitch={onSwitch} /></span>
         <small>{o.what} · {o.detail}</small>
       </div>))}

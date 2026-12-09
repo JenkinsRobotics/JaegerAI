@@ -96,6 +96,14 @@ class RollingFrameBuffer:
         with self._lock:
             return self._frames[-1] if self._frames else None
 
+    def clear(self) -> int:
+        """Drop all volatile frames immediately (privacy off / E-Stop)."""
+        with self._lock:
+            dropped = len(self._frames)
+            self._frames.clear()
+            self._last_digest = ""
+            return dropped
+
     def recent_metadata(self) -> list[dict[str, Any]]:
         with self._lock:
             return [f.to_metadata() for f in self._frames]

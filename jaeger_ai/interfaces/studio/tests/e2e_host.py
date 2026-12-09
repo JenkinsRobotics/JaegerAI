@@ -35,17 +35,33 @@ async def serve(root):
     ])
     def primary_replay(messages, options):
         prompt = next((message.get('content') for message in reversed(messages) if message.get('role') == 'user'), '')
-        if prompt == 'UI audit: ask Coder to verify the dispatcher brief.':
+        dispatch = re.fullmatch(r'UI audit: ask Coder to verify the dispatcher brief\. Run ([0-9a-f-]+)\.', prompt) if isinstance(prompt, str) else None
+        if dispatch:
             if messages[-1].get('role') == 'tool':
                 return {'content': 'Assigned the dispatcher brief to Coder.'}
             return {'content': '', 'tool_calls': [{'id': 'audit-dispatch', 'name': 'coordinate_bots', 'arguments': {
-                'bot_ids': ['coder'], 'message': 'Read dispatcher-brief.txt and report its exact receipt.',
+                'bot_ids': ['coder'], 'message': f'Read dispatcher-brief.txt and report its exact receipt. Run {dispatch[1]}.',
                 'reason': 'Verify dispatcher brief', 'reply': 'poll', 'consult': True,
             }}]}
         if prompt == 'UI audit: hold this turn for Stop.':
             time.sleep(5)
             _emit_delta('text', 'This token must be discarded after cancellation.')
             return {'content': 'The audit turn completed without cancellation.'}
+        if prompt == 'UI audit: hold this turn for queue controls.':
+            time.sleep(15)
+            return {'content': 'The queue audit turn ended.'}
+        if isinstance(prompt, str) and prompt.startswith(
+            'Review the file workspace/outputs/workspace-audit-report.txt and help me with it.'
+        ):
+            if messages[-1].get('role') == 'tool':
+                content = str(messages[-1].get('content') or '')
+                if 'Gateway-only workspace audit artifact.' not in content:
+                    raise RuntimeError('Workspace replay did not receive the file contents.')
+                return {'content': 'Workspace file receipt: Gateway-only workspace audit artifact.'}
+            return {'content': '', 'tool_calls': [{
+                'id': 'workspace-read', 'name': 'read_file',
+                'arguments': {'path': 'outputs/workspace-audit-report.txt'},
+            }]}
         return release_model.complete(messages, **options)
 
     runtime.model = CallableModel('local/mlx-qwen3-coder', primary_replay)
@@ -55,6 +71,10 @@ async def serve(root):
     )
     (root / 'workspace' / 'dispatcher-brief.txt').write_text(
         f'Dispatcher acceptance receipt: DISPATCH-{uuid4().hex}\n', encoding='utf-8',
+    )
+    (root / 'workspace' / 'outputs').mkdir(exist_ok=True)
+    (root / 'workspace' / 'outputs' / 'workspace-audit-report.txt').write_text(
+        'Gateway-only workspace audit artifact.', encoding='utf-8',
     )
 
     def research_replay(messages, _kwargs):
@@ -99,7 +119,9 @@ async def serve(root):
     settings.avatar.enabled = False
     settings.app.show_chat_activity = True
     save(root / 'studio/operator.json', settings)
-    operator = AIOperator(root / 'studio', gateway, project=PROJECT, background=True)
+    project = root / 'project'
+    project.mkdir()
+    operator = AIOperator(root / 'studio', gateway, project=project, background=True)
     server = create_server(operator, port=int(os.environ.get('STUDIO_TEST_PORT', '18797')), dist=DIST, feature_dist=FEATURES)
     server.live.no_voice = True
     threading.Thread(target=server.serve_forever, daemon=True).start()

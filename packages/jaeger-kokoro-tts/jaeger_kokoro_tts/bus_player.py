@@ -37,7 +37,7 @@ from typing import Any
 
 import numpy as np
 
-from jaeger_os.app.logging import log
+from ._bus_compat import log, topics
 
 #: How long to keep waiting after the last chunk is sent before giving
 #: up on ever hearing "idle". Covers the driver's own buffering; long
@@ -90,7 +90,6 @@ class BusPlayer:
         if self._subscribed:
             self._open = True
             return
-        from jaeger_os.transport import topics
         self.bus.subscribe(topics.ACT_SPEAKER_STATE, self._on_speaker_state)
         self._subscribed = True
         self._open = True
@@ -104,7 +103,6 @@ class BusPlayer:
 
     def close(self) -> None:
         if self._subscribed:
-            from jaeger_os.transport import topics
             try:
                 self.bus.unsubscribe(topics.ACT_SPEAKER_STATE,
                                      self._on_speaker_state)
@@ -151,7 +149,6 @@ class BusPlayer:
 
         self._idle.clear()
         self._sent_samples += int(audio.size)
-        from jaeger_os.transport import topics
         self.bus.publish(topics.AudioOutFrame(
             samples=audio.tobytes(),
             sample_rate=self.samplerate,
@@ -170,7 +167,6 @@ class BusPlayer:
         published is on its way to the device, and that half-second is
         what makes an assistant feel deaf when you talk over it.
         """
-        from jaeger_os.transport import topics
         try:
             self.bus.publish(topics.SpeakerStop(
                 correlation_id=self._correlation_id,

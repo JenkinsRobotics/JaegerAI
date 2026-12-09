@@ -206,9 +206,13 @@ export function CharactersPage({
     requires_owner_approval_for: "",
     enabled: true,
   });
-  const [savingRole, setSavingRole] = useState(false);
+  const [officeAction, setOfficeAction] = useState<"save" | "toggle" | "remove" | null>(null);
+  const officeRevision = useRef(0);
+  const officeBusy = officeAction !== null || loading;
+  const savingRole = officeAction === "save";
 
   const refresh = useCallback(async () => {
+    const teamRevision = officeRevision.current;
     setLoading(true);
     setErrorMsg("");
     try {
@@ -218,7 +222,9 @@ export function CharactersPage({
       setActiveCharId(data.active_character_id || null);
       if (data.identity) setIdentity(data.identity);
       setCharacters(Array.isArray(data.characters) ? data.characters : []);
-      setOfficeTeam(Array.isArray(data.office_team) ? data.office_team : []);
+      if (teamRevision === officeRevision.current) {
+        setOfficeTeam(Array.isArray(data.office_team) ? data.office_team : []);
+      }
     } catch {
       setErrorMsg("Could not load characters & team from Gateway.");
     } finally {
@@ -657,80 +663,74 @@ export function CharactersPage({
     }
   };
 
-  const handleSaveRole = async () => {
-    if (!roleDraft.title.trim()) return;
-    setSavingRole(true);
+  const updateOfficeTeam = async (
+    action: NonNullable<typeof officeAction>,
+    path: string,
+    init: RequestInit,
+    fallback: string,
+    onSuccess: (data: { role?: OfficeTeamRole; deleted?: boolean }) => void,
+  ) => {
+    if (officeBusy) return;
+    setOfficeAction(action);
     setErrorMsg("");
     setNotice("");
     try {
-      const res = await fetch(`${baseUrl}/v1/agents`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          role_id: roleDraft.role_id || undefined,
-          title: roleDraft.title.trim(),
-          mission: roleDraft.mission.trim(),
-          office_zone: roleDraft.office_zone,
-          default_model: roleDraft.default_model,
-          character_id: roleDraft.character_id,
-          allowed_tools: roleDraft.allowed_tools,
-          requires_owner_approval_for: roleDraft.requires_owner_approval_for,
-          enabled: roleDraft.enabled,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setErrorMsg(data.error || "Could not save team member.");
-      } else {
-        setOfficeTeam(Array.isArray(data.office_team) ? data.office_team : officeTeam);
-        setShowHireForm(false);
-        setEditingRoleId("");
-        setNotice(`Saved ${data.role?.title || roleDraft.title} — synced live to your Digital Office.`);
+      const response = await fetch(`${baseUrl}/v1/agents${path}`, init);
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data?.ok || !Array.isArray(data.office_team)) {
+        setErrorMsg(data?.error || fallback);
+        return;
       }
+      ++officeRevision.current;
+      setOfficeTeam(data.office_team);
+      onSuccess(data);
     } catch {
-      setErrorMsg("Gateway unreachable while updating your Office team.");
+      setErrorMsg(fallback);
     } finally {
-      setSavingRole(false);
+      setOfficeAction(null);
     }
   };
 
-  const toggleRoleEnabled = async (role: OfficeTeamRole, enabled: boolean) => {
-    setErrorMsg("");
-    try {
-      const res = await fetch(`${baseUrl}/v1/agents`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...role, enabled }),
-      });
-      const data = await res.json();
-      if (res.ok) {
-        setOfficeTeam(Array.isArray(data.office_team) ? data.office_team : officeTeam);
-        setNotice(
-          enabled
-            ? `${role.title} is back at their desk in the Digital Office.`
-            : `${role.title} is off-duty (removed from active Office desks).`
-        );
-      }
-    } catch {
-      setErrorMsg("Could not update team member status.");
-    }
+  const handleSaveRole = () => {
+    const title = roleDraft.title.trim();
+    if (!title) return;
+    void updateOfficeTeam("save", "", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ...roleDraft,
+        role_id: roleDraft.role_id || undefined,
+        title,
+        mission: roleDraft.mission.trim(),
+      }),
+    }, "Could not save team member.", (data) => {
+      setShowHireForm(false);
+      setEditingRoleId("");
+      setNotice(`Saved ${data.role?.title || title} — synced live to your Digital Office.`);
+    });
   };
 
-  const handleDeleteRole = async (role: OfficeTeamRole) => {
-    setErrorMsg("");
-    try {
-      const res = await fetch(`${baseUrl}/v1/agents/${encodeURIComponent(role.role_id)}`, {
-        method: "DELETE",
-      });
-      const data = await res.json();
-      if (res.ok) {
-        setOfficeTeam(Array.isArray(data.office_team) ? data.office_team : officeTeam);
-        if (editingRoleId === role.role_id) setEditingRoleId("");
-        setNotice(`Removed ${role.title} from your Digital Office.`);
-      }
-    } catch {
-      setErrorMsg(`Could not remove ${role.title}.`);
-    }
+  const toggleRoleEnabled = (role: OfficeTeamRole, enabled: boolean) => {
+    void updateOfficeTeam("toggle", "", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...role, enabled }),
+    }, "Could not update team member status.", () => {
+      setNotice(enabled
+        ? `${role.title} is back at their desk in the Digital Office.`
+        : `${role.title} is off-duty (removed from active Office desks).`);
+    });
+  };
+
+  const handleDeleteRole = (role: OfficeTeamRole) => {
+    void updateOfficeTeam("remove", `/${encodeURIComponent(role.role_id)}`, {
+      method: "DELETE",
+    }, `Could not remove ${role.title}.`, (data) => {
+      setEditingRoleId("");
+      setNotice(data.deleted
+        ? `Removed ${role.title} from your Digital Office.`
+        : `${role.title} was already removed from your Digital Office.`);
+    });
   };
 
   const activeCard = characters.find((c) => c.character_id === activeCharId) || null;
@@ -788,7 +788,7 @@ export function CharactersPage({
             type="button"
             className="jg-mh-icon-btn"
             aria-label="Refresh characters and team"
-            disabled={loading}
+            disabled={loading || officeAction !== null}
             onClick={() => void refresh()}
           >
             <RefreshCw size={14} aria-hidden="true" />
@@ -1260,6 +1260,7 @@ export function CharactersPage({
                     <button
                       type="button"
                       className="jg-btn jg-btn-sm"
+                      aria-label={`Add & Use ${preset.name}`}
                       onClick={() => void addStarterCard(preset, true)}
                     >
                       Add &amp; Use
@@ -1316,6 +1317,7 @@ export function CharactersPage({
                 <button
                   type="button"
                   className="jg-btn jg-btn-primary jg-btn-sm"
+                  disabled={officeBusy}
                   onClick={() => openRoleEditor()}
                 >
                   <Plus size={13} aria-hidden="true" />
@@ -1325,7 +1327,7 @@ export function CharactersPage({
             </div>
 
             {showHireForm && (
-              <>
+              <fieldset className="jg-mh-office-editor" disabled={officeBusy} aria-label="New team member">
                 <div className="jg-mh-divider" />
                 <div className="jg-mh-picker-grid">
                   <label className="jg-mh-field">
@@ -1409,14 +1411,14 @@ export function CharactersPage({
                   <button
                     type="button"
                     className="jg-btn jg-btn-primary jg-btn-sm"
-                    disabled={savingRole || !roleDraft.title.trim()}
+                    disabled={!roleDraft.title.trim()}
                     onClick={() => void handleSaveRole()}
                   >
                     <CheckCircle2 size={13} aria-hidden="true" />
                     <span>{savingRole ? "Adding…" : "Add to Digital Office"}</span>
                   </button>
                 </div>
-              </>
+              </fieldset>
             )}
           </div>
 
@@ -1445,6 +1447,7 @@ export function CharactersPage({
                       <button
                         type="button"
                         className="jg-btn jg-btn-sm"
+                        disabled={officeBusy}
                         onClick={() => openRoleEditor(role)}
                       >
                         <Pencil size={12} aria-hidden="true" />
@@ -1455,7 +1458,7 @@ export function CharactersPage({
                   </div>
 
                   {isEditing ? (
-                    <>
+                    <fieldset className="jg-mh-office-editor" disabled={officeBusy} aria-label={`Edit ${role.title}`}>
                       <div className="jg-mh-divider" />
                       <div className="jg-mh-picker-grid">
                         <label className="jg-mh-field">
@@ -1547,14 +1550,14 @@ export function CharactersPage({
                         <button
                           type="button"
                           className="jg-btn jg-btn-primary jg-btn-sm"
-                          disabled={savingRole}
+                          disabled={!roleDraft.title.trim()}
                           onClick={() => void handleSaveRole()}
                         >
                           <CheckCircle2 size={13} aria-hidden="true" />
                           <span>{savingRole ? "Saving…" : "Save to Office"}</span>
                         </button>
                       </div>
-                    </>
+                    </fieldset>
                   ) : (
                     <>
                       <div className="jg-mh-divider" />
@@ -1569,6 +1572,7 @@ export function CharactersPage({
                           <span className="jg-mh-switch">
                             <input
                               type="checkbox"
+                              disabled={officeBusy}
                               checked={role.enabled !== false}
                               onChange={(e) => void toggleRoleEnabled(role, e.target.checked)}
                             />

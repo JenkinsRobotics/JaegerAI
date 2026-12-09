@@ -40,8 +40,8 @@ import numpy as np
 #: it guarded a case that cannot happen — ``jaeger-os>=0.10`` is the
 #: first line of this module's requirements.txt, and the import right
 #: below has always been unconditional.
-from jaeger_os.app.logging import log as log
-from jaeger_os.core.voice import is_non_speech_marker as is_non_speech_marker
+from .._bus_compat import is_non_speech_marker as is_non_speech_marker
+from .._bus_compat import log as log
 
 
 _WAKE_PREFIXES = ("ok", "okay", "hey")
@@ -338,7 +338,7 @@ class _MicStream:
     def start(self) -> None:
         if self._subscribed:
             return
-        from jaeger_os.transport import topics
+        from .._bus_compat import topics
         self.bus.subscribe(topics.SENSE_MIC_PCM, self._on_frame)
         self._subscribed = True
         self._started_at = time.monotonic()
@@ -373,7 +373,7 @@ class _MicStream:
             self._liveness = None
         if not self._subscribed:
             return
-        from jaeger_os.transport import topics
+        from .._bus_compat import topics
         try:
             self.bus.unsubscribe(topics.SENSE_MIC_PCM, self._on_frame)
         finally:

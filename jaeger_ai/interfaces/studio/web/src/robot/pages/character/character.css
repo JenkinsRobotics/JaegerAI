@@ -248,3 +248,4 @@
   padding: 28px;
   color: var(--aether-color-text-dim);
 }
+.robot-ui .character-fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }

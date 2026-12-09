@@ -78,11 +78,16 @@ export function ConnectionCard({
                 url: "",
                 command: "",
                 args: [],
+                token_env: "",
                 allowed_tools: [],
                 allowed_channels: [],
                 allowed_users: [],
+                allowed_targets: [],
+                allowed_services: [],
                 receive_messages: false,
                 remote_tools: false,
+                remote_approvals: false,
+                progress_notifications: false,
               })
             }
           >

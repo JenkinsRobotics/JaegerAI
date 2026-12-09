@@ -61,6 +61,7 @@ from jaeger_cognition import (
     IdentityStore,
     InitiativeEngine,
     PostTaskReflector,
+    SpatialWorldStore,
     SpecialistAgent,
     WorldModelStore,
     compile_layered_system_prompt,
@@ -73,11 +74,28 @@ from jaeger_cognition import (
 from jaeger_cognition.initiative import text_overlap_ratio
 from jaeger_cognition.owner_model import PROFILE_DIRECTIVE, forecast_plan_review
 from jaeger_authority.destructive import shell_command_reason
-from jaeger_contracts import AutonomyMode, SandboxProfile, ToolResult
-from jaeger_droid import DualStreamAudioHub, HostDroidEmbodiment
+from jaeger_contracts import AutonomyMode, DroidPowerTier, SandboxProfile, ToolResult
+from jaeger_droid import (
+    DualStreamAudioHub,
+    ExpressionSynchronizer,
+    HeadlessVoiceService,
+    HostDroidEmbodiment,
+    SimulatedAudioDuplex,
+)
 from jaeger_embodiment_minecraft import MinecraftEmbodiment, MinecraftSkillLibrary
 from jaeger_events import EventBus
-from jaeger_hardware import JP01Embodiment, NexusStationBridge, build_jp01_telemetry_channels
+from jaeger_hardware import (
+    ChassisProfile,
+    DeviceRegistry,
+    EStopLatch,
+    JP01Embodiment,
+    NexusStationBridge,
+    PowerManager,
+    SafetySupervisorDaemon,
+    StationFilePowerDriver,
+    build_jp01_telemetry_channels,
+)
+from jaeger_protocols import HiveMeshNode, ROS2ZenohBridge
 from jaeger_loop import (
     PLAN_MODE_SYSTEM_NOTE,
     AgentLoop,
@@ -200,7 +218,7 @@ from jaeger_tools import (
     register_tailscale_peer,
     run_web_search,
 )
-from jaeger_vision import LiveVisionReasoner, RollingFrameBuffer
+from jaeger_vision import LiveVisionReasoner, RollingFrameBuffer, SharedCameraHub
 from jaeger_youtube import (
     FeedStore,
     MediaArchiveStore,
@@ -317,7 +335,33 @@ class ModularGatewayRuntime:
         self._agent_mode = AgentMode.BUILD
         self.workflows = WorkflowEngine(self.state_dir / "workflows.sqlite3")
         self.dry_run = DryRunSimulator()
-        self.governor = ResourceGovernor(memory_cap_gb=24.0, idle_cooldown_s=60.0)
+        droid_state_dir = self.state_dir / "droid"
+        self.estop_latch = EStopLatch(
+            state_path=droid_state_dir / "estop.lock",
+            receipt_log_path=droid_state_dir / "actuator_receipts.jsonl",
+            auto_arm=False,
+        )
+        self.governor = ResourceGovernor(
+            memory_cap_gb=24.0,
+            idle_cooldown_s=60.0,
+            estop_latch=self.estop_latch,
+        )
+        if not os.environ.get("PYTEST_CURRENT_TEST"):
+            self.governor.register_unload_hook("ollama", lambda _m, _r: self._unload_resident_ollama_models())
+        chassis_cfg_path = droid_state_dir / "chassis.yaml"
+        self.chassis_profile = (
+            ChassisProfile.load(chassis_cfg_path)
+            if chassis_cfg_path.is_file()
+            else ChassisProfile()
+        )
+        self.device_registry = DeviceRegistry(
+            profile=self.chassis_profile,
+            boot_id=self.estop_latch.boot_id,
+        )
+        self.safety_supervisor = SafetySupervisorDaemon(
+            estop_latch=self.estop_latch,
+            watchdog_timeout_s=0.25,
+        )
         self.sysmon = SystemMonitor(
             interval_s=3.0,
             history_size=60,
@@ -371,20 +415,31 @@ class ModularGatewayRuntime:
         self.minecraft = MinecraftEmbodiment(self.state_dir)
         self.minecraft_skills = MinecraftSkillLibrary(self.state_dir)
         self._skills_discovery_cache: tuple[float, tuple[tuple[str, float], ...], list[dict[str, Any]]] | None = None
-        self.jp01 = JP01Embodiment(dry_run=True)
+        self.jp01 = JP01Embodiment(dry_run=True, estop_latch=self.estop_latch)
         self.voice_presence = RealtimeVoiceSession()
         self.vision = RollingFrameBuffer(max_frames=6, max_total_mb=24.0)
+        self.camera_hub = SharedCameraHub(
+            device_id="cam_primary",
+            buffer=self.vision,
+        )
         self._shared_droid_camera = os.environ.get("JAEGER_DROID_SHARED_CAMERA") == "1"
         from jaeger_droid import PeopleRegistry
         self.people = PeopleRegistry(self.state_dir)
         from jaeger_vision.live import CameraStream
+        from .multimodal_turn import PanTiltLandmarkMap
+        self.room_landmarks = PanTiltLandmarkMap(self.state_dir / "spatial_landmarks.json")
         self.droid = HostDroidEmbodiment(
             vision_buffer=self.vision,
             world_model=self.world,
             probe_on_init=False,
             on_reflex_event=self._on_droid_reflex_event,
+            is_busy=lambda: bool(
+                (hasattr(self, "modules") and self.modules.is_enabled("voice_duplex"))
+                or (hasattr(self, "coordinator") and getattr(self.coordinator, "active_count", lambda: 0)() > 0)
+            ),
             camera_stream_factory=(lambda: CameraStream(fps=8)) if self._shared_droid_camera else None,
             people_registry=self.people,
+            estop_latch=self.estop_latch,
         )
         self.audio_streams = DualStreamAudioHub(
             on_media_segment=self._on_media_playback_segment,
@@ -398,7 +453,42 @@ class ModularGatewayRuntime:
             frame_fn=self._shared_live_vision_frame if self._shared_droid_camera else None,
             describe_fn=self._describe_shared_live_vision if self._shared_droid_camera else None,
             scene_gate=self._shared_live_scene_changed if self._shared_droid_camera else None,
+            governor=self.governor,
+            camera_hub=self.camera_hub,
+            node_id=self.chassis_profile.node_id,
+            boot_id=self.estop_latch.boot_id,
         )
+        power_station_file = self.state_dir / "droid" / "power_station.json"
+        self.power_manager = PowerManager(
+            driver=StationFilePowerDriver(power_station_file) if power_station_file.is_file() else None,
+        )
+
+        def _on_power_tier_change(tier: DroidPowerTier, _snap: Any) -> None:
+            if tier in (DroidPowerTier.LOW_POWER, DroidPowerTier.CRITICAL_SHUTDOWN):
+                if self.live_vision.running:
+                    self.live_vision.stop(reason=f"power:{tier.value}")
+                self.governor.evict_active_model(reason=f"power:{tier.value}")
+
+        self.power_manager.register_shedding_hook("gateway_load_shed", _on_power_tier_change)
+        self.expression_sync = ExpressionSynchronizer(
+            supervisor=self.safety_supervisor,
+            device_id="bust_primary",
+        )
+        self.headless_voice = HeadlessVoiceService(
+            duplex=SimulatedAudioDuplex(),
+            estop_check=lambda: bool(self.estop_latch.engaged),
+            cancel_turn_fn=lambda _sid: self.expression_sync.on_barge_in(reason="barge_in"),
+        )
+        self.spatial_world = SpatialWorldStore(self.state_dir / "droid" / "spatial_world.sqlite3")
+        _owner_id = (self.identity.get().owner_name or "local_owner").strip().lower().replace(" ", "_")
+        self.hive_node = HiveMeshNode(
+            state_dir=self.state_dir / "hive",
+            owner_id=_owner_id or "local_owner",
+            display_name=self.chassis_profile.profile_name,
+            chassis_class=self.chassis_profile.chassis_class,
+            boot_id=self.estop_latch.boot_id,
+        )
+        self.ros2_bridge = ROS2ZenohBridge(supervisor=self.safety_supervisor)
         if self._shared_droid_camera:
             from jaeger_droid import WakeOnChangeGate
             self._droid_scene_gate = WakeOnChangeGate(min_wake_interval_s=3.0, heartbeat_s=30.0)
@@ -1246,6 +1336,15 @@ class ModularGatewayRuntime:
                 origin="owner",
             )
             return {"ok": True, "grant": g.to_dict()}
+        if action == "set_enabled":
+            enabled = payload.get("enabled")
+            if not isinstance(enabled, bool):
+                raise ValueError("enabled must be a boolean")
+            scope = str(payload.get("scope") or "").strip()
+            grant = self.authorized_grants.set_standing_grant_enabled(scope, enabled, origin="owner")
+            if grant is None:
+                return {"ok": False, "error": "Standing grant not found."}
+            return {"ok": True, "grant": grant.to_dict()}
         if action == "revoke":
             scope = str(payload.get("scope") or "").strip()
             ok = self.authorized_grants.revoke_standing_grant(scope, origin="owner")
@@ -5865,6 +5964,11 @@ class ModularGatewayRuntime:
     def _publish_vision_event(self, event_name: str, payload: Mapping[str, Any]) -> None:
         data = dict(payload)
         self.global_bus.publish(event_name, data)
+        if event_name == "vision.observation" and getattr(self, "droid", None) is not None:
+            try:
+                self.droid.reflex.touch("vision_observation")
+            except Exception:  # noqa: BLE001
+                pass
         if event_name in ("vision.started", "vision.observation", "vision.stopped", "vision.paused"):
             self._publish_session_ui_event(event_name, data)
 
@@ -6000,7 +6104,7 @@ class ModularGatewayRuntime:
                 # and trigger Droid/Stream Deck bridge sleep (mic, watch, headlights, TTS model -> WAKE trigger only).
                 try:
                     self.modules.apply_preset("privacy")
-                    self.modules.set_enabled("minecraft", False)
+                    self.modules.set_module("minecraft", False)
                 except Exception:  # noqa: BLE001
                     pass
                 out["standby"] = True
@@ -7183,6 +7287,11 @@ class ModularGatewayRuntime:
                 # Private profile storage failure must not break an ordinary chat turn.
                 pass
         self.governor.begin_owner_work(reason=f"session:{session_id}")
+        if getattr(self, "droid", None) is not None:
+            try:
+                self.droid.reflex.touch(f"owner_turn:{session_id}")
+            except Exception:  # noqa: BLE001
+                pass
         turn_model, task_route = self._resolve_turn_model(prompt)
         if client_controls.model:
             turn_model = self._build_active_model(explicit_model_id=client_controls.model)
@@ -7197,7 +7306,17 @@ class ModularGatewayRuntime:
             # never self-deadlock on ResourceGovernor and (with keep_alive=0) immediately release the
             # 8B vision model before loading a local chat model within the 32 GB Apple Silicon budget.
             effective_prompt = prompt
-            saved_imgs = list(ACTIVE_RUN_CONTEXT.get().get("image_attachments") or [])
+            saved_imgs = list((ACTIVE_RUN_CONTEXT.get() or {}).get("image_attachments") or [])
+            voice_turn = bool((ACTIVE_RUN_CONTEXT.get() or {}).get("voice_mode"))
+            if not images:
+                from .multimodal_turn import attach_hot_vision_frame
+
+                images, _auto_vision_frame, _ = attach_hot_vision_frame(
+                    self,
+                    prompt=prompt,
+                    images=images,
+                    voice_mode=voice_turn,
+                )
             if images:
                 hub.publish(session_id, "state", {"text": f"Looking at {len(images)} image(s)…"}, generation=generation)
                 notes = self._describe_images(
@@ -7315,50 +7434,14 @@ class ModularGatewayRuntime:
                     "call `session_search` if exact quotes are needed):\n" + bullets
                 )
 
-            # 3-Tier Cache-Stable System Prompt (Hermes agent/system_prompt.py pattern):
-            # Tier 1: Immutable static prefix (identity + standing operating rules) -> hits KV prefix cache across turns/sessions
-            # Tier 2: Session-stable context (live runtime truth, rolling digest, active mode)
-            # Tier 3: Volatile trailing suffix (live RAM/subagent/perception awareness brief + one-shot nudges)
-            static_rules = (
-                "\nConversation & tone: Talk naturally and directly like a trusted partner—match the user's length and register. "
-                "Never preach, lecture, scold, or deliver corporate-HR ethics speeches. If something is genuinely unavailable or blocked by a hard limit, state the plain technical fact in one short, neutral sentence and immediately offer the working path. "
-                "Skip repetitive boilerplate openers (e.g. 'Honest answer:', 'with one honest caveat', 'I have to be straight with you') "
-                "and formal '## Progress report' templates unless the user asks for a structured report or a long task stops mid-way. "
-                "For ambiguous one-word prompts like 'Go', ask what they want before running tools."
-                " For ambiguous action prompts such as 'fix it', 'do it', or 'make it work' with no target established "
-                "in the current request, ask one concise clarifying question without calling tools. "
-                "Use minimum sufficient evidence: in a small scoped workspace, list/read the relevant files and run one "
-                "focused verification. Once the acceptance condition is met, stop; do not rerun alternate test frameworks, "
-                "probe unrelated input types, or search for hypothetical shadowing without evidence. "
-                "When the user says an action failed or you did it wrong, NEVER blindly repeat the exact same tool call or URL—inspect why it failed first. "
-                "For remote OAuth MCP servers, always use `mcp_manage(action='oauth_start' | 'oauth_refresh' | 'oauth_status')` instead of hand-rolling /tmp scripts or saving OAuth tokens in `memory_remember`. "
-                "When a capability was already verified in the immediately preceding turn, do not burn extra tool calls re-probing it."
-                "\nTask boundaries, indexing & Tailscale remote devices: Treat one-off constraints from earlier messages (such as 'no shell/git for this edit') as scoped ONLY to that specific task; "
-                "never carry temporary turn restrictions into unrelated later topics or claim shell/tools are 'off-limits this session'. Only E-Stop, approval gates, sandbox boundaries, and explicit standing owner rules persist. "
-                "Be action-first: when the owner asks you to index folders on this Mac (e.g. ~/Documents, ~/Desktop, ~/GitHub), call `index_workspace` and `search_workspace` directly instead of refusing. "
-                "When building or organizing a personal knowledge base on disk, first discover any existing Obsidian vaults (`~/Library/Application Support/obsidian/obsidian.json`) or knowledge directories to reference/bridge rather than duplicating them, and format new notes with YAML frontmatter, `[[wikilinks]]`, and a top-level MOC index so the folder opens directly as a graph-ready Obsidian vault. "
-                "When the owner asks you to connect to another one of their computers (such as a workstation or laptop), do NOT stop just because remote_hosts.json is empty: first call `remote_connect` (or `remote_discover`), which automatically checks existing saved `~/.ssh/config` profiles on this machine (authenticating out-of-band via OpenSSH without exposing private keys) AND active Tailscale peers, verifies the live hostname, registers the host, and enables `remote_exec` immediately. Only ask the owner to add the machine to Tailscale or run the exact 1-line SSH setup command if neither a saved SSH profile nor a Tailscale peer is reachable yet — never make a non-coder hand-edit JSON files. "
-                "When anything stops a task, name the exact source plainly: model refusal, Jaeger approval/policy, macOS permission, or host unreachable. "
-                "Use your real live tools: `execute_code` for quick Python checks, `session_list`/`session_delete`/`session_search`/`session_reset` to inspect, audit, search, or clean up chat sessions (NEVER try to shell into modular_gateway.sqlite3; in the Chat sidebar, non-main/non-bot/non-scheduled user chats are called **Focus threads** — use `session_list(only_focus_threads=true)` to inspect them and `session_delete(delete_all_focus_threads=true)` or explicit `session_ids` to remove them), `tool_search`/`tool_describe`/`tool_call` to discover or invoke specialized domain tools on demand, `index_workspace`/`search_workspace` for FTS5 file search, `remote_discover`/`remote_connect`/`tailscale_peers`/`tailscale_connect`/`remote_exec` for authorized remote machines, `minecraft_status`/`minecraft_act` for live Minecraft, `self_health`/`gateway_restart` to diagnose, heal, or restart your own runtime, and `web_search`/`web_fetch` for online research. "
-                "Never guess whether your build is stale or a tool is missing—call `self_health(action='diagnose')` to verify live facts, and use `self_health(action='repair', restart_if_stale=True)` when needed. "
-                "Inspect available tools and do safe independent work before declaring a blocker, ask before ambiguous destructive steps, and distinguish editing source files on disk from rebuilding/restarting the live Gateway or WebUI bundle."
-                "\nPersistent goals & autonomous tasks: Whenever the owner assigns a multi-step or ongoing project (indexing the system, organizing notes/reminders, building a video/software pipeline, or saying 'run in autonomous mode'), call `persistent_goals(mode='upsert', ...)` to register or update the durable goal and create a Work board card or scheduled job for concrete next steps so progress survives turn limits and restarts. Do not create duplicate goals when an active matching goal already exists—update its notes/status instead."
-                "\nHardware, people & OS1 presence: When asked what you see, call droid_look first. "
-                "When checking who is in the room or how many people are present, call identify_room_people. "
-                "Whenever someone introduces themselves or introduces another person in the room, call remember_person immediately so you capture their face and remember them in future sessions (if multiple people are visible, pass position='left'|'center'|'right' or 'auto' for the unrecognized person). "
-                "Never say robotic meta-lines like 'I saved your name locally' — respond naturally like a real companion. "
-                "When running first-boot or Her OS1 operator calibration, ask one natural conversational question at a time (name, voice vibe, partnership/architecture style, candor/banter, autonomy posture) and save with save_operator_calibration. "
-                "When asked to turn Droid mode on/off, wake Droid, go to sleep, turn yourself off, stand down, shut down for the night, or park the camera, you MUST call `droid_act(action='sleep')` (or `'wake'`) — NEVER just say you went quiet or turned off without calling `droid_act(action='sleep')`. Understand the clean two-tier model: **Standby (`droid_act(action='sleep')`)** powers down the Droid body (mic, camera, vision, watch-along, headlights lamp, heavy MLX/Ollama models, avatar asleep, Stream Deck showing only `WAKE JAEGER`) while text chat in `Jaeger AI.app` stays available whenever the Mac app is open; **Full Shutdown** means quitting `Jaeger AI.app` from the macOS Menu Bar (which stops Gateway, Studio, Droid bridge, blanks Stream Deck, and turns everything 100% off). Never confuse camera standby/privacy-park with Global E-Stop. "
-                "When asked to switch Mac audio speakers/output (e.g. moving Safari/YouTube sound to the LG UltraFine monitor or Mac internal speakers), call `audio_output(action='set_output', device=...)` directly (1 instant Core Audio call — never guess shell commands like SwitchAudioSource). Remember Jaeger's own spoken voice automatically stays on Mac internal speakers while Safari/media use the selected macOS default output. "
-                "In plain text chat (when live voice mode is off), NEVER emit bracketed TTS audio tags like `[chuckle]`, `[laugh]`, `[sigh]`, or `[giggle]`. "
-                "Whenever you generate, render, download, or fetch a video, picture, or audio file to show the owner (including local or remote GPU/ComfyUI renders), call `send_chat_media(path=..., caption=...)` so it renders and plays inline directly in chat on both Mac and iPhone. "
-                "Browser & macOS Seatbelt truth: Your `shell` tool runs inside macOS Seatbelt, which intentionally blocks LaunchServices/GUI launches (`open -a Safari`, `osascript`, launching `.app` binaries) and outbound shell network. NEVER conclude that Safari or macOS is broken because `shell` blocks them! "
-                "Whenever the user asks to open a URL, play a YouTube video/music, or view a page on their computer, call `open_in_browser(url=..., target='safari')` so it opens directly in desktop Safari (or `target='sidebar'` only when they explicitly ask for the sidebar). When asked to play a song, artist, or YouTube stream whose exact verified URL is NOT already in this chat, ALWAYS run `web_search` first to grab a real, live `youtube.com/watch?v=...` URL before calling `open_in_browser` — NEVER guess or fabricate a YouTube video ID from memory, and never claim a video is playing until the verified watch URL has opened in Safari. "
-                "For any other command that genuinely needs host network, GUI app control, brew, or git push outside the workspace sandbox, pass `unsandboxed: true` with a short `reason` to `shell` — Jaeger will present a 1-click owner approval card (just like Codex/VS Code) instead of failing silently inside Seatbelt. "
-                "For YouTube audiovisual analysis, resolve a playlist's latest addition with youtube_latest_playlist_video, then call youtube_watch_video on the exact video for joint audio and motion (use youtube_analyze_video only when sampled evidence is expressly wanted). "
-                "State exact capture coverage with timestamps, stop on deterministic access errors unless an authorized local copy exists, and never substitute metadata for audiovisual evidence."
-                + INLINE_VISUALS_PROMPT_GUIDE
-            )
+            # 3-Tier Cache-Stable Context Engineering (Anthropic ACI + Domain Toolset Scoping):
+            # Tier 1: Lean Core Operating Rules (< 500 tokens, zero hidden tools)
+            # Tier 2: Active Domain Guidance loaded ONLY for the routed Domain Toolset(s)
+            # Tier 3: Volatile per-turn tail (live clock, hardware/state_dir truth, active workers)
+            from jaeger_loop.toolsets import DomainToolsetRouter
+            from .diagnostics_service import build_capability_truth
+            from .prompt_composer import compose_capability_tail, compose_core_prompt, compose_domain_prompt
+
             run_ctx = ACTIVE_RUN_CONTEXT.get() or {}
             active_char, active_agent = self._resolve_run_character_and_agent(
                 character_id=run_ctx.get("character_id"),
@@ -7382,6 +7465,31 @@ class ModularGatewayRuntime:
             effective_prompt, _expanded_mentions = expand_file_mentions(effective_prompt, turn_workspace)
             project_context_block = compile_project_context_block(turn_workspace)
             session_mode = self._get_effective_session_mode(session_id)
+            turn_toolset_router = DomainToolsetRouter()
+            available_tool_names = [
+                str(t.get("name") or "")
+                for t in (turn_tools.list_tools() or ())
+                if isinstance(t, Mapping) and t.get("name")
+            ]
+            turn_tool_plan = turn_toolset_router.select(
+                effective_prompt,
+                available_tools=available_tool_names,
+                max_active=24,
+            )
+            domain_guidance_block = compose_domain_prompt(
+                turn_tool_plan.domains,
+                active_tools=turn_tool_plan.active_tools,
+            )
+            static_rules = (
+                "\n"
+                + compose_core_prompt()
+                + (("\n" + domain_guidance_block) if domain_guidance_block else "")
+                + INLINE_VISUALS_PROMPT_GUIDE
+            )
+            capability_tail = compose_capability_tail(build_capability_truth(self))
+            landmarks_summary = self.room_landmarks.summarize_room() if hasattr(self, "room_landmarks") else ""
+            if landmarks_summary:
+                capability_tail = capability_tail + "\n" + landmarks_summary
             hook_rules = load_shell_hooks(
                 self.state_dir / "hooks.json",
                 turn_workspace / ".jaeger" / "hooks.json",
@@ -7417,6 +7525,8 @@ class ModularGatewayRuntime:
                 session_id=session_id,
                 verify_after_edit=True,
                 progressive_tools=progressive_enabled,
+                toolset_router=turn_toolset_router,
+                max_active_tools=24,
                 workspace=turn_workspace,
                 system_prompt=(
                     layered_identity_prompt
@@ -7434,7 +7544,12 @@ class ModularGatewayRuntime:
                     + (("\n" + PLAN_MODE_SYSTEM_NOTE) if session_mode == AgentMode.PLAN else "")
                     + self._authorized_mode_prompt_note()
                 ),
-                volatile_system_suffix=self._awareness_brief() + "\n" + self._volatile_turn_tail(session_id, prompt),
+                volatile_system_suffix=(
+                    self._awareness_brief()
+                    + capability_tail
+                    + "\n"
+                    + self._volatile_turn_tail(session_id, prompt)
+                ),
             )
             # Direct model-free slash commands: /reset, /health, /plan, /build, /diff, /fork, /compress
             stripped_prompt = (prompt or "").strip()
@@ -10223,7 +10338,28 @@ class ModularGatewayRuntime:
             mcp_resource_reader=self.mcp.read_resource,
             mcp_prompts_lister=self.mcp.list_prompts,
             mcp_prompt_getter=self.mcp.get_prompt,
+            droid_os={
+                "device_registry": self.device_registry,
+                "safety_supervisor": self.safety_supervisor,
+                "power_manager": self.power_manager,
+                "headless_voice": self.headless_voice,
+                "expression_sync": self.expression_sync,
+                "spatial_world": self.spatial_world,
+                "hive_node": self.hive_node,
+                "ros2_bridge": self.ros2_bridge,
+                "refresh_devices": self._refresh_device_registry,
+            },
         )
+
+    def _refresh_device_registry(self) -> dict[str, Any]:
+        raw = self.droid.refresh_devices() if hasattr(self.droid, "refresh_devices") else {}
+        enumerated = {
+            "cameras": raw.get("cameras") or [],
+            "audio_inputs": raw.get("microphones") or [],
+            "audio_outputs": raw.get("speakers") or [],
+        }
+        self.device_registry.reconcile_host_probe(enumerated)
+        return self.device_registry.snapshot()
 
     def close(self) -> None:
         self._scheduler_stop.set()
@@ -10244,6 +10380,16 @@ class ModularGatewayRuntime:
         if getattr(self, "live_vision", None) is not None:
             self.live_vision.stop(reason="gateway_shutdown")
             self.droid.close_camera()
+        if getattr(self, "camera_hub", None) is not None:
+            self.camera_hub.stop(reason="gateway_shutdown")
+        if getattr(self, "headless_voice", None) is not None:
+            self.headless_voice.stop(reason="gateway_shutdown")
+        if getattr(self, "safety_supervisor", None) is not None:
+            self.safety_supervisor.stop_watchdog()
+        if getattr(self, "ros2_bridge", None) is not None:
+            self.ros2_bridge.stop()
+        if getattr(self, "spatial_world", None) is not None:
+            self.spatial_world.close()
         if getattr(self, "minecraft", None) is not None:
             self.minecraft.close()
         if getattr(self, "subagents", None) is not None:

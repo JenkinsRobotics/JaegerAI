@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { Icon } from "../app-shell/AppShell";
-import { ChatMenu, type ChatChange } from "../ChatMenu";
+import { ChatMenu, type ChatChange, type ChatMenuAnchor } from "../ChatMenu";
 import type { ConversationSummary } from "../ConversationHistory";
 
-export const MAIN_CHAT_KEY = "gateway-sess_jaeger_chat";
+export const MAIN_CHAT_SESSION_ID = "sess_jaeger_chat";
+export const MAIN_CHAT_KEY = `gateway-${MAIN_CHAT_SESSION_ID}`;
 export const BOT_DM_PREFIX = "gateway-sess_bot_";
 
 function isHiddenSystemSession(id: string): boolean {
@@ -49,6 +50,7 @@ export function UnifiedChatSidebar({
   conversations,
   bots,
   selected,
+  hasDraft,
   busy,
   ready = true,
   onSelect,
@@ -63,6 +65,7 @@ export function UnifiedChatSidebar({
   conversations: ConversationSummary[];
   bots: BotContact[];
   selected?: string;
+  hasDraft?: (id: string) => boolean;
   busy: boolean;
   ready?: boolean;
   onSelect: (id: string) => void;
@@ -77,7 +80,7 @@ export function UnifiedChatSidebar({
   const [query, setQuery] = useState("");
   const [primaryLabel, setPrimaryLabel] = useState("Jaeger (Main)");
   const [focusOpen, setFocusOpen] = useState(true);
-  const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<({ id: string } & ChatMenuAnchor) | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [error, setError] = useState("");
   const [topicNote, setTopicNote] = useState("");
@@ -146,6 +149,7 @@ export function UnifiedChatSidebar({
       !(
         c.turns === 0 &&
         !c.pinned &&
+        !hasDraft?.(c.id) &&
         /^(new chat|new session|new conversation)$/i.test((c.title || "").trim()) &&
         c.id !== selected
       ),
@@ -273,7 +277,7 @@ export function UnifiedChatSidebar({
           <button
             type="button"
             className="history-new ucs-new-focus"
-            aria-label="New chat"
+            aria-label="New focus chat"
             title="Start an isolated focus thread"
             disabled={busy}
             onClick={onNew}
@@ -316,7 +320,8 @@ export function UnifiedChatSidebar({
                     onDragStart={e => e.dataTransfer.setData("text/chat", c.id)}
                     onContextMenu={e => {
                       e.preventDefault();
-                      setMenu({ id: c.id, x: e.clientX, y: e.clientY });
+                      const trigger = e.currentTarget.querySelector<HTMLButtonElement>(".history-open");
+                      setMenu({ id: c.id, x: e.clientX, y: e.clientY, trigger });
                     }}
                   >
                     {renaming?.id === c.id ? (
@@ -360,8 +365,10 @@ export function UnifiedChatSidebar({
                       aria-haspopup="menu"
                       aria-expanded={menu?.id === c.id}
                       onClick={e => {
-                        const r = e.currentTarget.getBoundingClientRect();
-                        setMenu(menu?.id === c.id ? null : { id: c.id, x: r.left, y: r.bottom + 4 });
+                        const trigger = e.currentTarget;
+                        const r = trigger.getBoundingClientRect();
+                        if (menu?.id === c.id) trigger.focus();
+                        setMenu(menu?.id === c.id ? null : { id: c.id, x: r.left, y: r.bottom + 4, trigger });
                       }}
                     >
                       ⋯

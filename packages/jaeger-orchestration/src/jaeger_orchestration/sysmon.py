@@ -15,6 +15,7 @@ import threading
 import time
 from collections import deque
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import Any, Callable
 
 __all__ = [
@@ -290,6 +291,56 @@ class SystemSnapshot:
         return asdict(self)
 
 
+def _probe_linux_memory() -> dict[str, float]:
+    """Read real host RAM & swap from /proc/meminfo on Linux (zero external deps)."""
+    info: dict[str, int] = {}
+    try:
+        with open("/proc/meminfo", encoding="utf-8") as fh:
+            for line in fh:
+                if ":" in line:
+                    k, v = line.split(":", 1)
+                    toks = v.strip().split()
+                    if toks and toks[0].isdigit():
+                        info[k] = int(toks[0])
+    except Exception:  # noqa: BLE001
+        pass
+    total_gb = round(info.get("MemTotal", 0) / (1024**2), 2)
+    avail_gb = round(info.get("MemAvailable", info.get("MemFree", 0)) / (1024**2), 2)
+    used_gb = round(max(0.0, total_gb - avail_gb), 2)
+    swap_total = round(info.get("SwapTotal", 0) / (1024**2), 2)
+    swap_free = round(info.get("SwapFree", 0) / (1024**2), 2)
+    return {
+        "ram_total_gb": total_gb,
+        "ram_used_gb": used_gb,
+        "ram_available_gb": avail_gb,
+        "ram_compressed_gb": 0.0,
+        "ram_wired_gb": 0.0,
+        "swap_total_gb": swap_total,
+        "swap_used_gb": round(max(0.0, swap_total - swap_free), 2),
+    }
+
+
+def _probe_linux_thermal() -> str:
+    """Read highest thermal zone temperature from /sys/class/thermal on Linux."""
+    max_c = 0.0
+    try:
+        for zone in Path("/sys/class/thermal").glob("thermal_zone*/temp"):
+            raw = zone.read_text(encoding="utf-8").strip()
+            if raw.lstrip("-").isdigit():
+                val = int(raw)
+                deg_c = val / 1000.0 if val > 200 else float(val)
+                max_c = max(max_c, deg_c)
+    except Exception:  # noqa: BLE001
+        return "nominal"
+    if max_c >= 90.0:
+        return "critical"
+    if max_c >= 80.0:
+        return "serious"
+    if max_c >= 70.0:
+        return "fair"
+    return "nominal"
+
+
 def probe_system_snapshot() -> SystemSnapshot:
     """Collect a single live, zero-sudo snapshot of CPU, GPU, RAM, Swap, Thermal & Processes."""
     now = time.time()
@@ -300,11 +351,21 @@ def probe_system_snapshot() -> SystemSnapshot:
         mem = _probe_macos_memory()
         gpu = _probe_macos_gpu()
         thermal = _probe_macos_thermal()
+    elif sys_name == "Linux" and os.path.isfile("/proc/meminfo"):
+        mem = _probe_linux_memory()
+        gpu = {
+            "gpu_utilization_pct": 0.0,
+            "gpu_renderer_pct": 0.0,
+            "gpu_tiler_pct": 0.0,
+            "gpu_in_use_gb": 0.0,
+            "gpu_alloc_gb": 0.0,
+        }
+        thermal = _probe_linux_thermal()
     else:
         mem = {
-            "ram_total_gb": 16.0,
+            "ram_total_gb": 0.0,
             "ram_used_gb": 0.0,
-            "ram_available_gb": 16.0,
+            "ram_available_gb": 0.0,
             "ram_compressed_gb": 0.0,
             "ram_wired_gb": 0.0,
             "swap_total_gb": 0.0,

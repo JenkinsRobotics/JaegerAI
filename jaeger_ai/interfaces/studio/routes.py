@@ -1,10 +1,8 @@
 """Translate shared UI contracts to Gateway-owned memory, workspace, goals, tasks, and approval state."""
 from __future__ import annotations
 
-import hashlib
 import json
 from pathlib import Path
-import time
 from urllib.parse import quote
 
 from .gateway import GatewayError
@@ -66,12 +64,13 @@ def _resolve_gateway_artifact_path(app, rel_path: str) -> Path | None:
     if not clean:
         return None
     # 1. Check Studio's own local workspace first
-    ws = Path(app.layout.workspace_dir).resolve()
+    from jaeger_agent.ui import workspace_files
+
     try:
-        cand = (ws / clean).resolve()
-        if cand.is_file() and cand.is_relative_to(ws):
+        cand = workspace_files.resolve(Path(app.layout.workspace_dir), clean)
+        if cand.is_file():
             return cand
-    except OSError:
+    except (OSError, ValueError):
         pass
     # 2. Match against live Gateway /v1/artifacts (already fail-closed on Gateway)
     try:
@@ -87,26 +86,33 @@ def _resolve_gateway_artifact_path(app, rel_path: str) -> Path | None:
 
 
 def read_workspace_file(app, rel_path: str) -> dict:
+    from jaeger_agent.ui import workspace_files
+
     resolved = _resolve_gateway_artifact_path(app, rel_path)
     if resolved is None:
         raise FileNotFoundError(f'File not found: {rel_path}')
     st = resolved.stat()
     ext = resolved.suffix.lower()
     if ext in {'.mp4', '.mov', '.webm', '.mkv', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.wav', '.mp3', '.m4a', '.pdf', '.pptx'}:
-        rev = hashlib.sha256(f'{st.st_size}:{st.st_mtime_ns}:{resolved.name}'.encode('utf-8')).hexdigest()[:16]
         return {
             'path': rel_path,
             'text': f'[{ext.lstrip(".").upper()} media/binary artifact · {st.st_size:,} bytes]\nUse the Download button above to open or save this file.',
             'cut': True,
-            'revision': rev,
+            'revision': None,
         }
+    root = Path(app.layout.workspace_dir)
+    try:
+        if workspace_files.resolve(root, rel_path) == resolved:
+            return workspace_files.read(root, rel_path)
+    except ValueError:
+        # Preserve previews for text exports with an unsupported encoding.
+        pass
     with resolved.open('rb') as fh:
         head = fh.read(_MAX_PREVIEW_BYTES + 1)
     cut = len(head) > _MAX_PREVIEW_BYTES or st.st_size > _MAX_PREVIEW_BYTES
     preview_bytes = head[:_MAX_PREVIEW_BYTES]
-    rev = hashlib.sha256(preview_bytes + f':{st.st_size}:{st.st_mtime_ns}'.encode('utf-8')).hexdigest()[:16]
     text = preview_bytes.decode('utf-8', errors='replace')
-    return {'path': rel_path, 'text': text, 'cut': cut, 'revision': rev}
+    return {'path': rel_path, 'text': text, 'cut': cut, 'revision': None, 'read_only': True}
 
 
 def resolve_workspace_download(app, rel_path: str) -> Path | None:
@@ -154,11 +160,10 @@ def _gateway_work_snapshot(app) -> dict:
                 continue
             domain = str(g.get('domain') or 'general').strip()
             notes = str(g.get('notes') or '').strip()
-            desc = f'[{domain}] {notes}' if notes else f'Domain: {domain}'
             goals.append({
                 'id': gid,
                 'title': str(g.get('title') or gid),
-                'description': desc,
+                'description': notes,
                 'status': _map_goal_status(str(g.get('status') or 'active')),
                 'domain': domain,
                 'priority': int(g.get('priority') or 2),
@@ -292,30 +297,19 @@ def _gateway_work_snapshot(app) -> dict:
 
 def _upsert_gateway_goal(app, body: dict) -> dict:
     gid = str(body.get('id') or body.get('goal_id') or '').strip()
-    existing: dict = {}
     if gid:
-        try:
-            for g in app.gateway.call('GET', '/v1/memory/goals').get('goals') or []:
-                if str(g.get('goal_id') or '') == gid:
-                    existing = g
-                    break
-        except GatewayError:
-            pass
-    title = str(body.get('title') or existing.get('title') or '').strip()
+        fields = {'title': 'title', 'status': 'status', 'description': 'notes'}
+        changes = {target: body[key] for key, target in fields.items() if key in body}
+        return app.gateway.call('PATCH', f'/v1/memory/goals/{quote(gid, safe="")}', changes)
+    title = str(body.get('title') or '').strip()
     if not title:
         raise ValueError('A goal title is required')
-    raw_status = str(body.get('status') or existing.get('status') or 'active').strip().lower()
-    gw_status = 'active' if raw_status == 'planned' else raw_status
-    notes = str(body.get('description') if body.get('description') is not None else (existing.get('notes') or '')).strip()
-    domain = str(body.get('domain') or existing.get('domain') or 'general').strip()
-    priority = int(body.get('priority') or existing.get('priority') or 2)
     payload = {
-        'goal_id': gid or f'goal_{int(time.time())}',
         'title': title,
-        'status': gw_status,
-        'domain': domain,
-        'priority': priority,
-        'notes': notes,
+        'status': str(body.get('status') or 'active').strip().lower(),
+        'domain': str(body.get('domain') or 'general').strip(),
+        'priority': int(body.get('priority') or 2),
+        'notes': str(body.get('description') or '').strip(),
     }
     return app.gateway.call('POST', '/v1/memory/goals', payload)
 

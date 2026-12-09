@@ -189,12 +189,16 @@ def check_text(text: str, *, language: str = 'en_US', max_issues: int = 8) -> di
 
     skipped = _skipped_ranges(clean)
     issues: list[dict[str, Any]] = []
-    seen_spans: set[tuple[int, int]] = set()
     offset = 0
-    total_len = len(clean)
+    # NSString and browser text ranges use UTF-16; Python slices use code points.
+    utf16_offset = 0
+    python_indices = {0: 0}
+    for index, char in enumerate(clean, start=1):
+        utf16_offset += 2 if ord(char) > 0xFFFF else 1
+        python_indices[utf16_offset] = index
 
     with _SPELL_LOCK:
-        while offset < total_len and len(issues) < max_issues:
+        while offset < utf16_offset and len(issues) < max_issues:
             rng = checker.checkSpellingOfString_startingAt_language_wrap_inSpellDocumentWithTag_wordCount_(
                 clean, offset, language, False, 0, None
             )
@@ -203,17 +207,18 @@ def check_text(text: str, *, language: str = 'en_US', max_issues: int = 8) -> di
                 rng = rng[0]
             loc = int(getattr(rng, 'location', -1))
             length = int(getattr(rng, 'length', 0))
-            if length <= 0 or loc < offset or loc >= total_len or loc > 1_000_000:
+            end = loc + length
+            if length <= 0 or loc < offset or end > utf16_offset:
                 break
-            end = min(total_len, loc + length)
             offset = end
 
-            if (loc, end) in seen_spans or _in_ranges(loc, end, skipped):
+            start_index = python_indices.get(loc)
+            end_index = python_indices.get(end)
+            if start_index is None or end_index is None or _in_ranges(start_index, end_index, skipped):
                 continue
-            seen_spans.add((loc, end))
 
-            word = clean[loc:end]
-            if _should_ignore_token(clean, loc, end, word):
+            word = clean[start_index:end_index]
+            if _should_ignore_token(clean, start_index, end_index, word):
                 continue
 
             suggestions: list[str] = []

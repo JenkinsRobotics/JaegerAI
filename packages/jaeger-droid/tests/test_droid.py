@@ -161,8 +161,9 @@ def test_droid_ptz_rejects_ok_false_and_falls_back_to_linkctl(
     res = droid.act("look_at", {"pan_deg": 15.0})
     assert res["ok"] is True and res["hardware_dispatched"] is False
 
-    # Remove droid-ptz and verify fallback to linkctl
+    # Remove droid-ptz and verify fallback to linkctl (isolate from real host ~/.jaeger)
     ptz.unlink()
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "empty_home"))
     fallback_cmds: list[list[str]] = []
     monkeypatch.setattr(
         "jaeger_droid.host_droid.shutil.which",
@@ -250,19 +251,19 @@ def test_droid_sleep_always_succeeds_under_estop_and_wake_is_blocked(
     assert estop_res["ok"] is True and estop_res["estop_latched"] is True
     assert fake_proc.killed is True
 
-    # Sleep / park MUST NEVER be blocked by E-Stop
+    # Under E-Stop, sleep MUST stop capture and enter privacy standby WITHOUT moving hardware!
     slept = droid.sleep("emergency_privacy")
     assert slept["ok"] is True
     assert slept["awake"] is False
     assert slept["sleeping"] is True
     assert slept["camera"] == "parked"
-    assert slept["hardware_dispatched"] is True
-    assert calls == [[str(ptz), "abs", "0", "-306000"]]
-    calls.clear()
+    assert slept["hardware_dispatched"] is False
+    assert slept["park_skipped_reason"] == "estop_latched"
+    assert calls == []
 
     assert droid.act("sleep", {"reason": "estop_act"})["ok"] is True
     assert droid.act("park", {"reason": "estop_park"})["ok"] is True
-    calls.clear()
+    assert calls == []
 
     # Wake MUST be blocked fail-closed while E-Stop is latched
     blocked_wake = droid.wake("operator")

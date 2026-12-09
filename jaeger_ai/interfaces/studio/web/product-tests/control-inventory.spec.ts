@@ -1,42 +1,90 @@
-import { expect, test, type Frame, type Locator, type Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
+import { expect, inventoryControls as controls, selectAuditedOption, test } from './audit-fixture';
 import { writeFile } from 'node:fs/promises';
 import { sections } from '../src/navigation';
-import { extendSections, productTitles } from '../src/product/registry';
+import { enginePages, extendSections, productTitles } from '../src/product/registry';
+import { SCHEMA_PAGES, SETTINGS_ALIASES } from '../src/settings/catalog';
 
 const navigation = extendSections(sections(() => null));
 const routes = [...new Set([...navigation.flatMap(section => section.items.map(item => item.id)), ...Object.keys(productTitles)])];
-const selector = 'button, a[href], input:not([type=hidden]), textarea, select, summary, [contenteditable=true], [draggable=true], [role=button], [role=checkbox], [role=combobox], [role=link], [role=menuitem], [role=menuitemcheckbox], [role=menuitemradio], [role=option], [role=radio], [role=separator][tabindex], [role=slider], [role=spinbutton], [role=switch], [role=tab], [role=treeitem]';
 
-async function controls(scope: Frame | Locator) {
-  return scope.locator(selector).evaluateAll(nodes => nodes.flatMap(node => {
-    const element = node as HTMLElement;
-    if (!element.getClientRects().length || getComputedStyle(element).visibility !== 'visible' || element.closest('[inert], [aria-hidden=true]')) return [];
-    for (let closed = element.closest('details:not([open])'); closed; closed = closed.parentElement?.closest('details:not([open])') ?? null) {
-      if (!closed.querySelector(':scope > summary')?.contains(element)) return [];
+for (const width of [390, 565, 1440]) {
+  test(`every capability link has a distinct name and opens its destination at ${width}px`, async ({ page }, info) => {
+    const route = 'capabilities';
+    await page.setViewportSize({ width, height: 900 });
+    await page.addInitScript(openedWorkspace);
+    await page.goto(`/#${route}`);
+    const search = page.getByRole('searchbox', { name: 'Search capabilities' });
+    const links = page.getByRole('link', { name: /^Open controls for / });
+    await expect(links).toHaveCount(19);
+    const report = [{ route, frame: '/', state: 'page: Capability map', controls: await controls(page.mainFrame()) }];
+    const results: { label: string; expected: string; observed: string | null }[] = [];
+    try {
+      const targets = await links.evaluateAll(nodes => nodes.map(node => ({
+        label: node.getAttribute('aria-label')!,
+        expected: (node as HTMLAnchorElement).hash.slice(1),
+      })));
+      expect(new Set(targets.map(target => target.label)).size).toBe(targets.length);
+      await search.fill('no matching capability audit search');
+      await expect(page.getByText('No matching capabilities.')).toBeVisible();
+      await expect(links).toHaveCount(0);
+      await search.clear();
+      await expect(links).toHaveCount(targets.length);
+      const active = page.locator('[data-studio-route]');
+      for (const target of targets) {
+        const result = { ...target, observed: null as string | null };
+        results.push(result);
+        await page.getByRole('link', { name: target.label, exact: true }).click();
+        await expect(active).toHaveAttribute('data-studio-route', target.expected);
+        result.observed = await active.getAttribute('data-studio-route');
+        await page.goBack();
+        await expect(active).toHaveAttribute('data-studio-route', route);
+      }
+    } finally {
+      await info.attach('state-control-inventory', { body: JSON.stringify({ width, report }), contentType: 'application/json' });
+      await info.attach('capability-link-results', { body: JSON.stringify({ route, width, results }), contentType: 'application/json' });
     }
-    const namedBy = (element.getAttribute('aria-labelledby') ?? '').split(/\s+/).map(id => document.getElementById(id)?.textContent).filter(Boolean).join(' ');
-    const label = [element.getAttribute('aria-label'), namedBy, (element as HTMLInputElement).labels?.[0]?.textContent,
-      element.innerText, element.textContent, element.title, element.getAttribute('placeholder')]
-      .find(candidate => candidate?.trim()) ?? '';
-    const rect = element.getBoundingClientRect();
-    const inViewport = rect.width > 0 && rect.height > 0 && rect.top >= 0 && rect.bottom <= innerHeight && rect.left >= 0 && rect.right <= innerWidth;
-    const disabled = element.matches(':disabled,[aria-disabled=true]');
-    const hit = inViewport && !disabled ? document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) : null;
-    return [{
-      tag: element.localName,
-      role: element.getAttribute('role'),
-      label: label.trim().replace(/\s+/g, ' ').slice(0, 160),
-      testId: element.getAttribute('data-testid'),
-      className: element.getAttribute('class'),
-      type: element.getAttribute('type'),
-      id: element.id || null,
-      result: disabled ? 'disabled in this state' : 'discovered, action not exercised in this pass',
-      disabled,
-      inViewport,
-      centerReceivesPointer: hit ? element.contains(hit) : null,
-      naturallyFocusable: !disabled && element.tabIndex >= 0,
-    }];
-  }));
+  });
+}
+
+const embodimentLinks = [
+  ['primary model', 'models'],
+  ['runtime and resource limits', 'runtime-settings'],
+  ['voice and hearing', 'voice'],
+  ['perception', 'audio-settings'],
+  ['avatar packs', 'config-avatars'],
+  ['avatar output', 'avatar-settings'],
+  ['robot and devices', 'config-device'],
+  ['stream deck cockpit', 'stream-deck'],
+  ['display channels', 'config-outputs'],
+  ['connected worlds', 'config-integrations'],
+] as const;
+
+for (const width of [390, 565, 1440]) {
+  test(`every Models & embodiment link opens the intended controls at ${width}px`, async ({ page }, info) => {
+    const route = 'embodiment';
+    await page.setViewportSize({ width, height: 900 });
+    await page.addInitScript(openedWorkspace);
+    await page.goto(`/#${route}`);
+    const active = page.locator('[data-studio-route]');
+    const settings = page.locator('.settings-page');
+    await expect(page.getByRole('heading', { name: 'Models & embodiment', exact: true, level: 1 })).toBeVisible();
+    await expect(settings.getByRole('link')).toHaveCount(embodimentLinks.length);
+    const report = [{ route, frame: '/', state: 'page: Models & embodiment', controls: await controls(settings) }];
+    const results = [];
+    for (const [name, target] of embodimentLinks) {
+      const link = settings.getByRole('link', { name: `Open ${name} →`, exact: true });
+      await expect(link).toHaveAttribute('href', `#${target}`);
+      await link.click();
+      await expect(active).toHaveAttribute('data-studio-route', target);
+      await waitForRouteControls(page, target);
+      results.push({ label: `Open ${name} →`, expected: target, observed: await active.getAttribute('data-studio-route') });
+      await page.goBack();
+      await expect(active).toHaveAttribute('data-studio-route', route);
+    }
+    await info.attach('state-control-inventory', { body: JSON.stringify({ width, report }), contentType: 'application/json' });
+    await info.attach('embodiment-link-results', { body: JSON.stringify({ route, width, results }), contentType: 'application/json' });
+  });
 }
 
 function openedWorkspace() {
@@ -44,14 +92,27 @@ function openedWorkspace() {
   localStorage.setItem('jaeger.onboarding.dismissed', '1');
 }
 
-async function waitForFeature(page: Page, id: string) {
-  const feature = page.locator('.ai-feature iframe');
-  if (!await feature.count()) return;
-  await expect(page.locator('.ai-feature .ai-loading'), `${id} feature loads`).toHaveCount(0, { timeout: 20000 });
-  const frame = feature.contentFrame();
-  await expect(frame.locator('body'), `${id} iframe presents a page`).toBeVisible({ timeout: 5000 });
-  if (id === 'ai-tools') {
-    await expect(frame.getByRole('region', { name: /^Registered tools/ }).locator('summary').first()).toBeVisible();
+async function waitForRouteControls(page: Page, id: string) {
+  const route = SETTINGS_ALIASES[id] ?? id;
+  if (route in productTitles || route in enginePages) {
+    const feature = page.locator('.ai-feature iframe');
+    await expect(feature, `${id} mounts its feature`).toBeAttached({ timeout: 20000 });
+    const frame = feature.contentFrame();
+    await expect(page.locator('.ai-feature .ai-loading'), `${id} feature loads`).toHaveCount(0, { timeout: 20000 });
+    await expect(frame.locator('body'), `${id} iframe presents a page`).toBeVisible({ timeout: 5000 });
+    if (route === 'ai-tools') {
+      await expect(frame.getByRole('region', { name: /^Registered tools/ }).locator('summary').first()).toBeVisible();
+    }
+  } else if (route in SCHEMA_PAGES) {
+    await expect(page.locator('.settings-fields'), `${id} loads its settings schema`).toBeVisible();
+  } else if (route === 'tools') {
+    await expect(page.locator('.tools-list > li').first(), `${id} loads the tool registry`).toBeVisible();
+  } else if (route === 'integrations') {
+    await expect(page.getByRole('table', { name: 'Integrations', exact: true }).locator('tbody tr').first(),
+      `${id} loads the integration catalogue`).toBeVisible();
+  } else if (route === 'display-settings') {
+    await expect(page.getByRole('spinbutton', { name: 'Width of hardware panel' }),
+      'Display settings render the saved hardware configuration').toBeVisible();
   }
 }
 
@@ -74,7 +135,10 @@ for (const width of [390, 565, 1440]) {
         await toggle.click({ timeout: 5000 });
         await expect.soft(toggle, `section rail opens ${section.title}`).toHaveAttribute('aria-expanded', 'true', { timeout: 1500 });
         const panel = page.getByLabel('Section pages').filter({ visible: true });
-        report.push({ surface: 'rail', section: section.id, action: 'click', expanded: await toggle.getAttribute('aria-expanded'), controls: await controls(page.mainFrame()), panelVisible: await panel.isVisible() });
+        current = await page.locator('[data-studio-route]').getAttribute('data-studio-route') ?? 'chat';
+        report.push({ surface: 'rail', id: current, section: section.id, action: 'click',
+          expanded: await toggle.getAttribute('aria-expanded'), panelVisible: await panel.isVisible(),
+          frames: [{ path: '/', controls: await controls(panel) }] });
       }
       await page.keyboard.press('Escape');
       for (const id of routes) {
@@ -82,7 +146,7 @@ for (const width of [390, 565, 1440]) {
         const started = performance.now();
         await page.goto(`/?ui-audit=${encodeURIComponent(id)}#${id}`, { waitUntil: 'domcontentloaded', timeout: 15000 });
         await expect.soft(page.locator('[data-studio-route]'), id).toHaveAttribute('data-studio-route', id, { timeout: 4000 });
-        await waitForFeature(page, id);
+        await waitForRouteControls(page, id);
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 2);
         expect.soft(overflow, `${id} page overflows at ${width}px`).toBe(false);
         const frames = await Promise.all(page.frames().filter(frame => frame.url().startsWith(origin)).map(async frame => {
@@ -104,8 +168,9 @@ for (const width of [390, 565, 1440]) {
   });
 }
 
-test('exercise search fields and native disclosures on every route', async ({ page, baseURL }, info) => {
+for (const width of [390, 565, 1440]) test(`exercise search fields and native disclosures on every route at ${width}px`, async ({ page, baseURL }, info) => {
   test.setTimeout(300_000);
+  await page.setViewportSize({ width, height: 900 });
   const origin = new URL(baseURL!).origin;
   const report: object[] = [];
   await page.addInitScript(openedWorkspace);
@@ -114,7 +179,7 @@ test('exercise search fields and native disclosures on every route', async ({ pa
     for (const id of routes) {
       await page.goto(`/?ui-disclosures=${encodeURIComponent(id)}#${id}`, { waitUntil: 'domcontentloaded', timeout: 15000 });
       await expect(page.locator('[data-studio-route]')).toHaveAttribute('data-studio-route', id);
-      await waitForFeature(page, id);
+      await waitForRouteControls(page, id);
       for (const frame of page.frames().filter(frame => frame.url().startsWith(origin))) {
         const searches = await frame.getByRole('searchbox').all();
         for (const search of searches) {
@@ -130,34 +195,42 @@ test('exercise search fields and native disclosures on every route', async ({ pa
         }
         const disclosures = frame.locator('details > summary:first-of-type');
         const count = await disclosures.count();
+        const openedParents: Locator[] = [];
         for (let index = 0; index < count; index++) {
           const summary = disclosures.nth(index);
           if (!await summary.isVisible()) continue;
           const label = (await summary.innerText()).trim().replace(/\s+/g, ' ');
           const details = summary.locator('..');
           const initial = await details.evaluate(element => (element as HTMLDetailsElement).open);
+          const initialControls = initial ? await controls(details, true) : [];
           // Enter activates the disclosure itself even when it contains other controls.
           const action = await summary.press('Enter', { timeout: 1500 }).then(() => null, error => String(error.message));
           const opened = await details.evaluate(element => (element as HTMLDetailsElement).open).catch(() => null);
-          report.push({ route: id, frame: frame.url().slice(origin.length), label, kind: 'disclosure', initial, opened, action,
-            controls: opened ? await controls(details) : [] });
+          const childControls = initial ? initialControls : opened ? await controls(details, true) : [];
+          report.push({ route: id, frame: frame.url().slice(origin.length), label, index, kind: 'disclosure', initial, opened, action,
+            controls: childControls });
           expect.soft(action, `${id}: ${label} can receive keyboard input`).toBeNull();
           expect.soft(opened, `${id}: ${label} toggles`).toBe(!initial);
-          if (opened !== initial && (initial || await details.locator('details').count() === 0)) {
-            await summary.press('Enter', { timeout: 1500 });
+          if (opened !== initial) {
+            if (initial || await details.locator('details').count() === 0) {
+              await summary.press('Enter', { timeout: 1500 });
+            } else {
+              openedParents.push(summary);
+            }
           }
         }
+        for (const summary of openedParents.reverse()) await summary.press('Enter', { timeout: 1500 });
       }
     }
   } finally {
     const path = info.outputPath('interaction-inventory.json');
-    await writeFile(path, JSON.stringify(report, null, 2));
+    await writeFile(path, JSON.stringify({ width, report }, null, 2));
     await info.attach('interaction-inventory', { path, contentType: 'application/json' });
   }
 });
 
-for (const width of [565, 1440]) {
-  test(`every sidebar navigation row opens its own route at ${width}px`, async ({ page, baseURL }) => {
+for (const width of [390, 565, 1440]) {
+  test(`every sidebar navigation row opens its own route at ${width}px`, async ({ page, baseURL }, info) => {
     test.setTimeout(180_000);
     await page.setViewportSize({ width, height: 900 });
     const origin = new URL(baseURL!).origin;
@@ -171,25 +244,122 @@ for (const width of [565, 1440]) {
     });
     await page.goto('/#chat');
     const panel = page.getByLabel('Section pages').filter({ visible: true });
-    for (const section of navigation) {
-      const sectionButton = page.getByRole('button', { name: `${section.title} section`, exact: true });
-      await sectionButton.click();
-      await expect(sectionButton).toHaveAttribute('aria-expanded', 'true');
-      for (const group of new Set(section.items.flatMap(item => item.group ? [item.group] : []))) {
-        const caption = panel.getByRole('button', { name: group, exact: true });
-        await caption.click();
-        await expect(caption).toHaveAttribute('aria-expanded', 'false');
-        await caption.click();
-        await expect(caption).toHaveAttribute('aria-expanded', 'true');
+    const results: { section: string; label: string; kind: 'section' | 'caption' | 'row'; route?: string; expected: string; observed: string | null }[] = [];
+    try {
+      for (const section of navigation) {
+        const sectionButton = page.getByRole('button', { name: `${section.title} section`, exact: true });
+        const opener = { section: section.title, label: `${section.title} section`, kind: 'section' as const, expected: 'true', observed: null as string | null };
+        results.push(opener);
+        await sectionButton.click();
+        await expect(sectionButton).toHaveAttribute('aria-expanded', 'true');
+        opener.observed = await sectionButton.getAttribute('aria-expanded');
+        for (const group of new Set(section.items.flatMap(item => item.group ? [item.group] : []))) {
+          const caption = panel.getByRole('button', { name: group, exact: true });
+          for (const expected of ['false', 'true']) {
+            const result = { section: section.title, label: group, kind: 'caption' as const, expected, observed: null as string | null };
+            results.push(result);
+            await caption.click();
+            result.observed = await caption.getAttribute('aria-expanded');
+            expect(result.observed).toBe(expected);
+          }
+        }
+        for (const item of section.items.filter(item => !item.hidden && !item.disabled && !item.href)) {
+          await test.step(`${section.title} → ${item.label}`, async () => {
+            const result = { section: section.title, label: item.label, kind: 'row' as const, route: item.id, expected: item.id, observed: null as string | null };
+            results.push(result);
+            if (await sectionButton.getAttribute('aria-expanded') === 'false') await sectionButton.click();
+            const row = panel.getByRole('button', { name: item.label, exact: true });
+            await row.click({ timeout: 15000 });
+            const active = page.locator('[data-studio-route]');
+            result.observed = await active.getAttribute('data-studio-route');
+            await expect(active).toHaveAttribute('data-studio-route', item.id, { timeout: 10000 });
+            result.observed = item.id;
+          });
+        }
       }
-      for (const item of section.items.filter(item => !item.hidden && !item.disabled && !item.href)) {
-        await test.step(`${section.title} → ${item.label}`, async () => {
-          if (await sectionButton.getAttribute('aria-expanded') === 'false') await sectionButton.click();
-          const row = panel.getByRole('button', { name: item.label, exact: true });
-          await row.click({ timeout: 15000 });
-          await expect(page.locator('[data-studio-route]')).toHaveAttribute('data-studio-route', item.id, { timeout: 10000 });
-        });
+    } finally {
+      await info.attach('sidebar-navigation-results', { body: JSON.stringify({ width, results }), contentType: 'application/json' });
+    }
+  });
+}
+
+for (const width of [390, 565, 1440]) {
+  test(`inventory controls revealed by chat and Integration UI at ${width}px`, async ({ page, baseURL }, info) => {
+    const reports: { route: string; frame: string; state: string; controls: Awaited<ReturnType<typeof controls>> }[] = [];
+    const capture = async (route: string, state: string, scope: Locator) => {
+      await expect(scope).toBeVisible();
+      reports.push({ route, frame: '/', state, controls: await controls(scope) });
+    };
+    await page.setViewportSize({ width, height: 900 });
+    await page.addInitScript(openedWorkspace);
+    const origin = new URL(baseURL!).origin;
+    // Every interaction here is read-only or a browser preference.
+    await page.route(/^https?:\/\//, route => {
+      const request = route.request();
+      return new URL(request.url()).origin === origin && request.method() === 'GET' ? route.continue() : route.abort();
+    });
+
+    try {
+      await page.goto('/#chat');
+      for (const menu of ['New chat or view', 'Context', 'Jaeger']) {
+        const opener = page.getByRole('button', { name: menu, exact: true });
+        const dialog = page.getByRole('dialog', { name: menu, exact: true });
+        await opener.click();
+        if (menu === 'New chat or view') {
+          await expect(dialog.getByRole('button', { name: 'New focus chat' })).toBeVisible();
+        } else {
+          await expect(dialog.getByRole('button').first()).toBeVisible();
+        }
+        await capture('chat', `dialog: ${menu}`, dialog);
+        await page.keyboard.press('Escape');
+        await expect(dialog).toBeHidden();
+        await expect(opener).toBeFocused();
       }
+
+      const activity = page.getByRole('region', { name: 'Activity', exact: true });
+      await page.getByRole('button', { name: 'Show activity' }).click();
+      await capture('chat', 'pane: Activity', activity);
+      await page.getByRole('button', { name: 'Hide activity' }).click();
+      await expect(activity).toBeHidden();
+
+      const addView = page.getByRole('button', { name: 'New chat or view' });
+      const newMenu = page.getByRole('dialog', { name: 'New chat or view' });
+      const workspaceToggle = newMenu.getByRole('button', { name: 'Workspace', exact: true });
+      const workspace = page.getByRole('region', { name: 'Workspace', exact: true });
+      await addView.click();
+      await workspaceToggle.click();
+      await page.keyboard.press('Escape');
+      await capture('chat', 'pane: Workspace', workspace);
+      await addView.click();
+      await workspaceToggle.click();
+      await page.keyboard.press('Escape');
+      await expect(workspace).toBeHidden();
+
+      const bottom = page.getByRole('region', { name: 'Bottom tray' });
+      await page.getByRole('button', { name: 'Show the bottom tray' }).click();
+      await capture('chat', 'pane: Bottom tray', bottom);
+      await page.getByRole('button', { name: 'Hide the bottom tray' }).click();
+      await expect(bottom).toBeHidden();
+
+      await page.goto('/#integrations');
+      const addons = page.getByRole('region', { name: 'Gateway MCP Add-ons' });
+      await addons.getByRole('button', { name: /Add custom MCP/ }).click();
+      const custom = addons.locator('form');
+      const transport = custom.getByLabel('MCP transport');
+      for (const value of ['streamable_http', 'stdio', 'sse']) {
+        await selectAuditedOption(transport, value);
+        await capture('integrations', `form: Custom MCP (${value})`, custom);
+      }
+      await addons.getByRole('button', { name: 'Close custom form' }).click();
+      await expect(custom).toBeHidden();
+      await page.getByRole('button', { name: 'Integration view' }).click();
+      const viewMenu = page.getByRole('menu').filter({ has: page.getByRole('menuitemradio', { name: 'Card view' }) });
+      await capture('integrations', 'menu: Integration view', viewMenu);
+      await viewMenu.getByRole('menuitemradio', { name: 'Card view' }).click();
+      await expect(viewMenu).toBeHidden();
+      await expect(page.getByRole('table', { name: 'Integrations', exact: true })).toBeHidden();
+    } finally {
+      await info.attach('state-control-inventory', { body: JSON.stringify({ width, report: reports }), contentType: 'application/json' });
     }
   });
 }

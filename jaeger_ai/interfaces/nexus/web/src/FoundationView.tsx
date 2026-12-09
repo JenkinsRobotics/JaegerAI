@@ -13,13 +13,14 @@ function navigate(page: string, draft?: string) {
   window.parent.postMessage({ type: 'jaeger-ai-navigate', page, draft }, location.origin);
 }
 export function FoundationView({ view }: { view: string }) {
-  const theme = new URLSearchParams(location.search).get('theme');
+  const query = new URLSearchParams(location.search);
+  const theme = query.get('theme');
   const dark = theme === 'dark' || (theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
   return <main className="foundation-view" data-theme={dark ? 'dark' : 'light'}>
     {view === 'office' ? <LiveOffice onOpenChat={() => navigate('chat')}
       onOpenWork={() => navigate('ai-assignments')} onOpenLogs={() => navigate('ai-logs')} />
       : view === 'logs' ? <Logs onOpenOfficeWork={() => navigate('ai-assignments')} />
-      : <Work canJump={() => false} onJump={() => navigate('ai-chat')}
+      : <Work jobSession={query.get('job_session') || undefined} canJump={() => false} onJump={() => navigate('ai-chat')}
           onCoachDraft={text => navigate('chat', text)} />}
   </main>;
 }

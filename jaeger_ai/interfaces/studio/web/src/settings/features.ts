@@ -8,6 +8,6 @@ export const FEATURES: Feature[] = [
   { status: 'Available', title: 'Tools, skills and helpers', text: 'The agent uses tools, follows skills and hands work to helpers. Set how much it may do from the composer.', icon: 'wrench', tint: '#b3b0e6' },
   { status: 'Available', title: 'Talk to it', text: 'Dictate a message with the microphone, or turn on voice mode and take turns speaking.', icon: 'mic', tint: '#e6d39a' },
   { status: 'Available', title: 'Work side by side', text: 'Open the avatar, the workspace and the activity beside the chat, and keep several chats in tabs.', icon: 'window', tint: '#9fc6e8' },
-  { status: 'Coming soon', title: 'Full duplex voice', text: 'Speak and be interrupted naturally, without taking turns.', icon: 'waveform', tint: '#e3a9c4' },
+  { status: 'Available', title: 'Full duplex voice', text: 'Speak and be interrupted naturally, without taking turns.', icon: 'waveform', tint: '#e3a9c4' },
   { status: 'Available', title: 'Ask before acting', text: 'Review external actions and integration calls, then approve once or deny. Hardware and host restrictions still apply.', icon: 'shield', tint: '#c9c9c9' },
 ];

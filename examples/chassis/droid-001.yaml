@@ -1,0 +1,60 @@
+# Example Droid OS Chassis Profile — Droid 001 (Awakening Configuration)
+# Copy and customize to ~/.jaeger/droid/chassis.yaml.
+# Platform code NEVER hardcodes this profile; all chassis specifics live here.
+
+profile_name: droid-001-awakening
+node_id: droid-001
+chassis_class: wheeled_cart_manual
+ptz_enabled: false
+bust_passive_shell: true
+mobility_enabled: false
+
+capture:
+  default_enabled: false
+  disable_firmware_auto_tracking: true
+  max_ring_frames: 6
+  max_ring_mb: 24
+
+safety:
+  estop_lock_file: estop.lock
+  receipt_log_file: actuator_receipts.jsonl
+  watchdog_timeout_ms: 250
+  require_explicit_arm: true
+
+power:
+  driver: host_probe
+  low_power_pct: 20
+  critical_shutdown_pct: 10
+  stale_after_s: 30
+
+devices:
+  - device_id: primary_camera
+    kind: camera
+    driver: avfoundation
+    label: Primary Optical Camera
+    capabilities: [capture, stream, vision]
+    requires_arm: false
+    match:
+      name_contains: ""
+
+  - device_id: primary_mic
+    kind: mic
+    driver: avaudio_aec
+    label: Primary Voice Microphone
+    capabilities: [audio_in, aec]
+    requires_arm: false
+
+  - device_id: primary_speaker
+    kind: speaker
+    driver: avaudio_aec
+    label: Primary Voice Speaker
+    capabilities: [audio_out, barge_in_cancel]
+    requires_arm: false
+
+  - device_id: animatronic_bust
+    kind: bust
+    driver: unverified
+    label: Expressive Bust Shell (Passive Until Bench Verified)
+    passive: true
+    requires_arm: true
+    capabilities: []

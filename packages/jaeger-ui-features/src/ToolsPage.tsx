@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 
 interface ToolEntry {
   name: string;
@@ -51,6 +51,7 @@ function SourceEditor({ baseUrl, sources, onSaved }: {
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const scaffoldFormId = useId();
   const dirty = opened !== undefined && content !== opened.source;
 
   async function open(path: string) {
@@ -115,12 +116,13 @@ function SourceEditor({ baseUrl, sources, onSaved }: {
             {sources.map((file) => <option key={file.path} value={file.path}>{file.label}</option>)}
           </select>
         </label>
-        <button type="button" className="jg-btn" disabled={dirty || pending} onClick={() => setCreating((value) => !value)}>
+        <button type="button" className="jg-btn" disabled={dirty || pending} aria-expanded={creating}
+          aria-controls={creating ? scaffoldFormId : undefined} onClick={() => setCreating((value) => !value)}>
           New tool module
         </button>
       </div>
       {creating && (
-        <form className="jg-tools-controls" onSubmit={startNew}>
+        <form className="jg-tools-controls" id={scaffoldFormId} onSubmit={startNew}>
           <label>Module name
             <input className="jg-input" value={newName} onChange={(event) => setNewName(event.target.value)}
               placeholder="my_tool" required pattern="[a-z][a-z0-9_]{0,63}" maxLength={64} />

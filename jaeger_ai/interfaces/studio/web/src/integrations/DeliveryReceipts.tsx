@@ -11,10 +11,12 @@ export function DeliveryReceipts({ deliveries }: { deliveries: Delivery[] }) {
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const [checked, setChecked] = useState<string[]>([]);
+  const [notice, setNotice] = useState("");
   return (
     <details>
       <summary>Recent deliveries ({deliveries.length})</summary>
       {error && <p role="alert">{error}</p>}
+      {notice && <p role="status">{notice}</p>}
       {deliveries.map((row) => (
         <div key={row.id}>
           <p>
@@ -42,12 +44,14 @@ export function DeliveryReceipts({ deliveries }: { deliveries: Delivery[] }) {
                 onClick={async () => {
                   setBusy(true);
                   setError("");
+                  setNotice("");
                   try {
                     await api("/api/work/delivery/retry", {
                       id: row.id,
                       acknowledge_duplicate_risk: true,
                     });
                     setChecked((v) => v.filter((id) => id !== row.id));
+                    setNotice("Retry queued.");
                   } catch (e) {
                     setError(String(e));
                   } finally {

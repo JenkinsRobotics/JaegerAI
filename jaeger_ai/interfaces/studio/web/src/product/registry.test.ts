@@ -7,6 +7,7 @@ describe('JaegerAI composition', () => {
       expect(url.pathname).toBe('/experience/');
       expect(url.searchParams.get('view')).toBe(view);
       expect(url.searchParams.get('foundation')).toBe('1');
+      expect(url.searchParams.get('job_session')).toBe(view === 'assignments' ? 'sess_jaeger_chat' : null);
     }
     expect(productPage('ai-roster').path).toBe('/office');
     expect(enginePages.integrations).toBeUndefined(); // Native 1.6 messaging remains configurable.

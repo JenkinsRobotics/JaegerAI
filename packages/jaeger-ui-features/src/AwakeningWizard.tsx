@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 export interface AwakeningWizardProps {
   baseUrl: string;
@@ -43,6 +43,14 @@ export function AwakeningWizard({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const seededRef = useRef(false);
+  const dialogRef = useRef<HTMLDialogElement>(null);
+
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (!open || !dialog) return;
+    dialog.showModal();
+    return () => dialog.close();
+  }, [open]);
 
   useEffect(() => {
     if (!open) {
@@ -84,8 +92,11 @@ export function AwakeningWizard({
         body: JSON.stringify(payload),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok || data.ok === false) {
-        throw new Error(data.error || "Could not save Day-1 setup.");
+      if (!res.ok || data?.ok === false) {
+        throw new Error(data?.error || "Could not save Day-1 setup.");
+      }
+      if (data?.ok !== true || data.completed !== true) {
+        throw new Error("Gateway did not confirm completion. Try saving setup again.");
       }
       onComplete(data);
     } catch (err) {
@@ -96,18 +107,28 @@ export function AwakeningWizard({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
+    <dialog
+      ref={dialogRef}
       aria-label="Jaeger Day-1 Awakening Setup"
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!saving) onDismiss();
+      }}
       style={{
         position: "fixed",
         inset: 0,
-        zIndex: 1200,
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
+        boxSizing: "border-box",
+        width: "100%",
+        height: "100%",
+        maxWidth: "none",
+        maxHeight: "none",
+        margin: 0,
+        border: 0,
         padding: 20,
+        color: "inherit",
         background: "color-mix(in srgb, var(--jg-bg) 72%, transparent)",
         backdropFilter: "blur(8px)",
       }}
@@ -121,6 +142,8 @@ export function AwakeningWizard({
           flexDirection: "column",
           gap: 14,
           padding: 22,
+          maxHeight: "100%",
+          overflowY: "auto",
           boxShadow: "0 20px 60px color-mix(in srgb, var(--jg-text-primary) 18%, transparent)",
         }}
       >
@@ -133,7 +156,7 @@ export function AwakeningWizard({
               {step === 3 && "Body, Privacy & Autonomy"}
             </h2>
           </div>
-          <button type="button" className="jg-btn-ghost" onClick={onDismiss}>
+          <button type="button" className="jg-btn-ghost" disabled={saving} onClick={onDismiss}>
             Skip for now
           </button>
         </div>
@@ -325,6 +348,6 @@ export function AwakeningWizard({
           </div>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

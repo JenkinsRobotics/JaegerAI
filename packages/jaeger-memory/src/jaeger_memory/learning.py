@@ -95,6 +95,13 @@ class PersistentGoal:
         }
 
 
+def _goal_from_row(row: tuple) -> PersistentGoal:
+    return PersistentGoal(
+        goal_id=row[0], domain=row[1], title=row[2], status=row[3], priority=int(row[4]),
+        checkpoint=json.loads(row[5] or "{}"), notes=row[6], updated_at=float(row[7]),
+    )
+
+
 class PersistentLearningStore:
     """SQLite WAL learning, adaptive recall, cascading-forget, and multi-day goal store."""
 
@@ -381,6 +388,26 @@ class PersistentLearningStore:
             updated_at=now,
         )
 
+    def edit_goal(
+        self, goal_id: str, *, title: str | None = None, status: str | None = None,
+        notes: str | None = None,
+    ) -> PersistentGoal | None:
+        with self._lock, self._connect() as conn:
+            changed = conn.execute(
+                """UPDATE persistent_goals SET title = COALESCE(?, title),
+                   status = COALESCE(?, status), notes = COALESCE(?, notes), updated_at = ?
+                   WHERE goal_id = ?""",
+                (title, status, notes, time.time(), goal_id),
+            )
+            if not changed.rowcount:
+                return None
+            row = conn.execute(
+                "SELECT goal_id, domain, title, status, priority, checkpoint_json, notes, updated_at "
+                "FROM persistent_goals WHERE goal_id = ?",
+                (goal_id,),
+            ).fetchone()
+            return _goal_from_row(row)
+
     def list_goals(self, *, domain: str | None = None, status: str | None = None) -> list[PersistentGoal]:
         clauses: list[str] = []
         params: list[Any] = []
@@ -397,19 +424,7 @@ class PersistentLearningStore:
                 f"FROM persistent_goals {where} ORDER BY priority ASC, updated_at DESC",
                 tuple(params),
             ).fetchall()
-        return [
-            PersistentGoal(
-                goal_id=r[0],
-                domain=r[1],
-                title=r[2],
-                status=r[3],
-                priority=int(r[4]),
-                checkpoint=json.loads(r[5] or "{}"),
-                notes=r[6],
-                updated_at=float(r[7]),
-            )
-            for r in rows
-        ]
+        return [_goal_from_row(row) for row in rows]
 
 
 __all__ = ["LearningEntry", "PersistentGoal", "PersistentLearningStore", "VALID_SCOPES"]

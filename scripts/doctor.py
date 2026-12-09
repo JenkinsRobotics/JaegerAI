@@ -36,6 +36,9 @@ OPTIONAL_MODULES = (
     "jaeger_channels",
     "jaeger_embodiment_minecraft",
     "jaeger_droid",
+    "jaeger_wake",
+    "jaeger_choreography",
+    "jaeger_satellite",
     "jaeger_hardware",
     "jaeger_realtime",
     "jaeger_vision",
@@ -70,11 +73,21 @@ def run_doctor(*, json_output: bool = False) -> int:
         except Exception:  # noqa: BLE001
             pass
 
+    droid_ptz_bin = ""
+    try:
+        from jaeger_droid.host_droid import _resolve_droid_ptz
+
+        droid_ptz_bin = _resolve_droid_ptz() or ""
+    except Exception:  # noqa: BLE001
+        droid_ptz_bin = shutil.which("droid-ptz") or ""
+
     tools = {
         "python": sys.version.split()[0],
         "platform": platform.platform(),
         "node": bool(shutil.which("node")),
         "ffmpeg": bool(shutil.which("ffmpeg")),
+        "droid_ptz": bool(droid_ptz_bin),
+        "droid_ptz_path": droid_ptz_bin,
         "yt_dlp": bool(shutil.which("yt-dlp")),
         "whisper_cli": bool(shutil.which("whisper-cli")),
         "ollama_cli": bool(shutil.which("ollama")),
@@ -82,8 +95,11 @@ def run_doctor(*, json_output: bool = False) -> int:
 
     gw_port = int(os.environ.get("JAEGER_GATEWAY_PORT") or "33418")
     gw = _probe_http(f"http://127.0.0.1:{gw_port}/health", timeout=4.0)
+    diag = _probe_http(f"http://127.0.0.1:{gw_port}/v1/diagnostics", timeout=4.0)
     res = _probe_http(f"http://127.0.0.1:{gw_port}/v1/system/resources", timeout=4.0)
     gateway_live = bool(gw["ok"] or res["ok"])
+    live_state_dir = str((diag.get("data") or {}).get("state_dir") or "") if diag["ok"] else ""
+    temp_state_warning = bool(live_state_dir and ("/var/folders/" in live_state_dir or live_state_dir.startswith(("/tmp", "/private/tmp"))))
     default_ui = Path.home() / ".cache" / "jaeger" / "ui-rebuild-mainscreen" / "dist"
     ui_dist = Path(os.environ.get("JAEGER_UI_DIR") or default_ui).expanduser() / "index.html"
 
@@ -95,6 +111,8 @@ def run_doctor(*, json_output: bool = False) -> int:
         "tools": tools,
         "ui_bundle_built": ui_dist.is_file(),
         "gateway_live": gateway_live,
+        "gateway_state_dir": live_state_dir,
+        "gateway_temp_state_warning": temp_state_warning,
         "resources": res.get("data", {}).get("resources", {}) if res["ok"] else {},
     }
 

@@ -298,3 +298,21 @@ def test_standing_grants_and_trust_ladder(tmp_path: Path) -> None:
     assert r3["suggest_standing_grant"] is True
     assert len(grants.list_trust_ladder_suggestions()) == 1
 
+
+def test_standing_grant_toggle_preserves_limits_and_requires_an_unexpired_owner_grant(tmp_path: Path) -> None:
+    grants = AuthorizedGrantStore(tmp_path / "state")
+    scope = "cloud_budget_envelope"
+    original = grants.upsert_standing_grant(scope, description="Test envelope", max_daily_usd=0.25, expires_at=4_000_000_000)
+    with pytest.raises(PermissionError):
+        grants.set_standing_grant_enabled(scope, False, origin="tool")
+    updated = grants.set_standing_grant_enabled(scope, False)
+    assert updated is not None
+    assert updated.to_dict() == {**original.to_dict(), "enabled": False}
+    assert grants.set_standing_grant_enabled(scope, True) == original
+    assert grants.set_standing_grant_enabled("missing", True) is None
+
+    expired = grants.upsert_standing_grant(scope, enabled=False, max_daily_usd=0.25, expires_at=1)
+    with pytest.raises(ValueError, match="expired"):
+        grants.set_standing_grant_enabled(scope, True)
+    assert next(grant for grant in grants.list_standing_grants() if grant.scope == scope) == expired
+

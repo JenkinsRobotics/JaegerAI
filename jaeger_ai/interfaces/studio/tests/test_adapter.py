@@ -533,4 +533,81 @@ def test_sync_gateway_sessions_prunes_orphans_and_delete_propagates_to_gateway(t
     assert deleted_super == ['gateway-sess_live_focus']
 
 
+def test_dispatcher_voice_mode_routes_to_full_duplex_without_legacy_mic_restart(monkeypatch):
+    import time
+    from jaeger_agent.ui.service import Operator
+    from jaeger_ai.interfaces.studio.operator import AIOperator
+
+    bridge_calls: list[tuple[str, str, dict | None]] = []
+    super_config_calls: list[dict] = []
+    emitted: list[str] = []
+    running_state = {'running': False}
+
+    def fake_bridge(self, method, path, payload=None, *, timeout=4.0):
+        bridge_calls.append((method, path, payload))
+        if path == '/duplex/start':
+            running_state['running'] = True
+            return 200, {'ok': True, 'audio': {'running': True}}
+        if path == '/duplex/stop':
+            running_state['running'] = False
+            return 200, {'ok': True, 'audio': {'running': False}}
+        if path == '/duplex/status':
+            return 200, {'ok': True, 'audio': {'running': running_state['running']}}
+        if path == '/agent/interrupt':
+            return 200, {'ok': True}
+        return 200, {'ok': True}
+
+    op = AIOperator.__new__(AIOperator)
+    op._full_duplex_voice = False
+    op._duplex_state_checked_at = 0.0
+    op._live_experience = None
+    op.model_state = SimpleNamespace(read=lambda m: m)
+    op.settings = SimpleNamespace(
+        agent=SimpleNamespace(model='qwen3.5:27b'),
+        voice=SimpleNamespace(enabled=False, microphone_enabled=False, speak_replies=False),
+        model_dump=lambda: {
+            'agent': {'model': 'qwen3.5:27b'},
+            'voice': {'enabled': False, 'microphone_enabled': False, 'speak_replies': False},
+        },
+    )
+    op.emit = lambda ev, *a, **kw: emitted.append(ev)
+
+    monkeypatch.setattr(AIOperator, '_duplex_bridge_call', fake_bridge)
+    monkeypatch.setattr(Operator, 'configure_chat', lambda self, vals: (super_config_calls.append(vals) or {'settings': self.settings.model_dump(), 'state': {'voice': False}, 'restarted': True}))
+    monkeypatch.setattr(Operator, 'snapshot', lambda self: {'model': 'qwen3.5:27b', 'voice': False})
+
+    # 1. Turning Dispatcher Voice Mode ON uses HostFullDuplexController without restarting legacy Operator
+    on_res = op.configure_chat({'voice': {'enabled': True, 'microphone_enabled': True, 'speak_replies': True}})
+    assert on_res['restarted'] is False
+    assert on_res['duplex'] == 'full'
+    assert on_res['settings']['voice']['microphone_enabled'] is True
+    assert on_res['settings']['voice']['duplex_mode'] == 'full'
+    assert on_res['state']['voice'] is True
+    assert on_res['state']['voice_duplex'] == 'full'
+    assert super_config_calls == []
+    assert ('POST', '/duplex/start', {}) in bridge_calls
+    assert 'settings' in emitted
+
+    # 2. Clicking Stop in Dispatcher interrupts active full-duplex TTS immediately
+    op.interrupt_full_duplex_voice()
+    deadline = time.monotonic() + 2.0
+    while time.monotonic() < deadline and ('POST', '/agent/interrupt', {}) not in bridge_calls:
+        time.sleep(0.01)
+    assert ('POST', '/agent/interrupt', {}) in bridge_calls
+
+    # 3. Turning Dispatcher Voice Mode OFF stops HostFullDuplexController cleanly
+    off_res = op.configure_chat({'voice': {'microphone_enabled': False}})
+    assert off_res['restarted'] is False
+    assert off_res['settings']['voice']['microphone_enabled'] is False
+    assert off_res['state']['voice'] is False
+    assert ('POST', '/duplex/stop', {}) in bridge_calls
+
+    # 4. When native full-duplex bridge is unavailable, gracefully falls back to legacy half-duplex
+    monkeypatch.setattr(AIOperator, '_duplex_bridge_call', lambda self, *a, **kw: None)
+    fb_res = op.configure_chat({'voice': {'enabled': True, 'microphone_enabled': True, 'speak_replies': True}})
+    assert fb_res['restarted'] is True
+    assert len(super_config_calls) == 1
+
+
+
 

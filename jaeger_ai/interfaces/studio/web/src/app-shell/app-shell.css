@@ -74,6 +74,7 @@
   border-radius: var(--nx-radius-float, 14px); box-shadow: var(--nx-shadow-float, 0 18px 48px rgba(0, 0, 0, .5)); --nx-row: 32px; --nx-icon: 16px; }
 .nx-pop-head { padding: 6px 8px; font-size: 12px; color: var(--aether-color-text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nx-pop-head b { display: block; font-size: 13px; font-weight: 500; color: var(--aether-color-text); }
+.nx-pop-feedback { padding: 6px 8px; font-size: 12px; color: var(--aether-color-text); overflow-wrap: anywhere; }
 .nx-pop-line { display: flex; justify-content: space-between; gap: 12px; padding: 6px 8px; font-size: 13px; }
 .nx-pop-line span:last-child { min-width: 0; color: var(--aether-color-text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Icons only: the rail as it starts. The names come with .nx-wide. */
@@ -118,8 +119,18 @@
 .nx-dot[data-connection="offline"] { background: var(--aether-color-error, #d15353); }
 .nx-dot[data-connection="local"] { background: var(--aether-color-text-dim); }
 
-@media (max-width: 760px) { .nx-app.nx-wide { --nx-tray: var(--nx-rail, 52px); } .nx-tray :is(.nx-wordmark, .nx-cat .nx-label, .nx-profile-text) { display: none; } .nx-tray :is(.nx-brand, .nx-cat) { justify-content: center; padding: 0; }
-  .nx-fly { width: min(var(--nx-float-width, 288px), calc(100% - var(--nx-tray) - 16px)); } }
+@media (max-width: 760px) {
+  .nx-app.nx-wide { grid-template-columns: var(--nx-rail, 52px) auto minmax(0, 1fr); }
+  .nx-app.nx-wide > .nx-tray {
+    position: absolute;
+    inset: 0 auto 0 0;
+    z-index: 39;
+    overflow-y: auto;
+    background: var(--aether-color-bg-app);
+  }
+  .nx-app.nx-wide > .nx-pop:not(.nx-pop-top) { max-width: calc(100% - var(--nx-tray) - 16px); }
+  .nx-fly { width: min(var(--nx-float-width, 288px), calc(100% - var(--nx-tray) - 16px)); }
+}
 @media (forced-colors: active) { .nx-row[aria-current="page"], .nx-cat[data-current] { outline: 1px solid Highlight; outline-offset: -1px; } }
 .nx-dock[hidden], .nx-fly[hidden], .nx-pop[hidden] { display: none; }   /* the plain-JS shell keeps one panel element */
 .nx-tools { display: grid; gap: 2px; }

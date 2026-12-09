@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { Icon } from "./app-shell/AppShell";
-import { ChatMenu, type ChatChange } from "./ChatMenu";
+import { ChatMenu, type ChatChange, type ChatMenuAnchor } from "./ChatMenu";
 
 export type ConversationSummary = {id: string; title: string; created: number; updated: number; turns: number; pinned?: boolean; folder?: string};
 
@@ -16,7 +16,7 @@ export function ConversationHistory({conversations, selected, busy, onSelect, on
   onChanged?: (conversations: ConversationSummary[]) => void; floating?: boolean;
 }) {
   const [query, setQuery] = useState("");
-  const [menu, setMenu] = useState<{id: string; x: number; y: number} | null>(null);
+  const [menu, setMenu] = useState<({id: string} & ChatMenuAnchor) | null>(null);
   const [renaming, setRenaming] = useState<{id: string; name: string} | null>(null);
   const [error, setError] = useState("");
   const close = useRef(onClose);
@@ -53,7 +53,11 @@ export function ConversationHistory({conversations, selected, busy, onSelect, on
         onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); const id = e.dataTransfer.getData("text/chat"); if (conversations.some(c => c.id === id)) void change(id, values); }}>
         <span className="history-caption">{caption}</span>
         {rows.map(c => <div key={c.id} className="history-row" draggable={!renaming} onDragStart={e => e.dataTransfer.setData("text/chat", c.id)}
-          onContextMenu={e => { e.preventDefault(); setMenu({id: c.id, x: e.clientX, y: e.clientY}); }}>
+          onContextMenu={e => {
+            e.preventDefault();
+            const trigger = e.currentTarget.querySelector<HTMLButtonElement>(".history-open");
+            setMenu({id: c.id, x: e.clientX, y: e.clientY, trigger});
+          }}>
           {renaming?.id === c.id
             ? <form onSubmit={e => { e.preventDefault(); void change(c.id, {name: renaming.name}); setRenaming(null); }}>
                 <input autoFocus aria-label="Chat name" value={renaming.name} maxLength={100} onChange={e => setRenaming({id: c.id, name: e.target.value})}
@@ -61,7 +65,12 @@ export function ConversationHistory({conversations, selected, busy, onSelect, on
             : <button className="history-open" aria-current={selected === c.id ? "page" : undefined} disabled={busy} title={c.title} onClick={() => onSelect(c.id)}>
                 <span>{c.title}</span><small>{new Date(c.updated * 1000).toLocaleDateString(undefined, {month:"short", day:"numeric"})}</small></button>}
           <button className="history-more" aria-label={`Options for ${c.title}`} aria-haspopup="menu" aria-expanded={menu?.id === c.id}
-            onClick={e => { const r = e.currentTarget.getBoundingClientRect(); setMenu(menu?.id === c.id ? null : {id: c.id, x: r.left, y: r.bottom + 4}); }}>⋯</button>
+            onClick={e => {
+              const trigger = e.currentTarget;
+              const r = trigger.getBoundingClientRect();
+              if (menu?.id === c.id) trigger.focus();
+              setMenu(menu?.id === c.id ? null : {id: c.id, x: r.left, y: r.bottom + 4, trigger});
+            }}>⋯</button>
         </div>)}
       </div>)}
       {!found.length && <p className="dim">{query ? "No matching chats" : "Your conversations will appear here."}</p>}

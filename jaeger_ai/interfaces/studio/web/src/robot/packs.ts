@@ -7,7 +7,7 @@ export type Shelf = Pack & { looks: Look[] };
 export type Kind = 'all' | '3d' | '2d' | 'led';
 export type Sort = { by: 'name' | 'version' | 'looks'; down: boolean };
 
-export const packs = () => call<Pack[]>('packs');
+export const packs = (signal?: AbortSignal) => call<Pack[]>('packs', undefined, signal);
 export type PackFile = { path: string; kind: '' | 'picture' | 'video' | 'sound' | 'text' | 'model'; bytes: number };
 export const packFiles = (pack: string) => call<PackFile[]>(`packs/${pack}/files`);
 export const fileUrl = (pack: string, path: string) => `packs/${pack}/file?path=${encodeURIComponent(path)}`;

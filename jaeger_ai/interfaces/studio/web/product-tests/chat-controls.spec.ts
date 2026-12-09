@@ -1,4 +1,44 @@
-import { expect, test } from '@playwright/test';
+import { expect, inventoryControls, test } from './audit-fixture';
+
+for (const width of [390, 565, 1440]) {
+  test(`the section rail visibly expands and collapses at ${width}px`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/#chat');
+    const show = page.getByRole('button', { name: 'Show section names', exact: true });
+    const hide = page.getByRole('button', { name: 'Show icons only', exact: true });
+    const section = page.getByRole('button', { name: 'Office section', exact: true });
+    const label = section.locator('.nx-label');
+    const main = page.locator('.nx-main');
+    await expect(label).toBeHidden();
+    const originalWidth = (await main.boundingBox())!.width;
+    await show.click();
+    await expect(hide).toHaveAttribute('aria-expanded', 'true');
+    await expect(label).toBeVisible({ timeout: 2500 });
+    const report = [{ route: 'chat', frame: '/', state: 'pane: section rail with names', controls: await inventoryControls(page.locator('.nx-tray')) }];
+    if (width < 760) expect((await main.boundingBox())!.width).toBe(originalWidth);
+    await section.click();
+    const flyout = page.getByLabel('Section pages').filter({ visible: true });
+    await expect(flyout.getByRole('button', { name: 'Team & budgets', exact: true })).toBeVisible();
+    const panel = (await flyout.boundingBox())!;
+    expect(panel.x + panel.width).toBeLessThanOrEqual(width);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Jaeger', exact: true }).click();
+    const menu = page.getByRole('dialog', { name: 'Jaeger', exact: true });
+    await expect(menu).toBeVisible();
+    const menuBounds = (await menu.boundingBox())!;
+    expect(menuBounds.x + menuBounds.width).toBeLessThanOrEqual(width);
+    await page.keyboard.press('Escape');
+    const destination = await page.locator('[data-studio-route]').getAttribute('data-studio-route');
+    expect(destination).toBe('ai-office');
+    report.push({ route: destination!, frame: '/', state: 'pane: section rail with names', controls: await inventoryControls(page.locator('.nx-tray')) });
+    await hide.click();
+    await expect(show).toHaveAttribute('aria-expanded', 'false');
+    await expect(label).toBeHidden();
+    expect((await main.boundingBox())!.width).toBe(originalWidth);
+    await info.attach('state-control-inventory', { body: JSON.stringify({ width, report }), contentType: 'application/json' });
+  });
+}
 
 test('exercise the chat shell, history filters and menu controls in isolation', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -48,7 +88,7 @@ test('create, rename, pin, group, reopen and delete an isolated focus thread', a
   await page.goto('/#chat');
   const newMenu = page.getByRole('button', { name: 'New chat or view' });
   await newMenu.click();
-  await page.getByRole('button', { name: 'New focus chat' }).click();
+  await page.getByRole('dialog', { name: 'New chat or view' }).getByRole('button', { name: 'New focus chat' }).click();
   const threads = page.getByRole('navigation', { name: 'Focus threads' });
   const current = threads.locator('.history-open[aria-current=page]');
   await expect(current).toBeVisible();
@@ -69,6 +109,15 @@ test('create, rename, pin, group, reopen and delete an isolated focus thread', a
   await group.fill('UI audit group');
   await group.press('Enter');
   await expect(threads.getByText('UI audit group', { exact: true })).toBeVisible();
+  const groupRow = threads.locator('[data-group="folder:UI audit group"] .history-row').filter({
+    has: page.getByRole('button', { name: `Options for ${name}`, exact: true }),
+  });
+  const recent = threads.locator('[data-group="recent"]');
+  await groupRow.dragTo(recent.getByText('Recent', { exact: true }));
+  await expect(recent.getByRole('button', { name: `Options for ${name}` })).toBeVisible();
+  await options.click();
+  await group.fill('UI audit group');
+  await group.press('Enter');
   await options.click();
   await expect(page.getByRole('menuitemradio', { name: 'UI audit group' })).toHaveAttribute('aria-checked', 'true');
   await page.getByRole('menuitem', { name: 'No group', exact: true }).click();

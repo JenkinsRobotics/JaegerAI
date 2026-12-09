@@ -24,10 +24,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from jaeger_os.transport import topics
-from jaeger_os.core.audio import AudioSession, STTAdapter
-from jaeger_os.nodes.base import Node
-from jaeger_os.transport import Bus
+from ._bus_compat import AudioSession, Bus, Node, STTAdapter, topics
 
 
 class AudioSessionNode(Node):

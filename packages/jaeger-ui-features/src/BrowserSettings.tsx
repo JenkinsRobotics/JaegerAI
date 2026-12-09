@@ -2,7 +2,7 @@ import { PasswordVault } from "./PasswordVault";
 import { useState, type ReactNode } from "react";
 import { MousePointer2, PanelTop } from "lucide-react";
 
-export function Switch({ name, value, onChange }: { name: string; value: boolean; onChange: () => void }) {
+export function Switch({ name, value, onChange, disabled }: { name: string; value: boolean; onChange: () => void; disabled?: boolean }) {
   return (
     <button
       type="button"
@@ -10,6 +10,7 @@ export function Switch({ name, value, onChange }: { name: string; value: boolean
       role="switch"
       aria-label={name}
       aria-checked={value}
+      disabled={disabled}
       onClick={onChange}
     >
       <span />
@@ -40,27 +41,34 @@ export function Row({
 type SessionBrowserProps = { baseUrl: string; sessionId: string };
 
 export function BrowserSettings({ baseUrl, sessionId }: SessionBrowserProps) {
-  const [action, setAction] = useState<"grant" | "stop" | null>(null);
+  const [action, setAction] = useState<{ kind: "grant" | "stop"; session: string } | null>(null);
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const sessionChanged = Boolean(action && action.session !== sessionId);
+
+  function choose(kind: "grant" | "stop") {
+    setUrl("");
+    setNotice("");
+    setAction({ kind, session: sessionId });
+  }
 
   async function applyBrowserAction() {
-    if (!sessionId || !action || busy) return;
+    if (!action?.session || sessionChanged || busy) return;
     setBusy(true);
     try {
       const response = await fetch(
-        baseUrl + "/v1/sessions/" + encodeURIComponent(sessionId) + "/browser/" + action,
+        baseUrl + "/v1/sessions/" + encodeURIComponent(action.session) + "/browser/" + action.kind,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(action === "grant" ? { url } : {}),
+          body: JSON.stringify(action.kind === "grant" ? { url } : {}),
         },
       );
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || "Browser request failed");
       setNotice(
-        action === "grant"
+        action.kind === "grant"
           ? "Gateway granted supervised browser access to " + url
           : "Supervised browser access stopped for this conversation.",
       );
@@ -99,20 +107,14 @@ export function BrowserSettings({ baseUrl, sessionId }: SessionBrowserProps) {
             <button
               type="button"
               disabled={!sessionId || busy}
-              onClick={() => {
-                setAction("grant");
-                setNotice("");
-              }}
+              onClick={() => choose("grant")}
             >
               Grant URL Access
             </button>
             <button
               type="button"
               disabled={!sessionId || busy}
-              onClick={() => {
-                setAction("stop");
-                setNotice("");
-              }}
+              onClick={() => choose("stop")}
             >
               Stop Access
             </button>
@@ -130,17 +132,19 @@ export function BrowserSettings({ baseUrl, sessionId }: SessionBrowserProps) {
           }}
         >
           <p>
-            {action === "grant"
+            {action.kind === "grant"
               ? "Enter the exact URL Jaeger may open in a supervised browser tab."
               : "Stop browser access for this conversation and close its supervised tabs."}
           </p>
-          {action === "grant" && (
+          {sessionChanged && <p role="status">The conversation changed. Reopen the browser action for the current conversation.</p>}
+          {action.kind === "grant" && (
             <input
               className="jg-input"
               type="url"
               aria-label="Approved URL"
               placeholder="https://..."
               required
+              disabled={busy || sessionChanged}
               autoFocus
               value={url}
               onChange={(e) => setUrl(e.target.value)}
@@ -148,8 +152,8 @@ export function BrowserSettings({ baseUrl, sessionId }: SessionBrowserProps) {
             />
           )}
           <div className="jg-personal-actions">
-            <button disabled={busy} className="jg-btn jg-btn-primary">
-              {action === "grant" ? "Grant this URL" : "Stop for this conversation"}
+            <button disabled={busy || sessionChanged} className="jg-btn jg-btn-primary">
+              {action.kind === "grant" ? "Grant this URL" : "Stop for this conversation"}
             </button>
             <button disabled={busy} type="button" className="jg-btn" onClick={() => setAction(null)}>
               Cancel

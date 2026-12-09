@@ -5,6 +5,9 @@ from pathlib import Path
 from urllib.parse import quote
 import base64
 import binascii
+import os
+import sys
+import threading
 import time
 import uuid
 
@@ -34,6 +37,9 @@ class AIOperator(Operator):
         self.gateway_history = GatewayHistory(gateway)
         self.session_map = SessionMap(Path(root) / "gateway-sessions.json", gateway)
         self._last_gateway_sync = 0.0
+        self._live_experience = None
+        self._full_duplex_voice = False
+        self._duplex_state_checked_at = 0.0
         super().__init__(root, runtime_factory=self._gateway_runtime, background=background)
         self.project = project
         self._install_nonblocking_avatar_guard()
@@ -408,18 +414,177 @@ class AIOperator(Operator):
             self.model_state.selected(response, candidate.agent.model)
         return super().apply(values)
 
+    @staticmethod
+    def _legacy_half_duplex_forced() -> bool:
+        return (os.environ.get("JAEGER_STUDIO_LEGACY_HALF_DUPLEX") or "").strip().lower() in ("1", "true", "yes", "on")
+
+    def _duplex_bridge_call(
+        self,
+        method: str,
+        path: str,
+        payload: dict | None = None,
+        *,
+        timeout: float = 4.0,
+    ) -> tuple[int, dict] | None:
+        """Talk to the unified macOS HostFullDuplexController (live :8799 bridge or in-process LiveExperience)."""
+        if self._legacy_half_duplex_forced():
+            return None
+        from .routes import _nexus_deck_call
+
+        status, data = _nexus_deck_call(method, path, payload, timeout=timeout)
+        if status == 200 and isinstance(data, dict):
+            return status, data
+
+        live = getattr(self, "_live_experience", None)
+        if live is None or getattr(live, "no_voice", False) or sys.platform != "darwin":
+            return None
+        try:
+            want_voice = path in ("/duplex/start", "/agent/voice/engine")
+            if getattr(live, "screen", None) is None and path == "/duplex/status":
+                return 200, {"ok": True, "audio": {"running": False}}
+            if getattr(live, "screen", None) is None and path in ("/duplex/stop", "/agent/interrupt"):
+                return 200, {"ok": True, "audio": {"running": False}}
+            live.url(voice=want_voice)
+            screen = getattr(live, "screen", None)
+            if screen is None or not hasattr(screen, "host_duplex"):
+                return None
+            if path == "/duplex/status":
+                return 200, {"ok": True, **screen.host_duplex.status()}
+            if path == "/duplex/start":
+                return 200, screen.host_duplex.start()
+            if path == "/duplex/stop":
+                return 200, screen.host_duplex.stop()
+            if path == "/agent/interrupt":
+                if screen.host_duplex.running:
+                    return 200, screen.host_duplex.interrupt()
+                return 200, {"ok": True}
+            if path == "/agent/voice/engine" and isinstance(payload, dict):
+                return 200, screen.set_voice_engine(
+                    str(payload.get("engine") or "kokoro"),
+                    voice=str(payload.get("voice") or "").strip() or None,
+                )
+        except Exception:  # noqa: BLE001
+            return None
+        return None
+
+    def _sync_full_duplex_running(self, *, force: bool = False) -> bool:
+        if self._legacy_half_duplex_forced():
+            return False
+        now = time.monotonic()
+        last = float(getattr(self, "_duplex_state_checked_at", 0.0))
+        if not force and (now - last) < 1.5:
+            return bool(getattr(self, "_full_duplex_voice", False))
+        self._duplex_state_checked_at = now
+        res = self._duplex_bridge_call("GET", "/duplex/status", timeout=0.6)
+        if res is not None and res[0] == 200 and isinstance(res[1], dict):
+            audio = res[1].get("audio") if isinstance(res[1].get("audio"), dict) else {}
+            self._full_duplex_voice = bool(audio.get("running", False))
+        return bool(getattr(self, "_full_duplex_voice", False))
+
+    def _set_full_duplex_voice(self, enabled: bool) -> dict | None:
+        if self._legacy_half_duplex_forced():
+            return None
+        path = "/duplex/start" if enabled else "/duplex/stop"
+        res = self._duplex_bridge_call("POST", path, {}, timeout=6.0)
+        if res is None or res[0] != 200 or not isinstance(res[1], dict) or not res[1].get("ok"):
+            return None
+        self._full_duplex_voice = bool(enabled)
+        self._duplex_state_checked_at = time.monotonic()
+        return res[1]
+
+    def interrupt_full_duplex_voice(self) -> None:
+        """Immediately halt full-duplex TTS playback when the user clicks Stop in Dispatcher chat."""
+        if not getattr(self, "_full_duplex_voice", False):
+            return
+
+        def _send() -> None:
+            try:
+                self._duplex_bridge_call("POST", "/agent/interrupt", {}, timeout=1.0)
+            except Exception:  # noqa: BLE001
+                pass
+
+        threading.Thread(target=_send, name="jaeger-studio-duplex-interrupt", daemon=True).start()
+
+    def projected_settings(self) -> dict:
+        data = self.settings.model_dump()
+        if self._sync_full_duplex_running():
+            voice = dict(data.get("voice") or {})
+            voice["enabled"] = True
+            voice["microphone_enabled"] = True
+            voice["speak_replies"] = True
+            voice["duplex_mode"] = "full"
+            data["voice"] = voice
+        return data
+
     def configure_chat(self, values):
         # An explicit selection can equal the UI's saved default even after a
         # different model was selected in Gateway settings or another client.
-        model = values.get('agent', {}).get('model')
+        model = values.get('agent', {}).get('model') if isinstance(values, dict) else None
         if model and model == self.settings.agent.model:
             self._idle()
             response = self.gateway.call('POST', '/v1/models/select', {'model': model})
             self.model_state.selected(response, model)
-        return super().configure_chat(values)
+
+        voice_patch = values.get("voice") if isinstance(values, dict) else None
+        if isinstance(voice_patch, dict) and not self._legacy_half_duplex_forced():
+            if "microphone_enabled" in voice_patch:
+                want_mic = bool(voice_patch["microphone_enabled"])
+                duplex_res = self._set_full_duplex_voice(want_mic)
+                if duplex_res is not None:
+                    chosen_voice = str(voice_patch.get("voice") or "").strip()
+                    if chosen_voice:
+                        try:
+                            self._duplex_bridge_call(
+                                "POST",
+                                "/agent/voice/engine",
+                                {"engine": "kokoro", "voice": chosen_voice},
+                                timeout=2.0,
+                            )
+                        except Exception:  # noqa: BLE001
+                            pass
+                    remaining = {k: v for k, v in values.items() if k != "voice"}
+                    sanitized_voice = {
+                        k: v
+                        for k, v in voice_patch.items()
+                        if k not in ("microphone_enabled", "enabled", "speak_replies")
+                    }
+                    # Prevent jaeger_agent's legacy half-duplex mic/speaker from fighting HostFullDuplexController
+                    if getattr(self.settings.voice, "microphone_enabled", False):
+                        sanitized_voice["microphone_enabled"] = False
+                    if want_mic and getattr(self.settings.voice, "speak_replies", False):
+                        sanitized_voice["speak_replies"] = False
+                    if sanitized_voice:
+                        remaining["voice"] = sanitized_voice
+                    if not remaining:
+                        if hasattr(self, "emit"):
+                            self.emit("settings")
+                        return {
+                            "settings": self.projected_settings(),
+                            "state": self.snapshot(),
+                            "restarted": False,
+                            "duplex": "full",
+                        }
+                    res = super().configure_chat(remaining)
+                    res["settings"] = self.projected_settings()
+                    res["state"] = self.snapshot()
+                    res["duplex"] = "full"
+                    return res
+            elif voice_patch.get("speak_replies") is False and self._sync_full_duplex_running():
+                # Explicitly muting spoken replies while full-duplex is active stops full-duplex voice cleanly
+                self._set_full_duplex_voice(False)
+
+        res = super().configure_chat(values)
+        if self._sync_full_duplex_running():
+            res["settings"] = self.projected_settings()
+            res["state"] = self.snapshot()
+            res["duplex"] = "full"
+        return res
 
     def snapshot(self):
         result = super().snapshot()
         result['model'] = self.model_state.read(result['model'])
+        duplex_on = self._sync_full_duplex_running()
+        result['voice'] = bool(result.get('voice') or duplex_on)
+        result['voice_duplex'] = 'full' if duplex_on else 'half'
         result.update(provider="Gateway", product="jaeger-ai", product_version=__version__, foundation_version="1.6.1")
         return result

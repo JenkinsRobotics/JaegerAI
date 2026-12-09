@@ -13,7 +13,7 @@ egress for filename lookups, and zero private-key exposure to models.
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 import json
 import os
 from pathlib import Path
@@ -446,34 +446,26 @@ class AuthorizedGrantStore:
             self._write_raw(payload)
         return grant
 
-    def revoke_standing_grant(self, scope: str, *, origin: str = "owner") -> bool:
+    def set_standing_grant_enabled(self, scope: str, enabled: bool, *, origin: str = "owner") -> StandingGrant | None:
         assert_owner_origin(origin)
         clean = (scope or "").strip().lower()
         with self._lock:
             payload = self._read_raw()
             existing = self.list_standing_grants()
-            if not any(g.scope == clean for g in existing):
-                return False
-            updated = [
-                (
-                    StandingGrant(
-                        scope=g.scope,
-                        description=g.description,
-                        enabled=False,
-                        reversible_only=g.reversible_only,
-                        max_daily_usd=g.max_daily_usd,
-                        expires_at=g.expires_at,
-                        granted_by=g.granted_by,
-                        granted_at=g.granted_at,
-                    ).to_dict()
-                    if g.scope == clean
-                    else g.to_dict()
-                )
-                for g in existing
+            current = next((grant for grant in existing if grant.scope == clean), None)
+            if current is None:
+                return None
+            updated = replace(current, enabled=enabled)
+            if enabled and not updated.is_active():
+                raise ValueError("This standing grant has expired. Set a new expiry before enabling it.")
+            payload["standing_grants"] = [
+                (updated if grant.scope == clean else grant).to_dict() for grant in existing
             ]
-            payload["standing_grants"] = updated
             self._write_raw(payload)
-            return True
+            return updated
+
+    def revoke_standing_grant(self, scope: str, *, origin: str = "owner") -> bool:
+        return self.set_standing_grant_enabled(scope, False, origin=origin) is not None
 
     def record_approval_pattern(self, pattern_key: str, *, summary: str = "") -> dict[str, Any]:
         """Trust Ladder: track repeated owner approvals; suggest a standing grant after 3 identical approvals."""

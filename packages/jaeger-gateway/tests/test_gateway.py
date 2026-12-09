@@ -527,7 +527,7 @@ def test_detect_voice_intent_sleep_positive_and_negative() -> None:
 
     positives = [
         "Jaeger, go to sleep",
-        "Truth, go to sleep",
+        "Droid, go to sleep",
         "Hey Jaeger go to sleep",
         "please go to sleep",
         "go to sleep",
@@ -539,7 +539,7 @@ def test_detect_voice_intent_sleep_positive_and_negative() -> None:
         "shut down droid",
         "power down droid",
         "Jaeger, go to sleep.",
-        "Hey Truth, please park the camera!",
+        "Hey Droid, please park the camera!",
         "turn off the droid mode",
         "shut down the droid",
         "power down the droid",
@@ -552,13 +552,17 @@ def test_detect_voice_intent_sleep_positive_and_negative() -> None:
         "shut off droid mode",
         "droid mode off",
         "jaeger turn off droid mode",
-        "truth turn off droid mode",
+        "assistant turn off droid mode",
         "Jaeger, turn off droid mode",
-        "Truth, turn droid mode off please",
+        "Droid, turn droid mode off please",
         "Hey Jaeger, exit droid mode now",
     ]
     for phrase in positives:
         assert detect_voice_intent(phrase) == "sleep", f"expected sleep intent for {phrase!r}"
+
+    # Custom user-owned wake aliases work dynamically without hardcoding persona names
+    assert detect_voice_intent("Companion, go to sleep", extra_aliases=("companion",)) == "sleep"
+    assert detect_voice_intent("Hey Companion, please park the camera!", extra_aliases=("companion",)) == "sleep"
 
     negatives = [
         "",

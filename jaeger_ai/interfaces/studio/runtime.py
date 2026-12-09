@@ -299,6 +299,8 @@ class GatewayRuntime:
             if cancelled:
                 cancelled.set()
             active = self.active.get(session_key)
+        if self.operator is not None and hasattr(self.operator, "interrupt_full_duplex_voice"):
+            self.operator.interrupt_full_duplex_voice()
         if active:
             try:
                 self.gateway.call("POST", f"/v1/sessions/{quote(active[0], safe='')}/cancel",

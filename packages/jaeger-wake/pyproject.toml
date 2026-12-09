@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jaeger-wake"
+version = "0.1.0"
+description = "Pre-STT offline wake-word engine and room-standby conversation gate (Sherpa-ONNX / OpenWakeWord / pluggable backends)"
+requires-python = ">=3.11"
+
+[project.optional-dependencies]
+sherpa = ["sherpa-onnx>=1.10"]
+oww = ["openwakeword>=0.6"]
+
+[tool.setuptools.packages.find]
+where = ["src"]

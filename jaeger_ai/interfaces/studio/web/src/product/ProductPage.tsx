@@ -2,6 +2,7 @@ import {useEffect, useState, type RefObject} from 'react';
 import {useRef} from 'react';
 import {api} from '../api';
 import {productPage, productURL} from './registry';
+import {GatewayBrowserPane} from './GatewayBrowser';
 
 /** Existing JaegerAI feature modules share the Gateway; no second agent starts here.
  * The document boundary also isolates the React 19 feature packages from Agent's React 18 UI.
@@ -9,12 +10,20 @@ import {productPage, productURL} from './registry';
 export function ProductPage({page,theme,onNavigate}:{page:string;theme?:string;onNavigate?:(page:string,draft?:string)=>void}) {
   const frame = useRef<HTMLIFrameElement>(null);
   const feature = productPage(page);
+  const [browser, setBrowser] = useState<{page:string;url:string}>();
   useEffect(() => {
     const receive = (event: MessageEvent) => {
       if (event.origin !== location.origin || event.source !== frame.current?.contentWindow) return;
+      if (page === 'ai-feed' && event.data?.type === 'jaeger.open_browser' && typeof event.data.url === 'string') {
+        try {
+          const url = new URL(event.data.url);
+          if (['http:', 'https:'].includes(url.protocol) && url.origin !== location.origin) setBrowser({page,url:url.href});
+        } catch { /* Ignore invalid destinations. */ }
+        return;
+      }
       if (event.data?.type === 'jaeger-ai-navigate') {
         const target = event.data.page;
-        if (['chat','ai-chat','ai-assignments','ai-office','ai-logs'].includes(target)) {
+        if (['chat','tasks','ai-chat','ai-assignments','ai-office','ai-logs'].includes(target)) {
           onNavigate?.(target, typeof event.data.draft === 'string' ? event.data.draft.slice(0, 16000) : undefined);
         }
         return;
@@ -26,7 +35,7 @@ export function ProductPage({page,theme,onNavigate}:{page:string;theme?:string;o
     };
     window.addEventListener('message', receive);
     return () => window.removeEventListener('message', receive);
-  }, [onNavigate]);
+  }, [onNavigate, page]);
   if (!feature) return null;
   if (!theme) {
     return <section className="ai-feature" aria-label={feature.title}>
@@ -34,11 +43,21 @@ export function ProductPage({page,theme,onNavigate}:{page:string;theme?:string;o
     </section>;
   }
   const src = productURL(page, theme);
-  return <FeatureFrame key={src} frame={frame} title={feature.title} src={src} />;
+  if (feature.path === '/settings') {
+    return <FeatureFrame key={page} frame={frame} title={feature.title} src={src} liveTheme={theme} />;
+  }
+  return <FeatureFrame key={src} frame={frame} title={feature.title} src={src}
+    browser={browser?.page === page ? browser : undefined} onBrowserClose={() => setBrowser(undefined)} />;
 }
 
-function FeatureFrame({frame,title,src}:{frame:RefObject<HTMLIFrameElement>;title:string;src:string}) {
+function FeatureFrame({frame,title,src,liveTheme,browser,onBrowserClose}:{frame:RefObject<HTMLIFrameElement>;title:string;src:string;liveTheme?:string;browser?:{url:string};onBrowserClose?:()=>void}) {
   const [ready,setReady] = useState(false);
+  const [initialSrc] = useState(src);
+  useEffect(() => {
+    if (ready && liveTheme) {
+      frame.current?.contentWindow?.postMessage({ type: 'jaeger-studio-theme', theme: liveTheme }, location.origin);
+    }
+  }, [frame, liveTheme, ready]);
   useEffect(() => {
     const el = frame.current;
     const release = () => {
@@ -52,10 +71,11 @@ function FeatureFrame({frame,title,src}:{frame:RefObject<HTMLIFrameElement>;titl
       window.removeEventListener('beforeunload', release);
       window.removeEventListener('pagehide', release);
     };
-  }, [frame, src]);
+  }, [frame]);
   return <section className="ai-feature" aria-label={title}>
     {!ready && <p role="status" className="ai-loading">Opening {title}…</p>}
-    <iframe ref={frame} title={title} src={src} onLoad={()=>setReady(true)}
+    <iframe ref={frame} title={title} src={initialSrc} onLoad={()=>setReady(true)}
       allow="microphone; camera; clipboard-write; fullscreen" />
+    {browser && onBrowserClose && <GatewayBrowserPane target={browser} onClose={onBrowserClose} />}
   </section>;
 }

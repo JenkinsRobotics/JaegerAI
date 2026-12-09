@@ -1,7 +1,7 @@
 /* Product layout only; the complete Agent cascade still owns control styling. */
 html, body, #root { height: 100%; height: 100dvh; min-width: 0; }
 .ai-feature { position: relative; flex: 1; height: 100%; min-height: 0; min-width: 0; overflow: hidden; }
-.ai-feature iframe { position: absolute; inset: 0; display: block; width: 100%; height: 100%; border: 0; color-scheme: normal; }
+.ai-feature > iframe { position: absolute; inset: 0; display: block; width: 100%; height: 100%; border: 0; color-scheme: normal; }
 .ai-loading { position: absolute; inset: 12px auto auto 16px; color: var(--aether-color-text-dim); pointer-events: none; }
 .page-body:has(> .ai-feature) { display: flex; flex: 1; min-height: 0; padding: 0; overflow: hidden; }
 .nx-main, .page-body, .operator-page { min-width: 0; }
@@ -47,7 +47,7 @@ html, body, #root { height: 100%; height: 100dvh; min-width: 0; }
 .unified-chat-sidebar .ucs-section-head .history-caption { padding: 2px 8px; text-transform: uppercase; letter-spacing: .04em; font-size: 11px; font-weight: 600; }
 .unified-chat-sidebar .ucs-mini-btn { min-height: 26px; display: inline-flex; align-items: center; padding: 2px 8px; font-size: 11px; color: var(--aether-color-text-dim); border-radius: 6px; }
 .unified-chat-sidebar .ucs-mini-btn:hover:not(:disabled) { color: var(--aether-color-text); background: var(--aether-color-bg-hover); }
-.unified-chat-sidebar .ucs-main-open { align-items: center; gap: 10px; padding: 7px 8px; }
+.unified-chat-sidebar .ucs-main-open { display: flex; align-items: center; gap: 10px; padding: 7px 8px; flex: 1; min-width: 0; }
 .unified-chat-sidebar .ucs-label-col { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.25; }
 .unified-chat-sidebar .ucs-label-col strong { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .unified-chat-sidebar .ucs-label-col small { font-size: 11px; color: var(--aether-color-text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
