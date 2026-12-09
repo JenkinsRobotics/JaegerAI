@@ -1,4 +1,4 @@
-import { test, expect } from './audit-fixture';
+import { test, expect, nativeFeature } from './audit-fixture';
 import { readFile } from 'node:fs/promises';
 
 test('the full foundation drives Gateway tool work and retains inline activity after reload', async ({page}) => {
@@ -44,19 +44,20 @@ for (const [name, width, height] of [['desktop',1440,980],['tablet',820,1180],['
     await page.addInitScript(() => localStorage.setItem('jaeger.office.motion', 'off'));
     const errors: string[] = [];
     page.on('pageerror', e => errors.push(e.message));
-    for (const [route, text] of [['ai-office','Live Office'],['ai-assignments','Assignments & autonomy'],['ai-logs','Agent logs']]) {
+    for (const [route, rootSelector] of [['ai-office', '.lo-shell'], ['ai-assignments', '.work-view'], ['ai-logs', '.work-view']] as const) {
       await page.goto('/#' + route);
-      const frame = page.frameLocator(`iframe[title="${text}"]`);
-      await expect(frame.locator('.foundation-view')).toBeVisible();
-      await expect(frame.locator('body')).not.toContainText('Opening');
-      await expect.poll(async () => page.frames()[1]?.evaluate(() => document.body.innerText.length) || 0).toBeGreaterThan(100);
-      const overflow = await frame.locator('body').evaluate(el => el.scrollWidth > innerWidth + 2);
+      await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+      const feature = nativeFeature(page);
+      await expect(feature.locator(rootSelector)).toBeVisible();
+      await expect(feature).not.toContainText('Opening');
+      await expect.poll(async () => feature.evaluate(el => (el as HTMLElement).innerText.length)).toBeGreaterThan(100);
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 2);
       expect(overflow, route + ' overflows horizontally').toBe(false);
       if (route === 'ai-office') {
-        const scene = frame.locator('.office-scene-canvas').first();
+        const scene = feature.locator('.office-scene-canvas').first();
         await scene.scrollIntoViewIfNeeded();
         await expect(scene).toHaveAttribute('data-ready', 'true', { timeout: 30000 });
-        const clippedControls = await frame.locator('.lo-topbar button,.lo-topbar select,.lo-topbar summary').evaluateAll(els =>
+        const clippedControls = await feature.locator('.lo-topbar button,.lo-topbar select,.lo-topbar summary').evaluateAll(els =>
           els.flatMap(el => {
             const box = el.getBoundingClientRect();
             return box.width && (box.left < 0 || box.right > innerWidth + 1)
@@ -65,14 +66,14 @@ for (const [name, width, height] of [['desktop',1440,980],['tablet',820,1180],['
           }),
         );
         expect(clippedControls).toEqual([]);
-        await frame.getByText('Settings', { exact: true }).click();
-        await expect(frame.getByLabel('Office motion')).toBeVisible();
-        const settingsFit = await frame.locator('.lo-settings-panel').evaluate(panel => {
+        await feature.getByText('Settings', { exact: true }).click();
+        await expect(feature.getByLabel('Office motion')).toBeVisible();
+        const settingsFit = await feature.locator('.lo-settings-panel').evaluate(panel => {
           const r = panel.getBoundingClientRect();
           return r.left >= 0 && r.right <= innerWidth + 1;
         });
         expect(settingsFit).toBe(true);
-        await frame.getByText('Settings', { exact: true }).click();
+        await feature.getByText('Settings', { exact: true }).click();
         await page.screenshot({path: `/tmp/jaeger-ai-animated-office-${name}.png`});
       }
     }

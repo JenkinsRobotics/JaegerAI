@@ -1,0 +1,169 @@
+.office-scene {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 160px;
+  background: var(--aether-color-bg-rail);
+}
+.office-scene-canvas {
+  width: 100%;
+  height: 100%;
+  min-height: inherit;
+}
+.office-scene-canvas canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: pointer;
+}
+.office-scene[data-style='pixel'] canvas {
+  image-rendering: pixelated;
+}
+.office-scene-status {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  padding: 16px;
+  text-align: center;
+  color: var(--aether-color-text-dim);
+  font-size: 12px;
+  pointer-events: none;
+}
+.office-illustrated-room,
+.office-illustrated-room .office-scene-art {
+  width: 100%;
+  height: 100%;
+}
+.office-illustrated-room .office-scene-art {
+  display: block;
+  object-fit: cover;
+}
+.office-illustrated-room.overview .office-scene-art { object-fit: contain; }
+.office-scene[data-theme='observatory'] .office-illustrated-room { position: relative; overflow: hidden; }
+.office-scene .office-illustrated-room .office-scene-art.observatory-portrait {
+  position: absolute;
+  inset: 0 auto auto 50%;
+  transform: translateX(-50%);
+  width: 265%;
+  height: auto;
+}
+.office-scene.compact { min-height: 0; }
+.office-sprite-surface,
+.office-sprite-surface canvas { width: 100%; height: 100%; }
+.office-sprite-surface canvas { display: block; }
+.office-sprite-surface canvas[tabindex] { cursor: grab; touch-action: none; }
+.office-sprite-surface canvas[tabindex]:active { cursor: grabbing; }
+.office-sprite-surface canvas:focus-visible { outline: 2px solid var(--aether-color-accent); outline-offset: -3px; }
+.office-sprite-tools {
+  position: absolute;
+  inset-inline: 8px;
+  bottom: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  pointer-events: none;
+}
+.office-sprite-tools button,
+.office-sprite-hint,
+.office-sprite-pet-status {
+  border: 1px solid var(--aether-color-border-control);
+  border-radius: 6px;
+  color: var(--aether-color-text);
+  background: var(--aether-color-bg-panel);
+  padding: 4px 7px;
+  font: inherit;
+  font-size: 11px;
+}
+.office-sprite-tools button { min-height: 30px; min-width: 30px; pointer-events: auto; cursor: pointer; }
+@media (pointer: coarse) {
+  .office-sprite-tools button { min-height: 40px; min-width: 40px; }
+  .office-sprite-hint { display: none; }
+}
+
+.lo-motion {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--aether-color-text-dim);
+}
+.lo-motion select {
+  max-width: 120px;
+  font: inherit;
+  color: var(--aether-color-text);
+  background: var(--aether-color-bg-rail);
+  border: 1px solid var(--aether-color-border-control);
+  border-radius: 9px;
+  padding: 5px;
+}
+.lo-theme-select select { max-width: 178px; }
+@container office-shell (width < 440px) {
+  .lo-top-actions > .lo-motion {
+    min-width: 0;
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+  .lo-top-actions > .lo-motion select {
+    min-width: 0;
+    max-width: min(116px, 100%);
+  }
+}
+.lo-motion-editor {
+  padding: 8px 12px;
+  border: 1px solid var(--aether-color-border-control);
+  border-radius: 9px;
+  background: var(--aether-color-bg-panel);
+  font-size: 13px;
+}
+.lo-motion-editor summary {
+  width: fit-content;
+  cursor: pointer;
+}
+.lo-motion-editor p {
+  margin: 8px 0;
+  color: var(--aether-color-text-dim);
+}
+.lo-motion-editor-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-top: 8px;
+}
+.lo-motion-editor-row select {
+  max-width: min(225px, 56vw);
+}
+.lo-connection-note {
+  padding: 8px 16px;
+  margin: 0;
+  color: var(--aether-color-text);
+  border-bottom: 1px solid var(--aether-color-border-subtle);
+  font-size: 12px;
+}
+.lo-hq-widget .lo-hq-frame {
+  height: clamp(320px, 41cqw, 560px);
+}
+.lo-hq-widget .lo-hq-stage {
+  height: 100%;
+  aspect-ratio: auto;
+}
+.lo-hq-widget {
+  flex-shrink: 0;
+}
+.lo-inspector-hero .office-scene {
+  position: absolute;
+  inset: 0;
+  min-height: 0;
+}
+
+.lo-top-actions {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+@container office-shell (max-width:680px) {
+  .lo-hq-widget .lo-hq-frame {
+    height: 320px;
+  }
+}

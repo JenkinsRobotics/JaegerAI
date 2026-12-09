@@ -1,10 +1,48 @@
-import { createElement, Fragment, useContext, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
-import { createMarkdownStream } from '../../../../../packages/jaeger-ui-kit/src/patchmark/stream';
-import type { BlockKind, InlineNode } from '../../../../../packages/jaeger-ui-kit/src/patchmark/types';
+import { Component, createElement, Fragment, memo, useContext, useEffect, useId, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from 'react';
+import { createMarkdownStream, type PatchmarkStream } from '../../../../../packages/jaeger-ui-kit/src/patchmark/stream';
+import type { BlockKind, InlineNode, MarkdownBlock as PatchmarkBlock } from '../../../../../packages/jaeger-ui-kit/src/patchmark/types';
 
 import { BesideChat } from './BrowserPane.tsx';
 import type { ReplyVisual } from './chat.ts';
 export type { ReplyVisual };
+
+export function parseSafeJson<T = unknown>(raw: unknown, fallback: T | null = null): T | null {
+  if (typeof raw !== 'string') return fallback;
+  const trimmed = raw.trim();
+  if (!trimmed) return fallback;
+  try { return JSON.parse(trimmed) as T; } catch { return fallback; }
+}
+
+type ErrorBoundaryProps = { children: ReactNode; label?: string; resetKeys?: readonly unknown[] };
+type ErrorBoundaryState = { error: Error | null };
+
+export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
+  state: ErrorBoundaryState = { error: null };
+  static getDerivedStateFromError(error: Error): ErrorBoundaryState { return { error }; }
+  componentDidCatch(_error: Error, _info: ErrorInfo) { /* captured for boundary recovery UI */ }
+  componentDidUpdate(prevProps: ErrorBoundaryProps) {
+    if (this.state.error && this.props.resetKeys && (!prevProps.resetKeys ||
+      prevProps.resetKeys.length !== this.props.resetKeys.length ||
+      this.props.resetKeys.some((k, i) => !Object.is(k, prevProps.resetKeys![i])))) {
+      this.setState({ error: null });
+    }
+  }
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div role="alert" style={{ padding: '10px 12px', margin: '6px 0', borderRadius: 10, border: '1px solid var(--aether-color-border, #344253)', background: 'var(--aether-color-bg-panel, #1b2532)', fontSize: 12.5, display: 'grid', gap: 6 }}>
+        <strong>{this.props.label ? `${this.props.label} encountered a rendering issue` : 'This view encountered a rendering issue'}</strong>
+        <span style={{ opacity: 0.78, overflowWrap: 'anywhere' }}>{this.state.error.message || 'Unexpected error'}</span>
+        <div><button type="button" className="ghost" onClick={() => this.setState({ error: null })}>Retry view</button></div>
+      </div>
+    );
+  }
+}
+
+function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+  try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; }
+}
 
 const AUTHORIZED_MEDIA_PREFIXES = ['/v1/library/', '/workspace-api/v1/library/', '/agent/media/', '/agent/upload/'];
 
@@ -63,7 +101,7 @@ function MermaidDiagram({ source, streaming, title, caption }: { source: string;
   }, [source, streaming, reactId]);
 
   return (
-    <figure className="reply-mermaid" style={{ margin: '10px 0', padding: 12, borderRadius: 10, border: '1px solid rgba(255,255,255,0.1)', background: 'rgba(10,14,22,0.72)' }}>
+    <figure className="reply-mermaid" style={{ minHeight: 140, margin: '10px 0', padding: 12, borderRadius: 10, border: '1px solid rgba(255,255,255,0.1)', background: 'rgba(10,14,22,0.72)' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8, fontSize: 12, opacity: 0.78 }}>
         <strong>{title || (streaming ? 'Building diagram…' : 'Diagram')}</strong>
         {!streaming && svg ? (
@@ -194,7 +232,7 @@ function block(node: BlockKind, streaming: boolean): ReactNode {
   switch (node.type) {
     case 'paragraph': return <p>{inlines(node.inlines)}</p>;
     case 'heading': return createElement(`h${node.level}`, undefined, inlines(node.inlines));
-    case 'mermaid': return <MermaidDiagram source={node.source} streaming={streaming} />;
+    case 'mermaid': return <ErrorBoundary label="Diagram"><MermaidDiagram source={node.source} streaming={streaming} /></ErrorBoundary>;
     case 'code': case 'math': return <pre><code>{node.source}</code></pre>;
     case 'group': return blocks(node.blocks, streaming);
     case 'blockquote': return <blockquote>{blocks(node.blocks, streaming)}</blockquote>;
@@ -214,22 +252,76 @@ function block(node: BlockKind, streaming: boolean): ReactNode {
   }
 }
 
+type StreamEntry = {
+  key: string;
+  stream: PatchmarkStream;
+  lastText: string;
+  lastStreaming: boolean;
+  blocks: ReadonlyArray<PatchmarkBlock>;
+};
+
+const SettledMarkdownBlock = memo(function SettledMarkdownBlock({ kind }: { kind: BlockKind }) {
+  return <Fragment>{block(kind, false)}</Fragment>;
+});
+
 // Keep the streaming parser without injecting untrusted model HTML; render Mermaid and authorized Library previews inline.
-export function ReplyMarkdown({ text, streaming, visuals }: { text: string; streaming: boolean; visuals?: ReplyVisual[] }) {
-  const frame = useMemo(() => createMarkdownStream({ heal: streaming }).update(text, { streaming }), [text, streaming]);
+export function ReplyMarkdown({
+  text,
+  streaming,
+  visuals,
+  messageKey = 'default',
+  resetEpoch = 0,
+}: {
+  text: string;
+  streaming: boolean;
+  visuals?: ReplyVisual[];
+  messageKey?: string;
+  resetEpoch?: number;
+}) {
+  const streamEntryRef = useRef<StreamEntry | null>(null);
+  const scopeKey = `${messageKey}:${resetEpoch}`;
+  const normalizedText = text || '';
+
+  const parsedBlocks = useMemo(() => {
+    let entry = streamEntryRef.current;
+    if (!entry || entry.key !== scopeKey) {
+      entry = {
+        key: scopeKey,
+        stream: createMarkdownStream({ heal: true, holdPendingMarkers: true }),
+        lastText: '',
+        lastStreaming: true,
+        blocks: [],
+      };
+      streamEntryRef.current = entry;
+    } else if (entry.lastText === normalizedText && entry.lastStreaming === streaming) {
+      return entry.blocks;
+    }
+    const frame = entry.stream.update(normalizedText, { streaming });
+    const snapshot = frame.blocks.slice();
+    entry.lastText = normalizedText;
+    entry.lastStreaming = streaming;
+    entry.blocks = snapshot;
+    return snapshot;
+  }, [normalizedText, streaming, scopeKey]);
+
   const inlineMermaidSources = useMemo(
-    () => new Set(frame.blocks.filter(b => b.kind.type === 'mermaid').map(b => (b.kind as { source: string }).source.trim())),
-    [frame.blocks],
+    () => new Set(parsedBlocks.filter(b => b.kind.type === 'mermaid').map(b => (b.kind as { source: string }).source.trim())),
+    [parsedBlocks],
   );
   const extraVisuals = (visuals || []).filter(v => {
     if (v.kind === 'mermaid' && v.source && inlineMermaidSources.has(v.source.trim())) return false;
-    if (v.kind === 'artifact' && v.url && text.includes(v.url)) return false;
+    if (v.kind === 'artifact' && v.url && normalizedText.includes(v.url)) return false;
     return true;
   });
+  const reducedMotion = prefersReducedMotion();
   return (
-    <div className="reply-markdown">
-      {frame.blocks.map(item => <Fragment key={item.id}>{block(item.kind, streaming)}</Fragment>)}
-      {extraVisuals.map((v, i) => <InlineVisualCard key={`vis_${i}`} visual={v} />)}
+    <div className="reply-markdown" data-streaming={streaming ? 'true' : 'false'} data-reduced-motion={reducedMotion ? 'true' : 'false'}>
+      {parsedBlocks.map(item =>
+        item.status === 'settled'
+          ? <SettledMarkdownBlock key={item.id} kind={item.kind} />
+          : <Fragment key={item.id}>{block(item.kind, streaming)}</Fragment>,
+      )}
+      {extraVisuals.map((v, i) => <ErrorBoundary key={`vis_${i}`} label="Visual"><InlineVisualCard visual={v} /></ErrorBoundary>)}
     </div>
   );
 }

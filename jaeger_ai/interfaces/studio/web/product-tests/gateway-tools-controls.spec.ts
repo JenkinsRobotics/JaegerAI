@@ -1,4 +1,4 @@
-import { expect, selectAuditedOption, test } from './audit-fixture';
+import { expect, nativeFeature, selectAuditedOption, test } from './audit-fixture';
 
 const setup = () => localStorage.setItem('jaeger.onboarding.dismissed', '1');
 
@@ -12,7 +12,8 @@ for (const width of [390, 565, 1440]) {
     const response = await received;
     expect(response.ok()).toBe(true);
     const { tools } = await response.json() as { tools: { name: string; read_only: boolean; schema: unknown }[] };
-    const frame = page.frameLocator('.ai-feature iframe');
+    await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+    const frame = nativeFeature(page);
     const registry = frame.getByRole('region', { name: /^Registered tools/ });
     const access = frame.getByRole('combobox', { name: 'Access', exact: true });
     const search = frame.getByRole('searchbox', { name: 'Search tools and commands' });
@@ -82,7 +83,8 @@ for (const width of [390, 565, 1440]) test(`Gateway source editor preserves edit
   });
 
   await page.goto('/#ai-tools');
-  const frame = page.frameLocator('.ai-feature iframe');
+  await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+  const frame = nativeFeature(page);
   const editor = frame.getByRole('region', { name: 'Tool source editor', exact: true });
   await frame.getByRole('link', { name: 'Open source editor' }).click();
   await expect(editor.getByRole('heading', { name: 'Tool source editor' })).toBeInViewport();

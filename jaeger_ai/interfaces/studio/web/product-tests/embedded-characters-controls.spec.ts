@@ -1,4 +1,4 @@
-import { expect, inventoryControls, selectAuditedOption, test } from './audit-fixture';
+import { expect, inventoryControls, nativeFeature, selectAuditedOption, test } from './audit-fixture';
 
 const poses = [
   ['Raise Hands', { move: 'raise_hands', emotion: 'joy' }],
@@ -66,8 +66,9 @@ for (const width of [390, 565, 1440]) {
       return request.fulfill({ json: { ok: true } });
     });
     await page.goto('/#ai-agents');
-    const frame = page.frameLocator('.ai-feature iframe');
-    const body = frame.locator('main.jg-main > .jg-content');
+    await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+    const frame = nativeFeature(page);
+    const body = frame.locator('.jg-content').first();
     const status = (text: string | RegExp) => body.getByRole('status').filter({ hasText: text });
     await expect(status('Could not load characters & team')).toBeVisible();
     const framePath = await body.evaluate(() => location.pathname + location.search);
@@ -91,6 +92,12 @@ for (const width of [390, 565, 1440]) {
     const name = body.getByRole('textbox', { name: 'Companion / Droid Name' });
     await expect(name).toHaveValue('Fixture Companion');
     await snapshot('Characters companion editor open');
+    await name.fill('Unsaved companion fixture');
+    await body.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(name).toHaveCount(0);
+    expect(identities).toEqual([]);
+    await edit.click();
+    await expect(name).toHaveValue('Fixture Companion');
     await name.fill('  Edited Companion  ');
     await selectAuditedOption(body.getByRole('combobox', { name: 'Default Voice' }), 'am_adam');
     await body.getByRole('textbox', { name: 'Personality & Communication Style' }).fill('Concise fixture');

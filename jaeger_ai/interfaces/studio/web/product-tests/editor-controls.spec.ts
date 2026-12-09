@@ -1,4 +1,43 @@
-import { expect, inventoryControls, test } from './audit-fixture';
+import { expect, inventoryControls, selectAuditedOption, test } from './audit-fixture';
+
+for (const width of [390, 565, 1440]) {
+  test(`Asset player passes the selected size to the virtual output at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const asset = { name: 'Fixture animation', path: 'assets/math/audit.math', kind: 'math', bytes: 12 };
+    const requests: unknown[] = [];
+    await page.route(url => url.pathname === '/assets', route => route.fulfill({ json: [asset] }));
+    await page.route(url => url.pathname === '/players', route => {
+      if (route.request().method() !== 'POST') return route.continue();
+      requests.push(route.request().postDataJSON());
+      if (requests.length === 1) return route.fulfill({ status: 409, json: { error: 'Fixture player unavailable.' } });
+      return route.fulfill({ json: { id: 'fixture-player' } });
+    });
+    await page.goto('/#assets');
+    const size = page.getByRole('combobox', { name: 'Player size' });
+    for (const value of ['64', '128', '256', '512']) await selectAuditedOption(size, value);
+    const play = page.getByRole('button', { name: /Fixture animation/ });
+    await play.click();
+    await expect(page.getByRole('alert')).toContainText('Fixture player unavailable.');
+    await expect(size).toHaveValue('512');
+    await play.click();
+    await expect(page.locator('[data-studio-route]')).toHaveAttribute('data-studio-route', 'outputs');
+    expect(requests).toEqual(Array(2).fill({ look: 'asset:' + asset.path, size: 512 }));
+  });
+}
+
+for (const width of [390, 565, 1440]) {
+  test(`Empty bitmap category can be selected explicitly at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.route('**/texts', route => route.fulfill({ json: [] }));
+    await page.goto('/#bitmaps');
+    const empty = page.getByRole('button', { name: 'bitmap · 0', exact: true });
+    await empty.click();
+    const name = page.getByRole('textbox', { name: 'New bitmap name' });
+    await expect(name).toBeEditable();
+    await expect(name).toHaveValue('');
+    await expect(page.getByRole('button', { name: 'Save bitmap', exact: true })).toHaveCount(0);
+  });
+}
 
 for (const width of [390, 565, 1440]) {
   test(`Editors discard superseded file reads and protect new drafts at ${width}px`, async ({ page }, info) => {

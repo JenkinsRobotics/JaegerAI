@@ -1,4 +1,4 @@
-import { expect, inventoryControls, selectAuditedOption, test } from './audit-fixture';
+import { expect, inventoryControls, nativeFeature, selectAuditedOption, test } from './audit-fixture';
 
 for (const width of [390, 565, 1440]) {
   test(`Office roster keeps updating while system monitoring is pending at ${width}px`, async ({ page }) => {
@@ -20,7 +20,8 @@ for (const width of [390, 565, 1440]) {
     });
     await page.route('**/v1/office/state', route => route.fulfill({ json: payload }));
     await page.goto('/#ai-office');
-    const frame = page.frameLocator('iframe[title="Live Office"]');
+    await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+    const frame = nativeFeature(page);
     const agents = frame.getByRole('region', { name: 'Office agents' });
     const worker = agents.getByRole('button', { name: /^Coder/ });
     try {
@@ -74,7 +75,8 @@ for (const route of ['ai-office', 'subagents', 'config-subagents']) for (const w
     });
 
     await page.goto(`/#${route}`);
-    const frame = page.frameLocator('iframe[title="Live Office"]');
+    await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+    const frame = nativeFeature(page);
     const shell = frame.locator('.lo-shell');
     const framePath = await shell.evaluate(() => location.pathname + location.search);
     const button = (name: string) => frame.getByRole('button', { name, exact: true });
@@ -110,6 +112,8 @@ for (const route of ['ai-office', 'subagents', 'config-subagents']) for (const w
     await button('Zoom in').click();
     await expect(button('110%')).toBeVisible();
     await button('Reset zoom').click();
+    await expect(button('100%')).toBeVisible();
+    await button('100%').click();
     await expect(button('100%')).toBeVisible();
     await selectAuditedOption(frame.getByLabel('Render style'), 'illustrated');
 
@@ -185,5 +189,43 @@ for (const route of ['ai-office', 'subagents', 'config-subagents']) for (const w
     ]);
     expect(errors).toEqual([]);
     await info.attach('state-control-inventory', { body: JSON.stringify({ width, report }), contentType: 'application/json' });
+  });
+}
+
+for (const route of ['ai-office', 'subagents', 'config-subagents']) for (const width of [390, 565, 1440]) {
+  test(`Office working roster selects the correct agent on ${route} at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.addInitScript(() => {
+      localStorage.setItem('jaeger.onboarding.dismissed', '1');
+      localStorage.setItem('jaeger.office.motion', 'off');
+      localStorage.setItem('jaeger.office.render-style', 'illustrated');
+    });
+    const office = await (await page.request.get('/v1/office/state')).json();
+    const desks = office.rosterDesks as { id: string; name: string; state: string; currentTask: string }[];
+    for (const desk of desks) {
+      desk.state = 'working';
+      desk.currentTask = desk.id === 'researcher' ? 'Research the workspace documentation' : 'Implement the feature';
+    }
+    office.agents = desks.map(desk => ({ id: desk.id, activity: desk.id === 'researcher' ? 'reading' : 'typing' }));
+    await page.route('**/v1/office/state', request => request.fulfill({ json: office }));
+    const researcher = desks.find(desk => desk.id === 'researcher')!;
+    const dispatcher = desks.find(desk => desk.name === 'Jaeger') ?? desks[0];
+    for (const numbered of [false, true]) {
+      researcher.name = numbered ? 'Researcher 4' : 'Researcher';
+      dispatcher.name = numbered ? 'Jaeger 1' : 'Jaeger';
+      await page.goto(`/#${route}`);
+      await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+      const frame = nativeFeature(page);
+      const agents = frame.getByRole('region', { name: 'Office agents' });
+      const inspector = frame.getByRole('complementary', { name: 'Selected agent' }).locator('.lo-inspector-inner');
+      const research = agents.getByRole('button', { name: `${researcher.name} Researching Library`, exact: true });
+      await research.click();
+      await expect(research).toHaveAttribute('aria-pressed', 'true');
+      await expect(inspector).toHaveAttribute('data-agent', researcher.id);
+      const primary = agents.getByRole('button', { name: `${dispatcher.name} At the computer Workstation`, exact: true });
+      await primary.click();
+      await expect(primary).toHaveAttribute('aria-pressed', 'true');
+      await expect(inspector).toHaveAttribute('data-agent', dispatcher.id);
+    }
   });
 }

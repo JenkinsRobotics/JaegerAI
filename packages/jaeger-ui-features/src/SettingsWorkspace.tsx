@@ -72,6 +72,7 @@ export function SettingsWorkspace({
   estop,
   idleLife,
   appearance,
+  onManageTasks,
 }: {
   baseUrl: string;
   sessionId: string;
@@ -79,6 +80,7 @@ export function SettingsWorkspace({
   estop: RuntimeToggle;
   idleLife: RuntimeToggle;
   appearance: { mode: string; theme: string; setMode: (mode: string) => void };
+  onManageTasks?: () => void;
 }) {
   const [selected, setSelected] = useState("General");
   const [query, setQuery] = useState("");
@@ -120,7 +122,7 @@ export function SettingsWorkspace({
     ),
     "Browser & Vault": <BrowserSettings baseUrl={baseUrl} sessionId={sessionId} />,
     "Remote Devices": <RemoteDevicesSettings baseUrl={baseUrl} />,
-    "Notifications & Channels": <NotificationSettings baseUrl={baseUrl} />,
+    "Notifications & Channels": <NotificationSettings baseUrl={baseUrl} onManageTasks={onManageTasks} />,
     "Connections (MCP)": (
       <div className="jg-browser-settings">
         <header className="jg-browser-intro">

@@ -1,0 +1,386 @@
+"""Session lifecycle, transcript messages, and FTS5 transcript search repository."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+import uuid
+from typing import Any, Mapping
+
+from .store_db import (
+    _FTS_TOKEN_RE,
+    AGENT_SESSION_ID,
+    MAIN_CHAT_SESSION_ID,
+    TEST_LOG_SESSION_ID,
+    StoreDatabase,
+)
+from .stream import restore_saved_presentation
+
+
+class SessionRepository:
+    """SQLite WAL repository for Gateway sessions and transcript messages."""
+
+    def __init__(self, db: StoreDatabase) -> None:
+        self._db = db
+
+    def create_session(
+        self,
+        *,
+        title: str = "New Session",
+        workspace: str = "",
+        metadata: Mapping[str, Any] | None = None,
+        session_id: str | None = None,
+    ) -> dict[str, Any]:
+        sid = session_id or f"sess_{uuid.uuid4().hex[:12]}"
+        now = time.time()
+        with self._db._lock, self._db.connect() as conn:
+            conn.execute(
+                """INSERT INTO sessions(session_id, title, workspace, status, metadata_json, created_at, updated_at)
+                   VALUES (?, ?, ?, 'idle', ?, ?, ?)""",
+                (sid, title, workspace, json.dumps(dict(metadata or {})), now, now),
+            )
+        return self.get_session(sid) or {}
+
+    def main_chat_session(self) -> dict[str, Any]:
+        with self._db._lock, self._db.connect() as conn:
+            now = time.time()
+            conn.execute(
+                """INSERT OR IGNORE INTO sessions(
+                    session_id, title, workspace, status, metadata_json, created_at, updated_at
+                ) VALUES (?, 'Jaeger Chat', '', 'idle', '{}', ?, ?)""",
+                (MAIN_CHAT_SESSION_ID, now, now),
+            )
+        return self.get_session(MAIN_CHAT_SESSION_ID) or {}
+
+    def test_log_session(self) -> dict[str, Any]:
+        """Single dedicated testing & diagnostics log, kept strictly separate from the master chat."""
+        with self._db._lock, self._db.connect() as conn:
+            now = time.time()
+            conn.execute(
+                """INSERT OR IGNORE INTO sessions(
+                    session_id, title, workspace, status, metadata_json, created_at, updated_at
+                ) VALUES (?, 'Jaeger Test & Diagnostics Log', '', 'idle', '{"kind":"test_log"}', ?, ?)""",
+                (TEST_LOG_SESSION_ID, now, now),
+            )
+        return self.get_session(TEST_LOG_SESSION_ID) or {}
+
+    def agent_session(self) -> dict[str, Any]:
+        """Dedicated internal Agent-to-Agent session for subagent handoffs, status updates, and completions.
+
+        Kept strictly separate from `sess_jaeger_chat` so the owner's Main Chat stays a clean dispatcher.
+        """
+        with self._db._lock, self._db.connect() as conn:
+            now = time.time()
+            conn.execute(
+                """INSERT OR IGNORE INTO sessions(
+                    session_id, title, workspace, status, metadata_json, created_at, updated_at
+                ) VALUES (?, 'Internal Agent-to-Agent Session', '', 'idle', '{"kind":"agent_to_agent","internal":true}', ?, ?)""",
+                (AGENT_SESSION_ID, now, now),
+            )
+        return self.get_session(AGENT_SESSION_ID) or {}
+
+    def get_session(self, session_id: str) -> dict[str, Any] | None:
+        with self._db._lock, self._db.connect() as conn:
+            row = conn.execute("SELECT * FROM sessions WHERE session_id = ?", (session_id,)).fetchone()
+        if row is None:
+            return None
+        return {
+            "session_id": row["session_id"],
+            "title": row["title"],
+            "workspace": row["workspace"],
+            "status": row["status"],
+            "metadata": json.loads(row["metadata_json"] or "{}"),
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+
+    def rename_session(self, session_id: str, title: str) -> dict[str, Any] | None:
+        with self._db._lock, self._db.connect() as conn:
+            conn.execute(
+                "UPDATE sessions SET title = ?, updated_at = ? WHERE session_id = ?",
+                (title, time.time(), session_id),
+            )
+        return self.get_session(session_id)
+
+    def list_sessions(self, *, limit: int = 50) -> list[dict[str, Any]]:
+        with self._db._lock, self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM sessions ORDER BY updated_at DESC LIMIT ?",
+                (max(1, int(limit)),),
+            ).fetchall()
+        return [
+            {
+                "session_id": r["session_id"],
+                "title": r["title"],
+                "workspace": r["workspace"],
+                "status": r["status"],
+                "metadata": json.loads(r["metadata_json"] or "{}"),
+                "created_at": r["created_at"],
+                "updated_at": r["updated_at"],
+            }
+            for r in rows
+        ]
+
+    def list_sessions_with_counts(self, *, limit: int = 200) -> list[dict[str, Any]]:
+        with self._db._lock, self._db.connect() as conn:
+            rows = conn.execute(
+                """SELECT s.session_id, s.title, s.workspace, s.status, s.metadata_json,
+                          s.created_at, s.updated_at, COUNT(m.id) AS message_count
+                   FROM sessions s
+                   LEFT JOIN messages m ON m.session_id = s.session_id
+                   GROUP BY s.session_id
+                   ORDER BY s.updated_at DESC
+                   LIMIT ?""",
+                (max(1, min(500, int(limit))),),
+            ).fetchall()
+        return [
+            {
+                "session_id": r["session_id"],
+                "title": r["title"],
+                "workspace": r["workspace"],
+                "status": r["status"],
+                "message_count": int(r["message_count"] or 0),
+                "metadata": json.loads(r["metadata_json"] or "{}"),
+                "created_at": r["created_at"],
+                "updated_at": r["updated_at"],
+            }
+            for r in rows
+        ]
+
+    def delete_session(self, session_id: str) -> bool:
+        sid = (session_id or "").strip()
+        if not sid:
+            return False
+        with self._db._lock, self._db.connect() as conn:
+            try:
+                conn.execute("DELETE FROM messages_fts WHERE session_id = ?", (sid,))
+            except sqlite3.OperationalError:
+                pass
+            conn.execute("DELETE FROM messages WHERE session_id = ?", (sid,))
+            cur = conn.execute("DELETE FROM sessions WHERE session_id = ?", (sid,))
+            return cur.rowcount > 0
+
+    def prune_abandoned_sessions(
+        self,
+        *,
+        max_empty_age_s: float = 3600.0,
+        max_oneshot_job_age_s: float = 7 * 86400.0,
+    ) -> list[str]:
+        """Automatically prune abandoned empty drafts and week-old one-shot job logs (never touches primary/real chats)."""
+        now = time.time()
+        protected = {"sess_jaeger_chat", "sess_jaeger_agents", "sess_jaeger_test"}
+        generic_titles = {"", "new session", "new chat", "new conversation"}
+        pruned: list[str] = []
+        rows = self.list_sessions_with_counts(limit=500)
+        for r in rows:
+            sid = str(r["session_id"] or "")
+            if sid in protected or sid.startswith(("sess_bot_", "sess_job_series_")):
+                continue
+            if str(r.get("status") or "") == "running":
+                continue
+            age = now - float(r.get("updated_at") or now)
+            cnt = int(r.get("message_count") or 0)
+            title_low = str(r.get("title") or "").strip().lower()
+            is_abandoned_empty = cnt == 0 and title_low in generic_titles and age >= max_empty_age_s
+            is_old_oneshot_job = sid.startswith("sess_job_job_") and age >= max_oneshot_job_age_s
+            if is_abandoned_empty or is_old_oneshot_job:
+                if self.delete_session(sid):
+                    pruned.append(sid)
+        return pruned
+
+    def set_session_status(self, session_id: str, status: str) -> None:
+        with self._db._lock, self._db.connect() as conn:
+            conn.execute(
+                "UPDATE sessions SET status = ?, updated_at = ? WHERE session_id = ?",
+                (status, time.time(), session_id),
+            )
+
+    def append_message(
+        self,
+        session_id: str,
+        role: str,
+        content: str,
+        *,
+        metadata: Mapping[str, Any] | None = None,
+    ) -> int:
+        now = time.time()
+        with self._db._lock, self._db.connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO messages(session_id, role, content, metadata_json, created_at) VALUES (?, ?, ?, ?, ?)",
+                (session_id, role, content, json.dumps(dict(metadata or {}), default=str), now),
+            )
+            conn.execute("UPDATE sessions SET updated_at = ? WHERE session_id = ?", (now, session_id))
+            # Auto-title generic focus sessions from the first real user prompt so "New chat" rows never pile up
+            if role == "user" and session_id not in {"sess_jaeger_chat", "sess_jaeger_agents", "sess_jaeger_test"} and not session_id.startswith(("sess_bot_", "sess_job_")):
+                srow = conn.execute("SELECT title FROM sessions WHERE session_id = ?", (session_id,)).fetchone()
+                cur_title = str(srow["title"] or "").strip().lower() if srow is not None else ""
+                if cur_title in {"", "new session", "new chat", "new conversation"}:
+                    clean_line = " ".join(str(content or "").strip().split())
+                    if clean_line.startswith("[In character:") and "]" in clean_line:
+                        clean_line = clean_line.split("]", 1)[1].strip()
+                    auto_title = clean_line[:52].rstrip(" ,;:-")
+                    if auto_title:
+                        conn.execute("UPDATE sessions SET title = ? WHERE session_id = ?", (auto_title, session_id))
+            return int(cur.lastrowid or 0)
+
+    def list_chat_topics(
+        self, query: str = "", *, limit: int = 100, include_external: bool = True,
+    ) -> list[dict[str, Any]]:
+        """Index user turns by their transcript position, without generating topics."""
+        with self._db._lock, self._db.connect() as conn:
+            rows = conn.execute(
+                """SELECT m.id, m.created_at, substr(m.content, 1, 300) AS excerpt
+                   FROM messages m JOIN sessions s ON s.session_id = m.session_id
+                   WHERE m.role = 'user' AND (? = '' OR instr(lower(m.content), lower(?)) > 0)
+                   AND (? OR json_extract(s.metadata_json, '$.source') IS NOT 'external_channel')
+                   ORDER BY m.id DESC LIMIT ?""",
+                (query, query, include_external, limit),
+            ).fetchall()
+        return [dict(row) for row in reversed(rows)]
+
+    def search_messages(
+        self,
+        query: str,
+        *,
+        session_id: str | None = None,
+        limit: int = 15,
+        include_external: bool = False,
+    ) -> list[dict[str, Any]]:
+        """Full-text search (SQLite FTS5) across past session transcripts."""
+        cleaned = (query or "").strip()
+        if not cleaned:
+            return []
+        cap = max(1, min(int(limit), 50))
+        tokens = _FTS_TOKEN_RE.findall(cleaned)
+        with self._db._lock, self._db.connect() as conn:
+            rows: list[sqlite3.Row] = []
+            if self._db._fts_ready and tokens:
+                fts_query = " AND ".join(f'"{tok}"' for tok in tokens[:8])
+                params: list[Any] = [fts_query]
+                filters = ["m.role IN ('user', 'assistant')"]
+                if session_id:
+                    filters.append("m.session_id = ?")
+                    params.append(session_id)
+                if not include_external:
+                    filters.append("json_extract(s.metadata_json, '$.source') IS NOT 'external_channel'")
+                where = " AND ".join(filters)
+                try:
+                    rows = conn.execute(
+                        f"""SELECT m.id, m.session_id, s.title AS session_title, m.role,
+                                   snippet(messages_fts, 0, '[', ']', '...', 24) AS excerpt,
+                                   substr(m.content, 1, 500) AS content,
+                                   m.created_at
+                            FROM messages_fts
+                            JOIN messages m ON m.id = messages_fts.rowid
+                            JOIN sessions s ON s.session_id = m.session_id
+                            WHERE messages_fts MATCH ? AND {where}
+                            ORDER BY bm25(messages_fts), m.id DESC
+                            LIMIT ?""",
+                        (*params, cap),
+                    ).fetchall()
+                except sqlite3.OperationalError:
+                    rows = []
+            if not rows:
+                params2: list[Any] = [cleaned]
+                filters2 = ["m.role IN ('user', 'assistant')", "instr(lower(m.content), lower(?)) > 0"]
+                if session_id:
+                    filters2.append("m.session_id = ?")
+                    params2.append(session_id)
+                if not include_external:
+                    filters2.append("json_extract(s.metadata_json, '$.source') IS NOT 'external_channel'")
+                rows = conn.execute(
+                    f"""SELECT m.id, m.session_id, s.title AS session_title, m.role,
+                               substr(m.content, 1, 300) AS excerpt,
+                               substr(m.content, 1, 500) AS content,
+                               m.created_at
+                        FROM messages m
+                        JOIN sessions s ON s.session_id = m.session_id
+                        WHERE {' AND '.join(filters2)}
+                        ORDER BY m.id DESC LIMIT ?""",
+                    (*params2, cap),
+                ).fetchall()
+        return [
+            {
+                "id": int(r["id"]),
+                "session_id": r["session_id"],
+                "session_title": r["session_title"],
+                "role": r["role"],
+                "excerpt": r["excerpt"],
+                "content": r["content"],
+                "created_at": r["created_at"],
+            }
+            for r in rows
+        ]
+
+    def list_messages(
+        self,
+        session_id: str | None,
+        *,
+        limit: int = 200,
+        latest: bool = False,
+        before_id: int | None = None,
+        after_id: int | None = None,
+        include_presentation: bool = False,
+        exclude_internal: bool = False,
+    ) -> list[dict[str, Any]]:
+        with self._db._lock, self._db.connect() as conn:
+            params: list[int | str] = []
+            conditions = []
+            if session_id is not None:
+                conditions.append("m.session_id = ?")
+                params.append(session_id)
+            elif exclude_internal:
+                # Master chat history preserves user workspace conversations while strictly excluding
+                # isolated test/diagnostic logs, internal agent-to-agent sessions, and subagent runners.
+                conditions.append("m.session_id != ?")
+                params.append(TEST_LOG_SESSION_ID)
+                conditions.append("m.session_id != ?")
+                params.append(AGENT_SESSION_ID)
+                conditions.append("m.session_id NOT LIKE 'sess_job_%'")
+                conditions.append("m.session_id NOT LIKE 'sess_subagent_%'")
+                conditions.append("m.session_id NOT LIKE 'sess_auto_%'")
+                conditions.append("m.session_id NOT LIKE 'sess_agent_%'")
+                conditions.append("m.session_id NOT LIKE 'sess_bot_%'")
+                conditions.append("COALESCE(json_extract(m.metadata_json, '$.source'), '') NOT IN ('autonomous_briefing', 'agent_to_agent', 'bot_dm')")
+            if before_id is not None:
+                conditions.append("m.id < ?")
+                params.append(before_id)
+            if after_id is not None:
+                conditions.append("m.id > ?")
+                params.append(after_id)
+            where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
+            reverse = after_id is None and (latest or before_id is not None)
+            order = "DESC" if reverse else "ASC"
+            rows = conn.execute(
+                f"SELECT m.* FROM messages m{where} ORDER BY m.id {order} LIMIT ?",
+                (*params, max(1, int(limit))),
+            ).fetchall()
+            if reverse:
+                rows.reverse()
+            items = [
+                {
+                    "id": row["id"],
+                    "session_id": row["session_id"],
+                    "role": row["role"],
+                    "content": row["content"],
+                    "metadata": json.loads(row["metadata_json"] or "{}"),
+                    "created_at": row["created_at"],
+                }
+                for row in rows
+            ]
+            if include_presentation:
+                for item in items:
+                    metadata = item["metadata"]
+                    request_id = metadata.get("request_id")
+                    if item["role"] != "assistant" or metadata.get("presentation") is not None or not request_id:
+                        continue
+                    receipt = conn.execute(
+                        "SELECT result_json FROM requests WHERE request_id = ? AND session_id = ? AND status = 'completed'",
+                        (request_id, item["session_id"]),
+                    ).fetchone()
+                    if receipt:
+                        parts = restore_saved_presentation(json.loads(receipt["result_json"]), item["content"])
+                        if parts:
+                            metadata["presentation"] = parts
+            return items

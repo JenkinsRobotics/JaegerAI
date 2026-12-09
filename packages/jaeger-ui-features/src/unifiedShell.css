@@ -1,16 +1,34 @@
 /* Unified 5-destination adaptive shell (Phase 3 UI Consolidation).
  * Uses exclusively design-system CSS tokens (no raw color literals). */
+@import "../../jaeger-ui-kit/src/tokens.css";
+@import "../../jaeger-ui-kit/src/glass.css";
+@import "../../jaeger-ui-kit/src/adaptive.css";
+
+.jg-ushell a:not(.jg-ushell__rail-btn):not(.jg-btn):not(.jg-btn-ghost),
+.jg-workspace-page a:not(.jg-btn):not(.jg-btn-ghost),
+.jg-content a:not(.jg-btn):not(.jg-btn-ghost),
+.page-body a:not(.nx-row):not(.nx-btn):not(.jg-btn):not(.jg-btn-ghost):not(.settings-links a) {
+  color: var(--jg-accent-text, var(--jg-accent));
+}
 
 .jg-ushell {
+  --safe-top: var(--jg-safe-top, env(safe-area-inset-top, 0px));
+  --safe-right: var(--jg-safe-right, env(safe-area-inset-right, 0px));
+  --safe-bottom: var(--jg-safe-bottom, env(safe-area-inset-bottom, 0px));
+  --safe-left: var(--jg-safe-left, env(safe-area-inset-left, 0px));
+  container-type: inline-size;
+  container-name: jg-shell;
   position: relative;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   grid-template-rows: auto minmax(0, 1fr);
-  height: var(--jg-viewport-height, 100dvh);
+  height: var(--jg-vvh, var(--jg-viewport-height, 100dvh));
+  max-height: var(--jg-vvh, var(--jg-viewport-height, 100dvh));
   width: 100%;
   overflow: hidden;
   background: var(--jg-bg);
   color: var(--jg-text-primary);
+  font-size: var(--jg-text-base);
 }
 
 .jg-ushell__header {
@@ -20,10 +38,13 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  min-height: 46px;
-  padding: env(safe-area-inset-top, 0px) 12px 0;
-  border-bottom: 1px solid var(--jg-border-subtle);
-  background: var(--jg-surface);
+  min-height: calc(46px + var(--safe-top));
+  padding: var(--safe-top) max(12px, var(--safe-right)) 0 max(12px, var(--safe-left));
+  border-bottom: 1px solid var(--jg-glass-border);
+  background: var(--jg-glass-bg);
+  -webkit-backdrop-filter: var(--jg-glass-blur);
+  backdrop-filter: var(--jg-glass-blur);
+  box-shadow: var(--jg-glass-specular);
   z-index: 20;
 }
 
@@ -2129,7 +2150,7 @@
 
 @media (max-width: 680px) {
   .jg-mh-mode-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -2137,6 +2158,8 @@
   display: flex;
   align-items: flex-start;
   gap: 12px;
+  min-width: 0;
+  max-width: 100%;
   text-align: left;
   padding: 16px 18px;
   border-radius: 18px;
@@ -2181,6 +2204,7 @@
 
 .jg-mh-mode-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -2227,7 +2251,7 @@
 
 @media (max-width: 680px) {
   .jg-mh-picker-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -2641,4 +2665,135 @@
   border-radius: var(--jg-radius-sm);
   background: var(--jg-surface-subtle);
   border: 1px solid var(--jg-glass-border);
+}
+
+/* --- M2.2 Liquid Glass Chrome, Adaptive Container Grid & Accessibility --- */
+.jg-ushell__sidebar {
+  background: var(--jg-glass-sidebar);
+  -webkit-backdrop-filter: var(--jg-glass-blur);
+  backdrop-filter: var(--jg-glass-blur);
+  border-right: 1px solid var(--jg-glass-border);
+  padding-top: var(--safe-top);
+  padding-left: var(--safe-left);
+  padding-bottom: var(--safe-bottom);
+}
+
+.jg-ushell .jg-composer {
+  background: var(--jg-glass-bg-strong);
+  -webkit-backdrop-filter: var(--jg-glass-blur);
+  backdrop-filter: var(--jg-glass-blur);
+  border-top: 1px solid var(--jg-glass-border);
+  padding-bottom: max(14px, var(--safe-bottom));
+  padding-inline: max(20px, var(--safe-left)) max(20px, var(--safe-right));
+}
+
+.jg-ushell__main {
+  background: var(--jg-bg);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+@container jg-shell (min-width: 1360px) {
+  .jg-ushell .jg-msg,
+  .jg-ushell .jg-chat-prose-column {
+    max-width: 76ch;
+  }
+}
+
+@container jg-shell (max-width: 679px) {
+  .jg-ushell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .jg-ushell__header {
+    grid-column: 1;
+  }
+  .jg-ushell__main {
+    grid-column: 1;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 500px) {
+  .jg-ushell__header {
+    min-height: calc(44px + var(--safe-top));
+    padding: max(4px, var(--safe-top)) max(10px, var(--safe-right)) 4px max(10px, var(--safe-left));
+  }
+  .jg-ushell .jg-composer {
+    padding-block: 8px max(8px, var(--safe-bottom));
+  }
+}
+
+@media (pointer: coarse) {
+  .jg-ushell :is(button, [role="tab"], [role="button"], .jg-ushell__icon-btn, .jg-ushell__rail-btn, .jg-ushell__row) {
+    min-width: 44px;
+    min-height: 44px;
+    touch-action: manipulation;
+  }
+}
+
+@media (horizontal-viewport-segments: 2) {
+  .jg-ushell {
+    grid-template-columns:
+      var(--jg-seg0-width, env(viewport-segment-width 0 0))
+      var(--jg-hinge-gap, calc(var(--jg-seg1-left, env(viewport-segment-left 1 0)) - var(--jg-seg0-width, env(viewport-segment-width 0 0))))
+      var(--jg-seg1-width, env(viewport-segment-width 1 0));
+  }
+  .jg-ushell__main {
+    grid-column: 1;
+  }
+  .jg-ushell__right {
+    grid-column: 3;
+    position: static;
+    width: auto;
+  }
+}
+
+@media (vertical-viewport-segments: 2) {
+  .jg-ushell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows:
+      var(--jg-seg0-height, env(viewport-segment-height 0 0))
+      var(--jg-hinge-gap, calc(var(--jg-seg1-top, env(viewport-segment-top 1 0)) - var(--jg-seg0-height, env(viewport-segment-height 0 0))))
+      var(--jg-seg1-height, env(viewport-segment-height 1 0));
+  }
+  .jg-ushell__right {
+    grid-column: 1;
+    grid-row: 1;
+    position: static;
+    width: auto;
+  }
+  .jg-ushell__main {
+    grid-column: 1;
+    grid-row: 3;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .jg-ushell__header,
+  .jg-ushell__sidebar,
+  .jg-ushell .jg-composer {
+    background: var(--jg-surface);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    border-color: var(--jg-border-strong);
+    box-shadow: var(--jg-shadow-sm);
+  }
+}
+
+:root[data-reduced-transparency="true"] .jg-ushell__header,
+:root[data-reduced-transparency="true"] .jg-ushell__sidebar,
+:root[data-reduced-transparency="true"] .jg-ushell .jg-composer {
+  background: var(--jg-surface);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border-color: var(--jg-border-strong);
+  box-shadow: var(--jg-shadow-sm);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .jg-ushell,
+  .jg-ushell * {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
 }

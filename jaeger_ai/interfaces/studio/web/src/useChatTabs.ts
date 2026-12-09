@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import type { ConversationSummary } from "./ConversationHistory";
+import { parseSafeJson } from "./ErrorBoundary";
 
 const KEY = "agent-chat-tabs";
 const CLOSED_KEY = "agent-chat-tabs-closed";
 export function useChatTabs(conversations: ConversationSummary[], selected: string | undefined, busy: boolean, select: (id: string) => unknown) {
   const [tabs, setTabs] = useState<string[]>(() => {
     try {
-      const saved = JSON.parse(localStorage.getItem(KEY) || "[]");
+      const saved = parseSafeJson<unknown>(localStorage.getItem(KEY) || "[]", []);
       return Array.isArray(saved) ? [...new Set(saved.filter((id): id is string => typeof id === "string"))] : [];
     } catch { return []; }
   });
@@ -43,7 +44,6 @@ export function useChatTabs(conversations: ConversationSummary[], selected: stri
       closeAllTabs();
       return;
     }
-    if (busy && id === selected) return;
     if (id === selected) {
       // Keep the active tab until the asynchronous switch succeeds. A failure
       // leaves it open, rather than removing it and immediately adding it back.

@@ -40,7 +40,7 @@ export function useFloatingInput() {
   const root = useRef<HTMLDivElement>(null),
     input = useRef<HTMLTextAreaElement>(null);
   const draftRef = useRef(draft),
-    session = useRef<string>(),
+    session = useRef<string | undefined>(undefined),
     sendingRef = useRef(false),
     sequence = useRef(0);
   draftRef.current = draft;

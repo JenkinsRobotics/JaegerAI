@@ -11,7 +11,7 @@ export function Panes({ id, panes }: { id: string; panes: Pane[] }) {
         ? Object.fromEntries(Object.entries(saved).filter((entry): entry is [string, number] => typeof entry[1] === "number" && Number.isFinite(entry[1]) && entry[1] > 0)) : {};
     } catch { return {}; }
   });
-  const row = useRef<HTMLDivElement>(null), release = useRef<() => void>();
+  const row = useRef<HTMLDivElement>(null), release = useRef<(() => void) | undefined>(undefined);
   useEffect(() => () => release.current?.(), []);
   const weight = (pane: Pane) => weights[pane.id] ?? 1;
   const total = panes.reduce((sum, pane) => sum + weight(pane), 0);

@@ -1,0 +1,382 @@
+"""Bot 1-on-1 DM threads, agent-to-agent session log, and dispatch chat actions."""
+
+from __future__ import annotations
+
+import re
+import time
+from typing import Any, Mapping
+
+from ..store import AGENT_SESSION_ID
+from ..visuals import extract_reply_visuals
+
+
+def append_agent_session(
+    rt: Any,
+    sender: str,
+    body: str,
+    *,
+    kind: str = "status",
+    meta: Mapping[str, Any] | None = None,
+) -> int | None:
+    """Record an internal agent-to-agent message inside `sess_jaeger_agents` (NEVER into Main Chat)."""
+    clean_body = str(body or "").strip()
+    if not clean_body:
+        return None
+    try:
+        rt.store.agent_session()
+        msg_id = rt.store.append_message(
+            AGENT_SESSION_ID,
+            "assistant",
+            f"[{sender}] {clean_body}",
+            metadata={"source": "agent_to_agent", "sender": sender, "kind": kind, **dict(meta or {})},
+        )
+        rt.global_bus.publish(
+            "agent_session.message",
+            {
+                "session_id": AGENT_SESSION_ID,
+                "message_id": msg_id,
+                "sender": sender,
+                "kind": kind,
+                "preview": clean_body[:240],
+            },
+        )
+        return msg_id
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def post_proactive_chat_briefing(rt: Any, headline: str, body: str, *, urgent: bool = False) -> bool:
+    """Route autonomous/subagent progress strictly to `sess_jaeger_agents`."""
+    rt._last_proactive_chat_at = time.time()
+    text = f"**{headline.strip()}**\n\n{body.strip()}"
+    msg_id = append_agent_session(
+        rt,
+        "autonomous_worker",
+        text,
+        kind="urgent_alert" if urgent else "progress",
+        meta={"headline": headline.strip()[:120], "urgent": urgent},
+    )
+    return msg_id is not None
+
+
+def ensure_bot_dm_session(rt: Any, bot_id: str) -> str:
+    clean = re.sub(r"[^a-zA-Z0-9._-]+", "_", str(bot_id or "").strip().lower()).strip("._-") or "worker"
+    sid = f"sess_bot_{clean}"
+    if rt.store.get_session(sid) is None:
+        bot = rt.bot_roster.get(clean)
+        label = bot.name if bot is not None else f"@{clean}"
+        try:
+            rt.store.create_session(
+                title=f"Direct Chat · {label}",
+                session_id=sid,
+                metadata={"kind": "bot_dm", "bot_id": clean, "internal": True},
+            )
+        except Exception:  # noqa: BLE001
+            if rt.store.get_session(sid) is None:
+                raise
+    return sid
+
+
+def append_bot_dm_message(
+    rt: Any,
+    bot_id: str,
+    role: str,
+    body: str,
+    *,
+    meta: Mapping[str, Any] | None = None,
+) -> int | None:
+    clean_body = str(body or "").strip()
+    if not clean_body:
+        return None
+    try:
+        clean_bot = re.sub(r"[^a-zA-Z0-9._-]+", "_", str(bot_id or "").strip().lower()).strip("._-") or "worker"
+        sid = ensure_bot_dm_session(rt, clean_bot)
+        resolved_role = "user" if role == "user" else "assistant"
+        msg_meta: dict[str, Any] = {"source": "bot_dm", "bot_id": clean_bot, **dict(meta or {})}
+        if resolved_role == "assistant":
+            existing_vis = msg_meta.get("visuals") if isinstance(msg_meta.get("visuals"), list) else None
+            media_items = msg_meta.get("media") if isinstance(msg_meta.get("media"), list) else None
+            reply_visuals = extract_reply_visuals(clean_body, media_items, existing_vis)
+            if reply_visuals:
+                msg_meta["visuals"] = reply_visuals
+        msg_id = rt.store.append_message(
+            sid,
+            resolved_role,
+            clean_body,
+            metadata=msg_meta,
+        )
+        dm_payload = {
+            "bot_id": clean_bot,
+            "session_id": sid,
+            "message_id": msg_id,
+            "role": role,
+            "preview": clean_body[:240],
+        }
+        rt.global_bus.publish("bot.dm", dm_payload)
+        try:
+            rt.hub.publish(sid, "bot.dm", dm_payload)
+        except Exception:  # noqa: BLE001
+            pass
+        return msg_id
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def list_bots_status(rt: Any) -> dict[str, Any]:
+    """Return all specialist bots with live presence, pending questions, and last DM preview."""
+    running_agents = [
+        a for a in rt.subagents.list_agents(include_completed=False, limit=40)
+        if a.get("status") == "running"
+    ]
+    all_assignments = rt.assignments.list_assignments(limit=60)
+    bot_colors = {
+        "coder": "#38bdf8",
+        "ops": "#f59e0b",
+        "researcher": "#a855f7",
+        "creator": "#ec4899",
+    }
+    bots_out: list[dict[str, Any]] = []
+    for bot in rt.bot_roster.list_bots(enabled_only=True):
+        live = next((a for a in running_agents if str(a.get("role") or "") == bot.bot_id), None)
+        bot_asgs = [a for a in all_assignments if a.assignee == bot.bot_id]
+        waiting = [a for a in bot_asgs if a.status == "needs_person"]
+        sid = f"sess_bot_{bot.bot_id}"
+        last_msg = None
+        msg_count = 0
+        if rt.store.get_session(sid) is not None:
+            msgs = rt.store.list_messages(sid, limit=200, latest=True)
+            msg_count = len(msgs)
+            if msgs:
+                last_msg = msgs[-1]
+        specialty_text = str(getattr(bot, "specialty", "") or "").strip()
+        if waiting:
+            presence = "waiting"
+            status_line = f"Waiting on you: {(waiting[0].question or waiting[0].title)[:90]}"
+        elif live is not None:
+            meta = rt._subagent_meta.get(str(live.get("agent_id") or "")) or {}
+            presence = "working"
+            status_line = str(meta.get("task") or live.get("title") or "Working…")[:90]
+        else:
+            presence = "idle"
+            status_line = (specialty_text or "Ready")[:90]
+        bots_out.append({
+            "bot_id": bot.bot_id,
+            "name": bot.name,
+            "role": specialty_text or bot.name,
+            "color": bot_colors.get(bot.bot_id, "#6366f1"),
+            "specialties": [p.strip() for p in re.split(r"[,;/]+", specialty_text) if p.strip()],
+            "presence": presence,
+            "status_line": status_line,
+            "running_agent_id": str(live.get("agent_id") or "") if live else "",
+            "pending_questions": [
+                {
+                    "assignment_id": w.assignment_id,
+                    "title": w.title,
+                    "question": w.question,
+                    "updated_at": w.updated_at,
+                }
+                for w in waiting[:5]
+            ],
+            "waiting_count": len(waiting),
+            "message_count": msg_count,
+            "last_message": str((last_msg or {}).get("content") or "")[:160],
+            "last_activity_at": float((last_msg or {}).get("created_at") or (bot_asgs[0].updated_at if bot_asgs else 0.0)),
+        })
+    return {"ok": True, "bots": bots_out, "count": len(bots_out)}
+
+
+def get_bot_messages(rt: Any, bot_id: str, *, limit: int = 80) -> dict[str, Any]:
+    """Return direct 1-on-1 DM thread and live assignment state for a specialist bot."""
+    bot = rt.bot_roster.get(bot_id)
+    if bot is None:
+        return {"ok": False, "error": f"Unknown bot '{bot_id}'"}
+    sid = ensure_bot_dm_session(rt, bot.bot_id)
+    messages = rt.store.list_messages(sid, limit=max(1, min(int(limit), 200)), latest=True)
+    seen_aids: set[str] = set()
+    records = []
+    for req_scope in (sid, "chief"):
+        for rec in rt.assignments.list_assignments(assignee=bot.bot_id, requester=req_scope, limit=40):
+            if rec.assignment_id not in seen_aids:
+                seen_aids.add(rec.assignment_id)
+                records.append(rec)
+    records.sort(key=lambda a: float(getattr(a, "updated_at", 0.0) or 0.0), reverse=True)
+    records = records[:40]
+    assignments = [a.to_dict() for a in records]
+    running = [a for a in records if a.status == "running"][:1]
+    live = None
+    if running:
+        target = running[0]
+        worker = rt.subagents.get_agent(target.agent_id)
+        if worker and worker["status"] == "running":
+            live = {**worker, "assignment_id": target.assignment_id}
+    bot_colors = {
+        "coder": "#38bdf8",
+        "ops": "#f59e0b",
+        "researcher": "#a855f7",
+        "creator": "#ec4899",
+    }
+    specialty_text = str(getattr(bot, "specialty", "") or "").strip()
+    return {
+        "ok": True,
+        "bot": {
+            "bot_id": bot.bot_id,
+            "name": bot.name,
+            "role": specialty_text or bot.name,
+            "color": bot_colors.get(bot.bot_id, "#6366f1"),
+            "specialties": [p.strip() for p in re.split(r"[,;/]+", specialty_text) if p.strip()],
+        },
+        "session_id": sid,
+        "messages": messages,
+        "assignments": assignments,
+        "running": live,
+    }
+
+
+def launch_dispatch_ready(rt: Any, bot_id: str, sid: str) -> dict[str, Any] | None:
+    from .assignment_coordinator import is_specialist_free, run_assignment_worker
+
+    with rt._dispatch_chat_lock:
+        if rt.governor.snapshot().get("estop_active") or not is_specialist_free(rt, bot_id):
+            return None
+        ready = rt.assignments.list_assignments(
+            status=("queued", "resume"), assignee=bot_id, requester=sid, ready_only=True, limit=1,
+        )
+        if not ready:
+            return None
+        try:
+            return run_assignment_worker(rt, ready[0].assignment_id)
+        except RuntimeError:
+            return None
+
+
+def dispatch_chat_action(rt: Any, bot_id: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+    action = str(payload.get("action") or "")
+    text = str(payload.get("message") or "").strip()
+    request_id = str(payload.get("request_id") or "")
+    target_id = str(payload.get("assignment_id") or "")
+    worker_id = str(payload.get("agent_id") or "")
+    sid = ensure_bot_dm_session(rt, bot_id)
+    mode = str(payload.get("mode") or "work")
+    if payload.get("session_id") != sid:
+        return {"ok": False, "error": "Dispatch conversation changed. Refresh before sending."}
+    if (action not in ("send", "queue", "steer", "resume", "stop", "status")
+            or not re.fullmatch(r"[A-Za-z0-9_-]{8,128}", request_id)
+            or mode not in ("work", "consult") or len(text) > 12000
+            or (not text and action != "stop")):
+        return {"ok": False, "error": "Invalid Dispatch action."}
+    prior = rt.store.find_dispatch_receipt(sid, request_id)
+    if prior:
+        fields = prior["metadata"]
+        if (fields.get("action"), fields.get("target"), prior["content"]) != (action, target_id, text or "Stop work"):
+            return {"ok": False, "error": "Request ID already used for a different Dispatch action."}
+        return {"ok": True, "action": action, "session_id": sid, "assignment_id": fields.get("assignment_id"), "deduped": True}
+    target = rt.assignments.get(target_id) if target_id else None
+    if action in ("queue", "resume", "steer", "stop") and (
+        not target or target.assignee != bot_id or target.requester != sid
+    ):
+        return {"ok": False, "error": "That assignment is not in this conversation."}
+    aid = target_id
+    if action in ("send", "queue"):
+        result = rt.assignments.enqueue(
+            assignee=bot_id, title=text.splitlines()[0][:140], brief=text, requester=sid, mode=mode,
+            dispatch_request_id=request_id, queue_after=target_id if action == "queue" else "",
+        )
+        if not result.get("ok"):
+            return result
+        aid = result["assignment"]["assignment_id"]
+    elif action == "resume":
+        answer = rt.assignments.answer_question(target_id, text, answered_by="owner")
+        if not answer.get("ok"):
+            return answer
+    elif action in ("steer", "stop"):
+        if target.status != "running" or not worker_id or target.agent_id != worker_id:
+            return {"ok": False, "error": "The selected worker is no longer running this assignment."}
+        if action == "steer":
+            def on_applied():
+                with rt._dispatch_chat_lock:
+                    append_bot_dm_message(rt, bot_id, "assistant", "Steer applied",
+                                          meta={"assignment_id": aid, "steer_request_id": request_id})
+            if not rt.subagents.steer_live(worker_id, text, on_applied=on_applied):
+                return {"ok": False, "error": "The worker finished before steering could be delivered."}
+        else:
+            if not rt.subagents.cancel(worker_id, reason="Stopped by owner"):
+                return {"ok": False, "error": "The worker already stopped."}
+            rt.assignments.cancel(aid, reason="Stopped by owner")
+    msg_id = append_bot_dm_message(
+        rt, bot_id, "user", text or "Stop work", meta={"dispatch_request_id": request_id,
+              "assignment_id": aid, "target": target_id, "action": action, "mode": mode},
+    )
+    if action == "steer":
+        append_bot_dm_message(rt, bot_id, "assistant", "Steer sent", meta={"assignment_id": aid})
+    elif action == "status":
+        jobs = rt.assignments.list_assignments(assignee=bot_id, requester=sid, limit=20)
+        current = next((j for j in jobs if j.status == "running"), None) or next(
+            (j for j in jobs if j.status in ("needs_person", "needs_input", "waiting")), None)
+        status = (f"{current.title} is {current.status.replace('_', ' ')}." if current else
+                  "No assignment is running in this conversation.")
+        queued = sum(j.status in ("queued", "resume") for j in jobs)
+        append_bot_dm_message(rt, bot_id, "assistant", status + (f" {queued} queued." if queued else ""),
+                              meta={"assignment_id": current.assignment_id if current else "", "status": "dispatch_status"})
+    elif action in ("send", "queue", "resume"):
+        launch_dispatch_ready(rt, bot_id, sid)
+    return {"ok": True, "action": action, "assignment_id": aid, "session_id": sid, "message_id": msg_id}
+
+
+def send_bot_dm(rt: Any, bot_id: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+    """Send a direct 1-on-1 message to a specialist bot."""
+    from .assignment_coordinator import coordinate_bots, run_assignment_worker
+
+    bot = rt.bot_roster.get(bot_id)
+    if bot is None:
+        return {"ok": False, "error": f"Unknown bot '{bot_id}'"}
+    if "action" in payload:
+        with rt._dispatch_chat_lock:
+            return dispatch_chat_action(rt, bot.bot_id, payload)
+    msg = str(payload.get("message") or "").strip()
+    if not msg:
+        return {"ok": False, "error": "message is required"}
+    mode = str(payload.get("mode") or "work").strip().lower()
+    explicit_aid = str(payload.get("assignment_id") or "").strip()
+    sid = ensure_bot_dm_session(rt, bot.bot_id)
+    user_msg_id = append_bot_dm_message(rt, bot.bot_id, "user", msg, meta={"mode": mode})
+
+    target_aid = explicit_aid
+    if not target_aid:
+        waiting = [
+            a for a in rt.assignments.list_assignments(limit=30)
+            if a.assignee == bot.bot_id and a.status in ("needs_input", "needs_person")
+        ]
+        if waiting:
+            target_aid = waiting[0].assignment_id
+    if target_aid:
+        ans = rt.assignments.answer_question(target_aid, msg, answered_by="owner")
+        if ans.get("ok"):
+            run_res = run_assignment_worker(rt, target_aid)
+            return {
+                "ok": True,
+                "bot_id": bot.bot_id,
+                "session_id": sid,
+                "message_id": user_msg_id,
+                "action": "answered_question",
+                "assignment_id": target_aid,
+                "dispatch": run_res,
+            }
+
+    dispatch = coordinate_bots(
+        rt,
+        bot_ids=[bot.bot_id],
+        message=msg,
+        reason=str(payload.get("title") or msg.splitlines()[0][:100]),
+        consult=(mode == "consult"),
+        rework=bool(payload.get("rework", False)),
+        record_request_in_dm=False,
+        requester=sid,
+    )
+    return {
+        "ok": bool(dispatch.get("ok", True)),
+        "bot_id": bot.bot_id,
+        "session_id": sid,
+        "message_id": user_msg_id,
+        "action": "dispatched",
+        "dispatch": dispatch,
+    }

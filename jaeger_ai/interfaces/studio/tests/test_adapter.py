@@ -237,6 +237,48 @@ def test_proxy_origins_are_explicit_and_cross_site_is_refused():
     assert refused({'Host': 'example.test', 'Sec-Fetch-Site': 'cross-site'}, 8798, origins)
 
 
+def test_failed_experience_initialization_returns_503_and_does_not_start_workers(monkeypatch):
+    from jaeger_ai.interfaces.nexus import faces, gateway, serve, shell
+    from jaeger_ai.interfaces.studio import live
+    from jaeger_ai.interfaces.studio.host import Handler
+
+    bridge, monitors, screen = Mock(), Mock(), Mock()
+    bridge.voice = None
+    bridge.start.return_value = bridge
+    monitors.start.return_value = monitors
+    screen.start.return_value = screen
+    screen.url = 'http://127.0.0.1:8900/'
+    constructor = Mock(side_effect=[TypeError('incompatible audio options'), screen])
+    monkeypatch.setattr(live, '_load_droid_support', lambda: None)
+    monkeypatch.setattr(gateway, 'Bridge', Mock(return_value=bridge))
+    monkeypatch.setattr(shell, 'Monitors', Mock(return_value=monitors))
+    monkeypatch.setattr(shell, 'Actions', Mock())
+    monkeypatch.setattr(shell, 'load', lambda: {})
+    monkeypatch.setattr(faces, 'faces', lambda: [])
+    monkeypatch.setattr(serve, 'SCREEN', serve.SCREEN)
+    monkeypatch.setattr(serve, 'Screen', constructor)
+
+    experience = live.LiveExperience(SimpleNamespace(url='http://127.0.0.1:33418'), no_voice=True)
+    proxy = SimpleNamespace(
+        _gateway_path=lambda: '/?view=logs',
+        trusted=lambda: True,
+        headers={},
+        path='/experience/?view=logs',
+        server=SimpleNamespace(live=experience),
+        reply=Mock(),
+    )
+    assert Handler._proxy(proxy, 'GET') is True
+    proxy.reply.assert_called_once_with(503, {'error': 'Live experience failed to start. Check the Studio service log.'})
+    assert experience.screen is None
+    bridge.start.assert_not_called()
+    monitors.start.assert_not_called()
+
+    assert experience.url() == 'http://127.0.0.1:8900'
+    bridge.start.assert_called_once()
+    monitors.start.assert_called_once()
+    screen.start.assert_called_once()
+
+
 def test_every_upstream_foundation_file_was_imported():
     root = Path(__file__).resolve().parents[1] / 'web'
     manifest = json.loads((root / 'upstream.json').read_text())

@@ -1,4 +1,4 @@
-import { expect, inventoryControls, selectAuditedOption, test } from './audit-fixture';
+import { expect, inventoryControls, openShellMenu, selectAuditedOption, test } from './audit-fixture';
 
 const widths = [390, 565, 1440];
 
@@ -162,7 +162,7 @@ for (const width of widths) {
       await page.goto('/#chat');
       await expect(files).toBeVisible();
     }
-    await page.getByRole('button', { name: 'Context', exact: true }).click();
+    await openShellMenu(page, 'Context');
     await page.getByRole('dialog', { name: 'Context', exact: true }).getByRole('button', { name: 'Tasks & helpers', exact: true }).click();
     await expect(page.locator('[data-studio-route]')).toHaveAttribute('data-studio-route', 'tasks');
     await info.attach('state-control-inventory', { body: JSON.stringify({ width, report }), contentType: 'application/json' });

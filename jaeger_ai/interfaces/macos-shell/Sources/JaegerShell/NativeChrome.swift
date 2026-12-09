@@ -8,9 +8,36 @@ import AppKit
 import JaegerShellCore
 import WebKit
 
+@available(macOS 26, *)
+private final class ChromeGlassBackdropView: NSGlassEffectView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+private final class ChromeVibrancyBackdropView: NSVisualEffectView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 enum NativeChrome {
     struct Metrics {
         let titlebarHeight: Double, trafficLightWidth: Double, bandHeight: Double, trafficLightReserve: Double
+    }
+
+    private static let backdropIdentifier = NSUserInterfaceItemIdentifier("jaeger.chrome.backdrop")
+
+    static func currentAccessibilityState() -> AccessibilityDisplayState {
+        let workspace = NSWorkspace.shared
+        let liquidGlassAvailable: Bool
+        if #available(macOS 26, *) {
+            liquidGlassAvailable = true
+        } else {
+            liquidGlassAvailable = false
+        }
+        return AccessibilityDisplayState(
+            reduceTransparency: workspace.accessibilityDisplayShouldReduceTransparency,
+            reduceMotion: workspace.accessibilityDisplayShouldReduceMotion,
+            highContrast: workspace.accessibilityDisplayShouldIncreaseContrast,
+            liquidGlassAvailable: liquidGlassAvailable
+        )
     }
 
     static func isDark(_ appearance: NSAppearance) -> Bool {
@@ -45,12 +72,49 @@ enum NativeChrome {
         applyAppearance(window, webView: webView)
         webView.autoresizingMask = [.width, .height]
         window.contentView = webView
+        applyMaterialChrome(to: window, webView: webView, state: currentAccessibilityState())
         layoutTrafficLights(window)
+    }
+
+    /// Installs or removes macOS 26+ Liquid Glass (`NSGlassEffectView`) or macOS 14–15 `NSVisualEffectView`
+    /// topbar chrome while strictly respecting `accessibilityDisplayShouldReduceTransparency` and keeping
+    /// the top band non-hit-testing so web controls continue receiving clicks directly.
+    static func applyMaterialChrome(to window: NSWindow, webView: WKWebView, state: AccessibilityDisplayState) {
+        if let existing = webView.subviews.first(where: { $0.identifier == backdropIdentifier }) {
+            existing.removeFromSuperview()
+        }
+        guard !state.reduceTransparency else { return }
+
+        let bounds = webView.bounds
+        let width = max(bounds.width, CGFloat(NativeChromeContract.minWidth))
+        let height = CGFloat(NativeChromeContract.bandHeight)
+        let frame = NSRect(x: 0, y: max(0, bounds.height - height), width: width, height: height)
+
+        if #available(macOS 26, *) {
+            let glass = ChromeGlassBackdropView(frame: frame)
+            glass.identifier = backdropIdentifier
+            glass.style = .regular
+            glass.cornerRadius = 0
+            glass.tintColor = nil
+            glass.autoresizingMask = [.width, .minYMargin]
+            webView.addSubview(glass, positioned: .below, relativeTo: nil)
+        } else {
+            let effect = ChromeVibrancyBackdropView(frame: frame)
+            effect.identifier = backdropIdentifier
+            effect.material = .titlebar
+            effect.blendingMode = .withinWindow
+            effect.state = .followsWindowActiveState
+            effect.autoresizingMask = [.width, .minYMargin]
+            webView.addSubview(effect, positioned: .below, relativeTo: nil)
+        }
     }
 
     /// WebKit stores underPageBackgroundColor resolved, so set it again for each appearance.
     static func applyAppearance(_ window: NSWindow, webView: WKWebView) {
-        webView.underPageBackgroundColor = color(NativeChromeContract.background(dark: isDark(window.effectiveAppearance)))
+        let dark = isDark(window.effectiveAppearance)
+        let color = color(NativeChromeContract.background(dark: dark))
+        webView.underPageBackgroundColor = color
+        window.backgroundColor = background
     }
 
     /// Frames of close / minimise / zoom in window coordinates, top-left origin.
@@ -96,11 +160,17 @@ enum NativeChrome {
                                     bandHeight: m.bandHeight, trafficLightReserve: m.trafficLightReserve)
     }
 
-    static func installUserScript(_ m: Metrics, in webView: WKWebView) {
+    static func installUserScript(_ m: Metrics, accessibility: AccessibilityDisplayState = currentAccessibilityState(), in webView: WKWebView) {
         webView.configuration.userContentController.addUserScript(
             WKUserScript(source: script(m), injectionTime: .atDocumentStart, forMainFrameOnly: true))
         webView.configuration.userContentController.addUserScript(
+            WKUserScript(source: AccessibilityBridge.script(accessibility), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        webView.configuration.userContentController.addUserScript(
             WKUserScript(source: modularHeaderCompatScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+    }
+
+    static func pushAccessibility(_ state: AccessibilityDisplayState, to webView: WKWebView) {
+        webView.evaluateJavaScript(AccessibilityBridge.script(state), completionHandler: nil)
     }
 
     /// Reserves left padding for native macOS traffic lights and marks the modular Studio header

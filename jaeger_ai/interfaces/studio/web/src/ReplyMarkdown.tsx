@@ -1,7 +1,8 @@
 // Adapted from JaegerAI Nexus 822a3437; Apache-2.0. No raw model HTML is executed.
-import { createElement, Fragment, memo, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
-import { createMarkdownStream } from './vendor/patchmark/stream';
-import type { BlockKind, InlineNode } from './vendor/patchmark/types';
+import { createElement, Fragment, memo, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ErrorBoundary, parseSafeUrl } from './ErrorBoundary';
+import { PatchmarkStream } from './vendor/patchmark/stream';
+import type { BlockKind, InlineNode, MarkdownBlock as PatchmarkBlock } from './vendor/patchmark/types';
 
 export type ReplyVisual = {
   kind: 'mermaid' | 'artifact' | 'chart' | 'table';
@@ -57,7 +58,17 @@ function MermaidDiagram({ source, streaming, title, caption }: { source: string;
   }, [source, streaming, reactId]);
 
   return (
-    <figure className="reply-mermaid" style={{ margin: '10px 0', padding: 12, borderRadius: 10, border: '1px solid rgba(255,255,255,0.1)', background: 'rgba(10,14,22,0.72)' }}>
+    <figure
+      className="reply-mermaid"
+      style={{
+        margin: '10px 0',
+        padding: 12,
+        minHeight: 140,
+        borderRadius: 10,
+        border: '1px solid rgba(255,255,255,0.1)',
+        background: 'rgba(10,14,22,0.72)',
+      }}
+    >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8, fontSize: 12, opacity: 0.78 }}>
         <strong>{title || (streaming ? 'Building diagram…' : 'Diagram')}</strong>
         {!streaming && svg ? (
@@ -90,11 +101,9 @@ function AuthorizedMediaPreview({ href, alt }: { href: string; alt: string }) {
   return <img src={safe} alt={alt} loading="lazy" style={{ maxWidth: '100%', maxHeight: 360, borderRadius: 8 }} onError={() => setFailed(true)} />;
 }
 
-function webLink(href: string) {
-  try {
-    const url = new URL(href);
-    if ((url.protocol === 'http:' || url.protocol === 'https:') && !url.username && !url.password) return url.href;
-  } catch { /* An incomplete or non-web link stays plain text. */ }
+function webLink(href: string): string | undefined {
+  const url = parseSafeUrl(href, { allowedProtocols: ['http:', 'https:'] });
+  return url ? url.href : undefined;
 }
 
 function inlines(nodes: InlineNode[]): ReactNode {
@@ -126,8 +135,18 @@ function block(node: BlockKind, streaming: boolean): ReactNode {
   switch (node.type) {
     case 'paragraph': return <p>{inlines(node.inlines)}</p>;
     case 'heading': return createElement(`h${node.level}`, undefined, inlines(node.inlines));
-    case 'mermaid': return <MermaidDiagram source={node.source} streaming={streaming} />;
-    case 'code': case 'math': return <pre><code>{node.source}</code></pre>;
+    case 'mermaid':
+      if (!node.complete && !node.source.trim()) return null;
+      return (
+        <ErrorBoundary label="Diagram" resetKeys={[node.source]}>
+          <MermaidDiagram source={node.source} streaming={streaming && !node.complete} />
+        </ErrorBoundary>
+      );
+    case 'code':
+      if (!node.complete && !node.source.trim()) return null;
+      return <pre data-complete={node.complete ? 'true' : 'false'}><code>{node.source}</code></pre>;
+    case 'math':
+      return <pre><code>{node.source}</code></pre>;
     case 'group': return blocks(node.blocks, streaming);
     case 'blockquote': return <blockquote>{blocks(node.blocks, streaming)}</blockquote>;
     case 'html_block': return <pre>{node.raw}</pre>;
@@ -146,8 +165,66 @@ function block(node: BlockKind, streaming: boolean): ReactNode {
   }
 }
 
-// Keep the streaming parser without injecting untrusted model HTML.
-export const ReplyMarkdown = memo(function ReplyMarkdown({ text, streaming }: { text: string; streaming: boolean }) {
-  const frame = useMemo(() => createMarkdownStream({ heal: streaming }).update(text, { streaming }), [text, streaming]);
-  return <div className="reply-markdown">{frame.blocks.map(item => <Fragment key={item.id}>{block(item.kind, streaming)}</Fragment>)}</div>;
+const MarkdownBlock = memo(function MarkdownBlock({ item, streaming }: { item: PatchmarkBlock; streaming: boolean }) {
+  return <Fragment>{block(item.kind, streaming)}</Fragment>;
+});
+
+interface StreamEntry {
+  key: string;
+  stream: PatchmarkStream;
+  lastText: string;
+  lastStreaming: boolean;
+  blocks: ReadonlyArray<PatchmarkBlock>;
+}
+
+// Persist PatchmarkStream per (messageKey, resetEpoch) and memoize settled blocks without injecting untrusted HTML.
+export const ReplyMarkdown = memo(function ReplyMarkdown({
+  text,
+  streaming,
+  messageKey = 'default',
+  resetEpoch = 0,
+}: {
+  text: string;
+  streaming: boolean;
+  messageKey?: string;
+  resetEpoch?: number;
+}) {
+  const entryRef = useRef<StreamEntry | null>(null);
+  const scopeKey = `${messageKey}:${resetEpoch}`;
+  const normalized = text || '';
+
+  const renderedBlocks = useMemo(() => {
+    let entry = entryRef.current;
+    if (!entry || entry.key !== scopeKey) {
+      entry = {
+        key: scopeKey,
+        stream: new PatchmarkStream({ heal: true, holdPendingMarkers: true }),
+        lastText: '',
+        lastStreaming: true,
+        blocks: [],
+      };
+      entryRef.current = entry;
+    } else if (entry.lastText === normalized && entry.lastStreaming === streaming) {
+      return entry.blocks;
+    }
+
+    const frame = entry.stream.update(normalized, { streaming });
+    const snapshot = frame.blocks.slice();
+    entry.lastText = normalized;
+    entry.lastStreaming = streaming;
+    entry.blocks = snapshot;
+    return snapshot;
+  }, [normalized, streaming, scopeKey]);
+
+  return (
+    <div className="reply-markdown" data-streaming={streaming ? 'true' : 'false'}>
+      {renderedBlocks.map(item =>
+        item.status === 'settled' ? (
+          <MarkdownBlock key={item.id} item={item} streaming={false} />
+        ) : (
+          <MarkdownBlock key={item.id} item={item} streaming={streaming} />
+        ),
+      )}
+    </div>
+  );
 });

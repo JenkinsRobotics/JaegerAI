@@ -1,4 +1,4 @@
-import { expect, inventoryControls, selectAuditedOption, test } from './audit-fixture';
+import { confirmAuditedSelection, expect, inventoryControls, selectAuditedOption, test } from './audit-fixture';
 
 for (const route of ['board', 'config-board']) for (const width of [390, 565, 1440]) {
   test(`Work board creates, edits and removes a fixture card on ${route} at ${width}px`, async ({ page }, info) => {
@@ -22,7 +22,9 @@ for (const route of ['board', 'config-board']) for (const width of [390, 565, 14
       await editor.getByLabel('Card title').fill(title);
       await editor.getByLabel('Instructions').fill('Confirm the synthetic checklist.');
       await selectAuditedOption(editor.getByLabel('Priority'), 'high');
-      await editor.getByLabel('Due date').fill('2099-01-20');
+      const due = editor.getByLabel('Due date');
+      await due.fill('2099-01-20');
+      await confirmAuditedSelection(due, '2099-01-20');
       await selectAuditedOption(editor.getByLabel('Linked goal'), '');
       await editor.getByLabel('Progress notes').fill('Synthetic receipt notes.');
       await editor.getByLabel('Tags').fill('audit, fixture');
@@ -47,6 +49,7 @@ for (const route of ['board', 'config-board']) for (const width of [390, 565, 14
       report.push({ route, frame: '/', state: 'Work board card selected', controls: await inventoryControls(details) });
       const edit = details.getByRole('button', { name: 'Edit card' });
       await edit.click();
+      await expect(editor.getByLabel('Due date')).toHaveValue('2099-01-20');
       await expect(editor.getByLabel('Tags')).toHaveValue('audit, fixture');
       await editor.getByLabel('Progress notes').fill('Unsaved notes');
       await editor.getByRole('button', { name: 'Cancel', exact: true }).click();

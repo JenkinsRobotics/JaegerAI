@@ -186,7 +186,16 @@ export function ToolsPage({ baseUrl }: { baseUrl: string }) {
     <div className="jg-content jg-workspace-page jg-tools-page">
       <header className="jg-tools-heading">
         <h1>Tools</h1>
-        <a href="#tool-editor-heading" className="jg-btn">Open source editor</a>
+        <a
+          href="#tool-editor-heading"
+          className="jg-btn"
+          onClick={(e) => {
+            e.preventDefault();
+            document.getElementById("tool-editor-heading")?.scrollIntoView({ block: "start" });
+          }}
+        >
+          Open source editor
+        </a>
       </header>
       <div className="jg-tools-controls">
         <label>Search tools and commands

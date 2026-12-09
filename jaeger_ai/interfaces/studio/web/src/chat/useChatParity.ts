@@ -1,22 +1,31 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 
 type Checkpoint = { id: string; message_id: number; title: string; summary: string; pinned: boolean; project: string };
+const EMPTY_CHECKPOINTS: Checkpoint[] = [];
+
 export function useCheckpoints(session: string | undefined, lastTurn: number | undefined, enabled: boolean, onError: (error: string) => void) {
   const [version, refresh] = useState(0);
-  const [data, setData] = useState<{ session?: string; checkpoints: Checkpoint[] }>({ checkpoints: [] });
+  const [data, setData] = useState<{ session?: string; checkpoints: Checkpoint[] }>({ checkpoints: EMPTY_CHECKPOINTS });
   const [busy, setBusy] = useState(false);
-  const lastSeen = useRef<{ session: string; turn: number }>();
-  const current = data.session === session ? data.checkpoints : [];
+  const lastSeen = useRef<{ session: string; turn: number } | undefined>(undefined);
+  const current = useMemo(
+    () => (data.session === session ? data.checkpoints : EMPTY_CHECKPOINTS),
+    [data.session, data.checkpoints, session],
+  );
+  const stateRef = useRef({ busy, current, onError });
+  stateRef.current = { busy, current, onError };
+
   useEffect(() => {
     if (!enabled || !session || !lastTurn) return;
-    let current = true;
+    let active = true;
     void api<{ checkpoints: Checkpoint[] }>("/api/chat/checkpoints", { session }).then(
-      (result) => { if (current) setData({ session, checkpoints: result.checkpoints }); },
+      (result) => { if (active) setData({ session, checkpoints: result.checkpoints }); },
       () => undefined,
     );
-    return () => { current = false; };
+    return () => { active = false; };
   }, [session, lastTurn, enabled, version]);
+
   useEffect(() => {
     if (!enabled || !session || !lastTurn) return;
     if (lastSeen.current?.session !== session) {
@@ -26,6 +35,7 @@ export function useCheckpoints(session: string | undefined, lastTurn: number | u
     if (lastSeen.current.turn === lastTurn) return;
     const timer = window.setTimeout(() => {
       lastSeen.current = { session, turn: lastTurn };
+      if (typeof document !== "undefined" && document.hidden) return;
       void api("/api/chat/checkpoints", { session, action: "refresh" }).then(
         () => refresh(n => n + 1), () => undefined,
       );
@@ -33,16 +43,25 @@ export function useCheckpoints(session: string | undefined, lastTurn: number | u
     return () => window.clearTimeout(timer);
   }, [session, lastTurn, enabled]);
 
-  async function change(action: "pin" | "refresh", message_id?: number) {
-    if (!session || busy) return;
+  const change = useCallback(async (action: "pin" | "refresh", message_id?: number) => {
+    if (!session || stateRef.current.busy) return;
     setBusy(true);
     try {
-      await api("/api/chat/checkpoints", { session, action, message_id, pinned: !current.some(c => c.message_id === message_id && c.pinned) });
+      await api("/api/chat/checkpoints", {
+        session,
+        action,
+        message_id,
+        pinned: !stateRef.current.current.some(c => c.message_id === message_id && c.pinned),
+      });
       refresh(n => n + 1);
-    } catch (error) { onError(String(error)); }
-    finally { setBusy(false); }
-  }
-  return { current, busy, change };
+    } catch (error) {
+      stateRef.current.onError(String(error));
+    } finally {
+      setBusy(false);
+    }
+  }, [session]);
+
+  return useMemo(() => ({ current, busy, change }), [current, busy, change]);
 }
 
 export function useNextPrompt(session: string | undefined, reply: string, ready: boolean, enabled: boolean) {
@@ -51,6 +70,7 @@ export function useNextPrompt(session: string | undefined, reply: string, ready:
     if (!enabled || !ready || !session || !reply) return;
     let active = true;
     const timer = window.setTimeout(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
       void api<{ responses?: { ok: boolean; content?: string }[] }>("/api/chat/suggest", { reply: reply.slice(-1600) }).then(result => {
         const response = result.responses?.[0], text = response?.content?.trim();
         if (active && response?.ok && text && text.length <= 240) setHint({ session, reply, text });

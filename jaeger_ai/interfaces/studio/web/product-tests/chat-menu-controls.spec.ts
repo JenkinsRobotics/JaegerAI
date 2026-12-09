@@ -1,5 +1,5 @@
 import type { Locator } from '@playwright/test';
-import { expect, inventoryControls, test } from './audit-fixture';
+import { expect, inventoryControls, openShellMenu, test } from './audit-fixture';
 
 for (const route of ['chat', 'config-chat']) for (const width of [390, 565, 1440]) {
   test(`closing the final focus tab leaves a clean Dispatcher reopen on ${route} at ${width}px`, async ({ page }, info) => {
@@ -123,7 +123,7 @@ for (const width of [390, 565, 1440]) {
     await expect(editor).toBeEditable();
     const original = await active.getAttribute('data-chat-session');
     await editor.fill('Leave this fixture draft in the original chat');
-    await page.getByRole('button', { name: 'Context', exact: true }).click();
+    await openShellMenu(page, 'Context');
     const context = page.getByRole('dialog', { name: 'Context', exact: true });
     const report = [{ route: 'chat', frame: '/', state: 'dialog: Context', controls: await inventoryControls(context) }];
     await context.getByRole('button', { name: 'New chat (empty context)', exact: true }).click();
@@ -279,5 +279,44 @@ for (const route of ['chat', 'config-chat']) for (const width of [390, 565, 1440
     await models.getByRole('button', { name: 'Providers, routing & model settings' }).click();
     await expect(page.locator('[data-studio-route]')).toHaveAttribute('data-studio-route', 'models');
     await info.attach('state-control-inventory', { body: JSON.stringify({ width, report }), contentType: 'application/json' });
+  });
+}
+
+for (const width of [390, 565, 1440]) {
+  test(`Chat opens permissions and model menus with no selected model at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.addInitScript(() => localStorage.setItem('jaeger.onboarding.dismissed', '1'));
+    const settings = await (await page.request.get('/api/settings')).json();
+    Object.assign(settings.agent, { tools_enabled: true, read_only_tools: false, disabled_tools: [] });
+    const conversation = await (await page.request.get('/api/conversation')).json();
+    const state = { ...conversation.state, product: '', provider: '', model: '', status: 'ready', ready: true };
+    await page.route('**/api/settings', route => route.fulfill({ json: settings }));
+    await page.route('**/api/state', route => route.fulfill({ json: state }));
+    await page.route('**/api/conversation*', route => route.fulfill({ json: { ...conversation, state } }));
+    await page.route('**/api/models', route => route.fulfill({ json: [] }));
+    const writes: unknown[] = [];
+    await page.route('**/api/chat/settings', route => {
+      writes.push(route.request().postDataJSON());
+      return route.abort();
+    });
+    await page.goto('/#chat');
+    await expect(page.locator('[data-chat-session]')).toHaveAttribute('data-chat-session', state.session);
+    const editor = page.getByRole('combobox', { name: 'Message the agent' });
+    await editor.fill('Leave the fixture draft intact');
+    const permissions = page.getByRole('button', { name: 'Agent access: Full access', exact: true });
+    await permissions.click();
+    const access = page.getByRole('dialog', { name: 'Chat permissions' });
+    await expect(access.getByRole('button', { name: /^Full access/ })).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('Escape');
+    await expect(access).toBeHidden();
+
+    const models = page.getByRole('button', { name: 'Choose model — Choose chat model', exact: true });
+    await models.click();
+    const picker = page.getByRole('dialog', { name: 'Chat model' });
+    await expect(picker.getByRole('textbox', { name: 'Search models' })).toBeEditable();
+    await page.keyboard.press('Escape');
+    await expect(picker).toBeHidden();
+    await expect(editor).toHaveValue('Leave the fixture draft intact');
+    expect(writes).toEqual([]);
   });
 }

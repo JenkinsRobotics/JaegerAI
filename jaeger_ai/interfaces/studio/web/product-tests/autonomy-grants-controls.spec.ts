@@ -1,4 +1,4 @@
-import { expect, selectAuditedOption, test } from './audit-fixture';
+import { expect, nativeFeature, selectAuditedOption, test } from './audit-fixture';
 
 test('Helpers uses the Gateway engine receipt before the next cognition refresh', async ({ page, baseURL }) => {
   await page.setViewportSize({ width: 565, height: 900 });
@@ -21,7 +21,8 @@ test('Helpers uses the Gateway engine receipt before the next cognition refresh'
   });
   try {
     await page.goto('/#helpers');
-    const work = page.frameLocator('.ai-feature iframe').locator('.work-view');
+    await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+    const work = nativeFeature(page).locator('.work-view');
     const before = work.getByRole('button', { name: enabled ? 'Pause Engine' : 'Resume Engine', exact: true });
     const after = work.getByRole('button', { name: enabled ? 'Resume Engine' : 'Pause Engine', exact: true });
     const receipt = page.waitForResponse(response => response.url().endsWith(endpoint) && response.request().method() === 'POST');
@@ -57,7 +58,8 @@ test('disabling and enabling an existing grant preserves its spending cap and ex
   try {
     await page.setViewportSize({ width: 565, height: 900 });
     await page.goto('/#ai-assignments');
-    const frame = page.frameLocator('.ai-feature iframe');
+    await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+    const frame = nativeFeature(page);
     await frame.getByRole('tab', { name: /Autonomy & Grants/ }).click();
     const grants = frame.getByRole('region', { name: /^Standing Grants/ });
     const row = grants.locator('.work-proposal').filter({ hasText: bounded.description });
@@ -106,7 +108,8 @@ test('autonomy controls apply cadence, manual actions and proposal decisions in 
   });
   await page.setViewportSize({ width: 390, height: 900 });
   await page.goto('/#ai-assignments');
-  const frame = page.frameLocator('.ai-feature iframe');
+  await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+  const frame = nativeFeature(page);
   await frame.getByRole('tab', { name: /Autonomy & Grants/ }).click();
   const cadence = frame.getByRole('region', { name: 'Autonomy & Fair-Share Cadence' });
   for (const [label, next] of [

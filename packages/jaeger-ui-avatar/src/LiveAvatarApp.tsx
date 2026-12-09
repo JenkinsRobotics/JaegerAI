@@ -1,20 +1,26 @@
 /**
  * Living Avatar stage embed (ported cleanly from origin/jaeger-avatar).
  *
- * Probes the optional sibling JaegerAvatar app (default http://127.0.0.1:8791,
- * overridable via localStorage["jaeger.avatar.app.url"]). Inert under Vitest.
+ * Probes the optional sibling JaegerAvatar app ONLY when explicitly configured
+ * via localStorage["jaeger.avatar.app.url"] or when running on port 8791.
+ * Inert under Vitest and when document.hidden is true.
  */
 import { useEffect, useState } from "react";
 
 const STORAGE_KEY = "jaeger.avatar.app.url";
 const DEFAULT_URL = "http://127.0.0.1:8791";
 
-export const avatarAppUrl = (): string => {
+function configuredAvatarUrl(): string | null {
   try {
-    return (localStorage.getItem(STORAGE_KEY) || DEFAULT_URL).replace(/\/+$/, "");
+    const val = localStorage.getItem(STORAGE_KEY)?.trim();
+    return val ? val.replace(/\/+$/, "") : null;
   } catch {
-    return DEFAULT_URL;
+    return null;
   }
+}
+
+export const avatarAppUrl = (): string => {
+  return configuredAvatarUrl() || DEFAULT_URL;
 };
 
 const IS_TEST =
@@ -25,26 +31,42 @@ export function useAvatarApp(pollMs = 30000): boolean {
   const [up, setUp] = useState(false);
   useEffect(() => {
     if (IS_TEST) return;
+    const explicitUrl = configuredAvatarUrl();
+    const isSiblingHost = typeof location !== "undefined" && location.port === "8791";
+    if (!explicitUrl && !isSiblingHost) return;
+    const targetUrl = explicitUrl || DEFAULT_URL;
+
     let active = true;
+    let currentCtrl: AbortController | null = null;
     const probe = () => {
+      if (document.hidden || !active) return;
+      currentCtrl?.abort();
+      const ctrl = new AbortController();
+      currentCtrl = ctrl;
       try {
-        fetch(`${avatarAppUrl()}/health`, { mode: "no-cors" }).then(
+        fetch(`${targetUrl}/health`, { mode: "no-cors", signal: ctrl.signal }).then(
           () => {
-            if (active) setUp(true);
+            if (active && !ctrl.signal.aborted) setUp(true);
           },
           () => {
-            if (active) setUp(false);
+            if (active && !ctrl.signal.aborted) setUp(false);
           },
         );
       } catch {
         if (active) setUp(false);
       }
     };
+    const onVisibility = () => {
+      if (!document.hidden) probe();
+    };
     probe();
     const timer = window.setInterval(probe, pollMs);
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       active = false;
+      currentCtrl?.abort();
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [pollMs]);
   return up;

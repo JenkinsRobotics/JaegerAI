@@ -1,4 +1,59 @@
-import { expect, inventoryControls, selectAuditedOption, test } from './audit-fixture';
+import { expect, inventoryControls, nativeFeature, selectAuditedOption, test } from './audit-fixture';
+
+for (const width of [390, 565, 1440]) {
+  test(`Assignments preserves the workspace when a Gateway poll is incomplete at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.addInitScript(() => localStorage.setItem('jaeger.onboarding.dismissed', '1'));
+    let healthy = true;
+    const plan = {
+      id: 'fixture-plan', title: 'Last confirmed fixture plan', reason: 'Fixture plan for recovery',
+      state: 'suggested', source: { kind: 'requested' }, item_states: {}, item_ids: [], items: [],
+    };
+    const invalidPlans = width === 390 ? {} : width === 565 ? { plans: [null] } : {
+      plans: [{ ...plan, items: [{ key: 'incomplete', completion: {} }] }],
+    };
+    const malformedPolls = new Set<string>();
+    await page.route(/\/v1\/(?:autonomy\/board\/plans|memory\/goals|workflows)$/, route => {
+      const path = new URL(route.request().url()).pathname.split('/').at(-1)!;
+      if (!healthy) {
+        malformedPolls.add(path);
+        return route.fulfill({ json: { ok: true, ...(path === 'plans' ? invalidPlans : {}) } });
+      }
+      return route.fulfill({ json: { ok: true, [path]: path === 'plans' ? [plan] : [] } });
+    });
+    await page.route('**/v1/sessions/*/jobs', route => route.fulfill({ json: { ok: true, jobs: [] } }));
+
+    const pageErrors: string[] = [];
+    page.on('pageerror', error => pageErrors.push(error.message));
+    await page.goto('/#ai-assignments');
+    await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+    const frame = nativeFeature(page);
+    const previous = frame.getByText(plan.title, { exact: true });
+    await expect(previous).toBeVisible();
+    healthy = false;
+    await expect.poll(() => [...malformedPolls].sort()).toEqual(['goals', 'plans', 'workflows']);
+    const notice = frame.getByRole('status').filter({ hasText: 'Work plans' });
+    await expect(notice).toContainText('unavailable', { timeout: 2500 });
+    await expect(notice).toContainText('Goals');
+    await expect(notice).toContainText('Workflows');
+    await expect(previous).toBeVisible();
+
+    const tabs = frame.getByRole('tablist', { name: 'Work sections' });
+    await tabs.getByRole('tab', { name: 'Jobs & Review' }).click();
+    const project = frame.getByRole('textbox', { name: 'Project', exact: true });
+    await project.fill('Unsent recovery fixture');
+    await frame.getByRole('textbox', { name: 'Sources in scope' }).fill('Synthetic notes');
+    await expect(frame.getByRole('button', { name: 'Queue job', exact: true })).toBeEnabled();
+    healthy = true;
+    plan.title = 'Recovered fixture plan';
+    await notice.getByRole('button', { name: 'Refresh' }).click();
+    await expect(notice).toBeHidden();
+    await expect(project).toHaveValue('Unsent recovery fixture');
+    await tabs.getByRole('tab', { name: 'Mission Control' }).click();
+    await expect(frame.getByText(plan.title, { exact: true })).toBeVisible();
+    expect(pageErrors).toEqual([]);
+  });
+}
 
 for (const target of ['helpers', 'ai-assignments']) for (const width of [390, 565, 1440]) {
   test(`${target} queues project jobs in Dispatcher Main Chat at ${width}px`, async ({ page }, info) => {
@@ -23,7 +78,8 @@ for (const target of ['helpers', 'ai-assignments']) for (const width of [390, 56
       return route.fulfill({ json: { ok: true, job } });
     });
     await page.goto('/#' + target);
-    const frame = page.frameLocator('.ai-feature iframe');
+    await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+    const frame = nativeFeature(page);
     await frame.getByRole('tab', { name: /Jobs & Review/ }).click();
     const jobs = frame.getByRole('region', { name: 'Background Project Work' });
     const queue = jobs.getByRole('button', { name: 'Queue job' });
@@ -85,7 +141,8 @@ test('Assignments queues, answers, stops and reopens the intended task without d
   });
   await page.setViewportSize({ width: 565, height: 900 });
   await page.goto('/#ai-assignments');
-  const frame = page.frameLocator('.ai-feature iframe');
+  await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+  const frame = nativeFeature(page);
   const board = frame.getByRole('region', { name: /Specialist Team & Live Task Queue/ });
   const row = board.locator('.work-queue-row').filter({ hasText: item.title });
   await expect(row.getByText(item.question)).toBeVisible();
@@ -170,7 +227,8 @@ for (const target of ['helpers', 'ai-assignments']) for (const width of [390, 56
     });
     await page.goto(`/#${target}`);
     await expect(page.locator('[data-studio-route]')).toHaveAttribute('data-studio-route', target);
-    const frame = page.frameLocator('.ai-feature iframe');
+    await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+    const frame = nativeFeature(page);
     const view = frame.locator('.work-view');
     const sections = view.getByRole('tablist', { name: 'Work sections' });
     const mission = sections.getByRole('tab', { name: 'Mission Control' });

@@ -3,12 +3,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { ChatControls, type ChatMenu } from "./ChatControls";
+import { ErrorBoundary, parseSafeJson } from "./ErrorBoundary";
 import type { Conversation, Settings, State, Turn } from "./types";
 import { useCommands } from "./commands/useCommands";
 import { parseCommand, messageText } from "./commands/catalog";
 import { subscribeStudioEvents } from "./sharedEvents";
 import { useCommandCompletion } from "./commands/Completion";
 import { CommandResult } from "./commands/CommandResult";
+import { useStickToBottom } from "./useStickToBottom";
 import "./rich-tui.css";
 
 export function RichTUI() {
@@ -39,7 +41,7 @@ export function RichTUI() {
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false),
     readSequence = useRef(0);
-  const end = useRef<HTMLDivElement>(null);
+  const stick = useStickToBottom({ thresholdPx: 24, initialPinned: true });
   const refresh = useCallback(async () => {
     const sequence = ++readSequence.current;
     const value = await api<Conversation>("/api/conversation");
@@ -85,9 +87,13 @@ export function RichTUI() {
       .then(setBanner);
     const load = () => refresh().catch((e) => setMessage(String(e)));
     void load();
-    const timer = setInterval(load, 2000);
+    const timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      load();
+    }, 2000);
     const unsubEvents = subscribeStudioEvents((e) => {
-      const item = JSON.parse(e.data);
+      const item = parseSafeJson<Record<string, any>>(e.data);
+      if (!item) return;
       if (item.session && item.session !== sessionRef.current) {
         void load();
         return;
@@ -112,8 +118,8 @@ export function RichTUI() {
     };
   }, [refresh]);
   useEffect(() => {
-    end.current?.scrollIntoView({ block: "end" });
-  }, [turns.length, delta]);
+    stick.notifyContentAppended();
+  }, [turns.length, delta, stick.notifyContentAppended]);
   async function send() {
     const text = draft.trim();
     if (!text) return;
@@ -147,23 +153,35 @@ export function RichTUI() {
         jros · {state.robot_name} · {state.model || "local"}
         <span>Rich TUI</span>
       </header>
-      <main aria-label="Rich TUI transcript">
-        <pre className="rich-banner">{banner}</pre>
-        <p className="rich-tagline">
-          ✦ real-world local agentic agent framework ✦
-        </p>
-        {turns
-          .filter((t) => t.id > commands.hiddenBefore)
-          .map((t) => (
-            <section key={t.id}>
-              <p className="rich-user">❯ {t.user}</p>
-              <pre>{t.error || t.answer}</pre>
-              {t.outcome !== "completed" && <small>{t.outcome}</small>}
-            </section>
-          ))}
-        {delta && <pre aria-live="polite">{delta}</pre>}
-        {message && <p role="status">{message}</p>}
-        <div ref={end} />
+      <main ref={stick.scrollRef} aria-label="Rich TUI transcript">
+        <div ref={stick.contentRef}>
+          <pre className="rich-banner">{banner}</pre>
+          <p className="rich-tagline">
+            ✦ real-world local agentic agent framework ✦
+          </p>
+          <ErrorBoundary label="Rich TUI transcript">
+            {turns
+              .filter((t) => t.id > commands.hiddenBefore)
+              .map((t) => (
+                <section key={t.id}>
+                  <p className="rich-user">❯ {t.user}</p>
+                  <pre>{t.error || t.answer}</pre>
+                  {t.outcome !== "completed" && <small>{t.outcome}</small>}
+                </section>
+              ))}
+            {delta && <pre aria-live="polite">{delta}</pre>}
+            {message && <p role="status">{message}</p>}
+          </ErrorBoundary>
+        </div>
+        {stick.showJumpButton && (
+          <button
+            type="button"
+            className="jump-to-latest"
+            onClick={() => stick.scrollToBottom()}
+          >
+            Jump to latest
+          </button>
+        )}
       </main>
       <CommandResult
         result={commands.result}

@@ -1,0 +1,259 @@
+"""Modular aiohttp route registrations for Feed, YouTube Studio, Workflows, and Business initiatives."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any, Callable
+
+from aiohttp import web
+from jaeger_youtube import export_episode_to_otio, plan_phased_research, probe_youtube_toolchain
+
+
+def register_feed_youtube_routes(
+    app: web.Application,
+    *,
+    feed_store: Any = None,
+    youtube_store: Any = None,
+    models_provider: Callable[[], dict[str, Any]] | None = None,
+    workflows_engine: Any = None,
+    dry_run_simulator: Any = None,
+    business_store: Any = None,
+) -> None:
+    """Register `/v1/feed*`, `/v1/youtube*`, `/v1/workflows*`, and `/v1/business*` routes."""
+
+    async def get_business_team(_request: web.Request) -> web.Response:
+        if business_store is None:
+            return web.json_response({"ok": True, "team": [], "budgets": {}})
+        return web.json_response({
+            "ok": True,
+            "team": business_store.list_team(),
+            "budgets": business_store.budget_summary(),
+            "projects": [p.to_dict() for p in business_store.list_projects()],
+        })
+
+    async def create_business_project(request: web.Request) -> web.Response:
+        if business_store is None:
+            return web.json_response({"ok": False, "error": "business store unavailable"}, status=501)
+        body = await request.json()
+        proj = business_store.create_project(
+            name=str(body.get("name") or "New Initiative"),
+            kind=str(body.get("kind") or "youtube_channel"),
+            stage=str(body.get("stage") or "planning"),
+            owner_role=str(body.get("owner_role") or "producer"),
+            budget_usd=float(body.get("budget_usd", 50.0)),
+            approval_required=bool(body.get("approval_required", True)),
+            metadata=dict(body.get("metadata") or {}),
+        )
+        return web.json_response({"ok": True, "project": proj.to_dict()}, status=201)
+
+    async def record_business_spend(request: web.Request) -> web.Response:
+        if business_store is None:
+            return web.json_response({"ok": False, "error": "business store unavailable"}, status=501)
+        body = await request.json()
+        ok, reason = business_store.record_spend(
+            project_id=str(body.get("project_id") or ""),
+            role_id=str(body.get("role_id") or "ops"),
+            amount_usd=float(body.get("amount_usd", 0.0)),
+            description=str(body.get("description") or ""),
+            approved_by=str(body.get("approved_by") or ""),
+        )
+        return web.json_response({"ok": ok, "reason": reason, "budgets": business_store.budget_summary()}, status=200 if ok else 403)
+
+    async def youtube_tools(_request: web.Request) -> web.Response:
+        models_info = await asyncio.to_thread(models_provider) if models_provider is not None else {}
+        model_ids = [str(m.get("id") or "") for m in (models_info.get("models") or []) if isinstance(m, dict)]
+        tools = await asyncio.to_thread(probe_youtube_toolchain, model_ids)
+        return web.json_response({"ok": True, "tools": tools})
+
+    async def youtube_list_episodes(_request: web.Request) -> web.Response:
+        if youtube_store is None:
+            return web.json_response({"ok": True, "episodes": []})
+        return web.json_response({"ok": True, "episodes": [e.to_dict() for e in youtube_store.list_episodes()]})
+
+    async def youtube_create_episode(request: web.Request) -> web.Response:
+        if youtube_store is None:
+            return web.json_response({"ok": False, "error": "youtube store unavailable"}, status=501)
+        body = await request.json()
+        ep = youtube_store.create_episode(
+            title=str(body.get("title") or "Untitled Episode"),
+            topic=str(body.get("topic") or ""),
+            target_duration_s=int(body.get("target_duration_s", 480)),
+            hook=str(body.get("hook") or ""),
+            script_md=str(body.get("script_md") or ""),
+        )
+        return web.json_response({"ok": True, "episode": ep.to_dict()}, status=201)
+
+    async def youtube_advance_episode(request: web.Request) -> web.Response:
+        if youtube_store is None:
+            return web.json_response({"ok": False, "error": "youtube store unavailable"}, status=501)
+        eid = request.match_info["episode_id"]
+        body = await request.json()
+        ok, reason, ep = youtube_store.advance_stage(
+            eid,
+            target_stage=str(body.get("stage") or ""),
+            owner_approved=body.get("owner_approved"),
+            approval_note=str(body.get("approval_note") or ""),
+        )
+        return web.json_response(
+            {"ok": ok, "reason": reason, "episode": ep.to_dict() if ep else None},
+            status=200 if ok else (404 if reason == "episode_not_found" else 403),
+        )
+
+    async def youtube_plan_research(request: web.Request) -> web.Response:
+        body = await request.json()
+        plan = plan_phased_research(
+            str(body.get("source") or ""),
+            video_ids=list(body.get("video_ids") or []),
+            llm_model=str(body.get("llm_model") or "gemma4:12b"),
+            vlm_model=str(body.get("vlm_model") or "qwen3-vl:8b"),
+        )
+        return web.json_response({"ok": True, "plan": plan})
+
+    async def youtube_export_otio(request: web.Request) -> web.Response:
+        if youtube_store is None:
+            return web.json_response({"ok": False, "error": "youtube store unavailable"}, status=501)
+        ep = youtube_store.get_episode(request.match_info["episode_id"])
+        if ep is None:
+            return web.json_response({"ok": False, "error": "episode not found"}, status=404)
+        fps = float(request.query.get("fps") or "24.0")
+        return web.json_response({"ok": True, "otio": export_episode_to_otio(ep, fps=fps)})
+
+    async def feed_get(request: web.Request) -> web.Response:
+        if feed_store is None:
+            return web.json_response({"ok": True, "sources": [], "items": [], "unread_count": 0, "saved_count": 0})
+        view = str(request.query.get("view") or "all").strip().lower()
+        try:
+            limit = int(request.query.get("limit") or 80)
+        except ValueError:
+            limit = 80
+        return web.json_response(await asyncio.to_thread(feed_store.snapshot, view=view, limit=limit))
+
+    async def feed_add_source(request: web.Request) -> web.Response:
+        if feed_store is None:
+            return web.json_response({"ok": False, "error": "feed store unavailable"}, status=501)
+        body = await request.json()
+        raw_url = str(body.get("url") or body.get("handle") or "").strip()
+        try:
+            res = await asyncio.to_thread(
+                feed_store.add_source,
+                raw_url,
+                title=str(body.get("title") or ""),
+                kind=str(body.get("kind") or ""),
+                filter_shorts=bool(body.get("filter_shorts", True)),
+                fetch_now=bool(body.get("fetch_now", True)),
+            )
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        return web.json_response(res, status=201)
+
+    async def feed_delete_source(request: web.Request) -> web.Response:
+        if feed_store is None:
+            return web.json_response({"ok": False, "error": "feed store unavailable"}, status=501)
+        sid = request.match_info["source_id"]
+        removed = await asyncio.to_thread(feed_store.remove_source, sid)
+        return web.json_response({"ok": removed, "source_id": sid}, status=200 if removed else 404)
+
+    async def feed_refresh(request: web.Request) -> web.Response:
+        if feed_store is None:
+            return web.json_response({"ok": False, "error": "feed store unavailable"}, status=501)
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        sid = str(body.get("source_id") or "").strip()
+        res = await asyncio.to_thread(feed_store.refresh_source, sid) if sid else await asyncio.to_thread(feed_store.refresh_all)
+        return web.json_response(res)
+
+    async def feed_update_item(request: web.Request) -> web.Response:
+        if feed_store is None:
+            return web.json_response({"ok": False, "error": "feed store unavailable"}, status=501)
+        iid = request.match_info["item_id"]
+        body = await request.json()
+        item = await asyncio.to_thread(
+            feed_store.update_item,
+            iid,
+            seen=body.get("seen") if "seen" in body else None,
+            saved=body.get("saved") if "saved" in body else None,
+            ai_digest=body.get("ai_digest") if "ai_digest" in body else None,
+        )
+        if item is None:
+            return web.json_response({"ok": False, "error": "item not found"}, status=404)
+        return web.json_response({"ok": True, "item": item.to_dict()})
+
+    async def feed_caught_up(_request: web.Request) -> web.Response:
+        if feed_store is None:
+            return web.json_response({"ok": True, "marked": 0})
+        return web.json_response({"ok": True, "marked": await asyncio.to_thread(feed_store.mark_all_caught_up)})
+
+    async def feed_promote_item(request: web.Request) -> web.Response:
+        if feed_store is None or youtube_store is None:
+            return web.json_response({"ok": False, "error": "feed or creator store unavailable"}, status=501)
+        iid = request.match_info["item_id"]
+        item = await asyncio.to_thread(feed_store.update_item, iid, saved=True)
+        if item is None:
+            return web.json_response({"ok": False, "error": "item not found"}, status=404)
+        ep = youtube_store.create_episode(
+            title=item.title,
+            topic=f"Inspired by {item.source_title}: {item.url}",
+            hook=item.summary[:220] if item.summary else "",
+            script_md=f"# Reference\n- Source: {item.source_title}\n- URL: {item.url}\n\n{item.summary}\n",
+        )
+        return web.json_response({"ok": True, "episode": ep.to_dict(), "item": item.to_dict()}, status=201)
+
+    async def list_workflows(request: web.Request) -> web.Response:
+        if workflows_engine is None:
+            return web.json_response({"ok": True, "workflows": []})
+        limit = int(request.query.get("limit", "25"))
+        return web.json_response({"ok": True, "workflows": [r.to_dict() for r in workflows_engine.list_runs(limit=limit)]})
+
+    async def create_workflow(request: web.Request) -> web.Response:
+        if workflows_engine is None:
+            return web.json_response({"ok": False, "error": "workflows unavailable"}, status=501)
+        body = await request.json()
+        run = workflows_engine.create_run(
+            name=str(body.get("name") or "Workflow"),
+            steps=list(body.get("steps") or []),
+            context=dict(body.get("context") or {}),
+        )
+        return web.json_response({"ok": True, "workflow": run.to_dict()}, status=201)
+
+    async def approve_workflow_step(request: web.Request) -> web.Response:
+        if workflows_engine is None:
+            return web.json_response({"ok": False, "error": "workflows unavailable"}, status=501)
+        rid = request.match_info["run_id"]
+        body = await request.json()
+        run = workflows_engine.approve_step(rid, str(body.get("step_id") or ""), approved=bool(body.get("approved", True)), note=str(body.get("note") or ""))
+        return web.json_response({"ok": True, "workflow": run.to_dict()})
+
+    async def dry_run_workflow(request: web.Request) -> web.Response:
+        if dry_run_simulator is None:
+            return web.json_response({"ok": False, "error": "dry-run simulator unavailable"}, status=501)
+        body = await request.json()
+        report = dry_run_simulator.simulate_workflow(
+            str(body.get("name") or "Workflow"), list(body.get("steps") or []), initial_context=dict(body.get("context") or {}),
+        )
+        return web.json_response({"ok": True, "dry_run": report.to_dict()})
+
+    app.router.add_get("/v1/business/team", get_business_team)
+    app.router.add_post("/v1/business/projects", create_business_project)
+    app.router.add_post("/v1/business/spend", record_business_spend)
+    app.router.add_get("/v1/youtube/tools", youtube_tools)
+    app.router.add_get("/v1/youtube/episodes", youtube_list_episodes)
+    app.router.add_post("/v1/youtube/episodes", youtube_create_episode)
+    app.router.add_post("/v1/youtube/episodes/{episode_id}/advance", youtube_advance_episode)
+    app.router.add_get("/v1/youtube/episodes/{episode_id}/otio", youtube_export_otio)
+    app.router.add_post("/v1/youtube/research/plan", youtube_plan_research)
+    app.router.add_get("/v1/feed", feed_get)
+    app.router.add_post("/v1/feed/sources", feed_add_source)
+    app.router.add_delete("/v1/feed/sources/{source_id}", feed_delete_source)
+    app.router.add_post("/v1/feed/refresh", feed_refresh)
+    app.router.add_post("/v1/feed/caught-up", feed_caught_up)
+    app.router.add_post("/v1/feed/items/{item_id}", feed_update_item)
+    app.router.add_post("/v1/feed/items/{item_id}/promote", feed_promote_item)
+    app.router.add_get("/v1/workflows", list_workflows)
+    app.router.add_post("/v1/workflows", create_workflow)
+    app.router.add_post("/v1/workflows/dry-run", dry_run_workflow)
+    app.router.add_post("/v1/workflows/{run_id}/approve", approve_workflow_step)
+
+
+__all__ = ["register_feed_youtube_routes"]

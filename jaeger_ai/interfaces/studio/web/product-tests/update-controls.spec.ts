@@ -41,6 +41,7 @@ for (const width of [390, 565, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     await page.addInitScript(() => localStorage.setItem('jaeger.onboarding.dismissed', '1'));
     await context.route(fixture.releases, route => route.fulfill({ contentType: 'text/html', body: '<p>Fixture releases page</p>' }));
+    await context.route(fixture.release_url, route => route.fulfill({ contentType: 'text/html', body: '<p>Fixture release notes</p>' }));
     await page.goto('/#updates');
     const automatic = page.getByRole('checkbox', { name: 'Check automatically at startup and daily' });
     const install = page.getByRole('button', { name: 'Install v1.1.0', exact: true });
@@ -53,7 +54,13 @@ for (const width of [390, 565, 1440]) {
     await expect(automatic).not.toBeChecked();
     await page.getByRole('button', { name: 'Check for updates' }).click();
     await expect(install).toBeDisabled();
-    await expect(page.getByRole('link', { name: 'v1.1.0', exact: true })).toHaveAttribute('href', state.release_url);
+    const notes = page.getByRole('link', { name: 'v1.1.0', exact: true });
+    await expect(notes).toHaveAttribute('href', state.release_url);
+    const notesReady = page.waitForEvent('popup');
+    await notes.click();
+    const notesPopup = await notesReady;
+    await expect(notesPopup.getByText('Fixture release notes')).toBeVisible();
+    await notesPopup.close();
     const releases = page.getByRole('link', { name: /Releases/ });
     await expect(releases).toHaveAttribute('href', state.releases);
     const popupReady = page.waitForEvent('popup');
@@ -61,6 +68,11 @@ for (const width of [390, 565, 1440]) {
     const popup = await popupReady;
     await expect(popup.getByText('Fixture releases page')).toBeVisible();
     await popup.close();
+    const extras = page.getByText('Installation extras', { exact: true });
+    await extras.click();
+    await expect(page.getByRole('checkbox', { name: 'voice', exact: true })).toBeHidden();
+    await extras.click();
+    await expect(page.getByRole('checkbox', { name: 'voice', exact: true })).toBeVisible();
     await page.getByRole('checkbox', { name: 'voice', exact: true }).uncheck();
     await page.getByRole('checkbox', { name: 'avatar', exact: true }).check();
     await page.getByRole('checkbox', { name: 'I reviewed the extras for this installation' }).check();

@@ -1,4 +1,4 @@
-import { expect, inventoryControls, test } from './audit-fixture';
+import { expect, inventoryControls, nativeFeature, test } from './audit-fixture';
 import { randomUUID } from 'node:crypto';
 import type { Conversation, State } from '../src/types';
 
@@ -170,7 +170,8 @@ for (const width of [390, 565, 1440]) {
     });
     const openGatewayChat = async () => {
       await page.goto('/#ai-chat');
-      await expect(page.frameLocator('.ai-feature iframe').getByRole('textbox', { name: 'Message Jaeger' })).toBeVisible();
+      await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+      await expect(nativeFeature(page).getByRole('textbox', { name: 'Message Jaeger' })).toBeVisible();
       await openHistory();
     };
     const freshTopics: unknown[] = [];
@@ -185,6 +186,10 @@ for (const width of [390, 565, 1440]) {
     await collapse.click();
     await options.click();
     await expect(page.getByRole('menuitem', { name: 'Rename' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menuitem', { name: 'Rename' })).toBeHidden();
+    await focusRow.click({ button: 'right' });
+    await expect(page.getByRole('menuitem', { name: 'Rename' })).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('menuitem', { name: 'Rename' })).toBeHidden();
     await openHistory();

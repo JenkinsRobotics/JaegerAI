@@ -1,3 +1,4 @@
+import { useState, type Dispatch, type SetStateAction } from "react";
 import { Play, Workflow } from "lucide-react";
 import { EmptyState, PageHeader, SectionCard, StatGrid, StatusBadge } from "./WorkspaceChrome";
 
@@ -16,26 +17,43 @@ export function TasksPage({
 }: {
   baseUrl: string;
   workflows: WorkflowItem[];
-  onWorkflowsChange: (next: WorkflowItem[]) => void;
+  onWorkflowsChange: Dispatch<SetStateAction<WorkflowItem[]>>;
 }) {
+  const [launching, setLaunching] = useState(false);
+  const [launchError, setLaunchError] = useState("");
   const runningCount = workflows.filter((w) => w.status === "running" || w.status === "active").length;
   const readyStepCount = workflows.reduce((sum, w) => sum + (w.next_ready?.length ?? 0), 0);
 
   const launchPipeline = async () => {
-    await fetch(`${baseUrl}/v1/workflows`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name: "YouTube Channel Production Run",
-        steps: [
-          { id: "research", name: "Analyze Playlist & Trends" },
-          { id: "script", name: "Draft Video Script", depends_on: ["research"] },
-          { id: "publish", name: "Human Approval & Publish", depends_on: ["script"], requires_approval: true },
-        ],
-      }),
-    });
-    const r = await fetch(`${baseUrl}/v1/workflows`);
-    if (r.ok) onWorkflowsChange((await r.json()).workflows ?? []);
+    if (launching) return;
+    setLaunching(true);
+    setLaunchError("");
+    const name = "YouTube Channel Production Run";
+    const steps = [
+      { id: "research", name: "Analyze Playlist & Trends" },
+      { id: "script", name: "Draft Video Script", depends_on: ["research"] },
+      { id: "publish", name: "Human Approval & Publish", depends_on: ["script"], requires_approval: true },
+    ];
+    try {
+      const response = await fetch(`${baseUrl}/v1/workflows`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, steps }),
+      });
+      const data = await response.json().catch(() => null) as { ok?: boolean; error?: string; workflow?: WorkflowItem } | null;
+      if (!response.ok || data?.ok === false) throw new Error(data?.error || "Could not launch the workflow.");
+      const run = data?.workflow;
+      if (data?.ok !== true || typeof run?.run_id !== "string" || !run.run_id ||
+          run.name !== name || run.total_steps !== steps.length || typeof run.status !== "string" ||
+          !Array.isArray(run.next_ready)) {
+        throw new Error("Gateway did not confirm the workflow launch.");
+      }
+      onWorkflowsChange(current => [run, ...current.filter(item => item.run_id !== run.run_id)]);
+    } catch (failure) {
+      setLaunchError(failure instanceof Error ? failure.message : "Could not launch the workflow.");
+    } finally {
+      setLaunching(false);
+    }
   };
 
   return (
@@ -46,12 +64,13 @@ export function TasksPage({
         title="Durable Business & Engineering Workflows"
         subtitle="Multi-step pipelines with checkpoint durability, dependency resolution, and owner approval gates."
         actions={
-          <button type="button" className="jg-btn jg-btn-primary" onClick={() => void launchPipeline()}>
+          <button type="button" className="jg-btn jg-btn-primary" disabled={launching} onClick={() => void launchPipeline()}>
             <Play size={14} aria-hidden="true" />
             <span>+ Launch YouTube Pipeline</span>
           </button>
         }
       />
+      {launchError && <p role="alert">{launchError}</p>}
 
       <StatGrid
         items={[

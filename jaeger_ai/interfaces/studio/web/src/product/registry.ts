@@ -1,6 +1,6 @@
 /** JaegerAI additions. Every Agent 1.6.1 route remains in the base navigation. */
 import type {ShellSection} from '../app-shell/AppShell';
-import {MAIN_CHAT_SESSION_ID} from './UnifiedChatSidebar';
+import {MAIN_CHAT_SESSION_ID} from './sessionIds';
 
 export const productPages = {
   'ai-office': {title: 'Live Office', path: '/experience/?view=office'},
@@ -27,6 +27,14 @@ export const productPages = {
   'ai-settings': {title: 'JaegerAI settings', path: '/settings'},
 } as const;
 export type ProductPageId = keyof typeof productPages;
+export type NativeRouteKind = 'office' | 'assignments' | 'logs' | 'live' | 'workspace' | 'chat';
+export type NativeProductRoute = {
+  id: ProductPageId;
+  title: string;
+  path: string;
+  kind: NativeRouteKind;
+};
+
 export const productTitles: Record<string,string> = Object.fromEntries(Object.entries(productPages).map(([id,page])=>[id,page.title]));
 const item = (id: ProductPageId, icon: string, group?: string) => ({id,label:productPages[id].title,icon,group});
 
@@ -45,9 +53,28 @@ export function extendSections(base: ShellSection[]): ShellSection[] {
 // Separate route IDs keep shared controls inside the selected Settings section.
 for (const id of ['ai-settings','ai-models','ai-integrations'] as const) productTitles[id+'-settings'] = productPages[id].title;
 
-export function productPage(id: string) {
+export function canonicalProductPageId(id: string): ProductPageId | undefined {
   const key = id in productPages ? id : id.replace(/-settings$/, '');
-  return productPages[key as ProductPageId];
+  return key in productPages ? (key as ProductPageId) : undefined;
+}
+
+export function productPage(id: string) {
+  const key = canonicalProductPageId(id);
+  return key ? productPages[key] : undefined!;
+}
+
+export function nativeProductRoute(id: string): NativeProductRoute | undefined {
+  const canonical = canonicalProductPageId(id);
+  if (!canonical) return undefined;
+  const page = productPages[canonical];
+  const kind: NativeRouteKind =
+    canonical === 'ai-office' ? 'office'
+    : canonical === 'ai-assignments' ? 'assignments'
+    : canonical === 'ai-logs' ? 'logs'
+    : canonical === 'ai-live' ? 'live'
+    : canonical === 'ai-chat' ? 'chat'
+    : 'workspace';
+  return { id: canonical, title: page.title, path: page.path, kind };
 }
 
 /** Engine-owned screens use JaegerAI's authoritative controls under the same shell. */

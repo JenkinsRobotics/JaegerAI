@@ -1,4 +1,4 @@
-import { expect, inventoryControls, selectAuditedOption, test } from './audit-fixture';
+import { expect, inventoryControls, nativeFeature, selectAuditedOption, test } from './audit-fixture';
 
 for (const width of [390, 565, 1440]) {
   test(`Agent space opens each destination and uses its own controls outside Settings at ${width}px`, async ({ page }, info) => {
@@ -26,7 +26,8 @@ for (const width of [390, 565, 1440]) {
     await choose('Autonomy', 'cadence');
     await choose('Proposals', 'proposals');
     await choose('Sub-agents', 'subagents', false);
-    await expect(page.locator('.ai-feature iframe')).toBeVisible();
+    await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+    await expect(nativeFeature(page)).toBeVisible();
     await page.goto('/#board');
     route = 'board';
     await choose('Agent OEE', 'efficiency');

@@ -1,6 +1,6 @@
-import { confirmAuditedSelection, expect, inventoryControls, selectAuditedOption, test } from './audit-fixture';
+import { confirmAuditedSelection, expect, inventoryControls, nativeFeature, openSettings, selectAuditedOption, test } from './audit-fixture';
 
-for (const route of ['models', 'ai-models', 'ai-models-settings']) for (const width of [390, 565, 1440]) {
+for (const route of ['models', 'ai-models', 'ai-models-settings', 'ai-settings-settings']) for (const width of [390, 565, 1440]) {
   test(`model roles and routing save on ${route} at ${width}px`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 900 });
     await page.addInitScript(() => localStorage.setItem('jaeger.onboarding.dismissed', '1'));
@@ -74,14 +74,33 @@ for (const route of ['models', 'ai-models', 'ai-models-settings']) for (const wi
       routing = { ...routing, ...patch };
       await route.fulfill({ json: { ok: true, routing, active: routing.primary, jev_active: routing.routing_mode === 'jev' } });
     });
+    let routerInstalls = 0;
     await page.route('**/v1/models/jev/install', route => {
       expect(route.request().postDataJSON()).toEqual({ variant: 'q4_k_m' });
-      engine = { engine_ready: true };
-      return route.fulfill({ json: { ok: true, status: engine, filename: 'fixture.gguf' } });
+      const attempt = ++routerInstalls;
+      if (attempt === 1) return route.fulfill({ json: { ok: true } });
+      if (attempt === 2) return route.fulfill({ json: {
+        ok: true, variant: 'q8_0', sha256: 'a'.repeat(64), filename: 'wrong.gguf', status: { engine_ready: true },
+      } });
+      engine = { engine_ready: attempt === 4 };
+      return route.fulfill({ json: {
+        ok: true, status: engine, filename: 'fixture.gguf', variant: 'q4_k_m', sha256: 'a'.repeat(64), warmed: attempt === 4,
+      } });
     });
 
-    await page.goto(`/#${route}`);
-    const frame = page.frameLocator('.ai-feature iframe');
+    const nested = route === 'ai-settings-settings';
+    const settingsPanel = nested ? await openSettings(page, route, width, 'Models & JEV') : null;
+    if (!nested) await page.goto(`/#${route}`);
+    await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+    const frame = nativeFeature(page);
+    if (settingsPanel) {
+      for (const name of ['Library', 'Connections', 'Compare', 'Overview']) {
+        const tab = settingsPanel.getByRole('tab', { name, exact: true });
+        await tab.click();
+        await expect(tab).toHaveAttribute('aria-selected', 'true');
+        await expect(settingsPanel.getByRole('tabpanel', { name, exact: true })).toBeVisible();
+      }
+    }
     const overview = frame.getByRole('tabpanel', { name: 'Overview' });
     const main = overview.getByLabel('Main Model', { exact: true });
     const fallback = overview.getByLabel('Offline Backup Model', { exact: true });
@@ -171,8 +190,19 @@ for (const route of ['models', 'ai-models', 'ai-models-settings']) for (const wi
     await capture('disclosure: Advanced model routing');
     await selectAuditedOption(overview.getByLabel('Background Model', { exact: true }), local);
     await selectAuditedOption(overview.getByLabel('Vision Model', { exact: true }), backup);
-    await overview.getByRole('button', { name: 'Install Built-in Router', exact: true }).click();
+    const install = overview.getByRole('button', { name: 'Install Built-in Router', exact: true });
+    for (const response of [1, 2]) {
+      await install.click();
+      await expect.poll(() => routerInstalls).toBe(response);
+      await expect(status).toContainText('Gateway did not confirm installation of the requested router.');
+      await expect(install).toBeEnabled();
+    }
+    await install.click();
+    await expect(status).toContainText('Installed fixture.gguf (SHA256 verified). The built-in router is unavailable.');
+    await expect(install).toBeEnabled();
+    await install.click();
     await expect(overview.getByText('Built-in Adaptive Router Ready')).toBeVisible();
+    await expect(status).toContainText('Installed fixture.gguf (SHA256 verified).');
     await primaryMode.click();
     await expect(primaryMode).toHaveAttribute('aria-pressed', 'true');
     await expect(main).toHaveValue(cloud);
@@ -182,6 +212,13 @@ for (const route of ['models', 'ai-models', 'ai-models-settings']) for (const wi
     const reloadedOnboarding = page.waitForResponse(response => response.url().endsWith('/v1/onboarding/status') && response.ok());
     try {
       await page.reload();
+      if (settingsPanel) {
+        const nav = frame.getByRole('navigation', { name: 'Settings categories' });
+        const menu = nav.locator('.jg-category-toggle');
+        await expect(nav).toBeVisible();
+        if (await menu.isVisible() && await menu.getAttribute('aria-expanded') !== 'true') await menu.click();
+        await nav.getByRole('button', { name: 'Models & JEV', exact: true }).click();
+      }
       expect(await (await reloadedCatalogue).json()).toMatchObject({ models, routing });
       await expect(main).toHaveValue(cloud);
       await expect(fallback).toHaveValue(backup);

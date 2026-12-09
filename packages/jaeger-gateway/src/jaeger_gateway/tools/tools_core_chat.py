@@ -1,0 +1,370 @@
+"""Core Chat, Health, MCP, Models, Research, Bus, Business & Minecraft domain tool pack."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from jaeger_authority import evaluate_cloud_egress
+
+from . import ToolRegFn
+
+
+def register_core_chat_tools(runtime: Any, reg: ToolRegFn) -> None:
+    reg(
+        "mcp_manage",
+        "Inspect, register, update, reload, remove, OAuth 2.1-authenticate, or query MCP Resources/Prompts safely through the Gateway's managed MCP store "
+        "(never edit ~/.jaeger/mcp_servers.json directly, never hand-roll /tmp OAuth scripts, and never store OAuth tokens in memory_remember). "
+        "Use action='oauth_start' to initiate native browser PKCE OAuth (discovers .well-known metadata, registers client, opens browser, captures loopback callback, saves token securely, and hot-reloads MCP), "
+        "action='oauth_status' to check pending flow or token expiry, action='oauth_refresh' to renew an expired token, "
+        "action='list_resources'/'read_resource' to inspect MCP resources, and action='list_prompts'/'get_prompt' to resolve MCP prompts.",
+        {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": [
+                        "status", "presets", "upsert", "reload", "delete",
+                        "oauth_start", "oauth_status", "oauth_refresh",
+                        "list_resources", "read_resource", "list_prompts", "get_prompt",
+                    ],
+                    "default": "status",
+                },
+                "name": {"type": "string", "description": "Server name (required for upsert/delete/oauth_start/oauth_refresh/resources/prompts unless preset is set)"},
+                "preset": {"type": "string", "description": "Optional built-in preset id"},
+                "transport": {"type": "string", "enum": ["stdio", "streamable_http", "sse"]},
+                "url": {"type": "string", "description": "Remote MCP server URL (e.g. https://api.monarch.com/mcp)"},
+                "uri": {"type": "string", "description": "MCP resource URI for action='read_resource'"},
+                "prompt_name": {"type": "string", "description": "MCP prompt name for action='get_prompt'"},
+                "arguments": {"type": "object", "description": "Optional arguments for action='get_prompt'"},
+                "scope": {"type": "string", "description": "Optional OAuth scope string for oauth_start (e.g. 'mcp:read mcp:write')"},
+                "flow_id": {"type": "string", "description": "Optional flow_id returned by oauth_start for oauth_status"},
+                "open_browser": {"type": "boolean", "default": True, "description": "Open system browser automatically on oauth_start"},
+                "command": {"type": "string"},
+                "args": {"type": "array", "items": {"type": "string"}},
+                "headers": {"type": "object"},
+                "bearer_token": {"type": "string"},
+                "connect": {"type": "boolean", "default": True},
+            },
+        },
+        lambda args: runtime._mcp_manage_tool(args),
+        read_only=False,
+        source="jaeger-mcp",
+    )
+    reg(
+        "privacy_classify",
+        "Deterministically classify content sensitivity (public/personal/private/sensitive/secret) and whether cloud egress is allowed.",
+        {
+            "type": "object",
+            "properties": {
+                "content": {"type": "string"},
+                "local_only_mode": {"type": "boolean", "default": False},
+            },
+            "required": ["content"],
+        },
+        lambda args: evaluate_cloud_egress(
+            str(args["content"]),
+            local_only_mode=bool(args.get("local_only_mode", False)),
+        ).to_dict(),
+        read_only=True,
+        source="jaeger-authority",
+    )
+    reg(
+        "business_team",
+        "Inspect the 8-role autonomous business team roster, daily spend budget, and active projects.",
+        {"type": "object", "properties": {}},
+        lambda _args: {
+            "team": runtime.business.list_team(),
+            "budgets": runtime.business.budget_summary(),
+            "projects": [p.to_dict() for p in runtime.business.list_projects()],
+        },
+        read_only=True,
+        source="jaeger-business",
+    )
+    reg(
+        "decision_digest",
+        "Return the batched 60-second Owner Decision Digest: autonomous work completed in the last 24h, pending approvals, Work Board cards needing an owner decision, AutoDream skill proposals, Trust Ladder standing-grant suggestions, active Standing Grants, and live Cloud Budget / RAM / JEV Time-Efficiency metrics.",
+        {"type": "object", "properties": {}},
+        lambda _args: runtime.build_decision_digest(),
+        read_only=True,
+        source="jaeger-gateway",
+    )
+    if not runtime.portable_core:
+        reg(
+            "gateway_restart",
+            "Safely restart the live JaegerAI Gateway to load updated code or restore launchd management. Runs a Python import pre-flight check and flushes SQLite WAL first so broken code cannot brick the server; blocked while E-Stop is active.",
+            {
+                "type": "object",
+                "properties": {
+                    "reason": {"type": "string", "description": "Short reason for restarting"},
+                    "dry_run": {"type": "boolean", "default": False, "description": "If true, run pre-flight check without restarting"},
+                    "delay_s": {"type": "number", "default": 1.2, "description": "Seconds to wait before reloading so the reply finishes cleanly"},
+                },
+            },
+            lambda args: runtime._gateway_restart(
+                reason=str(args.get("reason") or "owner_requested"),
+                dry_run=bool(args.get("dry_run", False)),
+                delay_s=float(args.get("delay_s") or 1.2),
+            ),
+            read_only=False,
+            source="jaeger-gateway",
+        )
+    reg(
+        "self_health",
+        "Inspect and maintain JaegerAI's own live health: checks git commit staleness, launchd management, tool visibility parity, SQLite integrity/WAL, stuck jobs, Ollama connectivity, and chat context size. Use action='diagnose' to inspect, action='repair' to checkpoint DBs/reconcile stuck jobs/refresh tools (and optionally restart_if_stale=true or reset_chat=true), or action='restart' to safely reload Gateway.",
+        {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["diagnose", "repair", "maintain", "restart"], "default": "diagnose"},
+                "restart_if_stale": {"type": "boolean", "default": False, "description": "During repair, restart Gateway if code is stale or unmanaged"},
+                "reset_chat": {"type": "boolean", "default": False, "description": "During repair, non-destructively reset active chat context (memory preserved)"},
+                "session_id": {"type": "string", "description": "Optional session ID for context reset (defaults to main chat)"},
+            },
+        },
+        lambda args: runtime._self_health(
+            action=str(args.get("action") or "diagnose"),
+            restart_if_stale=bool(args.get("restart_if_stale", False)),
+            reset_chat=bool(args.get("reset_chat", False)),
+            session_id=str(args.get("session_id") or "") or None,
+        ),
+        read_only=False,
+        source="jaeger-gateway",
+    )
+    reg(
+        "agent_bus",
+        (
+            "Direct agent-to-agent messaging & graceful restart coordination bus (separate from the owner's main chat). "
+            "Read messages from peer coding/subagents (e.g. antigravity, codex, claude-code), reply or hand off tasks, "
+            "and signal `ready_for_restart` when a peer requests a graceful Gateway restart."
+        ),
+        {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["status", "inbox", "send", "ack", "ready_for_restart"],
+                },
+                "to_agent": {
+                    "type": "string",
+                    "description": "Recipient agent ID when action='send' (e.g. 'antigravity', 'codex', 'all').",
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": ["notice", "handoff", "question", "ack", "status", "restart_request"],
+                    "default": "notice",
+                },
+                "subject": {"type": "string"},
+                "body": {"type": "string", "description": "Message text, reply note, or restart handoff summary."},
+                "message_id": {"type": "string", "description": "Message ID to acknowledge when action='ack'."},
+                "limit": {"type": "integer", "default": 20},
+            },
+            "required": ["action"],
+        },
+        lambda args: runtime._agent_bus_tool(args),
+        read_only=False,
+        source="jaeger-gateway",
+    )
+    reg(
+        "model_cookbook",
+        "Hardware-fit local model Cookbook across LLMs, Vision, Image Gen, STT, TTS, and Embeddings (with optional what-if RAM simulation).",
+        {
+            "type": "object",
+            "properties": {
+                "modality": {
+                    "type": "string",
+                    "enum": ["all", "llm", "vision", "image_gen", "stt", "tts", "embedding"],
+                    "default": "all",
+                },
+                "what_if_ram_gb": {"type": "number"},
+                "include_unfit": {"type": "boolean", "default": True},
+            },
+        },
+        lambda args: runtime._cookbook_info(
+            modality=str(args.get("modality") or "all"),
+            host_ram_gb=float(args["what_if_ram_gb"]) if args.get("what_if_ram_gb") is not None else None,
+            include_unfit=bool(args.get("include_unfit", True)),
+        ),
+        read_only=True,
+        source="jaeger-models",
+    )
+    reg(
+        "model_roundtable",
+        "Compare multiple models side-by-side (optional blind A/B mode, peer critique, and unified consensus synthesis).",
+        {
+            "type": "object",
+            "properties": {
+                "prompt": {"type": "string"},
+                "models": {"type": "array", "items": {"type": "string"}},
+                "blind": {"type": "boolean", "default": False},
+                "critique_round": {"type": "boolean", "default": False},
+                "consensus": {"type": "boolean", "default": True},
+            },
+            "required": ["prompt"],
+        },
+        lambda args: runtime._run_roundtable(
+            prompt=str(args["prompt"]),
+            models=list(args.get("models") or ()),
+            blind=bool(args.get("blind", False)),
+            critique_round=bool(args.get("critique_round", False)),
+            consensus=bool(args.get("consensus", True)),
+        ),
+        read_only=True,
+        source="jaeger-models",
+    )
+    reg(
+        "model_telemetry",
+        "Inspect live provider balances (Ollama Cloud / OpenRouter), per-model pricing per MTok, 7-day SQLite usage/cost burn ledger, and rate-limit headroom. Read-only.",
+        {
+            "type": "object",
+            "properties": {
+                "window_days": {"type": "number", "default": 7.0},
+                "include_live_providers": {"type": "boolean", "default": True},
+                "include_openrouter_catalog": {"type": "boolean", "default": False},
+            },
+        },
+        lambda args: runtime._model_telemetry_info(
+            window_days=float(args.get("window_days") or 7.0),
+            include_live_providers=bool(args.get("include_live_providers", True)),
+            include_openrouter_catalog=bool(args.get("include_openrouter_catalog", False)),
+        ),
+        read_only=True,
+        source="jaeger-models",
+    )
+    reg(
+        "model_risk_cards",
+        "Inspect industry-standard OWASP LLM Top 10, refusal-calibration, cost, data-residency, and trust-zone risk flags detected for all installed cloud & local models (or a specific model). Read-only.",
+        {
+            "type": "object",
+            "properties": {
+                "model_id": {"type": "string", "description": "Optional specific model ID to inspect"},
+            },
+        },
+        lambda args: runtime._model_risk_cards(
+            model_id=str(args.get("model_id") or "").strip() or None,
+        ),
+        read_only=True,
+        source="jaeger-models",
+    )
+    reg(
+        "model_eval_compare",
+        "Run defensive Cloud vs. Local evaluation suite (OWASP IPI/secret/agency probes, BFCL JSON accuracy, XSTest/OR-Bench false-refusal & tone calibration, sycophancy, latency & cost) and persist updated risk cards.",
+        {
+            "type": "object",
+            "properties": {
+                "models": {"type": "array", "items": {"type": "string"}},
+            },
+        },
+        lambda args: runtime._run_model_eval(
+            models=list(args.get("models") or ()),
+        ),
+        read_only=True,
+        source="jaeger-models",
+    )
+    reg(
+        "deep_research",
+        "Run autonomous multi-step web research (sub-queries, safe page reading, cited Markdown + Visual HTML report saved to ~/.jaeger/reports/).",
+        {
+            "type": "object",
+            "properties": {
+                "topic": {"type": "string"},
+                "max_queries": {"type": "integer", "default": 3, "minimum": 1, "maximum": 5},
+                "max_sources": {"type": "integer", "default": 6, "minimum": 1, "maximum": 12},
+                "fetch_pages": {"type": "boolean", "default": True},
+            },
+            "required": ["topic"],
+        },
+        lambda args: runtime._run_deep_research(
+            topic=str(args["topic"]),
+            max_queries=int(args.get("max_queries") or 3),
+            max_sources=int(args.get("max_sources") or 6),
+            fetch_pages=bool(args.get("fetch_pages", True)),
+        ),
+        read_only=False,
+        source="jaeger-orchestration",
+    )
+    reg(
+        "get_current_time",
+        "Return the exact current local date, time, day of week, and timezone on this Mac, and optionally flash a glowing LED clock overlay on your avatar's body for a few seconds.",
+        {
+            "type": "object",
+            "properties": {
+                "show_on_avatar": {
+                    "type": "boolean",
+                    "description": "When true (default), briefly fade in the live digital clock on the avatar's LED surface.",
+                },
+                "duration_ms": {
+                    "type": "integer",
+                    "description": "How long to display the LED clock overlay in milliseconds (default 5200).",
+                },
+            },
+        },
+        lambda args: runtime._get_current_time_tool(args),
+        read_only=True,
+        source="jaeger-cognition",
+    )
+    reg(
+        "minecraft_status",
+        "Observe Jaeger's headless Mineflayer Minecraft body state, coordinates, active goal, and learned Voyager skills.",
+        {"type": "object", "properties": {}},
+        lambda _args: {
+            "embodiment": runtime.minecraft.observe(),
+            "learned_skills": [s.to_dict() for s in runtime.minecraft_skills.list_skills()[:10]],
+        },
+        read_only=True,
+        source="jaeger-embodiment-minecraft",
+    )
+    reg(
+        "minecraft_act",
+        "Control Jaeger's headless Minecraft embodiment including Mindcraft & ARES co-op actions "
+        "(connect, disconnect, set_goal, move_to, gather, chat, read_chat, nearby_players, "
+        "follow_player, go_to_player, give_to_player, eat, go_to_bed, guard_area, build_blueprint, "
+        "save_location, list_locations, goto_location, join_guide, lan_broadcast, set_mode, stop_actions, step, checkpoint, pause).",
+        {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": [
+                        "connect", "disconnect", "set_goal", "move_to", "gather", "chat",
+                        "read_chat", "nearby_players", "follow_player", "go_to_player",
+                        "give_to_player", "eat", "go_to_bed", "guard_area", "build_blueprint",
+                        "save_location", "list_locations", "goto_location", "join_guide",
+                        "lan_broadcast", "set_mode", "stop_actions", "step", "checkpoint", "pause",
+                    ],
+                },
+                "goal": {"type": "string"},
+                "host": {"type": "string"},
+                "port": {"type": "integer"},
+                "bedrock_port": {"type": "integer"},
+                "username": {"type": "string"},
+                "player": {"type": "string"},
+                "name": {"type": "string"},
+                "notes": {"type": "string"},
+                "blueprint": {"type": "string", "enum": ["shelter", "monument", "farm", "town_hall"]},
+                "radius": {"type": "integer"},
+                "distance": {"type": "integer"},
+                "mode": {"type": "string", "enum": ["self_preservation", "auto_eat", "self_defense", "unstuck", "follow_player", "guard_area"]},
+                "enabled": {"type": "boolean"},
+                "message": {"type": "string"},
+                "code": {"type": "string"},
+                "x": {"type": "integer"},
+                "y": {"type": "integer"},
+                "z": {"type": "integer"},
+                "item": {"type": "string"},
+                "count": {"type": "integer"},
+                "since_id": {"type": "integer"},
+                "reason": {"type": "string"},
+            },
+            "required": ["action"],
+        },
+        lambda args: (
+            runtime.minecraft.checkpoint(reason=str(args.get("reason") or "agent"))
+            if args["action"] == "checkpoint"
+            else (
+                runtime.minecraft.pause(reason=str(args.get("reason") or "agent"))
+                if args["action"] == "pause"
+                else runtime.minecraft.act(str(args["action"]), args)
+            )
+        ),
+        read_only=False,
+        source="jaeger-embodiment-minecraft",
+    )

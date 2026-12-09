@@ -213,7 +213,7 @@ export function WorkBoard({
         />
       )}
       {view === "kanban" ? (
-        <div className="kanban-board" aria-label="Kanban board">
+        <div className="kanban-board" aria-label="Kanban board" role="region" tabIndex={0}>
           {columns.map(([id, label]) => (
             <section
               className="kanban-column"

@@ -1,4 +1,4 @@
-import { expect, test } from './audit-fixture';
+import { expect, nativeFeature, test } from './audit-fixture';
 
 test("1.0.5 spelling coach and multiple appearances survive the Studio migration", async ({ page }) => {
   await page.goto("/#chat");
@@ -54,7 +54,8 @@ test("images are staged and sent separately from the text draft", async ({ page 
 
 test("Live stage attachment buttons open the file picker without adding hidden tab stops", async ({ page }) => {
   await page.goto("/#ai-live");
-  const stage = page.frameLocator(".ai-feature iframe");
+  await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+  const stage = nativeFeature(page);
   const add = stage.getByRole("button", { name: "Add attachment or choose capability" });
   const editor = stage.getByRole("textbox", { name: /^Message / });
   await editor.focus();

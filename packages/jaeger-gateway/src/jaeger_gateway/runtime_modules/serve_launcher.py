@@ -1,0 +1,403 @@
+"""Gateway aiohttp application builder and standalone async server launcher."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import replace
+import os
+from pathlib import Path
+import signal
+import sys
+import threading
+from typing import Any
+
+from aiohttp import web
+
+from jaeger_models import discover_jev_gguf, get_cached_llamacpp_scorer, llamacpp_available
+
+from ..auth import GatewayAuthPolicy
+from ..server import create_gateway_app
+from .approval_coordinator import note_ui_approval_poll, notify_approval_resolved
+from .artifacts_research_service import list_artifacts, list_reports, resolve_artifact_file, run_deep_research
+from .assignment_coordinator import on_goal_status_changed
+from .autodream_coordinator import autodream_http
+from .autonomy_http_service import autonomy_grants_http, autonomy_subagents_http, build_decision_digest
+from .avatar_expression_bridge import avatar_packs_info, avatar_perform_tool
+from .awareness_onboarding_service import awareness_state, complete_onboarding, onboarding_status, return_briefing
+from .bot_dm_service import get_bot_messages, list_bots_status, send_bot_dm
+from .channel_bridge_service import agent_bus_http
+from .character_catalog_service import (
+    activate_character_card,
+    attach_character_portrait,
+    attach_character_vrm,
+    delete_character_card,
+    delete_office_agent,
+    export_character_card,
+    import_character_card,
+    list_characters_info,
+    list_specialist_agents,
+    office_state,
+    resolve_office_asset,
+    upsert_character_card,
+    upsert_office_agent,
+)
+from .droid_embodiment_bridge import droid_act, nexus_telemetry_tool
+from .execution_mode_service import (
+    get_agent_mode,
+    get_execution_mode,
+    get_session_mode,
+    set_agent_mode,
+    set_elevated_mode,
+    set_execution_mode,
+    set_session_mode,
+)
+from .health_restart_service import gateway_restart, self_health
+from .mcp_registry_service import (
+    delete_mcp_server,
+    mcp_oauth_refresh,
+    mcp_oauth_start,
+    mcp_oauth_status,
+    reload_mcp_servers,
+    upsert_mcp_server,
+)
+from .memory_wiki_service import discover_skills
+from .model_catalog_service import (
+    configure_provider,
+    cookbook_info,
+    get_routing,
+    model_risk_cards,
+    model_telemetry_info,
+    models_info,
+    providers_info,
+    pull_model,
+    run_model_eval,
+    run_roundtable,
+    runtime_info,
+    select_model,
+    update_routing,
+)
+from .people_watch_service import (
+    get_operator_calibration,
+    identify_room_people,
+    remember_person,
+    save_operator_calibration,
+    watch_along_recall,
+    watch_along_status,
+    watch_ingest_media,
+    watch_room_check,
+)
+from .predictive_synthesis import owner_plan_forecast, predictive_synthesis_context
+from .runtime_config_helpers import _env_truthy, refresh_device_registry
+from .session_lifecycle import reset_session_context, session_compress, session_diff, session_fork, session_rewind
+from .system_soak_service import relieve_system_pressure, soak_report, soak_reset, system_monitor_info
+from .tool_apple_integration import apple_home_status, apple_home_setup, apple_reminders_tool
+from .tool_browser_remote import grant_supervised_browser, stop_supervised_browser
+from .tool_dispatcher import import_external_agent_tool
+from .turn_model_router import (
+    check_jev_upstream,
+    install_jev_engine,
+    jev_engine_status,
+    test_jev_route,
+    warm_primary_model,
+)
+from .vision_camera_service import identify_droid_objects, live_vision_start, live_vision_stop, look_at_droid
+
+
+def build_runtime_app(
+    rt: Any,
+    *,
+    serve_ui: bool = False,
+    auth: GatewayAuthPolicy | None = None,
+) -> web.Application:
+    return create_gateway_app(
+        store=rt.store,
+        coordinator=rt.coordinator,
+        hub=rt.hub,
+        auth=auth or rt.auth,
+        runtime_info=lambda: runtime_info(rt),
+        tools_provider=lambda: list(rt.tools.list_tools(limit=sys.maxsize)),
+        tool_workspace=rt.tool_workspace,
+        models_provider=lambda: models_info(rt),
+        model_selector=lambda mid: select_model(rt, mid),
+        cookbook_provider=lambda **kw: cookbook_info(rt, **kw),
+        roundtable_runner=lambda **kw: run_roundtable(rt, **kw),
+        model_telemetry_provider=lambda **kw: model_telemetry_info(rt, **kw),
+        model_risk_provider=lambda **kw: model_risk_cards(rt, **kw),
+        model_eval_runner=lambda **kw: run_model_eval(rt, **kw),
+        model_providers_getter=lambda: providers_info(rt),
+        model_provider_updater=lambda pid, pl: configure_provider(rt, pid, pl),
+        model_puller=lambda pl: pull_model(rt, pl),
+        model_jev_tester=lambda pl: test_jev_route(rt, pl),
+        model_jev_status=lambda: jev_engine_status(rt),
+        model_jev_installer=lambda pl: install_jev_engine(rt, pl),
+        model_jev_upstream=check_jev_upstream,
+        research_runner=lambda **kw: run_deep_research(rt, **kw),
+        research_lister=lambda limit=25: list_reports(rt, limit=limit),
+        mode_getter=lambda: get_agent_mode(rt),
+        mode_setter=lambda mode: set_agent_mode(rt, mode),
+        modules_registry=rt.modules,
+        evidence_store=rt.evidence,
+        agent_importer=lambda args: import_external_agent_tool(rt, args),
+        kanban_board=rt.board,
+        reminder_store=rt.reminders,
+        avatar_packs_provider=lambda: avatar_packs_info(rt),
+        characters_getter=lambda: list_characters_info(rt),
+        character_upserter=lambda pl: upsert_character_card(rt, pl),
+        character_deleter=lambda cid: delete_character_card(rt, cid),
+        character_importer=lambda pl: import_character_card(rt, pl),
+        character_exporter=lambda cid: export_character_card(rt, cid),
+        character_activator=lambda cid: activate_character_card(rt, cid),
+        character_promoter=lambda cid: rt.characters.promote_to_avatar_pack(cid),
+        character_vrm_attacher=lambda cid, pl: attach_character_vrm(rt, cid, pl),
+        character_portrait_attacher=lambda cid, pl: attach_character_portrait(rt, cid, pl),
+        avatar_performer=lambda args: avatar_perform_tool(rt, args),
+        specialist_agents_getter=lambda: list_specialist_agents(rt),
+        office_agent_upserter=lambda pl: upsert_office_agent(rt, pl),
+        office_agent_deleter=lambda rid: delete_office_agent(rt, rid),
+        system_monitor_getter=lambda: system_monitor_info(rt),
+        system_pressure_reliever=lambda: relieve_system_pressure(rt),
+        nexus_provider=None if rt.portable_core else (lambda args: nexus_telemetry_tool(rt, args)),
+        routing_provider=lambda: get_routing(rt),
+        routing_updater=lambda pl: update_routing(rt, pl),
+        onboarding_provider=lambda: onboarding_status(rt),
+        onboarding_completer=lambda pl: complete_onboarding(rt, pl),
+        briefing_provider=lambda: return_briefing(rt),
+        workflows_engine=rt.workflows,
+        dry_run_simulator=rt.dry_run,
+        governor=rt.governor,
+        cognition_loop=rt.cognition,
+        initiative_engine=rt.initiative,
+        elevated_toggler=lambda en: set_elevated_mode(rt, en),
+        execution_mode_getter=lambda: get_execution_mode(rt),
+        execution_mode_setter=lambda *a, **kw: set_execution_mode(rt, *a, **kw),
+        world_model=rt.world,
+        identity_store=rt.identity,
+        owner_forecast_provider=lambda: owner_plan_forecast(rt),
+        avatar_store=rt.avatars,
+        business_store=rt.business,
+        office_provider=lambda: office_state(rt),
+        office_asset_resolver=lambda fn: resolve_office_asset(rt, fn),
+        global_bus=rt.global_bus,
+        awareness_provider=lambda: awareness_state(rt),
+        youtube_store=rt.youtube,
+        feed_store=rt.feed,
+        media_archive=rt.media_archive,
+        channel_hub=rt.channels,
+        channel_config=rt.channel_config,
+        channel_ingress=rt.channel_ingress,
+        remote_hosts=rt.remote_hosts,
+        authorized_tasks=rt.authorized_tasks,
+        minecraft_embodiment=rt.minecraft,
+        jp01_embodiment=None if rt.portable_core else rt.jp01,
+        droid_embodiment=None if rt.portable_core else rt.droid,
+        droid_actor=None if rt.portable_core else (lambda act, args: droid_act(rt, act, args)),
+        droid_looker=None if rt.portable_core else (lambda q: look_at_droid(rt, q)),
+        droid_object_identifier=None if rt.portable_core else (lambda: identify_droid_objects(rt)),
+        live_vision_controller=None if rt.portable_core else {
+            "status": rt.live_vision.status,
+            "start": lambda **kw: live_vision_start(rt, **kw),
+            "stop": lambda **kw: live_vision_stop(rt, **kw),
+        },
+        watch_along_controller=None if rt.portable_core else {
+            "status": lambda: watch_along_status(rt),
+            "ingest_media": lambda body: watch_ingest_media(rt, body),
+            "room_check": lambda body: watch_room_check(rt, body),
+            "recall": lambda q, **kw: watch_along_recall(rt, q, **kw),
+        },
+        people_controller=None if rt.portable_core else {
+            "list": rt.people.list_people,
+            "last_scan": lambda: rt.people.last_scan.to_dict() if rt.people.last_scan else None,
+            "scan": lambda **kw: identify_room_people(rt, **kw),
+            "enroll": lambda **kw: remember_person(rt, **kw),
+            "forget": rt.people.forget_person,
+        },
+        calibration_controller={
+            "get": lambda: get_operator_calibration(rt),
+            "save": lambda pl: save_operator_calibration(rt, pl),
+        },
+        voice_presence=rt.voice_presence,
+        vision_buffer=rt.vision,
+        memory_store=rt.memory,
+        learning_store=rt.learning,
+        on_goal_status_change=lambda gid, st: on_goal_status_changed(rt, gid, st),
+        work_reminders_reader=(lambda args: apple_reminders_tool(rt, args)) if sys.platform == "darwin" and not rt.portable_core else None,
+        wiki_store=rt.wiki,
+        skills_provider=lambda: discover_skills(rt),
+        mcp_provider=rt.mcp.list_servers_health,
+        mcp_upsert=lambda spec, **kw: upsert_mcp_server(rt, spec, **kw),
+        mcp_delete=lambda name: delete_mcp_server(rt, name),
+        mcp_reload=lambda: reload_mcp_servers(rt),
+        mcp_oauth_start=lambda body: mcp_oauth_start(rt, body),
+        mcp_oauth_status=lambda **kw: mcp_oauth_status(rt, **kw),
+        mcp_oauth_refresh=lambda name: mcp_oauth_refresh(rt, name),
+        apple_home_status_getter=None if rt.portable_core else (lambda: apple_home_status(rt)),
+        apple_home_setup_runner=None if rt.portable_core else (lambda pl: apple_home_setup(rt, pl)),
+        agent_bus_handler=lambda op, pl: agent_bus_http(rt, op, pl),
+        cognition_predictions_getter=lambda: {
+            "ok": True,
+            "predictions": rt.cognition_graph.synthesize_predictions(context=predictive_synthesis_context(rt)),
+        },
+        autodream_handler=lambda act, body: autodream_http(rt, act, body),
+        static_ui_dir=rt.static_ui_dir if serve_ui else None,
+        browser_grant=lambda sid, url, interactive=False: grant_supervised_browser(rt, sid, url, interactive),
+        browser_stop=lambda sid: stop_supervised_browser(rt, sid),
+        session_resetter=lambda sid, reason="owner_requested": reset_session_context(rt, sid, reason=reason),
+        health_auditor=lambda: self_health(rt, action="diagnose"),
+        self_healer=lambda body: self_health(
+            rt,
+            action=str(body.get("action") or "repair"),
+            restart_if_stale=bool(body.get("restart_if_stale", False)),
+            reset_chat=bool(body.get("reset_chat", False)),
+            session_id=str(body.get("session_id") or "") or None,
+        ),
+        gateway_restarter=lambda body: gateway_restart(
+            rt,
+            reason=str(body.get("reason") or "owner_http_restart"),
+            dry_run=bool(body.get("dry_run", False)),
+            delay_s=float(body.get("delay_s") or 1.2),
+        ),
+        model_warmer=lambda **kw: warm_primary_model(rt, **kw),
+        soak_reporter=lambda: soak_report(rt),
+        soak_resetter=lambda body: soak_reset(rt, body),
+        decision_digest_getter=lambda: build_decision_digest(rt),
+        efficiency_getter=lambda: rt._efficiency_report(),
+        autonomy_grants_handler=lambda act, body=None: autonomy_grants_http(rt, act, body),
+        autonomy_subagents_handler=lambda act, body=None: autonomy_subagents_http(rt, act, body),
+        board_dispatcher=rt.board_dispatcher,
+        on_approval_resolved=lambda aid, dec, sid="": notify_approval_resolved(rt, aid, dec, sid),
+        on_approvals_polled=lambda: note_ui_approval_poll(rt),
+        permission_rules_getter=rt.permission_rules.list_rules,
+        permission_rule_deleter=rt.permission_rules.remove_rule,
+        bots_status_getter=lambda: list_bots_status(rt),
+        bot_messages_getter=lambda bid, **kw: get_bot_messages(rt, bid, **kw),
+        bot_dm_sender=lambda bid, pl: send_bot_dm(rt, bid, pl),
+        artifacts_getter=lambda **kw: list_artifacts(rt, **kw),
+        artifact_file_resolver=lambda p: resolve_artifact_file(rt, p),
+        session_diff_getter=lambda sid, cp=None: session_diff(rt, sid, cp),
+        session_rewinder=lambda sid, **kw: session_rewind(rt, sid, **kw),
+        session_forker=lambda sid, **kw: session_fork(rt, sid, **kw),
+        session_compressor=lambda sid: session_compress(rt, sid),
+        session_mode_getter=lambda sid: get_session_mode(rt, sid),
+        session_mode_setter=lambda sid, mode: set_session_mode(rt, sid, mode),
+        mcp_resources_lister=rt.mcp.list_resources,
+        mcp_resource_reader=rt.mcp.read_resource,
+        mcp_prompts_lister=rt.mcp.list_prompts,
+        mcp_prompt_getter=rt.mcp.get_prompt,
+        droid_os={
+            "device_registry": rt.device_registry,
+            "safety_supervisor": rt.safety_supervisor,
+            "power_manager": rt.power_manager,
+            "headless_voice": rt.headless_voice,
+            "expression_sync": rt.expression_sync,
+            "spatial_world": rt.spatial_world,
+            "hive_node": rt.hive_node,
+            "ros2_bridge": rt.ros2_bridge,
+            "refresh_devices": lambda: refresh_device_registry(rt),
+        },
+    )
+
+
+async def run_serve_modular_gateway(
+    *,
+    host: str | None = None,
+    port: int | None = None,
+    webui_host: str | None = None,
+    webui_port: int | None = None,
+    state_dir: Path | None = None,
+    workspace: Path | None = None,
+    static_ui_dir: Path | None = None,
+    portable_core: bool = False,
+) -> None:
+    """Boot the standalone modular Gateway API + WebApp listeners."""
+    import jaeger_gateway.runtime as gw_runtime
+
+    ModularGatewayRuntime = gw_runtime.ModularGatewayRuntime
+    rt_web = getattr(gw_runtime, "web", web)
+    rt_asyncio = getattr(gw_runtime, "asyncio", asyncio)
+
+    gw_host = host or os.environ.get("JAEGER_GATEWAY_HOST") or "127.0.0.1"
+    gw_port = int(port or os.environ.get("JAEGER_GATEWAY_PORT") or "33418")
+    ui_host = webui_host or os.environ.get("JAEGER_WEBUI_HOST") or gw_host
+    ui_port = int(webui_port or os.environ.get("JAEGER_WEBUI_PORT") or "8790")
+    if portable_core and not all(GatewayAuthPolicy._is_loopback(h) for h in (gw_host, ui_host)):
+        raise ValueError("Jaeger Core must listen on loopback. Use a local browser.")
+    allow_lan_env = not portable_core and _env_truthy("JAEGER_ALLOW_LAN_ACCESS", False)
+
+    runtime = ModularGatewayRuntime(
+        state_dir=state_dir, workspace=workspace, static_ui_dir=static_ui_dir, portable_core=portable_core,
+    )
+    if not portable_core:
+        try:
+            runtime.sysmon.start()
+        except Exception:  # noqa: BLE001
+            pass
+        if runtime.routing.load().routing_mode == "jev":
+            def _warm_jev() -> None:
+                try:
+                    gguf = discover_jev_gguf(runtime.state_dir)
+                    if gguf is not None and llamacpp_available():
+                        get_cached_llamacpp_scorer(gguf)
+                except Exception:  # noqa: BLE001
+                    pass
+            threading.Thread(target=_warm_jev, name="jaeger-jev-warm", daemon=True).start()
+        try:
+            runtime.droid.refresh_devices()
+            runtime.droid.reflex.start()
+        except Exception:  # noqa: BLE001
+            pass
+
+    api_allow_private = (
+        runtime.auth.allow_private_network_unauthenticated
+        or allow_lan_env
+        or not GatewayAuthPolicy._is_loopback(gw_host)
+    )
+    api_auth = (
+        replace(runtime.auth, allow_private_network_unauthenticated=True)
+        if api_allow_private and not runtime.auth.allow_private_network_unauthenticated
+        else runtime.auth
+    )
+
+    ui_allow_private = (
+        runtime.auth.allow_private_network_unauthenticated
+        or allow_lan_env
+        or ui_host in ("0.0.0.0", "::")
+        or not GatewayAuthPolicy._is_loopback(ui_host)
+    )
+    ui_auth = (
+        replace(runtime.auth, allow_private_network_unauthenticated=True)
+        if ui_allow_private and not runtime.auth.allow_private_network_unauthenticated
+        else runtime.auth
+    )
+
+    api_app = runtime.build_app(serve_ui=False, auth=api_auth)
+    ui_app = runtime.build_app(serve_ui=True, auth=ui_auth)
+
+    api_runner = rt_web.AppRunner(api_app)
+    ui_runner = rt_web.AppRunner(ui_app)
+    await api_runner.setup()
+    await ui_runner.setup()
+
+    api_site = rt_web.TCPSite(api_runner, gw_host, gw_port)
+    ui_site = rt_web.TCPSite(ui_runner, ui_host, ui_port)
+    await api_site.start()
+    await ui_site.start()
+
+    gw_host_fmt = f"[{gw_host}]" if ":" in gw_host and not gw_host.startswith("[") else gw_host
+    ui_host_fmt = f"[{ui_host}]" if ":" in ui_host and not ui_host.startswith("[") else ui_host
+    print(f"[jaeger-gateway] Modular API listening on http://{gw_host_fmt}:{gw_port}", flush=True)
+    print(f"[jaeger-gateway] Modular WebUI listening on http://{ui_host_fmt}:{ui_port}", flush=True)
+
+    stop_event = rt_asyncio.Event()
+    loop = rt_asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            loop.add_signal_handler(sig, stop_event.set)
+        except NotImplementedError:
+            pass
+
+    try:
+        await stop_event.wait()
+    finally:
+        runtime.close()
+        await ui_runner.cleanup()
+        await api_runner.cleanup()

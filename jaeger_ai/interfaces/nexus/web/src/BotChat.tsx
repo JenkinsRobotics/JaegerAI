@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Mic, RefreshCw, Send, Sparkles } from 'lucide-react';
 import { checkVoiceTurn, speakAloud, transcribeOnly } from './agent';
 import { cleanSpeechText, startVoiceConversation, type VoiceConversationHandle } from './voiceConversation';
 import { voice } from './voice';
 import { composerAction, spokenAction, type DispatchAction } from './dispatchActions';
-import { ReplyMarkdown, type ReplyVisual } from './ReplyMarkdown.tsx';
+import { ErrorBoundary, ReplyMarkdown, type ReplyVisual } from './ReplyMarkdown.tsx';
 
 export type BotPresence = 'working' | 'waiting' | 'idle';
 
@@ -73,8 +73,16 @@ export function BotChat({ botId, onRefreshContacts }: { botId: string; onRefresh
   const [voiceStatus, setVoiceStatus] = useState('off');
   const [muted, setMuted] = useState(false);
   const [notice, setNotice] = useState('');
-  const endRef = useRef<HTMLDivElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
   const lastCount = useRef(0);
+  const isPinnedRef = useRef(true);
+  const programmaticScrollRef = useRef(false);
+  const userScrollUpRef = useRef(false);
+  const lastScrollTopRef = useRef(0);
+  const lastTouchYRef = useRef<number | null>(null);
+  const [hasNewBelow, setHasNewBelow] = useState(false);
+  const lastPayloadHashRef = useRef('');
+  const pollAbortRef = useRef<AbortController | null>(null);
   const threadRef = useRef<BotThreadPayload | null>(null);
   const mounted = useRef(false);
   const micHandle = useRef<VoiceConversationHandle | null>(null);
@@ -100,19 +108,24 @@ export function BotChat({ botId, onRefreshContacts }: { botId: string; onRefresh
     if (mounted.current) { setVoiceStatus('off'); setMuted(false); }
   }
 
-  const load = async (silent = false) => {
+  const load = async (silent = false, signal?: AbortSignal) => {
     try {
-      const r = await fetch(`/v1/bots/${encodeURIComponent(botId)}/messages`);
+      const r = await fetch(`/v1/bots/${encodeURIComponent(botId)}/messages`, { signal });
       const data = await r.json();
+      if (signal?.aborted) return;
       if (!r.ok || !data?.ok) {
         if (!silent) setError(data?.error || 'Could not load specialist thread.');
         return;
       }
       if (!mounted.current || data.bot?.bot_id !== botId) return;
+      const hash = JSON.stringify(data);
+      if (hash === lastPayloadHashRef.current) return;
+      lastPayloadHashRef.current = hash;
       if (threadRef.current && threadRef.current.session_id !== data.session_id) endVoice();
       threadRef.current = data as BotThreadPayload;
       setThread(data as BotThreadPayload);
     } catch (e) {
+      if ((e as Error)?.name === 'AbortError' || signal?.aborted) return;
       if (!silent) setError((e as Error).message || 'Network error');
     }
   };
@@ -122,15 +135,50 @@ export function BotChat({ botId, onRefreshContacts }: { botId: string; onRefresh
     setThread(null);
     setError('');
     lastCount.current = 0;
-    void load(false);
-    const id = setInterval(() => void load(true), 2500);
-    return () => { mounted.current = false; endVoice(); clearInterval(id); };
+    lastPayloadHashRef.current = '';
+    isPinnedRef.current = true;
+    userScrollUpRef.current = false;
+    setHasNewBelow(false);
+    const controller = new AbortController();
+    pollAbortRef.current = controller;
+    void load(false, controller.signal);
+    const id = setInterval(() => {
+      if (!document.hidden) void load(true, controller.signal);
+    }, 2500);
+    const onVisibility = () => {
+      if (!document.hidden) void load(true, controller.signal);
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      mounted.current = false;
+      controller.abort();
+      if (pollAbortRef.current === controller) pollAbortRef.current = null;
+      document.removeEventListener('visibilitychange', onVisibility);
+      endVoice();
+      clearInterval(id);
+    };
   }, [botId]);
 
-  useEffect(() => {
+  const jumpToBottom = () => {
+    const el = listRef.current;
+    isPinnedRef.current = true;
+    userScrollUpRef.current = false;
+    setHasNewBelow(false);
+    if (!el) return;
+    programmaticScrollRef.current = true;
+    el.scrollTop = el.scrollHeight;
+    lastScrollTopRef.current = el.scrollTop;
+    requestAnimationFrame(() => { programmaticScrollRef.current = false; });
+  };
+
+  useLayoutEffect(() => {
     const count = thread?.messages?.length ?? 0;
     if (count > lastCount.current) {
-      endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+      if (isPinnedRef.current) {
+        jumpToBottom();
+      } else {
+        setHasNewBelow(true);
+      }
     }
     lastCount.current = count;
   }, [thread?.messages?.length]);
@@ -177,7 +225,11 @@ export function BotChat({ botId, onRefreshContacts }: { botId: string; onRefresh
         return;
       }
       retry.current = null;
-      if (typed) setDraft(value => value.trim() === msg ? '' : value);
+      if (typed) {
+        setDraft(value => value.trim() === msg ? '' : value);
+        isPinnedRef.current = true;
+        userScrollUpRef.current = false;
+      }
       const notices: Partial<Record<DispatchAction, string>> = { queue: 'Follow-up queued', steer: 'Steer sent', resume: 'Answer saved', stop: 'Stop requested' };
       setNotice(notices[action] || '');
       await load(true);
@@ -304,7 +356,7 @@ export function BotChat({ botId, onRefreshContacts }: { botId: string; onRefresh
               Consult
             </button>
           </div>
-          <button type="button" className="ghost" onClick={() => void load(false)} title="Refresh thread">
+          <button type="button" className="ghost" onClick={() => void load(false, pollAbortRef.current?.signal)} title="Refresh thread">
             <RefreshCw size={14} aria-hidden="true" />
           </button>
           {thread?.running && <button type="button" className="ghost" disabled={sending} onClick={() => void send('stop', '')}>Stop work</button>}
@@ -331,7 +383,47 @@ export function BotChat({ botId, onRefreshContacts }: { botId: string; onRefresh
         </div>
       ) : null}
 
-      <div className="bot-dm-messages">
+      <div
+        className="bot-dm-messages"
+        ref={listRef}
+        onWheel={e => {
+          if (e.deltaY < 0) { programmaticScrollRef.current = false; userScrollUpRef.current = true; }
+          else if (e.deltaY > 0) { userScrollUpRef.current = false; }
+        }}
+        onTouchStart={e => { lastTouchYRef.current = e.touches[0]?.clientY ?? null; }}
+        onTouchMove={e => {
+          const y = e.touches[0]?.clientY;
+          if (y !== undefined && lastTouchYRef.current !== null) {
+            if (y > lastTouchYRef.current + 2) { programmaticScrollRef.current = false; userScrollUpRef.current = true; }
+            else if (y < lastTouchYRef.current - 2) { userScrollUpRef.current = false; }
+          }
+          if (y !== undefined) lastTouchYRef.current = y;
+        }}
+        onKeyDown={e => {
+          if (e.key === 'ArrowUp' || e.key === 'PageUp' || e.key === 'Home') {
+            programmaticScrollRef.current = false;
+            userScrollUpRef.current = true;
+          }
+        }}
+        onScroll={({ currentTarget: el }) => {
+          if (programmaticScrollRef.current) {
+            lastScrollTopRef.current = el.scrollTop;
+            return;
+          }
+          const prevTop = lastScrollTopRef.current;
+          const nextTop = el.scrollTop;
+          lastScrollTopRef.current = nextTop;
+          const scrolledUp = nextTop < prevTop - 1;
+          const distFromBottom = el.scrollHeight - el.clientHeight - nextTop;
+          const nearBottom = distFromBottom <= 32;
+          if ((userScrollUpRef.current && scrolledUp && distFromBottom > 4) || (scrolledUp && !nearBottom)) {
+            isPinnedRef.current = false;
+          } else if (nearBottom && !userScrollUpRef.current) {
+            isPinnedRef.current = true;
+            setHasNewBelow(false);
+          }
+        }}
+      >
         <div className="column">
           {!thread ? (
             <div className="bot-dm-empty">Loading direct thread with @{botId}…</div>
@@ -348,22 +440,24 @@ export function BotChat({ botId, onRefreshContacts }: { botId: string; onRefresh
               ) : null}
             </div>
           ) : (
-            thread.messages.map(m => {
+            thread.messages.map((m, idx) => {
               const visuals = Array.isArray(m.metadata?.visuals) ? (m.metadata.visuals as ReplyVisual[]) : undefined;
               return (
-                <article key={m.id} className={`msg ${m.role === 'user' ? 'user' : 'agent'} bot-msg`}>
-                  {m.role === 'user' ? (
-                    <div className="text">{m.content}</div>
-                  ) : (
-                    <div className="reply-content">
-                      <ReplyMarkdown text={m.content} streaming={false} visuals={visuals} />
+                <ErrorBoundary key={m.id ?? `bot-msg-${idx}`} label="Specialist message">
+                  <article className={`msg ${m.role === 'user' ? 'user' : 'agent'} bot-msg`}>
+                    {m.role === 'user' ? (
+                      <div className="text">{m.content}</div>
+                    ) : (
+                      <div className="reply-content">
+                        <ReplyMarkdown text={m.content} streaming={false} visuals={visuals} messageKey={`bot-${botId}-${m.id ?? idx}`} />
+                      </div>
+                    )}
+                    <div className="bot-msg-meta">
+                      <span>{m.role === 'user' ? 'You' : `@${botId}`}</span>
+                      {m.created_at ? <time>{fmtTime(m.created_at)}</time> : null}
                     </div>
-                  )}
-                  <div className="bot-msg-meta">
-                    <span>{m.role === 'user' ? 'You' : `@${botId}`}</span>
-                    {m.created_at ? <time>{fmtTime(m.created_at)}</time> : null}
-                  </div>
-                </article>
+                  </article>
+                </ErrorBoundary>
               );
             })
           )}
@@ -373,7 +467,11 @@ export function BotChat({ botId, onRefreshContacts }: { botId: string; onRefresh
               <span>@{botId} is working on {thread?.running?.title || 'your request'}…</span>
             </div>
           ) : null}
-          <div ref={endRef} />
+          {hasNewBelow ? (
+            <button type="button" className="ghost" style={{ position: 'sticky', bottom: 8, alignSelf: 'flex-end' }} onClick={jumpToBottom}>
+              Jump to latest
+            </button>
+          ) : null}
         </div>
       </div>
 

@@ -1,4 +1,4 @@
-import { expect, inventoryControls, test } from './audit-fixture';
+import { expect, inventoryControls, nativeFeature, test } from './audit-fixture';
 
 const destinations = [
   ['Work board', 'board'], ['Agent OEE', 'efficiency'], ['Files', 'workspace'],
@@ -6,6 +6,20 @@ const destinations = [
   ['Autonomy', 'cadence'], ['Proposals', 'proposals'],
 ] as const;
 const inline = new Set(['workspace', 'tasks', 'goals']);
+
+for (const route of ['config-board', 'config-cadence', 'config-proposals']) for (const width of [390, 565, 1440]) {
+  test(`Agent space refresh reloads data on ${route} at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`/#${route}`);
+    const refresh = page.getByRole('button', { name: 'Refresh Agent space', exact: true });
+    await expect(refresh).toBeEnabled();
+    const response = page.waitForResponse(result => new URL(result.url()).pathname === '/api/workspace/work');
+    await refresh.click();
+    expect((await response).ok()).toBe(true);
+    await expect(refresh).toBeEnabled();
+    await expect(page.locator('[data-studio-route]')).toHaveAttribute('data-studio-route', route);
+  });
+}
 
 for (const route of ['board', 'efficiency', 'tasks', 'goals', 'cadence', 'proposals']) for (const width of [390, 565, 1440]) {
   test(`each Agent space navigation control works from ${route} at ${width}px`, async ({ page }, info) => {
@@ -33,7 +47,8 @@ for (const route of ['board', 'efficiency', 'tasks', 'goals', 'cadence', 'propos
       await button.click();
       await expect(shell).toHaveAttribute('data-studio-route', stayOnRoute ? route : destination);
       if (destination === 'subagents') {
-        await expect(page.locator('.page-body .ai-feature iframe')).toBeVisible();
+        await expect(page.locator('.page-body .ai-feature iframe')).toHaveCount(0);
+        await expect(nativeFeature(page)).toBeVisible();
       } else {
         await expect(button).toHaveAttribute('aria-current', 'page');
         if (destination === 'workspace') await expect(space.getByRole('searchbox', { name: 'Search the workspace' })).toBeVisible();

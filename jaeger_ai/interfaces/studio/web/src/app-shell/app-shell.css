@@ -173,3 +173,595 @@
 /* Under a title bar the rail's divider starts below the window's buttons, not behind them. */
 .nx-inset .nx-tray { position: relative; border-right-color: transparent; }
 .nx-inset .nx-tray::after { content: ""; position: absolute; top: 38px; bottom: 0; right: -1px; width: 1px; background: var(--aether-color-border-subtle, var(--aether-color-border)); }
+
+/* --- M2.2 Liquid Glass Chrome, Adaptive Container Grid, Safe-Area & Foldable Segments --- */
+.nx-app.jg-shell-root {
+  --safe-top: var(--jg-safe-top, env(safe-area-inset-top, 0px));
+  --safe-right: var(--jg-safe-right, env(safe-area-inset-right, 0px));
+  --safe-bottom: var(--jg-safe-bottom, env(safe-area-inset-bottom, 0px));
+  --safe-left: var(--jg-safe-left, env(safe-area-inset-left, 0px));
+  container-type: inline-size;
+  container-name: jg-shell;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  width: 100%;
+  max-width: 100%;
+  height: 100%;
+  height: var(--jg-vvh, 100dvh);
+  max-height: var(--jg-vvh, 100dvh);
+  overflow: hidden;
+  font-size: var(--jg-text-base);
+}
+
+.nx-compact-more { display: none; }
+.jg-shell-hinge { display: none; pointer-events: none; user-select: none; visibility: hidden; }
+
+.nx-app.jg-shell-root > .nx-header.jg-glass-chrome {
+  border-radius: 0;
+  border-top: 0;
+  border-inline: 0;
+  box-shadow: var(--jg-glass-specular);
+  height: auto;
+  min-height: calc(40px + var(--safe-top));
+  padding: var(--safe-top) max(var(--nx-gap, 8px), var(--safe-right)) 0 max(6px, var(--safe-left));
+  font-size: var(--jg-text-sm);
+}
+
+.nx-app.jg-shell-root.nx-has-header {
+  --nx-top: calc(40px + var(--safe-top));
+}
+
+.nx-app.jg-shell-root > .nx-tray.jg-glass-chrome {
+  gap: 2px;
+  width: calc(var(--nx-tray) + var(--safe-left));
+  padding: max(6px, var(--safe-top)) 4px max(6px, var(--safe-bottom)) max(4px, var(--safe-left));
+  overflow-y: auto;
+  overflow-x: hidden;
+  border-radius: 0;
+  border-top: 0;
+  border-bottom: 0;
+  border-left: 0;
+  border-right: 1px solid var(--jg-glass-border);
+  background: var(--jg-glass-sidebar);
+  -webkit-backdrop-filter: var(--jg-glass-blur);
+  backdrop-filter: var(--jg-glass-blur);
+  box-shadow: var(--jg-glass-specular);
+}
+
+.nx-app.jg-shell-root > .nx-tray .nx-cats,
+.nx-app.jg-shell-root > .nx-tray .nx-menus { gap: 2px; }
+.nx-app.jg-shell-root > .nx-tray .nx-brand { margin-bottom: 0; }
+.nx-app.jg-shell-root > .nx-tray .nx-tray-space { flex: 1; min-height: 0; }
+.nx-app.jg-shell-root > .nx-tray .nx-cats-lower { padding-bottom: 0; }
+.nx-app.jg-shell-root > .nx-tray .nx-menus { padding-top: 4px; }
+.nx-app.jg-shell-root > .nx-tray .nx-sep { margin: 2px 6px; }
+
+.nx-app.jg-shell-root > .nx-main.jg-content-canvas {
+  background: var(--nx-surface, var(--jg-bg));
+  padding-right: var(--safe-right);
+}
+
+.nx-app.jg-shell-root > .nx-status {
+  height: auto;
+  min-height: 22px;
+  padding: 2px max(12px, var(--safe-right)) max(2px, var(--safe-bottom)) max(12px, var(--safe-left));
+}
+
+.nx-app.jg-shell-root > .nx-fly.jg-glass-chrome,
+.nx-app.jg-shell-root > .nx-pop.jg-glass-chrome {
+  background: var(--jg-glass-bg-strong);
+  -webkit-backdrop-filter: var(--jg-glass-blur);
+  backdrop-filter: var(--jg-glass-blur);
+  border: 1px solid var(--jg-glass-border);
+  box-shadow: var(--jg-glass-specular), var(--jg-shadow-glass);
+}
+
+@media (pointer: coarse) {
+  .nx-app.jg-shell-root.nx-has-header {
+    --nx-top: calc(52px + var(--safe-top));
+  }
+  .nx-app.jg-shell-root > .nx-header.jg-glass-chrome {
+    min-height: calc(52px + var(--safe-top));
+    padding: calc(var(--safe-top) + 4px) max(var(--nx-gap, 8px), var(--safe-right)) 4px max(6px, var(--safe-left));
+  }
+  .nx-app.jg-shell-root .nx-head-btn {
+    width: auto;
+    height: auto;
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .nx-app.jg-shell-root .nx-brand,
+  .nx-app.jg-shell-root .nx-cat,
+  .nx-app.jg-shell-root .nx-row {
+    height: auto;
+    min-width: 44px;
+    min-height: 44px;
+    touch-action: manipulation;
+  }
+}
+
+[data-pointer="coarse"] .nx-app.jg-shell-root.nx-has-header {
+  --nx-top: calc(52px + var(--safe-top));
+}
+[data-pointer="coarse"] .nx-app.jg-shell-root > .nx-header.jg-glass-chrome {
+  min-height: calc(52px + var(--safe-top));
+  padding: calc(var(--safe-top) + 4px) max(var(--nx-gap, 8px), var(--safe-right)) 4px max(6px, var(--safe-left));
+}
+[data-pointer="coarse"] .nx-app.jg-shell-root .nx-head-btn,
+[data-pointer="coarse"] .nx-app.jg-shell-root .nx-brand,
+[data-pointer="coarse"] .nx-app.jg-shell-root .nx-cat,
+[data-pointer="coarse"] .nx-app.jg-shell-root .nx-row {
+  width: auto;
+  height: auto;
+  min-width: 44px;
+  min-height: 44px;
+  touch-action: manipulation;
+}
+
+/* Desktop & Tablet Workbench (>= 680px): override @jaeger/ui-kit adaptive.css 3-col rule so col 3 (.nx-main) never collapses */
+@media (min-width: 680px) {
+  .nx-app.jg-shell-root {
+    grid-template-columns: auto auto minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
+  }
+}
+
+@media (min-width: 680px) and (max-width: 760px) {
+  .nx-app.jg-shell-root.nx-wide {
+    grid-template-columns: var(--nx-rail, 52px) auto minmax(0, 1fr);
+  }
+}
+
+/* Compact Portrait / Slide Over (< 680px) */
+@media (max-width: 679px) {
+  .nx-app.jg-shell-root {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
+  }
+}
+
+@container jg-shell (max-width: 679px) {
+  .nx-app.jg-shell-root > .nx-header.jg-glass-chrome {
+    grid-column: 1;
+    grid-row: 1;
+    padding: max(4px, var(--safe-top)) max(8px, var(--safe-right)) 4px max(8px, var(--safe-left));
+  }
+  .nx-app.jg-shell-root > .nx-main.jg-content-canvas {
+    grid-column: 1;
+    grid-row: 1 / 3;
+    padding-top: var(--nx-top);
+    padding-left: var(--safe-left);
+    padding-right: var(--safe-right);
+    border-left: 0;
+  }
+  .nx-app.jg-shell-root > .nx-tray.jg-glass-chrome {
+    grid-column: 1;
+    grid-row: 3;
+    position: static;
+    width: auto;
+    max-width: calc(100% - var(--safe-left) - var(--safe-right) - 16px);
+    min-width: 0;
+    height: auto;
+    margin: 4px max(8px, var(--safe-right)) max(4px, var(--safe-bottom)) max(8px, var(--safe-left));
+    padding: 4px 6px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-around;
+    gap: 4px;
+    overflow: hidden;
+    border-radius: var(--jg-radius-pill, 999px);
+    border: 1px solid var(--jg-glass-border);
+    background: var(--jg-glass-bg-strong);
+    box-shadow: var(--jg-glass-specular), var(--jg-shadow-glass);
+    z-index: 30;
+  }
+  .nx-app.jg-shell-root > .nx-tray :is(.nx-brand, .nx-tray-space, .nx-sep, .nx-profile, .nx-menus) {
+    display: none;
+  }
+  .nx-app.jg-shell-root > .nx-tray :is(.nx-cats, .nx-cats-lower) {
+    display: contents;
+  }
+  .nx-app.jg-shell-root > .nx-tray > .nx-cats > .nx-cat:nth-of-type(n + 4) {
+    display: none;
+  }
+  .nx-app.jg-shell-root > .nx-tray .nx-cat {
+    flex: 0 1 auto;
+    width: auto;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 10px;
+    justify-content: center;
+  }
+  .nx-app.jg-shell-root > .nx-tray .nx-cat .nx-label {
+    display: none;
+  }
+  .nx-app.jg-shell-root > .nx-tray .nx-compact-more {
+    display: inline-flex;
+  }
+  .nx-app.jg-shell-root > .nx-status {
+    grid-column: 1;
+    grid-row: 4;
+  }
+  .nx-app.jg-shell-root > .nx-fly {
+    left: max(8px, var(--safe-left));
+    right: max(8px, var(--safe-right));
+    width: min(320px, calc(100% - var(--safe-left) - var(--safe-right) - 16px));
+    top: var(--nx-top);
+    bottom: calc(64px + var(--safe-bottom));
+  }
+  .nx-app.jg-shell-root > .nx-pop.nx-pop-compact {
+    left: auto;
+    right: max(8px, var(--safe-right));
+    bottom: calc(64px + var(--safe-bottom));
+    max-width: calc(100% - var(--safe-left) - var(--safe-right) - 16px);
+    max-height: calc(var(--jg-vvh, 100dvh) - var(--nx-top) - 76px - var(--safe-bottom));
+    overflow-y: auto;
+  }
+}
+
+/* Compact Landscape (iPhone sideways, max-height: 500px) */
+@media (orientation: landscape) and (max-height: 500px) {
+  .nx-app.jg-shell-root {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
+  }
+  .nx-app.jg-shell-root.nx-has-header {
+    --nx-top: calc(48px + var(--safe-top));
+  }
+  .nx-app.jg-shell-root > .nx-header.jg-glass-chrome {
+    grid-column: 1;
+    grid-row: 1;
+    min-height: calc(48px + var(--safe-top));
+    padding: max(2px, var(--safe-top)) max(8px, var(--safe-right)) 2px max(8px, var(--safe-left));
+  }
+  .nx-app.jg-shell-root > .nx-main.jg-content-canvas {
+    grid-column: 1;
+    grid-row: 1 / 3;
+    padding-top: var(--nx-top);
+    padding-left: var(--safe-left);
+    padding-right: var(--safe-right);
+    border-left: 0;
+  }
+  .nx-app.jg-shell-root > .nx-tray.jg-glass-chrome {
+    grid-column: 1;
+    grid-row: 3;
+    position: static;
+    width: auto;
+    max-width: calc(100% - var(--safe-left) - var(--safe-right) - 16px);
+    min-width: 0;
+    height: auto;
+    margin: 2px max(8px, var(--safe-right)) max(2px, var(--safe-bottom)) max(8px, var(--safe-left));
+    padding: 2px 6px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-around;
+    gap: 4px;
+    overflow: hidden;
+    border-radius: var(--jg-radius-pill, 999px);
+    border: 1px solid var(--jg-glass-border);
+    background: var(--jg-glass-bg-strong);
+    box-shadow: var(--jg-glass-specular), var(--jg-shadow-glass);
+    z-index: 30;
+  }
+  .nx-app.jg-shell-root > .nx-tray :is(.nx-brand, .nx-tray-space, .nx-sep, .nx-profile, .nx-menus) {
+    display: none;
+  }
+  .nx-app.jg-shell-root > .nx-tray :is(.nx-cats, .nx-cats-lower) {
+    display: contents;
+  }
+  .nx-app.jg-shell-root > .nx-tray > .nx-cats > .nx-cat:nth-of-type(n + 4) {
+    display: none;
+  }
+  .nx-app.jg-shell-root > .nx-tray .nx-cat {
+    flex: 0 1 auto;
+    width: auto;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 10px;
+    justify-content: center;
+  }
+  .nx-app.jg-shell-root > .nx-tray .nx-cat .nx-label {
+    display: none;
+  }
+  .nx-app.jg-shell-root > .nx-tray .nx-compact-more {
+    display: inline-flex;
+  }
+  .nx-app.jg-shell-root > .nx-status {
+    grid-column: 1;
+    grid-row: 4;
+    padding-bottom: max(2px, var(--safe-bottom));
+  }
+  .nx-app.jg-shell-root > .nx-fly {
+    left: max(8px, var(--safe-left));
+    right: max(8px, var(--safe-right));
+    width: min(320px, calc(100% - var(--safe-left) - var(--safe-right) - 16px));
+    top: var(--nx-top);
+    bottom: calc(56px + var(--safe-bottom));
+  }
+  .nx-app.jg-shell-root > .nx-pop.nx-pop-compact {
+    left: auto;
+    right: max(8px, var(--safe-right));
+    bottom: calc(56px + var(--safe-bottom));
+    max-width: calc(100% - var(--safe-left) - var(--safe-right) - 16px);
+    max-height: calc(var(--jg-vvh, 100dvh) - var(--nx-top) - 64px - var(--safe-bottom));
+    overflow-y: auto;
+  }
+}
+
+/* Hide bottom pill bar when iOS soft keyboard is open to preserve transcript space */
+:root[data-keyboard-open="true"] .nx-app.jg-shell-root > .nx-tray,
+.nx-app.jg-shell-root[data-keyboard-open="true"] > .nx-tray {
+  display: none;
+}
+
+/* Foldable iPhone Duo: Horizontal Book Mode (2 side-by-side segments, hinge in col 2) */
+@media (horizontal-viewport-segments: 2) {
+  .nx-app.jg-shell-root {
+    grid-template-columns:
+      var(--jg-seg0-width, env(viewport-segment-width 0 0))
+      var(--jg-hinge-gap, calc(var(--jg-seg1-left, env(viewport-segment-left 1 0)) - var(--jg-seg0-width, env(viewport-segment-width 0 0))))
+      var(--jg-seg1-width, env(viewport-segment-width 1 0));
+    grid-template-rows: auto minmax(0, 1fr) auto;
+  }
+  .nx-app.jg-shell-root > .nx-tray.jg-glass-chrome {
+    grid-column: 1;
+    grid-row: 1 / -1;
+    width: var(--nx-tray);
+    max-width: var(--jg-seg0-width, 368px);
+    margin: 0;
+    padding: max(6px, var(--safe-top)) 4px max(6px, var(--safe-bottom)) max(4px, var(--safe-left));
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    overflow-y: auto;
+    border-radius: 0;
+    border: 0;
+    border-right: 1px solid var(--jg-glass-border);
+    background: var(--jg-glass-sidebar);
+  }
+  .nx-app.jg-shell-root > .nx-tray .nx-brand,
+  .nx-app.jg-shell-root > .nx-tray .nx-tray-space,
+  .nx-app.jg-shell-root > .nx-tray .nx-sep,
+  .nx-app.jg-shell-root > .nx-tray .nx-menus,
+  .nx-app.jg-shell-root > .nx-tray .nx-cats,
+  .nx-app.jg-shell-root > .nx-tray .nx-cats-lower,
+  .nx-app.jg-shell-root > .nx-tray > .nx-cats > .nx-cat:nth-of-type(n + 4) {
+    display: flex;
+  }
+  .nx-app.jg-shell-root > .nx-tray .nx-sep { display: block; }
+  .nx-app.jg-shell-root > .nx-tray .nx-compact-more { display: none; }
+  .nx-app.jg-shell-root > .jg-shell-hinge { display: block; grid-column: 2; grid-row: 1 / -1; }
+  .nx-app.jg-shell-root > .nx-header.jg-glass-chrome { grid-column: 3; grid-row: 1; }
+  .nx-app.jg-shell-root > .nx-main.jg-content-canvas {
+    grid-column: 3;
+    grid-row: 1 / 3;
+    padding-top: var(--nx-top);
+    padding-left: 0;
+    padding-right: var(--safe-right);
+  }
+  .nx-app.jg-shell-root > .nx-status { grid-column: 3; grid-row: 3; }
+  .nx-app.jg-shell-root > .nx-fly {
+    left: calc(var(--nx-tray) + 4px);
+    right: auto;
+    width: min(var(--nx-float-width, 288px), calc(var(--jg-seg0-width, 368px) - var(--nx-tray) - 8px));
+    top: var(--nx-top);
+    bottom: 8px;
+  }
+}
+
+:root[data-viewport-segments="horizontal"] .nx-app.jg-shell-root,
+.nx-app.jg-shell-root[data-viewport-segments="horizontal"] {
+  grid-template-columns:
+    var(--jg-seg0-width, env(viewport-segment-width 0 0))
+    var(--jg-hinge-gap, calc(var(--jg-seg1-left, env(viewport-segment-left 1 0)) - var(--jg-seg0-width, env(viewport-segment-width 0 0))))
+    var(--jg-seg1-width, env(viewport-segment-width 1 0));
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+:root[data-viewport-segments="horizontal"] .nx-app.jg-shell-root > .nx-tray.jg-glass-chrome,
+.nx-app.jg-shell-root[data-viewport-segments="horizontal"] > .nx-tray.jg-glass-chrome {
+  grid-column: 1;
+  grid-row: 1 / -1;
+  width: var(--nx-tray);
+  max-width: var(--jg-seg0-width, 368px);
+  margin: 0;
+  padding: max(6px, var(--safe-top)) 4px max(6px, var(--safe-bottom)) max(4px, var(--safe-left));
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  overflow-y: auto;
+  border-radius: 0;
+  border: 0;
+  border-right: 1px solid var(--jg-glass-border);
+  background: var(--jg-glass-sidebar);
+}
+:root[data-viewport-segments="horizontal"] .nx-app.jg-shell-root > .nx-tray :is(.nx-brand, .nx-tray-space, .nx-menus, .nx-cats, .nx-cats-lower, .nx-cats > .nx-cat:nth-of-type(n + 4)),
+.nx-app.jg-shell-root[data-viewport-segments="horizontal"] > .nx-tray :is(.nx-brand, .nx-tray-space, .nx-menus, .nx-cats, .nx-cats-lower, .nx-cats > .nx-cat:nth-of-type(n + 4)) {
+  display: flex;
+}
+:root[data-viewport-segments="horizontal"] .nx-app.jg-shell-root > .nx-tray .nx-sep,
+.nx-app.jg-shell-root[data-viewport-segments="horizontal"] > .nx-tray .nx-sep { display: block; }
+:root[data-viewport-segments="horizontal"] .nx-app.jg-shell-root > .nx-tray .nx-compact-more,
+.nx-app.jg-shell-root[data-viewport-segments="horizontal"] > .nx-tray .nx-compact-more { display: none; }
+:root[data-viewport-segments="horizontal"] .nx-app.jg-shell-root > .jg-shell-hinge,
+.nx-app.jg-shell-root[data-viewport-segments="horizontal"] > .jg-shell-hinge { display: block; grid-column: 2; grid-row: 1 / -1; }
+:root[data-viewport-segments="horizontal"] .nx-app.jg-shell-root > .nx-header.jg-glass-chrome,
+.nx-app.jg-shell-root[data-viewport-segments="horizontal"] > .nx-header.jg-glass-chrome { grid-column: 3; grid-row: 1; }
+:root[data-viewport-segments="horizontal"] .nx-app.jg-shell-root > .nx-main.jg-content-canvas,
+.nx-app.jg-shell-root[data-viewport-segments="horizontal"] > .nx-main.jg-content-canvas {
+  grid-column: 3;
+  grid-row: 1 / 3;
+  padding-top: var(--nx-top);
+  padding-left: 0;
+  padding-right: var(--safe-right);
+}
+:root[data-viewport-segments="horizontal"] .nx-app.jg-shell-root > .nx-status,
+.nx-app.jg-shell-root[data-viewport-segments="horizontal"] > .nx-status { grid-column: 3; grid-row: 3; }
+:root[data-viewport-segments="horizontal"] .nx-app.jg-shell-root > .nx-fly,
+.nx-app.jg-shell-root[data-viewport-segments="horizontal"] > .nx-fly {
+  left: calc(var(--nx-tray) + 4px);
+  right: auto;
+  width: min(var(--nx-float-width, 288px), calc(var(--jg-seg0-width, 368px) - var(--nx-tray) - 8px));
+  top: var(--nx-top);
+  bottom: 8px;
+}
+
+/* Foldable iPhone Duo: Vertical Tabletop Mode (2 stacked segments, hinge in row 2) */
+@media (vertical-viewport-segments: 2) {
+  .nx-app.jg-shell-root {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows:
+      var(--jg-seg0-height, env(viewport-segment-height 0 0))
+      var(--jg-hinge-gap, calc(var(--jg-seg1-top, env(viewport-segment-top 1 0)) - var(--jg-seg0-height, env(viewport-segment-height 0 0))))
+      var(--jg-seg1-height, env(viewport-segment-height 1 0));
+  }
+  .nx-app.jg-shell-root > .nx-header.jg-glass-chrome {
+    grid-column: 1;
+    grid-row: 1;
+    align-self: start;
+  }
+  .nx-app.jg-shell-root > .nx-tray.jg-glass-chrome {
+    grid-column: 1;
+    grid-row: 1;
+    align-self: center;
+    width: auto;
+    max-width: calc(100% - 16px);
+    height: auto;
+    margin-inline: auto;
+    padding: 6px 10px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    border-radius: var(--jg-radius-pill, 999px);
+    border: 1px solid var(--jg-glass-border);
+    background: var(--jg-glass-bg-strong);
+    box-shadow: var(--jg-glass-specular), var(--jg-shadow-glass);
+  }
+  .nx-app.jg-shell-root > .nx-tray :is(.nx-brand, .nx-tray-space, .nx-sep, .nx-profile, .nx-compact-more) { display: none; }
+  .nx-app.jg-shell-root > .nx-tray :is(.nx-cats, .nx-cats-lower, .nx-menus) { display: contents; }
+  .nx-app.jg-shell-root > .nx-tray .nx-cat { width: auto; min-width: 44px; min-height: 44px; padding: 0 8px; justify-content: center; }
+  .nx-app.jg-shell-root > .nx-tray .nx-cat .nx-label { display: none; }
+  .nx-app.jg-shell-root > .nx-status { grid-column: 1; grid-row: 1; align-self: end; }
+  .nx-app.jg-shell-root > .jg-shell-hinge { display: block; grid-column: 1; grid-row: 2; }
+  .nx-app.jg-shell-root > .nx-main.jg-content-canvas {
+    grid-column: 1;
+    grid-row: 3;
+    padding-top: 0;
+    border-left: 0;
+  }
+}
+
+:root[data-viewport-segments="vertical"] .nx-app.jg-shell-root,
+.nx-app.jg-shell-root[data-viewport-segments="vertical"] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows:
+    var(--jg-seg0-height, env(viewport-segment-height 0 0))
+    var(--jg-hinge-gap, calc(var(--jg-seg1-top, env(viewport-segment-top 1 0)) - var(--jg-seg0-height, env(viewport-segment-height 0 0))))
+    var(--jg-seg1-height, env(viewport-segment-height 1 0));
+}
+:root[data-viewport-segments="vertical"] .nx-app.jg-shell-root > .nx-header.jg-glass-chrome,
+.nx-app.jg-shell-root[data-viewport-segments="vertical"] > .nx-header.jg-glass-chrome {
+  grid-column: 1;
+  grid-row: 1;
+  align-self: start;
+}
+:root[data-viewport-segments="vertical"] .nx-app.jg-shell-root > .nx-tray.jg-glass-chrome,
+.nx-app.jg-shell-root[data-viewport-segments="vertical"] > .nx-tray.jg-glass-chrome {
+  grid-column: 1;
+  grid-row: 1;
+  align-self: center;
+  width: auto;
+  max-width: calc(100% - 16px);
+  height: auto;
+  margin-inline: auto;
+  padding: 6px 10px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border-radius: var(--jg-radius-pill, 999px);
+  border: 1px solid var(--jg-glass-border);
+  background: var(--jg-glass-bg-strong);
+  box-shadow: var(--jg-glass-specular), var(--jg-shadow-glass);
+}
+:root[data-viewport-segments="vertical"] .nx-app.jg-shell-root > .nx-tray :is(.nx-brand, .nx-tray-space, .nx-sep, .nx-profile, .nx-compact-more),
+.nx-app.jg-shell-root[data-viewport-segments="vertical"] > .nx-tray :is(.nx-brand, .nx-tray-space, .nx-sep, .nx-profile, .nx-compact-more) {
+  display: none;
+}
+:root[data-viewport-segments="vertical"] .nx-app.jg-shell-root > .nx-tray :is(.nx-cats, .nx-cats-lower, .nx-menus),
+.nx-app.jg-shell-root[data-viewport-segments="vertical"] > .nx-tray :is(.nx-cats, .nx-cats-lower, .nx-menus) {
+  display: contents;
+}
+:root[data-viewport-segments="vertical"] .nx-app.jg-shell-root > .nx-tray .nx-cat,
+.nx-app.jg-shell-root[data-viewport-segments="vertical"] > .nx-tray .nx-cat {
+  width: auto;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 8px;
+  justify-content: center;
+}
+:root[data-viewport-segments="vertical"] .nx-app.jg-shell-root > .nx-tray .nx-cat .nx-label,
+.nx-app.jg-shell-root[data-viewport-segments="vertical"] > .nx-tray .nx-cat .nx-label {
+  display: none;
+}
+:root[data-viewport-segments="vertical"] .nx-app.jg-shell-root > .nx-status,
+.nx-app.jg-shell-root[data-viewport-segments="vertical"] > .nx-status {
+  grid-column: 1;
+  grid-row: 1;
+  align-self: end;
+}
+:root[data-viewport-segments="vertical"] .nx-app.jg-shell-root > .jg-shell-hinge,
+.nx-app.jg-shell-root[data-viewport-segments="vertical"] > .jg-shell-hinge {
+  display: block;
+  grid-column: 1;
+  grid-row: 2;
+}
+:root[data-viewport-segments="vertical"] .nx-app.jg-shell-root > .nx-main.jg-content-canvas,
+.nx-app.jg-shell-root[data-viewport-segments="vertical"] > .nx-main.jg-content-canvas {
+  grid-column: 1;
+  grid-row: 3;
+  padding-top: 0;
+  border-left: 0;
+}
+
+/* Reduced Transparency Override */
+@media (prefers-reduced-transparency: reduce) {
+  .nx-app.jg-shell-root > .nx-header.jg-glass-chrome,
+  .nx-app.jg-shell-root > .nx-tray.jg-glass-chrome,
+  .nx-app.jg-shell-root > .nx-fly.jg-glass-chrome,
+  .nx-app.jg-shell-root > .nx-pop.jg-glass-chrome {
+    background: var(--jg-surface);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    border-color: var(--jg-border-strong);
+    box-shadow: var(--jg-shadow-sm);
+  }
+}
+
+:root[data-reduced-transparency="true"] .nx-app.jg-shell-root > .nx-header.jg-glass-chrome,
+:root[data-reduced-transparency="true"] .nx-app.jg-shell-root > .nx-tray.jg-glass-chrome,
+:root[data-reduced-transparency="true"] .nx-app.jg-shell-root > .nx-fly.jg-glass-chrome,
+:root[data-reduced-transparency="true"] .nx-app.jg-shell-root > .nx-pop.jg-glass-chrome {
+  background: var(--jg-surface);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border-color: var(--jg-border-strong);
+  box-shadow: var(--jg-shadow-sm);
+}
+
+/* Reduced Motion Override */
+@media (prefers-reduced-motion: reduce) {
+  .nx-cat, .nx-row, .nx-fly, .nx-switch, .nx-switch::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+:root[data-reduce-motion="true"] .nx-cat,
+:root[data-reduce-motion="true"] .nx-row,
+:root[data-reduce-motion="true"] .nx-fly,
+:root[data-reduce-motion="true"] .nx-switch,
+:root[data-reduce-motion="true"] .nx-switch::after {
+  transition: none !important;
+  animation: none !important;
+}

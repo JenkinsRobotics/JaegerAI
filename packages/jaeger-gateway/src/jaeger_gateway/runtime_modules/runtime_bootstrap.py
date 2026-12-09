@@ -1,0 +1,407 @@
+"""ModularGatewayRuntime __init__ wiring decomposed into clean initialization stages."""
+
+from __future__ import annotations
+
+import os
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+from jaeger_authority import (
+    DisabledProcessSandbox,
+    MacOsSeatbeltSandbox,
+    PermissionRules,
+    PolicyEngine,
+    UnconfinedSandbox,
+)
+from jaeger_checkpoints import CheckpointManager, ShadowCheckpointStore
+from jaeger_cognition import (
+    AutoDreamEngine,
+    CognitiveGraphEngine,
+    CognitiveLifeLoop,
+    GoalDossierStore,
+    IdentityStore,
+    InitiativeEngine,
+    PostTaskReflector,
+    WorldModelStore,
+)
+from jaeger_contracts import AutonomyMode
+from jaeger_events import EventBus
+from jaeger_hardware import ChassisProfile, DeviceRegistry, EStopLatch, SafetySupervisorDaemon
+from jaeger_loop import AgentMode, LearningNudgeTracker, TurnMailbox
+from jaeger_mcp import LiveMCPManager, MCPOAuthFlowManager, MCPOAuthTokenStore, load_mcp_server_configs
+from jaeger_memory import LocalWikiStore, PersistentLearningStore, SqliteStateMemory
+from jaeger_models import ConversationCacheMarkStore, ProviderConfigStore, load_secrets_into_env
+from jaeger_orchestration import (
+    AssignmentRuntime,
+    BotRoster,
+    CheckBackStore,
+    DryRunSimulator,
+    DurableMailbox,
+    KanbanBoard,
+    OneShotReminderStore,
+    ResourceGovernor,
+    SubagentOrchestrator,
+    SystemMonitor,
+    TaskBoard,
+    TaskBoardDispatcher,
+    WorkflowEngine,
+)
+from jaeger_reliability import ReliabilityEngine
+from jaeger_tools import BrowserRunJudge, PtySessionManager, RemoteHostRegistry, RetainedEvidenceStore, SiteGotchasStore, SSHBackend, ToolRegistry, register_builtin_tools
+
+from ..auth import GatewayAuthPolicy
+from ..authorized_tasks import AuthorizedGrantStore, AuthorizedTaskEngine
+from ..browser_manager import BrowserWorkerManager
+from ..coordinator import RunCoordinator
+from ..global_events import GlobalEventBus
+from ..modules import ModuleToggleRegistry
+from ..permissions import OwnerPermissionAllowlist
+from ..soak import SoakMonitor
+from ..store import GatewayStore
+from ..stream import SessionEventHub
+from ..tool_workspace import ToolWorkspace
+from .assignment_coordinator import check_back_and_assignments_tick, on_assignment_parent_wake
+from .autodream_coordinator import autonomous_goal_step, autonomous_maintenance_step
+from .avatar_expression_bridge import on_cognition_state_change
+from .awareness_onboarding_service import cognition_heartbeat
+from .board_worker_coordinator import (
+    can_dispatch_board_work,
+    is_board_item_active,
+    preferred_bot_for_board_item,
+    reconcile_board_results,
+    run_board_item_worker,
+)
+from .droid_embodiment_bridge import (
+    autonomous_minecraft_step,
+    poll_minecraft_chat_tick,
+    unload_resident_ollama_models,
+)
+from .execution_mode_service import load_autonomy_mode
+from .memory_wiki_service import evolve_auto_skill, read_auto_skill, save_auto_skill, sync_memory_md
+from .predictive_synthesis import discover_work_plans, predictive_synthesis_tick
+from .runtime_config_helpers import _env_truthy, default_ui_dir, probe_app_version, probe_git_commit
+from .runtime_embodiment_bootstrap import init_embodiment_and_vision
+from .scheduler_service import scheduler_loop
+from .system_soak_service import on_system_pressure, on_system_sample, record_soak_sample
+
+
+def _init_core_stores(rt: Any, *, state_dir: Path | None, workspace: Path | None, portable_core: bool) -> None:
+    rt.portable_core = portable_core
+    env_state = os.environ.get("JAEGER_STATE_DIR", "").strip()
+    default_state = Path.home() / ".jaeger"
+    if portable_core:
+        default_state /= "core"
+    rt.state_dir = (
+        Path(state_dir).expanduser().resolve()
+        if state_dir is not None
+        else (Path(env_state).expanduser().resolve() if env_state else default_state)
+    )
+    rt.state_dir.mkdir(parents=True, exist_ok=True)
+    load_secrets_into_env(rt.state_dir)
+    rt.provider_config = ProviderConfigStore(rt.state_dir)
+    default_workspace = rt.state_dir / "workspace" if portable_core else Path.cwd()
+    rt.workspace = (
+        Path(workspace).expanduser().resolve()
+        if workspace is not None
+        else Path(os.environ.get("JAEGER_WORKSPACE") or default_workspace).expanduser().resolve()
+    )
+    if portable_core and rt.workspace == default_workspace.resolve():
+        rt.workspace.mkdir(parents=True, exist_ok=True)
+
+    rt.tool_workspace = ToolWorkspace(rt.workspace)
+    rt._started_at = time.time()
+    rt._boot_git_commit = probe_git_commit(rt.workspace)
+    rt._boot_app_version = probe_app_version(rt.workspace)
+    rt.events = EventBus()
+    rt.global_bus = GlobalEventBus()
+    rt._last_mc_chat_reply_at = 0.0
+    rt.memory = SqliteStateMemory(rt.state_dir)
+    rt.learning = PersistentLearningStore(rt.state_dir)
+    rt.wiki = LocalWikiStore(rt.state_dir / "wiki")
+    rt.evidence = RetainedEvidenceStore(rt.state_dir / "evidence")
+    rt.site_gotchas = SiteGotchasStore(rt.state_dir / "browser_gotchas.json")
+    rt.browser_judge = BrowserRunJudge(gotchas_store=rt.site_gotchas)
+    rt.board = KanbanBoard(rt.state_dir / "board.sqlite3")
+    rt.reminders = OneShotReminderStore(rt.state_dir / "board.sqlite3")
+    rt._agent_mode = AgentMode.BUILD
+    rt.workflows = WorkflowEngine(rt.state_dir / "workflows.sqlite3")
+    rt.dry_run = DryRunSimulator()
+    droid_state_dir = rt.state_dir / "droid"
+    rt.estop_latch = EStopLatch(
+        state_path=droid_state_dir / "estop.lock",
+        receipt_log_path=droid_state_dir / "actuator_receipts.jsonl",
+        auto_arm=False,
+    )
+    rt.governor = ResourceGovernor(
+        memory_cap_gb=24.0,
+        idle_cooldown_s=60.0,
+        estop_latch=rt.estop_latch,
+    )
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        rt.governor.register_unload_hook("ollama", lambda _m, _r: unload_resident_ollama_models())
+    chassis_cfg_path = droid_state_dir / "chassis.yaml"
+    rt.chassis_profile = ChassisProfile.load(chassis_cfg_path) if chassis_cfg_path.is_file() else ChassisProfile()
+    rt.device_registry = DeviceRegistry(profile=rt.chassis_profile, boot_id=rt.estop_latch.boot_id)
+    rt.safety_supervisor = SafetySupervisorDaemon(estop_latch=rt.estop_latch, watchdog_timeout_s=0.25)
+    rt.sysmon = SystemMonitor(
+        interval_s=3.0,
+        history_size=60,
+        on_pressure=lambda snap: on_system_pressure(rt, snap),
+        on_sample=lambda snap: on_system_sample(rt, snap),
+    )
+    rt.world = WorldModelStore(rt.state_dir)
+    rt.identity = IdentityStore(rt.state_dir)
+    rt.modules = ModuleToggleRegistry(rt.state_dir)
+
+
+def _init_autonomy_and_orchestration(rt: Any, *, portable_core: bool) -> None:
+    rt.governor.register_idle_preempt_hook(lambda reason: rt.minecraft.pause(reason=reason))
+    rt.cognition = CognitiveLifeLoop(
+        world=rt.world,
+        governor=rt.governor,
+        tick_interval_s=15.0,
+        on_state_change=lambda st: on_cognition_state_change(rt, st),
+    )
+    rt.cognition.register_idle_life_handler("minecraft", lambda _snap: rt.minecraft.act("idle_tick"))
+    rt.store = GatewayStore(rt.state_dir / "modular_gateway.sqlite3")
+    try:
+        rt.store.prune_abandoned_sessions()
+    except Exception:  # noqa: BLE001
+        pass
+    rt._drain_state = {
+        "draining": False, "requested_by": "", "reason": "",
+        "requested_at": 0.0, "message_id": "", "ready_ack": False, "ack_note": "",
+    }
+    rt.cognition_graph = CognitiveGraphEngine(rt.state_dir)
+    rt.reflector = PostTaskReflector(
+        learning_store=rt.learning,
+        world_model=rt.world,
+        cognition_graph=rt.cognition_graph,
+        skill_saver=lambda name, md: save_auto_skill(rt, name, md),
+        skill_evolver=lambda name, md: evolve_auto_skill(rt, name, md),
+        skill_reader=lambda name: read_auto_skill(rt, name),
+        memory_sync=lambda: sync_memory_md(rt),
+        event_publisher=rt.global_bus.publish,
+        is_estop=lambda: bool(rt.governor.snapshot().get("estop_active")),
+    )
+    rt.autodream = AutoDreamEngine(
+        rt.state_dir,
+        learning_store=rt.learning,
+        cognition_graph=rt.cognition_graph,
+        world_model=rt.world,
+        skill_saver=lambda name, md: save_auto_skill(rt, name, md),
+        board_card_creator=rt.board.create_card,
+    )
+    rt._last_proactive_chat_at = 0.0
+    rt.initiative = InitiativeEngine(
+        rt.state_dir,
+        goal_provider=rt._list_autonomous_work_items,
+        goal_executor=lambda pl: autonomous_goal_step(rt, pl),
+        minecraft_executor=lambda pl: autonomous_minecraft_step(rt, pl),
+        maintenance_executor=lambda pl: autonomous_maintenance_step(rt, pl),
+        enabled=not portable_core,
+        cooldown_s=60.0,
+        max_actions_per_hour=24,
+        maintenance_interval_s=7200.0,
+        auto_goal_mode="proactive",
+        auto_goal_cooldown_s=300.0,
+        max_active_goals=12,
+    )
+    rt.cognition.register_proactive_handler("scheduler_heartbeat", lambda ctx: cognition_heartbeat(rt, ctx))
+    rt.cognition.register_proactive_handler("minecraft_chat_bridge", lambda ctx: poll_minecraft_chat_tick(rt, ctx))
+    rt.cognition.register_proactive_handler("work_plan_discovery", lambda ctx: discover_work_plans(rt, ctx))
+    rt.cognition.register_proactive_handler("predictive_synthesis", lambda ctx: predictive_synthesis_tick(rt, ctx))
+    rt.cognition.register_proactive_handler("autonomous_initiative", rt.initiative.evaluate_tick)
+    rt.hub = SessionEventHub(save_tool_receipt=rt.store.save_tool_receipt)
+    rt.reliability = ReliabilityEngine(
+        repeat_threshold=4,
+        tool_aliases={"bash": "shell", "terminal": "shell", "run_shell": "shell"},
+    )
+    rt.browser_manager = BrowserWorkerManager(rt.state_dir, workspace=rt.workspace)
+    rt._browser_session = None
+    rt._supervised_browser_instance = None
+    rt._verbatim_anchors = {}
+    rt._task_model_cache = {}
+    rt.remote_hosts = RemoteHostRegistry(rt.state_dir / "remote_hosts.json")
+    rt.ssh_backend = SSHBackend(rt.remote_hosts)
+    rt.authorized_grants = AuthorizedGrantStore(rt.state_dir, default_workspace=rt.workspace)
+    rt.authorized_tasks = AuthorizedTaskEngine(
+        grants=rt.authorized_grants,
+        remote_hosts=rt.remote_hosts,
+        workspace=rt.workspace,
+    )
+    rt.nudges = LearningNudgeTracker()
+    rt.dossiers = GoalDossierStore(rt.state_dir)
+    rt.mailbox = DurableMailbox(rt.state_dir)
+    rt.bot_roster = BotRoster(rt.state_dir)
+    rt.assignments = AssignmentRuntime(
+        rt.state_dir,
+        max_depth=2,
+        max_continuations=4,
+        on_wake=lambda parent, items: on_assignment_parent_wake(rt, parent, items),
+    )
+    rt.assignments.reconcile_on_boot()
+    rt.task_board = TaskBoard(rt.state_dir)
+    rt.check_backs = CheckBackStore(rt.state_dir)
+    rt._active_board_items = {}
+    rt._dispatch_chat_lock = threading.RLock()
+    rt.subagents = SubagentOrchestrator(
+        loop_factory=rt._build_subagent_loop,
+        events=rt.events,
+        mailbox=rt.mailbox,
+        mailbox_factory=TurnMailbox,
+        max_depth=2,
+        max_workers=4,
+    )
+    rt._subagent_meta = {}
+    rt.board_dispatcher = TaskBoardDispatcher(
+        board=rt.task_board,
+        list_bots=lambda: [b.bot_id for b in rt.bot_roster.list_bots(enabled_only=True)],
+        is_bot_free=rt._is_specialist_free,
+        is_item_active=lambda item_id: is_board_item_active(rt, item_id),
+        start_item=lambda item, bot_id, wake_note="": run_board_item_worker(rt, item, bot_id, wake_note),
+        can_dispatch=lambda: can_dispatch_board_work(rt),
+        preferred_bot=lambda item: preferred_bot_for_board_item(rt, item),
+        max_concurrent=2,
+        lease_grace_s=25.0,
+        poll_interval_s=8.0,
+    )
+    reconcile_board_results(rt)
+    rt.cognition.register_proactive_handler("check_back_and_assignments", lambda ctx: check_back_and_assignments_tick(rt, ctx))
+
+
+def _init_tools_models_and_coordinator(
+    rt: Any, *, model_id: str | None, static_ui_dir: Path | None, auth: GatewayAuthPolicy | None, portable_core: bool
+) -> None:
+    safe_read_roots = (
+        rt.state_dir / "uploads",
+        rt.state_dir / "offload",
+        rt.state_dir / "reports",
+        rt.state_dir / "venv",
+        rt.state_dir / "MEMORY.md",
+        rt.state_dir / "USER.md",
+        rt.state_dir / "logs" / "tool_results",
+    )
+    rt._safe_read_roots = safe_read_roots
+    glob_rules = PermissionRules.load_from_files(
+        rt.state_dir / "permission_rules_glob.json",
+        rt.workspace / ".jaeger" / "permissions.json",
+    )
+    rt.policy = PolicyEngine(
+        read_allowed_roots=safe_read_roots,
+        rules=glob_rules,
+        global_stop_fn=lambda: bool(rt.governor.snapshot().get("estop_active")),
+        embodiment_enabled=True,
+    )
+    rt.shadow_checkpoints = ShadowCheckpointStore(rt.state_dir / "shadow_checkpoints")
+    rt.checkpoint_manager = CheckpointManager(store_root=rt.state_dir / "checkpoints")
+    rt._turn_diffs = {}
+    rt._session_modes = {}
+    rt._autonomy_mode = load_autonomy_mode(rt)
+    if portable_core and rt._autonomy_mode == AutonomyMode.FULL_ACCESS:
+        rt._autonomy_mode = AutonomyMode.WORKSPACE_SANDBOX
+    rt._elevated_mode = (not portable_core) and (rt._autonomy_mode == AutonomyMode.FULL_ACCESS)
+    if portable_core:
+        rt.sandbox = DisabledProcessSandbox()
+    elif rt._elevated_mode or sys.platform != "darwin":
+        rt.sandbox = UnconfinedSandbox()
+    else:
+        rt.sandbox = MacOsSeatbeltSandbox()
+    rt.pty = None if portable_core else PtySessionManager(rt.workspace, sandbox=rt.sandbox)
+    rt._approval_waiters_lock = threading.Lock()
+    rt._approval_waiters = {}
+    rt._approval_proposals = {}
+    rt._last_ui_approval_poll_at = 0.0
+    rt.permission_rules = OwnerPermissionAllowlist(rt.state_dir)
+    rt.tools = ToolRegistry(
+        workspace=rt.workspace,
+        policy=rt.policy,
+        sandbox=rt.sandbox,
+        autonomy_mode=rt._autonomy_mode,
+        approval_handler=rt._request_tool_approval,
+    )
+    rt._session_tool_registries = {}
+    rt._session_pty_managers = {}
+    rt._session_tool_registries_lock = threading.Lock()
+    register_builtin_tools(
+        rt.tools,
+        workspace=rt.workspace,
+        memory=rt.memory,
+        workflows=rt.workflows,
+        extra_read_roots=safe_read_roots,
+        include_macos=not portable_core,
+        include_process_tools=not portable_core,
+        allow_network=rt._elevated_mode,
+        shell_timeout_s=120.0 if rt._elevated_mode else 45.0,
+    )
+    rt._register_platform_tools()
+
+    rt.cache_health = ConversationCacheMarkStore()
+    rt._mcp_config_path = rt.state_dir / "mcp_servers.json"
+    rt.mcp_oauth = MCPOAuthFlowManager(
+        MCPOAuthTokenStore(rt.state_dir / "mcp_oauth_tokens.json"),
+        on_token_ready=lambda rec: rt._on_mcp_oauth_token_ready(rec),
+    )
+    mcp_configs = load_mcp_server_configs(rt._mcp_config_path)
+    rt.mcp = LiveMCPManager(
+        mcp_configs,
+        image_dir=rt.state_dir / "offload" / "mcp_images",
+        oauth_manager=rt.mcp_oauth,
+        schema_cache_path=rt.state_dir / "mcp_schema_cache.json",
+    )
+    if mcp_configs and not portable_core:
+        try:
+            rt.mcp.register_into_registry(rt.tools)
+        except Exception:  # noqa: BLE001
+            pass
+
+    rt.model = rt._build_active_model(explicit_model_id=model_id)
+    if portable_core and static_ui_dir is None:
+        core_ui = rt.state_dir / "ui/dist"
+        static_ui_dir = core_ui if (core_ui / "index.html").is_file() else None
+    rt.static_ui_dir = static_ui_dir if portable_core else static_ui_dir or default_ui_dir()
+    if auth is not None:
+        rt.auth = auth
+    else:
+        gw_token = (os.environ.get("JAEGER_GATEWAY_TOKEN") or "").strip()
+        default_tokens = {gw_token: "owner:token"} if gw_token else {}
+        allow_lan = not portable_core and _env_truthy("JAEGER_ALLOW_LAN_ACCESS", False)
+        rt.auth = GatewayAuthPolicy(
+            tokens=default_tokens,
+            allow_loopback_unauthenticated=True,
+            allow_private_network_unauthenticated=allow_lan,
+        )
+    rt.coordinator = RunCoordinator(
+        store=rt.store,
+        hub=rt.hub,
+        executor=rt._execute_turn,
+    )
+    rt.soak = SoakMonitor(rt.state_dir)
+    rt.store.reconcile_claimed_jobs(completion_checker=rt._verify_workspace_completion)
+    record_soak_sample(rt, min_interval_s=0.0)
+    rt._scheduler_stop = threading.Event()
+    rt._scheduler_thread = threading.Thread(
+        target=lambda: scheduler_loop(rt), name="jaeger-scheduler", daemon=True
+    )
+    rt._scheduler_thread.start()
+
+
+def bootstrap_runtime(
+    rt: Any,
+    *,
+    state_dir: Path | None = None,
+    workspace: Path | None = None,
+    model_id: str | None = None,
+    static_ui_dir: Path | None = None,
+    auth: GatewayAuthPolicy | None = None,
+    portable_core: bool = False,
+) -> None:
+    _init_core_stores(rt, state_dir=state_dir, workspace=workspace, portable_core=portable_core)
+    init_embodiment_and_vision(rt, portable_core=portable_core)
+    _init_autonomy_and_orchestration(rt, portable_core=portable_core)
+    _init_tools_models_and_coordinator(
+        rt, model_id=model_id, static_ui_dir=static_ui_dir, auth=auth, portable_core=portable_core
+    )

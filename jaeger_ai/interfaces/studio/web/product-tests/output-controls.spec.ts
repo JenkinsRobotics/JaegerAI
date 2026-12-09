@@ -124,6 +124,11 @@ for (const route of ['outputs', 'config-outputs']) for (const width of [390, 565
     await filter('Sound').click();
     await expect(table.getByRole('button', { name: /^Speaker/ })).toBeVisible();
     await expect(table.getByRole('button', { name: /^Hardware panel/ })).toBeHidden();
+    await filter('All').click();
+    await expect(filter('All')).toHaveAttribute('aria-pressed', 'true');
+    await expect(table.getByRole('button', { name: /^Speaker/ })).toBeVisible();
+    await expect(table.getByRole('button', { name: /^Hardware panel/ })).toBeVisible();
+    await filter('Sound').click();
     await search.fill('absent fixture display');
     await expect(outputs.getByText('No output matches.')).toBeVisible();
     await outputs.getByRole('button', { name: 'New display' }).click();

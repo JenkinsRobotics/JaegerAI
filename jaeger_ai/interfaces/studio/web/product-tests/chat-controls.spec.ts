@@ -1,4 +1,4 @@
-import { expect, inventoryControls, test } from './audit-fixture';
+import { expect, inventoryControls, openShellMenu, test } from './audit-fixture';
 
 for (const width of [390, 565, 1440]) {
   test(`the section rail visibly expands and collapses at ${width}px`, async ({ page }, info) => {
@@ -9,12 +9,45 @@ for (const width of [390, 565, 1440]) {
     const section = page.getByRole('button', { name: 'Office section', exact: true });
     const label = section.locator('.nx-label');
     const main = page.locator('.nx-main');
+    const report: { route: string; frame: string; state: string; controls: Awaited<ReturnType<typeof inventoryControls>> }[] = [];
+    if (width <= 680) {
+      await expect(show).toBeHidden();
+      const more = page.getByRole('button', { name: 'More sections', exact: true });
+      await more.click();
+      const sheet = page.getByRole('dialog', { name: 'All sections and controls', exact: true });
+      await expect(sheet).toBeVisible();
+      const sheetBounds = (await sheet.boundingBox())!;
+      expect(sheetBounds.x + sheetBounds.width).toBeLessThanOrEqual(width);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+      report.push({ route: 'chat', frame: '/', state: 'dialog: compact section controls', controls: await inventoryControls(sheet) });
+      await page.keyboard.press('Escape');
+      await expect(sheet).toBeHidden();
+      await section.click();
+      const flyout = page.getByLabel('Section pages').filter({ visible: true });
+      await expect(flyout.getByRole('button', { name: 'Team & budgets', exact: true })).toBeVisible();
+      const panel = (await flyout.boundingBox())!;
+      expect(panel.x + panel.width).toBeLessThanOrEqual(width);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+      await page.keyboard.press('Escape');
+      await openShellMenu(page, 'Jaeger');
+      const menu = page.getByRole('dialog', { name: 'Jaeger', exact: true });
+      await expect(menu).toBeVisible();
+      const menuBounds = (await menu.boundingBox())!;
+      expect(menuBounds.x + menuBounds.width).toBeLessThanOrEqual(width);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+      await page.keyboard.press('Escape');
+      const destination = await page.locator('[data-studio-route]').getAttribute('data-studio-route');
+      expect(destination).toBe('ai-office');
+      report.push({ route: destination!, frame: '/', state: 'pane: compact section pill bar', controls: await inventoryControls(page.locator('.nx-tray')) });
+      await info.attach('state-control-inventory', { body: JSON.stringify({ width, report }), contentType: 'application/json' });
+      return;
+    }
     await expect(label).toBeHidden();
     const originalWidth = (await main.boundingBox())!.width;
     await show.click();
     await expect(hide).toHaveAttribute('aria-expanded', 'true');
     await expect(label).toBeVisible({ timeout: 2500 });
-    const report = [{ route: 'chat', frame: '/', state: 'pane: section rail with names', controls: await inventoryControls(page.locator('.nx-tray')) }];
+    report.push({ route: 'chat', frame: '/', state: 'pane: section rail with names', controls: await inventoryControls(page.locator('.nx-tray')) });
     if (width < 760) expect((await main.boundingBox())!.width).toBe(originalWidth);
     await section.click();
     const flyout = page.getByLabel('Section pages').filter({ visible: true });
@@ -23,7 +56,7 @@ for (const width of [390, 565, 1440]) {
     expect(panel.x + panel.width).toBeLessThanOrEqual(width);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
     await page.keyboard.press('Escape');
-    await page.getByRole('button', { name: 'Jaeger', exact: true }).click();
+    await openShellMenu(page, 'Jaeger');
     const menu = page.getByRole('dialog', { name: 'Jaeger', exact: true });
     await expect(menu).toBeVisible();
     const menuBounds = (await menu.boundingBox())!;

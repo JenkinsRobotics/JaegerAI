@@ -12,6 +12,47 @@ from uuid import uuid4
 from unittest.mock import patch
 
 
+def _split_streaming_chunks(text: str, count: int, *, isolate_fence: str | None = None) -> list[str]:
+    """Split text into ``count`` deterministic non-empty chunks, optionally isolating an opening fence."""
+    if count <= 1 or len(text) <= 1:
+        return [text] if text else []
+
+    def _partition(segment: str, target: int) -> list[str]:
+        if target <= 1 or len(segment) <= target:
+            return [segment[i : i + 1] for i in range(len(segment))] if len(segment) <= target else [segment]
+        out: list[str] = []
+        n = len(segment)
+        for i in range(target):
+            start = (i * n) // target
+            end = ((i + 1) * n) // target
+            if end > start:
+                out.append(segment[start:end])
+        return out
+
+    if isolate_fence and isolate_fence in text and count >= 3:
+        before, after = text.split(isolate_fence, 1)
+        remaining = count - 1
+        before_target = max(1, round(remaining * (len(before) / max(1, len(before) + len(after)))))
+        after_target = max(1, remaining - before_target)
+        chunks = _partition(before, before_target) + [isolate_fence] + _partition(after, after_target)
+        # Rebalance if rounding produced fewer/more chunks than requested.
+        while len(chunks) > count and len(chunks) >= 2:
+            # Merge the two shortest adjacent non-fence chunks
+            best_idx = 0
+            best_len = 10**9
+            for idx in range(len(chunks) - 1):
+                if chunks[idx] == isolate_fence or chunks[idx + 1] == isolate_fence:
+                    continue
+                pair_len = len(chunks[idx]) + len(chunks[idx + 1])
+                if pair_len < best_len:
+                    best_len = pair_len
+                    best_idx = idx
+            chunks[best_idx : best_idx + 2] = [chunks[best_idx] + chunks[best_idx + 1]]
+        return chunks
+
+    return _partition(text, count)
+
+
 async def serve(root):
     # Use this checkout's standalone packages, never a second installed engine.
     repo = Path(__file__).resolve().parents[4]
@@ -62,6 +103,71 @@ async def serve(root):
                 'id': 'workspace-read', 'name': 'read_file',
                 'arguments': {'path': 'outputs/workspace-audit-report.txt'},
             }]}
+        if isinstance(prompt, str) and prompt.startswith('UI audit: quick history turn'):
+            body = '\n\n'.join(
+                f'Paragraph {i} for {prompt}: Deterministic scrollback content for viewport overflow and history anchoring checks.'
+                for i in range(1, 7)
+            )
+            return {'content': f'### {prompt}\n\n{body}'}
+        if isinstance(prompt, str) and prompt.startswith('UI audit: stream 50 tokens'):
+            if messages[-1].get('role') != 'tool':
+                return {'content': '', 'tool_calls': [{
+                    'id': f'stream-read-{uuid4().hex[:6]}',
+                    'name': 'read_file',
+                    'arguments': {'path': 'outputs/workspace-audit-report.txt'},
+                }]}
+            full_text = (
+                '## Streaming Smoothness Verification\n\n'
+                'Initial lead paragraph explaining incremental rendering and stable DOM blocks.\n\n'
+                '- First streamed bullet item\n'
+                '- Second streamed bullet item\n'
+                '- Third streamed bullet item\n\n'
+                '```python\n'
+                'def compute_stream_checksum(chunks: list[str]) -> int:\n'
+                '    return sum(len(chunk) for chunk in chunks)\n'
+                '```\n\n'
+                '| Metric | Target | Observed |\n'
+                '| --- | --- | --- |\n'
+                '| Duplicate blocks | 0 | 0 |\n'
+                '| Blank flashes | 0 | 0 |\n\n'
+                'Reference link: [Jaeger Docs](https://example.com/jaeger-docs).\n\n'
+                'Closing paragraph with STREAM_50_END_MARKER.'
+            )
+            chunks = _split_streaming_chunks(full_text, 50, isolate_fence='```python\n')
+            for chunk in chunks:
+                _emit_delta('text', chunk)
+                time.sleep(0.025)
+            return {'content': full_text}
+        if isinstance(prompt, str) and prompt.startswith('UI audit: slow stream'):
+            if '[with_tool]' in prompt and messages[-1].get('role') != 'tool':
+                return {'content': '', 'tool_calls': [{
+                    'id': f'slow-read-{uuid4().hex[:6]}',
+                    'name': 'read_file',
+                    'arguments': {'path': 'outputs/workspace-audit-report.txt'},
+                }]}
+            delay_match = re.search(r'\[delay_ms=(\d+)\]', prompt)
+            count_match = re.search(r'\[chunks=(\d+)\]', prompt)
+            tag_match = re.search(r'\[tag=([A-Za-z0-9_-]+)\]', prompt)
+            delay_s = max(10, min(200, int(delay_match[1]) if delay_match else 55)) / 1000.0
+            chunk_count = max(10, min(100, int(count_match[1]) if count_match else 50))
+            tag = tag_match[1] if tag_match else 'default'
+            paragraphs = '\n\n'.join(
+                f'Slow stream section {i} ({tag}): incremental delta content designed to exceed viewport height and verify scroll anchoring.'
+                for i in range(1, 9)
+            )
+            full_text = (
+                f'## Slow Stream Verification ({tag})\n\n'
+                f'{paragraphs}\n\n'
+                '```python\n'
+                f'def slow_stream_tag() -> str:\n    return {tag!r}\n'
+                '```\n\n'
+                '| Phase | Status |\n| --- | --- |\n| Mid-stream | Active |\n| Completion | Atomic |\n\n'
+                f'Final slow stream receipt: SLOW_STREAM_END_MARKER ({tag}).'
+            )
+            for chunk in _split_streaming_chunks(full_text, chunk_count, isolate_fence='```python\n'):
+                _emit_delta('text', chunk)
+                time.sleep(delay_s)
+            return {'content': full_text}
         return release_model.complete(messages, **options)
 
     runtime.model = CallableModel('local/mlx-qwen3-coder', primary_replay)

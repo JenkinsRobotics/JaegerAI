@@ -1,4 +1,4 @@
-import { expect, inventoryControls, selectAuditedOption, test } from './audit-fixture';
+import { expect, inventoryControls, nativeFeature, selectAuditedOption, test } from './audit-fixture';
 
 for (const target of ['helpers', 'ai-assignments']) for (const width of [390, 565, 1440]) {
   test(`Work validates grant changes and worker receipts on ${target} at ${width}px`, async ({ page }, info) => {
@@ -49,14 +49,15 @@ for (const target of ['helpers', 'ai-assignments']) for (const width of [390, 56
     });
 
     await page.goto('/#' + target);
-    const frame = page.frameLocator('.ai-feature iframe');
+    await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+    const frame = nativeFeature(page);
     const view = frame.locator('.work-view');
     const tabs = view.getByRole('tablist', { name: 'Work sections' });
     const address = await view.evaluate(() => location.pathname + location.search);
     const report = [];
     const capture = async (state: string) => report.push({ route: target, frame: address, state, controls: await inventoryControls(view) });
     const banner = view.locator('.work-banner');
-    const row = view.getByRole('article').filter({ has: frame.getByRole('heading', { name: goal.title }) });
+    const row = view.getByRole('article').filter({ has: page.getByRole('heading', { name: goal.title }) });
     const run = row.getByRole('button', { name: 'Run Worker', exact: true });
     await run.click();
     await expect(banner).toHaveText('Gateway did not return a worker receipt.', { timeout: 2500 });

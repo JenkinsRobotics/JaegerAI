@@ -1,4 +1,36 @@
-import { expect, inventoryControls, test } from './audit-fixture';
+import { expect, inventoryControls, nativeFeature, openSettings, test } from './audit-fixture';
+
+for (const route of ['ai-settings', 'ai-settings-settings']) for (const width of [390, 565, 1440]) {
+  test(`Revoke the isolated Gateway workspace grant from ${route} at ${width}px`, async ({ page, baseURL }) => {
+    const endpoint = '/workspace-api/v1/authorized/grants';
+    const grants = async () => {
+      const response = await page.request.get(endpoint);
+      expect(response.ok()).toBe(true);
+      return (await response.json()).folder_grants as { root: string; operations: string[] }[];
+    };
+    const existing = (await grants()).filter(grant => /\/jaeger-ai-1\.0\.6-[a-z0-9_]{8}\/workspace$/.test(grant.root));
+    expect(existing).toHaveLength(1);
+    const [grant] = existing;
+    const panel = await openSettings(page, route, width, 'Permissions & Safety');
+    const revoke = panel.getByRole('button', { name: `Revoke folder grant for ${grant.root}`, exact: true });
+    try {
+      const response = page.waitForResponse(result => result.url().endsWith('/v1/authorized/grants') && result.request().method() === 'DELETE');
+      await revoke.click();
+      expect(await (await response).json()).toEqual({ ok: true, root: grant.root });
+      await expect(revoke).toHaveCount(0);
+      expect((await grants()).some(row => row.root === grant.root)).toBe(false);
+    } finally {
+      if (!(await grants()).some(row => row.root === grant.root)) {
+        const restore = await page.request.post(endpoint, {
+          data: grant, headers: { Origin: new URL(baseURL!).origin, 'X-Jaeger-Request': '1' },
+        });
+        expect(restore.ok()).toBe(true);
+      }
+      const restored = (await grants()).find(row => row.root === grant.root);
+      expect(restored?.operations.toSorted()).toEqual(grant.operations.toSorted());
+    }
+  });
+}
 
 const policies = [
   { id: 'ask_on_write', label: 'Ask for approval' },
@@ -77,7 +109,8 @@ for (const route of ['ai-settings', 'ai-settings-settings']) for (const width of
       return route.fulfill({ json: { ok: true, resources } });
     });
     await page.goto(`/#${route}`);
-    const frame = page.frameLocator('.ai-feature iframe');
+    await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+    const frame = nativeFeature(page);
     const nav = frame.getByRole('navigation', { name: 'Settings categories' });
     const menu = nav.locator('.jg-category-toggle');
     await expect(nav).toBeVisible();

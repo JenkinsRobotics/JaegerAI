@@ -1,4 +1,4 @@
-import { expect, inventoryControls, test } from './audit-fixture';
+import { expect, inventoryControls, nativeFeature, test } from './audit-fixture';
 
 for (const route of ['ai-chat', 'ai-droid']) for (const width of [390, 565, 1440]) {
   const surface = route === 'ai-droid' ? ' on ai-droid' : '';
@@ -30,8 +30,9 @@ for (const route of ['ai-chat', 'ai-droid']) for (const width of [390, 565, 1440
       return request.fulfill({ json: { ok: true, cancelled: true } });
     });
     await page.goto(`/#${route}`);
-    const view = page.frameLocator('.ai-feature iframe');
-    const form = view.locator('form').filter({ has: view.getByRole('textbox', { name: 'Message Jaeger' }) });
+    await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+    const view = nativeFeature(page);
+    const form = view.locator('form').filter({ has: page.getByRole('textbox', { name: 'Message Jaeger' }) });
     const composer = form.getByRole('textbox', { name: 'Message Jaeger' });
     const steer = form.getByRole('button', { name: 'Steer', exact: true });
     const queue = form.getByRole('button', { name: 'Queue', exact: true });
@@ -153,7 +154,8 @@ for (const route of ['ai-chat', 'ai-droid']) for (const width of [390, 565, 1440
           recent_actions: [{ kind: 'fixture', summary: 'Synthetic briefing update' }] } }));
     }
     await page.goto(`/#${route}`);
-    const view = page.frameLocator('.ai-feature iframe');
+    await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+    const view = nativeFeature(page);
     const composer = view.getByRole('textbox', { name: 'Message Jaeger' });
     const picker = view.locator('.jg-run-info');
     const pickerToggle = picker.locator(':scope > summary');

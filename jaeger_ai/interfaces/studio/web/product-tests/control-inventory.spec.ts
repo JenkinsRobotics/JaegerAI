@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { expect, inventoryControls as controls, selectAuditedOption, test } from './audit-fixture';
+import { expect, inventoryControls as controls, nativeFeature, selectAuditedOption, test } from './audit-fixture';
 import { writeFile } from 'node:fs/promises';
 import { sections } from '../src/navigation';
 import { enginePages, extendSections, productTitles } from '../src/product/registry';
@@ -95,13 +95,12 @@ function openedWorkspace() {
 async function waitForRouteControls(page: Page, id: string) {
   const route = SETTINGS_ALIASES[id] ?? id;
   if (route in productTitles || route in enginePages) {
-    const feature = page.locator('.ai-feature iframe');
-    await expect(feature, `${id} mounts its feature`).toBeAttached({ timeout: 20000 });
-    const frame = feature.contentFrame();
+    await expect(page.locator('.ai-feature iframe'), `${id} renders natively without iframes`).toHaveCount(0);
+    const feature = nativeFeature(page);
+    await expect(feature, `${id} mounts its feature`).toBeVisible({ timeout: 20000 });
     await expect(page.locator('.ai-feature .ai-loading'), `${id} feature loads`).toHaveCount(0, { timeout: 20000 });
-    await expect(frame.locator('body'), `${id} iframe presents a page`).toBeVisible({ timeout: 5000 });
     if (route === 'ai-tools') {
-      await expect(frame.getByRole('region', { name: /^Registered tools/ }).locator('summary').first()).toBeVisible();
+      await expect(feature.getByRole('region', { name: /^Registered tools/ }).locator('summary').first()).toBeVisible();
     }
   } else if (route in SCHEMA_PAGES) {
     await expect(page.locator('.settings-fields'), `${id} loads its settings schema`).toBeVisible();
@@ -130,14 +129,27 @@ for (const width of [390, 565, 1440]) {
     page.on('pageerror', error => errors.push({ route: current, message: error.message }));
     try {
       await page.goto('/#chat', { waitUntil: 'domcontentloaded' });
+      await expect(page.getByRole('navigation', { name: 'Sections', exact: true })).toBeVisible();
+      const panel = page.getByLabel('Section pages').filter({ visible: true });
+      const more = page.getByRole('button', { name: 'More sections', exact: true });
       for (const section of navigation) {
         const toggle = page.getByRole('button', { name: `${section.title} section`, exact: true });
-        await toggle.click({ timeout: 5000 });
-        await expect.soft(toggle, `section rail opens ${section.title}`).toHaveAttribute('aria-expanded', 'true', { timeout: 1500 });
-        const panel = page.getByLabel('Section pages').filter({ visible: true });
+        let expanded: string | null = null;
+        if (await toggle.isVisible()) {
+          await toggle.click({ timeout: 5000 });
+          await expect.soft(toggle, `section rail opens ${section.title}`).toHaveAttribute('aria-expanded', 'true', { timeout: 1500 });
+          expanded = await toggle.getAttribute('aria-expanded');
+        } else {
+          await more.click({ timeout: 5000 });
+          const overflow = page.getByRole('dialog', { name: 'All sections and controls' });
+          await expect(overflow).toBeVisible({ timeout: 2000 });
+          await overflow.getByRole('button', { name: section.title, exact: true }).click({ timeout: 5000 });
+          await expect.soft(panel, `compact overflow opens ${section.title}`).toBeVisible({ timeout: 1500 });
+          expanded = 'true';
+        }
         current = await page.locator('[data-studio-route]').getAttribute('data-studio-route') ?? 'chat';
         report.push({ surface: 'rail', id: current, section: section.id, action: 'click',
-          expanded: await toggle.getAttribute('aria-expanded'), panelVisible: await panel.isVisible(),
+          expanded, panelVisible: await panel.isVisible(),
           frames: [{ path: '/', controls: await controls(panel) }] });
       }
       await page.keyboard.press('Escape');
@@ -239,20 +251,36 @@ for (const width of [390, 565, 1440]) {
       return new URL(request.url()).origin === origin && request.method() === 'GET' ? route.continue() : route.abort();
     });
     await page.addInitScript(() => {
+      localStorage.setItem('jaeger.onboarding.dismissed', '1');
       localStorage.setItem('jaeger.office.motion', 'off');
       localStorage.setItem('nx-shell-jaeger-agent-dock', '1');
     });
     await page.goto('/#chat');
+    await expect(page.getByRole('navigation', { name: 'Sections', exact: true })).toBeVisible();
     const panel = page.getByLabel('Section pages').filter({ visible: true });
+    const more = page.getByRole('button', { name: 'More sections', exact: true });
+    const openSection = async (title: string) => {
+      const sectionButton = page.getByRole('button', { name: `${title} section`, exact: true });
+      if (await sectionButton.isVisible()) {
+        if (await sectionButton.getAttribute('aria-expanded') !== 'true') {
+          await sectionButton.click();
+        }
+        await expect(sectionButton).toHaveAttribute('aria-expanded', 'true');
+        return sectionButton.getAttribute('aria-expanded');
+      }
+      await more.click();
+      const overflow = page.getByRole('dialog', { name: 'All sections and controls' });
+      await expect(overflow).toBeVisible();
+      await overflow.getByRole('button', { name: title, exact: true }).click();
+      await expect(panel).toBeVisible();
+      return 'true';
+    };
     const results: { section: string; label: string; kind: 'section' | 'caption' | 'row'; route?: string; expected: string; observed: string | null }[] = [];
     try {
       for (const section of navigation) {
-        const sectionButton = page.getByRole('button', { name: `${section.title} section`, exact: true });
         const opener = { section: section.title, label: `${section.title} section`, kind: 'section' as const, expected: 'true', observed: null as string | null };
         results.push(opener);
-        await sectionButton.click();
-        await expect(sectionButton).toHaveAttribute('aria-expanded', 'true');
-        opener.observed = await sectionButton.getAttribute('aria-expanded');
+        opener.observed = await openSection(section.title);
         for (const group of new Set(section.items.flatMap(item => item.group ? [item.group] : []))) {
           const caption = panel.getByRole('button', { name: group, exact: true });
           for (const expected of ['false', 'true']) {
@@ -267,7 +295,11 @@ for (const width of [390, 565, 1440]) {
           await test.step(`${section.title} → ${item.label}`, async () => {
             const result = { section: section.title, label: item.label, kind: 'row' as const, route: item.id, expected: item.id, observed: null as string | null };
             results.push(result);
-            if (await sectionButton.getAttribute('aria-expanded') === 'false') await sectionButton.click();
+            const sectionButton = page.getByRole('button', { name: `${section.title} section`, exact: true });
+            const sectionOpen = await sectionButton.isVisible()
+              ? await sectionButton.getAttribute('aria-expanded') === 'true'
+              : await panel.isVisible();
+            if (!sectionOpen) await openSection(section.title);
             const row = panel.getByRole('button', { name: item.label, exact: true });
             await row.click({ timeout: 15000 });
             const active = page.locator('[data-studio-route]');
@@ -301,10 +333,20 @@ for (const width of [390, 565, 1440]) {
 
     try {
       await page.goto('/#chat');
+      await expect(page.getByRole('navigation', { name: 'Sections', exact: true })).toBeVisible();
+      const more = page.getByRole('button', { name: 'More sections', exact: true });
       for (const menu of ['New chat or view', 'Context', 'Jaeger']) {
         const opener = page.getByRole('button', { name: menu, exact: true });
         const dialog = page.getByRole('dialog', { name: menu, exact: true });
-        await opener.click();
+        const directVisible = await opener.isVisible();
+        if (directVisible) {
+          await opener.click();
+        } else {
+          await more.click();
+          const overflow = page.getByRole('dialog', { name: 'All sections and controls' });
+          await expect(overflow).toBeVisible();
+          await overflow.getByRole('button', { name: menu, exact: true }).click();
+        }
         if (menu === 'New chat or view') {
           await expect(dialog.getByRole('button', { name: 'New focus chat' })).toBeVisible();
         } else {
@@ -313,7 +355,7 @@ for (const width of [390, 565, 1440]) {
         await capture('chat', `dialog: ${menu}`, dialog);
         await page.keyboard.press('Escape');
         await expect(dialog).toBeHidden();
-        await expect(opener).toBeFocused();
+        await expect(directVisible ? opener : more).toBeFocused();
       }
 
       const activity = page.getByRole('region', { name: 'Activity', exact: true });

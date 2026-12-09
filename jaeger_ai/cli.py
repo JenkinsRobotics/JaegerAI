@@ -60,7 +60,8 @@ def _open_webui() -> int:
             log.parent.mkdir(parents=True, exist_ok=True)
             with log.open("ab") as output:
                 proc = subprocess.Popen(
-                    [sys.executable, "-B", "-m", "jaeger_ai.interfaces.nexus",
+                    [sys.executable, "-B", "-c",
+                     "import sys; from jaeger_ai.interfaces.studio.launcher import launch; raise SystemExit(launch(sys.argv[1:]))",
                      "--gateway", _gateway_url(), "--port", url.rsplit(":", 1)[1],
                      *([] if sys.platform == 'darwin' else ['--browser'])],
                     cwd=REPO_ROOT, stdin=subprocess.DEVNULL, stdout=output, stderr=output,

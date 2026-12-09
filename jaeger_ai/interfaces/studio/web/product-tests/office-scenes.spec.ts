@@ -1,9 +1,10 @@
-import { test, expect } from './audit-fixture';
+import { expect, nativeFeature, test } from './audit-fixture';
 
 test('Office dispatch reads a real file and persists the tool-derived research receipt', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('jaeger.office.motion', 'reduced'));
   await page.goto('/#ai-office');
-  const frame = page.frameLocator('iframe[title="Live Office"]');
+  await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+  const frame = nativeFeature(page);
   const researcher = frame.getByRole('region', { name: 'Office agents' }).getByRole('button', { name: /^Researcher/ });
   const room = frame.getByRole('complementary', { name: 'Selected agent' });
   await researcher.click();
@@ -51,7 +52,8 @@ test('Office dispatch reads a real file and persists the tool-derived research r
 
 test('pixel is a style of the same scene and motion rules persist through Gateway', async ({ page }) => {
   await page.goto('/#ai-office');
-  const frame = page.frameLocator('iframe[title="Live Office"]');
+  await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+  const frame = nativeFeature(page);
   const scene = frame.locator('.office-scene').first();
   const canvas = scene.locator('canvas');
   await expect(canvas).toBeVisible();
@@ -86,7 +88,8 @@ test('pixel is a style of the same scene and motion rules persist through Gatewa
 
 test('Team & budgets retains administrative controls without a second floorplan', async ({ page }) => {
   await page.goto('/#ai-roster');
-  const frame = page.frameLocator('iframe[title="Team & budgets"]');
+  await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+  const frame = nativeFeature(page);
   await expect(frame.getByText('Agent Inspector', { exact: true })).toBeVisible();
   await expect(frame.getByRole('button', { name: 'Run Step' })).toBeVisible();
   await expect(frame.getByRole('button', { name: 'Minecraft Peek' })).toBeVisible();
@@ -102,7 +105,8 @@ test('a real peer reply creates a handoff on the shared floor and the table can 
   } });
   expect(sent.ok()).toBe(true);
   const stored = await sent.json();
-  const frame = page.frameLocator('iframe[title="Live Office"]');
+  await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+  const frame = nativeFeature(page);
   const agents = frame.getByRole('region', { name: 'Office agents' });
   const researcher = agents.getByRole('button', { name: /^Researcher/ });
   await expect(researcher).toContainText('1 unread');
@@ -152,7 +156,8 @@ test('shared scenes follow live work, approvals, stop and connection loss', asyn
     }
   });
   await page.goto('/#ai-office');
-  const frame = page.frameLocator('iframe[title="Live Office"]');
+  await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+  const frame = nativeFeature(page);
   const agents = frame.getByRole('region', { name: 'Office agents' });
   await expect(frame.locator('.office-scene-canvas[data-ready="true"]').first()).toBeVisible();
   await expect(agents).toContainText('At the computer');
@@ -175,7 +180,8 @@ test('shared scenes follow live work, approvals, stop and connection loss', asyn
 test('motion preference survives reload and honors a reduced-motion system', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/#ai-office');
-  const frame = page.frameLocator('iframe[title="Live Office"]');
+  await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+  const frame = nativeFeature(page);
   await frame.getByText('Settings', { exact: true }).click();
   await frame.getByLabel('Office motion').selectOption('off');
   await page.reload();
@@ -199,7 +205,8 @@ test('the permanently merged layout stacks the selected room below HQ at narrow 
   await page.setViewportSize({ width: 520, height: 900 });
   await page.addInitScript(() => localStorage.setItem('jaeger.office.render-style', 'illustrated'));
   await page.goto('/#ai-office');
-  const frame = page.frameLocator('iframe[title="Live Office"]');
+  await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+  const frame = nativeFeature(page);
   const floor = frame.getByRole('region', { name: 'Office floor plan' });
   const room = frame.getByRole('complementary', { name: 'Selected agent' });
   const agents = frame.getByRole('region', { name: 'Office agents' });
@@ -222,7 +229,8 @@ test('a failed 3D renderer never substitutes 2D art unless the user selects it',
     } as typeof original;
   });
   await page.goto('/#ai-office');
-  const frame = page.frameLocator('iframe[title="Live Office"]');
+  await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+  const frame = nativeFeature(page);
   await expect(frame.getByText('3D unavailable. Choose Sprite Floor or Illustrated.').first()).toBeVisible();
   await expect(frame.locator('.office-scene img')).toHaveCount(0);
   await frame.getByRole('combobox', { name: 'Render style' }).selectOption('illustrated');
@@ -248,7 +256,8 @@ test('Sprite Floor restores the true 2D canvas, view controls and Pixel without 
     } as typeof getContext;
   });
   await page.goto('/#ai-office');
-  const frame = page.frameLocator('iframe[title="Live Office"]');
+  await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+  const frame = nativeFeature(page);
   const floor = frame.getByRole('region', { name: 'Office floor plan' });
   const canvas = floor.getByLabel('Animated sprite floor');
   await expect(floor.locator('.office-sprite-surface')).toHaveAttribute('data-ready', 'true');
@@ -279,7 +288,7 @@ test('Illustrated switches original room art by task without a WebGL canvas or a
   let releaseRenderer!: () => void;
   let researching = true;
   const gated = new Promise<void>((resolve) => { releaseRenderer = resolve; });
-  await page.route('**/experience/assets/scene-*.js', async (route) => { await gated; await route.continue(); });
+  await page.route('**/assets/scene-*.js', async (route) => { await gated; await route.continue(); });
   await page.route('**/v1/office/state', async (route) => {
     try {
       const upstream = await route.fetch();
@@ -300,7 +309,8 @@ test('Illustrated switches original room art by task without a WebGL canvas or a
   });
   try {
     await page.goto('/#ai-office');
-    const frame = page.frameLocator('iframe[title="Live Office"]');
+    await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+    const frame = nativeFeature(page);
     await expect(frame.getByText('Loading 3D scene…').first()).toBeVisible();
     await expect(frame.locator('.office-scene img')).toHaveCount(0);
     await frame.getByRole('combobox', { name: 'Render style' }).selectOption('illustrated');

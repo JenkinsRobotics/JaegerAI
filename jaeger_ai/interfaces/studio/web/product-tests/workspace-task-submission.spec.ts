@@ -6,8 +6,8 @@ for (const route of ['tasks', 'config-tasks']) for (const width of [390, 565, 14
     const requests: unknown[] = [];
     const goal = { id: 'fixture-goal', title: 'Fixture goal', status: 'active', description: 'Audit goal context' };
     const tasks = [
-      { id: 'fixture-active', task: 'Active fixture task', status: 'running', kind: 'primary', created: 1700000000 },
-      { id: 'fixture-helper', task: 'Completed fixture helper', status: 'completed', kind: 'helper', created: 1700000000 },
+      { id: 'fixture-active', task: 'Active fixture task', status: 'running', kind: 'primary', created: 1700000000, result: '' },
+      { id: 'fixture-helper', task: 'Completed fixture helper', status: 'completed', kind: 'helper', created: 1700000000, result: 'Fixture helper result delivered.' },
     ];
     let releaseFiles!: () => void;
     let releaseSubmit!: () => void;
@@ -27,7 +27,7 @@ for (const route of ['tasks', 'config-tasks']) for (const width of [390, 565, 14
       if (requests.length === 1) return request.fulfill({ status: 409, json: { error: 'Fixture rejected the task' } });
       if (requests.length === 2) await submitPending;
       const requestId = `fixture-saved-${requests.length}`;
-      tasks.push({ id: requestId, task: 'Accepted fixture task', status: 'queued', kind: 'primary', created: 1700000000 });
+      tasks.push({ id: requestId, task: 'Accepted fixture task', status: 'queued', kind: 'primary', created: 1700000000, result: '' });
       return request.fulfill({ json: { request_id: requestId } });
     });
 
@@ -47,9 +47,19 @@ for (const route of ['tasks', 'config-tasks']) for (const width of [390, 565, 14
       await selectAuditedOption(filter, 'active');
       await expect(activeTask).toBeVisible();
       await expect(helperTask).toBeHidden();
+      await activeTask.press('Enter');
+      await expect(activeTask.locator('..').getByText('Waiting for a result…')).toBeVisible();
+      await expect(activeTask.locator('..').getByRole('button', { name: 'Stop task', exact: true })).toBeVisible();
+      await activeTask.press('Enter');
+      await expect(activeTask.locator('..').getByText('Waiting for a result…')).toBeHidden();
       await selectAuditedOption(filter, 'helper');
       await expect(helperTask).toBeVisible();
       await expect(activeTask).toBeHidden();
+      await helperTask.click();
+      await expect(helperTask.locator('..').getByText('Fixture helper result delivered.')).toBeVisible();
+      await expect(helperTask.locator('..').getByRole('button', { name: 'Review deliverables' })).toBeVisible();
+      await helperTask.click();
+      await expect(helperTask.locator('..').getByText('Fixture helper result delivered.')).toBeHidden();
       await selectAuditedOption(filter, 'primary');
       await expect(activeTask).toBeVisible();
       await selectAuditedOption(filter, 'all');

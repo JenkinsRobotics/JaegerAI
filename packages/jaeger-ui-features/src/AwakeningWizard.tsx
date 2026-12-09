@@ -48,8 +48,12 @@ export function AwakeningWizard({
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
     if (!open || !dialog) return;
-    dialog.showModal();
-    return () => dialog.close();
+    if (typeof dialog.showModal === "function") dialog.showModal();
+    else dialog.setAttribute("open", "");
+    return () => {
+      if (typeof dialog.close === "function") dialog.close();
+      else dialog.removeAttribute("open");
+    };
   }, [open]);
 
   useEffect(() => {

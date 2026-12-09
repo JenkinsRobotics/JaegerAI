@@ -132,3 +132,22 @@ for (const route of ['workspace', 'config-workspace']) for (const width of [390,
     await info.attach('state-control-inventory', { body: JSON.stringify({ width, report }), contentType: 'application/json' });
   });
 }
+
+for (const route of ['workspace', 'config-workspace']) for (const width of [390, 565, 1440]) {
+  test(`The Gateway artifact can be opened, downloaded and referenced on ${route} at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`/#${route}`);
+    const workspace = page.locator('.page-body .workspace');
+    const file = 'outputs/workspace-audit-report.txt';
+    const content = 'Gateway-only workspace audit artifact.';
+    const row = workspace.locator('.workspace-file').filter({ has: page.getByTitle(file, { exact: true }) });
+    const link = row.getByRole('link', { name: `Download ${file}`, exact: true });
+    const [download] = await Promise.all([page.waitForEvent('download', { timeout: 6000 }), link.click({ timeout: 6000 })]);
+    expect(await readFile(await download.path(), 'utf8')).toBe(content);
+    await row.getByTitle(file, { exact: true }).click();
+    await expect(workspace.locator('.workspace-preview')).toHaveText(content);
+    await workspace.getByRole('button', { name: 'Back to the workspace' }).click();
+    await row.getByRole('button', { name: `Ask agent about ${file}`, exact: true }).click();
+    await expect(workspace.getByRole('textbox', { name: 'Agent task' })).toHaveValue(instruction(file));
+  });
+}

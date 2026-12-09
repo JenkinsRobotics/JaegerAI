@@ -1,4 +1,4 @@
-import { expect, inventoryControls, openSettings, test } from './audit-fixture';
+import { expect, inventoryControls, nativeFeature, openSettings, test } from './audit-fixture';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jPfoAAAAASUVORK5CYII=', 'base64');
 const asset = { name: 'fixture-avatar.png', format: 'png', sha256: '0'.repeat(64) };
@@ -61,9 +61,10 @@ for (const route of ['ai-settings', 'ai-settings-settings']) for (const width of
     const frame = await connections.evaluate(() => location.pathname + location.search);
     const report = [{ route, frame, state: 'Connections category link', controls: await inventoryControls(connections) }];
     await connections.getByRole('button', { name: 'Manage connections', exact: true }).click();
-    const integration = page.frameLocator('.ai-feature iframe').getByRole('heading', { name: 'Integrations & MCP Servers', exact: true });
+    await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+    const integration = nativeFeature(page).getByRole('heading', { name: 'Integrations & MCP Servers', exact: true });
     await expect(integration).toBeVisible();
-    await expect(page.locator('[data-studio-route]')).toHaveAttribute('data-studio-route', route);
+    await expect(page.locator('[data-studio-route]')).toHaveAttribute('data-studio-route', 'ai-integrations');
     await info.attach('state-control-inventory', { body: JSON.stringify({ width, report }), contentType: 'application/json' });
   });
 }

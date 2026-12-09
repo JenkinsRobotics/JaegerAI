@@ -1,0 +1,257 @@
+"""Modular aiohttp route registrations for model catalog, selection, routing, cookbook, roundtable, providers, and JEV."""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from typing import Any, Callable
+
+from aiohttp import web
+
+from .routes_helpers import is_owner_actor, strict_json_object
+
+
+def register_models_routes(
+    app: web.Application,
+    *,
+    models_provider: Callable[[], dict[str, Any]] | None = None,
+    model_selector: Callable[[str], dict[str, Any]] | None = None,
+    cookbook_provider: Callable[..., dict[str, Any]] | None = None,
+    roundtable_runner: Callable[..., dict[str, Any]] | None = None,
+    model_telemetry_provider: Callable[..., dict[str, Any]] | None = None,
+    model_risk_provider: Callable[..., dict[str, Any]] | None = None,
+    model_eval_runner: Callable[..., dict[str, Any]] | None = None,
+    model_providers_getter: Callable[[], dict[str, Any]] | None = None,
+    model_provider_updater: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
+    model_puller: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    model_jev_tester: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    model_jev_status: Callable[[], dict[str, Any]] | None = None,
+    model_jev_installer: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    model_jev_upstream: Callable[[], dict[str, Any]] | None = None,
+    routing_provider: Callable[[], dict[str, Any]] | None = None,
+    routing_updater: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+) -> None:
+    """Register `/v1/models*` routes cleanly on the Gateway app."""
+    models_cache: dict[str, Any] = {"ts": 0.0, "info": None}
+
+    async def list_models(request: web.Request) -> web.Response:
+        force_refresh = request.query.get("refresh") in ("1", "true", "yes")
+        now = time.monotonic()
+        if not force_refresh and models_cache["info"] is not None and (now - models_cache["ts"]) < 10.0:
+            info = models_cache["info"]
+        else:
+            info = await asyncio.to_thread(models_provider) if models_provider is not None else {"active": "", "models": []}
+            models_cache["ts"] = time.monotonic()
+            models_cache["info"] = info
+        active = str(info.get("active") or "")
+        raw_models = list(info.get("models") or [])
+        openai_data: list[dict[str, Any]] = [{"id": "jaeger", "object": "model", "owned_by": "jaeger", "default": True}]
+        seen_ids = {"jaeger"}
+        for m in raw_models:
+            mid = str(m.get("id") or "").strip() if isinstance(m, dict) else ""
+            if mid and mid not in seen_ids:
+                seen_ids.add(mid)
+                openai_data.append({
+                    "id": f"jaeger/{mid}",
+                    "object": "model",
+                    "owned_by": str(m.get("provider") or "local"),
+                    "default": mid == active,
+                })
+        return web.json_response({"ok": True, "object": "list", "data": openai_data, "default": "jaeger", **info})
+
+    async def select_model(request: web.Request) -> web.Response:
+        if model_selector is None:
+            return web.json_response({"ok": False, "error": "model selection unavailable"}, status=501)
+        body = await request.json()
+        model_id = str(body.get("model") or "").strip()
+        if not model_id:
+            return web.json_response({"ok": False, "error": "model is required"}, status=400)
+        res = await asyncio.to_thread(model_selector, model_id)
+        models_cache["info"] = None
+        models_cache["ts"] = 0.0
+        return web.json_response({"ok": True, **res})
+
+    async def get_model_cookbook(request: web.Request) -> web.Response:
+        if cookbook_provider is None:
+            return web.json_response({"ok": False, "error": "model cookbook unavailable"}, status=501)
+        modality = (request.query.get("modality") or "all").strip().lower()
+        ram_raw = (request.query.get("ram_gb") or "").strip()
+        host_ram: float | None = None
+        if ram_raw:
+            try:
+                host_ram = float(ram_raw)
+            except ValueError:
+                return web.json_response({"ok": False, "error": "invalid ram_gb"}, status=400)
+        include_unfit = (request.query.get("include_unfit") or "true").strip().lower() not in ("0", "false", "no")
+        try:
+            payload = await asyncio.to_thread(cookbook_provider, modality=modality, host_ram_gb=host_ram, include_unfit=include_unfit)
+            return web.json_response(payload)
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+    async def run_model_roundtable(request: web.Request) -> web.Response:
+        if roundtable_runner is None:
+            return web.json_response({"ok": False, "error": "roundtable unavailable"}, status=501)
+        body = await request.json()
+        prompt = str(body.get("prompt") or "").strip()
+        if not prompt:
+            return web.json_response({"ok": False, "error": "prompt is required"}, status=400)
+        models = body.get("models") if isinstance(body.get("models"), list) else []
+        try:
+            res = await asyncio.to_thread(
+                roundtable_runner,
+                prompt=prompt,
+                models=[str(m) for m in models],
+                blind=bool(body.get("blind", False)),
+                critique_round=bool(body.get("critique_round", False)),
+                consensus=bool(body.get("consensus", True)),
+            )
+            return web.json_response(res)
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+    async def get_model_telemetry(request: web.Request) -> web.Response:
+        if model_telemetry_provider is None:
+            return web.json_response({"ok": False, "error": "model telemetry unavailable"}, status=501)
+        try:
+            window_days = float(request.query.get("window_days") or "7")
+        except ValueError:
+            return web.json_response({"ok": False, "error": "invalid window_days"}, status=400)
+        include_live = (request.query.get("live") or "true").strip().lower() not in ("0", "false", "no")
+        include_or = (request.query.get("openrouter_catalog") or "false").strip().lower() in ("1", "true", "yes")
+        return web.json_response(await asyncio.to_thread(
+            model_telemetry_provider, window_days=window_days, include_live_providers=include_live, include_openrouter_catalog=include_or,
+        ))
+
+    async def get_model_risk_cards(request: web.Request) -> web.Response:
+        if model_risk_provider is None:
+            return web.json_response({"ok": False, "error": "model risk cards unavailable"}, status=501)
+        mid = (request.query.get("model") or "").strip() or None
+        return web.json_response(await asyncio.to_thread(model_risk_provider, model_id=mid))
+
+    async def run_model_eval(request: web.Request) -> web.Response:
+        if model_eval_runner is None:
+            return web.json_response({"ok": False, "error": "model eval suite unavailable"}, status=501)
+        body = await request.json()
+        models = body.get("models") if isinstance(body.get("models"), list) else []
+        try:
+            return web.json_response(await asyncio.to_thread(model_eval_runner, models=[str(m) for m in models]))
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+    async def get_model_providers(_request: web.Request) -> web.Response:
+        if model_providers_getter is None:
+            return web.json_response({"ok": True, "providers": [], "cloud_catalog": []})
+        return web.json_response(await asyncio.to_thread(model_providers_getter))
+
+    async def put_model_provider(request: web.Request) -> web.Response:
+        if not is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Provider setup requires owner access."}, status=403)
+        if model_provider_updater is None:
+            return web.json_response({"ok": False, "error": "provider setup unavailable"}, status=501)
+        body = await strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        try:
+            return web.json_response(await asyncio.to_thread(model_provider_updater, request.match_info["provider_id"], body))
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+    async def post_model_pull(request: web.Request) -> web.Response:
+        if not is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Model pull requires owner access."}, status=403)
+        if model_puller is None:
+            return web.json_response({"ok": False, "error": "model pull unavailable"}, status=501)
+        body = await strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        try:
+            return web.json_response(await asyncio.to_thread(model_puller, body))
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(exc)}, status=502)
+
+    async def post_model_decide(request: web.Request) -> web.Response:
+        if model_jev_tester is None:
+            return web.json_response({"ok": False, "error": "JEV router tester unavailable"}, status=501)
+        body = await strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        try:
+            return web.json_response(await asyncio.to_thread(model_jev_tester, body))
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(exc)}, status=502)
+
+    async def get_model_jev_status(_request: web.Request) -> web.Response:
+        if model_jev_status is None:
+            return web.json_response({"ok": False, "error": "JEV engine status unavailable"}, status=501)
+        try:
+            return web.json_response(await asyncio.to_thread(model_jev_status))
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(exc)}, status=502)
+
+    async def post_model_jev_install(request: web.Request) -> web.Response:
+        if model_jev_installer is None:
+            return web.json_response({"ok": False, "error": "JEV engine installer unavailable"}, status=501)
+        body = await strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        try:
+            return web.json_response(await asyncio.to_thread(model_jev_installer, body))
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(exc)}, status=502)
+
+    async def get_model_jev_upstream(_request: web.Request) -> web.Response:
+        if model_jev_upstream is None:
+            return web.json_response({"ok": False, "error": "Upstream release check unavailable"}, status=501)
+        try:
+            return web.json_response(await asyncio.to_thread(model_jev_upstream))
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(exc)}, status=502)
+
+    async def get_model_routing(_request: web.Request) -> web.Response:
+        if routing_provider is None:
+            return web.json_response({"ok": True, "active": "", "routing": {}})
+        return web.json_response({"ok": True, **routing_provider()})
+
+    async def put_model_routing(request: web.Request) -> web.Response:
+        if not is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Model routing requires owner access."}, status=403)
+        if routing_updater is None:
+            return web.json_response({"ok": False, "error": "model routing unavailable"}, status=501)
+        body = await strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        if "reasoning_effort" in body and body["reasoning_effort"] not in ("low", "medium", "high"):
+            return web.json_response({"ok": False, "error": "Unsupported thinking effort"}, status=400)
+        if "routing_mode" in body and str(body["routing_mode"]).strip().lower() not in ("primary_fallback", "jev"):
+            return web.json_response({"ok": False, "error": "Unsupported routing_mode"}, status=400)
+        try:
+            return web.json_response({"ok": True, **(await asyncio.to_thread(routing_updater, body))})
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+    app.router.add_get("/v1/models", list_models)
+    app.router.add_post("/v1/models/select", select_model)
+    app.router.add_get("/v1/models/cookbook", get_model_cookbook)
+    app.router.add_post("/v1/models/roundtable", run_model_roundtable)
+    app.router.add_get("/v1/models/telemetry", get_model_telemetry)
+    app.router.add_get("/v1/models/risk-cards", get_model_risk_cards)
+    app.router.add_post("/v1/models/eval", run_model_eval)
+    app.router.add_get("/v1/models/providers", get_model_providers)
+    app.router.add_put("/v1/models/providers/{provider_id}", put_model_provider)
+    app.router.add_post("/v1/models/pull", post_model_pull)
+    app.router.add_post("/v1/models/decide", post_model_decide)
+    app.router.add_get("/v1/models/jev/status", get_model_jev_status)
+    app.router.add_post("/v1/models/jev/install", post_model_jev_install)
+    app.router.add_get("/v1/models/jev/upstream", get_model_jev_upstream)
+    app.router.add_get("/v1/models/routing", get_model_routing)
+    app.router.add_put("/v1/models/routing", put_model_routing)
+
+
+__all__ = ["register_models_routes"]

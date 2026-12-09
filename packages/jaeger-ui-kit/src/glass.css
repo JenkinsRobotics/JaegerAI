@@ -1,0 +1,191 @@
+/* Apple iOS 26-28 Two-Layer Liquid Glass Material System
+ * Layer 1 (Floating Chrome): .jg-glass-chrome — tab bars, sidebars, toolbars, composer dock, command palettes, sheets.
+ * Layer 2 (Content Canvas): .jg-content-canvas — transcripts, code, tables, editors, forms (never glass, zero glass-on-glass).
+ * Uses exclusively --jg-* tokens (zero raw color literals). */
+
+.jg-glass-chrome {
+  position: relative;
+  background: var(--jg-glass-bg);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+  border: 1px solid var(--jg-glass-border);
+  box-shadow: var(--jg-glass-specular), var(--jg-shadow-glass);
+  color: var(--jg-text-primary);
+  font-size: var(--jg-text-base);
+  transition:
+    background-color 180ms var(--jg-ease-spring, ease),
+    border-color 180ms var(--jg-ease-spring, ease),
+    box-shadow 180ms var(--jg-ease-spring, ease);
+}
+
+.jg-glass-chrome::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  height: 1px;
+  background: var(--jg-glass-border-hi);
+  opacity: 0.7;
+  pointer-events: none;
+}
+
+.jg-glass-chrome--sidebar {
+  background: var(--jg-glass-sidebar);
+  border-radius: 0;
+  border-top: 0;
+  border-bottom: 0;
+  border-left: 0;
+}
+
+.jg-glass-chrome--bar {
+  border-radius: var(--jg-radius-pill);
+}
+
+.jg-glass-chrome--dock {
+  background: var(--jg-glass-bg-strong);
+  border-radius: var(--jg-radius-lg);
+}
+
+.jg-glass-chrome--sheet,
+.jg-glass-chrome--palette {
+  background: var(--jg-glass-bg-strong);
+  border-radius: var(--jg-radius-lg);
+}
+
+/* Scroll-edge fade for scrollable lists inside floating chrome or adjacent edges */
+.jg-glass-scroll-edge {
+  position: relative;
+}
+
+.jg-glass-scroll-edge::after {
+  content: "";
+  position: sticky;
+  display: block;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 18px;
+  background: var(--jg-glass-fade);
+  transform: rotate(180deg);
+  pointer-events: none;
+}
+
+/* Enforce zero glass-on-glass stacking */
+.jg-glass-chrome .jg-glass-chrome,
+.jg-content-canvas .jg-content-canvas--nested-reset {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: var(--jg-surface-elevated);
+  box-shadow: var(--jg-shadow-sm);
+}
+
+/* Layer 2: Crisp Opaque/Tinted Content Canvas (NEVER glass) */
+.jg-content-canvas {
+  background: var(--jg-bg);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  color: var(--jg-text-primary);
+  font-size: var(--jg-text-base);
+  line-height: 1.5;
+  min-width: 0;
+}
+
+.jg-content-canvas--elevated {
+  background: var(--jg-surface);
+  border: 1px solid var(--jg-border-subtle);
+}
+
+.jg-content-canvas--subtle {
+  background: var(--jg-surface-subtle);
+}
+
+/* Accessible focus ring (always >= 2px, scales to >= 3px under prefers-contrast: more) */
+:is(.jg-glass-chrome, .jg-content-canvas) :is(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: var(--jg-focus-ring-width, 2px) solid var(--jg-accent);
+  outline-offset: 2px;
+}
+
+/* Dynamic Type readability helpers (rem/clamp, zero fixed px heights) */
+.jg-type-xs { font-size: var(--jg-text-xs); }
+.jg-type-sm { font-size: var(--jg-text-sm); }
+.jg-type-base { font-size: var(--jg-text-base); }
+.jg-type-md { font-size: var(--jg-text-md); }
+.jg-type-lg { font-size: var(--jg-text-lg); }
+.jg-type-xl { font-size: var(--jg-text-xl); }
+
+/* Mandatory Accessibility Override 1: Reduced Transparency */
+@media (prefers-reduced-transparency: reduce) {
+  .jg-glass-chrome,
+  .jg-glass-chrome--sidebar,
+  .jg-glass-chrome--bar,
+  .jg-glass-chrome--dock,
+  .jg-glass-chrome--sheet,
+  .jg-glass-chrome--palette {
+    background: var(--jg-surface);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    border: 1px solid var(--jg-border-strong);
+    box-shadow: var(--jg-shadow-sm);
+  }
+}
+
+:root[data-reduced-transparency="true"] .jg-glass-chrome,
+[data-reduced-transparency="true"] .jg-glass-chrome,
+.jg-glass-chrome[data-reduced-transparency="true"] {
+  background: var(--jg-surface);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: 1px solid var(--jg-border-strong);
+  box-shadow: var(--jg-shadow-sm);
+}
+
+/* Mandatory Accessibility Override 2: High Contrast (AAA >= 7:1 + >= 2px focus rings) */
+@media (prefers-contrast: more) {
+  .jg-glass-chrome,
+  .jg-glass-chrome--sidebar,
+  .jg-glass-chrome--bar,
+  .jg-glass-chrome--dock,
+  .jg-glass-chrome--sheet,
+  .jg-glass-chrome--palette,
+  .jg-content-canvas--elevated {
+    border-color: var(--jg-border-strong);
+    border-width: 1.5px;
+  }
+
+  :is(.jg-glass-chrome, .jg-content-canvas) :is(a, button, input, select, textarea, [tabindex]):focus-visible {
+    outline: max(2px, var(--jg-focus-ring-width, 3px)) solid var(--jg-accent);
+    outline-offset: 2px;
+  }
+}
+
+[data-contrast="more"] .jg-glass-chrome,
+[data-contrast="more"] .jg-content-canvas--elevated {
+  border-color: var(--jg-border-strong);
+  border-width: 1.5px;
+}
+
+[data-contrast="more"] :is(.jg-glass-chrome, .jg-content-canvas) :is(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: max(2px, var(--jg-focus-ring-width, 3px)) solid var(--jg-accent);
+  outline-offset: 2px;
+}
+
+/* Mandatory Accessibility Override 3: Reduced Motion */
+@media (prefers-reduced-motion: reduce) {
+  .jg-glass-chrome,
+  .jg-glass-chrome *,
+  .jg-content-canvas,
+  .jg-content-canvas * {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+[data-reduced-motion="true"] .jg-glass-chrome,
+[data-reduced-motion="true"] .jg-glass-chrome *,
+[data-reduced-motion="true"] .jg-content-canvas,
+[data-reduced-motion="true"] .jg-content-canvas * {
+  transition: none !important;
+  animation: none !important;
+  scroll-behavior: auto !important;
+}

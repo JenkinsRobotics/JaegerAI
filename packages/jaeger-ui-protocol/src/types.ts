@@ -54,6 +54,7 @@ export type MessagePart = TextPart | ThinkingPart | ToolCallPart | ApprovalPart;
 
 export interface ChatMessage {
   id: string;
+  clientKey?: string;
   session_id: string;
   role: "user" | "assistant" | "system";
   content: string;

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type Dispatch, type SetStateAction } from "react";
 import { Plus, Target } from "lucide-react";
 import { EmptyState, PageHeader, SectionCard, StatGrid, StatusBadge } from "./WorkspaceChrome";
 
@@ -18,11 +18,12 @@ export function GoalsPage({
 }: {
   baseUrl: string;
   goals: GoalItem[];
-  onGoalsChange: (next: GoalItem[]) => void;
+  onGoalsChange: Dispatch<SetStateAction<GoalItem[]>>;
 }) {
   const [newGoalDomain, setNewGoalDomain] = useState<"youtube" | "business" | "minecraft">("youtube");
   const [newGoalTitle, setNewGoalTitle] = useState("");
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
 
   const highPriorityCount = goals.filter((g) => g.priority <= 1).length;
 
@@ -47,21 +48,29 @@ export function GoalsPage({
           className="jg-inline-form"
           onSubmit={async (e) => {
             e.preventDefault();
-            if (!newGoalTitle.trim() || busy) return;
+            const title = newGoalTitle.trim();
+            if (!title || busy) return;
+            const priority = newGoalDomain === "minecraft" ? 3 : 1;
             setBusy(true);
+            setError("");
             try {
-              await fetch(`${baseUrl}/v1/memory/goals`, {
+              const response = await fetch(`${baseUrl}/v1/memory/goals`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  domain: newGoalDomain,
-                  title: newGoalTitle.trim(),
-                  priority: newGoalDomain === "minecraft" ? 3 : 1,
-                }),
+                body: JSON.stringify({ domain: newGoalDomain, title, priority }),
               });
-              setNewGoalTitle("");
-              const r = await fetch(`${baseUrl}/v1/memory/goals`);
-              if (r.ok) onGoalsChange((await r.json()).goals ?? []);
+              const result = await response.json().catch(() => null) as { ok?: boolean; error?: string; goal?: GoalItem } | null;
+              if (!response.ok || result?.ok === false) throw new Error(result?.error || "Could not save the goal.");
+              const goal = result?.goal;
+              if (result?.ok !== true || typeof goal?.goal_id !== "string" || !goal.goal_id ||
+                  goal.title !== title || goal.domain !== newGoalDomain || goal.priority !== priority ||
+                  typeof goal.status !== "string") {
+                throw new Error("Gateway did not confirm the submitted goal.");
+              }
+              onGoalsChange(current => [goal, ...current.filter(item => item.goal_id !== goal.goal_id)]);
+              setNewGoalTitle(current => current === newGoalTitle ? "" : current);
+            } catch (failure) {
+              setError(failure instanceof Error ? failure.message : "Could not save the goal.");
             } finally {
               setBusy(false);
             }
@@ -88,6 +97,7 @@ export function GoalsPage({
             <span>Add Goal</span>
           </button>
         </form>
+        {error && <p role="alert">{error}</p>}
 
         {goals.length === 0 ? (
           <EmptyState

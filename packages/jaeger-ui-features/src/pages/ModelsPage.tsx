@@ -541,16 +541,25 @@ export function ModelsPage({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ variant }),
       });
-      const data = await res.json();
-      if (!res.ok || data.ok === false) {
-        setErrorMsg(data.error || "Could not install built-in router.");
+      const data = await res.json().catch(() => null);
+      if (!res.ok || data?.ok === false) {
+        setErrorMsg(data?.error || "Could not install built-in router.");
+        return;
+      }
+      if (data?.ok !== true || data.variant !== variant || typeof data.filename !== "string" ||
+          !data.filename.trim() || typeof data.sha256 !== "string" || !/^[a-f0-9]{64}$/i.test(data.sha256) ||
+          typeof data.status?.engine_ready !== "boolean") {
+        setErrorMsg("Gateway did not confirm installation of the requested router.");
+        return;
+      }
+      setJevEngine(data.status);
+      const verified = data.already_installed
+        ? `Verified built-in router (${data.filename}).`
+        : `Installed ${data.filename} (SHA256 verified).`;
+      if (!data.status.engine_ready) {
+        setNotice(`${verified} The built-in router is unavailable.`);
       } else {
-        if (data.status) setJevEngine(data.status);
-        setNotice(
-          data.already_installed
-            ? `Verified built-in router (${data.filename}) — ready on Metal.`
-            : `Installed ${data.filename} (SHA256 verified, warmed on Metal).`
-        );
+        setNotice(data.warmed === true ? `${verified} The router is warmed and ready.` : verified);
       }
     } catch {
       setErrorMsg("Gateway unreachable while installing built-in router.");
@@ -848,7 +857,6 @@ export function ModelsPage({
             <button
               type="button"
               className={`jg-mh-mode-card ${routingMode === "jev" ? "is-selected" : ""}`}
-              aria-labelledby={`${tabsId}-adaptive-name`}
               aria-describedby={`${tabsId}-adaptive-description`}
               aria-pressed={routingMode === "jev"}
               onClick={() =>
@@ -874,7 +882,6 @@ export function ModelsPage({
             <button
               type="button"
               className={`jg-mh-mode-card ${routingMode === "primary_fallback" ? "is-selected" : ""}`}
-              aria-labelledby={`${tabsId}-primary-name`}
               aria-describedby={`${tabsId}-primary-description`}
               aria-pressed={routingMode === "primary_fallback"}
               onClick={() =>

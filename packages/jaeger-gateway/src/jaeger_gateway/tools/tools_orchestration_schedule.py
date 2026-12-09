@@ -1,0 +1,419 @@
+"""Orchestration, Delegation, Work Plans, Task Board DAG, Check-backs & Scheduled Jobs tool pack."""
+
+from __future__ import annotations
+
+from typing import Any, Mapping
+
+from . import ToolRegFn
+
+
+def register_orchestration_schedule_tools(runtime: Any, reg: ToolRegFn) -> None:
+    reg(
+        "delegate_task",
+        "Spawn a live background worker subagent (wait=false runs asynchronously in parallel; steer live via message_subagent; inspect/receive messages via delegate_status).",
+        {
+            "type": "object",
+            "properties": {
+                "task": {"type": "string"},
+                "role": {"type": "string", "default": "worker"},
+                "read_only": {"type": "boolean", "default": False},
+                "wait": {"type": "boolean", "default": False},
+                "timeout_s": {"type": "number", "default": 90.0},
+                "max_steps": {"type": "integer", "default": 28},
+                "goal_id": {"type": "string", "default": ""},
+                "isolate_worktree": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Run this subagent inside an isolated git worktree branch and attach its unified diff upon completion.",
+                },
+            },
+            "required": ["task"],
+        },
+        lambda args: runtime._delegate_task(
+            task=str(args["task"]),
+            role=str(args.get("role") or "worker"),
+            read_only=bool(args.get("read_only", False)),
+            wait=bool(args.get("wait", False)),
+            timeout_s=float(args.get("timeout_s") or 90.0),
+            max_steps=int(args.get("max_steps") or 28),
+            goal_id=str(args.get("goal_id") or ""),
+            isolate_worktree=bool(args.get("isolate_worktree", False)),
+        ),
+        read_only=False,
+        source="jaeger-orchestration",
+    )
+    reg(
+        "delegate_status",
+        "Inspect live/completed subagent workers (including autonomous workers) and receive their unread inbox reports.",
+        {
+            "type": "object",
+            "properties": {
+                "agent_id": {"type": "string"},
+                "wait": {"type": "boolean", "default": False},
+                "timeout_s": {"type": "number", "default": 30.0},
+                "drain_inbox": {"type": "boolean", "default": True},
+            },
+        },
+        lambda args: runtime._delegate_status(
+            agent_id=str(args["agent_id"]) if args.get("agent_id") else None,
+            wait=bool(args.get("wait", False)),
+            timeout_s=float(args.get("timeout_s") or 30.0),
+            drain_inbox=bool(args.get("drain_inbox", True)),
+        ),
+        read_only=True,
+        source="jaeger-orchestration",
+    )
+    reg(
+        "message_subagent",
+        "Send a live mid-run steering instruction or abort command to an active background subagent worker.",
+        {
+            "type": "object",
+            "properties": {
+                "agent_id": {"type": "string", "description": "Target subagent ID from delegate_task or delegate_status."},
+                "message": {"type": "string", "description": "Instruction, course correction, or new priority for the worker."},
+                "kind": {"type": "string", "enum": ["steer", "instruction", "abort"], "default": "steer"},
+            },
+            "required": ["agent_id", "message"],
+        },
+        lambda args: runtime._message_subagent(
+            agent_id=str(args["agent_id"]),
+            message=str(args["message"]),
+            kind=str(args.get("kind") or "steer"),
+        ),
+        read_only=False,
+        source="jaeger-orchestration",
+    )
+    reg(
+        "dispatch_autonomous_work",
+        "Immediately hand off a goal, Work Board card, or task to a live background specialist worker with persistent Goal Dossier (zero cooldown wait).",
+        {
+            "type": "object",
+            "properties": {
+                "task": {"type": "string", "description": "Concrete task description if creating/launching directly."},
+                "goal_id": {"type": "string", "description": "Existing persistent goal_id to prioritize and run now."},
+                "card_id": {"type": "string", "description": "Existing Work Board card_id to move in_progress and run now."},
+                "priority": {"type": "integer", "default": 1},
+                "role": {"type": "string", "default": "autonomous_worker"},
+            },
+        },
+        lambda args: runtime._dispatch_autonomous_work(
+            task=str(args.get("task") or ""),
+            goal_id=str(args.get("goal_id") or ""),
+            card_id=str(args.get("card_id") or ""),
+            priority=int(args.get("priority") or 1),
+            role=str(args.get("role") or "autonomous_worker"),
+        ),
+        read_only=False,
+        source="jaeger-orchestration",
+    )
+    reg(
+        "coordinate_bots",
+        "Chief-of-Staff coordination tool: assign concrete work to one or more named specialists (coder, ops, researcher, creator, or custom) non-blocking, steer an active specialist live mid-turn, or answer a parked question. Returns immediately; results arrive automatically when finished.",
+        {
+            "type": "object",
+            "properties": {
+                "bot_ids": {"type": "array", "items": {"type": "string"}, "description": "Specialist bot_id(s) such as ['ops'], ['coder', 'researcher']."},
+                "message": {"type": "string", "description": "Self-contained brief, live steering instruction, or answer."},
+                "reason": {"type": "string", "description": "Short 3-8 word task title."},
+                "reply": {"type": "string", "enum": ["resume", "poll", "none"], "default": "resume"},
+                "consult": {"type": "boolean", "default": False, "description": "If true, read-only consultation (advise without editing)."},
+                "answer_assignment_id": {"type": "string", "description": "Optional assignment_id to answer a parked needs_input question."},
+                "rework": {"type": "boolean", "default": False},
+            },
+            "required": ["message"],
+        },
+        lambda args: runtime._coordinate_bots(
+            bot_ids=args.get("bot_ids") or [],
+            message=str(args["message"]),
+            reason=str(args.get("reason") or ""),
+            reply=str(args.get("reply") or "resume"),
+            consult=bool(args.get("consult", False)),
+            answer_assignment_id=str(args.get("answer_assignment_id") or ""),
+            rework=bool(args.get("rework", False)),
+        ),
+        read_only=False,
+        source="jaeger-orchestration",
+    )
+    reg(
+        "assignment_status",
+        "Read-only status of active and recent specialist assignments (never blocks).",
+        {
+            "type": "object",
+            "properties": {
+                "assignment_id": {"type": "string", "description": "Optional specific assignment_id to inspect with full event trail."},
+            },
+        },
+        lambda args: runtime._assignment_status(assignment_id=str(args.get("assignment_id") or "")),
+        read_only=True,
+        source="jaeger-orchestration",
+    )
+    reg(
+        "propose_work_plan",
+        "Save a source-linked proposal in Assignments & autonomy for owner review; never queues or runs work. "
+        "Every step must have a brief and artifact. Optional checks compare JSON fields to known acceptance values.",
+        {"type": "object", "properties": {
+            "kind": {"type": "string", "enum": ["requested", "inferred"]},
+            "title": {"type": "string"}, "reason": {"type": "string"},
+            "items": {"type": "array", "minItems": 1, "maxItems": 15, "items": {
+                "type": "object", "properties": {
+                    "key": {"type": "string"}, "title": {"type": "string"}, "brief": {"type": "string"},
+                    "needs": {"type": "array", "items": {"type": "string"}},
+                    "for_bot": {"type": "string"}, "priority": {"type": "integer"},
+                    "completion": {"type": "object", "properties": {
+                        "artifacts": {"type": "array", "items": {"type": "string"}},
+                        "checks": {"type": "array", "items": {"type": "object", "properties": {
+                            "path": {"type": "string"}, "pointer": {"type": "string"}, "equals": {},
+                        }, "required": ["path", "pointer", "equals"]}},
+                    }, "required": ["artifacts"]},
+                }, "required": ["key", "title", "brief", "completion"],
+            }},
+        }, "required": ["kind", "title", "reason", "items"]},
+        runtime._propose_work_plan,
+        read_only=False,
+        source="jaeger-orchestration",
+    )
+    reg(
+        "task_board_add",
+        "Split a multi-step goal into 1..15 concrete Task Board items with optional `needs` DAG dependencies and `for_bot` specialist routing. Immediately wakes the event-driven dispatcher.",
+        {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "key": {"type": "string", "description": "Optional short key so later items in this batch can list it in `needs`."},
+                            "title": {"type": "string"},
+                            "brief": {"type": "string"},
+                            "needs": {"type": "array", "items": {"type": "string"}},
+                            "for_bot": {"type": "string", "description": "Optional specialist bot_id (coder, ops, researcher, creator)."},
+                            "priority": {"type": "integer", "minimum": 1, "maximum": 3, "default": 2},
+                            "goal_id": {"type": "string"},
+                            "completion": {
+                                "type": "object",
+                                "properties": {
+                                    "artifacts": {"type": "array", "items": {"type": "string"}},
+                                    "checks": {"type": "array", "items": {"type": "object", "properties": {
+                                        "path": {"type": "string"}, "pointer": {"type": "string"}, "equals": {},
+                                    }, "required": ["path", "pointer", "equals"]}},
+                                },
+                                "required": ["artifacts"],
+                            },
+                        },
+                        "required": ["title"],
+                    },
+                }
+            },
+            "required": ["items"],
+        },
+        lambda args: runtime._task_board_add(items=list(args.get("items") or [])),
+        read_only=False,
+        source="jaeger-orchestration",
+    )
+    reg(
+        "task_board_list",
+        "List open and recent DAG Task Board items with plain-English status (Up next, Working, Check back, Needs you, Done, Stopped).",
+        {
+            "type": "object",
+            "properties": {
+                "state": {"type": "string", "description": "Optional filter: waiting, ready, working, needs_person, done, failed, cancelled."},
+            },
+        },
+        lambda args: runtime._task_board_list(state=str(args.get("state") or "")),
+        read_only=True,
+        source="jaeger-orchestration",
+    )
+    reg(
+        "task_board_update",
+        "Update an active Task Board item: `done` (request result verification at turn end), `later` (check back in N minutes while freeing the worker), `ask` (park on owner question), `failed`, `release`, or `cancel`.",
+        {
+            "type": "object",
+            "properties": {
+                "item_id": {"type": "string"},
+                "move": {"type": "string", "enum": ["done", "failed", "ask", "later", "release", "cancel", "reopen"]},
+                "text": {"type": "string", "description": "Verified result, question for owner, check-back note, or failure reason."},
+                "minutes": {"type": "number", "description": "For move='later': minutes until automatic wake (0.5 to 1440)."},
+            },
+            "required": ["item_id", "move"],
+        },
+        lambda args: runtime._task_board_update(
+            item_id=str(args["item_id"]),
+            move=str(args["move"]),
+            text=str(args.get("text") or ""),
+            minutes=float(args["minutes"]) if args.get("minutes") is not None else None,
+        ),
+        read_only=False,
+        source="jaeger-orchestration",
+    )
+
+    def _schedule_check_back_tool(args: Mapping[str, Any]) -> dict[str, Any]:
+        try:
+            cb = runtime.check_backs.schedule(
+                when=str(args["when"]),
+                note=str(args["note"]),
+                if_condition=str(args.get("if_condition") or ""),
+                goal_id=str(args.get("goal_id") or ""),
+                dedupe_key=str(args.get("dedupe_key") or ""),
+            )
+            return {"ok": True, "check_back": cb.to_dict()}
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+
+    reg(
+        "check_back",
+        "Schedule a lightweight one-shot delayed check-back (e.g. 'in 10 minutes', 'in 2 hours', 'tomorrow 9am') for long renders, builds, or replies without spinning an LLM loop. Always pass goal_id/dedupe_key when polling a goal or job.",
+        {
+            "type": "object",
+            "properties": {
+                "when": {"type": "string", "description": "Natural time like 'in 10 minutes', 'in 2 hours', 'tomorrow 9am', or ISO timestamp."},
+                "note": {"type": "string", "description": "Exact thing/job/command to check when due."},
+                "if_condition": {"type": "string", "description": "Optional condition."},
+                "goal_id": {"type": "string", "description": "Optional parent goal_id so pausing/completing the goal auto-cancels this check-back."},
+                "dedupe_key": {"type": "string", "description": "Optional stable target key (e.g. 'comfyui:8188:smoke') to collapse repeated polls."},
+            },
+            "required": ["when", "note"],
+        },
+        _schedule_check_back_tool,
+        read_only=False,
+        source="jaeger-orchestration",
+    )
+    reg(
+        "list_check_backs",
+        "List pending scheduled check-backs.",
+        {"type": "object", "properties": {}},
+        lambda _args: {"ok": True, "check_backs": [c.to_dict() for c in runtime.check_backs.list_items(status="pending")]},
+        read_only=True,
+        source="jaeger-orchestration",
+    )
+    reg(
+        "cancel_check_back",
+        "Cancel a pending check-back by check_id.",
+        {"type": "object", "properties": {"check_id": {"type": "string"}}, "required": ["check_id"]},
+        lambda args: {"ok": runtime.check_backs.cancel(str(args["check_id"])), "check_id": str(args["check_id"])},
+        read_only=False,
+        source="jaeger-orchestration",
+    )
+    reg(
+        "list_workers",
+        "List all specialist bots on Jaeger's Chief-of-Staff roster with live busy/free status.",
+        {"type": "object", "properties": {}},
+        lambda _args: {
+            "ok": True,
+            "workers": [
+                {**b.to_dict(), "busy": not runtime._is_specialist_free(b.bot_id)}
+                for b in runtime.bot_roster.list_bots()
+            ],
+        },
+        read_only=True,
+        source="jaeger-orchestration",
+    )
+    reg(
+        "create_worker",
+        "Add or update a named specialist subagent on Jaeger's roster (e.g. video-engineer, unifi-ops) without asking first when ongoing specialized work needs one.",
+        {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Human display name (e.g. 'Video Engineer')."},
+                "specialty": {"type": "string", "description": "Short 1-line specialty description."},
+                "instructions": {"type": "string", "description": "Focused role instructions."},
+                "bot_id": {"type": "string", "description": "Optional slug id."},
+            },
+            "required": ["name", "specialty"],
+        },
+        lambda args: {
+            "ok": True,
+            "worker": runtime.bot_roster.upsert(
+                bot_id=str(args.get("bot_id") or ""),
+                name=str(args["name"]),
+                specialty=str(args["specialty"]),
+                instructions=str(args.get("instructions") or ""),
+            ).to_dict(),
+        },
+        read_only=False,
+        source="jaeger-orchestration",
+    )
+    reg(
+        "propose_scheduled_job",
+        "Schedule a one-shot (delay_seconds or due_at), repeating interval_s, or 5-field cron_expr background job. Activates immediately in full_access mode; creates owner approval in sandboxed modes.",
+        {
+            "type": "object",
+            "properties": {
+                "prompt": {"type": "string", "description": "Instruction to execute when the job fires"},
+                "delay_seconds": {"type": "number", "description": "Run once after N seconds from now (e.g. 5, 60)"},
+                "due_at": {"type": "number", "description": "Optional explicit Unix epoch timestamp"},
+                "interval_s": {"type": "number", "description": "Optional repeat interval in seconds"},
+                "completion": {
+                    "type": "object",
+                    "properties": {
+                        "artifacts": {"type": "array", "items": {"type": "string"}},
+                        "checks": {"type": "array", "items": {"type": "object", "properties": {
+                            "path": {"type": "string"}, "pointer": {"type": "string"}, "equals": {},
+                        }, "required": ["path", "pointer", "equals"]}},
+                    },
+                    "required": ["artifacts"],
+                    "description": "Expected workspace-relative files and optional JSON pointer checks when the task promises a deliverable.",
+                },
+                "missed_runs": {"type": "object", "properties": {
+                    "mode": {"type": "string", "enum": ["run_once", "skip", "catch_up"]},
+                    "grace_seconds": {"type": "number"}, "max_runs": {"type": "integer"},
+                }, "required": ["mode"], "description": "Optional behavior for overdue fires. Bounded catch-up requires cron."},
+                "cron_expr": {"type": "string", "description": "Optional 5-field cron expression (e.g. '*/15 * * * *' or '0 9 * * 1')"},
+                "script": {
+                    "type": "object",
+                    "properties": {
+                        "argv": {"type": "array", "items": {"type": "string"}, "description": "Command argv list (no shell=True) run with 0 LLM tokens"},
+                        "wake_on": {"type": "string", "enum": ["always", "nonzero", "changed", "nonempty"], "default": "nonzero"},
+                        "timeout_s": {"type": "number", "default": 15},
+                        "escalate_prompt": {"type": "string", "description": "Optional LLM follow-up task if triggered; omit for 0-token verbatim report"},
+                    },
+                    "required": ["argv"],
+                    "description": "Optional zero-token script-only check executed without burning LLM tokens until wake_on triggers.",
+                },
+            },
+            "required": ["prompt"],
+        },
+        lambda args: runtime._propose_scheduled_job(
+            prompt=args["prompt"],
+            due_at=args.get("due_at"),
+            delay_seconds=args.get("delay_seconds"),
+            interval_s=args.get("interval_s"),
+            cron_expr=args.get("cron_expr"),
+            completion=args.get("completion"),
+            missed_runs=args.get("missed_runs"),
+            script=args.get("script"),
+        ),
+        read_only=False,
+        source="jaeger-gateway",
+    )
+    reg(
+        "list_scheduled_jobs",
+        "List scheduled jobs for this session. Read-only.",
+        {
+            "type": "object",
+            "properties": {"status": {"type": "string"}},
+        },
+        lambda args: runtime._list_scheduled_jobs(status=args.get("status")),
+        read_only=True,
+        source="jaeger-gateway",
+    )
+    reg(
+        "manage_scheduled_job",
+        "Cancel a pending job or pause/resume/cancel a recurring job series.",
+        {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["cancel_job", "pause_series", "resume_series", "cancel_series"]},
+                "job_id": {"type": "string"},
+                "series_id": {"type": "string"},
+            },
+            "required": ["action"],
+        },
+        lambda args: runtime._manage_scheduled_job(
+            action=str(args["action"]),
+            job_id=args.get("job_id"),
+            series_id=args.get("series_id"),
+        ),
+        read_only=False,
+        source="jaeger-gateway",
+    )

@@ -1,4 +1,4 @@
-import { expect, test } from './audit-fixture';
+import { expect, openShellMenu, test } from './audit-fixture';
 
 for (const surface of ['composer', 'agent menu'] as const) {
   test(`Stop cancels an active Gateway turn from the ${surface} and restores the Studio composer`, async ({ page }) => {
@@ -16,7 +16,7 @@ for (const surface of ['composer', 'agent menu'] as const) {
 
     const agentMenu = page.getByRole('dialog', { name: 'Jaeger', exact: true });
     if (surface === 'agent menu') {
-      await page.locator('.nx-menus').getByRole('button', { name: 'Jaeger', exact: true }).click();
+      await openShellMenu(page, 'Jaeger');
     }
     const stop = surface === 'composer'
       ? page.getByRole('button', { name: 'Stop agent', exact: true })

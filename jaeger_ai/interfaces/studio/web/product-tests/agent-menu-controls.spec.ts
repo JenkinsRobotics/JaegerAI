@@ -1,4 +1,4 @@
-import { expect, inventoryControls, test } from './audit-fixture';
+import { expect, inventoryControls, openShellMenu, test } from './audit-fixture';
 import type { Conversation, Settings, State } from '../src/types';
 
 for (const route of ['chat', 'config-chat']) for (const width of [390, 565, 1440]) {
@@ -50,8 +50,7 @@ for (const route of ['chat', 'config-chat']) for (const width of [390, 565, 1440
     });
 
     await page.goto(`/#${route}`);
-    const trigger = page.getByRole('button', { name: 'Fixture Agent', exact: true });
-    await trigger.click();
+    const trigger = await openShellMenu(page, 'Fixture Agent');
     const menu = page.getByRole('dialog', { name: 'Fixture Agent', exact: true });
     const stop = menu.getByRole('button', { name: 'Stop agent work', exact: true });
     const speak = menu.getByRole('switch', { name: 'Speak replies' });

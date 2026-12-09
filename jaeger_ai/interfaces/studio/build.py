@@ -17,7 +17,10 @@ LIVE = OUTPUT / 'live'
 def fingerprint(source):
     files = [p for p in source.rglob('*') if p.is_file() and not
              {'node_modules', 'dist', 'test-results', 'playwright-report'} & set(p.relative_to(source).parts)]
-    # The feature bundle imports standalone workspace packages outside its folder.
+    # The feature and unified studio bundles import standalone workspace packages outside their folders.
+    if source == HERE / 'web':
+        files += sorted((HERE.parents[2] / 'packages').glob('jaeger-ui-*/src/**/*.*'))
+        files += sorted((HERE.parent / 'nexus/web/src').glob('**/*.*'))
     if source == HERE.parent / 'ui':
         files += sorted((HERE.parents[2] / 'packages').glob('jaeger-ui-*/src/**/*.*'))
     if source == HERE.parent / 'nexus/web':

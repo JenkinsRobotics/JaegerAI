@@ -6,6 +6,7 @@ import base64
 from collections import Counter, defaultdict
 import json
 from pathlib import Path
+import re
 from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit
 
 
@@ -27,12 +28,29 @@ def test_results(suites, parents=()):
 
 
 def control_key(route, frame, width, control):
-    if not control.get("label"):
+    label = control.get("label")
+    if not label:
         return None
+    classes = set((control.get("className") or "").split())
+    if classes & {"history-open", "history-row"} and re.fullmatch(
+        r"New chat(?: [A-Z][a-z]{2} \d{1,2})?(?: ⋯)?", label
+    ):
+        # Older focus-row snapshots included the display date or menu glyph.
+        label = "New chat"
+    if "workspace-file-name" in classes and label.startswith("outputs/workspace-audit-report.txt "):
+        label = "outputs/workspace-audit-report.txt"
+    if route in {"ai-settings", "ai-settings-settings"} and re.fullmatch(
+        r"Revoke folder grant for /(?:[^/]+/)*jaeger-ai-1\.0\.6-[a-z0-9_]{8}/workspace", label
+    ):
+        # TemporaryDirectory changes this fixture path every time the Gateway starts.
+        label = "Revoke folder grant for the isolated audit workspace"
     address = urlsplit(frame)
     view = parse_qs(address.query).get("view", [])
+    if route == "ai-logs" and view == ["logs"] and control["tag"] == "summary":
+        # A journal disclosure's relative age changes between discovery and replay.
+        label = re.sub(r" \d+[smhd] ago(?= \S+$)", "", label, count=1)
     frame = address.path + ("?" + urlencode({"view": view[0]}) if view else "")
-    return (route, frame, width, control["tag"], control.get("role"), control.get("type"), control["label"])
+    return (route, frame, width, control["tag"], control.get("role"), control.get("type"), label)
 
 
 def snapshot_key(observation, width, route, frame, state):

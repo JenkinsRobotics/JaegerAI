@@ -1,4 +1,4 @@
-import { expect, inventoryControls, test } from './audit-fixture';
+import { expect, inventoryControls, nativeFeature, test } from './audit-fixture';
 
 for (const width of [390, 565, 1440]) {
   test(`Personal Feed filters, sources, article actions and Research Briefs work at ${width}px`, async ({ page }, info) => {
@@ -58,13 +58,18 @@ for (const width of [390, 565, 1440]) {
 
     try {
       await page.goto('/#ai-feed');
-      const frame = page.frameLocator('iframe[title="Feed"]');
-      const feed = frame.locator('.jg-content').filter({ has: frame.getByRole('heading', { name: 'Feed & Research', exact: true }) }).last();
+      await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+      const frame = nativeFeature(page);
+      const feed = frame.locator('.jg-content').filter({ has: page.getByRole('heading', { name: 'Feed & Research', exact: true }) }).last();
       const button = (name: string | RegExp) => feed.getByRole('button', { name, exact: typeof name === 'string' });
-      const article = (name: string) => feed.locator('.jg-list-row').filter({ has: frame.getByText(name, { exact: true }) });
+      const article = (name: string) => feed.locator('.jg-list-row').filter({ has: page.getByText(name, { exact: true }) });
       await expect(article(unread.title)).toBeVisible();
       const framePath = await feed.evaluate(() => location.pathname + location.search);
       const report = [{ route: 'ai-feed', frame: framePath, state: 'page: Populated Personal Feed', controls: await inventoryControls(feed) }];
+      await button('Research Briefs').click();
+      await expect(feed.getByRole('textbox', { name: 'YouTube video or playlist URL' })).toBeVisible();
+      await button('Personal Feed (1)').click();
+      await expect(article(unread.title)).toBeVisible();
       await button(/^Saved \(/).click();
       await expect(article(saved.title)).toBeVisible();
       holdUnread = true;
@@ -174,8 +179,9 @@ for (const width of [390, 565, 1440]) {
       }));
     }
     await page.goto('/#ai-feed');
-    const frame = page.frameLocator('iframe[title="Feed"]');
-    const feed = frame.locator('.jg-content').filter({ has: frame.getByRole('heading', { name: 'Feed & Research', exact: true }) }).last();
+    await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+    const frame = nativeFeature(page);
+    const feed = frame.locator('.jg-content').filter({ has: page.getByRole('heading', { name: 'Feed & Research', exact: true }) }).last();
     const button = (name: string) => feed.getByRole('button', { name, exact: true });
     await button('Sources (2)').click();
     const browser = page.getByRole('complementary', { name: 'Agent browser' });

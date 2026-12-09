@@ -1,4 +1,4 @@
-import { expect, inventoryControls, test } from './audit-fixture';
+import { expect, inventoryControls, nativeFeature, test } from './audit-fixture';
 
 for (const route of ['ai-integrations', 'ai-integrations-settings']) for (const width of [390, 565, 1440]) {
   test(`embedded Integrations recovers from failed actions on ${route} at ${width}px`, async ({ page }, info) => {
@@ -52,7 +52,8 @@ for (const route of ['ai-integrations', 'ai-integrations-settings']) for (const 
       return route.fulfill({ json: { servers } });
     });
     await page.goto(`/#${route}`);
-    const embedded = page.frameLocator('.ai-feature iframe');
+    await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+    const embedded = nativeFeature(page);
     const body = embedded.locator('.jg-workspace-page');
     const frame = await body.evaluate(() => location.pathname + location.search);
     const button = (name: string) => embedded.getByRole('button', { name, exact: true });

@@ -25,7 +25,7 @@ export function useBodySession(config: Config) {
   const [changing, setChanging] = useState(false);
   const stage = useRef<HTMLIFrameElement>(null),
     who = useRef<object>({});
-  const player = useRef<ReturnType<typeof voice>>();
+  const player = useRef<ReturnType<typeof voice> | undefined>(undefined);
   const activity = useRef(bodyActivity());
   const record = (event: AgentEvent) => {
     const item = activity.current(event);

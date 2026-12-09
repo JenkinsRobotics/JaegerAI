@@ -1,4 +1,6 @@
 export * from "./scrollFollow";
+export * from "./useStickToBottom";
+export * from "./ErrorBoundary";
 export * from "./ToolCallCard";
 export * from "./ThinkingDisclosure";
 export * from "./ApprovalCard";
@@ -6,3 +8,6 @@ export * from "./StreamingMarkdown";
 export * from "./ContextXrayBar";
 export * from "./CommandPalette";
 export * from "./StudioTimeline";
+export * from "./useVisualViewport";
+export * from "./useViewportSegments";
+export * from "./AdaptiveShellChrome";

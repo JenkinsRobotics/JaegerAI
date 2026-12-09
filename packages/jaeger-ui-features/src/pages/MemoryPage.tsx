@@ -19,7 +19,7 @@ export interface FactEntry {
 
 async function readResult<T>(response: Response, fallback: string): Promise<T> {
   const result = await response.json().catch(() => null);
-  if (!response.ok || !result) throw new Error(result?.error || fallback);
+  if (!response.ok || !result || result.ok === false) throw new Error(result?.error || fallback);
   return result;
 }
 
@@ -34,14 +34,13 @@ export function MemoryPage({
   learning: LearningEntry[];
   facts: FactEntry[];
   onLearningChange: Dispatch<SetStateAction<LearningEntry[]>>;
-  onFactsChange: (next: FactEntry[]) => void;
+  onFactsChange: Dispatch<SetStateAction<FactEntry[]>>;
 }) {
   const [learningQuery, setLearningQuery] = useState("");
   const [searchResults, setSearchResults] = useState<LearningEntry[] | null>(null);
   const [learningError, setLearningError] = useState("");
   const [forgetting, setForgetting] = useState(false);
-  const [factKey, setFactKey] = useState("");
-  const [factVal, setFactVal] = useState("");
+  const [factDraft, setFactDraft] = useState({ key: "", value: "" });
   const [factError, setFactError] = useState("");
   const [savingFact, setSavingFact] = useState(false);
   const query = learningQuery.trim();
@@ -66,8 +65,11 @@ export function MemoryPage({
     setLearningError("");
     try {
       const response = await fetch(`${baseUrl}/v1/memory/learning/${encodeURIComponent(entryId)}?cascade=true`, { method: "DELETE" });
-      const { removed } = await readResult<{ removed?: string[] }>(response, "Could not forget that memory.");
-      const deleted = new Set(removed ?? [entryId]);
+      const { ok, removed } = await readResult<{ ok?: boolean; removed?: string[] }>(response, "Could not forget that memory.");
+      if (ok !== true || !Array.isArray(removed) || !removed.includes(entryId)) {
+        throw new Error("Gateway did not confirm that this memory was forgotten.");
+      }
+      const deleted = new Set(removed);
       const remaining = (entries: LearningEntry[]) => entries.filter(entry => !deleted.has(entry.entry_id));
       onLearningChange(remaining);
       setSearchResults(entries => entries && remaining(entries));
@@ -80,21 +82,24 @@ export function MemoryPage({
 
   async function remember(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!factKey.trim() || savingFact) return;
+    const key = factDraft.key.trim();
+    const value = factDraft.value.trim();
+    if (!key || savingFact) return;
     setSavingFact(true);
     setFactError("");
     try {
       const response = await fetch(`${baseUrl}/v1/memory/facts`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ key: factKey.trim(), value: factVal.trim() }),
+        body: JSON.stringify({ key, value }),
       });
-      await readResult(response, "Could not save the fact.");
-      setFactKey(current => current === factKey ? "" : current);
-      setFactVal(current => current === factVal ? "" : current);
-      const updated = await fetch(`${baseUrl}/v1/memory/facts`);
-      const { facts: currentFacts } = await readResult<{ facts: FactEntry[] }>(updated, "The fact was saved, but the list could not be refreshed.");
-      onFactsChange(currentFacts);
+      const saved = await readResult<{ ok?: boolean; key?: string; value?: string }>(response, "Could not save the fact.");
+      if (saved.ok !== true || saved.key !== key || saved.value !== value) {
+        throw new Error("Gateway did not confirm the submitted fact.");
+      }
+      const fact = { subject: "user", key, value };
+      onFactsChange(current => [fact, ...current.filter(item => item.subject !== fact.subject || item.key !== key)].slice(0, 200));
+      setFactDraft(current => current === factDraft ? { key: "", value: "" } : current);
     } catch (error) {
       setFactError(String(error instanceof Error ? error.message : error));
     } finally {
@@ -173,9 +178,9 @@ export function MemoryPage({
 
       <SectionCard title="Structured Facts" subtitle="Explicit key-value facts pinned for Jaeger across sessions.">
         <form className="jg-inline-form" onSubmit={remember}>
-          <input className="jg-input" aria-label="Fact key" placeholder="Fact key" value={factKey} onChange={(e) => setFactKey(e.target.value)} />
-          <input className="jg-input" aria-label="Fact value" placeholder="Fact value" value={factVal} onChange={(e) => setFactVal(e.target.value)} />
-          <button type="submit" className="jg-btn jg-btn-primary" disabled={savingFact || !factKey.trim()}>
+          <input className="jg-input" aria-label="Fact key" placeholder="Fact key" value={factDraft.key} onChange={(e) => setFactDraft({ ...factDraft, key: e.target.value })} />
+          <input className="jg-input" aria-label="Fact value" placeholder="Fact value" value={factDraft.value} onChange={(e) => setFactDraft({ ...factDraft, value: e.target.value })} />
+          <button type="submit" className="jg-btn jg-btn-primary" disabled={savingFact || !factDraft.key.trim()}>
             <Plus size={14} aria-hidden="true" />
             <span>Remember</span>
           </button>

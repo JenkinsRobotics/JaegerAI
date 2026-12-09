@@ -1,4 +1,4 @@
-import { expect, inventoryControls, test } from './audit-fixture';
+import { expect, inventoryControls, nativeFeature, test } from './audit-fixture';
 
 for (const width of [390, 565, 1440]) {
   test(`Team & budgets exercises roster, Run Step and Minecraft Peek at ${width}px`, async ({ page }, info) => {
@@ -51,8 +51,9 @@ for (const width of [390, 565, 1440]) {
     });
 
     await page.goto('/#ai-roster');
-    const frame = page.frameLocator('iframe[title="Team & budgets"]');
-    const shell = frame.getByTestId('jaeger-modular-app');
+    await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+    const frame = nativeFeature(page);
+    const shell = page.locator('[data-studio-route]');
     const workspace = frame.getByTestId('jaeger-virtual-office');
     const button = (name: string) => workspace.getByRole('button', { name, exact: true });
     await expect(button(agents[0].name)).toBeVisible();
@@ -153,15 +154,15 @@ for (const width of [390, 565, 1440]) {
     if (embodiment) {
       await button(embodiment.name).click();
       await button('Droid / Body').click();
-      await expect(shell).toHaveAttribute('data-destination', 'droid');
+      await expect(shell).toHaveAttribute('data-studio-route', 'ai-droid');
       await shell.evaluate(() => history.back());
       await expect(workspace).toBeVisible();
     }
     await button('Open Chat').click();
-    await expect(shell).toHaveAttribute('data-destination', 'chat');
+    await expect(shell).toHaveAttribute('data-studio-route', 'ai-chat');
     await shell.evaluate(() => history.back());
     await button('Workflows').click();
-    await expect(shell).toHaveAttribute('data-destination', 'tasks');
+    await expect(shell).toHaveAttribute('data-studio-route', 'ai-work');
     await info.attach('state-control-inventory', { body: JSON.stringify({ width, report }), contentType: 'application/json' });
   });
 }

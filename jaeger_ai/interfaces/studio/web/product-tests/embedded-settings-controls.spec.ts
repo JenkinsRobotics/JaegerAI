@@ -1,4 +1,4 @@
-import { expect, inventoryControls, selectAuditedOption, test } from './audit-fixture';
+import { expect, inventoryControls, nativeFeature, selectAuditedOption, test } from './audit-fixture';
 
 const groups = [
   ['Core', ['General', 'Appearance', 'Profile & Identity']],
@@ -16,7 +16,8 @@ for (const route of ['ai-settings', 'ai-settings-settings']) for (const width of
     }));
     await page.goto(`/#${route}`);
     await expect(page.locator('[data-studio-route]')).toHaveAttribute('data-studio-route', route);
-    const frame = page.frameLocator('.ai-feature iframe');
+    await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+    const frame = nativeFeature(page);
     const nav = frame.getByRole('navigation', { name: 'Settings categories' });
     const list = nav.locator('.jg-settings-groups');
     const filter = nav.getByRole('button', { name: 'Filter settings categories' });

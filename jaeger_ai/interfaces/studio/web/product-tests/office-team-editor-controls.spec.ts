@@ -1,4 +1,4 @@
-import { expect, inventoryControls, selectAuditedOption, test } from './audit-fixture';
+import { expect, inventoryControls, nativeFeature, selectAuditedOption, test } from './audit-fixture';
 
 type Role = {
   role_id: string; title: string; mission: string; office_zone: string; default_model: string; character_id: string;
@@ -70,8 +70,9 @@ for (const width of [390, 565, 1440]) {
     });
 
     await page.goto('/#ai-agents');
-    const frame = page.frameLocator('.ai-feature iframe');
-    const pageBody = frame.locator('main.jg-main > .jg-content');
+    await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+    const frame = nativeFeature(page);
+    const pageBody = frame.locator('.jg-content').first();
     const tabs = pageBody.getByRole('tablist');
     const team = tabs.getByRole('tab', { name: /Digital Office Team/ });
     await team.click();
@@ -141,6 +142,11 @@ for (const width of [390, 565, 1440]) {
 
     const analyst = card('Fixture Analyst');
     await expect(analyst).toContainText('2 tools');
+    await tabs.getByRole('tab', { name: 'Characters', exact: true }).click();
+    const twoMembers = tabs.getByRole('tab', { name: 'Digital Office Team (2)', exact: true });
+    await twoMembers.click();
+    await expect(twoMembers).toHaveAttribute('aria-selected', 'true');
+    await expect(analyst).toBeVisible();
     await analyst.getByRole('button', { name: 'Edit', exact: true }).click();
     const editingTitle = analyst.getByRole('textbox', { name: 'Job Title', exact: true });
     const save = analyst.getByRole('button', { name: 'Save to Office' });
@@ -181,7 +187,8 @@ for (const width of [390, 565, 1440]) {
     expect(unexpected).toEqual([]);
 
     await pageBody.getByRole('button', { name: 'Open Office', exact: true }).click();
-    await expect(frame.locator('.jg-ushell')).toHaveAttribute('data-destination', 'office');
+    await expect(page.locator('[data-studio-route]')).toHaveAttribute('data-studio-route', 'ai-roster');
+    await expect(nativeFeature(page).getByRole('button', { name: 'Run Step' })).toBeVisible();
     await info.attach('state-control-inventory', { body: JSON.stringify({ width, report }), contentType: 'application/json' });
   });
 }

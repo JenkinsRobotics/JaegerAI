@@ -20,6 +20,13 @@ export type ScrollFollowEvent =
   | { type: "CONTENT_APPENDED" }
   | { type: "JUMP_REQUESTED" };
 
+export function isNearBottom(
+  el: { scrollHeight: number; scrollTop: number; clientHeight: number },
+  thresholdPx = 24,
+): boolean {
+  return el.scrollHeight - el.scrollTop - el.clientHeight <= thresholdPx;
+}
+
 export class ScrollFollowMachine {
   private _state: ScrollFollowState;
 

@@ -3,11 +3,32 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
-    <meta name="theme-color" content="#121212" />
+    <meta name="theme-color" content="#0b0e14" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Jaeger" />
+    <script>
+      (function () {
+        try {
+          var r = document.documentElement;
+          var q = new URLSearchParams(location.search);
+          var f = q.has("foundation");
+          if (f) r.dataset.foundation = "true";
+          var h = f ? q.get("theme") : null;
+          var m = h === "dark" ? "Dark" : h === "light" ? "Light" : h === "system" ? "System" : (localStorage.getItem("jaeger.webui.mode") || "System");
+          var dark = m === "Dark" || (m === "System" && matchMedia("(prefers-color-scheme: dark)").matches);
+          var theme = dark ? "dark" : "light";
+          r.dataset.theme = theme;
+          r.dataset.reducedTransparency = String(matchMedia("(prefers-reduced-transparency: reduce)").matches);
+          var bg = dark ? (f ? "#111315" : "#0b0e14") : (f ? "#f6f6f6" : "#eef0f4");
+          r.style.colorScheme = theme;
+          r.style.backgroundColor = bg;
+          var mt = document.querySelector('meta[name="theme-color"]');
+          if (mt) mt.setAttribute("content", bg);
+        } catch (e) {}
+      })();
+    </script>
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/jaeger-icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/jaeger-icon-180.png" />

@@ -16,6 +16,21 @@ from urllib.request import urlopen
 from jaeger_agent.ui import host as foundation
 
 
+_EXPERIENCE_VIEW_HASH = {
+    'office': 'ai-office', 'assignments': 'ai-assignments', 'logs': 'ai-logs',
+    'droid': 'ai-droid', 'chat': 'chat', 'settings': 'ai-settings', 'live': 'ai-live',
+}
+
+_LEGACY_ROUTE_HASH = {
+    '/': 'ai-chat', '/chat': 'chat', '/settings': 'ai-settings', '/models': 'ai-models',
+    '/office': 'ai-roster', '/characters': 'ai-agents', '/tasks': 'ai-work', '/goals': 'ai-goals',
+    '/research-legacy': 'ai-research', '/research': 'ai-research', '/feed': 'ai-feed', '/creator': 'ai-creator',
+    '/youtube-legacy': 'ai-youtube', '/youtube': 'ai-youtube', '/studio-legacy': 'ai-studio', '/studio': 'ai-studio',
+    '/library-legacy': 'ai-media', '/library': 'ai-media', '/memory': 'ai-memory', '/tools': 'ai-tools',
+    '/skills': 'ai-skills', '/integrations': 'ai-integrations', '/droid': 'ai-droid', '/live': 'ai-live',
+}
+
+
 class Handler(foundation.Handler):
     def reply(self, code, data, content_type="application/json"):
         try:
@@ -196,7 +211,7 @@ class Handler(foundation.Handler):
         wants_voice = urlsplit(self.path).path == '/experience/' and not parse_qs(urlsplit(self.path).query).get('view')
         try:
             target = Gateway(self.server.live.url(voice=wants_voice), token='') if live else self.app.gateway
-        except (ImportError, OSError):
+        except (ImportError, OSError, TypeError):
             logging.getLogger(__name__).exception('Live experience startup failed')
             self.reply(503, {'error': 'Live experience failed to start. Check the Studio service log.'})
             return True
@@ -280,8 +295,30 @@ class Handler(foundation.Handler):
             self.reply(200, file.read_bytes(), mimetypes.guess_type(file.name)[0] or "application/octet-stream")
         return True
 
+    def _compat_redirect(self):
+        split = urlsplit(self.path)
+        path, query = split.path, parse_qs(split.query)
+        view = (query.get('view') or [''])[0].lower()
+        target = None
+        if path in {'/experience', '/experience/'} and query.get('proxy') != ['1'] and query.get('raw') != ['1']:
+            target = _EXPERIENCE_VIEW_HASH.get(view, 'ai-live')
+        elif (path == '/ai' or path.startswith('/ai/')) and not Path(path.removeprefix('/ai')).suffix:
+            target = _EXPERIENCE_VIEW_HASH.get(view) or _LEGACY_ROUTE_HASH.get(path.removeprefix('/ai').rstrip('/') or '/', 'ai-chat')
+        elif (path == '/ui' or path.startswith('/ui/')) and path != '/ui/config' and not Path(path.removeprefix('/ui')).suffix:
+            sub = path.removeprefix('/ui').rstrip('/')
+            target = _EXPERIENCE_VIEW_HASH.get(view) or (_LEGACY_ROUTE_HASH.get(sub, 'chat') if sub else 'chat')
+        if target is None:
+            return False
+        if self.trusted():
+            self.send_response(302)
+            self.send_header('Location', f'/#{target}')
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+        return True
+
     def do_GET(self):
-        if self._proxy("GET") or self._features():
+        if self._compat_redirect() or self._proxy("GET") or self._features():
             return
         path = urlsplit(self.path).path
         if path == '/api/settings':

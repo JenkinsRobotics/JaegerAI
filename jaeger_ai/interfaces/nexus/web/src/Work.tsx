@@ -252,6 +252,13 @@ async function workRequest<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
+function workRows<T extends object>(rows: T[]): T[] {
+  if (!Array.isArray(rows) || rows.some(row => !row || typeof row !== 'object' || Array.isArray(row))) {
+    throw new Error('Gateway returned an invalid work list');
+  }
+  return rows;
+}
+
 function usePendingWorkActions() {
   const running = useRef(new Set<string>());
   const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
@@ -431,7 +438,7 @@ export function Work({ session, jobSession = session, canJump, onJump, onCoachDr
     const autonomyAtStart = autonomyRevision.current;
     const grantsAtStart = grantRevision.current;
 
-    function watch<T>(label: string, path: string, apply: (data: T) => void, onFailure?: () => void) {
+    function watch<T>(label: string, path: string, apply: (data: T) => void) {
       async function poll() {
         if (closed.aborted) return;
         try {
@@ -442,7 +449,6 @@ export function Work({ session, jobSession = session, canJump, onJump, onCoachDr
           setFailures(current => current.includes(label) ? current.filter(source => source !== label) : current);
         } catch {
           if (closed.aborted) return;
-          onFailure?.();
           setFailures(current => current.includes(label) ? current : [...current, label]);
         }
         setReadySources(current => current.has(label) ? current : new Set(current).add(label));
@@ -452,13 +458,13 @@ export function Work({ session, jobSession = session, canJump, onJump, onCoachDr
     }
 
     const query = session ? '?session_id=' + encodeURIComponent(session) : '';
-    watch<{ goals: Goal[] }>('Goals', '/v1/memory/goals', data => setGoals(data.goals));
+    watch<{ goals: Goal[] }>('Goals', '/v1/memory/goals', data => setGoals(workRows(data.goals)));
     watch<{ running: Task[]; recent: Task[] }>('Chat tasks', '/v1/live/tasks' + query, data => {
       setTaskData({ session, items: [...data.running, ...data.recent].filter(task => !task.goal_id) });
     });
-    watch<{ workflows: Workflow[] }>('Workflows', '/v1/workflows', data => setWorkflows(data.workflows));
+    watch<{ workflows: Workflow[] }>('Workflows', '/v1/workflows', data => setWorkflows(workRows(data.workflows)));
     if (jobsPath) {
-      watch<{ jobs: Job[] }>('Background jobs', jobsPath, data => setJobData({ path: jobsPath, items: data.jobs.slice().reverse() }));
+      watch<{ jobs: Job[] }>('Background jobs', jobsPath, data => setJobData({ path: jobsPath, items: workRows(data.jobs).slice().reverse() }));
     } else {
       setFailures(current => current.includes('Background jobs') ? current.filter(source => source !== 'Background jobs') : current);
     }
@@ -475,7 +481,18 @@ export function Work({ session, jobSession = session, canJump, onJump, onCoachDr
       });
     });
     watch<AutonomyBoardState>('Specialist queue', '/v1/autonomy/board', setBoardState);
-    watch<{ plans: WorkPlan[] }>('Work plans', '/v1/autonomy/board/plans', data => setPlans(data.plans), () => setPlans([]));
+    watch<{ plans: WorkPlan[] }>('Work plans', '/v1/autonomy/board/plans', data => {
+      const next = workRows(data.plans);
+      for (const plan of next) {
+        if (!plan.source || !plan.item_states || !Array.isArray(plan.item_ids)) {
+          throw new Error('Gateway returned an incomplete work plan');
+        }
+        if (workRows(plan.items).some(item => !Array.isArray(item.completion?.artifacts))) {
+          throw new Error('Gateway returned an incomplete work plan step');
+        }
+      }
+      setPlans(next);
+    });
     return () => {
       controller.abort();
       for (const timer of timers.values()) clearTimeout(timer);
@@ -971,7 +988,7 @@ export function Work({ session, jobSession = session, canJump, onJump, onCoachDr
         {planNotice && <p className="work-notice" role="status">{planNotice}</p>}
         <p className="work-plan-help">Review the steps, outputs and checks before approving a plan. Suggested work cannot start on its own.</p>
         {!readySources.has('Work plans') && <p>Loading work plans…</p>}
-        {failures.includes('Work plans') && <p>Plan review is available to the local owner.</p>}
+        {failures.includes('Work plans') && <p>Work plans could not be refreshed.</p>}
         {readySources.has('Work plans') && !failures.includes('Work plans') && !plans.some(p => p.state !== 'dismissed') && <p>No work plans to review yet.</p>}
         {plans.filter(p => p.state !== 'dismissed').map(plan => (
           <details key={plan.id} className="work-card work-plan-detail">

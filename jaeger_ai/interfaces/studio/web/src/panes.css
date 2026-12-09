@@ -10,7 +10,7 @@
 /* What sits in a pane loses its card: the pane is its frame. */
 .operator-page .pane-body > :is(.card, .avatar-panel, .conversation.card, .activity) { flex: 1; min-height: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 .pane-body > .conversation { padding: 14px 20px 18px; }
-.pane-body > .activity { padding: 14px 18px; overflow-y: auto; }
+.pane-body > .activity { display: flex; flex-direction: column; min-height: 0; padding: 14px 18px; overflow-y: auto; }
 .pane-body > .avatar-panel { background: #000; }
 @media (max-width: 760px) { .panes { flex-direction: column; overflow-y: auto; } .pane-slot { flex: none !important; flex-direction: column; } .pane-split { display: none; }
   .pane-slot:has(.conversation) { height: 100%; }
@@ -18,7 +18,7 @@
   .pane-body > .activity { display: block; }
   .pane-slot + .pane-slot { border-top: 1px solid var(--aether-color-border-subtle); } .pane-body > .avatar-panel { min-height: 320px; } }
 /* A lone conversation reads as one column down the middle of the page, as in Codex. */
-.pane-body > .conversation > :is(.messages, .composer) { width: 100%; max-width: 720px; margin-inline: auto; box-sizing: border-box; }
+.pane-body > .conversation > :is(.messages, .composer) { width: 100%; max-width: min(720px, 76ch); margin-inline: auto; box-sizing: border-box; }
 /* The empty conversation and its quiet tools, as Codex shows them. */
 .pane-body > .conversation .empty h2 { font-size: 24px; font-weight: 400; letter-spacing: -.01em; }
 .pane-body > .conversation .conversation-actions button { border-color: transparent; background: transparent; box-shadow: none; color: var(--aether-color-text-dim); }
@@ -54,8 +54,16 @@
 
 .pane-split:focus-visible {outline:2px solid var(--aether-color-border-focus, var(--aether-color-accent));outline-offset:-2px}
 /* The message list scrolls at the pane's edge, as in Codex: it spans the pane and keeps its messages in the middle column. */
-.operator-page .pane-body > .conversation > .messages { width: auto; max-width: none; margin-inline: -20px; padding-inline: max(24px, calc((100% + 40px - 712px) / 2)); scrollbar-width: thin; scrollbar-color: var(--aether-color-border-control) transparent; }
+.operator-page .pane-body > .conversation > .messages { width: auto; max-width: none; margin-inline: -20px; padding-inline: max(24px, calc((100% + 40px - min(712px, 76ch)) / 2)); scrollbar-width: thin; scrollbar-color: var(--aether-color-border-control) transparent; }
+.operator-page .pane-body > .conversation > .studio-log-viewport { position: relative; flex: 1; min-height: 0; display: flex; width: auto; max-width: none; margin-inline: -20px; }
+.operator-page .pane-body > .conversation > .studio-log-viewport > .topic-gutter { position: absolute; left: 2px; top: 0; bottom: 0; width: 22px; z-index: 2; }
+.operator-page .pane-body > .conversation > .studio-log-viewport > .messages { flex: 1; min-width: 0; width: 100%; padding-inline: max(26px, calc((100% - min(720px, 76ch)) / 2)); box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--aether-color-border-control) transparent; }
 .operator-page .pane-body > .conversation.card { padding-inline: 20px; }   /* the list's negative margin above undoes exactly this */
+.operator-page .jump-to-latest { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 6; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--aether-color-border-control, #46596f); background: color-mix(in srgb, var(--nx-float, #232627) 92%, transparent); color: var(--aether-color-text); font-size: 12px; font-weight: 500; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35); backdrop-filter: blur(12px); cursor: pointer; }
+.operator-page .jump-to-latest:hover { background: var(--aether-color-bg-control-hover); }
+.chat-tab-live-dot { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--aether-color-accent-icon, #60a5fa); flex: none; animation: chat-tab-pulse 1.6s ease-in-out infinite; }
+@keyframes chat-tab-pulse { 0%, 100% { opacity: 0.45; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .chat-tab-live-dot { animation: none; opacity: 1; } }
 /* Tabs as an editor has them: the strip is the lighter panel shade, the open tab is the canvas's own colour and
    joins it, the others are dim. */
 .chat-tabs { gap: 0; padding: 0; background: var(--aether-color-bg-app); border-bottom: 1px solid var(--aether-color-border-subtle); }
@@ -71,6 +79,110 @@
 .chat-tabs { align-items: stretch; padding: 0; min-height: 34px; }
 .chat-tab { height: auto; min-width: 96px; border: 1px solid transparent; border-top: 0; border-radius: 6px 6px 0 0; }
 .chat-tab[data-current] { border-color: var(--aether-color-border-subtle); border-bottom-color: var(--nx-surface, #131416); }
-.operator-page .chat-tab > [role=tab] { flex: 1; height: 33px; text-align: left; }
+.operator-page .chat-tab > [role=tab] { flex: 1; height: auto; min-height: 33px; line-height: 1.25; text-align: left; }
 .operator-page .chat-tab-new { align-self: center; margin: 0 6px; }
 .operator-page .chat-tab-new:disabled { opacity: .4; cursor: default; }
+
+@media (pointer: coarse) {
+  .nx-app .operator-page .chat-tabs .chat-tab > [role=tab] { width: auto; height: auto; min-height: 44px; min-width: 44px; touch-action: manipulation; }
+  .nx-app .operator-page .chat-tabs .chat-tab-close,
+  .nx-app .operator-page .chat-tabs .chat-tab-new { width: auto; height: auto; min-width: 44px; min-height: 44px; padding: 6px; touch-action: manipulation; }
+  .nx-app .operator-page .avatar-float button,
+  .nx-app .operator-page .jump-to-latest { width: auto; height: auto; min-width: 44px; min-height: 44px; touch-action: manipulation; }
+}
+
+[data-pointer="coarse"] .nx-app .operator-page .chat-tabs .chat-tab > [role=tab],
+[data-pointer="coarse"] .nx-app .operator-page .chat-tabs .chat-tab-close,
+[data-pointer="coarse"] .nx-app .operator-page .chat-tabs .chat-tab-new,
+[data-pointer="coarse"] .nx-app .operator-page .avatar-float button,
+[data-pointer="coarse"] .nx-app .operator-page .jump-to-latest {
+  width: auto;
+  height: auto;
+  min-width: 44px;
+  min-height: 44px;
+  touch-action: manipulation;
+}
+
+@container jg-shell (max-width: 679px) {
+  .pane-body > .conversation { padding: 8px 10px 8px; }
+  .operator-page .pane-body > .conversation > .studio-log-viewport { margin-inline: -10px; }
+  .operator-page .pane-body > .conversation > .studio-log-viewport > .messages { padding-inline: 14px; }
+}
+
+@media (orientation: landscape) and (max-height: 500px) {
+  .panes { flex-direction: column; overflow: hidden; }
+  .pane-split { display: none; }
+  .pane-slot { flex: none !important; flex-direction: column; }
+  .pane-slot:not(:has(.conversation)) { display: none; }
+  .pane-slot:has(.conversation) { flex: 1 1 auto !important; width: 100%; height: 100%; min-height: 0; }
+  .pane-body > .conversation { padding: 4px 10px 6px; }
+  .operator-page .pane-body > .conversation > .studio-log-viewport { margin-inline: -10px; }
+  .operator-page .pane-body > .conversation > .studio-log-viewport > .messages { padding-inline: 14px; }
+}
+
+@media (vertical-viewport-segments: 2) {
+  .panes { flex-direction: column; overflow: hidden; }
+  .pane-split { display: none; }
+  .pane-slot { flex: none !important; flex-direction: column; }
+  .pane-slot:not(:has(.conversation)) { display: none; }
+  .pane-slot:has(.conversation) { flex: 1 1 auto !important; width: 100%; height: 100%; min-height: 0; }
+  .pane-body > .conversation { padding: 4px 10px 6px; }
+  .operator-page .pane-body > .conversation > .studio-log-viewport { margin-inline: -10px; }
+  .operator-page .pane-body > .conversation > .studio-log-viewport > .messages { padding-inline: 14px; }
+}
+
+:root[data-viewport-segments="vertical"] .panes,
+.nx-app[data-viewport-segments="vertical"] .panes {
+  flex-direction: column;
+  overflow: hidden;
+}
+:root[data-viewport-segments="vertical"] .pane-split,
+.nx-app[data-viewport-segments="vertical"] .pane-split {
+  display: none;
+}
+:root[data-viewport-segments="vertical"] .pane-slot,
+.nx-app[data-viewport-segments="vertical"] .pane-slot {
+  flex: none !important;
+  flex-direction: column;
+}
+:root[data-viewport-segments="vertical"] .pane-slot:not(:has(.conversation)),
+.nx-app[data-viewport-segments="vertical"] .pane-slot:not(:has(.conversation)) {
+  display: none;
+}
+:root[data-viewport-segments="vertical"] .pane-slot:has(.conversation),
+.nx-app[data-viewport-segments="vertical"] .pane-slot:has(.conversation) {
+  flex: 1 1 auto !important;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+:root[data-viewport-segments="vertical"] .pane-body > .conversation,
+.nx-app[data-viewport-segments="vertical"] .pane-body > .conversation {
+  padding: 4px 10px 6px;
+}
+:root[data-viewport-segments="vertical"] .operator-page .pane-body > .conversation > .studio-log-viewport,
+.nx-app[data-viewport-segments="vertical"] .operator-page .pane-body > .conversation > .studio-log-viewport {
+  margin-inline: -10px;
+}
+:root[data-viewport-segments="vertical"] .operator-page .pane-body > .conversation > .studio-log-viewport > .messages,
+.nx-app[data-viewport-segments="vertical"] .operator-page .pane-body > .conversation > .studio-log-viewport > .messages {
+  padding-inline: 14px;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .avatar-float,
+  .operator-page .jump-to-latest {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    background: var(--jg-surface-elevated);
+    border-color: var(--jg-border-strong);
+  }
+}
+
+:root[data-reduced-transparency="true"] .avatar-float,
+:root[data-reduced-transparency="true"] .operator-page .jump-to-latest {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  background: var(--jg-surface-elevated);
+  border-color: var(--jg-border-strong);
+}

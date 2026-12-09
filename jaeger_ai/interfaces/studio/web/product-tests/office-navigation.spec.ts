@@ -1,4 +1,4 @@
-import { expect, inventoryControls, selectAuditedOption, test } from './audit-fixture';
+import { expect, inventoryControls, nativeFeature, selectAuditedOption, test } from './audit-fixture';
 
 for (const route of ['ai-office', 'subagents', 'config-subagents']) for (const width of [390, 565, 1440]) {
   test(`Office navigation, roster, and motion editor work on ${route} at ${width}px`, async ({ page }, info) => {
@@ -33,7 +33,8 @@ for (const route of ['ai-office', 'subagents', 'config-subagents']) for (const w
       return route.fulfill({ json: presets });
     });
     await page.goto(`/#${route}`);
-    const frame = page.frameLocator('iframe[title="Live Office"]');
+    await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+    const frame = nativeFeature(page);
     const shell = frame.locator('.lo-shell');
     const framePath = await shell.evaluate(() => location.pathname + location.search);
     const floor = frame.getByRole('region', { name: 'Office floor plan' });
@@ -44,7 +45,7 @@ for (const route of ['ai-office', 'subagents', 'config-subagents']) for (const w
     const button = (name: string) => frame.getByRole('button', { name, exact: true });
 
     for (const { name, id } of office.rosterDesks as { name: string; id: string }[]) {
-      const agent = agents.getByRole('button').filter({ has: frame.getByText(name, { exact: true }) });
+      const agent = agents.getByRole('button').filter({ has: page.getByText(name, { exact: true }) });
       await agent.click();
       await expect(agent).toHaveAttribute('aria-pressed', 'true');
       await expect(inspector.locator('.lo-inspector-inner')).toHaveAttribute('data-agent', id);

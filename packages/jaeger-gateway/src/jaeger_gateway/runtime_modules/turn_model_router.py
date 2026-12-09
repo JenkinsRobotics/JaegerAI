@@ -1,0 +1,459 @@
+"""Per-turn model routing, JEV decider resolution, resource governance, and telemetry."""
+
+from __future__ import annotations
+
+from datetime import datetime
+import json
+import os
+from pathlib import Path
+import re
+import time
+from typing import Any, Mapping
+from urllib.request import Request, urlopen
+
+from jaeger_models import (
+    BUILTIN_JEV_DECIDER_ID,
+    JEVOS_RELEASE_VERSION,
+    JEVOS_VARIANTS,
+    DecisionRouter,
+    JevRoutedModel,
+    OllamaModel,
+    OllamaScorer,
+    StickyFallbackModel,
+    build_default_model,
+    check_upstream_jev_release,
+    discover_jev_gguf,
+    evaluate_route_governance,
+    get_cached_llamacpp_scorer,
+    install_jevos_gguf,
+    is_cloud_model_id,
+    is_quiet_hour,
+    llamacpp_available,
+    peek_cached_llamacpp_scorer,
+)
+
+
+def base_model(rt: Any) -> Any:
+    return getattr(rt.model, "active_model", rt.model)
+
+
+def evaluate_resource_route(rt: Any, ctx: Mapping[str, Any]) -> dict[str, Any]:
+    """Closed-loop Resource + Provider + Time Governor backing JEV local/cloud decisions."""
+    cfg = rt.routing.load()
+    snap = (rt.sysmon.snapshot_payload(fresh=False) or {}).get("current") or {}
+    ram_pct = float(snap.get("ram_used_pct") or 50.0)
+    pressure = str(snap.get("pressure_level") or "nominal")
+    cloud_id = str(ctx.get("cloud_model_id") or cfg.jev_cloud_model or cfg.primary or "")
+    spend_24h = rt.model_ledger.spend_in_window(window_s=86400.0)
+    health = rt.model_ledger.recent_health(model_id=cloud_id or None, window_s=900.0)
+    return evaluate_route_governance(
+        decision_target=str(ctx.get("target") or "local"),
+        sensitive=bool(ctx.get("sensitive", False)),
+        local_only_when_sensitive=bool(ctx.get("local_only_when_sensitive", cfg.jev_sensitive_local_only)),
+        is_autonomous=bool(ctx.get("is_autonomous", False)),
+        has_tools=bool(ctx.get("has_tools", False)),
+        hour=datetime.now().hour,
+        ram_used_pct=ram_pct,
+        pressure_level=pressure,
+        cloud_spend_24h_usd=spend_24h,
+        daily_cloud_budget_usd=cfg.daily_cloud_budget_usd,
+        autonomous_cloud_budget_usd=cfg.autonomous_cloud_budget_usd,
+        cloud_recent_errors=int(health.get("recent_errors") or 0),
+        cloud_low_headroom=bool(health.get("low_headroom", False)),
+        provider_error_circuit_threshold=cfg.provider_error_circuit_threshold,
+        overnight_local_first=cfg.overnight_local_first,
+        quiet_start_hour=cfg.quiet_start_hour,
+        quiet_end_hour=cfg.quiet_end_hour,
+        ram_pressure_cloud_threshold_pct=cfg.ram_pressure_cloud_threshold_pct,
+    )
+
+
+def efficiency_report(rt: Any) -> dict[str, Any]:
+    """Live Time-Efficiency, Resource, Provider Budget & Fleet Utilization summary."""
+    cfg = rt.routing.load()
+    snap = (rt.sysmon.snapshot_payload(fresh=False) or {}).get("current") or {}
+    spend_24h = rt.model_ledger.spend_in_window(window_s=86400.0)
+    summary_24h = rt.model_ledger.summarize(window_days=1.0)
+    models = list(summary_24h.get("models") or [])
+    local_calls = sum(int(m.get("calls") or 0) for m in models if "local" in str(m.get("provider") or ""))
+    cloud_calls = sum(int(m.get("calls") or 0) for m in models if "local" not in str(m.get("provider") or ""))
+    total_calls = local_calls + cloud_calls
+    owner_preview = evaluate_resource_route(rt, {"target": "cloud", "is_autonomous": False})
+    gov_preview = evaluate_resource_route(rt, {"target": "cloud", "is_autonomous": True})
+    return {
+        "ok": True,
+        "jev_active": isinstance(rt.model, JevRoutedModel),
+        "routing_mode": cfg.routing_mode,
+        "autonomy_mode": rt.initiative.get_config().get("auto_goal_mode", "balanced"),
+        "is_quiet_hours": is_quiet_hour(datetime.now().hour, quiet_start_hour=cfg.quiet_start_hour, quiet_end_hour=cfg.quiet_end_hour),
+        "quiet_window": f"{cfg.quiet_start_hour:02d}:00-{cfg.quiet_end_hour:02d}:00",
+        "cloud_spend_24h_usd": round(spend_24h, 4),
+        "daily_cloud_budget_usd": cfg.daily_cloud_budget_usd,
+        "autonomous_cloud_budget_usd": cfg.autonomous_cloud_budget_usd,
+        "local_calls_24h": local_calls,
+        "cloud_calls_24h": cloud_calls,
+        "local_share_pct": round((local_calls / total_calls) * 100.0, 1) if total_calls else 0.0,
+        "ram_used_pct": float(snap.get("ram_used_pct") or 0.0),
+        "pressure_level": str(snap.get("pressure_level") or "nominal"),
+        "fleet_hosts_enabled": sum(1 for h in rt.remote_hosts.list_public() if h.get("enabled")),
+        "owner_route_preview": owner_preview,
+        "autonomous_route_preview": gov_preview,
+    }
+
+
+def resolve_jev_scorer(
+    rt: Any,
+    decider_id: str,
+    *,
+    fallback_local_id: str = "",
+    samples: int = 3,
+    use_logprobs: bool = True,
+) -> tuple[Any, str]:
+    """Resolve the JEV yes/no scorer, preferring Jaeger's in-process Metal GGUF engine."""
+    raw = (decider_id or "").strip()
+    lower = raw.lower()
+    wants_builtin = raw == "" or lower in (BUILTIN_JEV_DECIDER_ID, "jevos", "builtin", "auto")
+    wants_gguf_path = lower.endswith(".gguf")
+
+    if wants_gguf_path:
+        gguf_path = Path(raw).expanduser()
+        if not gguf_path.is_file():
+            raise ValueError(f"JEV GGUF model not found: {gguf_path}")
+        if not llamacpp_available():
+            raise ValueError("llama-cpp-python is not installed in Jaeger's environment.")
+        return get_cached_llamacpp_scorer(gguf_path), f"builtin:{gguf_path.stem}"
+
+    if wants_builtin:
+        gguf_path = discover_jev_gguf(rt.state_dir)
+        if gguf_path is not None and llamacpp_available():
+            return get_cached_llamacpp_scorer(gguf_path), f"builtin:{gguf_path.stem}"
+        if lower in (BUILTIN_JEV_DECIDER_ID, "jevos", "builtin"):
+            raise ValueError(
+                "Built-in in-process JEV model (jevos-v5) is not installed yet. "
+                "Click 'Install Built-in JEV Engine' in Models → Routing & JEV."
+            )
+
+    ollama_tag = raw if not wants_builtin else (
+        (fallback_local_id if fallback_local_id and not is_cloud_model_id(fallback_local_id) else "")
+        or "qwen2.5-coder:7b"
+    )
+    ollama_host = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
+    return OllamaScorer(model=ollama_tag, host=ollama_host, samples=samples, use_logprobs=use_logprobs), ollama_tag
+
+
+def jev_engine_status(rt: Any) -> dict[str, Any]:
+    gguf_path = discover_jev_gguf(rt.state_dir)
+    has_llamacpp = llamacpp_available()
+    live_stats = None
+    if gguf_path is not None:
+        cached = peek_cached_llamacpp_scorer(gguf_path)
+        if cached is not None:
+            live_stats = cached.stats()
+    return {
+        "ok": True,
+        "llamacpp_available": has_llamacpp,
+        "gguf_installed": gguf_path is not None,
+        "engine_ready": bool(has_llamacpp and gguf_path is not None),
+        "gguf_path": str(gguf_path) if gguf_path is not None else None,
+        "gguf_name": gguf_path.name if gguf_path is not None else None,
+        "gguf_size_mb": round(gguf_path.stat().st_size / (1024 * 1024), 1) if gguf_path is not None else None,
+        "release_version": JEVOS_RELEASE_VERSION,
+        "default_decider_id": BUILTIN_JEV_DECIDER_ID,
+        "uses_ollama": False,
+        "variants": JEVOS_VARIANTS,
+        "live_stats": live_stats,
+    }
+
+
+def install_jev_engine(rt: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
+    variant = str(payload.get("variant") or "q4_k_m").strip().lower()
+    result = install_jevos_gguf(rt.state_dir, variant=variant)
+    warmed = False
+    if llamacpp_available() and result.get("path"):
+        get_cached_llamacpp_scorer(result["path"])
+        warmed = True
+    return {
+        **result,
+        "warmed": warmed,
+        "status": jev_engine_status(rt),
+    }
+
+
+def check_jev_upstream() -> dict[str, Any]:
+    return check_upstream_jev_release()
+
+
+def test_jev_route(rt: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
+    cfg = rt.routing.load()
+    prompt = str(payload.get("prompt") or "").strip()
+    task_kind = str(payload.get("task_kind") or "chat").strip() or "chat"
+    complexity = str(payload.get("complexity") or "auto").strip().lower() or "auto"
+    sensitive = bool(payload.get("sensitive", False))
+    force_cloud = bool(payload.get("force_cloud", False))
+    force_local = bool(payload.get("force_local", False))
+    min_conf = float(payload.get("min_confidence") if payload.get("min_confidence") is not None else cfg.jev_min_confidence)
+    local_id = str(payload.get("local_model") or cfg.jev_local_model or cfg.fallback or "").strip()
+    cloud_id = str(payload.get("cloud_model") or cfg.jev_cloud_model or cfg.primary or "").strip()
+    requested_decider = str(payload.get("decider_model") or cfg.jev_decider_model or "").strip()
+    use_logprobs = bool(payload.get("use_logprobs", True))
+    samples = max(1, min(int(payload.get("samples") or 3), 8))
+
+    scorer, decider_id = resolve_jev_scorer(
+        rt,
+        requested_decider,
+        fallback_local_id=local_id,
+        samples=samples,
+        use_logprobs=use_logprobs,
+    )
+    router = DecisionRouter(
+        scorer,
+        min_confidence=min_conf,
+        local_only_when_sensitive=bool(payload.get("sensitive_local_only", cfg.jev_sensitive_local_only)),
+    )
+    decision = router.route(
+        sensitive=sensitive,
+        task_kind=task_kind,
+        complexity=complexity,
+        force_cloud=force_cloud,
+        force_local=force_local,
+        prompt=prompt,
+    )
+    chosen_model = local_id if decision.target == "local" else cloud_id
+    return {
+        "ok": True,
+        "decision": decision.to_dict(),
+        "chosen_model": chosen_model,
+        "decider_model": decider_id,
+        "local_model": local_id,
+        "cloud_model": cloud_id,
+        "engine_stats": scorer.stats() if hasattr(scorer, "stats") else None,
+    }
+
+
+def build_active_model(rt: Any, *, explicit_model_id: str | None = None) -> Any:
+    cfg = rt.routing.load()
+    if cfg.routing_mode == "jev" and not explicit_model_id:
+        local_id = (
+            cfg.jev_local_model
+            or (cfg.fallback if cfg.fallback and not is_cloud_model_id(cfg.fallback) else "")
+            or (cfg.primary if cfg.primary and not is_cloud_model_id(cfg.primary) else "")
+        ).strip()
+        cloud_id = (
+            cfg.jev_cloud_model
+            or (cfg.primary if cfg.primary and is_cloud_model_id(cfg.primary) else "")
+            or (cfg.fallback if cfg.fallback and is_cloud_model_id(cfg.fallback) else "")
+        ).strip()
+        if local_id and cloud_id and local_id != cloud_id:
+            local_model = build_default_model(model=local_id)
+            cloud_model = build_default_model(model=cloud_id)
+            for m in (local_model, cloud_model):
+                if isinstance(m, OllamaModel):
+                    m.reasoning_effort = cfg.reasoning_effort
+            scorer, _resolved_decider = resolve_jev_scorer(
+                rt,
+                cfg.jev_decider_model,
+                fallback_local_id=local_id,
+            )
+            decision_router = DecisionRouter(
+                scorer,
+                min_confidence=cfg.jev_min_confidence,
+                local_only_when_sensitive=cfg.jev_sensitive_local_only,
+            )
+            return JevRoutedModel(
+                local_model=local_model,
+                cloud_model=cloud_model,
+                router=decision_router,
+                default_target="cloud",
+                resource_policy=lambda ctx: evaluate_resource_route(rt, ctx),
+            )
+
+    primary_id = (explicit_model_id or cfg.primary or "").strip() or None
+    primary = build_default_model(model=primary_id)
+    if isinstance(primary, OllamaModel):
+        primary.reasoning_effort = cfg.reasoning_effort
+    fallback_id = (cfg.fallback or "").strip()
+    primary_resolved = getattr(primary, "model_id", primary.name)
+    if fallback_id and fallback_id != primary_resolved:
+        fallback = build_default_model(model=fallback_id)
+        if isinstance(fallback, OllamaModel):
+            fallback.reasoning_effort = cfg.reasoning_effort
+        return StickyFallbackModel(primary=primary, fallbacks=(fallback,))
+    return primary
+
+
+def resolve_turn_model(rt: Any, prompt: str) -> tuple[Any, str]:
+    """Select a per-task override model (coding or research) when configured, else return default `rt.model`."""
+    try:
+        cfg = rt.routing.load()
+        coding_id = str(getattr(cfg, "coding_model", "") or "").strip()
+        research_id = str(getattr(cfg, "research_model", "") or "").strip()
+        if not coding_id and not research_id:
+            return rt.model, "default"
+        low = " ".join(str(prompt or "").split()).lower()
+        chosen_id = ""
+        route_kind = "default"
+        if coding_id and re.search(
+            r"\b(code|debug|refactor|fix bug|pytest|typescript|python|javascript|compile|build|git commit|pull request|stack trace|traceback|syntax error|function|endpoint|api|repo|script|sql|css|html|component)\b",
+            low,
+        ):
+            chosen_id = coding_id
+            route_kind = "coding"
+        elif research_id and re.search(
+            r"\b(research|deep dive|compare|benchmark|audit|report|strategy|summarize|literature|analyze|synthesis|market|competitor|architecture plan|long-form|investigate)\b",
+            low,
+        ):
+            chosen_id = research_id
+            route_kind = "research"
+        if not chosen_id:
+            return rt.model, "default"
+        cur_base = base_model(rt)
+        cur_id = getattr(cur_base, "model_id", cur_base.name)
+        if chosen_id == cur_id:
+            return rt.model, route_kind
+        cache_key = (chosen_id, str(cfg.reasoning_effort or "medium"))
+        cached = rt._task_model_cache.get(cache_key)
+        if cached is None:
+            cached = rt._build_active_model(explicit_model_id=chosen_id)
+            rt._task_model_cache[cache_key] = cached
+        return cached, route_kind
+    except Exception:  # noqa: BLE001
+        return rt.model, "default"
+
+
+def background_model(rt: Any, *, is_autonomous: bool = False) -> Any:
+    base = base_model(rt)
+    if not hasattr(base, "model_id"):
+        return rt.model
+    cfg = rt.routing.load()
+    local_id = (
+        cfg.jev_local_model
+        or (cfg.fallback if cfg.fallback and not is_cloud_model_id(cfg.fallback) else "")
+    ).strip()
+    cloud_bg_id = (cfg.background or cfg.coding_model or cfg.jev_cloud_model or cfg.primary or "").strip()
+    if is_autonomous:
+        gov = evaluate_resource_route(rt, {
+            "target": "cloud" if (cloud_bg_id and is_cloud_model_id(cloud_bg_id)) else "local",
+            "is_autonomous": True,
+            "has_tools": True,
+            "cloud_model_id": cloud_bg_id,
+            "local_model_id": local_id,
+        })
+        if gov.get("circuit_tripped") and cloud_bg_id and is_cloud_model_id(cloud_bg_id) and not local_id:
+            raise RuntimeError("Background cloud provider circuit is open and no local fallback is configured")
+        if gov.get("target") == "local" and local_id:
+            m = build_default_model(model=local_id)
+            if cloud_bg_id and cloud_bg_id != local_id and not gov.get("circuit_tripped"):
+                return StickyFallbackModel(primary=m, fallbacks=(build_default_model(model=cloud_bg_id),),
+                                           classify_failure=rt.reliability.classify_error)
+            return m
+        if cloud_bg_id:
+            m = build_default_model(model=cloud_bg_id)
+            if local_id and local_id != cloud_bg_id:
+                return StickyFallbackModel(primary=m, fallbacks=(build_default_model(model=local_id),),
+                                           classify_failure=rt.reliability.classify_error)
+            return m
+    bg_id = cfg.background
+    if not bg_id:
+        return rt.model
+    return build_default_model(model=bg_id)
+
+
+def warm_primary_model(rt: Any, *, keep_alive: str = "15m") -> dict[str, Any]:
+    """Pre-warm the active primary Ollama model so turn 1 in live voice mode has zero cold-start lag."""
+    t0 = time.monotonic()
+    try:
+        policy = rt.routing.load()
+        base = base_model(rt)
+        fallback_model = str(getattr(base, "model_id", "") or getattr(base, "name", "") or "")
+        model_name = str(getattr(policy, "primary_model", "") or fallback_model).strip()
+    except Exception:  # noqa: BLE001
+        model_name = ""
+    if not model_name:
+        return {"ok": False, "warmed": False, "reason": "no_primary_model"}
+    ollama_model = model_name.split(":", 1)[1] if model_name.startswith("ollama:") else model_name
+    if any(model_name.startswith(p) for p in ("openai:", "anthropic:", "gemini:", "google:", "mlx:", "gguf:")):
+        return {"ok": True, "warmed": False, "model": model_name, "reason": "non_ollama_provider"}
+    ollama_base = (os.environ.get("OLLAMA_HOST") or os.environ.get("JAEGER_OLLAMA_URL") or "http://127.0.0.1:11434").rstrip("/")
+    if not ollama_base.startswith(("http://", "https://")):
+        ollama_base = "http://" + ollama_base
+    ka = str(keep_alive or os.environ.get("JAEGER_OLLAMA_KEEP_ALIVE") or "15m")
+    payload = json.dumps({"model": ollama_model, "messages": [], "keep_alive": ka}).encode("utf-8")
+    req = Request(
+        f"{ollama_base}/api/chat",
+        data=payload,
+        method="POST",
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urlopen(req, timeout=18.0) as resp:  # noqa: S310
+            _ = resp.read()
+        return {
+            "ok": True,
+            "warmed": True,
+            "model": ollama_model,
+            "keep_alive": ka,
+            "ms": round((time.monotonic() - t0) * 1000.0, 1),
+        }
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "ok": False,
+            "warmed": False,
+            "model": ollama_model,
+            "error": f"{type(exc).__name__}: {exc}",
+            "ms": round((time.monotonic() - t0) * 1000.0, 1),
+        }
+
+
+def record_turn_telemetry(
+    rt: Any,
+    *,
+    model_id: str,
+    prompt: str,
+    result: Mapping[str, Any],
+    elapsed_ms: int,
+    session_id: str = "",
+) -> None:
+    try:
+        verdict = str(result.get("verdict") or "").strip().lower()
+        content = str(result.get("content") or "")
+        provider = "ollama_cloud" if ":cloud" in model_id else ("openrouter" if "/" in model_id else "ollama_local")
+        http_status = 500 if verdict in ("error", "failed", "loop_halted", "timeout") else 200
+        usage = result.get("usage") if isinstance(result.get("usage"), Mapping) else {}
+        prompt_tokens = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0) or max(1, len(prompt or "") // 4)
+        cached_tokens = max(0, int(usage.get("cache_read_tokens") or usage.get("cached_tokens") or 0))
+        completion_tokens = int(usage.get("completion_tokens") or usage.get("output_tokens") or 0) or max(1, len(content) // 4)
+        latency = max(1, int(elapsed_ms))
+        tps = round(completion_tokens / max(0.05, latency / 1000.0), 2)
+        rt.model_ledger.record_call(
+            model_id=model_id or "unknown",
+            provider=provider,
+            prompt_tokens=prompt_tokens,
+            cached_tokens=cached_tokens,
+            completion_tokens=completion_tokens,
+            latency_ms=latency,
+            tps=tps,
+            http_status=http_status,
+        )
+        if session_id:
+            collapse = rt.cache_health.record(
+                conversation_id=session_id,
+                provider=provider,
+                model=model_id or "unknown",
+                cache_read_tokens=cached_tokens,
+                compacted=bool(result.get("compacted")),
+            )
+            if collapse is not None:
+                rt.global_bus.publish(
+                    "cache.collapse",
+                    {
+                        "session_id": session_id,
+                        "provider": collapse.provider,
+                        "model": collapse.model,
+                        "previous_cached_tokens": collapse.previous_cached_tokens,
+                        "current_cached_tokens": collapse.current_cached_tokens,
+                        "missed_tokens": collapse.missed_tokens,
+                        "reason": collapse.reason,
+                    },
+                )
+    except Exception:  # noqa: BLE001
+        pass

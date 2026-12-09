@@ -53,7 +53,11 @@ function relativeTime(ts: number): string {
   return new Date(ts * 1000).toLocaleDateString();
 }
 
-function openInSidebarBrowser(url: string) {
+function openInSidebarBrowser(url: string, onOpenBrowser?: (url: string) => void) {
+  if (onOpenBrowser) {
+    onOpenBrowser(url);
+    return;
+  }
   try {
     if (window.parent && window.parent !== window) {
       window.parent.postMessage({ type: "jaeger.open_browser", url }, location.origin);
@@ -68,9 +72,11 @@ function openInSidebarBrowser(url: string) {
 export function FeedPage({
   baseUrl,
   onPromotedToCreator,
+  onOpenBrowser,
 }: {
   baseUrl: string;
   onPromotedToCreator?: () => void;
+  onOpenBrowser?: (url: string) => void;
 }) {
   type View = "unread" | "saved" | "all";
   const [subTab, setSubTab] = useState<"feed" | "sources" | "research">("feed");
@@ -344,7 +350,7 @@ export function FeedPage({
                             type="button"
                             className="jg-btn-ghost"
                             aria-label={`Open ${sourceName}`}
-                            onClick={() => openInSidebarBrowser(src.url)}
+                            onClick={() => openInSidebarBrowser(src.url, onOpenBrowser)}
                           >
                             <ExternalLink size={13} aria-hidden="true" />
                             <span>Open</span>
@@ -442,7 +448,7 @@ export function FeedPage({
                             type="button"
                             className="jg-btn"
                             onClick={() => {
-                              openInSidebarBrowser(item.url);
+                              openInSidebarBrowser(item.url, onOpenBrowser);
                               if (!item.seen) void updateItem(item, { seen: true });
                             }}
                           >

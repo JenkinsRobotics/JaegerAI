@@ -23,28 +23,39 @@ function teardown() {
   }
 }
 
+function connect() {
+  if (source || typeof EventSource === 'undefined' || listeners.size === 0) return;
+  const es = new EventSource('/events');
+  es.onmessage = (event) => {
+    for (const fn of [...listeners]) {
+      try {
+        fn(event);
+      } catch {
+        // isolate subscriber failures
+      }
+    }
+  };
+  source = es;
+}
+
 function wireUnload() {
   if (unloadWired || typeof window === 'undefined') return;
   unloadWired = true;
   window.addEventListener('pagehide', teardown);
   window.addEventListener('beforeunload', teardown);
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted && listeners.size > 0) {
+      teardown();
+      connect();
+    }
+  });
 }
 
 export function subscribeStudioEvents(listener: Listener): () => void {
   listeners.add(listener);
   if (!source && typeof EventSource !== 'undefined') {
     wireUnload();
-    const es = new EventSource('/events');
-    es.onmessage = (event) => {
-      for (const fn of [...listeners]) {
-        try {
-          fn(event);
-        } catch {
-          // isolate subscriber failures
-        }
-      }
-    };
-    source = es;
+    connect();
   }
   return () => {
     listeners.delete(listener);

@@ -2,12 +2,12 @@
   "name": "Jaeger — AI Companion",
   "short_name": "Jaeger",
   "description": "Your persistent AI companion. Chat with voice, code, and creativity.",
-  "start_url": "/?ui=apple",
+  "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#000000",
-  "theme_color": "#007AFF",
+  "background_color": "#0b0e14",
+  "theme_color": "#0b0e14",
   "categories": ["productivity", "utilities", "developer"],
   "icons": [
     {
@@ -34,19 +34,19 @@
       "name": "New Chat",
       "short_name": "New",
       "description": "Start a new conversation",
-      "url": "/?ui=apple&action=new",
+      "url": "/?action=new",
       "icons": [{ "src": "/jaeger-icon-180.png", "sizes": "180x180" }]
     },
     {
       "name": "Voice Input",
       "short_name": "Voice",
       "description": "Start voice input",
-      "url": "/?ui=apple&action=voice",
+      "url": "/?action=voice",
       "icons": [{ "src": "/jaeger-icon-180.png", "sizes": "180x180" }]
     }
   ],
   "share_target": {
-    "action": "/?ui=apple&share",
+    "action": "/?share",
     "method": "GET",
     "params": {
       "title": "title",
@@ -57,7 +57,7 @@
   "protocol_handlers": [
     {
       "protocol": "web+jaeger",
-      "url": "/?ui=apple&link=%s"
+      "url": "/?link=%s"
     }
   ],
   "prefer_related_applications": false,

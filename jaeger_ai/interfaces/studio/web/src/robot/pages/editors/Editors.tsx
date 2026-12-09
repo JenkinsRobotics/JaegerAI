@@ -31,27 +31,35 @@ export function Editors({ go, initialKind }: { go: (id: string) => void; initial
   const [saving, setSaving] = useState(false);
   const [note, setNote] = useState<{ text: string; ok?: boolean }>({ text: '' }), [name, setName] = useState('');
   const fileRead = useRef<AbortController | null>(null);
+  const fileCheck = useRef<AbortController | null>(null);
   const unsaved = createOnly || text !== saved;
   useEffect(() => {try {if (open && unsaved) sessionStorage.setItem(draftKey, JSON.stringify({kind,open,text,saved,createOnly}));else sessionStorage.removeItem(draftKey);}catch {}}, [open,text,saved,kind,draftKey,createOnly,unsaved]);
   const mayLeave = () => !saving && (!open || !unsaved || confirm('Discard the unsaved changes in this editor?'));
   const list = () => call<Row[]>('texts').then(setFiles, e => setNote({ text: said(e) }));
   useEffect(() => {
     list();
-    return () => fileRead.current?.abort();
+    return () => {
+      fileRead.current?.abort();
+      fileCheck.current?.abort();
+    };
   }, []);
   const edit = (value: string) => {
     fileRead.current?.abort();
+    fileCheck.current?.abort();
+    setNote({ text: '' });
     setText(value);
   };
   async function load(row: Row) {
     if (!mayLeave()) return;
     fileRead.current?.abort();
+    fileCheck.current?.abort();
     const request = new AbortController();
     fileRead.current = request;
     try {
       const result = await call<{ text?: string }>(`texts/file?path=${encodeURIComponent(row.path)}`, undefined, request.signal);
       if (request.signal.aborted) return;
       if (typeof result.text !== 'string') throw new Error('The server did not return the file contents.');
+      fileCheck.current?.abort();
       setOpen(row);
       setText(result.text);
       setSaved(result.text);
@@ -63,13 +71,30 @@ export function Editors({ go, initialKind }: { go: (id: string) => void; initial
       if (fileRead.current === request) fileRead.current = null;
     }
   }
-  const check = async () => { try { const r = await call<{ problem: string }>('texts/check', { path: open!.path, text }); setNote(r.problem ? { text: r.problem } : { text: 'This file is sound.', ok: true }); return !r.problem; } catch(e) {setNote({text:said(e)}); return false;} };
+  const check = async () => {
+    if (!open || saving) return;
+    fileCheck.current?.abort();
+    const request = new AbortController();
+    fileCheck.current = request;
+    try {
+      const result = await call<{ problem?: string }>('texts/check', { path: open.path, text }, request.signal);
+      if (request.signal.aborted) return;
+      if (typeof result?.problem !== 'string') throw new Error('The server did not return a validation result.');
+      setNote(result.problem ? { text: result.problem } : { text: 'This file is sound.', ok: true });
+    } catch (error) {
+      if (!request.signal.aborted) setNote({ text: said(error) });
+    } finally {
+      if (fileCheck.current === request) fileCheck.current = null;
+    }
+  };
   const save = async () => {
     if (!open || saving) return;
     fileRead.current?.abort();
+    fileCheck.current?.abort();
     setSaving(true);
     try {
-      await call('texts/file', { path: open.path, text, create_only: createOnly });
+      const result = await call<{ path?: string }>('texts/file', { path: open.path, text, create_only: createOnly });
+      if (result?.path !== open.path) throw new Error('The server did not confirm saving this file.');
       setSaved(text);
       setCreateOnly(false);
       setNote({ text: 'Saved.', ok: true });
@@ -80,7 +105,29 @@ export function Editors({ go, initialKind }: { go: (id: string) => void; initial
       setSaving(false);
     }
   };
-  const create = () => { if (!mayLeave()) return; const n = NEW[kind], clean = name.trim().toLowerCase().replace(/[^a-z0-9_]+/g, '_'); if (!n || !clean) return; fileRead.current?.abort(); setOpen({ path: `${n.folder}/${clean}${n.ext}`, kind }); setText(n.text); setSaved(''); setCreateOnly(true); setName(''); setNote({ text: 'A new file. It is made when you save it.', ok: true }); };
+  const create = () => {
+    if (!mayLeave()) return;
+    const template = NEW[kind];
+    const clean = name.trim().toLowerCase().replace(/[^a-z0-9_]+/g, '_');
+    if (!template || !clean) return;
+    fileRead.current?.abort();
+    fileCheck.current?.abort();
+    setOpen({ path: `${template.folder}/${clean}${template.ext}`, kind });
+    setText(template.text);
+    setSaved('');
+    setCreateOnly(true);
+    setName('');
+    setNote({ text: 'A new file. It is made when you save it.', ok: true });
+  };
+  const selectKind = (next: string) => {
+    if (!mayLeave()) return;
+    fileRead.current?.abort();
+    fileCheck.current?.abort();
+    setKind(next);
+    setOpen(null);
+    setText('');
+    setSaved('');
+  };
   const play = async () => {
     if (unsaved) return setNote({ text: 'Save it first: what plays is the saved file.' });
     try {
@@ -92,7 +139,7 @@ export function Editors({ go, initialKind }: { go: (id: string) => void; initial
   return (
     <div className="tool-page asset-editor">
       <header><h2>{initialKind === 'scene' ? 'Scenes & interactions' : initialKind === 'bitmap' ? 'Bitmap editor' : initialKind === 'mscript' ? 'Motion sequences' : 'Editors'}</h2><p>Motion scripts, scenes and bitmaps. Each is checked by the reader that plays it before it is saved.</p></header>
-      <div className="chips">{kinds.map(k => <button key={k} className={k === kind ? 'on' : ''} onClick={() => {if(mayLeave()){fileRead.current?.abort();setKind(k);setOpen(null);setText('');setSaved('');}}}>{k} · {files.filter(f => f.kind === k).length}</button>)}</div>
+      <div className="chips">{kinds.map(k => <button key={k} className={k === kind ? 'on' : ''} onClick={() => selectKind(k)}>{k} · {files.filter(f => f.kind === k).length}</button>)}</div>
       <div className="split">
         <div className="panel">
           {NEW[kind] ? <form className="row" onSubmit={e => { e.preventDefault(); create(); }}><input placeholder={`new ${kind} name`} value={name} onChange={e => setName(e.target.value)} style={{ flex: 1, minWidth: 0 }} aria-label={`New ${kind} name`} /><button className="ghost">New</button></form> : null}

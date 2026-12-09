@@ -1,0 +1,78 @@
+"""Domain-partitioned Gateway platform tool packs (aligned with DomainToolsetRouter)."""
+
+from __future__ import annotations
+
+import json as _json
+from collections.abc import Callable
+from typing import Any, Mapping
+
+from jaeger_contracts import ToolResult
+from jaeger_tools import ToolSpec
+
+ToolRegFn = Callable[..., None]
+
+
+def make_tool_registrar(runtime: Any) -> ToolRegFn:
+    """Create the shared tool registration helper preserving portable_core filtering and ToolSpec metadata."""
+
+    def _ok(tool_name: str, obj: Any) -> ToolResult:
+        return ToolResult(tool_name=tool_name, ok=True, output=_json.dumps(obj, ensure_ascii=False, indent=2))
+
+    def _reg(
+        name: str,
+        description: str,
+        schema: dict[str, Any],
+        fn: Any,
+        *,
+        read_only: bool = False,
+        source: str = "platform",
+    ) -> None:
+        if runtime.portable_core and name.startswith(("pty_", "droid_", "jp01_", "nexus_", "apple_")):
+            return
+
+        def _wrapped(args: Mapping[str, Any]) -> ToolResult:
+            try:
+                return _ok(name, fn(args))
+            except Exception as exc:  # noqa: BLE001
+                return ToolResult(tool_name=name, ok=False, error=str(exc))
+
+        runtime.tools.register(
+            ToolSpec(
+                name=name,
+                description=description,
+                schema=schema,
+                handler=_wrapped,
+                read_only=read_only,
+                tier="read_only" if read_only else "write_local",
+                source=source,
+            )
+        )
+
+    return _reg
+
+
+def register_all_platform_tools(runtime: Any) -> None:
+    """Register all 8 domain tool packs + orchestration/schedule tools onto runtime.tools."""
+    from .tools_apple_pim import register_apple_pim_tools
+    from .tools_coding_workspace import register_coding_workspace_tools
+    from .tools_core_chat import register_core_chat_tools
+    from .tools_droid_vision import register_droid_vision_tools
+    from .tools_home_control import register_home_control_tools
+    from .tools_media_browser import register_media_browser_tools
+    from .tools_memory_goals import register_memory_goals_tools
+    from .tools_orchestration_schedule import register_orchestration_schedule_tools
+    from .tools_remote_nodes import register_remote_nodes_tools
+
+    reg = make_tool_registrar(runtime)
+    register_droid_vision_tools(runtime, reg)
+    register_media_browser_tools(runtime, reg)
+    register_core_chat_tools(runtime, reg)
+    register_coding_workspace_tools(runtime, reg)
+    register_home_control_tools(runtime, reg)
+    register_apple_pim_tools(runtime, reg)
+    register_remote_nodes_tools(runtime, reg)
+    register_memory_goals_tools(runtime, reg)
+    register_orchestration_schedule_tools(runtime, reg)
+
+
+__all__ = ["ToolRegFn", "make_tool_registrar", "register_all_platform_tools"]

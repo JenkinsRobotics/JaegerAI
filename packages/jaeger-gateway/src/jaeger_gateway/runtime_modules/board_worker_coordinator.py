@@ -1,0 +1,436 @@
+"""DAG TaskBoard execution, worker leases, settlement, and board mutation helpers."""
+
+from __future__ import annotations
+
+import re
+import time
+from typing import Any, Mapping
+
+from jaeger_contracts import SandboxProfile
+from jaeger_orchestration import BoardError, TaskBoardItem
+
+from ..store import AGENT_SESSION_ID, _is_complete_result
+from .assignment_coordinator import extract_turn_evidence
+from .bot_dm_service import append_agent_session, append_bot_dm_message
+from .turn_model_router import record_turn_telemetry
+
+
+def is_board_item_active(rt: Any, item_id: str) -> bool:
+    aid = rt._active_board_items.get(item_id)
+    if not aid:
+        return False
+    rec = rt.subagents.get_agent(aid)
+    if rec is None:
+        rt._active_board_items.pop(item_id, None)
+        return False
+    return True
+
+
+def can_dispatch_board_work(rt: Any) -> bool:
+    governor = rt.governor.snapshot()
+    if governor.get("estop_active") or governor.get("active_owner_runs", 0) > 0:
+        return False
+    if not bool(rt.initiative.get_config().get("enabled", True)):
+        return False
+    try:
+        gov = rt.governor.snapshot()
+        avail_gb = float(gov.get("host_available_gb") or 8.0)
+        if avail_gb < 1.5:
+            return False
+    except Exception:  # noqa: BLE001
+        pass
+    return True
+
+
+def reconcile_board_results(rt: Any) -> None:
+    """Recover board state from the durable worker receipt, never by rerunning a settled worker."""
+    for item in rt.task_board.list_items(state="working", limit=200):
+        if item.later_at is not None:
+            continue
+        previous = rt.assignments.list_assignments(board_item_id=item.item_id, limit=1)
+        if not previous:
+            continue
+        record = previous[0]
+        check = record.evidence.get("verification") if isinstance(record.evidence.get("verification"), Mapping) else {"status": "not_requested"}
+        check_status = str(check.get("status") or "not_requested")
+        try:
+            if record.status == "completed" and (check_status == "verified" or (not item.completion and record.evidence.get("ok_tool_calls"))):
+                rt.task_board.move(item.item_id, "done", text=record.result, verification=dict(check))
+            elif record.status == "completed" and item.completion:
+                rt.task_board.move(item.item_id, "failed", text=str(check.get("error") or "Recovered result has no verified output."), verification=dict(check))
+            elif record.status in ("failed", "cancelled"):
+                rt.task_board.move(item.item_id, "failed", text=record.outcome_detail or record.result, verification=dict(check))
+            elif record.status == "needs_input":
+                rt.task_board.move(item.item_id, "ask", text=record.question)
+        except BoardError:
+            if item.completion and record.status == "completed":
+                rt.task_board.move(item.item_id, "failed", text="Recovered result has no verified output.")
+
+
+def preferred_bot_for_board_item(rt: Any, item: TaskBoardItem) -> str | None:
+    previous = rt.assignments.list_assignments(board_item_id=item.item_id, limit=1)
+    if previous and previous[0].status in ("queued", "resume") and previous[0].assignee:
+        return previous[0].assignee
+    return None
+
+
+def run_board_item_worker(rt: Any, item: TaskBoardItem, bot_id: str, wake_note: str = "") -> bool:
+    """Execute a TaskBoard item on a specialist subagent with auto-continue + mandatory settlement."""
+    if item.goal_id.startswith("plan_"):
+        if rt.task_board.is_plan_paused(item.goal_id):
+            return False
+        for dependency_id in item.needs:
+            dependency = rt.task_board.get(dependency_id)
+            verified = rt._verify_workspace_completion(dependency.completion) if dependency else {}
+            if (not dependency or verified.get("status") != "verified"
+                    or verified.get("artifacts") != dependency.verification.get("artifacts")):
+                rt.task_board.move(item.item_id, "failed", actor_kind="dispatcher",
+                                     text="A predecessor's verified deliverable is missing or changed.")
+                return False
+    previous = rt.assignments.list_assignments(board_item_id=item.item_id, limit=1)
+    if previous and previous[0].status in ("queued", "resume"):
+        record = previous[0]
+        if record.assignee != bot_id:
+            return False
+        return launch_board_assignment(
+            rt, item, bot_id, record.assignment_id, wake_note=wake_note,
+            continuation_note=record.result or record.outcome_detail,
+        )
+    enq = rt.assignments.enqueue(
+        assignee=bot_id,
+        title=item.title,
+        brief=item.brief,
+        requester="task_board",
+        origin="board",
+        reply="none",
+        board_item_id=item.item_id,
+        goal_id=item.goal_id,
+    )
+    if not enq.get("ok"):
+        return False
+    assignment_id = str(enq["assignment"]["assignment_id"])
+    return launch_board_assignment(rt, item, bot_id, assignment_id, wake_note=wake_note)
+
+
+def launch_board_assignment(
+    rt: Any,
+    item: TaskBoardItem,
+    bot_id: str,
+    assignment_id: str,
+    *,
+    wake_note: str = "",
+    continuation_note: str = "",
+) -> bool:
+    owner_autonomy = rt.authorized_grants.get_settings().owner_autonomy
+    allow_writes = owner_autonomy and str(rt.initiative.get_config().get("auto_goal_mode") or "proactive").lower() in ("proactive", "balanced")
+    child_profile = SandboxProfile(
+        workspace=rt.workspace,
+        allow_network=allow_writes,
+        read_only_default=not allow_writes,
+    )
+    fleet_aliases = [str(h.get("alias")) for h in rt.remote_hosts.list_public() if h.get("enabled")]
+    fleet_line = f"SSH hosts available: {', '.join(fleet_aliases)}." if fleet_aliases else "SSH hosts: none."
+    dossier_block = rt.dossiers.render_prompt_block(item.goal_id, title=item.title, domain=bot_id) if item.goal_id else ""
+    extra_context = ""
+    if wake_note:
+        extra_context += f"\nCHECK-BACK WAKE NOTE: {wake_note}\n"
+    if continuation_note:
+        extra_context += f"\nCONTINUING IN PLACE (previous progress): {continuation_note}\n"
+    if item.goal_id.startswith("plan_") and item.needs:
+        inputs = [p for dep_id in item.needs if (dep := rt.task_board.get(dep_id))
+                  for p in dep.completion.get("artifacts", [])]
+        if inputs:
+            extra_context += "\nVerified inputs from prerequisites (read, do not modify): " + ", ".join(inputs) + "\n"
+
+    prompt = (
+        f"BOARD TASK [{item.item_id} · assigned to @{bot_id} · P{item.priority}]: {item.title}\n"
+        f"Brief: {item.brief}\n"
+        f"{('Required files: ' + ', '.join(item.completion['artifacts']) + chr(10)) if item.completion else ''}"
+        f"{(dossier_block + chr(10)) if dossier_block else ''}"
+        f"{extra_context}"
+        f"{fleet_line}\n\n"
+        "RULES:\n"
+        "1. EXECUTE REAL WORK NOW — write/edit code, run the build/test/render, pull the model, fix the bug.\n"
+        "2. Keep external sends, public posts, permanent deletes, and spending > cap approval-gated. Everything local/SSH/reversible: JUST DO IT.\n"
+        "3. Never write Windows drive paths (D:\\...) on macOS — use `remote_exec` for Windows SSH hosts.\n"
+        "4. SETTLE THIS ITEM before finishing by calling `task_board_update`:\n"
+        f"   - Finished & verified -> `task_board_update(item_id='{item.item_id}', move='done', text='<concise verified result>')`\n"
+        f"   - Waiting on a long render/build -> `task_board_update(item_id='{item.item_id}', move='later', minutes=5, text='<exact job ID / check command>')`\n"
+        f"   - Genuinely blocked on owner decision -> `task_board_update(item_id='{item.item_id}', move='ask', text='<exact 1-line question>')`\n"
+        f"   - Hard failure -> `task_board_update(item_id='{item.item_id}', move='failed', text='<root cause>')`\n"
+        "5. Start your reply with ONE bold sentence stating what you ACTUALLY BUILT, RAN, OR CHANGED, followed by:\n"
+        "   FACT: <durable fact>\n"
+        "   ARTIFACT: <file path or job ID>\n"
+        "   NEXT: <exact next step if any>"
+    )
+    t0 = time.monotonic()
+
+    def _on_complete(result: Mapping[str, Any]) -> None:
+        try:
+            res = dict(result or {})
+            elapsed_ms = int((time.monotonic() - t0) * 1000)
+            bg_model_id = (rt._subagent_meta.get(str(res.get("agent_id") or "")) or {}).get("model_id", bot_id)
+            record_turn_telemetry(rt, model_id=str(bg_model_id), prompt=prompt[:400], result=res, elapsed_ms=elapsed_ms)
+            ev = extract_turn_evidence(res, model_id=str(bg_model_id))
+            full_content = str(res.get("content") or "").strip()
+            summary = full_content[:1500]
+            verdict = str(res.get("verdict") or "unknown").strip().lower()
+            hit_cap = verdict == "budget_exhausted"
+            needs_q = ""
+            m_q = re.search(r"(?:NEEDS_OWNER_DECISION|NEEDS INPUT)\s*:\s*(.+)", full_content, re.IGNORECASE)
+            if m_q:
+                needs_q = m_q.group(1).strip()[:500]
+
+            cur_item = rt.task_board.get(item.item_id)
+            if cur_item and cur_item.state == "needs_person":
+                needs_q = cur_item.question
+            if cur_item and cur_item.state == "working" and cur_item.later_at is not None and verdict == "complete":
+                verdict = "deferred"
+            if cur_item and cur_item.state in ("failed", "cancelled"):
+                verdict = cur_item.state
+            error = str(res.get("error") or "")
+            if verdict == "complete" and not _is_complete_result(res):
+                error = error or "Worker returned an incomplete or uncertain outcome."
+            if verdict == "complete" and not error and not needs_q:
+                ev.verification = (
+                    rt._verify_workspace_completion(item.completion) if item.completion else {"status": "not_requested"}
+                )
+                if ev.verification.get("status") == "failed":
+                    error = str(ev.verification["error"])
+
+            settled = rt.assignments.record_execution_end(
+                assignment_id,
+                verdict=verdict,
+                content=summary,
+                evidence=ev,
+                hit_step_cap=hit_cap,
+                needs_input_question=needs_q,
+                error=error,
+            )
+            asg = settled.get("assignment") or {}
+            if needs_q:
+                append_bot_dm_message(
+                    rt,
+                    bot_id,
+                    "assistant",
+                    f"Needs your input on **{item.title}**:\n{needs_q}",
+                    meta={
+                        "assignment_id": assignment_id,
+                        "board_item_id": item.item_id,
+                        "goal_id": item.goal_id,
+                        "status": str(asg.get("status") or verdict),
+                        "needs_input": True,
+                        "ok_tool_calls": ev.ok_tool_calls,
+                    },
+                )
+            if item.goal_id and full_content:
+                rt.dossiers.record_run(item.goal_id, title=item.title, domain=bot_id, summary=full_content)
+                try:
+                    g = next((x for x in rt.learning.list_goals(status=None) if x.goal_id == item.goal_id), None)
+                    if g is not None:
+                        rt.learning.upsert_goal(
+                            goal_id=g.goal_id,
+                            domain=g.domain,
+                            title=g.title,
+                            status=g.status,
+                            priority=g.priority,
+                            checkpoint={**(g.checkpoint or {}), "last_auto_at": time.time(), "steps_used": ev.steps, "ok_tool_calls": ev.ok_tool_calls},
+                            notes=summary[:1200],
+                        )
+                except Exception:  # noqa: BLE001
+                    pass
+
+            cur_item = rt.task_board.get(item.item_id)
+            if cur_item is not None and cur_item.state == "working" and cur_item.later_at is None:
+                if asg.get("status") == "queued" and asg.get("outcome") == "continue":
+                    if rt.task_board.is_plan_paused(item.goal_id):
+                        rt.task_board.move(item.item_id, "release", actor_kind="dispatcher",
+                                             text="Plan paused before the next slice.")
+                        return
+                    launch_board_assignment(
+                        rt, cur_item, bot_id, assignment_id, continuation_note=summary[:600],
+                    )
+                    return
+                if asg.get("outcome") == "stalled":
+                    rt.task_board.move(
+                        item.item_id,
+                        "failed",
+                        actor_kind="dispatcher",
+                        text=str(asg.get("outcome_detail") or "Stopped: no progress"),
+                    )
+                elif asg.get("status") == "needs_input":
+                    rt.task_board.move(item.item_id, "ask", actor_kind="dispatcher", text=needs_q)
+                elif asg.get("status") == "failed":
+                    rt.task_board.move(
+                        item.item_id,
+                        "failed",
+                        actor_kind="dispatcher",
+                        text=str(asg.get("outcome_detail") or summary[:400] or "Worker failed"),
+                        verification=ev.verification,
+                    )
+                elif asg.get("status") == "completed" and (
+                    ev.verification.get("status") == "verified" or (ev.ok_tool_calls > 0 and summary)
+                ):
+                    rt.task_board.move(item.item_id, "done", actor_kind="dispatcher",
+                                         text=summary[:1200], verification=ev.verification)
+                elif asg.get("status") not in ("waiting", "resume", "cancelled"):
+                    rt.task_board.move(
+                        item.item_id,
+                        "release",
+                        actor_kind="dispatcher",
+                        text="Ended without verified tool execution or settlement.",
+                    )
+
+            board_state = rt.task_board.get(item.item_id)
+            state = board_state.state if board_state is not None else "unknown"
+            rt.initiative.record_action(
+                kind="board_worker_settled",
+                status="completed" if state == "done" else ("failed" if state == "failed" else "deferred"),
+                reason=f"board_item:{item.title[:80]}",
+                summary=summary[:800] or f"@{bot_id} finished {item.title}",
+                detail={"item_id": item.item_id, "assignment_id": assignment_id, "bot_id": bot_id, "ok_tool_calls": ev.ok_tool_calls, "steps": ev.steps},
+            )
+            append_agent_session(
+                rt,
+                f"@{bot_id}",
+                f"{state}: `{item.title}` ({ev.ok_tool_calls} tool calls, {ev.steps} steps): {summary[:500]}",
+                kind="board_settled",
+                meta={"item_id": item.item_id, "assignment_id": assignment_id, "bot_id": bot_id},
+            )
+        except Exception:  # noqa: BLE001
+            pass
+        finally:
+            if rt._active_board_items.get(item.item_id) == result.get("agent_id"):
+                rt._active_board_items.pop(item.item_id, None)
+            rt.board_dispatcher.poke()
+
+    def register_worker(agent_id: str) -> None:
+        started = rt.assignments.start_execution(assignment_id, agent_id=agent_id)
+        if not started or started.status != "running" or started.agent_id != agent_id:
+            raise RuntimeError("Assignment lease is no longer available.")
+        rt._active_board_items[item.item_id] = agent_id
+        rt._subagent_meta[agent_id] = {
+            "agent_id": agent_id,
+            "role": bot_id,
+            "goal_id": item.goal_id or item.item_id,
+            "board_item_id": item.item_id,
+            "assignment_id": assignment_id,
+            "read_only": not allow_writes,
+            "task": f"[@{bot_id}] {item.title[:180]}",
+            "started_at": time.time(),
+        }
+        if started.requester.startswith("sess_bot_"):
+            status_payload = {
+                "bot_id": started.assignee,
+                "session_id": started.requester,
+                "role": "status",
+                "status": "running",
+                "assignment_id": assignment_id,
+                "title": started.title,
+            }
+            rt.global_bus.publish("bot.dm", status_payload)
+            try:
+                rt.hub.publish(started.requester, "bot.dm", status_payload)
+            except Exception:  # noqa: BLE001
+                pass
+
+    agent_id = rt.subagents.spawn(
+        prompt,
+        role=bot_id,
+        parent_profile=child_profile,
+        requested_profile=child_profile,
+        depth=1,
+        parent_id=AGENT_SESSION_ID,
+        max_steps=20,
+        goal_id=item.goal_id or item.item_id,
+        title=item.title,
+        is_autonomous=True,
+        on_start=register_worker,
+        on_complete=_on_complete,
+    )
+    append_agent_session(
+        rt,
+        "dispatcher",
+        f"Assigned `{item.title}` to @{bot_id} (`{agent_id}`)",
+        kind="dispatch",
+        meta={"item_id": item.item_id, "bot_id": bot_id, "agent_id": agent_id},
+    )
+
+    rt.global_bus.publish(
+        "board.dispatched",
+        {"item_id": item.item_id, "bot_id": bot_id, "agent_id": agent_id, "title": item.title},
+    )
+    return True
+
+
+def task_board_add(rt: Any, *, items: list[dict[str, Any]]) -> dict[str, Any]:
+    try:
+        created = rt.task_board.add_batch(items, created_by="chief")
+        rt.board_dispatcher.poke()
+        return {"ok": True, "items": [it.to_dict() for it in created]}
+    except BoardError as exc:
+        return {"ok": False, "code": exc.code, "error": str(exc)}
+
+
+def task_board_list(rt: Any, *, state: str = "") -> dict[str, Any]:
+    now_t = time.time()
+    rows = rt.task_board.list_items(state=state or None, limit=60)
+    return {"ok": True, "items": [it.to_dict(now=now_t) for it in rows], "count": len(rows)}
+
+
+def task_board_update(
+    rt: Any,
+    *,
+    item_id: str,
+    move: str,
+    text: str = "",
+    minutes: float | None = None,
+    actor_kind: str = "bot",
+    actor_id: str = "",
+) -> dict[str, Any]:
+    try:
+        move_norm = str(move or "").strip().lower()
+        item = rt.task_board.get(item_id)
+        if item is not None and move_norm == "done" and actor_kind != "owner":
+            if item.state != "working" or (actor_id and item.holder and item.holder != actor_id):
+                raise BoardError("board_bad_move", "Only the active worker holding this item can request completion.")
+            return {"ok": True, "pending_verification": True, "item": item.to_dict()}
+        verification = None
+        if item is not None and item.completion and move_norm == "done":
+            verification = rt._verify_workspace_completion(item.completion)
+            if verification.get("status") != "verified":
+                raise BoardError("board_unverified", str(verification["error"]))
+        if move_norm == "answer" and item is not None and item.state == "needs_person" and actor_kind == "owner":
+            previous = rt.assignments.list_assignments(board_item_id=item_id, limit=1)
+            if previous and previous[0].status == "needs_input":
+                result = rt.assignments.answer_question(previous[0].assignment_id, text)
+                if not result.get("ok"):
+                    raise BoardError("board_bad_move", str(result["error"]))
+        if actor_kind == "owner":
+            effective_actor_id = actor_id
+            effective_actor_kind = "owner"
+        else:
+            if not actor_id:
+                raise BoardError("board_bad_actor", "Worker identity is required to update a board item.")
+            effective_actor_id = actor_id
+            effective_actor_kind = "bot"
+        updated = rt.task_board.move(
+            item_id,
+            move_norm,
+            actor_kind=effective_actor_kind,
+            actor_id=effective_actor_id,
+            text=text,
+            minutes=minutes,
+            verification=verification,
+        )
+        if updated.state == "cancelled":
+            previous = rt.assignments.list_assignments(board_item_id=item_id, limit=1)
+            if previous:
+                record = previous[0]
+                rt.assignments.cancel(record.assignment_id, reason=text or "Board task cancelled")
+                if record.agent_id:
+                    rt.subagents.cancel(record.agent_id, reason=text or "Board task cancelled")
+        rt.board_dispatcher.poke()
+        return {"ok": True, "item": updated.to_dict()}
+    except BoardError as exc:
+        return {"ok": False, "code": exc.code, "error": str(exc), "status": exc.status}

@@ -5,9 +5,10 @@ type Outgoing = { message_id: string; channel: string; status: string; recipient
 
 const emptyPreferences: Preferences = { recipient: "", responses: false, tasks: false };
 
-export function EmailDelivery({ baseUrl, onAdaptersChange }: {
+export function EmailDelivery({ baseUrl, onAdaptersChange, onManageTasks }: {
   baseUrl: string;
   onAdaptersChange: (adapters: string[] | null) => void;
+  onManageTasks?: () => void;
 }) {
   const [ready, setReady] = useState(false);
   const [preferences, setPreferences] = useState<Preferences | null>(null);
@@ -106,9 +107,15 @@ export function EmailDelivery({ baseUrl, onAdaptersChange }: {
           void perform("/v1/channels/send", { channel: "email", recipient: value.recipient, body: "Test notification from Jaeger." });
         }}>Queue test email</button>
       </form>
-      <p>Emails wait in the Gateway outbox for approval. <a href={embedded ? "/#tasks" : "/tasks"} target={embedded ? "_top" : undefined}
+      <p>Emails wait in the Gateway outbox for approval. <a href={onManageTasks || embedded ? "/#tasks" : "/tasks"} target={embedded && !onManageTasks ? "_top" : undefined}
         onClick={event => {
-          if (!embedded || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          if (onManageTasks) {
+            event.preventDefault();
+            onManageTasks();
+            return;
+          }
+          if (!embedded) return;
           event.preventDefault();
           window.parent.postMessage({ type: "jaeger-ai-navigate", page: "tasks" }, location.origin);
         }}>Manage tasks</a></p>

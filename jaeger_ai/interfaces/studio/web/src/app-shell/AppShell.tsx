@@ -14,6 +14,8 @@
 //     {the app's page, unchanged}
 //   </AppShell>
 import { useEffect, useRef, useState, type ReactNode, Fragment } from 'react';
+import { useViewportSegments } from '@jaeger/ui-kit/useViewportSegments';
+import { useVisualViewport } from '@jaeger/ui-kit/useVisualViewport';
 import { ICONS } from './icons.js';
 import './app-shell.css';
 
@@ -60,7 +62,8 @@ const grouped = (items: ShellItem[]) => items.reduce<[string, ShellItem[]][]>((r
   return runs; }, []);
 
 const NEW = '+new';                       // the header's + menu, among the foot menus' ids
-const NARROW = '(max-width: 760px)';      // too narrow to give a docked panel a column: it floats
+const MORE = '+more';                     // the compact bottom bar's overflow menu
+const NARROW = '(max-width: 760px), (orientation: landscape) and (max-height: 500px)';      // too narrow/short to give a docked panel a column: it floats
 
 export function AppShell({ id, brand, sections, current, onSelect, tools, settings, apps, menus, profile, status, header, tray, defaultDocked = true, categoryClick = 'navigate', children }: {
   /** Stable key: the rail's width and whether the panel is docked are remembered per app on this device. */
@@ -86,6 +89,8 @@ export function AppShell({ id, brand, sections, current, onSelect, tools, settin
   categoryClick?: 'navigate' | 'panel';
   children: ReactNode;
 }) {
+  const viewport = useVisualViewport({ syncToRoot: true });
+  const segments = useViewportSegments({ syncToRoot: true });
   const [wide, setWide] = useState(() => remembered(`nx-shell-${id}-tray`, false));
   const [dockWanted, setDockWanted] = useState(() => remembered(`nx-shell-${id}-dock`, defaultDocked));
   const [narrow, setNarrow] = useState(() => typeof matchMedia === 'function' && matchMedia(NARROW).matches);
@@ -94,7 +99,7 @@ export function AppShell({ id, brand, sections, current, onSelect, tools, settin
     const q = matchMedia(NARROW), on = () => setNarrow(q.matches);
     q.addEventListener('change', on); return () => q.removeEventListener('change', on);
   }, []);
-  const docked = dockWanted && !narrow;
+  const docked = dockWanted && !narrow && segments.mode !== 'vertical';
   const home = sections.find(s => s.items.some(it => it.id === current))?.id ?? sections[0]?.id;
   const [active, setActive] = useState(home);            // the category whose panel is docked
   useEffect(() => { if (home) setActive(home); }, [home]);
@@ -102,7 +107,7 @@ export function AppShell({ id, brand, sections, current, onSelect, tools, settin
   const [peek, setPeek] = useState<string | null>(null);  // the category whose panel is floating
   const [menu, setMenu] = useState<string | null>(null); // the foot menu that is open
   const [folded, setFolded] = useState<Record<string, boolean>>({});   // captions folded this visit; before that, as remembered
-  const leaving = useRef<number>();
+  const leaving = useRef<number | undefined>(undefined);
   const menuTrigger = useRef<HTMLButtonElement | null>(null);
   const stay = () => window.clearTimeout(leaving.current);
   const close = () => { stay(); setPeek(null); };
@@ -113,7 +118,7 @@ export function AppShell({ id, brand, sections, current, onSelect, tools, settin
     const away = (e: PointerEvent) => {
       const at = e.target as Element;
       if (!at.closest?.('.nx-fly, .nx-tray, .nx-head-panel-toggle')) close();
-      if (!at.closest?.('.nx-pop, .nx-menus, .nx-head-btn')) setMenu(null);
+      if (!at.closest?.('.nx-pop, .nx-menus, .nx-head-btn, .nx-compact-more')) setMenu(null);
     };
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') {
       (menu ? menuTrigger.current : document.querySelector<HTMLButtonElement>('.nx-cat[aria-expanded="true"]'))?.focus();
@@ -170,8 +175,12 @@ export function AppShell({ id, brand, sections, current, onSelect, tools, settin
   const avatar = typeof profile?.avatar === 'string' ? <img src={profile.avatar} alt="" /> : profile?.avatar ?? profile?.name.slice(0, 1);
   const lower = [...(tools ?? []), ...(settings ? [settings] : []), ...(apps ? [apps] : [])];
   return (
-    <div className={`nx-app${wide ? ' nx-wide' : ''}${docked ? ' nx-docked' : ''}${header ? ' nx-has-header' : ''}`}>
-      <aside className={`nx-sidebar nx-tray${wide ? '' : ' nx-collapsed'}`} aria-label={`${brand.name}${brand.suffix ? ` ${brand.suffix}` : ''} sections`}>
+    <div
+      className={`nx-app jg-shell-root${wide ? ' nx-wide' : ''}${docked ? ' nx-docked' : ''}${header ? ' nx-has-header' : ''}`}
+      data-keyboard-open={viewport.isKeyboardOpen ? 'true' : 'false'}
+      data-viewport-segments={segments.mode !== 'single' ? segments.mode : undefined}
+    >
+      <aside className={`nx-sidebar nx-tray jg-glass-chrome jg-glass-chrome--sidebar${wide ? '' : ' nx-collapsed'}`} aria-label={`${brand.name}${brand.suffix ? ` ${brand.suffix}` : ''} sections`}>
         <button type="button" className="nx-brand" aria-expanded={wide} title={wide ? 'Show icons only' : 'Show section names'}
           aria-label={wide ? 'Show icons only' : 'Show section names'} onClick={widen}>
           {mark ? <span className="nx-mark" aria-hidden="true">{mark}</span> : null}
@@ -180,6 +189,18 @@ export function AppShell({ id, brand, sections, current, onSelect, tools, settin
         <nav className="nx-cats" aria-label="Sections">{sections.filter(s => !s.bottom).map(cat)}</nav>
         <span className="nx-tray-space" />
         <nav className="nx-cats nx-cats-lower" aria-label="More sections">{lower.map(single)}{sections.filter(s => s.bottom).map(cat)}</nav>
+        <button
+          type="button"
+          className="nx-cat nx-compact-more"
+          title="More sections"
+          aria-label="More sections"
+          aria-haspopup="dialog"
+          aria-expanded={menu === MORE}
+          onClick={e => { menuTrigger.current = e.currentTarget; close(); setMenu(menu === MORE ? null : MORE); }}
+        >
+          <span className="nx-icon" aria-hidden="true">⋯</span>
+          <span className="nx-label">More</span>
+        </button>
         {menus?.length ? <div className="nx-menus">{menus.map(m =>
           <button key={m.id} type="button" className="nx-cat" title={wide && !narrow ? undefined : m.label} aria-label={m.label} aria-haspopup="dialog" aria-expanded={menu === m.id}
             onClick={e => { menuTrigger.current = e.currentTarget; close(); setMenu(menu === m.id ? null : m.id); }}>
@@ -190,7 +211,7 @@ export function AppShell({ id, brand, sections, current, onSelect, tools, settin
           <span className="nx-profile-text"><b>{profile.name}</b>{profile.detail ? <span>{profile.connection ? <i className="nx-dot" data-connection={profile.connection} /> : null}{profile.detail}</span> : null}</span>
         </div> : null}
       </aside>
-      {header ? <header className="nx-header pywebview-drag-region">
+      {header ? <header className="nx-header jg-glass-chrome jg-glass-chrome--bar pywebview-drag-region">
         <span className="nx-head-title">{header.title}</span>
         {header.onNew || header.newMenu ? <button type="button" className="nx-head-btn" title={header.newLabel ?? 'New'} aria-label={header.newLabel ?? 'New'} aria-expanded={header.newMenu ? menu === NEW : undefined}
           onClick={header.newMenu ? e => { menuTrigger.current = e.currentTarget; setMenu(menu === NEW ? null : NEW); } : header.onNew}><Icon name="plus" /></button> : null}
@@ -203,12 +224,50 @@ export function AppShell({ id, brand, sections, current, onSelect, tools, settin
           aria-pressed={header.right.open} onClick={header.right.onToggle}><Icon name="sidebar-right" /></button> : null}
         </span>
       </header> : null}
-      {docked ? <aside className="nx-dock" aria-label="Section pages">{panel(sections.find(s => s.id === active), false)}</aside> : null}
-      {!docked && peek ? <div className="nx-fly" role="group" aria-label="Section pages" onMouseEnter={stay} onMouseLeave={() => { if (!narrow) peekOut(); }}>{panel(sections.find(s => s.id === peek), true)}</div> : null}
-      {menus?.filter(m => m.id === menu).map(m => <div key={m.id} className="nx-pop" role="dialog" aria-label={m.label}>{m.content(() => setMenu(null))}</div>)}
-      {header?.newMenu && menu === NEW ? <div className="nx-pop nx-pop-top" role="dialog" aria-label={header.newLabel ?? 'New'}>{header.newMenu(() => setMenu(null))}</div> : null}
-      <main className="nx-main">{children}</main>
-      {tray && header?.bottom?.open ? <section className="nx-bottom" aria-label="Bottom tray">{tray}</section> : null}
+      {docked ? <aside className="nx-dock jg-content-canvas" aria-label="Section pages">{panel(sections.find(s => s.id === active), false)}</aside> : null}
+      {!docked && peek ? <div className="nx-fly jg-glass-chrome jg-glass-chrome--sheet" role="group" aria-label="Section pages" onMouseEnter={stay} onMouseLeave={() => { if (!narrow) peekOut(); }}>{panel(sections.find(s => s.id === peek), true)}</div> : null}
+      {menus?.filter(m => m.id === menu).map(m => <div key={m.id} className="nx-pop jg-glass-chrome jg-glass-chrome--sheet" role="dialog" aria-label={m.label}>{m.content(() => setMenu(null))}</div>)}
+      {header?.newMenu && menu === NEW ? <div className="nx-pop nx-pop-top jg-glass-chrome jg-glass-chrome--sheet" role="dialog" aria-label={header.newLabel ?? 'New'}>{header.newMenu(() => setMenu(null))}</div> : null}
+      {menu === MORE ? (
+        <div className="nx-pop nx-pop-compact jg-glass-chrome jg-glass-chrome--sheet" role="dialog" aria-label="All sections and controls">
+          <div className="nx-pop-head">All sections</div>
+          {sections.filter(s => !s.bottom).slice(3).map(s => (
+            <button
+              key={s.id}
+              type="button"
+              className="nx-row"
+              aria-current={home === s.id ? 'page' : undefined}
+              onClick={() => { setMenu(null); press(s); }}
+            >
+              <Icon name={s.icon ?? s.items[0]?.icon} />
+              <span className="nx-label">{s.title}</span>
+            </button>
+          ))}
+          {menus?.length ? <span className="nx-sep" /> : null}
+          {menus?.map(m => (
+            <button
+              key={m.id}
+              type="button"
+              className="nx-row"
+              onClick={e => {
+                const more = e.currentTarget.closest('.nx-app')?.querySelector<HTMLButtonElement>('.nx-compact-more');
+                if (more) menuTrigger.current = more;
+                setMenu(m.id);
+              }}
+            >
+              <span className="nx-menu-icon"><Icon name={m.icon} /></span>
+              <span className="nx-label">{m.label}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+      <div
+        className="jg-shell-hinge"
+        aria-hidden="true"
+        data-hinge-gap={segments.isDualSegment ? String(segments.hingeGap) : undefined}
+      />
+      <main className="nx-main jg-content-canvas">{children}</main>
+      {tray && header?.bottom?.open ? <section className="nx-bottom jg-content-canvas" aria-label="Bottom tray">{tray}</section> : null}
       {status ? <footer className="nx-status" role="status">
         <i className="nx-dot" data-connection={status.connection ?? 'local'} /><span className="nx-status-name">{status.name}</span>
         <span className="nx-status-message">{status.message ?? ''}</span>

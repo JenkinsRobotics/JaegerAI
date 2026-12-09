@@ -1,10 +1,11 @@
-import { expect, test } from './audit-fixture';
+import { expect, nativeFeature, test } from './audit-fixture';
 
 for (const width of [390, 565, 1440]) {
   test(`Assignments tabs support keyboard navigation at ${width}px`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 900 });
     await page.goto('/#ai-assignments');
-    const frame = page.frameLocator('.ai-feature iframe');
+    await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+    const frame = nativeFeature(page);
     const tabs = frame.getByRole('tablist', { name: 'Work sections' });
     let current = tabs.getByRole('tab', { name: /Mission Control/ });
     const results = [];
@@ -50,7 +51,8 @@ test('work-plan controls review dependencies, recover from an approval failure, 
   });
   await page.setViewportSize({ width: 565, height: 900 });
   await page.goto('/#ai-assignments');
-  const frame = page.frameLocator('.ai-feature iframe');
+  await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+  const frame = nativeFeature(page);
   const board = frame.getByRole('region', { name: 'Work plans' });
   const retained = board.locator('details').filter({ hasText: plans[0].title });
   const dismissed = board.locator('details').filter({ hasText: plans[1].title });

@@ -1,4 +1,4 @@
-import { expect, test } from './audit-fixture';
+import { expect, nativeFeature, test } from './audit-fixture';
 
 const entry = (id: string, content: string) => ({ entry_id: id, scope: 'global', subject: 'audit', content, importance: 0.5, recall_count: 0 });
 const learn = '**/v1/memory/learning*';
@@ -34,7 +34,8 @@ test('Memory search keeps the latest result when an earlier response arrives lat
   await page.route(facts, route => route.fulfill({ json: { facts: [] } }));
   await page.setViewportSize({ width: 390, height: 900 });
   await page.goto('/#ai-memory');
-  const frame = page.frameLocator('.ai-feature iframe');
+  await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+  const frame = nativeFeature(page);
   await expect(frame.getByText(baseline.content)).toBeVisible();
   const search = frame.getByPlaceholder('Recall search...');
   try {
@@ -59,21 +60,29 @@ test('Memory keeps a rejected forget visible and removes the complete confirmed 
   const related = entry('related', 'Related fixture memory');
   let forgotten = false;
   let permitForget = false;
+  let ambiguous = false;
   await page.route(learn, route => route.fulfill({ json: { entries: forgotten ? [] : [remembered, related] } }));
   await page.route(facts, route => route.fulfill({ json: { facts: [] } }));
   await page.route('**/v1/memory/learning/retained?cascade=true', route => {
+    if (ambiguous) return route.fulfill({ json: { ok: true, removed: [] } });
     forgotten = permitForget;
     return route.fulfill({ status: forgotten ? 200 : 409, json: forgotten
       ? { ok: true, removed: [remembered.entry_id, related.entry_id] } : { error: 'Fixture memory is protected.' } });
   });
   await page.setViewportSize({ width: 565, height: 900 });
   await page.goto('/#ai-memory');
-  const frame = page.frameLocator('.ai-feature iframe');
+  await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+  const frame = nativeFeature(page);
   const forget = frame.locator('.jg-list-row').filter({ hasText: remembered.content }).getByRole('button', { name: 'Forget', exact: true });
   await forget.click();
   await expect(frame.getByRole('alert').filter({ hasText: 'Fixture memory is protected.' })).toBeVisible({ timeout: 2500 });
   await expect(frame.getByText(remembered.content)).toBeVisible();
   await expect(frame.getByText(related.content)).toBeVisible();
+  ambiguous = true;
+  await forget.click();
+  await expect(frame.getByRole('alert')).toHaveText('Gateway did not confirm that this memory was forgotten.');
+  await expect(frame.getByText(remembered.content)).toBeVisible();
+  ambiguous = false;
   permitForget = true;
   await forget.click();
   await expect(frame.getByText(remembered.content)).toHaveCount(0);
@@ -81,21 +90,23 @@ test('Memory keeps a rejected forget visible and removes the complete confirmed 
   await expect(frame.getByText('No learned memories matched')).toBeVisible();
 });
 
-test('Memory retains the fact draft after rejection and clears it after saving', async ({ page }) => {
-  let saved = false;
-  let permitSave = false;
+for (const width of [390, 565, 1440]) test(`Memory retains the fact draft until Gateway confirms saving at ${width}px`, async ({ page }) => {
   const posted: unknown[] = [];
   await page.route(learn, route => route.fulfill({ json: { entries: [] } }));
   await page.route(facts, route => {
     if (route.request().method() === 'POST') {
       posted.push(route.request().postDataJSON());
-      saved = permitSave;
-      return route.fulfill({ status: saved ? 200 : 503, json: saved ? { ok: true } : { error: 'Fixture fact could not be saved.' } });
+      if (posted.length === 1) {
+        return route.fulfill({ status: 503, json: { ok: false, error: 'Fixture fact could not be saved.' } });
+      }
+      return route.fulfill({ status: 201, json: { ok: true, key: 'audit_color', value: posted.length === 2 ? 'orange' : 'violet' } });
     }
-    return route.fulfill({ json: { facts: saved ? [{ subject: 'user', key: 'audit_color', value: 'violet' }] : [] } });
+    return route.fulfill({ json: { ok: true, facts: [] } });
   });
+  await page.setViewportSize({ width, height: 900 });
   await page.goto('/#ai-memory');
-  const frame = page.frameLocator('.ai-feature iframe');
+  await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+  const frame = nativeFeature(page);
   const key = frame.getByPlaceholder('Fact key');
   const value = frame.getByPlaceholder('Fact value');
   await key.fill(' audit_color ');
@@ -104,10 +115,14 @@ test('Memory retains the fact draft after rejection and clears it after saving',
   await expect(frame.getByRole('alert').filter({ hasText: 'Fixture fact could not be saved.' })).toBeVisible({ timeout: 2500 });
   await expect(key).toHaveValue(' audit_color ');
   await expect(value).toHaveValue(' violet ');
-  permitSave = true;
+  await frame.getByRole('button', { name: 'Remember', exact: true }).click();
+  await expect(frame.getByRole('alert')).toHaveText('Gateway did not confirm the submitted fact.');
+  await expect(key).toHaveValue(' audit_color ');
+  await expect(value).toHaveValue(' violet ');
   await frame.getByRole('button', { name: 'Remember', exact: true }).click();
   await expect(frame.getByText('violet', { exact: true })).toBeVisible();
   await expect(key).toHaveValue('');
   await expect(value).toHaveValue('');
-  expect(posted).toEqual([{ key: 'audit_color', value: 'violet' }, { key: 'audit_color', value: 'violet' }]);
+  expect(posted).toHaveLength(3);
+  for (const request of posted) expect(request).toEqual({ key: 'audit_color', value: 'violet' });
 });

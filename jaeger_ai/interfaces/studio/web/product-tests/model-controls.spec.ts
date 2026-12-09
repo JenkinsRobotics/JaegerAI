@@ -1,4 +1,4 @@
-import { expect, inventoryControls, selectAuditedOption, test } from './audit-fixture';
+import { expect, inventoryControls, nativeFeature, selectAuditedOption, test } from './audit-fixture';
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('jaeger.onboarding.dismissed', '1'));
@@ -12,7 +12,8 @@ test('Models settles after loading and refresh sends one catalogue request', asy
   });
   await page.route('**/v1/models/providers', route => route.fulfill({ json: { providers: [] } }));
   await page.goto('/#models');
-  const iframe = page.frameLocator('.ai-feature iframe');
+  await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+  const iframe = nativeFeature(page);
   const reload = iframe.getByRole('button', { name: 'Refresh models' });
   await expect.poll(() => reads).toBeGreaterThan(0);
   await expect(reload).toBeVisible();
@@ -32,7 +33,8 @@ test('Models settles after loading and refresh sends one catalogue request', asy
 test('model sections support keyboard navigation and expose the active panel', async ({ page }) => {
   await page.setViewportSize({ width: 565, height: 900 });
   await page.goto('/#models');
-  const iframe = page.frameLocator('.ai-feature iframe');
+  await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+  const iframe = nativeFeature(page);
   const tabs = iframe.getByRole('tablist', { name: 'Models sections' });
   const overview = tabs.getByRole('tab', { name: 'Overview' });
   await expect(overview).toBeVisible();
@@ -81,7 +83,8 @@ test('model comparison and private routing render synthetic Gateway results', as
     } });
   });
   await page.goto('/#ai-models');
-  const iframe = page.frameLocator('.ai-feature iframe');
+  await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+  const iframe = nativeFeature(page);
   await iframe.getByRole('tab', { name: 'Compare', exact: true }).click();
   const prompt = iframe.getByPlaceholder('Write a prompt to compare…');
   const compare = iframe.getByRole('button', { name: 'Compare', exact: true });
@@ -132,7 +135,8 @@ for (const route of ['models', 'ai-models', 'ai-models-settings']) for (const wi
     });
     await page.setViewportSize({ width, height: 900 });
     await page.goto(`/#${route}`);
-    const frame = page.frameLocator('.ai-feature iframe');
+    await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+    const frame = nativeFeature(page);
     const panel = (name: string) => frame.getByRole('tabpanel', { name, exact: true });
     const firstRow = frame.locator('.jg-mh-grouped-row').filter({ hasText: first.name });
     const endpoint = frame.getByLabel('Endpoint URL (Optional)');
@@ -184,7 +188,8 @@ test('disconnecting a provider leaves an unrelated endpoint draft alone', async 
     return route.fulfill({ json: { ok: true } });
   });
   await page.goto('/#models');
-  const frame = page.frameLocator('.ai-feature iframe');
+  await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+  const frame = nativeFeature(page);
   await frame.getByRole('tab', { name: 'Connections' }).click();
   const first = frame.locator('.jg-mh-grouped-row').filter({ hasText: providers[0].name });
   const second = frame.locator('.jg-mh-grouped-row').filter({ hasText: providers[1].name });
@@ -227,7 +232,8 @@ for (const route of ['models', 'ai-models', 'ai-models-settings']) for (const wi
     });
     await page.setViewportSize({ width, height: 900 });
     await page.goto(`/#${route}`);
-    const frame = page.frameLocator('.ai-feature iframe');
+    await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+    const frame = nativeFeature(page);
     await frame.getByRole('tab', { name: 'Library' }).click();
     const panel = frame.getByRole('tabpanel', { name: 'Library' });
     const model = panel.locator('.jg-mh-store-card').filter({ hasText: catalogEntry.label });

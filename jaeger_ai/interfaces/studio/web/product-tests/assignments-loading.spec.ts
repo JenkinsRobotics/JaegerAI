@@ -1,4 +1,4 @@
-import { expect, test } from './audit-fixture';
+import { expect, nativeFeature, test } from './audit-fixture';
 
 for (const width of [390, 565, 1440]) {
   test(`Assignments loads, polls and retries independently when a Gateway read stalls at ${width}px`, async ({ page }) => {
@@ -33,7 +33,8 @@ for (const width of [390, 565, 1440]) {
     ] } }));
 
     await page.goto('/#ai-assignments');
-    const frame = page.frameLocator('.ai-feature iframe');
+    await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+    const frame = nativeFeature(page);
     const title = frame.getByRole('heading', { name: 'Fixture goal loaded' });
     const metrics = frame.getByRole('region', { name: 'Live autonomy metrics' });
     try {
@@ -88,7 +89,8 @@ test('Refreshing Assignments discards a superseded response and keeps healthy co
     : route.fulfill({ status: 503, json: { ok: false, error: 'Fixture metrics unavailable' } }));
 
   await page.goto('/#ai-assignments');
-  const frame = page.frameLocator('.ai-feature iframe');
+  await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+  const frame = nativeFeature(page);
   const notice = frame.getByRole('status').filter({ hasText: 'Resource metrics unavailable' });
   try {
     await expect(notice).toBeVisible();

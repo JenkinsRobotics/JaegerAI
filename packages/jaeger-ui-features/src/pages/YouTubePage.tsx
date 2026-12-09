@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type Dispatch, type SetStateAction } from "react";
 import { CheckCircle2, Clapperboard, Download, Plus } from "lucide-react";
 import { EmptyState, PageHeader, SectionCard, StatGrid, StatusBadge } from "./WorkspaceChrome";
 
@@ -18,10 +18,11 @@ export function YouTubePage({
 }: {
   baseUrl: string;
   episodes: YouTubeEpisode[];
-  onEpisodesChange: (next: YouTubeEpisode[]) => void;
+  onEpisodesChange: Dispatch<SetStateAction<YouTubeEpisode[]>>;
 }) {
   const [newEpTitle, setNewEpTitle] = useState("");
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
 
   const reloadEpisodes = async () => {
     const r = await fetch(`${baseUrl}/v1/youtube/episodes`);
@@ -60,18 +61,27 @@ export function YouTubePage({
           className="jg-inline-form"
           onSubmit={async (e) => {
             e.preventDefault();
-            if (!newEpTitle.trim() || busy) return;
+            const title = newEpTitle.trim();
+            if (!title || busy) return;
             setBusy(true);
+            setError("");
             try {
-              const r = await fetch(`${baseUrl}/v1/youtube/episodes`, {
+              const response = await fetch(`${baseUrl}/v1/youtube/episodes`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ title: newEpTitle.trim(), target_duration_s: 480 }),
+                body: JSON.stringify({ title, target_duration_s: 480 }),
               });
-              if (r.ok) {
-                setNewEpTitle("");
-                await reloadEpisodes();
+              const data = await response.json().catch(() => null) as { ok?: boolean; error?: string; episode?: YouTubeEpisode } | null;
+              if (!response.ok || data?.ok === false) throw new Error(data?.error || "Could not create the episode.");
+              const episode = data?.episode;
+              if (data?.ok !== true || typeof episode?.episode_id !== "string" || !episode.episode_id ||
+                  episode.title !== title || typeof episode.stage !== "string") {
+                throw new Error("Gateway did not confirm the submitted episode.");
               }
+              onEpisodesChange(current => [episode, ...current.filter(item => item.episode_id !== episode.episode_id)]);
+              setNewEpTitle(current => current === newEpTitle ? "" : current);
+            } catch (failure) {
+              setError(failure instanceof Error ? failure.message : "Could not create the episode.");
             } finally {
               setBusy(false);
             }
@@ -88,6 +98,7 @@ export function YouTubePage({
             <span>+ Create Episode</span>
           </button>
         </form>
+        {error && <p role="alert">{error}</p>}
 
         {episodes.length === 0 ? (
           <EmptyState

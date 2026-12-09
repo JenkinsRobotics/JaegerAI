@@ -38,6 +38,26 @@ export function createInitialSessionState(sessionId: string): SessionStreamState
   };
 }
 
+export function deriveClientKey(
+  message: Pick<ChatMessage, "id" | "clientKey" | "role" | "request_id" | "record_id">,
+): string {
+  if (message.clientKey) return message.clientKey;
+  if (message.role === "user") {
+    if (message.request_id) return `cli_${message.request_id}`;
+    if (message.id) return message.id.startsWith("cli_") || message.id.startsWith("steer_") ? message.id : `cli_${message.id}`;
+  }
+  if (message.role === "assistant") {
+    if (message.request_id) return `asst_${message.request_id}`;
+    if (message.record_id !== undefined) return `hist_${message.record_id}`;
+  }
+  return message.id || `msg_${Date.now()}`;
+}
+
+export function withImmutableClientKey(next: ChatMessage, previous?: ChatMessage): ChatMessage {
+  const clientKey = previous?.clientKey ?? next.clientKey ?? deriveClientKey(next);
+  return next.clientKey === clientKey ? next : { ...next, clientKey };
+}
+
 function finishStreamingThinking(parts: MessagePart[]): MessagePart[] {
   let changed = false;
   const next = parts.map((part) => {
@@ -48,6 +68,53 @@ function finishStreamingThinking(parts: MessagePart[]): MessagePart[] {
     return part;
   });
   return changed ? next : parts;
+}
+
+function reconcileFinalAssistantText(
+  finalContent: string,
+  parts: MessagePart[],
+): { content: string; parts: MessagePart[] } {
+  const textIndices: number[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    if (parts[i]!.type === "text") textIndices.push(i);
+  }
+  if (textIndices.length === 0) {
+    return {
+      content: finalContent,
+      parts: [...parts, { type: "text", text: finalContent }],
+    };
+  }
+  if (textIndices.length === 1) {
+    const idx = textIndices[0]!;
+    const nextParts = parts.slice();
+    nextParts[idx] = { type: "text", text: finalContent };
+    return { content: finalContent, parts: nextParts };
+  }
+  const lastTextIdx = textIndices[textIndices.length - 1]!;
+  let prefixText = "";
+  for (let i = 0; i < textIndices.length - 1; i++) {
+    const part = parts[textIndices[i]!]!;
+    if (part.type === "text") prefixText += part.text;
+  }
+  if (prefixText && finalContent.startsWith(prefixText)) {
+    const suffix = finalContent.slice(prefixText.length);
+    const nextParts = parts.slice();
+    if (suffix) {
+      nextParts[lastTextIdx] = { type: "text", text: suffix };
+    } else {
+      nextParts.splice(lastTextIdx, 1);
+    }
+    return { content: finalContent, parts: nextParts };
+  }
+  const nextParts: MessagePart[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    if (parts[i]!.type !== "text") {
+      nextParts.push(parts[i]!);
+    } else if (i === lastTextIdx) {
+      nextParts.push({ type: "text", text: finalContent });
+    }
+  }
+  return { content: finalContent, parts: nextParts };
 }
 
 function lastForegroundIndex(messages: ChatMessage[]): number {
@@ -66,9 +133,17 @@ function ensureStreamingAssistant(
   const index = requestId
     ? copy.findIndex((message) => message.role === "assistant" && message.request_id === requestId)
     : lastForegroundIndex(copy);
-  if (index >= 0 && copy[index].role === "assistant") return { messages: copy, index };
+  if (index >= 0 && copy[index].role === "assistant") {
+    const existing = copy[index]!;
+    if (!existing.clientKey) {
+      copy[index] = withImmutableClientKey(existing);
+    }
+    return { messages: copy, index };
+  }
+  const id = requestId ? `asst_${requestId}` : `asst_${Date.now()}_${copy.length}`;
   const created: ChatMessage = {
-    id: requestId ? `asst_${requestId}` : `asst_${Date.now()}_${copy.length}`,
+    id,
+    clientKey: id,
     session_id: sessionId,
     role: "assistant",
     content: "",
@@ -97,18 +172,33 @@ export function reduceSessionEvent(
       const recordId = typeof p.message_id === "number" ? p.message_id : undefined;
       const prompt = typeof p.prompt === "string" ? p.prompt : "";
       let messages = state.messages;
-      if (existing && recordId !== undefined && existing.record_id === undefined) {
-        messages = messages.map((message) => message === existing ? { ...message, record_id: recordId } : message);
-      } else if (requestId && prompt && !existing) messages = [...messages, {
-        id: `opt_${requestId}`,
-        session_id: state.sessionId,
-        role: "user",
-        content: prompt,
-        parts: [{ type: "text", text: prompt }],
-        created_at: typeof p.created_at === "number" ? p.created_at : Date.now() / 1000,
-        request_id: requestId,
-        record_id: recordId,
-      }];
+      if (existing) {
+        if ((recordId !== undefined && existing.record_id === undefined) || !existing.clientKey) {
+          messages = messages.map((message) =>
+            message === existing
+              ? withImmutableClientKey(
+                  { ...message, record_id: recordId ?? message.record_id },
+                  existing,
+                )
+              : message,
+          );
+        }
+      } else if (requestId && prompt) {
+        messages = [
+          ...messages,
+          {
+            id: `opt_${requestId}`,
+            clientKey: `cli_${requestId}`,
+            session_id: state.sessionId,
+            role: "user",
+            content: prompt,
+            parts: [{ type: "text", text: prompt }],
+            created_at: typeof p.created_at === "number" ? p.created_at : Date.now() / 1000,
+            request_id: requestId,
+            record_id: recordId,
+          },
+        ];
+      }
       const nextQueue = parseQueueItems(p.queue)
         ?? (state.queuedPrompts ?? []).filter((item) => item.request_id !== requestId);
       return { ...state, status: "running", lastSeq: nextSeq, lastError: null, messages, queuedPrompts: nextQueue };
@@ -135,6 +225,7 @@ export function reduceSessionEvent(
             ...state.messages,
             {
               id: msgId,
+              clientKey: msgId,
               session_id: state.sessionId,
               role: "user" as const,
               content: prompt,
@@ -251,7 +342,7 @@ export function reduceSessionEvent(
         return { ...state, lastSeq: nextSeq };
       }
       return { ...state, lastSeq: nextSeq, messages: [...state.messages, {
-        id: `hist_${recordId}`, session_id: state.sessionId, role: "assistant", content,
+        id: `hist_${recordId}`, clientKey: `hist_${recordId}`, session_id: state.sessionId, role: "assistant", content,
         parts: [{ type: "text", text: content }], record_id: recordId, background: true,
         created_at: typeof p.created_at === "number" ? p.created_at : Date.now() / 1000,
       }] };
@@ -266,18 +357,19 @@ export function reduceSessionEvent(
       if (content || (existingIdx >= 0 && messages[existingIdx].role === "assistant")) {
         const assistant = ensureStreamingAssistant(messages, state.sessionId, requestId);
         messages = assistant.messages;
-        const target = messages[assistant.index];
+        const target = messages[assistant.index]!;
         let parts = finishStreamingThinking(target.parts).map((part) =>
           part.type === "tool" && part.status === "running"
             ? { ...part, status: "completed" as const }
             : part,
         );
         let nextContent = target.content;
-        if (content && !target.content.trimEnd().endsWith(content.trimEnd())) {
-          nextContent = target.content ? `${target.content}\n\n${content}` : content;
-          parts = [...parts, { type: "text", text: content }];
+        if (content) {
+          const reconciled = reconcileFinalAssistantText(content, parts);
+          nextContent = reconciled.content;
+          parts = reconciled.parts;
         }
-        messages[assistant.index] = { ...target, content: nextContent, parts };
+        messages[assistant.index] = withImmutableClientKey({ ...target, content: nextContent, parts }, target);
       }
       const nextQueue = parseQueueItems(p.queue) ?? state.queuedPrompts ?? [];
       const queueRemaining = typeof p.queue_remaining === "number" ? p.queue_remaining : nextQueue.length;
@@ -290,21 +382,54 @@ export function reduceSessionEvent(
       };
     }
 
+    case "run.cancelled": {
+      let messages = state.messages;
+      const existingIdx = requestId
+        ? messages.findIndex((message) => message.role === "assistant" && message.request_id === requestId)
+        : lastForegroundIndex(messages);
+      if (existingIdx >= 0 && messages[existingIdx]!.role === "assistant") {
+        messages = messages.slice();
+        const target = messages[existingIdx]!;
+        const parts: MessagePart[] = finishStreamingThinking(target.parts).map((part) =>
+          part.type === "tool" && part.status === "running"
+            ? { ...part, status: "failed", error: "Cancelled before completion." }
+            : part,
+        );
+        messages[existingIdx] = withImmutableClientKey({ ...target, parts }, target);
+      }
+      const nextQueue = parseQueueItems(p.queue) ?? state.queuedPrompts ?? [];
+      const queueRemaining = typeof p.queue_remaining === "number" ? p.queue_remaining : nextQueue.length;
+      return {
+        ...state,
+        status: queueRemaining > 0 ? "queued" : "cancelled",
+        lastSeq: nextSeq,
+        messages,
+        queuedPrompts: nextQueue,
+      };
+    }
+
     case "run.failed": {
       const error = String(p.error ?? "Run failed");
       const content = String(p.content ?? error);
       const { messages, index } = ensureStreamingAssistant(state.messages, state.sessionId, requestId);
-      const target = messages[index];
+      const target = messages[index]!;
       const parts: MessagePart[] = finishStreamingThinking(target.parts).map((part) =>
         part.type === "tool" && part.status === "running"
           ? { ...part, status: "failed", error: "Interrupted before a result was confirmed." }
           : part,
       );
-      messages[index] = {
+      const alreadyHasFailure = Boolean(content && target.content.trimEnd().endsWith(content.trimEnd()));
+      const nextContent = alreadyHasFailure
+        ? target.content
+        : target.content
+          ? `${target.content}\n\n${content}`
+          : content;
+      const nextParts = alreadyHasFailure || !content ? parts : [...parts, { type: "text" as const, text: content }];
+      messages[index] = withImmutableClientKey({
         ...target,
-        content: target.content ? `${target.content}\n\n${content}` : content,
-        parts: [...parts, { type: "text", text: content }],
-      };
+        content: nextContent,
+        parts: nextParts,
+      }, target);
       const nextQueue = parseQueueItems(p.queue) ?? state.queuedPrompts ?? [];
       const queueRemaining = typeof p.queue_remaining === "number" ? p.queue_remaining : nextQueue.length;
       return {

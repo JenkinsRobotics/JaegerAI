@@ -2,19 +2,39 @@ import { expect, test as browserTest, type Frame, type Locator, type Page } from
 
 export { expect };
 
+export function nativeFeature(page: Page): Locator {
+  return page.locator('.ai-feature.ai-feature-native > div').filter({ visible: true }).first();
+}
+
 export async function openSettings(page: Page, route: string, width: number, category: string) {
   await page.setViewportSize({ width, height: 900 });
   await page.addInitScript(() => localStorage.setItem('jaeger.onboarding.dismissed', '1'));
   await page.goto(`/#${route}`);
-  const frame = page.frameLocator('.ai-feature iframe');
-  const nav = frame.getByRole('navigation', { name: 'Settings categories' });
+  await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+  const feature = nativeFeature(page);
+  const nav = feature.getByRole('navigation', { name: 'Settings categories' });
   const menu = nav.locator('.jg-category-toggle');
   await expect(nav).toBeVisible();
   if (await menu.isVisible() && await menu.getAttribute('aria-expanded') !== 'true') await menu.click();
-  await nav.getByRole('button', { name: category, exact: true }).click();
-  const panel = frame.getByRole('region', { name: category, exact: true });
+  await nav.getByRole('button', { name: category, exact: true }).and(nav.locator(':not(.jg-category-toggle)')).click();
+  const panel = feature.getByRole('region', { name: category, exact: true });
   await expect(panel).toBeVisible();
   return panel;
+}
+
+export async function openShellMenu(page: Page, label: string): Promise<Locator> {
+  await page.locator('.nx-tray').waitFor({ state: 'visible' });
+  const more = page.getByRole('button', { name: 'More sections', exact: true });
+  if (await more.isVisible()) {
+    await more.click();
+    const sheet = page.getByRole('dialog', { name: 'All sections and controls', exact: true });
+    await expect(sheet).toBeVisible();
+    await sheet.getByRole('button', { name: label, exact: true }).click();
+    return more;
+  }
+  const btn = page.getByRole('button', { name: label, exact: true }).first();
+  await btn.click();
+  return btn;
 }
 
 export async function selectAuditedOption(control: Locator, option: string) {
@@ -45,6 +65,7 @@ export async function inventoryControls(scope: Frame | Locator, skipTrigger = fa
       const historyTitle = element.matches('.history-row[draggable]') ? element.querySelector('.history-open[title]')?.getAttribute('title')
         : element.matches('.history-group .history-open[title]') ? element.title : null;
       const label = [element.getAttribute('aria-label'), namedBy, wrappingLabel?.textContent, historyTitle,
+        element.matches('.workspace-file-name[title="outputs/workspace-audit-report.txt"]') ? element.title : '',
         element.innerText, element.textContent, element.title, element.getAttribute('placeholder')]
         .find(candidate => candidate?.trim()) ?? '';
       const rect = element.getBoundingClientRect();
@@ -117,6 +138,7 @@ export const test = browserTest.extend<{ controlAudit: void }>({
           : control.matches('.history-group .history-open[title]') ? control.title : null;
         const label = [
           control.getAttribute('aria-label'), labelled, wrappingLabel?.textContent, historyTitle,
+          control.matches('.workspace-file-name[title="outputs/workspace-audit-report.txt"]') ? control.title : '',
           control.localName === 'textarea' || control.isContentEditable ? '' : control.innerText,
           control.title, control.getAttribute('placeholder'),
         ].find(value => value?.trim()) ?? '';

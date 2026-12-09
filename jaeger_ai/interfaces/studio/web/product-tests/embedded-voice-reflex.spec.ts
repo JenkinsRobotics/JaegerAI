@@ -1,4 +1,4 @@
-import { expect, inventoryControls, openSettings, selectAuditedOption, test } from './audit-fixture';
+import { expect, inventoryControls, nativeFeature, openSettings, selectAuditedOption, test } from './audit-fixture';
 
 for (const route of ['ai-settings', 'ai-settings-settings']) for (const width of [390, 565, 1440]) {
   test(`Voice and Droid settings preserve preferences and require confirmed camera state on ${route} at ${width}px`, async ({ page }, info) => {
@@ -138,7 +138,8 @@ for (const route of ['ai-settings', 'ai-settings-settings']) for (const width of
     await expect(autoPark).toHaveAttribute('aria-checked', 'false');
     await expect(seconds).toHaveValue('300');
     await page.goto('/#ai-droid');
-    const live = page.frameLocator('.ai-feature iframe');
+    await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+    const live = nativeFeature(page);
     const droidPanel = live.locator('.jg-droid-panel');
     const startVoice = live.getByRole('button', { name: 'Start Droid Conversation' });
     await expect(droidPanel).toBeVisible();

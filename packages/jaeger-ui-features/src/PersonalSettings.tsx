@@ -137,7 +137,7 @@ export function GeneralSettings({ children }: { children?: ReactNode }) {
   );
 }
 
-export function NotificationSettings({ baseUrl }: { baseUrl: string }) {
+export function NotificationSettings({ baseUrl, onManageTasks }: { baseUrl: string; onManageTasks?: () => void }) {
   const [adapters, setAdapters] = useState<string[] | null>(null);
 
   return (
@@ -146,7 +146,7 @@ export function NotificationSettings({ baseUrl }: { baseUrl: string }) {
         <h1>Notifications &amp; Channels</h1>
         <p>Live Gateway email delivery and external messaging channels (Telegram, Discord, Slack, iMessage).</p>
       </header>
-      <EmailDelivery baseUrl={baseUrl} onAdaptersChange={setAdapters} />
+      <EmailDelivery baseUrl={baseUrl} onAdaptersChange={setAdapters} onManageTasks={onManageTasks} />
       <Card
         title="Connected Messaging Channels"
         description="Managed by the Gateway ChannelHub. Configure new tokens via ./jaeger channels setup."

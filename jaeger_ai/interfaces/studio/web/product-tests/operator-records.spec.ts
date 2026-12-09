@@ -1,13 +1,13 @@
 import { expect, test } from './audit-fixture';
 
-test('saved facts can be searched, edited and forgotten in the temporary Gateway', async ({ page }) => {
-  await page.setViewportSize({ width: 565, height: 900 });
+for (const width of [390, 565, 1440]) test(`saved facts can be searched, edited and forgotten at ${width}px in the temporary Gateway`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 900 });
   await page.goto('/#memory');
   const key = page.getByRole('textbox', { name: 'Key', exact: true });
   const value = page.getByRole('textbox', { name: 'Value', exact: true });
   const save = page.getByRole('button', { name: 'Save fact' });
   const filter = page.getByRole('searchbox', { name: 'Filter items' });
-  const name = 'ui_audit_fact';
+  const name = `ui_audit_fact_${width}`;
   const row = page.locator('.list-row').filter({ hasText: name });
   await expect(save).toBeDisabled();
   await key.fill(name);
@@ -33,7 +33,7 @@ test('saved facts can be searched, edited and forgotten in the temporary Gateway
   expect(await response.json()).not.toHaveProperty(name);
 });
 
-test('Diagnostics handles a busy selfcheck, a failed request and a clean retry', async ({ page }) => {
+for (const width of [390, 565, 1440]) test(`Diagnostics handles a busy selfcheck, a failed request and a clean retry at ${width}px`, async ({ page }) => {
   let run = 0;
   let finish!: () => void;
   const first = new Promise<void>(resolve => { finish = resolve; });
@@ -46,7 +46,7 @@ test('Diagnostics handles a busy selfcheck, a failed request and a clean retry',
     const ok = run === 3;
     return route.fulfill({ json: { ok, checks: [{ name: 'Fixture adapter', ok, detail: ok ? 'Adapter ready.' : 'Adapter unavailable.', count: 1 }] } });
   });
-  await page.setViewportSize({ width: 390, height: 900 });
+  await page.setViewportSize({ width, height: 900 });
   await page.goto('/#diagnostics');
   const start = page.getByRole('button', { name: 'Run selfcheck' });
   await start.click();

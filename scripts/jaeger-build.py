@@ -51,18 +51,31 @@ def _run(cmd: list[str], *, cwd: Path, timeout: float = 180.0) -> dict[str, Any]
 
 
 def build_ui(*, skip_tests: bool = False) -> dict[str, Any]:
-    """Build Nexus UI -> workspace-bundle -> mainscreen in strict non-clobbering order."""
+    """Verify & build unified Studio SPA, standalone @jaeger/ui-*, and Nexus compat mount."""
     nexus_web = REPO_ROOT / "jaeger_ai" / "interfaces" / "nexus" / "web"
     studio_ui = REPO_ROOT / "jaeger_ai" / "interfaces" / "ui"
+    studio_web = REPO_ROOT / "jaeger_ai" / "interfaces" / "studio" / "web"
+    py = str(VENV_PY if VENV_PY.is_file() else Path(sys.executable))
     steps: list[dict[str, Any]] = []
 
-    plan: list[tuple[str, list[str], Path]] = []
+    plan: list[tuple[str, list[str], Path]] = [
+        ("studio_typecheck", ["npm", "run", "typecheck"], studio_web),
+    ]
     if not skip_tests:
-        plan.append(("nexus_tests", ["npm", "test"], nexus_web))
+        plan.append(("studio_tests", ["npm", "test"], studio_web))
     plan.extend([
-        ("nexus_build", ["npm", "run", "build"], nexus_web),
+        ("studio_vite_build", ["npm", "run", "build"], studio_web),
+        (
+            "studio_bundle",
+            [py, "-B", "-c", "from jaeger_ai.interfaces.studio.build import build; build()"],
+            REPO_ROOT,
+        ),
         ("theme_literals", ["node", "scripts/check-theme-literals.mjs"], studio_ui),
-        ("studio_tsc", ["npx", "tsc", "--noEmit"], studio_ui),
+        ("ui_typecheck", ["npm", "run", "typecheck"], studio_ui),
+    ])
+    if not skip_tests:
+        plan.append(("ui_tests", ["npm", "test"], studio_ui))
+    plan.extend([
         (
             "workspace_bundle",
             [
@@ -96,17 +109,11 @@ def build_ui(*, skip_tests: bool = False) -> dict[str, Any]:
             ["node", str(studio_ui / "scripts" / "check-no-mock.mjs")],
             MAINSCREEN_DIST.parent,
         ),
-        (
-            "studio_bundle",
-            [
-                str(VENV_PY if VENV_PY.is_file() else Path(sys.executable)),
-                "-B",
-                "-c",
-                "from jaeger_ai.interfaces.studio.build import build; build()",
-            ],
-            REPO_ROOT,
-        ),
+        ("nexus_typecheck", ["./node_modules/.bin/tsc", "--noEmit"], nexus_web),
     ])
+    if not skip_tests:
+        plan.append(("nexus_tests", ["npm", "test"], nexus_web))
+    plan.append(("nexus_build", ["npm", "run", "build"], nexus_web))
 
     for name, cmd, cwd in plan:
         res = _run(cmd, cwd=cwd)
@@ -181,8 +188,8 @@ def build_mac_app() -> dict[str, Any]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Unified JaegerAI self-builder (ui | backend | mac-app | all)")
-    parser.add_argument("target", nargs="?", default="all", choices=["ui", "backend", "mac-app", "all"])
+    parser = argparse.ArgumentParser(description="Unified JaegerAI self-builder (ui | frontend | backend | mac-app | all)")
+    parser.add_argument("target", nargs="?", default="all", choices=["ui", "frontend", "backend", "mac-app", "all"])
     parser.add_argument("--full", action="store_true", help="Run full backend pytest suite instead of fast core suite.")
     parser.add_argument("--skip-tests", action="store_true", help="Skip npm tests during UI build.")
     parser.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON summary.")
@@ -194,7 +201,7 @@ def main() -> int:
         r = build_backend(full=args.full)
         results.append(r)
         ok = ok and r["ok"]
-    if ok and args.target in ("ui", "all"):
+    if ok and args.target in ("ui", "frontend", "all"):
         r = build_ui(skip_tests=args.skip_tests)
         results.append(r)
         ok = ok and r["ok"]

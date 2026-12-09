@@ -1,4 +1,4 @@
-import { expect, inventoryControls, selectAuditedOption, test } from './audit-fixture';
+import { expect, inventoryControls, nativeFeature, selectAuditedOption, test } from './audit-fixture';
 
 test('Jobs & Review captures a task, imports a synthetic list, saves a review and records valid focus', async ({ page }) => {
   const item = { kind: 'capture', source_id: '', title: '', state: 'inbox', area: '', need: '', next_action: '',
@@ -31,7 +31,8 @@ test('Jobs & Review captures a task, imports a synthetic list, saves a review an
   });
   await page.setViewportSize({ width: 565, height: 900 });
   await page.goto('/#ai-assignments');
-  const frame = page.frameLocator('.ai-feature iframe');
+  await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+  const frame = nativeFeature(page);
   await frame.getByRole('tab', { name: /Jobs & Review/ }).click();
   const review = frame.getByRole('region', { name: 'Life and work', exact: true });
   const capture = review.getByRole('button', { name: 'Capture', exact: true });
@@ -106,7 +107,8 @@ for (const target of ['helpers', 'ai-assignments']) for (const width of [390, 56
     await composer.fill('Keep this unsent conversation draft');
     await expect(composer).toHaveValue('Keep this unsent conversation draft');
     await page.goto('/#' + target);
-    const frame = page.frameLocator('.ai-feature iframe');
+    await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+    const frame = nativeFeature(page);
     await frame.getByRole('tab', { name: 'Jobs & Review' }).click();
     const review = frame.getByRole('region', { name: 'Life and work', exact: true });
     const weekly = review.getByRole('button', { name: 'Weekly review', exact: true });

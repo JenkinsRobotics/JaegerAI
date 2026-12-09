@@ -1,4 +1,4 @@
-import { expect, inventoryControls, test } from './audit-fixture';
+import { expect, inventoryControls, nativeFeature, test } from './audit-fixture';
 
 for (const width of [390, 565, 1440]) {
   test(`embedded Droid Emergency Stop works during a pending wake at ${width}px`, async ({ page }, info) => {
@@ -27,7 +27,8 @@ for (const width of [390, 565, 1440]) {
     });
 
     await page.goto('/#ai-droid');
-    const droid = page.frameLocator('.ai-feature iframe');
+    await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+    const droid = nativeFeature(page);
     const panel = droid.locator('.jg-droid-panel');
     const frame = await panel.evaluate(() => location.pathname + location.search);
     const wake = droid.getByRole('button', { name: 'Wake Droid', exact: true });

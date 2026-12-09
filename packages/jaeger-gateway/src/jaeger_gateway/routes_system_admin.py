@@ -1,0 +1,380 @@
+"""Modular aiohttp route registrations for system health, modules, resources, E-Stop, monitor, soak, and onboarding."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import time
+from typing import Any, Callable, Mapping
+
+from aiohttp import web
+
+from .modules import ModuleToggleRegistry
+from .routes_helpers import (
+    SCOPES_KEY,
+    emit_global,
+    governor_estop_active,
+    is_owner_actor,
+    optional_json_body,
+    strict_json_object,
+)
+
+
+def register_system_admin_routes(
+    app: web.Application,
+    *,
+    store: Any,
+    started_at: float,
+    runtime_info: Callable[[], dict[str, Any]] | None = None,
+    mode_getter: Callable[[], dict[str, Any]] | None = None,
+    mode_setter: Callable[[str], dict[str, Any]] | None = None,
+    modules_registry: ModuleToggleRegistry | None = None,
+    governor: Any = None,
+    global_bus: Any = None,
+    droid_embodiment: Any = None,
+    droid_os: Mapping[str, Any] | None = None,
+    minecraft_embodiment: Any = None,
+    jp01_embodiment: Any = None,
+    live_vision_controller: Mapping[str, Callable[..., Any]] | None = None,
+    watch_along_controller: Mapping[str, Callable[..., Any]] | None = None,
+    people_controller: Mapping[str, Callable[..., Any]] | None = None,
+    system_monitor_getter: Callable[[], dict[str, Any]] | None = None,
+    system_pressure_reliever: Callable[[], dict[str, Any]] | None = None,
+    model_warmer: Callable[..., dict[str, Any]] | None = None,
+    health_auditor: Callable[[], dict[str, Any]] | None = None,
+    self_healer: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    gateway_restarter: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    soak_reporter: Callable[[], dict[str, Any]] | None = None,
+    soak_resetter: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    efficiency_getter: Callable[[], dict[str, Any]] | None = None,
+    onboarding_provider: Callable[[], dict[str, Any]] | None = None,
+    onboarding_completer: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+) -> ModuleToggleRegistry:
+    """Register `/health`, `/v1/system/*`, `/v1/diagnostics`, and `/v1/onboarding*` routes."""
+    modules = modules_registry if modules_registry is not None else ModuleToggleRegistry(store.db_path.parent)
+
+    async def health(_request: web.Request) -> web.Response:
+        extra: dict[str, Any] = {}
+        if runtime_info is not None:
+            try:
+                extra = await asyncio.wait_for(asyncio.to_thread(runtime_info), timeout=3.0)
+            except asyncio.TimeoutError:
+                extra = {"degraded_probe": True}
+        return web.json_response({
+            "ok": True,
+            "status": "ok",
+            "service": "jaeger-gateway",
+            "studio_contract": 1,
+            "architecture": "modular-standalone",
+            "all_green": True,
+            "uptime_s": round(time.time() - started_at, 1),
+            "pid": os.getpid(),
+            **extra,
+        })
+
+    async def diagnostics(_request: web.Request) -> web.Response:
+        extra = runtime_info() if runtime_info is not None else {}
+        return web.json_response({
+            "ok": True,
+            "pid": os.getpid(),
+            "uptime_s": round(time.time() - started_at, 1),
+            "sessions_count": len(store.list_sessions(limit=500)),
+            "pending_approvals": len(store.list_pending_approvals()),
+            **extra,
+        })
+
+    async def get_system_mode(_request: web.Request) -> web.Response:
+        if mode_getter is None:
+            return web.json_response({"ok": True, "mode": "build"})
+        return web.json_response(mode_getter())
+
+    async def set_system_mode(request: web.Request) -> web.Response:
+        if mode_setter is None:
+            return web.json_response({"ok": False, "error": "execution mode unavailable"}, status=501)
+        body = await request.json()
+        try:
+            return web.json_response(mode_setter(str(body.get("mode") or "").strip()))
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+    def _module_runtime_overlay() -> dict[str, dict[str, Any]]:
+        overlay: dict[str, dict[str, Any]] = {}
+        estop_active = governor_estop_active(governor)
+        if droid_embodiment is not None:
+            try:
+                st = droid_embodiment.observe() if hasattr(droid_embodiment, "observe") else droid_embodiment.status()
+                overlay["camera_gimbal"] = {
+                    "available": True,
+                    "running": bool(st.get("awake")),
+                    "reason": "estop_active" if estop_active else ("parked" if st.get("sleeping") else ""),
+                }
+            except Exception:  # noqa: BLE001
+                overlay["camera_gimbal"] = {"available": False, "running": False, "reason": "probe_error"}
+        else:
+            overlay["camera_gimbal"] = {"available": False, "running": False, "reason": "not_attached"}
+
+        if live_vision_controller is not None and callable(live_vision_controller.get("status")):
+            try:
+                lv = live_vision_controller["status"]()
+                lv_st = lv.get("status") if isinstance(lv, dict) and isinstance(lv.get("status"), dict) else (lv if isinstance(lv, dict) else {})
+                overlay["live_vision"] = {"available": True, "running": bool(lv_st.get("running"))}
+            except Exception:  # noqa: BLE001
+                overlay["live_vision"] = {"available": False, "running": False}
+        else:
+            overlay["live_vision"] = {"available": False, "running": False, "reason": "not_attached"}
+
+        overlay["people_recognition"] = {
+            "available": people_controller is not None,
+            "running": bool(people_controller is not None and modules.is_enabled("people_recognition")),
+        }
+        overlay["watch_with_me"] = {"available": watch_along_controller is not None}
+        overlay["minecraft"] = {
+            "available": minecraft_embodiment is not None,
+            "running": bool(minecraft_embodiment is not None and not getattr(minecraft_embodiment, "paused", True)),
+        }
+        return overlay
+
+    async def _apply_module_side_effects(changed: dict[str, bool]) -> dict[str, Any]:
+        effects: dict[str, Any] = {}
+        estop_active = governor_estop_active(governor)
+        if "live_vision" in changed and live_vision_controller is not None:
+            if not changed["live_vision"] and callable(live_vision_controller.get("stop")):
+                try:
+                    effects["live_vision"] = await asyncio.to_thread(live_vision_controller["stop"])
+                except Exception as exc:  # noqa: BLE001
+                    effects["live_vision"] = {"ok": False, "error": str(exc)}
+            elif changed["live_vision"] and callable(live_vision_controller.get("start")):
+                if estop_active:
+                    effects["live_vision"] = {"ok": False, "error": "estop_active"}
+                else:
+                    try:
+                        effects["live_vision"] = await asyncio.to_thread(live_vision_controller["start"])
+                    except Exception as exc:  # noqa: BLE001
+                        effects["live_vision"] = {"ok": False, "error": str(exc)}
+        if "camera_gimbal" in changed and droid_embodiment is not None:
+            if not changed["camera_gimbal"]:
+                try:
+                    effects["camera_gimbal"] = await asyncio.to_thread(droid_embodiment.sleep, reason="module_disabled")
+                except Exception as exc:  # noqa: BLE001
+                    effects["camera_gimbal"] = {"ok": False, "error": str(exc)}
+            elif estop_active:
+                effects["camera_gimbal"] = {"ok": False, "error": "estop_active"}
+            else:
+                try:
+                    effects["camera_gimbal"] = await asyncio.to_thread(droid_embodiment.wake, reason="module_enabled")
+                except Exception as exc:  # noqa: BLE001
+                    effects["camera_gimbal"] = {"ok": False, "error": str(exc)}
+        return effects
+
+    async def get_system_modules(_request: web.Request) -> web.Response:
+        return web.json_response(modules.snapshot(_module_runtime_overlay()))
+
+    async def post_system_modules(request: web.Request) -> web.Response:
+        body = await request.json() if request.can_read_body else {}
+        if not isinstance(body, dict):
+            return web.json_response({"ok": False, "error": "JSON object required"}, status=400)
+        try:
+            if body.get("cycle_preset"):
+                snap, changed = modules.cycle_preset()
+            elif body.get("preset"):
+                snap, changed = modules.apply_preset(str(body["preset"]))
+            elif body.get("module"):
+                en = body.get("enabled")
+                snap, changed = modules.set_module(str(body["module"]), None if en is None else bool(en))
+            elif isinstance(body.get("modules"), dict):
+                snap, changed = modules.update_many(body["modules"])
+            else:
+                return web.json_response({"ok": False, "error": "Provide 'preset', 'cycle_preset', 'module', or 'modules'"}, status=400)
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        side_effects = await _apply_module_side_effects(changed)
+        snap = modules.snapshot(_module_runtime_overlay())
+        emit_global(global_bus, "module.state_changed", {"preset": snap["preset"], "changed": changed, "modules": snap["modules"]})
+        return web.json_response({**snap, "changed": changed, "side_effects": side_effects})
+
+    async def post_system_module_one(request: web.Request) -> web.Response:
+        module_id = request.match_info["module_id"]
+        body = await request.json() if request.can_read_body else {}
+        enabled = body.get("enabled") if isinstance(body, dict) and "enabled" in body else None
+        try:
+            _, changed = modules.set_module(module_id, None if enabled is None else bool(enabled))
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        side_effects = await _apply_module_side_effects(changed)
+        snap = modules.snapshot(_module_runtime_overlay())
+        emit_global(global_bus, "module.state_changed", {"preset": snap["preset"], "changed": changed, "modules": snap["modules"]})
+        return web.json_response({**snap, "changed": changed, "side_effects": side_effects})
+
+    async def get_system_monitor(_request: web.Request) -> web.Response:
+        if system_monitor_getter is None:
+            return web.json_response({"ok": False, "error": "system monitor unavailable"}, status=501)
+        return web.json_response(await asyncio.to_thread(system_monitor_getter))
+
+    async def post_system_monitor_relieve(_request: web.Request) -> web.Response:
+        if system_pressure_reliever is None:
+            return web.json_response({"ok": False, "error": "pressure relief unavailable"}, status=501)
+        return web.json_response(await asyncio.to_thread(system_pressure_reliever))
+
+    async def post_system_warm(request: web.Request) -> web.Response:
+        if model_warmer is None:
+            return web.json_response({"ok": False, "warmed": False, "reason": "warmer_unavailable"}, status=501)
+        body = await optional_json_body(request)
+        keep_alive = str(body.get("keep_alive") or "15m")
+        if body.get("wait"):
+            return web.json_response(await asyncio.to_thread(model_warmer, keep_alive=keep_alive))
+        asyncio.get_running_loop().run_in_executor(None, lambda: model_warmer(keep_alive=keep_alive))
+        return web.json_response({"ok": True, "warming": True, "keep_alive": keep_alive}, status=202)
+
+    async def system_resources(_request: web.Request) -> web.Response:
+        if governor is None:
+            return web.json_response({"ok": True, "resources": {}})
+        return web.json_response({"ok": True, "resources": governor.snapshot()})
+
+    async def set_idle_life(request: web.Request) -> web.Response:
+        if governor is None:
+            return web.json_response({"ok": False, "error": "governor unavailable"}, status=501)
+        body = await request.json()
+        governor.set_idle_life_enabled(bool(body.get("enabled", True)))
+        return web.json_response({"ok": True, "resources": governor.snapshot()})
+
+    async def set_estop(request: web.Request) -> web.Response:
+        if governor is None:
+            return web.json_response({"ok": False, "error": "governor unavailable"}, status=501)
+        body = await request.json()
+        reason = str(body.get("reason") or "operator_api")
+        ctx = dict(droid_os or {})
+        safety_sup = ctx.get("safety_supervisor")
+        headless_voice = ctx.get("headless_voice")
+        expr_sync = ctx.get("expression_sync")
+        if bool(body.get("active", True)):
+            governor.trigger_estop(reason)
+            if safety_sup is not None:
+                safety_sup.engage_estop(reason, source="operator")
+            if minecraft_embodiment is not None:
+                minecraft_embodiment.estop(reason)
+            if jp01_embodiment is not None:
+                jp01_embodiment.estop(reason)
+            if droid_embodiment is not None:
+                droid_embodiment.estop(reason)
+            if live_vision_controller is not None and callable(live_vision_controller.get("stop")):
+                try:
+                    live_vision_controller["stop"](reason=f"estop:{reason}")
+                except Exception:  # noqa: BLE001
+                    pass
+            if headless_voice is not None:
+                try:
+                    headless_voice.stop(reason=f"estop:{reason}")
+                except Exception:  # noqa: BLE001
+                    pass
+            if expr_sync is not None:
+                try:
+                    expr_sync.on_estop(reason=reason)
+                except Exception:  # noqa: BLE001
+                    pass
+        else:
+            scopes = request.get(SCOPES_KEY, frozenset())
+            if not is_owner_actor(request) or ("*" not in scopes and "estop:release" not in scopes):
+                return web.json_response(
+                    {"ok": False, "error": "E-Stop release requires authenticated owner privileges."}, status=403,
+                )
+            governor.release_estop()
+            if safety_sup is not None:
+                safety_sup.release_estop(source="operator")
+            if minecraft_embodiment is not None:
+                minecraft_embodiment.release_estop()
+            if jp01_embodiment is not None and getattr(jp01_embodiment.latch, "engaged", False):
+                jp01_embodiment.latch.release(source="operator")
+            if droid_embodiment is not None:
+                droid_embodiment.release_estop()
+        payload: dict[str, Any] = {"ok": True, "resources": governor.snapshot()}
+        if safety_sup is not None:
+            payload["safety"] = safety_sup.status()
+        return web.json_response(payload)
+
+    async def system_health_audit(request: web.Request) -> web.Response:
+        if not is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Health audit requires owner access."}, status=403)
+        if health_auditor is None:
+            return web.json_response({"ok": True, "healthy": True, "storage": {"gateway_db": store.health_check()}, "issues": []})
+        return web.json_response(await asyncio.to_thread(health_auditor))
+
+    async def system_self_heal(request: web.Request) -> web.Response:
+        if not is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Self-heal requires owner access."}, status=403)
+        if self_healer is None:
+            return web.json_response({"ok": False, "error": "self-heal unavailable"}, status=501)
+        body = await optional_json_body(request)
+        try:
+            return web.json_response(await asyncio.to_thread(self_healer, body))
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(exc)}, status=409)
+
+    async def system_restart(request: web.Request) -> web.Response:
+        if not is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Gateway restart requires owner access."}, status=403)
+        if gateway_restarter is None:
+            return web.json_response({"ok": False, "error": "gateway restart unavailable"}, status=501)
+        body = await optional_json_body(request)
+        try:
+            res = await asyncio.to_thread(gateway_restarter, body)
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(exc)}, status=409)
+        return web.json_response(res, status=200 if res.get("ok") else 400)
+
+    async def system_soak(_request: web.Request) -> web.Response:
+        if soak_reporter is None:
+            return web.json_response({"ok": False, "error": "soak monitor unavailable"}, status=501)
+        return web.json_response(await asyncio.to_thread(soak_reporter))
+
+    async def system_soak_reset(request: web.Request) -> web.Response:
+        if not is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Soak window reset requires owner access."}, status=403)
+        if soak_resetter is None:
+            return web.json_response({"ok": False, "error": "soak monitor unavailable"}, status=501)
+        return web.json_response(await asyncio.to_thread(soak_resetter, await optional_json_body(request)))
+
+    async def system_efficiency(_request: web.Request) -> web.Response:
+        if efficiency_getter is None:
+            return web.json_response({"ok": False, "error": "efficiency report unavailable"}, status=501)
+        return web.json_response(await asyncio.to_thread(efficiency_getter))
+
+    async def get_onboarding_status(_request: web.Request) -> web.Response:
+        if onboarding_provider is None:
+            return web.json_response({"ok": True, "completed": True})
+        return web.json_response({"ok": True, **(await asyncio.to_thread(onboarding_provider))})
+
+    async def post_onboarding_complete(request: web.Request) -> web.Response:
+        if not is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Onboarding requires owner access."}, status=403)
+        if onboarding_completer is None:
+            return web.json_response({"ok": False, "error": "onboarding unavailable"}, status=501)
+        body = await strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        return web.json_response({"ok": True, **(await asyncio.to_thread(onboarding_completer, body))})
+
+    app.router.add_get("/health", health)
+    app.router.add_get("/v1/diagnostics", diagnostics)
+    app.router.add_get("/v1/system/mode", get_system_mode)
+    app.router.add_post("/v1/system/mode", set_system_mode)
+    app.router.add_post("/v1/system/warm", post_system_warm)
+    app.router.add_get("/v1/system/modules", get_system_modules)
+    app.router.add_post("/v1/system/modules", post_system_modules)
+    app.router.add_post("/v1/system/modules/{module_id}", post_system_module_one)
+    app.router.add_get("/v1/system/monitor", get_system_monitor)
+    app.router.add_post("/v1/system/monitor/relieve", post_system_monitor_relieve)
+    app.router.add_get("/v1/system/resources", system_resources)
+    app.router.add_post("/v1/system/idle-life", set_idle_life)
+    app.router.add_post("/v1/system/estop", set_estop)
+    app.router.add_get("/v1/system/health-audit", system_health_audit)
+    app.router.add_post("/v1/system/self-heal", system_self_heal)
+    app.router.add_post("/v1/system/restart", system_restart)
+    app.router.add_get("/v1/system/soak", system_soak)
+    app.router.add_post("/v1/system/soak/reset", system_soak_reset)
+    app.router.add_get("/v1/system/efficiency", system_efficiency)
+    app.router.add_get("/v1/onboarding/status", get_onboarding_status)
+    app.router.add_post("/v1/onboarding/complete", post_onboarding_complete)
+    return modules
+
+
+__all__ = ["register_system_admin_routes"]

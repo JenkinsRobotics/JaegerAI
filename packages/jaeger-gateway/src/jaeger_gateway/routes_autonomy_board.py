@@ -1,0 +1,484 @@
+"""Modular aiohttp route registrations for autonomy, task board, kanban, reminders, work review, agent bus, and cognition."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any, Callable
+
+from aiohttp import web
+
+from . import work_review
+from .routes_helpers import governor_estop_active, is_owner_actor, optional_json_body, owner_local_only, strict_json_object
+
+
+def register_autonomy_board_routes(
+    app: web.Application,
+    *,
+    store: Any,
+    governor: Any = None,
+    cognition_loop: Any = None,
+    initiative_engine: Any = None,
+    world_model: Any = None,
+    global_bus: Any = None,
+    droid_embodiment: Any = None,
+    awareness_provider: Callable[[], dict[str, Any]] | None = None,
+    briefing_provider: Callable[[], dict[str, Any]] | None = None,
+    cognition_predictions_getter: Callable[[], dict[str, Any]] | None = None,
+    autodream_handler: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
+    elevated_toggler: Callable[[bool], dict[str, Any]] | None = None,
+    execution_mode_setter: Callable[..., dict[str, Any]] | None = None,
+    decision_digest_getter: Callable[[], dict[str, Any]] | None = None,
+    autonomy_grants_handler: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
+    autonomy_subagents_handler: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
+    kanban_board: Any = None,
+    reminder_store: Any = None,
+    work_reminders_reader: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    agent_bus_handler: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
+) -> None:
+    """Register `/v1/autonomy/*`, `/v1/board*`, `/v1/reminders*`, `/v1/work/*`, `/v1/agents/messages*`, and `/v1/cognition/*`."""
+
+    async def get_board(_request: web.Request) -> web.Response:
+        if kanban_board is None:
+            return web.json_response({"ok": True, "columns": {}, "counts": {}, "total": 0})
+        return web.json_response(kanban_board.summary())
+
+    async def create_board_card(request: web.Request) -> web.Response:
+        if kanban_board is None:
+            return web.json_response({"ok": False, "error": "board unavailable"}, status=501)
+        body = await request.json()
+        try:
+            card = kanban_board.create_card(
+                str(body.get("title") or ""), column=str(body.get("column") or "todo"),
+                priority=int(body.get("priority") or 2),
+                tags=body.get("tags") if isinstance(body.get("tags"), list) else (),
+                notes=str(body.get("notes") or ""),
+            )
+            return web.json_response({"ok": True, "card": card.to_dict()}, status=201)
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+    async def move_board_card(request: web.Request) -> web.Response:
+        if kanban_board is None:
+            return web.json_response({"ok": False, "error": "board unavailable"}, status=501)
+        body = await request.json()
+        try:
+            card = kanban_board.move_card(
+                request.match_info["card_id"], str(body.get("column") or "in_progress"),
+                notes=str(body["notes"]) if body.get("notes") is not None else None,
+            )
+            return web.json_response({"ok": True, "card": card.to_dict()})
+        except KeyError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=404)
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+    async def delete_board_card(request: web.Request) -> web.Response:
+        if kanban_board is None:
+            return web.json_response({"ok": False, "error": "board unavailable"}, status=501)
+        cid = request.match_info["card_id"]
+        ok = kanban_board.delete_card(cid)
+        return web.json_response({"ok": ok, "deleted": cid}, status=200 if ok else 404)
+
+    async def list_reminders_route(request: web.Request) -> web.Response:
+        if reminder_store is None:
+            return web.json_response({"ok": True, "reminders": [], "count": 0})
+        rows = [r.to_dict() for r in reminder_store.list_reminders(status=request.query.get("status", "pending") or None)]
+        return web.json_response({"ok": True, "reminders": rows, "count": len(rows)})
+
+    async def create_reminder_route(request: web.Request) -> web.Response:
+        if reminder_store is None:
+            return web.json_response({"ok": False, "error": "reminders unavailable"}, status=501)
+        body = await request.json()
+        try:
+            rem = reminder_store.schedule(
+                str(body.get("message") or ""),
+                in_minutes=float(body["in_minutes"]) if body.get("in_minutes") is not None else None,
+                at_iso=str(body["at_iso"]) if body.get("at_iso") else None,
+            )
+            return web.json_response({"ok": True, "reminder": rem.to_dict()}, status=201)
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+    async def cancel_reminder_route(request: web.Request) -> web.Response:
+        if reminder_store is None:
+            return web.json_response({"ok": False, "error": "reminders unavailable"}, status=501)
+        rid = request.match_info["reminder_id"]
+        ok = reminder_store.cancel(rid)
+        return web.json_response({"ok": ok, "cancelled": rid}, status=200 if ok else 404)
+
+    async def review_work(request: web.Request) -> web.Response:
+        if not owner_local_only(request):
+            return web.json_response({"ok": False, "error": "Personal Work review requires local owner access."}, status=403)
+        if request.method == "GET":
+            result = await asyncio.to_thread(work_review.snapshot, store)
+        else:
+            body = await strict_json_object(request)
+            if isinstance(body, web.Response):
+                return body
+            try:
+                result = await asyncio.to_thread(work_review.change, store, body)
+            except ValueError as exc:
+                return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        return web.json_response({"ok": True, **result}, headers={"Cache-Control": "no-store"})
+
+    async def work_reminders(request: web.Request) -> web.Response:
+        if not owner_local_only(request):
+            return web.json_response({"ok": False, "error": "Apple Reminders requires local owner access."}, status=403)
+        if work_reminders_reader is None:
+            return web.json_response({"ok": False, "error": "Apple Reminders is unavailable on this Gateway."}, status=501)
+        name = request.query.get("list", "").strip()
+        if len(name) > 200:
+            return web.json_response({"ok": False, "error": "Invalid reminder list name."}, status=400)
+        args = {"action": "list", "list_name": name} if name else {"action": "list_lists"}
+        result = await asyncio.to_thread(work_reminders_reader, args)
+        return web.json_response(result, status=200 if result.get("ok") else 503, headers={"Cache-Control": "no-store"})
+
+    async def get_agent_messages(request: web.Request) -> web.Response:
+        if agent_bus_handler is None:
+            return web.json_response({"ok": False, "error": "Agent bus unavailable."}, status=501)
+        try:
+            limit = max(1, min(int(request.query.get("limit") or "50"), 500))
+        except (TypeError, ValueError):
+            return web.json_response({"ok": False, "error": "Invalid 'limit' query parameter."}, status=400)
+        payload = {
+            "to": request.query.get("to") or "", "from": request.query.get("from") or "",
+            "status": request.query.get("status") or "", "kind": request.query.get("kind") or "", "limit": limit,
+        }
+        try:
+            return web.json_response(await asyncio.to_thread(agent_bus_handler, "list", payload))
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(exc)}, status=500)
+
+    async def post_agent_message(request: web.Request) -> web.Response:
+        if agent_bus_handler is None:
+            return web.json_response({"ok": False, "error": "Agent bus unavailable."}, status=501)
+        body = await request.json()
+        try:
+            return web.json_response(await asyncio.to_thread(agent_bus_handler, "send", dict(body or {})))
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(exc)}, status=500)
+
+    async def post_agent_message_ack(request: web.Request) -> web.Response:
+        if agent_bus_handler is None:
+            return web.json_response({"ok": False, "error": "Agent bus unavailable."}, status=501)
+        body = await optional_json_body(request)
+        body["message_id"] = request.match_info["message_id"]
+        try:
+            res = await asyncio.to_thread(agent_bus_handler, "ack", body)
+            return web.json_response(res, status=200 if res.get("ok") else 404)
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(exc)}, status=500)
+
+    async def get_agent_restart_status(_request: web.Request) -> web.Response:
+        if agent_bus_handler is None:
+            return web.json_response({"ok": False, "error": "Agent bus unavailable."}, status=501)
+        try:
+            return web.json_response(await asyncio.to_thread(agent_bus_handler, "restart_status", {}))
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(exc)}, status=500)
+
+    async def post_agent_restart_request(request: web.Request) -> web.Response:
+        if not is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Restart coordination requires owner access."}, status=403)
+        if agent_bus_handler is None:
+            return web.json_response({"ok": False, "error": "Agent bus unavailable."}, status=501)
+        try:
+            return web.json_response(await asyncio.to_thread(agent_bus_handler, "restart_request", await optional_json_body(request)))
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(exc)}, status=500)
+
+    async def get_cognition_briefing(_request: web.Request) -> web.Response:
+        if briefing_provider is None:
+            return web.json_response({"ok": True, "summary": "", "recent_actions": [], "active_goals": []})
+        return web.json_response({"ok": True, **(await asyncio.to_thread(briefing_provider))})
+
+    async def get_cognition_predictions(_request: web.Request) -> web.Response:
+        if cognition_predictions_getter is None:
+            return web.json_response({"ok": True, "predictions": []})
+        try:
+            return web.json_response(await asyncio.to_thread(cognition_predictions_getter))
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(exc)}, status=500)
+
+    async def get_autodream_status(_request: web.Request) -> web.Response:
+        if autodream_handler is None:
+            return web.json_response({"ok": False, "error": "autodream unavailable"}, status=501)
+        return web.json_response(await asyncio.to_thread(autodream_handler, "status", {}))
+
+    async def post_autodream_run(_request: web.Request) -> web.Response:
+        if autodream_handler is None:
+            return web.json_response({"ok": False, "error": "autodream unavailable"}, status=501)
+        res = await asyncio.to_thread(autodream_handler, "run", {})
+        return web.json_response(res, status=200 if res.get("ok") else 409)
+
+    async def post_autodream_proposal_decision(request: web.Request) -> web.Response:
+        if autodream_handler is None:
+            return web.json_response({"ok": False, "error": "autodream unavailable"}, status=501)
+        decision = request.match_info["decision"]
+        if decision not in ("approve", "reject"):
+            return web.json_response({"ok": False, "error": "decision must be approve or reject"}, status=400)
+        res = await asyncio.to_thread(autodream_handler, decision, {"proposal_id": request.match_info["proposal_id"]})
+        return web.json_response(res, status=200 if res.get("ok") else 404)
+
+    async def get_cognition_state(_request: web.Request) -> web.Response:
+        if cognition_loop is None:
+            return web.json_response({"ok": True, "cognition": {}, "world": {}})
+        return web.json_response({
+            "ok": True,
+            "cognition": cognition_loop.state.to_dict(),
+            "autonomy": initiative_engine.status() if initiative_engine is not None else {},
+            "world": world_model.snapshot() if world_model is not None else {},
+            "perceptions": [p.to_dict() for p in (world_model.recent_perceptions(limit=12) if world_model else [])],
+        })
+
+    async def get_cognition_actions(request: web.Request) -> web.Response:
+        if initiative_engine is None:
+            return web.json_response({"ok": True, "actions": [], "status": {}})
+        limit = int(request.query.get("limit", "30"))
+        return web.json_response({"ok": True, "status": initiative_engine.status(), "actions": initiative_engine.list_actions(limit=limit)})
+
+    async def post_cognition_autonomy(request: web.Request) -> web.Response:
+        if not is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Autonomy control requires owner access."}, status=403)
+        if initiative_engine is None:
+            return web.json_response({"ok": False, "error": "initiative engine unavailable"}, status=501)
+        body = await strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        if ("elevated" in body or "autonomy_mode" in body) and not owner_local_only(request):
+            return web.json_response({"ok": False, "error": "Execution mode toggle is owner-local only."}, status=403)
+        keys = ("enabled", "cooldown_s", "max_actions_per_hour", "active_start_hour", "active_end_hour", "auto_goal_mode", "auto_goal_cooldown_s", "max_active_goals", "maintenance_interval_s")
+        kwargs = {k: body[k] for k in keys if k in body}
+        if kwargs:
+            initiative_engine.update_config(**kwargs)
+        elevated_res: dict[str, Any] | None = None
+        if "autonomy_mode" in body and execution_mode_setter is not None:
+            elevated_res = execution_mode_setter(mode=str(body["autonomy_mode"]))
+        elif "elevated" in body and elevated_toggler is not None:
+            elevated_res = elevated_toggler(bool(body["elevated"]))
+        triggered: dict[str, Any] | None = None
+        if body.get("trigger_now"):
+            if governor_estop_active(governor):
+                return web.json_response({"ok": False, "error": "estop_active"}, status=409)
+            ctx = {
+                "world": world_model.snapshot() if world_model is not None else {},
+                "resources": governor.snapshot() if governor is not None else {},
+                "trigger": "owner_manual_step",
+            }
+            triggered = await initiative_engine.evaluate_tick(ctx, force=True)
+        return web.json_response({
+            "ok": True, "status": initiative_engine.status(),
+            **({"execution_mode": elevated_res} if elevated_res is not None else {}),
+            **({"triggered": triggered} if triggered is not None else {}),
+        })
+
+    async def post_perception(request: web.Request) -> web.Response:
+        if cognition_loop is None:
+            return web.json_response({"ok": False, "error": "cognition loop unavailable"}, status=501)
+        body = await request.json()
+        ev = cognition_loop.ingest_perception(
+            modality=str(body.get("modality") or "owner"), kind=str(body.get("kind") or "event"),
+            payload=dict(body.get("payload") or {}), salience=float(body.get("salience", 0.6)),
+        )
+        return web.json_response({"ok": True, "perception": ev.to_dict()}, status=201)
+
+    async def get_cognition_awareness(_request: web.Request) -> web.Response:
+        if awareness_provider is not None:
+            return web.json_response({"ok": True, **awareness_provider()})
+        return web.json_response({
+            "ok": True, "brief": "", "recent_reflections": [],
+            "droid_reflex": droid_embodiment.reflex.status() if droid_embodiment is not None and hasattr(droid_embodiment, "reflex") else None,
+            "world_perceptions": [], "global_event_seq": global_bus.latest_seq() if global_bus is not None else 0,
+        })
+
+    async def autonomy_digest(_request: web.Request) -> web.Response:
+        if decision_digest_getter is None:
+            return web.json_response({"ok": False, "error": "decision digest unavailable"}, status=501)
+        return web.json_response(await asyncio.to_thread(decision_digest_getter))
+
+    async def autonomy_grants_get(_request: web.Request) -> web.Response:
+        if autonomy_grants_handler is None:
+            return web.json_response({"ok": False, "error": "standing grants unavailable"}, status=501)
+        return web.json_response(await asyncio.to_thread(autonomy_grants_handler, "list", {}))
+
+    async def autonomy_grants_post(request: web.Request) -> web.Response:
+        if not is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Standing grants require owner access."}, status=403)
+        if autonomy_grants_handler is None:
+            return web.json_response({"ok": False, "error": "standing grants unavailable"}, status=501)
+        body = await strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        try:
+            res = await asyncio.to_thread(autonomy_grants_handler, str(body.get("action") or "upsert").strip().lower(), body)
+        except (ValueError, PermissionError) as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        return web.json_response(res, status=200 if res.get("ok") else 400)
+
+    async def autonomy_subagents_get(_request: web.Request) -> web.Response:
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "subagents unavailable"}, status=501)
+        return web.json_response(await asyncio.to_thread(autonomy_subagents_handler, "list", {}))
+
+    async def autonomy_dispatch_post(request: web.Request) -> web.Response:
+        if not is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Autonomous dispatch requires owner access."}, status=403)
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "subagents unavailable"}, status=501)
+        body = await strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        try:
+            res = await asyncio.to_thread(autonomy_subagents_handler, "dispatch", body)
+        except (ValueError, RuntimeError, PermissionError) as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        return web.json_response(res, status=200 if res.get("ok") else 400)
+
+    async def autonomy_subagent_message_post(request: web.Request) -> web.Response:
+        if not is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Subagent steering requires owner access."}, status=403)
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "subagents unavailable"}, status=501)
+        body = await strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        try:
+            res = await asyncio.to_thread(autonomy_subagents_handler, "message", {**body, "agent_id": request.match_info["agent_id"]})
+        except (ValueError, KeyError, RuntimeError, PermissionError) as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        return web.json_response(res, status=200 if res.get("ok") else 400)
+
+    async def autonomy_board_get(_request: web.Request) -> web.Response:
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "task board unavailable"}, status=501)
+        return web.json_response(await asyncio.to_thread(autonomy_subagents_handler, "board_list", {}))
+
+    async def autonomy_plans(request: web.Request) -> web.Response:
+        if not owner_local_only(request):
+            return web.json_response({"ok": False, "error": "Work plan review requires the local owner."}, status=403)
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "task board unavailable"}, status=501)
+        if request.method == "GET":
+            result = await asyncio.to_thread(autonomy_subagents_handler, "plan_list", {})
+        else:
+            body = await strict_json_object(request)
+            if isinstance(body, web.Response):
+                return body
+            result = await asyncio.to_thread(autonomy_subagents_handler, "plan_move", {"plan_id": request.match_info["plan_id"], "move": body.get("move")})
+        return web.json_response(result, status=200 if result.get("ok") else int(result.get("status") or 400))
+
+    async def autonomy_board_add_post(request: web.Request) -> web.Response:
+        if not is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Task board writes require owner access."}, status=403)
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "task board unavailable"}, status=501)
+        body = await strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        res = await asyncio.to_thread(autonomy_subagents_handler, "board_add", body)
+        return web.json_response(res, status=201 if res.get("ok") else int(res.get("status") or 400))
+
+    async def autonomy_board_move_post(request: web.Request) -> web.Response:
+        if not is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Task board updates require owner access."}, status=403)
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "task board unavailable"}, status=501)
+        body = await strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        res = await asyncio.to_thread(autonomy_subagents_handler, "board_move", {**body, "item_id": request.match_info["item_id"]})
+        return web.json_response(res, status=200 if res.get("ok") else int(res.get("status") or 400))
+
+    async def autonomy_templates(request: web.Request) -> web.Response:
+        if not is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Task templates require owner access."}, status=403)
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "task board unavailable"}, status=501)
+        body = {}
+        if request.method == "PUT":
+            body = await strict_json_object(request)
+            if isinstance(body, web.Response):
+                return body
+        action = {"GET": "template_list", "PUT": "template_save", "POST": "template_run"}[request.method]
+        res = await asyncio.to_thread(autonomy_subagents_handler, action, {**body, "template_id": request.match_info.get("template_id")})
+        return web.json_response(res, status=200 if res.get("ok") else int(res.get("status") or 400))
+
+    async def autonomy_workers_post(request: web.Request) -> web.Response:
+        if not is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Worker roster edits require owner access."}, status=403)
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "worker roster unavailable"}, status=501)
+        body = await strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        res = await asyncio.to_thread(autonomy_subagents_handler, "workers_upsert", body)
+        return web.json_response(res, status=200 if res.get("ok") else int(res.get("status") or 400))
+
+    async def autonomy_assignment_message_post(request: web.Request) -> web.Response:
+        if not is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Assignment messaging requires owner access."}, status=403)
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "assignments unavailable"}, status=501)
+        body = await strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        res = await asyncio.to_thread(autonomy_subagents_handler, "assignment_message", {**body, "assignment_id": request.match_info["assignment_id"]})
+        return web.json_response(res, status=200 if res.get("ok") else int(res.get("status") or 400))
+
+    async def autonomy_check_back_cancel_post(request: web.Request) -> web.Response:
+        if not is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Check-back cancel requires owner access."}, status=403)
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "check-backs unavailable"}, status=501)
+        res = await asyncio.to_thread(autonomy_subagents_handler, "check_back_cancel", {"check_id": request.match_info["check_id"]})
+        return web.json_response(res, status=200 if res.get("ok") else 400)
+
+    app.router.add_get("/v1/board", get_board)
+    app.router.add_post("/v1/board/cards", create_board_card)
+    app.router.add_post("/v1/board/cards/{card_id}/move", move_board_card)
+    app.router.add_delete("/v1/board/cards/{card_id}", delete_board_card)
+    app.router.add_get("/v1/reminders", list_reminders_route)
+    app.router.add_post("/v1/reminders", create_reminder_route)
+    app.router.add_delete("/v1/reminders/{reminder_id}", cancel_reminder_route)
+    app.router.add_get("/v1/work/review", review_work)
+    app.router.add_post("/v1/work/review", review_work)
+    app.router.add_get("/v1/work/apple-reminders", work_reminders)
+    app.router.add_get("/v1/agents/messages", get_agent_messages)
+    app.router.add_post("/v1/agents/messages", post_agent_message)
+    app.router.add_post("/v1/agents/messages/{message_id}/ack", post_agent_message_ack)
+    app.router.add_get("/v1/agents/restart-status", get_agent_restart_status)
+    app.router.add_post("/v1/agents/restart-request", post_agent_restart_request)
+    app.router.add_get("/v1/autonomy/digest", autonomy_digest)
+    app.router.add_get("/v1/autonomy/grants", autonomy_grants_get)
+    app.router.add_post("/v1/autonomy/grants", autonomy_grants_post)
+    app.router.add_get("/v1/autonomy/subagents", autonomy_subagents_get)
+    app.router.add_post("/v1/autonomy/dispatch", autonomy_dispatch_post)
+    app.router.add_post("/v1/autonomy/subagents/{agent_id}/message", autonomy_subagent_message_post)
+    app.router.add_get("/v1/autonomy/board", autonomy_board_get)
+    app.router.add_get("/v1/autonomy/board/plans", autonomy_plans)
+    app.router.add_post("/v1/autonomy/board/plans/{plan_id}", autonomy_plans)
+    app.router.add_post("/v1/autonomy/board/items", autonomy_board_add_post)
+    app.router.add_post("/v1/autonomy/board/items/{item_id}/move", autonomy_board_move_post)
+    app.router.add_get("/v1/autonomy/board/templates", autonomy_templates)
+    app.router.add_put("/v1/autonomy/board/templates/{template_id}", autonomy_templates)
+    app.router.add_post("/v1/autonomy/board/templates/{template_id}/run", autonomy_templates)
+    app.router.add_post("/v1/autonomy/workers", autonomy_workers_post)
+    app.router.add_post("/v1/autonomy/assignments/{assignment_id}/message", autonomy_assignment_message_post)
+    app.router.add_post("/v1/autonomy/check-backs/{check_id}/cancel", autonomy_check_back_cancel_post)
+    app.router.add_get("/v1/cognition/state", get_cognition_state)
+    app.router.add_get("/v1/cognition/actions", get_cognition_actions)
+    app.router.add_get("/v1/cognition/briefing", get_cognition_briefing)
+    app.router.add_get("/v1/cognition/predictions", get_cognition_predictions)
+    app.router.add_get("/v1/cognition/autodream", get_autodream_status)
+    app.router.add_post("/v1/cognition/autodream/run", post_autodream_run)
+    app.router.add_post("/v1/cognition/autodream/proposals/{proposal_id}/{decision}", post_autodream_proposal_decision)
+    app.router.add_post("/v1/cognition/autonomy", post_cognition_autonomy)
+    app.router.add_post("/v1/cognition/perceive", post_perception)
+    app.router.add_get("/v1/cognition/awareness", get_cognition_awareness)
+
+
+__all__ = ["register_autonomy_board_routes"]

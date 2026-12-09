@@ -1,4 +1,4 @@
-import { expect, inventoryControls, selectAuditedOption, test } from './audit-fixture';
+import { expect, inventoryControls, nativeFeature, selectAuditedOption, test } from './audit-fixture';
 
 for (const width of [390, 565, 1440]) test(`Droid controls send the expected requests to simulated hardware at ${width}px`, async ({ page }) => {
   await page.setViewportSize({ width, height: 900 });
@@ -133,7 +133,8 @@ for (const width of [390, 565, 1440]) test(`embedded Droid action buttons are re
     await route.fulfill({ json: { ok: true, hardware_dispatched: true, pose: state.pose } });
   });
   await page.goto('/#ai-droid');
-  const droid = page.frameLocator('.ai-feature iframe');
+  await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+  const droid = nativeFeature(page);
   const panel = droid.locator('.jg-droid-panel');
   const frame = await panel.evaluate(() => location.pathname + location.search);
   const report = [{ route: 'ai-droid', frame, state: 'page: Embedded Droid', controls: await inventoryControls(panel) }];

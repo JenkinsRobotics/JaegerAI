@@ -72,11 +72,12 @@ export function MindAutonomyPanel({
   const [busyAction, setBusyAction] = useState("");
   const [statusNote, setStatusNote] = useState("");
 
-  const loadLiveMind = useCallback(async () => {
+  const loadLiveMind = useCallback(async (signal?: AbortSignal) => {
+    if (signal?.aborted) return;
     const safeGet = async (path: string): Promise<Record<string, any>> => {
       try {
-        const r = await fetch(`${baseUrl}${path}`);
-        if (!r.ok) return {};
+        const r = await fetch(`${baseUrl}${path}`, signal ? { signal } : undefined);
+        if (!r.ok || signal?.aborted) return {};
         return (await r.json()) as Record<string, any>;
       } catch {
         return {};
@@ -88,6 +89,7 @@ export function MindAutonomyPanel({
       safeGet("/v1/embodiment/status"),
       safeGet("/v1/cognition/awareness"),
     ]);
+    if (signal?.aborted) return;
     if (typeof br.summary === "string") setBriefingSummary(br.summary);
     if (typeof br.pending_approvals_count === "number") setPendingApprovals(br.pending_approvals_count);
     if (act.status) setAutonomy(act.status as AutonomyStatus);
@@ -97,7 +99,8 @@ export function MindAutonomyPanel({
   }, [baseUrl]);
 
   useEffect(() => {
-    void loadLiveMind();
+    const controller = new AbortController();
+    void loadLiveMind(controller.signal);
     let es: EventSource | null = null;
     const closeEs = () => {
       if (es) {
@@ -108,9 +111,12 @@ export function MindAutonomyPanel({
     if (typeof EventSource === "function") {
       try {
         es = new EventSource(`${baseUrl}/v1/events/global`);
+        es.onerror = () => {};
         window.addEventListener("pagehide", closeEs);
         window.addEventListener("beforeunload", closeEs);
-        const onChange = () => void loadLiveMind();
+        const onChange = () => {
+          if (!document.hidden && !controller.signal.aborted) void loadLiveMind(controller.signal);
+        };
         for (const ev of ["cognition.reflection", "cognition.state", "minecraft.changed", "minecraft.step", "droid.changed", "droid.auto_parked"]) {
           es.addEventListener(ev, onChange);
         }
@@ -118,9 +124,17 @@ export function MindAutonomyPanel({
         es = null;
       }
     }
-    const timer = window.setInterval(() => void loadLiveMind(), es ? 20000 : 10000);
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void loadLiveMind(controller.signal);
+    }, es ? 20000 : 10000);
+    const onVisibility = () => {
+      if (!document.hidden) void loadLiveMind(controller.signal);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
+      controller.abort();
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("pagehide", closeEs);
       window.removeEventListener("beforeunload", closeEs);
       closeEs();

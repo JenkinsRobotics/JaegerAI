@@ -19,7 +19,7 @@ export function Demo() {
   const [pack, setPack] = useState(wanted.split('/')[0]), [key, setKey] = useState(wanted.split('/')[1] ?? ''), [size, setSize] = useState(512);
   const [tab, setTab] = useState<typeof TABS[number]>('Animate');
   const [message, setMessage] = useState<{ id: string; text: string }>();
-  const currentPlayer = useRef<string>();
+  const currentPlayer = useRef<string | undefined>(undefined);
   useEffect(() => {
     loadLooks().then(all => { setLooks(all); setPack(p => p || all.find(l => l.body)?.pack || ''); }, e => setError(String(e.message)));
     loadPacks().then(setRows, () => undefined);

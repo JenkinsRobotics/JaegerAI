@@ -1,44 +1,111 @@
 /**
  * Write-ahead SessionStore combining optimistic message submission,
- * SeqCursor deduplication, and StreamingDeltaBatcher coalescing.
+ * immutable clientKey retention, SeqCursor deduplication, StreamingDeltaBatcher coalescing,
+ * and granular useSyncExternalStore leaf subscriptions.
  */
 
 import {
   SeqCursor,
   createInitialSessionState,
   reduceSessionEvent,
+  withImmutableClientKey,
+  type ApprovalPart,
   type ChatMessage,
   type GatewayEventEnvelope,
+  type QueuedPromptItem,
+  type RunStatus,
   type SessionStreamState,
 } from "@jaeger/ui-protocol";
 import { StreamingDeltaBatcher } from "./batcher";
-import type { GatewayTransport } from "./transport";
+import { subscribeResumableTransport, type GatewayTransport, type TransportError } from "./transport";
 
 export type SessionListener = (state: SessionStreamState) => void;
+export type VoidListener = () => void;
+
+export interface SessionMetaSnapshot {
+  sessionId: string;
+  status: RunStatus;
+  lastError: string | null;
+  pendingApprovals: ApprovalPart[];
+  queuedPrompts: QueuedPromptItem[] | undefined;
+}
+
+export interface SessionConnectOptions {
+  onConnected?: () => void;
+  onReconnecting?: (attempt: number, delayMs: number, error?: unknown) => void;
+  onCursorExpired?: (error: TransportError) => void;
+  signal?: AbortSignal;
+}
+
+const LATEST_ASSISTANT_KEY = "__latest_assistant__";
+
+function isActiveStatus(status: RunStatus): boolean {
+  return status === "running" || status === "queued" || status === "awaiting_approval";
+}
+
+function selectStreamingLeaf(state: SessionStreamState, requestId?: string): ChatMessage | null {
+  const messages = state.messages;
+  if (requestId) {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i]!;
+      if (m.role === "assistant" && m.request_id === requestId) return m;
+    }
+    return null;
+  }
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!;
+    if (!m.background && m.role === "assistant") return m;
+  }
+  return null;
+}
+
+function buildMetaSnapshot(state: SessionStreamState): SessionMetaSnapshot {
+  return {
+    sessionId: state.sessionId,
+    status: state.status,
+    lastError: state.lastError,
+    pendingApprovals: state.pendingApprovals,
+    queuedPrompts: state.queuedPrompts,
+  };
+}
+
+function metaEqual(a: SessionMetaSnapshot, b: SessionStreamState): boolean {
+  return (
+    a.sessionId === b.sessionId &&
+    a.status === b.status &&
+    a.lastError === b.lastError &&
+    a.pendingApprovals === b.pendingApprovals &&
+    a.queuedPrompts === b.queuedPrompts
+  );
+}
 
 export class SessionStore {
   private state: SessionStreamState;
+  private metaSnapshot: SessionMetaSnapshot;
   private readonly cursor: SeqCursor;
   private readonly transport: GatewayTransport;
   private readonly settledHistory = new Set<string>();
   private readonly listeners = new Set<SessionListener>();
+  private readonly metaListeners = new Set<VoidListener>();
+  private readonly leafListeners = new Map<string, Set<VoidListener>>();
   private readonly batcher: StreamingDeltaBatcher<GatewayEventEnvelope>;
 
   constructor(sessionId: string, transport: GatewayTransport, initialSeq = 0) {
     this.state = createInitialSessionState(sessionId);
+    this.metaSnapshot = buildMetaSnapshot(this.state);
     this.cursor = new SeqCursor(initialSeq);
     this.transport = transport;
     this.batcher = new StreamingDeltaBatcher<GatewayEventEnvelope>((frames) => {
-      let next = this.state;
+      const prev = this.state;
+      let next = prev;
       for (const frame of frames) {
         const res = this.cursor.advance(frame.seq);
         if (frame.seq === 0 || res.accepted) {
           next = this.reduce(next, frame);
         }
       }
-      if (next !== this.state) {
-        this.state = next;
-        this.emit();
+      if (next !== prev) {
+        this.commitState(prev, next);
       }
     });
   }
@@ -53,52 +120,171 @@ export class SessionStore {
 
   reconcileHistory(messages: ChatMessage[], afterSeq: number): void {
     this.flush();
-    const existing = new Map(this.state.messages.map((message) => [message.id, message]));
-    for (const message of messages) {
-      if (message.role === "assistant" && message.request_id) this.settledHistory.add(message.request_id);
-      const previous = existing.get(message.id);
-      if (previous?.role === "assistant" && previous.content.trimEnd().endsWith(message.content.trimEnd())) {
-        existing.set(message.id, { ...previous, created_at: message.created_at });
+    const prevState = this.state;
+
+    const byId = new Map<string, ChatMessage>();
+    const byRecordId = new Map<number, ChatMessage>();
+    const byRequestRole = new Map<string, ChatMessage>();
+    for (const m of prevState.messages) {
+      const keyed = withImmutableClientKey(m);
+      byId.set(keyed.id, keyed);
+      if (keyed.record_id !== undefined) byRecordId.set(keyed.record_id, keyed);
+      if (keyed.request_id) byRequestRole.set(`${keyed.role}:${keyed.request_id}`, keyed);
+    }
+
+    const mergedByClientKey = new Map<string, ChatMessage>();
+    const persistedKeys = new Set<string>();
+
+    const findMatch = (message: ChatMessage): ChatMessage | undefined => {
+      if (byId.has(message.id)) return byId.get(message.id);
+      if (message.record_id !== undefined && byRecordId.has(message.record_id)) {
+        return byRecordId.get(message.record_id);
+      }
+      if (message.request_id) {
+        return byRequestRole.get(`${message.role}:${message.request_id}`);
+      }
+      return undefined;
+    };
+
+    for (const incoming of messages) {
+      if (incoming.role === "assistant" && incoming.request_id) {
+        this.settledHistory.add(incoming.request_id);
+      }
+      const previous = findMatch(incoming);
+      let nextMsg: ChatMessage;
+      if (
+        previous &&
+        previous.role === "assistant" &&
+        (!incoming.content || previous.content.trimEnd().endsWith(incoming.content.trimEnd()))
+      ) {
+        nextMsg = withImmutableClientKey(
+          {
+            ...previous,
+            id: incoming.id || previous.id,
+            record_id: incoming.record_id ?? previous.record_id,
+            created_at: incoming.created_at,
+          },
+          previous,
+        );
       } else {
-        existing.set(message.id, message);
+        nextMsg = withImmutableClientKey(incoming, previous);
+      }
+      const key = nextMsg.clientKey!;
+      persistedKeys.add(key);
+      mergedByClientKey.set(key, nextMsg);
+    }
+
+    const firstDate = messages[0]?.created_at;
+    let firstRecordId: number | undefined;
+    for (const m of messages) {
+      if (m.record_id !== undefined) {
+        firstRecordId = firstRecordId === undefined ? m.record_id : Math.min(firstRecordId, m.record_id);
       }
     }
-    const persistedIds = new Set(messages.map((message) => message.id));
-    const firstDate = messages[0]?.created_at;
-    const reconciled = [...existing.values()].filter((message) =>
-      persistedIds.has(message.id) ||
-      (firstDate !== undefined && message.created_at < firstDate) ||
-      (message.request_id !== undefined && this.settledHistory.has(message.request_id)),
-    );
-    this.cursor.reset(afterSeq);
-    this.state = {
-      ...this.state, lastSeq: afterSeq, status: "idle",
-      messages: reconciled.sort((a, b) => a.created_at - b.created_at),
+
+    let hasInFlight = false;
+    for (const existing of prevState.messages) {
+      const keyed = withImmutableClientKey(existing);
+      const key = keyed.clientKey!;
+      if (persistedKeys.has(key)) continue;
+
+      const isOlderPrepended =
+        (firstDate !== undefined && keyed.created_at < firstDate) ||
+        (firstRecordId !== undefined && keyed.record_id !== undefined && keyed.record_id < firstRecordId);
+      const isSettled = keyed.request_id !== undefined && this.settledHistory.has(keyed.request_id);
+      const isInFlightTurn =
+        Boolean(keyed.optimistic) ||
+        (keyed.request_id !== undefined && !this.settledHistory.has(keyed.request_id)) ||
+        (isActiveStatus(prevState.status) && keyed.role === "assistant" && !keyed.background && !keyed.request_id);
+
+      if (isInFlightTurn) hasInFlight = true;
+      if (isOlderPrepended || isSettled || isInFlightTurn) {
+        mergedByClientKey.set(key, keyed);
+      }
+    }
+
+    const reconciled = [...mergedByClientKey.values()].sort((a, b) => a.created_at - b.created_at);
+    const nextSeq = Math.max(this.cursor.lastSeq, afterSeq);
+    this.cursor.reset(nextSeq);
+
+    const nextStatus: RunStatus = hasInFlight && isActiveStatus(prevState.status)
+      ? prevState.status
+      : (prevState.queuedPrompts?.length ?? 0) > 0
+        ? "queued"
+        : "idle";
+
+    const nextState: SessionStreamState = {
+      ...prevState,
+      lastSeq: nextSeq,
+      status: nextStatus,
+      messages: reconciled,
     };
-    this.emit();
+    this.commitState(prevState, nextState);
   }
 
   prependHistory(messages: ChatMessage[]): void {
-    const existing = new Set(this.state.messages.map((message) => message.id));
-    for (const message of messages) {
-      if (message.role === "assistant" && message.request_id) this.settledHistory.add(message.request_id);
+    const prevState = this.state;
+    const knownIds = new Set(prevState.messages.map((m) => m.id));
+    const knownRecordIds = new Set(
+      prevState.messages.map((m) => m.record_id).filter((id): id is number => id !== undefined),
+    );
+    const knownKeys = new Set(prevState.messages.map((m) => withImmutableClientKey(m).clientKey!));
+
+    const prepended: ChatMessage[] = [];
+    for (const raw of messages) {
+      if (raw.role === "assistant" && raw.request_id) this.settledHistory.add(raw.request_id);
+      const keyed = withImmutableClientKey(raw);
+      if (
+        knownIds.has(keyed.id) ||
+        knownKeys.has(keyed.clientKey!) ||
+        (keyed.record_id !== undefined && knownRecordIds.has(keyed.record_id))
+      ) {
+        continue;
+      }
+      knownIds.add(keyed.id);
+      knownKeys.add(keyed.clientKey!);
+      if (keyed.record_id !== undefined) knownRecordIds.add(keyed.record_id);
+      prepended.push(keyed);
     }
-    this.state = { ...this.state, messages: [...messages.filter((message) => !existing.has(message.id)), ...this.state.messages] };
-    this.emit();
+    if (!prepended.length) return;
+    this.commitState(prevState, {
+      ...prevState,
+      messages: [...prepended, ...prevState.messages],
+    });
   }
 
   mergeExternalHistory(messages: ChatMessage[]): void {
-    const known = new Set(this.state.messages.map((message) => message.id));
-    const added = messages.filter((message) => !known.has(message.id));
+    const prevState = this.state;
+    const knownIds = new Set(prevState.messages.map((m) => m.id));
+    const knownRecordIds = new Set(
+      prevState.messages.map((m) => m.record_id).filter((id): id is number => id !== undefined),
+    );
+    const added: ChatMessage[] = [];
+    for (const raw of messages) {
+      if (knownIds.has(raw.id)) continue;
+      if (raw.record_id !== undefined && knownRecordIds.has(raw.record_id)) continue;
+      const keyed = withImmutableClientKey(raw);
+      knownIds.add(keyed.id);
+      if (keyed.record_id !== undefined) knownRecordIds.add(keyed.record_id);
+      added.push(keyed);
+    }
     if (!added.length) return;
-    this.state = {
-      ...this.state, messages: [...this.state.messages, ...added].sort((a, b) => a.created_at - b.created_at),
-    };
-    this.emit();
+    this.commitState(prevState, {
+      ...prevState,
+      messages: [...prevState.messages, ...added].sort((a, b) => a.created_at - b.created_at),
+    });
   }
 
   getSnapshot(): SessionStreamState {
     return this.state;
+  }
+
+  getSessionMetaSnapshot(): SessionMetaSnapshot {
+    return this.metaSnapshot;
+  }
+
+  getStreamingSnapshot(requestId?: string): ChatMessage | null {
+    return selectStreamingLeaf(this.state, requestId);
   }
 
   get lastSeq(): number {
@@ -112,12 +298,47 @@ export class SessionStore {
     };
   }
 
+  subscribeSession(listener: VoidListener): () => void {
+    const wrapped: SessionListener = () => listener();
+    this.listeners.add(wrapped);
+    return () => {
+      this.listeners.delete(wrapped);
+    };
+  }
+
+  subscribeSessionMeta(listener: VoidListener): () => void {
+    this.metaListeners.add(listener);
+    return () => {
+      this.metaListeners.delete(listener);
+    };
+  }
+
+  subscribeStreamingLeaf(requestId: string | undefined, listener: VoidListener): () => void {
+    const key = requestId || LATEST_ASSISTANT_KEY;
+    let bucket = this.leafListeners.get(key);
+    if (!bucket) {
+      bucket = new Set();
+      this.leafListeners.set(key, bucket);
+    }
+    bucket.add(listener);
+    return () => {
+      const current = this.leafListeners.get(key);
+      if (!current) return;
+      current.delete(listener);
+      if (current.size === 0) this.leafListeners.delete(key);
+    };
+  }
+
   applyEvent(envelope: GatewayEventEnvelope, immediate = false): void {
     if (immediate) {
+      this.flush();
       const res = this.cursor.advance(envelope.seq);
       if (envelope.seq === 0 || res.accepted) {
-        this.state = this.reduce(this.state, envelope);
-        this.emit();
+        const prev = this.state;
+        const next = this.reduce(prev, envelope);
+        if (next !== prev) {
+          this.commitState(prev, next);
+        }
       }
       return;
     }
@@ -129,7 +350,35 @@ export class SessionStore {
   }
 
   /**
-   * Write-ahead optimistic prompt submission with rollback on transport failure.
+   * Open a single resumable stream for this session anchored to `this.cursor.lastSeq`.
+   * Reconnects automatically on transient errors and `pageshow` bfcache restores without dropping state.
+   */
+  connect(options: SessionConnectOptions = {}): () => void {
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const onExternalAbort = () => controller?.abort();
+    options.signal?.addEventListener("abort", onExternalAbort, { once: true });
+    const activeSignal = controller?.signal ?? options.signal;
+
+    void subscribeResumableTransport(this.transport, {
+      sessionId: this.state.sessionId,
+      getAfterSeq: () => this.cursor.lastSeq,
+      onEvent: (envelope) => this.applyEvent(envelope),
+      signal: activeSignal,
+      onConnected: options.onConnected,
+      onReconnectScheduled: options.onReconnecting,
+      onCursorExpired: options.onCursorExpired,
+    }).catch(() => {
+      /* handled via callbacks / signal */
+    });
+
+    return () => {
+      options.signal?.removeEventListener("abort", onExternalAbort);
+      controller?.abort();
+    };
+  }
+
+  /**
+   * Write-ahead optimistic prompt submission with single-ID rollback on transport failure.
    */
   async sendPrompt(
     prompt: string,
@@ -145,6 +394,7 @@ export class SessionStore {
 
     const optimisticMsg: ChatMessage = {
       id: `opt_${rid}`,
+      clientKey: `cli_${rid}`,
       session_id: this.state.sessionId,
       role: "user",
       content: prompt,
@@ -154,33 +404,36 @@ export class SessionStore {
       optimistic: true,
     };
 
-    const prevMessages = this.state.messages;
-    this.state = {
-      ...this.state,
-      status: "queued",
+    const prevState = this.state;
+    const wasActive = isActiveStatus(prevState.status);
+    this.commitState(prevState, {
+      ...prevState,
+      status: wasActive ? prevState.status : "queued",
       lastError: null,
-      messages: [...prevMessages, optimisticMsg],
-    };
-    this.emit();
+      messages: [...prevState.messages, optimisticMsg],
+    });
 
     try {
       await this.transport.submitRun(this.state.sessionId, prompt, rid, images, files);
-      this.state = {
-        ...this.state,
-        messages: this.state.messages.map((m) =>
-          m.id === optimisticMsg.id ? { ...m, optimistic: false } : m,
+      const current = this.state;
+      this.commitState(current, {
+        ...current,
+        messages: current.messages.map((m) =>
+          m.id === optimisticMsg.id ? withImmutableClientKey({ ...m, optimistic: false }, m) : m,
         ),
-      };
-      this.emit();
+      });
       return rid;
     } catch (err) {
-      this.state = {
-        ...this.state,
-        status: "failed",
+      const current = this.state;
+      const stillRunning = current.messages.some(
+        (m) => m.role === "assistant" && m.request_id !== rid && isActiveStatus(current.status),
+      );
+      this.commitState(current, {
+        ...current,
+        status: stillRunning ? current.status : "failed",
         lastError: err instanceof Error ? err.message : String(err),
-        messages: prevMessages,
-      };
-      this.emit();
+        messages: current.messages.filter((m) => m.id !== optimisticMsg.id),
+      });
       throw err;
     }
   }
@@ -188,11 +441,36 @@ export class SessionStore {
   dispose(): void {
     this.batcher.dispose();
     this.listeners.clear();
+    this.metaListeners.clear();
+    this.leafListeners.clear();
   }
 
-  private emit(): void {
+  private commitState(prevState: SessionStreamState, nextState: SessionStreamState): void {
+    this.state = nextState;
+    const metaChanged = !metaEqual(this.metaSnapshot, nextState);
+    if (metaChanged) {
+      this.metaSnapshot = buildMetaSnapshot(nextState);
+    }
+
     for (const listener of this.listeners) {
-      listener(this.state);
+      listener(nextState);
+    }
+    if (metaChanged) {
+      for (const listener of this.metaListeners) {
+        listener();
+      }
+    }
+    if (this.leafListeners.size > 0) {
+      for (const [key, bucket] of this.leafListeners) {
+        const reqId = key === LATEST_ASSISTANT_KEY ? undefined : key;
+        const prevLeaf = selectStreamingLeaf(prevState, reqId);
+        const nextLeaf = selectStreamingLeaf(nextState, reqId);
+        if (!Object.is(prevLeaf, nextLeaf)) {
+          for (const listener of bucket) {
+            listener();
+          }
+        }
+      }
     }
   }
 }

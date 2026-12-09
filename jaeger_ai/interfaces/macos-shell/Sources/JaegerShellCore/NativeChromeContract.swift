@@ -47,6 +47,25 @@ public enum NativeChromeContract {
     public static let backgroundDark = RGB(0x12, 0x12, 0x12)
     public static func background(dark: Bool) -> RGB { dark ? backgroundDark : backgroundLight }
 
+    public enum ChromeMaterialMode: String, Equatable, Sendable {
+        case solid
+        case vibrancy
+        case liquidGlass = "liquid-glass"
+    }
+
+    public static func effectiveMaterial(macOS26OrNewer: Bool, reduceTransparency: Bool) -> ChromeMaterialMode {
+        if reduceTransparency { return .solid }
+        return macOS26OrNewer ? .liquidGlass : .vibrancy
+    }
+
+    public static func materialAttributeValue(_ mode: ChromeMaterialMode) -> String {
+        switch mode {
+        case .solid: return vibrancyValue
+        case .vibrancy: return "vibrancy"
+        case .liquidGlass: return "liquid-glass"
+        }
+    }
+
     /// A rectangle in window coordinates with a top-left origin.
     public struct Rect: Equatable, Sendable {
         public var x: Double, top: Double, width: Double, height: Double

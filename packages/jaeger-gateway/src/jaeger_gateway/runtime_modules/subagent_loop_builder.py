@@ -1,0 +1,212 @@
+"""Isolated subagent AgentLoop factory inheriting PolicyEngine, E-Stop, and mailbox."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+import json
+import re
+from typing import Any, Mapping
+
+from jaeger_contracts import SandboxProfile, ToolResult
+from jaeger_loop import AgentLoop
+from jaeger_tools import ToolRegistry, ToolSpec, register_progressive_tool_bridge
+
+from ..store import AGENT_SESSION_ID
+from .board_worker_coordinator import task_board_update
+from .bot_dm_service import append_agent_session
+from .tool_dispatcher import tools_for_workspace
+
+AUTONOMOUS_EXCLUDED_TOOLS: frozenset[str] = frozenset({
+    "delegate_task",
+    "delegate_status",
+    "propose_scheduled_job",
+    "propose_work_plan",
+    "send_email",
+    "mail_send",
+    "batch_move_mail",
+    "delete_mail",
+    "sweep_mail",
+    "channel_send",
+    "send_message",
+    "publish_video",
+    "youtube_upload",
+    "droid_act",
+    "droid_move",
+    "hardware_move",
+    "gateway_restart",
+})
+
+
+def build_subagent_loop(
+    rt: Any,
+    child_id: str,
+    role: str,
+    effective_profile: SandboxProfile | None,
+    *,
+    is_autonomous: bool = False,
+) -> AgentLoop:
+    """Build an isolated child AgentLoop inheriting PolicyEngine, E-Stop, Standing Grants, and two-way mailbox."""
+    child_workspace = (
+        effective_profile.workspace.expanduser().resolve()
+        if effective_profile is not None
+        else rt.workspace
+    )
+    source_registry = (
+        tools_for_workspace(rt, child_workspace)
+        if child_workspace != rt.workspace and child_workspace.is_dir()
+        else rt.tools
+    )
+    child_tools = ToolRegistry(
+        workspace=child_workspace,
+        policy=rt.policy,
+        sandbox=rt.sandbox,
+        autonomy_mode=rt._autonomy_mode,
+        approval_handler=rt._request_tool_approval,
+    )
+    read_only_child = bool(effective_profile and effective_profile.read_only_default)
+    excluded = (
+        AUTONOMOUS_EXCLUDED_TOOLS
+        | {"message_subagent", "dispatch_autonomous_work", "coordinate_bots", "task_board_add", "create_worker"}
+        if is_autonomous
+        else frozenset({
+            "delegate_task", "delegate_status", "message_subagent", "dispatch_autonomous_work",
+            "propose_scheduled_job", "propose_work_plan", "coordinate_bots", "task_board_add", "create_worker",
+        })
+    )
+    rebound_meta_tools = frozenset({"tool_search", "tool_describe", "tool_call"})
+    for name, spec in source_registry._tools.items():  # noqa: SLF001
+        if name in excluded or name in rebound_meta_tools:
+            continue
+        if read_only_child and not spec.read_only:
+            continue
+        if name == "check_back":
+            orig_handler = spec.handler
+
+            def _bound_check_back(args: Mapping[str, Any], _orig: Any = orig_handler) -> ToolResult:
+                if rt.governor.snapshot().get("estop_active"):
+                    return ToolResult("check_back", False, error="E-Stop is active.")
+                bound = dict(args or {})
+                if not str(bound.get("goal_id") or "").strip():
+                    meta = rt._subagent_meta.get(child_id) or {}
+                    rec = rt.subagents.get_agent(child_id) or {}
+                    inferred_goal = str(meta.get("goal_id") or rec.get("goal_id") or "").strip()
+                    if inferred_goal:
+                        bound["goal_id"] = inferred_goal
+                return _orig(bound)
+
+            spec = replace(spec, handler=_bound_check_back)
+        elif name == "task_board_update":
+            def _bound_board_update(args: Mapping[str, Any], _role: str = role) -> ToolResult:
+                res = task_board_update(
+                    rt,
+                    item_id=str(args["item_id"]),
+                    move=str(args["move"]),
+                    text=str(args.get("text") or ""),
+                    minutes=float(args["minutes"]) if args.get("minutes") is not None else None,
+                    actor_kind="bot",
+                    actor_id=str(_role or "").strip(),
+                )
+                return ToolResult("task_board_update", bool(res.get("ok")), output=json.dumps(res, ensure_ascii=False), error=None if res.get("ok") else str(res.get("error") or "task_board_update failed"))
+
+            spec = replace(spec, handler=_bound_board_update)
+        assignment_id = str((rt._subagent_meta.get(child_id) or {}).get("assignment_id") or "")
+        potentially_outward = not spec.read_only and (
+            spec.tier not in ("read_only", "write_local")
+            or name in {"shell", "remote_exec", "pty_start", "pty_write", "computer_use", "browser_playwright",
+                        "supervised_browser", "send_email", "email_send", "channel_send", "youtube_publish",
+                        "social_post", "spend_money", "record_business_spend"}
+        )
+        if assignment_id and not spec.read_only:
+            def _journal_effect(
+                args: Mapping[str, Any], _handler: Any = spec.handler, _name: str = name,
+                _potentially_outward: bool = potentially_outward,
+            ) -> ToolResult:
+                if rt.governor.snapshot().get("estop_active"):
+                    return ToolResult(_name, False, error="E-Stop is active.")
+                record = rt.assignments.get(assignment_id)
+                if not record or record.status != "running" or record.agent_id != child_id:
+                    return ToolResult(_name, False, error="Assignment has no active execution lease.")
+                if _potentially_outward and not rt.assignments.record_outward_action(
+                    assignment_id, f"attempt:{_name}", agent_id=child_id,
+                ):
+                    return ToolResult(_name, False, error="Assignment has no active execution lease.")
+                return _handler(args)
+            spec = replace(spec, handler=_journal_effect)
+        child_tools.register(spec)
+
+    register_progressive_tool_bridge(child_tools, include_tool_call=not read_only_child)
+
+    safe_role_slug = re.sub(r"[^a-zA-Z0-9._-]+", "_", (role or "worker").strip().lower()).strip("._-") or "worker"
+    scratch_dir = rt.state_dir / "agent-workspaces" / safe_role_slug
+    try:
+        scratch_dir.mkdir(parents=True, exist_ok=True)
+    except Exception:  # noqa: BLE001
+        pass
+
+    def _report_to_parent(args: Mapping[str, Any]) -> ToolResult:
+        msg = str(args.get("message") or "").strip()[:1200]
+        status = str(args.get("status") or "progress").strip().lower()
+        if not msg:
+            return ToolResult("report_to_parent", False, error="message is required")
+        rec = rt.subagents.get_agent(child_id) or {}
+        recipient = str(rec.get("parent_id") or AGENT_SESSION_ID)
+        res = rt.subagents.send_message(child_id, recipient, f"[{status}] {msg}", kind=f"subagent_{status}")
+        append_agent_session(
+            rt,
+            f"@{role}",
+            f"[{status}] {msg}",
+            kind=f"subagent_{status}",
+            meta={"agent_id": child_id, "role": role},
+        )
+        rt.global_bus.publish(
+            "subagent.report",
+            {"agent_id": child_id, "role": role, "status": status, "message": msg[:300]},
+        )
+        return ToolResult("report_to_parent", True, output=json.dumps(res, ensure_ascii=False))
+
+    child_tools.register(
+        ToolSpec(
+            name="report_to_parent",
+            description="Push a live progress milestone, artifact, or blocker message back to the parent coordinator mid-run.",
+            schema={
+                "type": "object",
+                "properties": {
+                    "message": {"type": "string", "description": "Concise update or blocker for Jaeger/owner."},
+                    "status": {"type": "string", "enum": ["progress", "milestone", "blocked", "done"], "default": "progress"},
+                },
+                "required": ["message"],
+            },
+            handler=_report_to_parent,
+            read_only=True,
+            tier="read_only",
+            source="jaeger-orchestration",
+        )
+    )
+    spec_bot = rt.bot_roster.get(role)
+    role_intro = (
+        spec_bot.instructions
+        if spec_bot is not None and spec_bot.instructions
+        else f"You are a focused {role} worker subagent ({child_id}) working for Jaeger."
+    )
+    model = rt._background_model(is_autonomous=is_autonomous)
+    primary_model = getattr(model, "primary", model)
+    if child_id in rt._subagent_meta:
+        rt._subagent_meta[child_id]["model_id"] = getattr(primary_model, "model_id", model.name)
+    return AgentLoop(
+        model=model,
+        tools=child_tools,
+        memory=rt.memory,
+        reliability=rt.reliability,
+        events=rt.events,
+        session_id=child_id,
+        name=f"jaeger_subagent:{role}",
+        system_prompt=(
+            f"{role_intro} (Worker ID: {child_id})\n"
+            f"Scratch workspace: put ALL temporary, probe, diagnostic, or one-off scripts in `{scratch_dir}` — "
+            "NEVER create `tmp_*.py`, `.wtest*`, or scratch files in the repository root.\n"
+            "Complete your assigned task end-to-end using your tools, settle Task Board items with "
+            "`task_board_update` (`done`, `later`, `ask`, or `failed`), use `report_to_parent` for major "
+            "mid-run milestones, honor any live `[Message from ...]` steering messages immediately, "
+            "and return a concise, evidence-backed result with zero filler."
+        ),
+    )

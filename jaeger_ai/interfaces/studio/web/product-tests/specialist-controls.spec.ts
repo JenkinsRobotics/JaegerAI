@@ -1,4 +1,4 @@
-import { expect, selectAuditedOption, test } from './audit-fixture';
+import { expect, nativeFeature, selectAuditedOption, test } from './audit-fixture';
 
 for (const route of ['helpers', 'ai-assignments']) for (const width of [390, 565, 1440]) {
   test(`Create a specialist and dispatch, steer and stop the intended worker on ${route} at ${width}px`, async ({ page }) => {
@@ -48,7 +48,8 @@ for (const route of ['helpers', 'ai-assignments']) for (const width of [390, 565
     });
 
     await page.goto(`/#${route}`);
-    const frame = page.frameLocator('.ai-feature iframe');
+    await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+    const frame = nativeFeature(page);
     const board = frame.getByRole('region', { name: /Specialist Team & Live Task Queue/ });
     const fleet = frame.getByRole('region', { name: /^Live Subagent Workers/ });
     await board.getByText('+ Add custom specialist to roster', { exact: true }).click();
@@ -172,7 +173,8 @@ for (const route of ['helpers', 'ai-assignments']) for (const width of [390, 565
     });
 
     await page.goto(`/#${route}`);
-    const frame = page.frameLocator('.ai-feature iframe');
+    await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+    const frame = nativeFeature(page);
     const board = frame.getByRole('region', { name: /Specialist Team & Live Task Queue/ });
     await board.getByText(/^Internal Agent-to-Agent Session/).click();
     await expect(board.getByText('Synthetic Agent-to-Agent record')).toBeVisible();

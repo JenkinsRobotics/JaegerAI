@@ -1,0 +1,182 @@
+"""MCP server configuration, live reload, and OAuth token lifecycle."""
+
+from __future__ import annotations
+
+from typing import Any, Mapping
+
+from jaeger_mcp import (
+    MCPServerConfig,
+    build_preset_config,
+    list_mcp_presets,
+    load_mcp_server_configs,
+    remove_mcp_server_config,
+    save_mcp_server_config,
+)
+
+
+def upsert_mcp_server(rt: Any, spec: Mapping[str, Any], *, connect: bool = True) -> list[dict[str, Any]]:
+    preset_id = str(spec.get("preset") or "").strip()
+    if preset_id:
+        cfg = build_preset_config(
+            preset_id,
+            url=str(spec["url"]).strip() if spec.get("url") else None,
+            bearer_token=str(spec.get("bearer_token") or "") or None,
+            command=str(spec["command"]).strip() if spec.get("command") else None,
+            args=list(spec["args"]) if isinstance(spec.get("args"), list) else None,
+            headers={str(k): str(v) for k, v in (spec.get("headers") or {}).items()} or None,
+            name=str(spec.get("name") or "").strip() or None,
+            transport=str(spec.get("transport") or "").strip() or None,
+            timeout_s=float(spec.get("timeout_s") or 30.0),
+        )
+    else:
+        name = str(spec.get("name") or "").strip()
+        if not name:
+            raise ValueError("MCP server name is required")
+        url = str(spec.get("url") or "").strip()
+        cmd = str(spec.get("command") or "").strip()
+        transport = str(spec.get("transport") or ("streamable_http" if url else "stdio")).strip().lower()
+        headers = {str(k): str(v) for k, v in (spec.get("headers") or {}).items()}
+        tok = str(spec.get("bearer_token") or "").strip()
+        if tok and "Authorization" not in headers:
+            headers["Authorization"] = tok if tok.lower().startswith("bearer ") else f"Bearer {tok}"
+        cfg = MCPServerConfig(
+            name=name,
+            transport=transport,
+            command=cmd,
+            args=tuple(str(a) for a in (spec.get("args") or ())),
+            env={str(k): str(v) for k, v in (spec.get("env") or {}).items()},
+            url=url,
+            headers=headers,
+            timeout_s=float(spec.get("timeout_s") or 30.0),
+            enabled=bool(spec.get("enabled", True)),
+            sandbox_workspace=str(spec.get("sandbox_workspace") or ""),
+        )
+    configs = save_mcp_server_config(rt._mcp_config_path, cfg)
+    if connect:
+        return rt.mcp.reload(configs, registry=rt.tools)
+    rt.mcp._configs = {c.name: c for c in configs if c.enabled}  # noqa: SLF001
+    return rt.mcp.list_servers_health()
+
+
+def on_mcp_oauth_token_ready(rt: Any, record: Any) -> None:
+    cfg = MCPServerConfig(
+        name=record.server_name,
+        transport="streamable_http",
+        url=record.mcp_url,
+        headers={"Authorization": f"{record.token_type or 'Bearer'} {record.access_token}"},
+        timeout_s=30.0,
+        enabled=True,
+    )
+    configs = save_mcp_server_config(rt._mcp_config_path, cfg)
+    rt.mcp.reload(configs, registry=rt.tools)
+
+
+def mcp_oauth_start(rt: Any, body: Mapping[str, Any]) -> dict[str, Any]:
+    name = str(body.get("name") or "").strip()
+    url = str(body.get("url") or "").strip()
+    if name and not url:
+        existing = next((c for c in load_mcp_server_configs(rt._mcp_config_path) if c.name == name), None)
+        if existing is not None and existing.url:
+            url = existing.url
+    if not name or not url:
+        return {"ok": False, "error": "Both 'name' and 'url' are required to start MCP OAuth."}
+    return rt.mcp_oauth.start_flow(
+        server_name=name,
+        mcp_url=url,
+        scope=str(body.get("scope") or "").strip(),
+        client_id=str(body.get("client_id") or "").strip(),
+        client_secret=str(body.get("client_secret") or "").strip(),
+        client_name=f"{rt.identity.get().ai_name or 'Jaeger AI'}",
+        open_browser=bool(body.get("open_browser", True)),
+    )
+
+
+def mcp_oauth_status(rt: Any, *, flow_id: str = "") -> dict[str, Any]:
+    if flow_id:
+        flow = rt.mcp_oauth.get_flow_status(flow_id)
+        return {
+            "ok": flow is not None,
+            "flow": flow,
+            "tokens": rt.mcp_oauth.store.list_public(),
+            "servers": rt.mcp.list_servers_health(),
+        }
+    return {
+        "ok": True,
+        "flows": rt.mcp_oauth.list_flows(),
+        "tokens": rt.mcp_oauth.store.list_public(),
+        "servers": rt.mcp.list_servers_health(),
+    }
+
+
+def mcp_oauth_refresh(rt: Any, name: str) -> dict[str, Any]:
+    clean = name.strip()
+    if not clean:
+        return {"ok": False, "error": "Server name is required for oauth_refresh."}
+    rec = rt.mcp_oauth.ensure_valid_token(clean, force_refresh=True)
+    if rec is None:
+        return {"ok": False, "error": f"No OAuth credentials saved for '{clean}'. Run oauth_start first."}
+    return {
+        "ok": True,
+        "oauth": rec.to_public_dict(),
+        "servers": rt.mcp.list_servers_health(),
+    }
+
+
+def delete_mcp_server(rt: Any, name: str) -> list[dict[str, Any]]:
+    rt.mcp_oauth.store.delete(name)
+    configs = remove_mcp_server_config(rt._mcp_config_path, name)
+    return rt.mcp.reload(configs, registry=rt.tools)
+
+
+def reload_mcp_servers(rt: Any) -> list[dict[str, Any]]:
+    configs = load_mcp_server_configs(rt._mcp_config_path)
+    return rt.mcp.reload(configs, registry=rt.tools)
+
+
+def mcp_manage_tool(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
+    action = str(args.get("action") or "status").strip().lower()
+    if action == "status":
+        return {"ok": True, "servers": rt.mcp.list_servers_health(), "oauth_tokens": rt.mcp_oauth.store.list_public()}
+    if action == "presets":
+        return {"ok": True, "presets": list_mcp_presets()}
+    if action == "reload":
+        return {"ok": True, "servers": reload_mcp_servers(rt)}
+    if action == "delete":
+        name = str(args.get("name") or "").strip()
+        if not name:
+            return {"ok": False, "error": "Server name is required for delete."}
+        return {"ok": True, "servers": delete_mcp_server(rt, name)}
+    if action == "upsert":
+        connect = bool(args.get("connect", True))
+        servers = upsert_mcp_server(rt, args, connect=connect)
+        return {"ok": True, "servers": servers}
+    if action == "oauth_start":
+        return mcp_oauth_start(rt, args)
+    if action == "oauth_status":
+        return mcp_oauth_status(rt, flow_id=str(args.get("flow_id") or "").strip())
+    if action == "oauth_refresh":
+        return mcp_oauth_refresh(rt, str(args.get("name") or "").strip())
+    if action == "list_resources":
+        name = str(args.get("name") or "").strip()
+        if not name:
+            return {"ok": False, "error": "Server name is required for list_resources."}
+        return rt.mcp.list_resources(name)
+    if action == "read_resource":
+        name = str(args.get("name") or "").strip()
+        uri = str(args.get("uri") or "").strip()
+        if not name or not uri:
+            return {"ok": False, "error": "Server name and uri are required for read_resource."}
+        return rt.mcp.read_resource(name, uri)
+    if action == "list_prompts":
+        name = str(args.get("name") or "").strip()
+        if not name:
+            return {"ok": False, "error": "Server name is required for list_prompts."}
+        return rt.mcp.list_prompts(name)
+    if action == "get_prompt":
+        name = str(args.get("name") or "").strip()
+        prompt_name = str(args.get("prompt_name") or "").strip()
+        if not name or not prompt_name:
+            return {"ok": False, "error": "Server name and prompt_name are required for get_prompt."}
+        pargs = args.get("arguments")
+        return rt.mcp.get_prompt(name, prompt_name, pargs if isinstance(pargs, Mapping) else None)
+    return {"ok": False, "error": f"Unsupported mcp_manage action: {action!r}"}

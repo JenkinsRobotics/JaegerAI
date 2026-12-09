@@ -28,6 +28,7 @@ export function StudioTopicRail({
   syncing,
   list,
   onRevealTurn,
+  onBeforeJump,
   onTogglePin,
   onRefresh,
 }: {
@@ -37,6 +38,7 @@ export function StudioTopicRail({
   syncing?: boolean;
   list: RefObject<HTMLDivElement | null>;
   onRevealTurn?: (turnId: number) => void;
+  onBeforeJump?: (turnId: number) => void;
   onTogglePin?: (messageId: number) => void;
   onRefresh?: () => void;
 }) {
@@ -49,38 +51,37 @@ export function StudioTopicRail({
     const visible = history.filter(t => t.id > hiddenBefore);
     if (!visible.length) return [];
 
-    // Map Gateway smart/pinned checkpoints onto loaded turns; fall back to turn ticks so the wheel is always usable.
-    const mapped: RailItem[] = [];
-    const seenTurn = new Set<number>();
+    // Map Gateway smart/pinned checkpoints onto loaded turns while keeping every visible turn tick reachable.
+    const checkpointByTurn = new Map<number, StudioCheckpoint>();
     for (const c of checkpoints) {
       const turn = visible.find(t => t.id === c.message_id || t.user_message_ids?.includes(c.message_id));
-      if (!turn) continue;
-      seenTurn.add(turn.id);
-      mapped.push({
-        id: c.id,
-        turnId: turn.id,
-        messageId: c.message_id,
-        title: c.title || turn.user.slice(0, 64) || "Checkpoint",
-        summary: c.summary || "",
-        project: c.project || "Checkpoint",
-        pinned: !!c.pinned,
-      });
+      if (turn && !checkpointByTurn.has(turn.id)) {
+        checkpointByTurn.set(turn.id, c);
+      }
     }
-    if (mapped.length > 0) {
-      // Preserve chronological order of turns on the scroll wheel.
-      const order = new Map(visible.map((t, idx) => [t.id, idx]));
-      mapped.sort((a, b) => (order.get(a.turnId) ?? 0) - (order.get(b.turnId) ?? 0));
-      return mapped;
-    }
-    return visible.map(t => ({
-      id: `turn-${t.id}`,
-      turnId: t.id,
-      messageId: t.user_message_ids?.[0],
-      title: (t.user || "Turn").trim().replace(/\s+/g, " ").slice(0, 64),
-      summary: "",
-      project: "Turn",
-      pinned: false,
-    }));
+    return visible.map(t => {
+      const c = checkpointByTurn.get(t.id);
+      if (c) {
+        return {
+          id: c.id,
+          turnId: t.id,
+          messageId: c.message_id,
+          title: c.title || t.user.slice(0, 64) || "Checkpoint",
+          summary: c.summary || "",
+          project: c.project || "Checkpoint",
+          pinned: !!c.pinned,
+        };
+      }
+      return {
+        id: `turn-${t.id}`,
+        turnId: t.id,
+        messageId: t.user_message_ids?.[0],
+        title: (t.user || "Turn").trim().replace(/\s+/g, " ").slice(0, 64),
+        summary: "",
+        project: "Turn",
+        pinned: false,
+      };
+    });
   }, [history, hiddenBefore, checkpoints]);
 
   const count = items.length;
@@ -102,7 +103,9 @@ export function StudioTopicRail({
   useEffect(() => {
     const el = list.current;
     if (!el || !count) return;
+    let rafId: number | null = null;
     const update = () => {
+      rafId = null;
       if (el.scrollTop + el.clientHeight >= el.scrollHeight - 2) {
         setActive(count - 1);
         return;
@@ -117,25 +120,31 @@ export function StudioTopicRail({
       }
       setActive(index);
     };
+    const schedule = () => {
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(update);
+    };
     update();
-    el.addEventListener("scroll", update, { passive: true });
-    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
+    el.addEventListener("scroll", schedule, { passive: true });
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(schedule) : null;
     observer?.observe(el);
     return () => {
-      el.removeEventListener("scroll", update);
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      el.removeEventListener("scroll", schedule);
       observer?.disconnect();
     };
   }, [list, items, count]);
 
-  function jumpTo(i: number) {
+  function jumpTo(i: number, behavior: ScrollBehavior = "smooth") {
     cancelHide();
     setPreview(null);
     const target = items[i];
     if (!target) return;
     setActive(i);
+    onBeforeJump?.(target.turnId);
     const id = `studio-turn-${target.turnId}`;
     if (!document.getElementById(id)) onRevealTurn?.(target.turnId);
-    document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    document.getElementById(id)?.scrollIntoView({ behavior, block: "start" });
   }
 
   function position(y: number) {
@@ -183,7 +192,7 @@ export function StudioTopicRail({
           }
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
-            jumpTo(current);
+            jumpTo(current, "auto");
             return;
           }
           const next = { ArrowDown: current + 1, ArrowUp: current - 1, Home: 0, End: count - 1 }[e.key];

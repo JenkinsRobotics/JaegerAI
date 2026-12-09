@@ -1,4 +1,4 @@
-import { expect, inventoryControls, test } from './audit-fixture';
+import { expect, inventoryControls, nativeFeature, test } from './audit-fixture';
 
 for (const width of [390, 565, 1440]) {
   test(`first-run setup keeps keyboard focus inside the dialog at ${width}px`, async ({ page }, info) => {
@@ -12,7 +12,8 @@ for (const width of [390, 565, 1440]) {
       return route.fulfill({ json: { ok: true } });
     });
     await page.goto('/#ai-models');
-    const frame = page.frameLocator('.ai-feature iframe');
+    await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+    const frame = nativeFeature(page);
     const setup = frame.getByRole('dialog', { name: 'Jaeger Day-1 Awakening Setup' });
     const skip = setup.getByRole('button', { name: 'Skip for now' });
     const library = frame.locator('button[role="tab"]').filter({ hasText: 'Library' });
@@ -62,7 +63,8 @@ for (const width of [390, 565, 1440]) {
       return route.fulfill({ json: { ok: true, completed } });
     });
     await page.goto('/#ai-models');
-    const frame = page.frameLocator('.ai-feature iframe');
+    await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+    const frame = nativeFeature(page);
     const setup = frame.getByRole('dialog', { name: 'Jaeger Day-1 Awakening Setup' });
     const button = (name: string) => setup.getByRole('button', { name, exact: true });
     const location = await setup.evaluate(() => window.location.pathname + window.location.search);

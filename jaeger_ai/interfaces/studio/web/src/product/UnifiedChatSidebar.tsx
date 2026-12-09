@@ -3,10 +3,9 @@ import { api } from "../api";
 import { Icon } from "../app-shell/AppShell";
 import { ChatMenu, type ChatChange, type ChatMenuAnchor } from "../ChatMenu";
 import type { ConversationSummary } from "../ConversationHistory";
+import { BOT_DM_PREFIX, MAIN_CHAT_KEY, MAIN_CHAT_SESSION_ID } from "./sessionIds";
 
-export const MAIN_CHAT_SESSION_ID = "sess_jaeger_chat";
-export const MAIN_CHAT_KEY = `gateway-${MAIN_CHAT_SESSION_ID}`;
-export const BOT_DM_PREFIX = "gateway-sess_bot_";
+export { BOT_DM_PREFIX, MAIN_CHAT_KEY, MAIN_CHAT_SESSION_ID };
 
 function isHiddenSystemSession(id: string): boolean {
   const clean = (id || "").replace(/^gateway-/, "");
@@ -51,7 +50,8 @@ export function UnifiedChatSidebar({
   bots,
   selected,
   hasDraft,
-  busy,
+  busy: _busy = false,
+  streamingIds,
   ready = true,
   onSelect,
   onOpenMain,
@@ -66,7 +66,8 @@ export function UnifiedChatSidebar({
   bots: BotContact[];
   selected?: string;
   hasDraft?: (id: string) => boolean;
-  busy: boolean;
+  busy?: boolean;
+  streamingIds?: ReadonlySet<string>;
   ready?: boolean;
   onSelect: (id: string) => void;
   onOpenMain: () => void;
@@ -194,7 +195,6 @@ export function UnifiedChatSidebar({
           <button
             type="button"
             className="ucs-mini-btn"
-            disabled={busy}
             title="Start a fresh topic inside Main Chat without losing scrollback"
             onClick={() => void triggerFreshTopic()}
           >
@@ -206,10 +206,9 @@ export function UnifiedChatSidebar({
             type="button"
             className="history-open ucs-main-open"
             aria-current={mainSelected ? "page" : undefined}
-            disabled={busy}
             onClick={onOpenMain}
           >
-            <span className={`ucs-dot${ready ? " live" : ""}`} aria-hidden="true" />
+            <span className={`ucs-dot${streamingIds?.has(MAIN_CHAT_KEY) ? " working" : ready ? " live" : ""}`} aria-hidden="true" />
             <span className="ucs-label-col">
               <strong>{primaryLabel}</strong>
               <small>Continuous thread · schedules &amp; memory</small>
@@ -241,7 +240,6 @@ export function UnifiedChatSidebar({
                     type="button"
                     className="history-open ucs-bot-open"
                     aria-current={isSelected ? "page" : undefined}
-                    disabled={busy}
                     title={`${bot.name} — ${bot.status_line || bot.role}`}
                     onClick={() => onOpenBot(bot.bot_id)}
                   >
@@ -279,7 +277,6 @@ export function UnifiedChatSidebar({
             className="history-new ucs-new-focus"
             aria-label="New focus chat"
             title="Start an isolated focus thread"
-            disabled={busy}
             onClick={onNew}
           >
             <Icon name="edit" />
@@ -351,10 +348,10 @@ export function UnifiedChatSidebar({
                       <button
                         className="history-open"
                         aria-current={selected === c.id ? "page" : undefined}
-                        disabled={busy}
                         title={c.title}
                         onClick={() => onSelect(c.id)}
                       >
+                        {streamingIds?.has(c.id) ? <span className="chat-tab-live-dot" aria-label="Streaming" /> : null}
                         <span>{c.title}</span>
                         <small>{new Date(c.updated * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</small>
                       </button>

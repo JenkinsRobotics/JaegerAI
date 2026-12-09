@@ -1,0 +1,387 @@
+/* Apple iOS 26-28 Container-Query Adaptive Grid, Safe Areas, Keyboard Docking & Foldable Segments
+ * Uses exclusively --jg-* tokens (zero raw color literals). */
+
+.jg-shell-container {
+  container-type: inline-size;
+  container-name: jg-shell;
+  width: 100%;
+  height: 100dvh;
+  height: var(--jg-vvh, 100dvh);
+  max-height: var(--jg-vvh, 100dvh);
+  min-height: 0;
+  overflow: hidden;
+}
+
+.jg-shell-root {
+  --safe-top: var(--jg-safe-top, env(safe-area-inset-top, 0px));
+  --safe-right: var(--jg-safe-right, env(safe-area-inset-right, 0px));
+  --safe-bottom: var(--jg-safe-bottom, env(safe-area-inset-bottom, 0px));
+  --safe-left: var(--jg-safe-left, env(safe-area-inset-left, 0px));
+  --jg-shell-sidebar-w: 248px;
+  --jg-shell-inspector-w: 340px;
+  --jg-shell-tabbar-h: 56px;
+
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  width: 100%;
+  height: 100dvh;
+  height: var(--jg-vvh, 100dvh);
+  max-height: var(--jg-vvh, 100dvh);
+  min-height: 0;
+  overflow: hidden;
+  background: var(--jg-bg);
+  color: var(--jg-text-primary);
+  font-size: var(--jg-text-base);
+}
+
+.jg-shell-container > .jg-shell-root {
+  height: 100%;
+  max-height: 100%;
+}
+
+.jg-shell-header {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: calc(44px + var(--safe-top));
+  padding: var(--safe-top) max(12px, var(--safe-right)) 6px max(12px, var(--safe-left));
+  border-radius: 0;
+  border-top: 0;
+  border-inline: 0;
+  z-index: 20;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.jg-shell-sidebar {
+  grid-column: 1;
+  grid-row: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  width: var(--jg-shell-sidebar-w);
+  min-width: 0;
+  min-height: 0;
+  padding: var(--safe-top) 10px max(10px, var(--safe-bottom)) max(10px, var(--safe-left));
+  overflow-y: auto;
+  z-index: 25;
+}
+
+.jg-shell-primary {
+  grid-column: 2;
+  grid-row: 2;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
+}
+
+.jg-shell-hinge {
+  display: none;
+  pointer-events: none;
+  user-select: none;
+  visibility: hidden;
+}
+
+.jg-shell-secondary {
+  grid-column: 3;
+  grid-row: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  width: var(--jg-shell-inspector-w);
+  min-width: 0;
+  min-height: 0;
+  padding: var(--safe-top) max(12px, var(--safe-right)) max(12px, var(--safe-bottom)) 12px;
+  border-left: 1px solid var(--jg-border-subtle);
+  overflow-y: auto;
+  z-index: 22;
+}
+
+.jg-shell-tabbar {
+  grid-column: 1 / -1;
+  grid-row: 3;
+  display: none;
+  align-items: center;
+  justify-content: space-around;
+  gap: 6px;
+  margin: 4px max(10px, var(--safe-right)) max(8px, var(--safe-bottom)) max(10px, var(--safe-left));
+  padding: 6px 8px;
+  min-height: var(--jg-shell-tabbar-h);
+  z-index: 30;
+}
+
+.jg-shell-tabbar > :nth-child(n + 6) { display: none; }
+
+.jg-composer-dock {
+  flex: 0 0 auto;
+  margin: 8px max(12px, var(--safe-right)) max(10px, var(--safe-bottom)) max(12px, var(--safe-left));
+  padding: 10px 12px;
+  z-index: 15;
+}
+
+:root[data-keyboard-open="true"] .jg-composer-dock,
+.jg-shell-root[data-keyboard-open="true"] .jg-composer-dock { margin-bottom: 6px; }
+
+:root[data-keyboard-open="true"] .jg-shell-tabbar,
+.jg-shell-root[data-keyboard-open="true"] .jg-shell-tabbar { display: none; }
+
+.jg-chat-prose-column {
+  width: 100%;
+  max-width: 76ch;
+  margin-inline: auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Touch Ergonomics: coarse pointers (iPhone / iPad touch) enforce 44x44px hit targets */
+@media (pointer: coarse) {
+  .jg-touch-target,
+  .jg-shell-root :is(button, [role="tab"], [role="button"], .jg-tab, .jg-close-btn, .jg-toggle) {
+    min-width: 44px;
+    min-height: 44px;
+    touch-action: manipulation;
+  }
+}
+
+[data-pointer="coarse"] .jg-touch-target,
+[data-pointer="coarse"].jg-shell-root :is(button, [role="tab"], [role="button"], .jg-tab, .jg-close-btn, .jg-toggle),
+.jg-shell-root[data-pointer="coarse"] :is(button, [role="tab"], [role="button"], .jg-tab, .jg-close-btn, .jg-toggle) {
+  min-width: 44px;
+  min-height: 44px;
+  touch-action: manipulation;
+}
+
+/* 1. Compact Portrait / Slide Over (< 680px) */
+@container jg-shell (max-width: 679px) {
+  .jg-shell-root { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; }
+  .jg-shell-header { grid-column: 1; grid-row: 1; }
+  .jg-shell-primary { grid-column: 1; grid-row: 2; }
+  .jg-shell-sidebar {
+    display: none; position: fixed; inset-block: 0; inset-inline-start: 0;
+    width: min(86vw, 320px); box-shadow: var(--jg-shadow-glass);
+  }
+  .jg-shell-root[data-sidebar-open="true"] .jg-shell-sidebar { display: flex; }
+  .jg-shell-secondary {
+    display: none; position: fixed; inset-block: 0; inset-inline-end: 0;
+    width: min(92vw, 380px); box-shadow: var(--jg-shadow-glass);
+  }
+  .jg-shell-root[data-inspector-open="true"] .jg-shell-secondary { display: flex; }
+  .jg-shell-tabbar { display: flex; }
+}
+
+@media (max-width: 679px) {
+  :not(.jg-shell-container) > .jg-shell-root:not(.nx-app) { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; }
+  :not(.jg-shell-container) > .jg-shell-root:not(.nx-app) > .jg-shell-header { grid-column: 1; grid-row: 1; }
+  :not(.jg-shell-container) > .jg-shell-root:not(.nx-app) > .jg-shell-primary { grid-column: 1; grid-row: 2; }
+  :not(.jg-shell-container) > .jg-shell-root:not(.nx-app) > .jg-shell-sidebar {
+    display: none; position: fixed; inset-block: 0; inset-inline-start: 0;
+    width: min(86vw, 320px); box-shadow: var(--jg-shadow-glass);
+  }
+  :not(.jg-shell-container) > .jg-shell-root:not(.nx-app)[data-sidebar-open="true"] > .jg-shell-sidebar { display: flex; }
+  :not(.jg-shell-container) > .jg-shell-root:not(.nx-app) > .jg-shell-secondary {
+    display: none; position: fixed; inset-block: 0; inset-inline-end: 0;
+    width: min(92vw, 380px); box-shadow: var(--jg-shadow-glass);
+  }
+  :not(.jg-shell-container) > .jg-shell-root:not(.nx-app)[data-inspector-open="true"] > .jg-shell-secondary { display: flex; }
+  :not(.jg-shell-container) > .jg-shell-root:not(.nx-app) > .jg-shell-tabbar { display: flex; }
+}
+
+/* 2. Compact Landscape (iPhone sideways, max-height: 500px) */
+@media (orientation: landscape) and (max-height: 500px) {
+  .jg-shell-header {
+    min-height: calc(36px + var(--safe-top));
+    padding: max(4px, var(--safe-top)) max(12px, var(--safe-right)) 4px max(12px, var(--safe-left));
+    flex-wrap: nowrap;
+  }
+  .jg-shell-tabbar {
+    min-height: 44px;
+    padding: 4px max(8px, var(--safe-right)) max(4px, var(--safe-bottom)) max(8px, var(--safe-left));
+    margin-block: 2px;
+  }
+  .jg-composer-dock {
+    margin: 4px max(12px, var(--safe-right)) max(4px, var(--safe-bottom)) max(12px, var(--safe-left));
+    padding: 6px 10px;
+  }
+}
+
+/* 3. Regular Medium: iPad mini / Split View / Stage Manager (680px - 1023px) */
+@container jg-shell (min-width: 680px) and (max-width: 1023px) {
+  .jg-shell-root {
+    --jg-shell-sidebar-w: 68px;
+    grid-template-columns: var(--jg-shell-sidebar-w) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .jg-shell-root[data-sidebar-expanded="true"] { --jg-shell-sidebar-w: 224px; }
+  .jg-shell-sidebar { grid-column: 1; grid-row: 1 / -1; width: var(--jg-shell-sidebar-w); }
+  .jg-shell-header { grid-column: 2; grid-row: 1; }
+  .jg-shell-primary { grid-column: 2; grid-row: 2; }
+  .jg-shell-secondary {
+    display: none; position: absolute; inset-block: 0; inset-inline-end: 0;
+    width: min(44vw, 360px); box-shadow: var(--jg-shadow-glass);
+  }
+  .jg-shell-root[data-inspector-open="true"] .jg-shell-secondary { display: flex; }
+  .jg-shell-tabbar { display: none; }
+}
+
+@media (min-width: 680px) and (max-width: 1023px) {
+  :not(.jg-shell-container) > .jg-shell-root:not(.nx-app) {
+    --jg-shell-sidebar-w: 68px;
+    grid-template-columns: var(--jg-shell-sidebar-w) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  :not(.jg-shell-container) > .jg-shell-root:not(.nx-app)[data-sidebar-expanded="true"] { --jg-shell-sidebar-w: 224px; }
+  :not(.jg-shell-container) > .jg-shell-root:not(.nx-app) > .jg-shell-sidebar { grid-column: 1; grid-row: 1 / -1; width: var(--jg-shell-sidebar-w); }
+  :not(.jg-shell-container) > .jg-shell-root:not(.nx-app) > .jg-shell-header { grid-column: 2; grid-row: 1; }
+  :not(.jg-shell-container) > .jg-shell-root:not(.nx-app) > .jg-shell-primary { grid-column: 2; grid-row: 2; }
+  :not(.jg-shell-container) > .jg-shell-root:not(.nx-app) > .jg-shell-secondary {
+    display: none; position: absolute; inset-block: 0; inset-inline-end: 0;
+    width: min(44vw, 360px); box-shadow: var(--jg-shadow-glass);
+  }
+  :not(.jg-shell-container) > .jg-shell-root:not(.nx-app)[data-inspector-open="true"] > .jg-shell-secondary { display: flex; }
+  :not(.jg-shell-container) > .jg-shell-root:not(.nx-app) > .jg-shell-tabbar { display: none; }
+}
+
+/* 4. Regular Expanded: iPad Landscape & MacBook 13-16 (1024px - 1359px) */
+@container jg-shell (min-width: 1024px) and (max-width: 1359px) {
+  .jg-shell-root {
+    --jg-shell-sidebar-w: 248px;
+    grid-template-columns: var(--jg-shell-sidebar-w) minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .jg-shell-sidebar { grid-column: 1; grid-row: 1 / -1; }
+  .jg-shell-secondary { width: 320px; }
+  .jg-shell-tabbar { display: none; }
+}
+
+@media (min-width: 1024px) and (max-width: 1359px) {
+  :not(.jg-shell-container) > .jg-shell-root:not(.nx-app) {
+    --jg-shell-sidebar-w: 248px;
+    grid-template-columns: var(--jg-shell-sidebar-w) minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  :not(.jg-shell-container) > .jg-shell-root:not(.nx-app) > .jg-shell-sidebar { grid-column: 1; grid-row: 1 / -1; }
+  :not(.jg-shell-container) > .jg-shell-root:not(.nx-app) > .jg-shell-secondary { width: 320px; }
+  :not(.jg-shell-container) > .jg-shell-root:not(.nx-app) > .jg-shell-tabbar { display: none; }
+}
+
+/* 5. Ultra-Wide Desktop: MacBook 16", Studio Display 5K, XDR 6K (>= 1360px) */
+@container jg-shell (min-width: 1360px) {
+  .jg-shell-root {
+    --jg-shell-sidebar-w: 264px;
+    --jg-shell-inspector-w: 360px;
+    grid-template-columns: var(--jg-shell-sidebar-w) minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .jg-shell-tabbar { display: none; }
+  .jg-chat-prose-column { max-width: 76ch; }
+}
+
+@media (min-width: 1360px) {
+  :not(.jg-shell-container) > .jg-shell-root:not(.nx-app) {
+    --jg-shell-sidebar-w: 264px;
+    --jg-shell-inspector-w: 360px;
+    grid-template-columns: var(--jg-shell-sidebar-w) minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  :not(.jg-shell-container) > .jg-shell-root:not(.nx-app) > .jg-shell-tabbar { display: none; }
+  :not(.jg-shell-container) > .jg-shell-root:not(.nx-app) .jg-chat-prose-column { max-width: 76ch; }
+}
+
+/* 6. Foldable iPhone Duo: Horizontal Book Mode (2 side-by-side segments) */
+@media (horizontal-viewport-segments: 2) {
+  .jg-shell-root {
+    grid-template-columns:
+      var(--jg-seg0-width, env(viewport-segment-width 0 0))
+      var(--jg-hinge-gap, calc(var(--jg-seg1-left, env(viewport-segment-left 1 0)) - var(--jg-seg0-width, env(viewport-segment-width 0 0))))
+      var(--jg-seg1-width, env(viewport-segment-width 1 0));
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .jg-shell-sidebar, .jg-shell-tabbar { display: none; }
+  .jg-shell-header { grid-column: 1; grid-row: 1; }
+  .jg-shell-primary, .jg-shell-pane-0 { grid-column: 1; grid-row: 2; }
+  .jg-shell-hinge { display: block; grid-column: 2; grid-row: 1 / -1; }
+  .jg-shell-secondary, .jg-shell-pane-1 {
+    display: flex; position: static; width: auto;
+    grid-column: 3; grid-row: 1 / -1; box-shadow: none;
+  }
+}
+
+:root[data-viewport-segments="horizontal"] .jg-shell-root,
+.jg-shell-root[data-viewport-segments="horizontal"] {
+  grid-template-columns:
+    var(--jg-seg0-width, env(viewport-segment-width 0 0))
+    var(--jg-hinge-gap, calc(var(--jg-seg1-left, env(viewport-segment-left 1 0)) - var(--jg-seg0-width, env(viewport-segment-width 0 0))))
+    var(--jg-seg1-width, env(viewport-segment-width 1 0));
+  grid-template-rows: auto minmax(0, 1fr);
+}
+:root[data-viewport-segments="horizontal"] .jg-shell-sidebar,
+.jg-shell-root[data-viewport-segments="horizontal"] .jg-shell-sidebar,
+:root[data-viewport-segments="horizontal"] .jg-shell-tabbar,
+.jg-shell-root[data-viewport-segments="horizontal"] .jg-shell-tabbar { display: none; }
+:root[data-viewport-segments="horizontal"] .jg-shell-header,
+.jg-shell-root[data-viewport-segments="horizontal"] .jg-shell-header { grid-column: 1; grid-row: 1; }
+:root[data-viewport-segments="horizontal"] .jg-shell-primary,
+.jg-shell-root[data-viewport-segments="horizontal"] .jg-shell-primary,
+:root[data-viewport-segments="horizontal"] .jg-shell-pane-0,
+.jg-shell-root[data-viewport-segments="horizontal"] .jg-shell-pane-0 { grid-column: 1; grid-row: 2; }
+:root[data-viewport-segments="horizontal"] .jg-shell-hinge,
+.jg-shell-root[data-viewport-segments="horizontal"] .jg-shell-hinge { display: block; grid-column: 2; grid-row: 1 / -1; }
+:root[data-viewport-segments="horizontal"] .jg-shell-secondary,
+.jg-shell-root[data-viewport-segments="horizontal"] .jg-shell-secondary,
+:root[data-viewport-segments="horizontal"] .jg-shell-pane-1,
+.jg-shell-root[data-viewport-segments="horizontal"] .jg-shell-pane-1 {
+  display: flex; position: static; width: auto;
+  grid-column: 3; grid-row: 1 / -1; box-shadow: none;
+}
+
+/* 7. Foldable iPhone Duo: Vertical Tabletop Mode (2 stacked segments) */
+@media (vertical-viewport-segments: 2) {
+  .jg-shell-root {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows:
+      var(--jg-seg0-height, env(viewport-segment-height 0 0))
+      var(--jg-hinge-gap, calc(var(--jg-seg1-top, env(viewport-segment-top 1 0)) - var(--jg-seg0-height, env(viewport-segment-height 0 0))))
+      var(--jg-seg1-height, env(viewport-segment-height 1 0));
+  }
+  .jg-shell-sidebar, .jg-shell-header, .jg-shell-tabbar { display: none; }
+  .jg-shell-secondary, .jg-shell-pane-1 {
+    display: flex; position: static; width: auto; grid-column: 1; grid-row: 1;
+    border-left: 0; border-bottom: 1px solid var(--jg-border-subtle); box-shadow: none;
+  }
+  .jg-shell-hinge { display: block; grid-column: 1; grid-row: 2; }
+  .jg-shell-primary, .jg-shell-pane-0 { grid-column: 1; grid-row: 3; }
+}
+
+:root[data-viewport-segments="vertical"] .jg-shell-root,
+.jg-shell-root[data-viewport-segments="vertical"] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows:
+    var(--jg-seg0-height, env(viewport-segment-height 0 0))
+    var(--jg-hinge-gap, calc(var(--jg-seg1-top, env(viewport-segment-top 1 0)) - var(--jg-seg0-height, env(viewport-segment-height 0 0))))
+    var(--jg-seg1-height, env(viewport-segment-height 1 0));
+}
+:root[data-viewport-segments="vertical"] .jg-shell-sidebar,
+.jg-shell-root[data-viewport-segments="vertical"] .jg-shell-sidebar,
+:root[data-viewport-segments="vertical"] .jg-shell-header,
+.jg-shell-root[data-viewport-segments="vertical"] .jg-shell-header,
+:root[data-viewport-segments="vertical"] .jg-shell-tabbar,
+.jg-shell-root[data-viewport-segments="vertical"] .jg-shell-tabbar { display: none; }
+:root[data-viewport-segments="vertical"] .jg-shell-secondary,
+.jg-shell-root[data-viewport-segments="vertical"] .jg-shell-secondary,
+:root[data-viewport-segments="vertical"] .jg-shell-pane-1,
+.jg-shell-root[data-viewport-segments="vertical"] .jg-shell-pane-1 {
+  display: flex; position: static; width: auto; grid-column: 1; grid-row: 1;
+  border-left: 0; border-bottom: 1px solid var(--jg-border-subtle); box-shadow: none;
+}
+:root[data-viewport-segments="vertical"] .jg-shell-hinge,
+.jg-shell-root[data-viewport-segments="vertical"] .jg-shell-hinge { display: block; grid-column: 1; grid-row: 2; }
+:root[data-viewport-segments="vertical"] .jg-shell-primary,
+.jg-shell-root[data-viewport-segments="vertical"] .jg-shell-primary,
+:root[data-viewport-segments="vertical"] .jg-shell-pane-0,
+.jg-shell-root[data-viewport-segments="vertical"] .jg-shell-pane-0 { grid-column: 1; grid-row: 3; }

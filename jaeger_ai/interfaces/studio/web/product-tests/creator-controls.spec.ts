@@ -1,9 +1,10 @@
-import { expect, inventoryControls, selectAuditedOption, test } from './audit-fixture';
+import { expect, inventoryControls, nativeFeature, selectAuditedOption, test } from './audit-fixture';
 
 test('Media Studio reads a real simulation result from the isolated Gateway', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('jaeger.onboarding.dismissed', '1'));
   await page.goto('/#ai-studio');
-  const frame = page.frameLocator('.ai-feature iframe');
+  await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+  const frame = nativeFeature(page);
   const response = page.waitForResponse(result => new URL(result.url()).pathname.endsWith('/v1/workflows/dry-run'));
   await frame.getByRole('button', { name: 'Safe Dry-Run', exact: true }).click();
   expect(await (await response).json()).toMatchObject({
@@ -38,7 +39,8 @@ for (const width of [390, 565, 1440]) {
       return route.fulfill({ json: { ok: true, dry_run: payloads.length === 2 ? { ...report, total_side_effect_steps: 0 } : report } });
     });
     await page.goto('/#ai-studio');
-    const frame = page.frameLocator('.ai-feature iframe');
+    await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+    const frame = nativeFeature(page);
     const editor = frame.getByRole('region', { name: 'YouTube Studio Multi-Track Timeline' });
     await expect(editor).toContainText('Fixture edit');
     const report = [{ route: 'ai-studio', frame: await editor.evaluate(() => location.pathname + location.search),
@@ -101,7 +103,8 @@ for (const width of [390, 565, 1440]) {
     await page.route('**/v1/media/archive', route => route.fulfill({ json: { ok: true, items: [] } }));
 
     await page.goto('/#ai-creator');
-    const frame = page.frameLocator('.ai-feature iframe');
+    await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+    const frame = nativeFeature(page);
     const surface = frame.locator('.jg-workspace-page');
     const pathname = await surface.evaluate(() => location.pathname + location.search);
     const report = [];

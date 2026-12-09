@@ -30,7 +30,7 @@ export function useSpellingCoach(draft: string, setDraft: (text: string) => void
   const [learning, setLearning] = useState<string[]>([]);
   const [note, setNote] = useState("");
   const request = useRef(0);
-  const noteTimer = useRef<number>();
+  const noteTimer = useRef<number | undefined>(undefined);
 
   const flash = (message: string) => {
     setNote(message);

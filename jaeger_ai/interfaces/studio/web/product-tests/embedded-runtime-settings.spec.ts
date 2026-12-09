@@ -1,4 +1,4 @@
-import { expect, inventoryControls, selectAuditedOption, test } from './audit-fixture';
+import { expect, inventoryControls, nativeFeature, selectAuditedOption, test } from './audit-fixture';
 
 for (const route of ['ai-settings', 'ai-settings-settings']) for (const width of [390, 565, 1440]) {
   test(`embedded Settings preferences and runtime controls work on ${route} at ${width}px`, async ({ page, context }, info) => {
@@ -43,7 +43,8 @@ for (const route of ['ai-settings', 'ai-settings-settings']) for (const width of
 
     await page.goto(`/#${route}`);
     await expect(page.locator('[data-studio-route]')).toHaveAttribute('data-studio-route', route);
-    const frame = page.frameLocator('.ai-feature iframe');
+    await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+    const frame = nativeFeature(page);
     const general = frame.getByRole('region', { name: 'General', exact: true });
     const framePath = await general.evaluate(() => location.pathname + location.search);
     const report = [{ route, frame: framePath, state: 'page: General settings', controls: await inventoryControls(general) }];

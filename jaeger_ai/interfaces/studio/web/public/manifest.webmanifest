@@ -1,0 +1,59 @@
+{
+  "name": "Jaeger — AI Companion",
+  "short_name": "Jaeger",
+  "description": "Your persistent AI companion. Chat with voice, code, and creativity.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b0e14",
+  "theme_color": "#0b0e14",
+  "categories": ["productivity", "utilities", "developer"],
+  "icons": [
+    {
+      "src": "/identity/legacy-app.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/identity/shield-app.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "New Chat",
+      "short_name": "New",
+      "description": "Start a new conversation",
+      "url": "/#chat?action=new",
+      "icons": [{ "src": "/identity/shield-app.png", "sizes": "512x512" }]
+    },
+    {
+      "name": "Voice Input",
+      "short_name": "Voice",
+      "description": "Start voice input",
+      "url": "/#chat?action=voice",
+      "icons": [{ "src": "/identity/shield-app.png", "sizes": "512x512" }]
+    }
+  ],
+  "share_target": {
+    "action": "/?share",
+    "method": "GET",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url"
+    }
+  },
+  "protocol_handlers": [
+    {
+      "protocol": "web+jaeger",
+      "url": "/?link=%s"
+    }
+  ],
+  "prefer_related_applications": false,
+  "related_applications": []
+}

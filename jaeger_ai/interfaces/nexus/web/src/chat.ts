@@ -17,7 +17,7 @@ export type ReplyVisual = {
   series?: Array<{ label: string; value: number }>;
 };
 export type Tool = { name: string; detail?: string; callId?: string; phase?: Phase; result?: string; durationMs?: number; thinking?: boolean; note?: boolean; fileChange?: FileChange };
-export type Message = { id?: number; role: 'user' | 'assistant' | 'note'; text: string; tools: Tool[]; open: boolean; whole?: boolean; background?: boolean; pics?: string[]; media?: MediaItem[]; visuals?: ReplyVisual[] };
+export type Message = { id?: number; clientKey?: string; role: 'user' | 'assistant' | 'note'; text: string; tools: Tool[]; open: boolean; whole?: boolean; background?: boolean; pics?: string[]; media?: MediaItem[]; visuals?: ReplyVisual[] };
 export type Chat = { messages: Message[]; busy: boolean; status: string; hasOlder?: boolean };
 export type AgentEvent = { messages?: Message[]; hasOlder?: boolean; event?: string; text?: string; data?: unknown; callId?: string; phase?: Phase; durationMs?: number; fileChange?: FileChange; messageId?: number; pics?: string[]; media?: MediaItem[]; visuals?: ReplyVisual[] };
 
@@ -50,13 +50,25 @@ function mergeMedia(prev?: MediaItem[], next?: MediaItem[]): MediaItem[] | undef
   return out.length ? out : undefined;
 }
 
+let clientKeySeq = 0;
+function nextClientKey(prefix: string): string {
+  return `${prefix}_${++clientKeySeq}_${Date.now().toString(36)}`;
+}
+function withClientKey(m: Message, prefix = 'msg'): Message {
+  if (m.clientKey) return m;
+  return { ...m, clientKey: typeof m.id === 'number' ? `hist_${m.id}` : nextClientKey(prefix) };
+}
+
 export const empty: Chat = { messages: [], busy: false, status: 'Ready', hasOlder: false };
 
 /** Prepend an older page of history from Gateway SQLite without duplicating or losing live messages. */
 export function prependHistory(c: Chat, older: Message[], hasOlder: boolean): Chat {
   if (!older.length) return { ...c, hasOlder };
   const existingIds = new Set(c.messages.map(m => m.id).filter((id): id is number => typeof id === 'number'));
-  const fresh = older.filter(m => typeof m.id !== 'number' || !existingIds.has(m.id));
+  const existingKeys = new Set(c.messages.map(m => m.clientKey).filter((k): k is string => Boolean(k)));
+  const fresh = older
+    .filter(m => (typeof m.id !== 'number' || !existingIds.has(m.id)) && (!m.clientKey || !existingKeys.has(m.clientKey)))
+    .map(m => withClientKey(m, 'hist'));
   if (!fresh.length) return { ...c, hasOlder };
   return { ...c, messages: [...fresh, ...c.messages], hasOlder };
 }
@@ -73,7 +85,7 @@ const show = (data: unknown) => data === undefined || data === null ? undefined 
 function reply(c: Chat): [Chat, Message] {
   const m = lastForeground(c);
   if (m?.role === 'assistant' && m.open) return [c, m];
-  const fresh: Message = { role: 'assistant', text: '', tools: [], open: true };
+  const fresh: Message = { clientKey: nextClientKey('asst'), role: 'assistant', text: '', tools: [], open: true };
   return [{ ...c, messages: [...c.messages, fresh] }, fresh];
 }
 
@@ -83,7 +95,7 @@ function change(c: Chat, m: Message, to: Partial<Message>): Chat {
 
 /** The person typed a message and it was sent. */
 export function sent(c: Chat, text: string, pics?: string[]): Chat {
-  const m: Message = { role: 'user', text, tools: [], open: false, ...(pics?.length ? { pics } : {}) };
+  const m: Message = { clientKey: nextClientKey('cli'), role: 'user', text, tools: [], open: false, ...(pics?.length ? { pics } : {}) };
   return { messages: [...c.messages, m], busy: true, status: 'Thinking' };
 }
 
@@ -107,12 +119,21 @@ export function onEvent(c: Chat, e: AgentEvent): Chat {
       const [n, m] = reply(c);
       return m.whole ? n : change({ ...n, status: 'Responding' }, m, { text: m.text + d });
     }
-    case 'history':
-      return { ...empty, messages: e.messages ?? [], hasOlder: Boolean(e.hasOlder) };
+    case 'history': {
+      const existingById = new Map<number, string>();
+      for (const prev of c.messages) {
+        if (typeof prev.id === 'number' && prev.clientKey) existingById.set(prev.id, prev.clientKey);
+      }
+      const nextMessages = (e.messages ?? []).map(m => {
+        const preservedKey = typeof m.id === 'number' ? existingById.get(m.id) : undefined;
+        return preservedKey ? { ...m, clientKey: preservedKey } : withClientKey(m, 'hist');
+      });
+      return { ...empty, messages: nextMessages, hasOlder: Boolean(e.hasOlder) };
+    }
     case 'scheduled_result': {
       if (typeof e.messageId !== 'number' || !text || c.messages.some(m => m.id === e.messageId)) return c;
       return { ...c, messages: [...c.messages, {
-        id: e.messageId, role: 'assistant', text, tools: [], open: false, background: true,
+        id: e.messageId, clientKey: `hist_${e.messageId}`, role: 'assistant', text, tools: [], open: false, background: true,
       }] };
     }
     case 'reset':
@@ -193,7 +214,7 @@ export function onEvent(c: Chat, e: AgentEvent): Chat {
     case 'state':
       return text ? { ...c, status: text } : c;
     case 'status':
-      return text.startsWith('error') ? { ...c, messages: [...c.messages, { role: 'note', text, tools: [], open: false }] } : c;
+      return text.startsWith('error') ? { ...c, messages: [...c.messages, { clientKey: nextClientKey('note'), role: 'note', text, tools: [], open: false }] } : c;
     case 'done': {
       const messages = c.messages
         .filter(m => !(m.role === 'assistant' && m.open && !m.text && !m.tools.length && !m.media?.length && !m.visuals?.length))

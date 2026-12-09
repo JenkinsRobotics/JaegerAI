@@ -1,81 +1,128 @@
-import {useEffect, useState, type RefObject} from 'react';
-import {useRef} from 'react';
-import {api} from '../api';
-import {productPage, productURL} from './registry';
-import {GatewayBrowserPane} from './GatewayBrowser';
+import { Activity, Suspense, useCallback, useEffect, useState } from 'react';
+import { NativeFeatureRoute } from '@jaeger/ui-features';
+import { ErrorBoundary, parseSafeUrl } from '../ErrorBoundary';
+import { GatewayBrowserPane } from './GatewayBrowser';
+import { canonicalProductPageId, nativeProductRoute, productPage } from './registry';
+import { MAIN_CHAT_SESSION_ID } from './UnifiedChatSidebar';
 
-/** Existing JaegerAI feature modules share the Gateway; no second agent starts here.
- * The document boundary also isolates the React 19 feature packages from Agent's React 18 UI.
- */
-export function ProductPage({page,theme,onNavigate}:{page:string;theme?:string;onNavigate?:(page:string,draft?:string)=>void}) {
-  const frame = useRef<HTMLIFrameElement>(null);
-  const feature = productPage(page);
-  const [browser, setBrowser] = useState<{page:string;url:string}>();
-  useEffect(() => {
-    const receive = (event: MessageEvent) => {
-      if (event.origin !== location.origin || event.source !== frame.current?.contentWindow) return;
-      if (page === 'ai-feed' && event.data?.type === 'jaeger.open_browser' && typeof event.data.url === 'string') {
-        try {
-          const url = new URL(event.data.url);
-          if (['http:', 'https:'].includes(url.protocol) && url.origin !== location.origin) setBrowser({page,url:url.href});
-        } catch { /* Ignore invalid destinations. */ }
-        return;
-      }
-      if (event.data?.type === 'jaeger-ai-navigate') {
-        const target = event.data.page;
-        if (['chat','tasks','ai-chat','ai-assignments','ai-office','ai-logs'].includes(target)) {
-          onNavigate?.(target, typeof event.data.draft === 'string' ? event.data.draft.slice(0, 16000) : undefined);
-        }
-        return;
-      }
-      if (event.data?.type !== 'jaeger-ai-theme') return;
-      const value = event.data.theme;
-      if (!['system','dark','light'].includes(value)) return;
-      void api('/api/settings/patch', {changes:{app:{theme:value}}}).catch(() => {});
-    };
-    window.addEventListener('message', receive);
-    return () => window.removeEventListener('message', receive);
-  }, [onNavigate, page]);
-  if (!feature) return null;
-  if (!theme) {
-    return <section className="ai-feature" aria-label={feature.title}>
-      <p role="status" className="ai-loading">Opening {feature.title}…</p>
-    </section>;
+function resolveEffectiveTheme(theme?: string): 'dark' | 'light' {
+  if (theme === 'dark' || theme === 'light') return theme;
+  if (typeof document !== 'undefined') {
+    const attr = document.documentElement.dataset.theme;
+    if (attr === 'dark' || attr === 'light') return attr;
   }
-  const src = productURL(page, theme);
-  if (feature.path === '/settings') {
-    return <FeatureFrame key={page} frame={frame} title={feature.title} src={src} liveTheme={theme} />;
+  if (typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: light)').matches) {
+    return 'light';
   }
-  return <FeatureFrame key={src} frame={frame} title={feature.title} src={src}
-    browser={browser?.page === page ? browser : undefined} onBrowserClose={() => setBrowser(undefined)} />;
+  return 'dark';
 }
 
-function FeatureFrame({frame,title,src,liveTheme,browser,onBrowserClose}:{frame:RefObject<HTMLIFrameElement>;title:string;src:string;liveTheme?:string;browser?:{url:string};onBrowserClose?:()=>void}) {
-  const [ready,setReady] = useState(false);
-  const [initialSrc] = useState(src);
+const ALLOWED_INTERNAL_ROUTES = new Set([
+  'chat',
+  'tasks',
+  'ai-chat',
+  'ai-assignments',
+  'ai-office',
+  'ai-logs',
+  'ai-roster',
+  'ai-agents',
+  'ai-work',
+  'ai-goals',
+  'ai-research',
+  'ai-feed',
+  'ai-creator',
+  'ai-youtube',
+  'ai-studio',
+  'ai-media',
+  'ai-memory',
+  'ai-models',
+  'ai-tools',
+  'ai-skills',
+  'ai-integrations',
+  'ai-droid',
+  'ai-live',
+  'ai-settings',
+]);
+
+/** Existing JaegerAI feature modules mount natively in-process under Studio, sharing the Gateway directly. */
+export function ProductPage({
+  page,
+  theme,
+  onNavigate,
+}: {
+  page: string;
+  theme?: string;
+  onNavigate?: (page: string, draft?: string) => void;
+}) {
+  const feature = productPage(page);
+  const canonicalPage = canonicalProductPageId(page);
+  const [visited, setVisited] = useState<string[]>(() => (canonicalPage ? [canonicalPage] : []));
+  const [browser, setBrowser] = useState<{ page: string; url: string }>();
+
   useEffect(() => {
-    if (ready && liveTheme) {
-      frame.current?.contentWindow?.postMessage({ type: 'jaeger-studio-theme', theme: liveTheme }, location.origin);
-    }
-  }, [frame, liveTheme, ready]);
-  useEffect(() => {
-    const el = frame.current;
-    const release = () => {
-      if (el && el.isConnected) {
-        try { el.src = 'about:blank'; } catch { /* ignore */ }
+    if (!canonicalPage) return;
+    setVisited((prev) => (prev.includes(canonicalPage) ? prev : [...prev, canonicalPage]));
+  }, [canonicalPage]);
+
+  const handleNavigate = useCallback(
+    (target: string, draft?: string) => {
+      if (ALLOWED_INTERNAL_ROUTES.has(target)) {
+        onNavigate?.(target, typeof draft === 'string' ? draft.slice(0, 16000) : undefined);
       }
-    };
-    window.addEventListener('beforeunload', release);
-    window.addEventListener('pagehide', release);
-    return () => {
-      window.removeEventListener('beforeunload', release);
-      window.removeEventListener('pagehide', release);
-    };
-  }, [frame]);
-  return <section className="ai-feature" aria-label={title}>
-    {!ready && <p role="status" className="ai-loading">Opening {title}…</p>}
-    <iframe ref={frame} title={title} src={initialSrc} onLoad={()=>setReady(true)}
-      allow="microphone; camera; clipboard-write; fullscreen" />
-    {browser && onBrowserClose && <GatewayBrowserPane target={browser} onClose={onBrowserClose} />}
-  </section>;
+    },
+    [onNavigate],
+  );
+
+  const handleOpenBrowser = useCallback(
+    (rawUrl: string) => {
+      const url = parseSafeUrl(rawUrl);
+      if (url && url.origin !== location.origin) {
+        setBrowser({ page, url: url.href });
+      }
+    },
+    [page],
+  );
+
+  if (!feature || !canonicalPage) return null;
+
+  const effectiveTheme = resolveEffectiveTheme(theme);
+  const bg = effectiveTheme === 'dark' ? '#0b0e14' : undefined;
+  const activeBrowser = feature.path !== '/settings' && browser?.page === page ? browser : undefined;
+
+  return (
+    <section
+      className="ai-feature ai-feature-native"
+      aria-label={feature.title}
+      data-page={page}
+      style={{ display: 'flex', flexDirection: 'column', ...(bg ? { backgroundColor: bg } : {}) }}
+    >
+      {visited.map((visitedId) => {
+        const descriptor = nativeProductRoute(visitedId);
+        if (!descriptor) return null;
+        const isActive = visitedId === canonicalPage;
+        return (
+          <Activity key={visitedId} mode={isActive ? 'visible' : 'hidden'}>
+            <div style={{ flex: 1, minHeight: 0, height: '100%', display: 'flex', flexDirection: 'column' }}>
+              <ErrorBoundary label={descriptor.title} resetKeys={[visitedId]}>
+                <Suspense fallback={<p role="status" className="ai-loading">Opening {descriptor.title}…</p>}>
+                  <NativeFeatureRoute
+                    page={visitedId}
+                    theme={effectiveTheme}
+                    session={MAIN_CHAT_SESSION_ID}
+                    onNavigate={handleNavigate}
+                    onOpenBrowser={handleOpenBrowser}
+                  />
+                </Suspense>
+              </ErrorBoundary>
+            </div>
+          </Activity>
+        );
+      })}
+      {activeBrowser && (
+        <ErrorBoundary label="Agent browser" resetKeys={[activeBrowser.url]}>
+          <GatewayBrowserPane target={activeBrowser} onClose={() => setBrowser(undefined)} />
+        </ErrorBoundary>
+      )}
+    </section>
+  );
 }

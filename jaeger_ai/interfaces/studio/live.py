@@ -11,11 +11,14 @@ from .build import LIVE
 
 
 def _load_droid_support():
+    packages_root = Path(__file__).resolve().parents[3] / 'packages'
+    for src in sorted(packages_root.glob('*/src')):
+        if src.is_dir() and str(src) not in sys.path:
+            sys.path.insert(0, str(src))
     try:
         import_module('jaeger_droid')
     except ModuleNotFoundError as error:
-        # Source launches use a separate Studio venv from the editable Gateway.
-        source = Path(__file__).resolve().parents[3] / 'packages/jaeger-droid/src'
+        source = packages_root / 'jaeger-droid/src'
         if error.name != 'jaeger_droid' or not (source / 'jaeger_droid/__init__.py').is_file():
             raise
         if str(source) not in sys.path:
@@ -38,14 +41,18 @@ class LiveExperience:
                 serve.SCREEN = LIVE
                 gw = Gateway(self.gateway.url)
                 bridge = Bridge(gw)
-                bridge.start()
-                monitor = shell.Monitors(gw).start()
+                monitor = shell.Monitors(gw)
                 actions = shell.Actions(gw, monitor, bridge)
-                self.screen = serve.Screen(bridge, actions, {
+                screen = serve.Screen(bridge, actions, {
                     'name': 'Jaeger', 'title': 'Jaeger AI', 'suggestions': [],
                     'gateway': gw.url, 'webui': '/ai/', 'faces': faces.faces(),
                     'worn': shell.load().get('face') or 'jaeger',
-                }, 0).start()
+                }, 0)
+                # An incompatible screen dependency must fail before starting polling workers.
+                screen.start()
+                bridge.start()
+                monitor.start()
+                self.screen = screen
                 # Loading a view must not switch the user's active character.
                 self.monitor = monitor
             if voice and not self.no_voice and not self.screen.bridge.voice:

@@ -1,0 +1,272 @@
+"""Autonomy HTTP endpoints: decision digest, standing grants, and subagents/board actions."""
+
+from __future__ import annotations
+
+import time
+from typing import Any, Mapping
+
+from jaeger_orchestration import BoardError
+
+from ..store import AGENT_SESSION_ID
+from .assignment_coordinator import run_assignment_worker
+from .board_worker_coordinator import task_board_update
+from .subagent_delegator import dispatch_autonomous_work, message_subagent
+from .turn_model_router import efficiency_report
+
+
+def build_decision_digest(rt: Any) -> dict[str, Any]:
+    """Build the batched 60-second Owner Decision Digest & Time-Efficiency snapshot."""
+    now = time.time()
+    since_24h = now - 86400.0
+    completed: list[dict[str, Any]] = []
+    for act in rt.initiative.list_actions(limit=40):
+        if float(act.get("created_at") or 0.0) >= since_24h and act.get("status") == "acted":
+            completed.append({
+                "kind": act.get("kind"),
+                "reason": act.get("reason"),
+                "summary": str(act.get("summary") or "")[:240],
+                "created_at": act.get("created_at"),
+            })
+    pending_approvals: list[dict[str, Any]] = []
+    try:
+        if hasattr(rt.store, "list_approvals"):
+            pending_approvals = list(rt.store.list_approvals(status="pending") or [])[:20]
+    except Exception:  # noqa: BLE001
+        pending_approvals = []
+    needs_decision_cards: list[dict[str, Any]] = []
+    try:
+        cols = rt.board.summary()["columns"]
+        for col_cards in cols.values():
+            for c in col_cards:
+                tags = {str(t).strip().lower() for t in (c.get("tags") or ())}
+                if tags.intersection({"needs-decision", "awaiting-approval"}):
+                    needs_decision_cards.append({
+                        "card_id": c.get("card_id"),
+                        "title": c.get("title"),
+                        "priority": c.get("priority"),
+                        "column": c.get("column"),
+                        "notes": str(c.get("notes") or "")[:300],
+                    })
+    except Exception:  # noqa: BLE001
+        pass
+    autodream_st = rt.autodream.status()
+    pending_proposals = [
+        p for p in (autodream_st.get("proposals") or [])
+        if str(p.get("status") or "") == "pending"
+    ][:10]
+    return {
+        "ok": True,
+        "generated_at": now,
+        "completed_last_24h": completed[:12],
+        "completed_count_24h": len(completed),
+        "pending_approvals": pending_approvals,
+        "needs_decision_cards": needs_decision_cards[:12],
+        "pending_skill_proposals": pending_proposals,
+        "trust_ladder_suggestions": rt.authorized_grants.list_trust_ladder_suggestions(),
+        "standing_grants": [g.to_dict() for g in rt.authorized_grants.list_standing_grants()],
+        "efficiency": efficiency_report(rt),
+    }
+
+
+def autonomy_grants_http(rt: Any, action: str, body: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    payload = dict(body or {})
+    if action == "list":
+        return {
+            "ok": True,
+            "standing_grants": [g.to_dict() for g in rt.authorized_grants.list_standing_grants()],
+            "trust_ladder_suggestions": rt.authorized_grants.list_trust_ladder_suggestions(),
+        }
+    if action == "upsert":
+        scope = str(payload.get("scope") or "").strip()
+        g = rt.authorized_grants.upsert_standing_grant(
+            scope,
+            description=str(payload.get("description") or ""),
+            enabled=bool(payload.get("enabled", True)),
+            reversible_only=bool(payload.get("reversible_only", True)),
+            max_daily_usd=payload.get("max_daily_usd"),
+            expires_at=payload.get("expires_at"),
+            origin="owner",
+        )
+        return {"ok": True, "grant": g.to_dict()}
+    if action == "set_enabled":
+        enabled = payload.get("enabled")
+        if not isinstance(enabled, bool):
+            raise ValueError("enabled must be a boolean")
+        scope = str(payload.get("scope") or "").strip()
+        grant = rt.authorized_grants.set_standing_grant_enabled(scope, enabled, origin="owner")
+        if grant is None:
+            return {"ok": False, "error": "Standing grant not found."}
+        return {"ok": True, "grant": grant.to_dict()}
+    if action == "revoke":
+        scope = str(payload.get("scope") or "").strip()
+        ok = rt.authorized_grants.revoke_standing_grant(scope, origin="owner")
+        return {"ok": ok, "scope": scope}
+    return {"ok": False, "error": f"Unknown grants action: {action}"}
+
+
+def autonomy_subagents_http(rt: Any, action: str, body: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    payload = dict(body or {})
+    if action == "list":
+        agents = rt.subagents.list_agents(include_completed=True, limit=24)
+        running_count = sum(1 for a in agents if a.get("status") == "running")
+        inbox = rt.mailbox.peek(AGENT_SESSION_ID, limit=15)
+        dossiers: dict[str, dict[str, Any]] = {}
+        for g in rt.learning.list_goals(status=None):
+            d = rt.dossiers.load(g.goal_id, title=g.title, domain=g.domain)
+            if d.runs_count > 0 or d.verified_facts or d.failed_approaches or d.next_action or d.artifacts:
+                dossiers[g.goal_id] = d.to_dict()
+        try:
+            cols = rt.board.summary()["columns"]
+            for col_cards in cols.values():
+                for c in col_cards:
+                    cid = f"card:{c.get('card_id')}"
+                    d = rt.dossiers.load(cid, title=str(c.get("title") or ""), domain="work_board")
+                    if d.runs_count > 0 or d.verified_facts or d.failed_approaches or d.next_action or d.artifacts:
+                        dossiers[cid] = d.to_dict()
+        except Exception:  # noqa: BLE001
+            pass
+        return {
+            "ok": True,
+            "subagents": agents,
+            "running_count": running_count,
+            "inbox": inbox,
+            "dossiers": dossiers,
+        }
+    if action == "dispatch":
+        return dispatch_autonomous_work(
+            rt,
+            task=str(payload.get("task") or ""),
+            goal_id=str(payload.get("goal_id") or ""),
+            card_id=str(payload.get("card_id") or ""),
+            priority=int(payload.get("priority") or 1),
+            role=str(payload.get("role") or "autonomous_worker"),
+        )
+    if action == "message":
+        return message_subagent(
+            rt,
+            agent_id=str(payload.get("agent_id") or ""),
+            message=str(payload.get("message") or ""),
+            kind=str(payload.get("kind") or "steer"),
+        )
+    if action == "board_list":
+        now_t = time.time()
+        items = [it.to_dict(now=now_t) for it in rt.task_board.list_items(limit=120)]
+        assignments = [a.to_dict() for a in rt.assignments.list_assignments(limit=40)]
+        running_roles = {
+            str(a.get("role") or "")
+            for a in rt.subagents.list_agents(include_completed=False, limit=24)
+            if a.get("status") == "running"
+        }
+        workers = [
+            {**b.to_dict(), "busy": b.bot_id in running_roles}
+            for b in rt.bot_roster.list_bots()
+        ]
+        check_backs = [c.to_dict() for c in rt.check_backs.list_items(status="pending", limit=30)]
+        try:
+            rt.store.agent_session()
+            agent_messages = [
+                {
+                    "id": m.get("id"),
+                    "content": str(m.get("content") or "")[:600],
+                    "metadata": m.get("metadata") or {},
+                    "created_at": m.get("created_at"),
+                }
+                for m in rt.store.list_messages(AGENT_SESSION_ID, limit=30, latest=True)
+            ]
+        except Exception:  # noqa: BLE001
+            agent_messages = []
+        return {
+            "ok": True,
+            "items": items,
+            "assignments": assignments,
+            "workers": workers,
+            "check_backs": check_backs,
+            "agent_session_id": AGENT_SESSION_ID,
+            "agent_messages": agent_messages,
+        }
+    if action == "plan_list":
+        return {"ok": True, "plans": rt.task_board.list_plans()}
+    if action == "plan_move":
+        move = str(payload.get("move") or "")
+        try:
+            plan = rt.task_board.move_plan(str(payload.get("plan_id") or ""), move)
+        except BoardError as exc:
+            return {"ok": False, "code": exc.code, "error": str(exc), "status": exc.status}
+        rt.global_bus.publish("work_plan.updated", {"plan_id": plan["id"], "state": plan["state"]})
+        return {"ok": True, "plan": plan}
+    if action == "board_add":
+        raw_items = payload.get("items")
+        if not isinstance(raw_items, list):
+            raw_items = [payload]
+        try:
+            created = rt.task_board.add_batch(raw_items, created_by=str(payload.get("created_by") or "owner"))
+            rt.board_dispatcher.poke()
+            return {"ok": True, "items": [it.to_dict() for it in created]}
+        except BoardError as exc:
+            return {"ok": False, "code": exc.code, "error": str(exc), "status": exc.status}
+    if action in ("template_list", "template_save", "template_run"):
+        template_id = str(payload.get("template_id") or "")
+        try:
+            if action == "template_list":
+                return {"ok": True, "templates": rt.task_board.list_templates()}
+            if action == "template_save":
+                template = rt.task_board.save_template(
+                    template_id, str(payload.get("name") or ""), payload.get("items"),
+                )
+                return {"ok": True, "template": template}
+            items = rt.task_board.run_template(template_id)
+            rt.board_dispatcher.poke()
+            return {"ok": True, "items": [item.to_dict() for item in items]}
+        except BoardError as exc:
+            return {"ok": False, "code": exc.code, "error": str(exc), "status": exc.status}
+    if action == "board_move":
+        return task_board_update(
+            rt,
+            item_id=str(payload.get("item_id") or "").strip(), move=str(payload.get("move") or "").strip(),
+            actor_kind="owner", text=str(payload.get("text") or ""),
+            minutes=float(payload["minutes"]) if payload.get("minutes") is not None else None,
+        )
+    if action == "workers_upsert":
+        try:
+            bot = rt.bot_roster.upsert(
+                bot_id=str(payload.get("bot_id") or ""),
+                name=str(payload.get("name") or ""),
+                specialty=str(payload.get("specialty") or ""),
+                instructions=str(payload.get("instructions") or ""),
+                model_override=str(payload.get("model_override") or ""),
+                enabled=bool(payload.get("enabled", True)),
+            )
+            return {"ok": True, "worker": bot.to_dict()}
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc), "status": 400}
+    if action == "assignment_message":
+        aid = str(payload.get("assignment_id") or "").strip()
+        msg = str(payload.get("message") or "").strip()
+        kind = str(payload.get("kind") or "steer").strip().lower()
+        rec = rt.assignments.get(aid)
+        if rec is None:
+            return {"ok": False, "error": f"Unknown assignment: {aid}", "status": 404}
+        if kind in ("abort", "cancel"):
+            result = rt.assignments.cancel(aid, reason=msg or "Stopped by owner")
+            for cancelled_id in result.get("cancelled_ids") or []:
+                cancelled = rt.assignments.get(cancelled_id)
+                if cancelled and cancelled.agent_id:
+                    rt.subagents.cancel(cancelled.agent_id, reason=msg or "Stopped by owner")
+            return result
+        if kind in ("pause", "resume"):
+            result = rt.assignments.change_pause(aid, pause=kind == "pause", note=msg)
+            if result.get("ok") and result["assignment"]["status"] == "pausing" and rec.agent_id:
+                rt.subagents.cancel(rec.agent_id, reason=msg or "Paused by owner")
+            return result
+        if rec.status == "needs_input":
+            ans = rt.assignments.answer_question(aid, msg, answered_by="owner")
+            if ans.get("ok"):
+                run_assignment_worker(rt, aid)
+            return ans
+        if rec.agent_id:
+            return message_subagent(rt, agent_id=rec.agent_id, message=msg, kind="steer")
+        return {"ok": False, "error": f"Assignment {aid} is {rec.status} and has no active worker."}
+    if action == "check_back_cancel":
+        cid = str(payload.get("check_id") or "").strip()
+        return {"ok": rt.check_backs.cancel(cid), "check_id": cid}
+    return {"ok": False, "error": f"Unknown subagents action: {action}"}

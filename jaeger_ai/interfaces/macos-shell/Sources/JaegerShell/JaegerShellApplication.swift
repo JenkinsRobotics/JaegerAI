@@ -55,6 +55,7 @@ final class JaegerShellApplication: NSObject, NSApplicationDelegate, NSWindowDel
     private(set) var voiceController: VoiceController?
     private(set) var pauseState = ShellPauseState()
     private var appearanceObservation: NSKeyValueObservation?
+    private var accessibilityObserver: NSObjectProtocol?
     private(set) lazy var stack = StackController(app: self)
 
     /// Created on first voice use (never in --verify-launch / --verify-bridge).
@@ -77,9 +78,17 @@ final class JaegerShellApplication: NSObject, NSApplicationDelegate, NSWindowDel
             DispatchQueue.main.async {
                 if let self, let window = self.window, let webView = self.webView {
                     NativeChrome.applyAppearance(window, webView: webView)
+                    NativeChrome.applyMaterialChrome(to: window, webView: webView, state: NativeChrome.currentAccessibilityState())
                 }
                 self?.sendAppearanceChanged()
             }
+        }
+        accessibilityObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.syncAccessibilityDisplayOptions()
         }
         let gw = ShellEnvironment.gateway()
         if let rejected = gw.rejected { shellLog("[shell][override] gateway rejected \(rejected)") }
@@ -223,6 +232,10 @@ final class JaegerShellApplication: NSObject, NSApplicationDelegate, NSWindowDel
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if let accessibilityObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(accessibilityObserver)
+            self.accessibilityObserver = nil
+        }
         Hotkey.shared.unregister()
         voiceController?.shutdown()
         stack.retireLease("app quit")  // removes the lease: the stack outlives the window
@@ -265,6 +278,15 @@ final class JaegerShellApplication: NSObject, NSApplicationDelegate, NSWindowDel
     /// `appearance.changed` for the new UI's NativeHost.onThemeChanged.
     func sendAppearanceChanged(_ name: String? = nil) {
         bridge?.send(["type": "appearance.changed", "appearance": name ?? appearanceName])
+    }
+
+    func syncAccessibilityDisplayOptions() {
+        let state = NativeChrome.currentAccessibilityState()
+        if let window, let webView {
+            NativeChrome.applyMaterialChrome(to: window, webView: webView, state: state)
+            NativeChrome.pushAccessibility(state, to: webView)
+        }
+        bridge?.send(AccessibilityBridge.bridgeDetail(state))
     }
 
     func hideWindow() {
@@ -477,6 +499,7 @@ final class JaegerShellApplication: NSObject, NSApplicationDelegate, NSWindowDel
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if !showingErrorPage {
             shellLog("[shell] loaded \(webView.url?.absoluteString ?? "nil")")
+            NativeChrome.pushAccessibility(NativeChrome.currentAccessibilityState(), to: webView)
             bridgeVerifier?.pageLoaded(webView)
             visibleChecker?.pageLoaded(webView)
             snapshotter?.pageLoaded(webView)

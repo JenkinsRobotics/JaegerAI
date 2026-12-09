@@ -62,10 +62,13 @@ run_backend() {
 }
 
 run_frontend() {
-  echo "=== [FRONTEND] Standalone @jaeger/ui-* Packages + External Build ==="
-  (cd "${REPO_ROOT}/jaeger_ai/interfaces/ui" && npm run test)
+  echo "=== [FRONTEND] Unified Studio SPA + Standalone @jaeger/ui-* Packages + Nexus Compat ==="
+  (cd "${REPO_ROOT}/jaeger_ai/interfaces/ui" && npm run typecheck && npm run check:theme && npm test)
   JAEGER_UI_DEPENDENCIES="${REPO_ROOT}/jaeger_ai/interfaces/ui" \
-    python3 "${REPO_ROOT}/jaeger_ai/interfaces/ui/scripts/build-external.py"
+    "${VENV_PY}" -B "${REPO_ROOT}/jaeger_ai/interfaces/ui/scripts/build-external.py"
+  (cd "${REPO_ROOT}/jaeger_ai/interfaces/studio/web" && npm run typecheck && npm test && npm run build)
+  "${VENV_PY}" -B -c "from jaeger_ai.interfaces.studio.build import build; build()"
+  (cd "${REPO_ROOT}/jaeger_ai/interfaces/nexus/web" && ./node_modules/.bin/tsc --noEmit && npm test)
 }
 
 run_devtools() {

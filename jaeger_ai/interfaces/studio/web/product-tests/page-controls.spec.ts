@@ -1,4 +1,4 @@
-import { expect, test } from './audit-fixture';
+import { expect, nativeFeature, test } from './audit-fixture';
 import { readFile } from 'node:fs/promises';
 import { SETTINGS_ITEMS } from '../src/settings/catalog';
 
@@ -58,7 +58,8 @@ test('data settings export downloads and confirm or cancel changes against synth
 test('Office opens the Agent Logs and each log filter selects its own feed', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('jaeger.office.motion', 'off'));
   await page.goto('/#ai-office');
-  const experience = page.frameLocator('.ai-feature iframe');
+  await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+  const experience = nativeFeature(page);
   await experience.locator('summary').filter({ hasText: 'Activity & system' }).click({ timeout: 30000 });
   await experience.getByRole('button', { name: /^All Logs/ }).click({ timeout: 30000 });
   await expect(experience.getByRole('heading', { name: 'Agent Logs & Feeds' })).toBeVisible();
@@ -95,8 +96,9 @@ test('embedded loading status clears when switching through Sub-agents and Offic
   for (const id of ['subagents', 'ai-office', 'ai-logs', 'subagents']) {
     await page.goto(`/#${id}`);
     await expect(page.locator('[data-studio-route]')).toHaveAttribute('data-studio-route', id);
-    const frame = page.frameLocator('.ai-feature iframe');
-    await expect(frame.locator('.foundation-view')).toBeVisible();
+    await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+    const frame = nativeFeature(page);
+    await expect(frame.locator('.lo-shell, .work-view, .jg-ushell, .jg-ushell__main').first()).toBeVisible();
     await expect(page.locator('.ai-feature .ai-loading')).toHaveCount(0);
   }
 });
@@ -111,7 +113,8 @@ test('first-run setup can be finished or skipped in the embedded workspace', asy
     completed = true;
     await route.fulfill({ json: { ok: true, completed: true, identity: { owner_name: 'Audit Owner', ai_name: 'Audit Assistant' } } });
   });
-  const workspace = page.frameLocator('.ai-feature iframe');
+  await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+  const workspace = nativeFeature(page);
   const setup = workspace.getByRole('dialog', { name: 'Jaeger Day-1 Awakening Setup' });
   await page.goto('/#ai-tools');
   await setup.getByRole('button', { name: 'Skip for now' }).click();

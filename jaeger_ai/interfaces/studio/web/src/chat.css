@@ -108,3 +108,213 @@
 .operator-page .composer-footer .composer-icon { --nx-icon: 17px; }
 .operator-page .composer-footer .composer-dictate:not([data-recording]) { border: 0; background: transparent; box-shadow: none; }
 .operator-page .composer-footer .composer-dictate:not([data-recording]):hover { background: var(--aether-color-bg-hover); }
+
+/* --- M2.2 WCAG 2.2 AA Light Contrast, Liquid Glass Dock, Coarse Touch Targets & Fluid Type --- */
+:root[data-theme="light"] .operator-page .composer-footer .composer-icon,
+:root[data-theme="light"] .operator-page .chat-controls .composer-access,
+:root[data-theme="light"] .operator-page .chat-controls .composer-model {
+  color: var(--aether-color-text-soft, #39404a);
+}
+:root[data-theme="light"] .operator-page .composer-footer .composer-icon.spell-toggle {
+  color: var(--aether-color-text, #20242a);
+}
+:root[data-theme="light"] .operator-page .composer-footer .composer-icon.spell-toggle.on {
+  color: var(--jg-hc-accent, #004999);
+  background: color-mix(in srgb, var(--jg-accent, #0071e3) 14%, var(--aether-color-bg-inset, #ffffff));
+}
+.nx-app :is(.conversation-history, .nx-dock, .nx-fly) :is(.history-open[aria-current="page"], .ucs-main-open[aria-current="page"], .ucs-bot-open[aria-current="page"], button[aria-current="page"]) small,
+.nx-app :is(.conversation-history, .nx-dock, .nx-fly) .history-row:has([aria-current="page"]) small,
+.operator-page button[aria-current="page"] > small {
+  color: var(--aether-color-text-on-selected, var(--aether-color-text, #101318));
+}
+
+/* Layer 1 Liquid Glass for Floating Composer Dock & Chat Popovers (Zero glass-on-glass) */
+.nx-app .operator-page .composer {
+  background: var(--jg-glass-bg-strong);
+  -webkit-backdrop-filter: var(--jg-glass-blur);
+  backdrop-filter: var(--jg-glass-blur);
+  border-color: var(--jg-glass-border);
+  box-shadow: var(--jg-glass-specular), var(--jg-shadow-md);
+}
+.nx-app .operator-page .chat-popover {
+  background: var(--jg-glass-bg-strong);
+  -webkit-backdrop-filter: var(--jg-glass-blur);
+  backdrop-filter: var(--jg-glass-blur);
+  border-color: var(--jg-glass-border);
+  box-shadow: var(--jg-glass-specular), var(--jg-shadow-glass);
+}
+
+/* Fluid button heights so 200% font scaling never clips text inside controls */
+.nx-app .operator-page .composer button {
+  height: auto;
+  min-height: 32px;
+  line-height: 1.25;
+}
+.nx-app .operator-page .composer-footer .spell-toggle,
+.nx-app .operator-page .chat-controls .composer-access,
+.nx-app .operator-page .chat-controls .composer-model,
+.nx-app .operator-page .composer-footer .composer-steer {
+  height: auto;
+  min-height: 28px;
+  padding-block: 4px;
+}
+
+@media (pointer: coarse) {
+  .nx-app .operator-page .composer .composer-footer .chat-controls .composer-icon,
+  .nx-app .operator-page .composer .composer-footer :is(.composer-icon, .spell-toggle, .composer-access, .composer-model, .composer-send, .composer-stop, .composer-steer, .composer-voice) {
+    width: auto;
+    height: auto;
+    min-width: 44px;
+    min-height: 44px;
+    touch-action: manipulation;
+  }
+  .nx-app .operator-page .composer .composer-suggestion-chip,
+  .nx-app :is(.conversation-history, .unified-chat-sidebar) :is(.history-open, .ucs-main-open, .ucs-bot-open, .ucs-collapse-btn, .ucs-new-focus, .ucs-mini-btn, input[type="search"]),
+  .nx-app .operator-page :is(.message-actions button, .checkpoint-pin-inline, .banner button) {
+    height: auto;
+    min-width: 44px;
+    min-height: 44px;
+    touch-action: manipulation;
+  }
+}
+
+[data-pointer="coarse"] .nx-app .operator-page .composer .composer-footer .chat-controls .composer-icon,
+[data-pointer="coarse"] .nx-app .operator-page .composer .composer-footer :is(.composer-icon, .spell-toggle, .composer-access, .composer-model, .composer-send, .composer-stop, .composer-steer, .composer-voice),
+[data-pointer="coarse"] .nx-app .operator-page .composer .composer-suggestion-chip,
+[data-pointer="coarse"] .nx-app :is(.conversation-history, .unified-chat-sidebar) :is(.history-open, .ucs-main-open, .ucs-bot-open, .ucs-collapse-btn, .ucs-new-focus, .ucs-mini-btn, input[type="search"]),
+[data-pointer="coarse"] .nx-app .operator-page :is(.message-actions button, .checkpoint-pin-inline, .banner button) {
+  width: auto;
+  height: auto;
+  min-width: 44px;
+  min-height: 44px;
+  touch-action: manipulation;
+}
+
+@media (orientation: landscape) and (max-height: 500px) {
+  .nx-app .operator-page .composer {
+    padding: 6px 10px;
+    border-radius: 16px;
+  }
+  .nx-app .operator-page .composer textarea {
+    min-height: 28px;
+    max-height: 80px;
+  }
+  .nx-app .operator-page .composer .composer-footer {
+    margin-top: 2px;
+    flex-wrap: nowrap;
+    gap: 2px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .nx-app .operator-page .composer .composer-footer .chat-controls {
+    flex-wrap: nowrap;
+    flex: 1 1 auto;
+    gap: 2px;
+    min-width: 0;
+  }
+  .nx-app .operator-page .composer .composer-footer .chat-controls .composer-model {
+    max-width: 150px;
+  }
+  .nx-app .operator-page .composer .composer-footer .composer-right-group {
+    flex: none;
+    gap: 2px;
+  }
+}
+
+@media (vertical-viewport-segments: 2) {
+  .nx-app .operator-page .composer {
+    padding: 6px 10px;
+    border-radius: 16px;
+  }
+  .nx-app .operator-page .composer textarea {
+    min-height: 28px;
+    max-height: 80px;
+  }
+  .nx-app .operator-page .composer .composer-footer {
+    margin-top: 2px;
+    flex-wrap: nowrap;
+    gap: 2px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .nx-app .operator-page .composer .composer-footer .chat-controls {
+    flex-wrap: nowrap;
+    flex: 1 1 auto;
+    gap: 2px;
+    min-width: 0;
+  }
+  .nx-app .operator-page .composer .composer-footer .chat-controls .composer-model {
+    max-width: 150px;
+  }
+  .nx-app .operator-page .composer .composer-footer .composer-right-group {
+    flex: none;
+    gap: 2px;
+  }
+}
+
+:root[data-viewport-segments="vertical"] .nx-app .operator-page .composer,
+.nx-app[data-viewport-segments="vertical"] .operator-page .composer {
+  padding: 6px 10px;
+  border-radius: 16px;
+}
+:root[data-viewport-segments="vertical"] .nx-app .operator-page .composer textarea,
+.nx-app[data-viewport-segments="vertical"] .operator-page .composer textarea {
+  min-height: 28px;
+  max-height: 80px;
+}
+:root[data-viewport-segments="vertical"] .nx-app .operator-page .composer .composer-footer,
+.nx-app[data-viewport-segments="vertical"] .operator-page .composer .composer-footer {
+  margin-top: 2px;
+  flex-wrap: nowrap;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+:root[data-viewport-segments="vertical"] .nx-app .operator-page .composer .composer-footer .chat-controls,
+.nx-app[data-viewport-segments="vertical"] .operator-page .composer .composer-footer .chat-controls {
+  flex-wrap: nowrap;
+  flex: 1 1 auto;
+  gap: 2px;
+  min-width: 0;
+}
+:root[data-viewport-segments="vertical"] .nx-app .operator-page .composer .composer-footer .chat-controls .composer-model,
+.nx-app[data-viewport-segments="vertical"] .operator-page .composer .composer-footer .chat-controls .composer-model {
+  max-width: 150px;
+}
+:root[data-viewport-segments="vertical"] .nx-app .operator-page .composer .composer-footer .composer-right-group,
+.nx-app[data-viewport-segments="vertical"] .operator-page .composer .composer-footer .composer-right-group {
+  flex: none;
+  gap: 2px;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .nx-app .operator-page .composer,
+  .nx-app .operator-page .chat-popover {
+    background: var(--jg-surface-elevated);
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    border-color: var(--jg-border-strong);
+    box-shadow: var(--jg-shadow-sm);
+  }
+}
+
+:root[data-reduced-transparency="true"] .nx-app .operator-page .composer,
+:root[data-reduced-transparency="true"] .nx-app .operator-page .chat-popover {
+  background: var(--jg-surface-elevated);
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  border-color: var(--jg-border-strong);
+  box-shadow: var(--jg-shadow-sm);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nx-app .operator-page .composer-footer :is(.composer-send, .composer-icon, .composer-dictate[data-recording]) {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+:root[data-reduce-motion="true"] .nx-app .operator-page .composer-footer :is(.composer-send, .composer-icon, .composer-dictate[data-recording]) {
+  transition: none !important;
+  animation: none !important;
+}

@@ -1,6 +1,6 @@
-import { expect, inventoryControls, selectAuditedOption, test } from './audit-fixture';
+import { expect, inventoryControls, nativeFeature, openSettings, selectAuditedOption, test } from './audit-fixture';
 
-for (const route of ['models', 'ai-models', 'ai-models-settings']) for (const width of [390, 565, 1440]) {
+for (const route of ['models', 'ai-models', 'ai-models-settings', 'ai-settings-settings']) for (const width of [390, 565, 1440]) {
   test(`model library and classifier install controls preserve Gateway outcomes on ${route} at ${width}px`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 900 });
     await page.addInitScript(() => localStorage.setItem('jaeger.onboarding.dismissed', '1'));
@@ -45,15 +45,20 @@ for (const route of ['models', 'ai-models', 'ai-models-settings']) for (const wi
       installs.push(body);
       if (installs.length === 2) return request.fulfill({ json: { ok: false, error: 'Fixture classifier verification failed' } });
       const filename = body.variant === 'q4_k_m' ? 'fixture-q4.gguf' : 'fixture-q8.gguf';
-      return request.fulfill({ json: { ok: true, filename, already_installed: body.variant === 'q4_k_m', status: { engine_ready: true, filename } } });
+      return request.fulfill({ json: {
+        ok: true, filename, variant: body.variant, sha256: 'a'.repeat(64), warmed: true,
+        already_installed: body.variant === 'q4_k_m', status: { engine_ready: true, gguf_name: filename },
+      } });
     });
     await page.route('**/v1/models/jev/upstream', request => {
       if (++upstreamChecks === 1) return request.fulfill({ status: 502, json: { ok: false, error: 'Fixture releases unavailable' } });
       return request.fulfill({ json: { ok: true, current_version: 'v.fixture.1', latest_version: 'v.fixture.2', update_available: true } });
     });
 
-    await page.goto(`/#${route}`);
-    const iframe = page.frameLocator('.ai-feature iframe');
+    if (route === 'ai-settings-settings') await openSettings(page, route, width, 'Models & JEV');
+    else await page.goto(`/#${route}`);
+    await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
+    const iframe = nativeFeature(page);
     const tabs = iframe.getByRole('tablist', { name: 'Models sections' });
     const tab = (name: string) => tabs.getByRole('tab', { name, exact: true });
     const panel = (name: string) => iframe.getByRole('tabpanel', { name, exact: true });
@@ -70,6 +75,15 @@ for (const route of ['models', 'ai-models', 'ai-models-settings']) for (const wi
     const pullA = library.getByRole('button', { name: 'Get Fixture Metal A', exact: true });
     const pullB = library.getByRole('button', { name: 'Get Fixture Metal B', exact: true });
     await expect(pullA).toBeVisible();
+    const cloud = library.getByRole('button', { name: 'Cloud', exact: true });
+    const recommended = library.getByRole('button', { name: 'Recommended', exact: true });
+    await cloud.click();
+    await expect(cloud).toHaveAttribute('aria-pressed', 'true');
+    await expect(pullA).toHaveCount(0);
+    await recommended.click();
+    await expect(recommended).toHaveAttribute('aria-pressed', 'true');
+    await expect(pullA).toBeVisible();
+    await onDevice.click();
     await search.fill('larger');
     await expect(pullA).toHaveCount(0);
     await expect(pullB).toBeVisible();
