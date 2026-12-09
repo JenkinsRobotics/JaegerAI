@@ -1,6 +1,6 @@
 /* Shared product surfaces use Studio's neutral Mac palette and system typography. */
-@import "../../../packages/jaeger-ui-kit/src/glass.css";
-@import "../../../packages/jaeger-ui-kit/src/adaptive.css";
+@import "../../../../packages/jaeger-ui-kit/src/glass.css";
+@import "../../../../packages/jaeger-ui-kit/src/adaptive.css";
 
 :root[data-foundation="true"] {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
