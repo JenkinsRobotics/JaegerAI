@@ -67,7 +67,6 @@ class ModularGatewayRuntime:
     """Self-contained modular agentic runtime backed exclusively by standalone jaeger-* packages."""
 
     _AUTONOMOUS_EXCLUDED_TOOLS = _subagent_loop.AUTONOMOUS_EXCLUDED_TOOLS
-    _STANDING_SAFE_DEV_CMD_RE = _approvals._STANDING_SAFE_DEV_CMD_RE
     _CHAT_MEDIA_TYPES = _browser.CHAT_MEDIA_TYPES
     _MAX_CHAT_MEDIA_BYTES = _browser.MAX_CHAT_MEDIA_BYTES
     _PROTECTED_SESSIONS = _sessions.PROTECTED_SESSIONS

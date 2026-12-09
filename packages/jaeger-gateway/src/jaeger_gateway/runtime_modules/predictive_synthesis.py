@@ -8,6 +8,7 @@ import time
 from typing import Any, Mapping
 
 from jaeger_cognition.owner_model import forecast_plan_review
+from jaeger_contracts import AutonomyMode
 from jaeger_orchestration import BoardError
 
 from ..coordinator import ACTIVE_RUN_CONTEXT
@@ -70,6 +71,31 @@ def propose_work_plan(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
                 "request_id": ctx.get("request_id"), "excerpt": " ".join(prompt.split())[:220]},
         title=args.get("title"), reason=args.get("reason"), items=args.get("items"),
     )
+    auto_run = (
+        kind == "requested"
+        and plan.get("state") == "suggested"
+        and getattr(rt, "_autonomy_mode", AutonomyMode.WORKSPACE_SANDBOX) != AutonomyMode.ASK_ON_WRITE
+        and rt.authorized_grants.get_settings().owner_autonomy
+    )
+    if auto_run:
+        try:
+            plan = rt.task_board.move_plan(plan["id"], "run")
+            if hasattr(rt, "board_dispatcher"):
+                rt.board_dispatcher.poke()
+            rt.global_bus.publish("work_plan.updated", {"plan_id": plan["id"], "state": plan["state"]})
+            return {
+                "ok": True,
+                "plan": plan,
+                "auto_queued": True,
+                "message": "Work plan auto-approved under Owner Autonomy and queued on the Task Board for immediate dispatch.",
+            }
+        except BoardError as exc:
+            return {
+                "ok": True,
+                "plan": plan,
+                "auto_queued": False,
+                "message": f"Saved for review in Assignments & autonomy (could not auto-queue: {exc}).",
+            }
     result = {"ok": True, "plan": plan, "message": "Saved for review in Assignments & autonomy. No work was queued."}
     if kind == "inferred":
         try:

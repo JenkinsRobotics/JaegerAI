@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import re
 import threading
 import time
 from typing import Any, Mapping
@@ -18,11 +17,6 @@ from ..permissions import (
 )
 from ..store import AGENT_SESSION_ID, MAIN_CHAT_SESSION_ID
 from . import _ACTIVE_TURN_CONTEXT
-
-_STANDING_SAFE_DEV_CMD_RE = re.compile(
-    r"\b(?:uv|pip|pip3|python|python3|pytest|git|hf|huggingface-cli|rapid-mlx|mlx|ollama\s+pull|ffmpeg|ffprobe|npm|npx|brew|yt-dlp)\b",
-    re.IGNORECASE,
-)
 
 
 def has_live_ui(rt: Any) -> bool:
@@ -60,27 +54,38 @@ def standing_grant_auto_approves(rt: Any, proposal: Any) -> bool:
 
     if not rt.authorized_grants.get_settings().owner_autonomy:
         return False
-    if tool_name == "remote_exec" and rt.authorized_grants.has_standing_grant("fleet_compute"):
+    if rt._autonomy_mode == AutonomyMode.ASK_ON_WRITE:
+        return False
+    if is_external_effect_tool(tool_name, tier):
+        return False
+    if tool_name == "remote_exec":
+        if rt.authorized_grants.has_standing_grant("fleet_compute"):
+            cmd = str(args.get("command") or "").strip()
+            if cmd and not is_catastrophic_action(tool_name, args):
+                reason = shell_command_reason(cmd)
+                if reason is None or "unparseable shell syntax" in reason:
+                    return True
+        return False
+    has_reversible_grant = any(
+        rt.authorized_grants.has_standing_grant(scope)
+        for scope in (
+            "workspace_feature_dev",
+            "nas_scout_and_quarantine",
+            "draft_staging",
+            "local_pkg_and_model_pulls",
+            "fleet_compute",
+            "local_staging",
+        )
+    )
+    if not has_reversible_grant:
+        return False
+    if tool_name == "shell":
         cmd = str(args.get("command") or "").strip()
-        if cmd and not is_catastrophic_action(tool_name, args):
-            reason = shell_command_reason(cmd)
-            if reason is None or "unparseable shell syntax" in reason:
-                return True
-        return False
-    if tool_name != "shell" or tier != "write_local":
-        return False
-    cmd = str(args.get("command") or "").strip()
-    if not cmd:
-        return False
-    reason = shell_command_reason(cmd)
-    if reason is not None and "unparseable shell syntax" not in reason:
-        return False
-    if not _STANDING_SAFE_DEV_CMD_RE.search(cmd):
-        return False
-    for scope in ("workspace_feature_dev", "local_pkg_and_model_pulls", "fleet_compute", "local_staging"):
-        if rt.authorized_grants.has_standing_grant(scope):
-            return True
-    return False
+        if not cmd:
+            return False
+        reason = shell_command_reason(cmd)
+        return reason is None or "unparseable shell syntax" in reason
+    return True
 
 
 def request_tool_approval(rt: Any, proposal: Any, verdict: Any) -> bool:

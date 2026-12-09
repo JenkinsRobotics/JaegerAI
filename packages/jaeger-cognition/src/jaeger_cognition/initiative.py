@@ -49,6 +49,7 @@ class InitiativeEngine:
         *,
         goal_provider: Callable[[], list[dict[str, Any]]] | None = None,
         goal_executor: SelfActionExecutor | None = None,
+        agenda_executor: SelfActionExecutor | None = None,
         maintenance_executor: SelfActionExecutor | None = None,
         minecraft_executor: SelfActionExecutor | None = None,
         enabled: bool = True,
@@ -65,6 +66,7 @@ class InitiativeEngine:
         self._lock = threading.RLock()
         self._goal_provider = goal_provider
         self._goal_executor = goal_executor
+        self._agenda_executor = agenda_executor
         self._maintenance_executor = maintenance_executor
         self._minecraft_executor = minecraft_executor
         self._default_enabled = bool(enabled)
@@ -469,6 +471,26 @@ class InitiativeEngine:
                     "acted": True,
                     "emotion": "happy",
                     "focus": f"Minecraft: {rec['summary'][:60]}",
+                    "summary": rec["summary"],
+                    "action": rec,
+                }
+
+        # 2b. Standing HEARTBEAT.md checks & high-confidence predictions (cadence-gated)
+        if self._agenda_executor is not None:
+            outcome = await self._call(self._agenda_executor, {"drives": drives, "ctx": ctx})
+            if outcome.get("acted"):
+                self._update_drives_tick(acted=True)
+                rec = self.record_action(
+                    kind="proactive_agenda",
+                    status="acted",
+                    reason=str(outcome.get("reason") or "heartbeat_agenda"),
+                    summary=str(outcome.get("summary") or "Executed proactive agenda item"),
+                    detail=outcome,
+                )
+                return {
+                    "acted": True,
+                    "emotion": "focused",
+                    "focus": rec["summary"][:60],
                     "summary": rec["summary"],
                     "action": rec,
                 }

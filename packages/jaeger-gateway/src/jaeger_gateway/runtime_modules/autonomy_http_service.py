@@ -50,10 +50,36 @@ def build_decision_digest(rt: Any) -> dict[str, Any]:
     except Exception:  # noqa: BLE001
         pass
     autodream_st = rt.autodream.status()
+    raw_proposals = autodream_st.get("pending_proposals")
+    if raw_proposals is None:
+        raw_proposals = autodream_st.get("proposals") or []
     pending_proposals = [
-        p for p in (autodream_st.get("proposals") or [])
-        if str(p.get("status") or "") == "pending"
+        p for p in raw_proposals
+        if str(p.get("status") or "pending") == "pending"
     ][:10]
+    suggested_plans: list[dict[str, Any]] = []
+    try:
+        suggested_plans = [
+            {"id": p.get("id"), "title": p.get("title"), "items_count": len(p.get("items") or ()), "reason": str(p.get("reason") or "")[:200]}
+            for p in rt.task_board.list_plans(limit=30)
+            if str(p.get("state") or "") == "suggested"
+        ][:12]
+    except Exception:  # noqa: BLE001
+        pass
+    paused_goals: list[dict[str, Any]] = []
+    try:
+        paused_goals = [
+            {
+                "goal_id": g.goal_id,
+                "title": g.title,
+                "priority": g.priority,
+                "verdict": str((g.checkpoint or {}).get("verdict") or ""),
+                "notes": str(g.notes or "")[:220],
+            }
+            for g in rt.learning.list_goals(status="paused")
+        ][:12]
+    except Exception:  # noqa: BLE001
+        pass
     return {
         "ok": True,
         "generated_at": now,
@@ -62,6 +88,8 @@ def build_decision_digest(rt: Any) -> dict[str, Any]:
         "pending_approvals": pending_approvals,
         "needs_decision_cards": needs_decision_cards[:12],
         "pending_skill_proposals": pending_proposals,
+        "suggested_plans": suggested_plans,
+        "paused_goals": paused_goals,
         "trust_ladder_suggestions": rt.authorized_grants.list_trust_ladder_suggestions(),
         "standing_grants": [g.to_dict() for g in rt.authorized_grants.list_standing_grants()],
         "efficiency": efficiency_report(rt),

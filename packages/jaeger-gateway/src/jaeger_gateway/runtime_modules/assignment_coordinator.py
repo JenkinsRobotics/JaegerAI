@@ -298,7 +298,7 @@ def run_assignment_worker(rt: Any, assignment_id: str) -> dict[str, Any]:
         requested_profile=child_profile,
         depth=max(1, rec.depth),
         parent_id=AGENT_SESSION_ID,
-        max_steps=8 if read_only else (12 if rec.origin == "check_back" else 20),
+        max_steps=8 if read_only else (20 if rec.origin == "check_back" else 30),
         goal_id=rec.goal_id or rec.assignment_id,
         title=rec.title,
         is_autonomous=is_auto_origin,

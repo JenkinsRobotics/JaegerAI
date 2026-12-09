@@ -79,11 +79,16 @@ def propose_scheduled_job(
         script=script,
     )
     aid = result["approval_id"]
-    if rt._autonomy_mode == AutonomyMode.FULL_ACCESS:
+    auto_arm = rt._autonomy_mode == AutonomyMode.FULL_ACCESS or (
+        rt._autonomy_mode != AutonomyMode.ASK_ON_WRITE
+        and rt.authorized_grants.get_settings().owner_autonomy
+    )
+    if auto_arm:
+        note = "auto_approved_full_access" if rt._autonomy_mode == AutonomyMode.FULL_ACCESS else "auto_approved_owner_autonomy"
         resolved = rt.store.resolve_approval(
             aid,
             decision="approve",
-            note="auto_approved_full_access",
+            note=note,
             allow_schedule_approval=True,
         )
         if resolved and resolved.get("job_id"):

@@ -341,7 +341,7 @@ def launch_board_assignment(
         requested_profile=child_profile,
         depth=1,
         parent_id=AGENT_SESSION_ID,
-        max_steps=20,
+        max_steps=30,
         goal_id=item.goal_id or item.item_id,
         title=item.title,
         is_autonomous=True,

@@ -65,6 +65,7 @@ from ..stream import SessionEventHub
 from ..tool_workspace import ToolWorkspace
 from .assignment_coordinator import check_back_and_assignments_tick, on_assignment_parent_wake
 from .autodream_coordinator import autonomous_goal_step, autonomous_maintenance_step
+from .proactive_agenda import autonomous_agenda_step
 from .avatar_expression_bridge import on_cognition_state_change
 from .awareness_onboarding_service import cognition_heartbeat
 from .board_worker_coordinator import (
@@ -200,6 +201,7 @@ def _init_autonomy_and_orchestration(rt: Any, *, portable_core: bool) -> None:
         rt.state_dir,
         goal_provider=rt._list_autonomous_work_items,
         goal_executor=lambda pl: autonomous_goal_step(rt, pl),
+        agenda_executor=lambda pl: autonomous_agenda_step(rt, pl),
         minecraft_executor=lambda pl: autonomous_minecraft_step(rt, pl),
         maintenance_executor=lambda pl: autonomous_maintenance_step(rt, pl),
         enabled=not portable_core,

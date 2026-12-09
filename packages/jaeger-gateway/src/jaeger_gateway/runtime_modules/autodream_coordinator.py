@@ -109,7 +109,7 @@ def autonomous_goal_step(rt: Any, payload: dict[str, Any]) -> dict[str, Any]:
             "   ARTIFACT: <file path, render, or job ID created>\n"
             "   NEXT: <exact next concrete command or edit>"
         )
-        step_budget = 20
+        step_budget = 30
     else:
         directive = (
             "Do ONE concrete read-only step and summarize the exact next action in <= 3 sentences. "
@@ -169,24 +169,64 @@ def autonomous_goal_step(rt: Any, payload: dict[str, Any]) -> dict[str, Any]:
                 if isinstance(ts, (int, float)) and (now_ts - float(ts)) < 86400.0
             ]
             burst_ts.append(now_ts)
+            verdict_str = str(res.get("verdict") or "").strip().lower()
+            continuation_slice = int(prev_cp.get("continuation_slice") or 0)
+            if (
+                verdict_str == "budget_exhausted"
+                and not needs_decision
+                and (ev.ok_tool_calls > 0 or ev.mutating_tool_calls > 0 or ev.artifacts)
+                and continuation_slice < 3
+            ):
+                next_slice = continuation_slice + 1
+                rt.learning.upsert_goal(
+                    goal_id=goal.get("goal_id"),
+                    domain=domain,
+                    title=title,
+                    status="active",
+                    priority=int(goal.get("priority") or 2),
+                    checkpoint={
+                        **prev_cp,
+                        "last_auto_at": now_ts,
+                        "stagnant_streak": 0,
+                        "continuation_slice": next_slice,
+                        "next_eligible_at": now_ts + 30.0,
+                        "burst_timestamps_24h": burst_ts[-24:],
+                        "steps_used": steps_used,
+                        "mutating_tool_calls": ev.mutating_tool_calls,
+                        "verdict": "continue_budget_slice",
+                    },
+                    notes=summary,
+                )
+                rt.initiative.record_action(
+                    kind="goal_continuation",
+                    status="continued",
+                    reason=f"active_goal:{title[:80]}",
+                    summary=f"Slice {next_slice}/3 hit step cap with progress; continuing automatically.",
+                    detail={"goal_id": goal_id, "slice": next_slice, "steps_used": steps_used},
+                )
+                return
+
             overlap = text_overlap_ratio(notes, summary)
             stagnant_streak = int(prev_cp.get("stagnant_streak") or 0)
             readonly_no_progress = bool(ev.readonly_poll_only and not ev.artifacts)
+            has_real_output = bool(ev.mutating_tool_calls > 0 or ev.artifacts)
+            overlap_limit = 0.72 if has_real_output else 0.55
             if (
                 needs_decision
                 or looks_blocked_or_error
                 or readonly_no_progress
-                or (notes and overlap >= 0.55)
+                or (notes and overlap >= overlap_limit)
                 or (looks_noop and steps_used <= 2)
             ):
                 stagnant_streak += 1
             else:
                 stagnant_streak = 0
 
-            backoff_s = (300.0, 900.0, 2700.0)[min(stagnant_streak - 1, 2)] if stagnant_streak > 0 else 0.0
-            next_eligible_at = (now_ts + backoff_s) if backoff_s > 0.0 else 0.0
+            min_pacing_s = max(60.0, float(init_cfg.get("auto_goal_cooldown_s") or 300.0))
+            backoff_s = (300.0, 900.0, 2700.0)[min(stagnant_streak - 1, 2)] if stagnant_streak > 0 else min_pacing_s
+            next_eligible_at = now_ts + backoff_s
 
-            if needs_decision or stagnant_streak >= 2:
+            if needs_decision or stagnant_streak >= 3:
                 rt.learning.upsert_goal(
                     goal_id=goal.get("goal_id"),
                     domain=domain,
@@ -197,6 +237,7 @@ def autonomous_goal_step(rt: Any, payload: dict[str, Any]) -> dict[str, Any]:
                         **prev_cp,
                         "last_auto_at": now_ts,
                         "stagnant_streak": stagnant_streak,
+                        "continuation_slice": 0,
                         "next_eligible_at": next_eligible_at,
                         "burst_timestamps_24h": burst_ts[-24:],
                         "needs_owner_decision": True,
@@ -225,13 +266,17 @@ def autonomous_goal_step(rt: Any, payload: dict[str, Any]) -> dict[str, Any]:
                     summary=f"Parked '{title[:80]}' for owner decision.",
                     detail={"goal_id": goal_id, "steps_used": steps_used, "summary": summary[:600]},
                 )
-                if needs_decision and not looks_blocked_or_error:
-                    post_proactive_chat_briefing(
-                        rt,
-                        f"Decision queued · {title[:70]}",
-                        f"{summary}\n\n*(Parked this item and continuing on other unblocked work in the meantime.)*",
-                        urgent=False,
-                    )
+                headline = (
+                    f"Decision queued · {title[:70]}"
+                    if needs_decision
+                    else f"Paused after stagnation · {title[:64]}"
+                )
+                post_proactive_chat_briefing(
+                    rt,
+                    headline,
+                    f"{summary}\n\n*(Parked this item and continuing on other unblocked work in the meantime.)*",
+                    urgent=False,
+                )
                 return
 
             fresh_goal = next(
@@ -251,6 +296,7 @@ def autonomous_goal_step(rt: Any, payload: dict[str, Any]) -> dict[str, Any]:
                     **prev_cp,
                     "last_auto_at": now_ts,
                     "stagnant_streak": stagnant_streak,
+                    "continuation_slice": 0,
                     "next_eligible_at": next_eligible_at,
                     "burst_timestamps_24h": burst_ts[-24:],
                     "steps_used": steps_used,
