@@ -97,7 +97,8 @@ class BotRoutine:
     trigger_type: str = "cron"  # cron | interval | webhook | event
     cron_expr: str = ""
     interval_s: float | None = None
-    timezone: str = "UTC"
+    timezone: str = "local"
+    deliver_to: str = "bot_dm"  # main_chat | bot_dm | room | silent
     folder: str = ""
     event_source: str = ""
     event_filter: str = ""
@@ -147,7 +148,8 @@ class RoutineStore:
                     trigger_type TEXT NOT NULL DEFAULT 'cron',
                     cron_expr TEXT NOT NULL DEFAULT '',
                     interval_s REAL,
-                    timezone TEXT NOT NULL DEFAULT 'UTC',
+                    timezone TEXT NOT NULL DEFAULT 'local',
+                    deliver_to TEXT NOT NULL DEFAULT 'bot_dm',
                     folder TEXT NOT NULL DEFAULT '',
                     event_source TEXT NOT NULL DEFAULT '',
                     event_filter TEXT NOT NULL DEFAULT '',
@@ -165,6 +167,9 @@ class RoutineStore:
                 CREATE INDEX IF NOT EXISTS idx_bot_routines_due ON bot_routines(enabled, next_run_at);
                 """
             )
+            cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(bot_routines)").fetchall()}
+            if "deliver_to" not in cols:
+                conn.execute("ALTER TABLE bot_routines ADD COLUMN deliver_to TEXT NOT NULL DEFAULT 'bot_dm'")
 
     @staticmethod
     def _row_to_routine(row: sqlite3.Row) -> BotRoutine:
@@ -177,6 +182,7 @@ class RoutineStore:
             cron_expr=str(row["cron_expr"]),
             interval_s=float(row["interval_s"]) if row["interval_s"] is not None else None,
             timezone=str(row["timezone"]),
+            deliver_to=str(row["deliver_to"]) if "deliver_to" in row.keys() else "bot_dm",
             folder=str(row["folder"]),
             event_source=str(row["event_source"]),
             event_filter=str(row["event_filter"]),
@@ -200,7 +206,8 @@ class RoutineStore:
         trigger_type: str = "cron",
         cron_expr: str = "",
         interval_s: float | None = None,
-        timezone: str = "UTC",
+        timezone: str = "local",
+        deliver_to: str = "bot_dm",
         folder: str = "",
         event_source: str = "",
         event_filter: str = "",
@@ -212,6 +219,10 @@ class RoutineStore:
         clean_name = " ".join(str(name or "").split()).strip()[:100]
         clean_instr = str(instruction or "").strip()[:8000]
         trig = str(trigger_type or "cron").strip().lower()
+        clean_tz = str(timezone or "local").strip()[:64] or "local"
+        clean_deliver = str(deliver_to or "bot_dm").strip().lower()
+        if clean_deliver not in ("main_chat", "bot_dm", "room", "silent"):
+            clean_deliver = "bot_dm"
         if not bid or not clean_name or not clean_instr:
             raise RoutineError("bad_input", "bot_id, name, and instruction are required.")
         if trig not in ("cron", "interval", "webhook", "event"):
@@ -225,7 +236,7 @@ class RoutineStore:
             if not clean_cron:
                 raise RoutineError("bad_cron", "cron_expr is required for cron routines.")
             validate_cron(clean_cron)
-            next_at = next_cron_time(clean_cron, after=now)
+            next_at = next_cron_time(clean_cron, after=now, utc=(clean_tz.upper() == "UTC"))
         elif trig == "interval":
             if interval_s is None or float(interval_s) < 10.0:
                 raise RoutineError("bad_interval", "interval_s must be >= 10 seconds.")
@@ -247,18 +258,19 @@ class RoutineStore:
             conn.execute(
                 """INSERT INTO bot_routines(
                        routine_id, bot_id, name, instruction, trigger_type, cron_expr, interval_s,
-                       timezone, folder, event_source, event_filter, webhook_token, timeout_s,
+                       timezone, deliver_to, folder, event_source, event_filter, webhook_token, timeout_s,
                        enabled, progress_note, next_run_at, last_run_at, last_status, created_at, updated_at
-                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT(routine_id) DO UPDATE SET
                        name=excluded.name, instruction=excluded.instruction, trigger_type=excluded.trigger_type,
                        cron_expr=excluded.cron_expr, interval_s=excluded.interval_s, timezone=excluded.timezone,
-                       folder=excluded.folder, event_source=excluded.event_source, event_filter=excluded.event_filter,
-                       webhook_token=excluded.webhook_token, timeout_s=excluded.timeout_s, enabled=excluded.enabled,
+                       deliver_to=excluded.deliver_to, folder=excluded.folder, event_source=excluded.event_source,
+                       event_filter=excluded.event_filter, webhook_token=excluded.webhook_token,
+                       timeout_s=excluded.timeout_s, enabled=excluded.enabled,
                        next_run_at=excluded.next_run_at, updated_at=excluded.updated_at""",
                 (
                     rid, bid, clean_name, clean_instr, trig, clean_cron, clean_int,
-                    str(timezone or "UTC")[:64], str(folder or "").strip()[:400],
+                    clean_tz, clean_deliver, str(folder or "").strip()[:400],
                     str(event_source or "").strip().lower()[:40], str(event_filter or "").strip()[:200],
                     wh_token, max(30.0, min(float(timeout_s), 86400.0)),
                     1 if enabled else 0, progress, next_at,
@@ -367,7 +379,7 @@ class RoutineStore:
                 r = self._row_to_routine(row)
                 nxt: float | None = None
                 if r.trigger_type == "cron" and r.cron_expr:
-                    nxt = next_cron_time(r.cron_expr, after=ts)
+                    nxt = next_cron_time(r.cron_expr, after=ts, utc=(r.timezone.upper() == "UTC"))
                 elif r.trigger_type == "interval" and r.interval_s:
                     nxt = ts + r.interval_s
                 conn.execute(

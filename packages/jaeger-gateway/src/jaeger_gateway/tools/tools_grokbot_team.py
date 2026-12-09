@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, Mapping
 
 from ..runtime_modules.grokbot_rooms_service import import_team_pack_markdown, post_room_message
-from ..runtime_modules.grokbot_team_service import send_async_bot_message
+from ..runtime_modules.grokbot_team_service import run_routine_now, send_async_bot_message
 
 
 def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
@@ -19,7 +19,8 @@ def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
             trigger_type=str(args.get("trigger_type") or "cron"),
             cron_expr=str(args.get("cron_expr") or ""),
             interval_s=args.get("interval_s"),
-            timezone=str(args.get("timezone") or "UTC"),
+            timezone=str(args.get("timezone") or "local"),
+            deliver_to=str(args.get("deliver_to") or "main_chat"),
             folder=str(args.get("folder") or ""),
             enabled=bool(args.get("enabled", True)),
             routine_id=str(args.get("routine_id") or ""),
@@ -30,6 +31,9 @@ def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
         bot_id = str(args.get("bot_id") or "").strip() or None
         items = [r.to_dict() for r in runtime.routines.list_routines(bot_id=bot_id)]
         return {"ok": True, "routines": items, "count": len(items)}
+
+    def _run_routine_now(args: Mapping[str, Any]) -> dict[str, Any]:
+        return run_routine_now(runtime, str(args.get("routine_id") or ""))
 
     def _save_progress(args: Mapping[str, Any]) -> dict[str, Any]:
         return runtime.routines.save_progress(
@@ -116,6 +120,7 @@ def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
                 "trigger_type": {"type": "string", "enum": ["cron", "interval", "webhook", "event"]},
                 "cron_expr": {"type": "string"},
                 "interval_s": {"type": "number"},
+                "deliver_to": {"type": "string", "enum": ["main_chat", "bot_dm", "silent"], "default": "main_chat"},
                 "folder": {"type": "string"},
                 "routine_id": {"type": "string"},
             },
@@ -129,6 +134,12 @@ def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
         {"type": "object", "properties": {"bot_id": {"type": "string"}}},
         _list_routines,
         read_only=True,
+    )
+    reg(
+        "run_routine_now",
+        "Trigger a stateful per-bot routine immediately for testing or on-demand execution without altering its cron schedule.",
+        {"type": "object", "properties": {"routine_id": {"type": "string"}}, "required": ["routine_id"]},
+        _run_routine_now,
     )
     reg(
         "save_progress",

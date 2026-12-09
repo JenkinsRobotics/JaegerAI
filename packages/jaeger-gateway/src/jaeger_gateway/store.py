@@ -111,6 +111,12 @@ class GatewayStore:
     def get_series_status(self, series_id: str, session_id: str) -> dict[str, Any] | None:
         return self._schedule_office.get_series_status(series_id, session_id)
 
+    def list_orphaned_series(self, session_id: str) -> list[dict[str, Any]]:
+        return self._schedule_office.list_orphaned_series(session_id)
+
+    def revive_series(self, series_id: str, session_id: str) -> dict[str, Any] | None:
+        return self._schedule_office.revive_series(series_id, session_id)
+
     def claim_due_job(
         self, *, now: float | None = None, on_delivery: Callable[[dict[str, Any]], None] | None = None,
     ) -> dict[str, Any] | None:

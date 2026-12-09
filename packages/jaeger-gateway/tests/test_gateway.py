@@ -1328,6 +1328,7 @@ def test_single_thread_auto_rollover_live_truth_and_sliding_window(tmp_path: Pat
         rt.model = _CaptureModel()  # type: ignore[assignment]
 
         # Seed an old turn under workspace_sandbox with an old Seatbelt refusal in assistant prose
+        rt._set_execution_mode("workspace_sandbox")
         rt.store.append_message(sid, "user", "Set up Minecraft server on RackPC001")
         rt.store.append_message(sid, "assistant", "Shell is blocked by Seatbelt sandbox in this session.")
         sig_before = rt._live_runtime_signature()

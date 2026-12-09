@@ -53,6 +53,7 @@ export function RoutinesAcpView() {
         instruction: instruction.trim(),
         trigger_type: "cron",
         cron_expr: cronExpr.trim(),
+        deliver_to: "main_chat",
       });
       setName("");
       setInstruction("");
@@ -69,6 +70,19 @@ export function RoutinesAcpView() {
     setBusy(true);
     try {
       await teamApi.toggleRoutine(rt.routine_id, !rt.enabled);
+      await loadAll();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRunNow = async (rt: BotRoutine) => {
+    setBusy(true);
+    setError("");
+    try {
+      await teamApi.runRoutineNow(rt.routine_id);
       await loadAll();
     } catch (err) {
       setError((err as Error).message);
@@ -151,11 +165,20 @@ export function RoutinesAcpView() {
               <div key={rt.routine_id} className="jg-room-msg">
                 <div className="jg-room-msg-head">
                   <strong>{rt.name} · @{rt.bot_id}</strong>
-                  <button type="button" className="jg-rx-chip" disabled={busy} onClick={() => void handleToggle(rt)}>
-                    {rt.enabled ? "Pause" : "Resume"}
-                  </button>
+                  <div className="jg-team-actions">
+                    <button type="button" className="jg-rx-chip" disabled={busy} onClick={() => void handleRunNow(rt)}>
+                      Run Now
+                    </button>
+                    <button type="button" className="jg-rx-chip" disabled={busy} onClick={() => void handleToggle(rt)}>
+                      {rt.enabled ? "Pause" : "Resume"}
+                    </button>
+                  </div>
                 </div>
-                <small>{rt.trigger_type} {rt.cron_expr || (rt.interval_s ? `every ${rt.interval_s}s` : "")} · {rt.last_status || "idle"}</small>
+                <small>
+                  {rt.trigger_type} {rt.cron_expr || (rt.interval_s ? `every ${rt.interval_s}s` : "")}
+                  {rt.next_run_at ? ` · next ${new Date(rt.next_run_at * 1000).toLocaleString()}` : ""}
+                  {` · ${rt.deliver_to || "bot_dm"} · ${rt.last_status || "idle"}`}
+                </small>
                 {rt.progress_note ? <div className="jg-room-quote">Progress: {rt.progress_note.slice(0, 180)}</div> : null}
               </div>
             ))

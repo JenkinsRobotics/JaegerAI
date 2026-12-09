@@ -53,7 +53,7 @@ from .execution_mode_service import (
 )
 from .health_restart_service import gateway_restart, self_health
 from .grokbot_rooms_service import export_team_pack_markdown, import_team_pack_markdown, post_room_message
-from .grokbot_team_service import send_async_bot_message, trigger_routine_webhook
+from .grokbot_team_service import run_routine_now, send_async_bot_message, trigger_routine_webhook
 from .mcp_registry_service import (
     delete_mcp_server,
     mcp_oauth_refresh,
@@ -305,6 +305,7 @@ def build_runtime_app(
             "rooms": getattr(rt, "rooms", None),
             "acp_bridge": getattr(rt, "acp_bridge", None),
             "trigger_routine_webhook": lambda rid, tok, pl=None: trigger_routine_webhook(rt, rid, tok, pl),
+            "run_routine_now": lambda rid, pl=None: run_routine_now(rt, rid, payload=pl),
             "send_async_bot_message": lambda **kw: send_async_bot_message(rt, **kw),
             "post_room_message": lambda rid, **kw: post_room_message(rt, rid, **kw),
             "import_team_pack": lambda md: import_team_pack_markdown(rt, md),

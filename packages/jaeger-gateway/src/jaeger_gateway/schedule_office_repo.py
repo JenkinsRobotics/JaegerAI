@@ -349,6 +349,92 @@ class ScheduleOfficeRepository:
             "updated_at": row["updated_at"],
         }
 
+    def list_orphaned_series(self, session_id: str) -> list[dict[str, Any]]:
+        """Return active recurring series that have zero pending/claimed future fires."""
+        with self._db._lock, self._db.connect() as conn:
+            rows = conn.execute(
+                """SELECT c.series_id, j.job_id AS last_job_id, j.status AS last_status,
+                          j.cron_expr, j.interval_s, j.prompt, j.due_at AS last_due_at
+                   FROM series_controls c
+                   JOIN scheduled_jobs j ON j.job_id = (
+                       SELECT j2.job_id FROM scheduled_jobs j2
+                       WHERE j2.series_id = c.series_id AND j2.session_id = c.session_id
+                       ORDER BY j2.fire_seq DESC, j2.created_at DESC LIMIT 1
+                   )
+                   WHERE c.session_id = ? AND c.status = 'active'
+                     AND NOT EXISTS (
+                         SELECT 1 FROM scheduled_jobs p
+                         WHERE p.series_id = c.series_id AND p.session_id = c.session_id
+                           AND p.status IN ('pending', 'claimed')
+                     )
+                   ORDER BY j.created_at DESC""",
+                (session_id,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def revive_series(self, series_id: str, session_id: str) -> dict[str, Any] | None:
+        """If an active/paused series has no pending fire, spawn its next future occurrence."""
+        now = time.time()
+        with self._db._lock, self._db.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                ctrl = conn.execute(
+                    "SELECT status FROM series_controls WHERE series_id = ? AND session_id = ?",
+                    (series_id, session_id),
+                ).fetchone()
+                if ctrl is not None and ctrl["status"] == "cancelled":
+                    conn.rollback()
+                    return None
+                has_open = conn.execute(
+                    """SELECT job_id FROM scheduled_jobs
+                       WHERE series_id = ? AND session_id = ? AND status IN ('pending', 'claimed')
+                       LIMIT 1""",
+                    (series_id, session_id),
+                ).fetchone()
+                if has_open is not None:
+                    conn.rollback()
+                    return None
+                latest = conn.execute(
+                    """SELECT * FROM scheduled_jobs
+                       WHERE series_id = ? AND session_id = ?
+                       ORDER BY fire_seq DESC, created_at DESC LIMIT 1""",
+                    (series_id, session_id),
+                ).fetchone()
+                if latest is None:
+                    conn.rollback()
+                    return None
+                cron_expr = latest["cron_expr"]
+                interval_s = latest["interval_s"]
+                if cron_expr:
+                    cron_expr = validate_cron(str(cron_expr))
+                    next_due = next_cron_time(cron_expr, after=now)
+                elif interval_s is not None and float(interval_s) > 0:
+                    next_due = now + float(interval_s)
+                else:
+                    conn.rollback()
+                    return None
+                meta = json.loads(latest["metadata_json"] or "{}")
+                fire_seq = int(latest["fire_seq"] or 0) + 1
+                new_id = f"job_{uuid.uuid4().hex[:12]}"
+                meta["fire_seq"] = fire_seq
+                meta["revived_from"] = latest["job_id"]
+                conn.execute(
+                    """INSERT INTO scheduled_jobs(
+                           job_id, session_id, prompt, due_at, status, result_json, metadata_json,
+                           created_at, series_id, interval_s, cron_expr, predecessor_job_id, fire_seq
+                       ) VALUES (?, ?, ?, ?, 'pending', '{}', ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        new_id, session_id, latest["prompt"], next_due, json.dumps(meta, default=str),
+                        now, series_id, interval_s, cron_expr, latest["job_id"], fire_seq,
+                    ),
+                )
+                conn.commit()
+                row = conn.execute("SELECT * FROM scheduled_jobs WHERE job_id = ?", (new_id,)).fetchone()
+                return dict(row) if row is not None else None
+            except Exception:
+                conn.rollback()
+                raise
+
     def save_event_routine(self, routine_id: str, *, prompt: str = "", enabled: bool, completion: Any = None) -> None:
         """Bind a trusted owner-local event identity to a fixed scheduled prompt."""
         self.event_key(routine_id)

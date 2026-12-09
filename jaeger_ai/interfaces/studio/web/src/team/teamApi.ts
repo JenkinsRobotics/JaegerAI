@@ -62,6 +62,7 @@ export type BotRoutine = {
   trigger_type: "cron" | "interval" | "webhook" | "event";
   cron_expr: string;
   interval_s: number | null;
+  deliver_to?: string;
   folder: string;
   enabled: boolean;
   progress_note: string;
@@ -149,10 +150,12 @@ export const teamApi = {
     ),
 
   listRoutines: (signal?: AbortSignal) => req<{ ok: boolean; routines: BotRoutine[] }>("/v1/routines", { signal }),
-  saveRoutine: (body: { bot_id: string; name: string; instruction: string; trigger_type: string; cron_expr?: string; interval_s?: number }) =>
+  saveRoutine: (body: { bot_id: string; name: string; instruction: string; trigger_type: string; cron_expr?: string; interval_s?: number; deliver_to?: string }) =>
     req<{ ok: boolean; routine: BotRoutine }>("/v1/routines", { method: "POST", body }),
   toggleRoutine: (routineId: string, enabled: boolean) =>
     req<{ ok: boolean; routine: BotRoutine }>(`/v1/routines/${encodeURIComponent(routineId)}`, { method: "PATCH", body: { enabled } }),
+  runRoutineNow: (routineId: string) =>
+    req<{ ok: boolean; agent_id?: string }>(`/v1/routines/${encodeURIComponent(routineId)}/run`, { method: "POST", body: {} }),
   saveProgress: (routineId: string, botId: string, content: string) =>
     req<{ ok: boolean }>(`/v1/routines/${encodeURIComponent(routineId)}/progress`, {
       method: "PUT",

@@ -10,6 +10,7 @@ from typing import Any, Mapping
 from jaeger_contracts import SandboxProfile
 from jaeger_orchestration import BotRoutine, FollowUpItem, RoutineError, is_silent_pass
 
+from ..store import MAIN_CHAT_SESSION_ID
 from .bot_dm_service import append_bot_dm_message, ensure_bot_dm_session
 
 MAX_BOT_EXCHANGE_HOPS = 6
@@ -41,12 +42,34 @@ def dispatch_routine_run(rt: Any, routine: BotRoutine, *, trigger_payload: Mappi
         ok = bool(res.get("ok", True)) and not res.get("error")
         rt.routines.record_outcome(routine.routine_id, "completed" if ok else "failed")
         content = str(res.get("content") or res.get("error") or "").strip()
-        if content and not is_silent_pass(content):
+        if not content or is_silent_pass(content) or routine.deliver_to == "silent":
+            return
+        body = f"**[Routine · {routine.name}]**\n\n{content[:3200]}"
+        if routine.deliver_to == "main_chat":
+            rt.store.main_chat_session()
+            msg_id = rt.store.append_message(
+                MAIN_CHAT_SESSION_ID,
+                "assistant",
+                body,
+                metadata={"routine_id": routine.routine_id, "bot_id": routine.bot_id, "source": "routine"},
+            )
+            rt.hub.publish_scheduled_result(
+                session_id=MAIN_CHAT_SESSION_ID,
+                job_id=routine.routine_id,
+                message_id=msg_id,
+                content=body,
+                created_at=time.time(),
+            )
+            rt.global_bus.publish(
+                "scheduled.result",
+                {"bot_id": routine.bot_id, "routine_id": routine.routine_id, "session_id": MAIN_CHAT_SESSION_ID, "ok": ok},
+            )
+        else:
             append_bot_dm_message(
                 rt,
                 routine.bot_id,
                 "assistant",
-                f"**[Routine · {routine.name}]**\n\n{content[:3200]}",
+                body,
                 meta={"routine_id": routine.routine_id, "source": "routine"},
             )
             rt.global_bus.publish(
@@ -61,7 +84,7 @@ def dispatch_routine_run(rt: Any, routine: BotRoutine, *, trigger_payload: Mappi
         requested_profile=profile,
         depth=1,
         parent_id=sid,
-        max_steps=20,
+        max_steps=30,
         goal_id=routine.routine_id,
         title=f"Routine: {routine.name}",
         is_autonomous=True,
@@ -172,6 +195,14 @@ def routines_and_follow_ups_tick(rt: Any, _ctx: Mapping[str, Any] | None = None)
     }
 
 
+def run_routine_now(rt: Any, routine_id: str, *, payload: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """Manually trigger any routine immediately without changing its next cron schedule."""
+    routine = rt.routines.get(routine_id)
+    if routine is None:
+        raise RoutineError("not_found", f"Routine not found: {routine_id}", status=404)
+    return dispatch_routine_run(rt, routine, trigger_payload=payload)
+
+
 def trigger_routine_webhook(rt: Any, routine_id: str, token: str, payload: Mapping[str, Any] | None = None) -> dict[str, Any]:
     routine = rt.routines.get(routine_id)
     if routine is None:
@@ -276,6 +307,7 @@ __all__ = [
     "dispatch_follow_up",
     "dispatch_routine_run",
     "routines_and_follow_ups_tick",
+    "run_routine_now",
     "send_async_bot_message",
     "trigger_routine_webhook",
 ]

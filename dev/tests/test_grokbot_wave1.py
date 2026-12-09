@@ -328,7 +328,46 @@ def test_runtime_wave1_wiring_tools_and_silent_follow_up_dispatch(tmp_path: Path
         # App builds cleanly with Wave 1 routes registered
         app = rt.build_app(serve_ui=False)
         route_paths = {r.resource.canonical for r in app.router.routes() if r.resource is not None}
-        for path in ("/v1/routines", "/v1/follow-ups", "/v1/pages", "/v1/sync/badges", "/v1/models/rests"):
+        for path in ("/v1/routines", "/v1/routines/{routine_id}/run", "/v1/follow-ups", "/v1/pages", "/v1/sync/badges", "/v1/models/rests"):
             assert path in route_paths
+
+        # Main-chat routine delivery + run_routine_now + orphaned series revival
+        from jaeger_gateway.runtime_modules.grokbot_team_service import run_routine_now
+        from jaeger_gateway.runtime_modules.scheduler_service import list_scheduled_jobs, manage_scheduled_job
+        from jaeger_gateway.store import MAIN_CHAT_SESSION_ID
+
+        rt.store.main_chat_session()
+        mc_rtn = rt.routines.save_routine(
+            bot_id="chief",
+            name="Morning Nudge",
+            instruction="Say good morning",
+            trigger_type="cron",
+            cron_expr="0 6 * * *",
+            deliver_to="main_chat",
+        )
+        assert mc_rtn.timezone == "local"
+        assert mc_rtn.deliver_to == "main_chat"
+        run_res = run_routine_now(rt, mc_rtn.routine_id)
+        assert run_res["ok"] is True
+        mc_msgs = rt.store.list_messages(MAIN_CHAT_SESSION_ID)
+        assert any("[Routine · Morning Nudge]" in m["content"] for m in mc_msgs)
+
+        # Orphaned legacy series detection + resume_series auto-revival
+        rt.store.create_scheduled_job(
+            session_id=MAIN_CHAT_SESSION_ID,
+            prompt="Check NAS",
+            due_at=1.0,
+            job_id="job_orphan_1",
+            recurrence={"cron_expr": "0 3 * * *", "series_id": "series_orphan_test"},
+        )
+        assert rt.store.claim_due_job(now=2.0) is not None
+        rt.store.settle_scheduled_job("job_orphan_1", status="failed", result={"ok": False, "verdict": "budget_exhausted"})
+        listing = list_scheduled_jobs(rt)
+        assert listing["active_routines_count"] >= 2
+        assert any(s["series_id"] == "series_orphan_test" for s in listing["orphaned_series"])
+        revived = manage_scheduled_job(rt, action="resume_series", series_id="series_orphan_test")
+        assert revived.get("revived_job") is not None
+        assert revived["revived_job"]["status"] == "pending"
+        assert rt.store.list_orphaned_series(MAIN_CHAT_SESSION_ID) == []
     finally:
         rt.close()

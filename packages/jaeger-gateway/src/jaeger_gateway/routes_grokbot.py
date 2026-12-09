@@ -33,6 +33,7 @@ def register_grokbot_routes(
     live_pages = ctx.get("live_pages")
     provider_rests = ctx.get("provider_rests")
     webhook_trigger = ctx.get("trigger_routine_webhook")
+    routine_runner = ctx.get("run_routine_now")
     bot_messenger = ctx.get("send_async_bot_message")
 
     # ── Per-Bot Routines + Progress Notes ────────────────────────────────────
@@ -60,7 +61,8 @@ def register_grokbot_routes(
                 trigger_type=str(body.get("trigger_type") or "cron"),
                 cron_expr=str(body.get("cron_expr") or ""),
                 interval_s=body.get("interval_s"),
-                timezone=str(body.get("timezone") or "UTC"),
+                timezone=str(body.get("timezone") or "local"),
+                deliver_to=str(body.get("deliver_to") or "bot_dm"),
                 folder=str(body.get("folder") or ""),
                 event_source=str(body.get("event_source") or ""),
                 event_filter=str(body.get("event_filter") or ""),
@@ -141,6 +143,19 @@ def register_grokbot_routes(
         payload = await optional_json_body(request)
         try:
             res = await asyncio.to_thread(webhook_trigger, rid, token, payload)
+            return web.json_response(res)
+        except Exception as exc:  # noqa: BLE001
+            return _err_resp(exc)
+
+    async def run_routine_now_route(request: web.Request) -> web.Response:
+        if not is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Owner authentication required"}, status=403)
+        if routine_runner is None:
+            return web.json_response({"ok": False, "error": "Routine runner unavailable"}, status=503)
+        rid = request.match_info["routine_id"]
+        payload = await optional_json_body(request)
+        try:
+            res = await asyncio.to_thread(routine_runner, rid, payload)
             return web.json_response(res)
         except Exception as exc:  # noqa: BLE001
             return _err_resp(exc)
@@ -315,6 +330,7 @@ def register_grokbot_routes(
     app.router.add_get("/v1/routines/{routine_id}/progress", progress_route)
     app.router.add_put("/v1/routines/{routine_id}/progress", progress_route)
     app.router.add_post("/v1/routines/{routine_id}/webhook", webhook_route)
+    app.router.add_post("/v1/routines/{routine_id}/run", run_routine_now_route)
     app.router.add_get("/v1/follow-ups", list_follow_ups_route)
     app.router.add_post("/v1/follow-ups", create_follow_up_route)
     app.router.add_post("/v1/follow-ups/{follow_up_id}/cancel", cancel_follow_up_route)

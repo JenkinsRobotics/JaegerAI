@@ -113,7 +113,23 @@ def propose_scheduled_job(
 def list_scheduled_jobs(rt: Any, *, status: str | None = None) -> dict[str, Any]:
     session_id = _TRUSTED_SUPERVISED_SESSION.get() or MAIN_CHAT_SESSION_ID
     jobs = rt.store.list_scheduled_jobs(session_id, status=status or None)
-    return {"jobs": jobs, "count": len(jobs)}
+    pending = [j for j in jobs if j.get("status") == "pending"] if not status else (jobs if status == "pending" else [])
+    orphaned = rt.store.list_orphaned_series(session_id) if hasattr(rt.store, "list_orphaned_series") else []
+    routines_store = getattr(rt, "routines", None)
+    active_routines = (
+        [r.to_dict() for r in routines_store.list_routines(enabled_only=True)]
+        if routines_store is not None
+        else []
+    )
+    return {
+        "jobs": jobs,
+        "count": len(jobs),
+        "pending_jobs": pending,
+        "pending_count": len(pending),
+        "active_routines": active_routines,
+        "active_routines_count": len(active_routines),
+        "orphaned_series": orphaned,
+    }
 
 
 def manage_scheduled_job(
@@ -154,7 +170,12 @@ def manage_scheduled_job(
         if not sid_target:
             raise ValueError("series_id is required for series actions")
         target = {"pause_series": "paused", "resume_series": "active", "cancel_series": "cancelled"}[act]
-        return rt.store.set_series_status(sid_target, session_id, target)
+        res = rt.store.set_series_status(sid_target, session_id, target)
+        if act == "resume_series" and hasattr(rt.store, "revive_series"):
+            revived = rt.store.revive_series(sid_target, session_id)
+            if revived is not None:
+                res = {**res, "revived_job": revived}
+        return res
     raise ValueError(f"unsupported action: {action!r}")
 
 
