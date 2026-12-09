@@ -64,6 +64,7 @@ from ..store import GatewayStore
 from ..stream import SessionEventHub
 from ..tool_workspace import ToolWorkspace
 from .assignment_coordinator import check_back_and_assignments_tick, on_assignment_parent_wake
+from .approval_policy import UndoReceiptStore
 from .autodream_coordinator import autonomous_goal_step, autonomous_maintenance_step
 from .proactive_agenda import autonomous_agenda_step
 from .avatar_expression_bridge import on_cognition_state_change
@@ -239,6 +240,7 @@ def _init_autonomy_and_orchestration(rt: Any, *, portable_core: bool) -> None:
     rt.dossiers = GoalDossierStore(rt.state_dir)
     rt.mailbox = DurableMailbox(rt.state_dir)
     rt.bot_roster = BotRoster(rt.state_dir)
+    rt.undo_receipts = UndoReceiptStore()
     rt.assignments = AssignmentRuntime(
         rt.state_dir,
         max_depth=2,

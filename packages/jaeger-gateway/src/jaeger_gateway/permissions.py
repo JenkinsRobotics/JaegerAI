@@ -115,6 +115,8 @@ class OwnerPermissionAllowlist:
         self._dir.mkdir(parents=True, exist_ok=True)
         self._path = self._dir / "permission_rules.json"
         self._lock = threading.RLock()
+        self._session_rules: dict[str, list[dict[str, Any]]] = {}
+        self._daily_spend: dict[str, list[tuple[float, float]]] = {}
 
     def _load(self) -> list[dict[str, Any]]:
         if not self._path.is_file():
@@ -147,8 +149,10 @@ class OwnerPermissionAllowlist:
         arguments: Mapping[str, Any] | None = None,
         pattern: str = "",
         summary: str = "",
+        effect: str = "allow",
     ) -> dict[str, Any]:
         tool = str(tool_name or "tool").strip().lower()
+        clean_effect = "block" if str(effect or "allow").strip().lower() in ("block", "deny") else "allow"
         derived_pattern, derived_label = derive_permission_pattern(tool, arguments)
         pat = str(pattern or derived_pattern).strip().lower()
         label = str(summary or derived_label).strip()[:180]
@@ -156,6 +160,8 @@ class OwnerPermissionAllowlist:
             rules = self._load()
             for existing in rules:
                 if str(existing.get("pattern") or "").lower() == pat:
+                    existing["effect"] = clean_effect
+                    existing["label"] = label
                     existing["updated_at"] = time.time()
                     self._save(rules)
                     return dict(existing)
@@ -163,12 +169,45 @@ class OwnerPermissionAllowlist:
                 "rule_id": f"perm_{uuid.uuid4().hex[:8]}",
                 "tool_name": tool,
                 "pattern": pat,
+                "effect": clean_effect,
                 "label": label,
                 "created_at": time.time(),
             }
             rules.append(rec)
             self._save(rules[-100:])
             return dict(rec)
+
+    def add_session_rule(
+        self,
+        *,
+        session_id: str,
+        tool_name: str,
+        arguments: Mapping[str, Any] | None = None,
+        pattern: str = "",
+    ) -> dict[str, Any]:
+        """In-memory 'Allow for this session' grant (OpenMausBot pattern; not persisted to disk)."""
+        sid = str(session_id or "default").strip() or "default"
+        tool = str(tool_name or "tool").strip().lower()
+        derived_pattern, derived_label = derive_permission_pattern(tool, arguments)
+        pat = str(pattern or derived_pattern).strip().lower()
+        rec = {
+            "rule_id": f"sess_{uuid.uuid4().hex[:8]}",
+            "tool_name": tool,
+            "pattern": pat,
+            "effect": "allow",
+            "label": derived_label,
+            "session_id": sid,
+            "created_at": time.time(),
+        }
+        with self._lock:
+            bucket = self._session_rules.setdefault(sid, [])
+            if not any(str(r.get("pattern") or "").lower() == pat for r in bucket):
+                bucket.append(rec)
+        return dict(rec)
+
+    def clear_session_rules(self, session_id: str) -> None:
+        with self._lock:
+            self._session_rules.pop(str(session_id or "").strip(), None)
 
     def remove_rule(self, rule_id: str) -> bool:
         rid = str(rule_id or "").strip()
@@ -182,26 +221,81 @@ class OwnerPermissionAllowlist:
             self._save(kept)
             return True
 
-    def matches(self, tool_name: str, arguments: Mapping[str, Any] | None = None) -> dict[str, Any] | None:
-        """Return the matching rule dict if this tool call is pre-approved (and not catastrophic)."""
-        if is_catastrophic_action(tool_name, arguments):
-            return None
+    def check_spending_limit(
+        self,
+        *,
+        scope_key: str,
+        amount_usd: float,
+        limit_usd: float | None,
+        record: bool = False,
+    ) -> tuple[bool, float]:
+        """Check cumulative 24h spend against `limit_usd` (Rakazo spending limit pattern)."""
+        amt = max(0.0, float(amount_usd or 0.0))
+        now = time.time()
+        cutoff = now - 86400.0
+        key = str(scope_key or "global").strip().lower()
+        with self._lock:
+            entries = [(ts, val) for ts, val in self._daily_spend.get(key, []) if ts >= cutoff]
+            spent = sum(val for _, val in entries)
+            if limit_usd is not None and (spent + amt) > float(limit_usd):
+                self._daily_spend[key] = entries
+                return False, round(spent, 4)
+            if record and amt > 0.0:
+                entries.append((now, amt))
+            self._daily_spend[key] = entries
+            return True, round(spent + (amt if record else 0.0), 4)
+
+    @staticmethod
+    def _rule_matches(r: Mapping[str, Any], tool: str, derived_pattern: str, args: Mapping[str, Any]) -> bool:
+        pat = str(r.get("pattern") or "").strip().lower()
+        if not pat:
+            return False
+        if pat == derived_pattern or pat == f"{tool}:*":
+            return True
+        if tool in ("write_file", "edit_file", "delete_file") and pat.startswith(f"{tool}:"):
+            prefix = pat.split(":", 1)[1]
+            raw_path = str(args.get("path") or args.get("file_path") or args.get("TargetFile") or "").strip()
+            if prefix and raw_path:
+                resolved = str(Path(raw_path).expanduser()).lower()
+                if resolved == prefix or resolved.startswith(prefix.rstrip("/") + "/"):
+                    return True
+        return False
+
+    def match_block(self, tool_name: str, arguments: Mapping[str, Any] | None = None) -> dict[str, Any] | None:
+        """Return matching explicit Block rule (wins in EVERY mode, including Full access)."""
         tool = str(tool_name or "").strip().lower()
         derived_pattern, _ = derive_permission_pattern(tool, arguments)
         args = dict(arguments or {})
         with self._lock:
             rules = self._load()
         for r in rules:
-            pat = str(r.get("pattern") or "").strip().lower()
-            if not pat:
+            if str(r.get("effect") or "allow").strip().lower() != "block":
                 continue
-            if pat == derived_pattern or pat == f"{tool}:*":
+            if self._rule_matches(r, tool, derived_pattern, args):
                 return dict(r)
-            if tool in ("write_file", "edit_file", "delete_file") and pat.startswith(f"{tool}:"):
-                prefix = pat.split(":", 1)[1]
-                raw_path = str(args.get("path") or args.get("file_path") or args.get("TargetFile") or "").strip()
-                if prefix and raw_path:
-                    resolved = str(Path(raw_path).expanduser()).lower()
-                    if resolved == prefix or resolved.startswith(prefix.rstrip("/") + "/"):
-                        return dict(r)
+        return None
+
+    def matches(
+        self,
+        tool_name: str,
+        arguments: Mapping[str, Any] | None = None,
+        *,
+        session_id: str = "",
+    ) -> dict[str, Any] | None:
+        """Return matching allow rule (disk or in-memory session) if not catastrophic and not blocked."""
+        if is_catastrophic_action(tool_name, arguments):
+            return None
+        if self.match_block(tool_name, arguments) is not None:
+            return None
+        tool = str(tool_name or "").strip().lower()
+        derived_pattern, _ = derive_permission_pattern(tool, arguments)
+        args = dict(arguments or {})
+        with self._lock:
+            rules = self._load()
+            sess_rules = list(self._session_rules.get(str(session_id or "").strip(), ())) if session_id else []
+        for r in (*sess_rules, *rules):
+            if str(r.get("effect") or "allow").strip().lower() == "block":
+                continue
+            if self._rule_matches(r, tool, derived_pattern, args):
+                return dict(r)
         return None

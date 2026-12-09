@@ -7,7 +7,9 @@ import threading
 import time
 from typing import Any, Mapping
 
+from jaeger_authority.canonical import is_owner_actor, is_untrusted_actor
 from jaeger_authority.destructive import destructive_reason, shell_command_reason
+from jaeger_authority.safety_floor import catastrophic_reason
 from jaeger_contracts import AutonomyMode
 
 from ..permissions import (
@@ -17,6 +19,7 @@ from ..permissions import (
 )
 from ..store import AGENT_SESSION_ID, MAIN_CHAT_SESSION_ID
 from . import _ACTIVE_TURN_CONTEXT
+from .approval_policy import resolve_effective_approval_level
 
 
 def has_live_ui(rt: Any) -> bool:
@@ -33,30 +36,82 @@ def note_ui_approval_poll(rt: Any) -> None:
 
 
 def standing_grant_auto_approves(rt: Any, proposal: Any) -> bool:
-    """True when owner allowlist, Full Access mode, or active Standing Grants authorize this action."""
+    """OpenMausBot / Rakazo / Codync approval gate: fast & permissive on clean owner work, thin hard floor."""
     if rt.governor.snapshot().get("estop_active"):
         return False
     tool_name = str(getattr(proposal, "tool_name", "") or "")
     tier = str(getattr(proposal, "tier", "") or "")
     args = dict(getattr(proposal, "arguments", {}) or {})
+    ctx = dict(getattr(proposal, "context", {}) or {})
+    actor = str(getattr(proposal, "actor", "owner:local") or "owner:local")
+    session_id = str(getattr(proposal, "session_id", "") or "")
 
-    if is_catastrophic_action(tool_name, args):
+    # 1. Hard Safety Floor (NEVER auto-approved even in Full Access)
+    if is_catastrophic_action(tool_name, args) or catastrophic_reason(tool_name, args):
+        return False
+    if is_untrusted_actor(actor):
         return False
 
-    if rt.permission_rules.matches(tool_name, args) is not None:
+    # 2. Explicit Block rules win in EVERY mode (Rakazo Allow/Block list invariant)
+    if rt.permission_rules.match_block(tool_name, args) is not None:
+        return False
+
+    # 3. Per-bot disabled tools & profile lookup
+    bot_id = str(ctx.get("bot_id") or "").strip().lower()
+    bot = rt.bot_roster.get(bot_id) if (bot_id and hasattr(rt, "bot_roster")) else None
+    if bot is not None and tool_name.strip().lower() in set(bot.disabled_tools):
+        return False
+
+    # 4. Explicit Allow rules (disk or in-memory 'Allow for this session')
+    if rt.permission_rules.matches(tool_name, args, session_id=session_id) is not None:
         return True
 
+    # 5. Effective approval level (global runtime mode + per-bot/conversation/chief overrides)
+    tainted = bool(ctx.get("tainted"))
+    effective_mode = resolve_effective_approval_level(
+        bot_level=bot.approval_level if bot is not None else rt._autonomy_mode,
+        conversation_level=ctx.get("conversation_level") or (rt._autonomy_mode if bot is None else None),
+        chief_level=ctx.get("chief_level"),
+        untrusted=bool(ctx.get("untrusted")),
+    )
+    if rt._autonomy_mode == AutonomyMode.ASK_ON_WRITE:
+        effective_mode = AutonomyMode.ASK_ON_WRITE
+
+    # 6. External side effects: governed by per-bot send_policy & daily spending_limit_usd (never auto when tainted)
+    if is_external_effect_tool(tool_name, tier):
+        if tainted or bot is None or bot.send_policy != "allow_connected":
+            return False
+        if tool_name.strip().lower() in ("spend_money", "record_business_spend"):
+            raw_amt = args.get("amount_usd", args.get("amount", 0.0))
+            try:
+                amt = float(raw_amt or 0.0)
+            except (TypeError, ValueError):
+                return False
+            ok_spend, _ = rt.permission_rules.check_spending_limit(
+                scope_key=f"bot:{bot.bot_id}",
+                amount_usd=amt,
+                limit_usd=bot.spending_limit_usd,
+                record=True,
+            )
+            return ok_spend
+        return True
+
+    # 7. FULL_ACCESS: run all non-catastrophic, non-blocked, non-external actions without nagging!
+    if effective_mode == AutonomyMode.FULL_ACCESS and is_owner_actor(actor) and not tainted:
+        return True
+
+    # 8. ASK_ON_WRITE: always ask unless matched by an explicit Allow/Session rule above
+    if effective_mode == AutonomyMode.ASK_ON_WRITE:
+        return False
+
+    # 9. AUTO_ACCEPT_EDITS: auto-approve local file edits only
+    if effective_mode == AutonomyMode.AUTO_ACCEPT_EDITS:
+        return tool_name.strip().lower() in ("write_file", "edit_file") and tier == "write_local"
+
+    # 10. WORKSPACE_SANDBOX ('Approve for me' / Auto): non-destructive work under standing grants auto-approves
     if destructive_reason(tool_name, args):
         return False
-
-    if rt._autonomy_mode == AutonomyMode.FULL_ACCESS and not is_external_effect_tool(tool_name, tier):
-        return True
-
     if not rt.authorized_grants.get_settings().owner_autonomy:
-        return False
-    if rt._autonomy_mode == AutonomyMode.ASK_ON_WRITE:
-        return False
-    if is_external_effect_tool(tool_name, tier):
         return False
     if tool_name == "remote_exec":
         if rt.authorized_grants.has_standing_grant("fleet_compute"):
@@ -96,14 +151,13 @@ def request_tool_approval(rt: Any, proposal: Any, verdict: Any) -> bool:
     turn_ctx = _ACTIVE_TURN_CONTEXT.get()
     from_worker = False
     if turn_ctx is None:
-        if not has_ui_listener:
-            return False
+        # Never silently drop background approvals in 0ms: persist a non-blocking card on Main Chat!
         session_id = MAIN_CHAT_SESSION_ID
         generation = 0
         from_worker = True
     else:
         session_id, generation = turn_ctx
-        if session_id == AGENT_SESSION_ID and has_ui_listener:
+        if session_id == AGENT_SESSION_ID:
             session_id = MAIN_CHAT_SESSION_ID
             generation = 0
             from_worker = True
@@ -148,8 +202,11 @@ def request_tool_approval(rt: Any, proposal: Any, verdict: Any) -> bool:
     env_timeout = os.environ.get("JAEGER_APPROVAL_TIMEOUT_S", "").strip()
     if env_timeout:
         timeout_s = max(0.5, float(env_timeout))
+    elif has_ui_listener:
+        timeout_s = 300.0
     else:
-        timeout_s = 300.0 if has_ui_listener else 2.5
+        unattended_env = os.environ.get("JAEGER_UNATTENDED_APPROVAL_TIMEOUT_S", "").strip()
+        timeout_s = max(0.5, float(unattended_env)) if unattended_env else 1800.0
     deadline = time.monotonic() + timeout_s
     mailbox = rt.coordinator.get_active_mailbox(session_id)
     try:
@@ -176,11 +233,22 @@ def notify_approval_resolved(rt: Any, approval_id: str, decision: str, session_i
     """Wake any blocked tool call waiting on this approval, save Always-Allow rule if chosen, and publish SSE."""
     clean_dec = str(decision or "denied").strip().lower()
     is_always = clean_dec in ("allow_always", "always")
-    is_approved = is_always or clean_dec in ("approve", "approved", "allow", "yes")
+    is_session = clean_dec in ("allow_session", "session")
+    is_approved = is_always or is_session or clean_dec in ("approve", "approved", "allow", "yes")
     saved_rule: dict[str, Any] | None = None
     if is_approved:
         with rt._approval_waiters_lock:
             prop_info = rt._approval_proposals.get(approval_id)
+        if is_session and prop_info is not None:
+            try:
+                t_name, t_args = prop_info
+                saved_rule = rt.permission_rules.add_session_rule(
+                    session_id=session_id or MAIN_CHAT_SESSION_ID,
+                    tool_name=t_name,
+                    arguments=t_args,
+                )
+            except Exception:  # noqa: BLE001
+                pass
         if is_always:
             try:
                 if prop_info is not None:

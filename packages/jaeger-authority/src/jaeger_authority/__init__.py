@@ -27,6 +27,7 @@ from .destructive import (
     is_banned_standing_grant,
     shell_command_reason,
 )
+from .safety_floor import catastrophic_reason
 from .engine import PolicyEngine
 from .guardrails import GuardrailResult
 from .privacy import (
@@ -86,6 +87,7 @@ __all__ = [
     "ToolInspector",
     "UnconfinedSandbox",
     "canonical_tool_id",
+    "catastrophic_reason",
     "classify_sensitivity",
     "default_os_sandbox",
     "destructive_reason",

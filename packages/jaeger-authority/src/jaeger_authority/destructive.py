@@ -261,13 +261,8 @@ def _git_reason(args: list[str]) -> str | None:
 
     if sub == "reset" and "--hard" in fl | set(rest):
         return "git reset --hard discards work"
-    if sub in {"switch", "reset", "rebase"}:
-        return f"git {sub} changes the checkout HEAD"
-    if sub == "checkout" and "--" not in rest:
-        if _operands(rest) or "-b" in fl or "-B" in fl:
-            return "git checkout changes the checkout HEAD"
-    if sub == "worktree" and rest[:1] != ["list"]:
-        return "git worktree changes repository checkout state"
+    if sub == "reset":
+        return "git reset changes the checkout HEAD"
     if sub == "push" and (
         {"-f", "--force", "--force-with-lease", "--mirror", "--delete", "-d"} & fl
         or any(

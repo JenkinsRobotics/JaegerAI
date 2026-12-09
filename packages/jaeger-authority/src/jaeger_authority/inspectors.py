@@ -27,6 +27,7 @@ from .canonical import (
     is_untrusted_actor,
 )
 from .destructive import destructive_reason, evasion_reason
+from .safety_floor import catastrophic_reason
 
 _SENSITIVE_HOME_DIRS = (".ssh", ".aws", ".gnupg", ".kube", ".jaeger")
 _ALWAYS_DENIED_HOME_DIRS = (".ssh", ".aws", ".gnupg", ".kube")
@@ -43,7 +44,7 @@ _JAEGER_DENIED_FILENAMES = frozenset({
     "agent-network.json", "droid.json", "mcp.json",
 })
 _PROTECTED_WORKSPACE_SEGMENTS = (".git/hooks", ".git/config", ".jaeger")
-_JAEGER_SAFE_SHELL_SUBDIRS = r"(?:venv|offload|minecraft-server|logs|avatars|runtimes|video-intake)"
+_JAEGER_SAFE_SHELL_SUBDIRS = r"(?:venv|offload|minecraft-server|logs|avatars|runtimes|video-intake|reports|skills|wiki|dossiers|pages|MEMORY\.md|USER\.md|HEARTBEAT\.md)"
 _SENSITIVE_SHELL_RE = re.compile(
     rf"(?:~|\$HOME|/Users/[^/\s]+|/home/[^/\s]+)/\.(?:ssh|aws|gnupg|kube|jaeger(?!(?:/{_JAEGER_SAFE_SHELL_SUBDIRS}(?:/|\b))))\b"
     r"|(?:~|\$HOME|/Users/[^/\s]+|/home/[^/\s]+)/\.jaeger/\S*\.\."
@@ -328,6 +329,21 @@ class DestructiveAndEvasionInspector:
             except Exception:  # noqa: BLE001
                 pass
 
+        cat_reason = catastrophic_reason(proposal.tool_name, proposal.arguments)
+        if cat_reason:
+            return PolicyVerdict(
+                DecisionKind.REQUIRE_APPROVAL,
+                f"Hard safety floor requires fresh owner approval: {cat_reason}",
+                self.name,
+                proposal_id=proposal.proposal_id,
+            )
+
+        # In FULL_ACCESS for authenticated owner on non-tainted turns, ordinary dev/file cleanup
+        # runs without nagging (OpenMausBot / Rakazo / Codync model); non-FULL modes keep full gating.
+        tainted = bool((getattr(proposal, "context", None) or {}).get("tainted"))
+        if proposal.autonomy_mode == AutonomyMode.FULL_ACCESS and is_owner_actor(proposal.actor) and not tainted:
+            return None
+
         reason = destructive_reason(proposal.tool_name, proposal.arguments)
         if reason:
             return PolicyVerdict(
@@ -526,6 +542,11 @@ class PrecedenceAndAutonomyInspector:
                 self.name,
                 proposal_id=proposal.proposal_id,
             )
+
+        if proposal.autonomy_mode == AutonomyMode.AUTO_ACCEPT_EDITS:
+            if proposal.tier == "read_only" or (proposal.tier == "write_local" and tool == "write_file"):
+                return PolicyVerdict(DecisionKind.ALLOW, "File edit auto-accepted in AUTO_ACCEPT_EDITS mode.", self.name, proposal_id=proposal.proposal_id)
+            return PolicyVerdict(DecisionKind.REQUIRE_APPROVAL, "Non-edit action requires approval in AUTO_ACCEPT_EDITS mode.", self.name, proposal_id=proposal.proposal_id)
 
         if proposal.autonomy_mode == AutonomyMode.ASK_ON_WRITE:
             if proposal.tier == "read_only":

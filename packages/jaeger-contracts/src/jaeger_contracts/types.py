@@ -122,6 +122,7 @@ class AutonomyMode(str, Enum):
 
     READ_ONLY = "read_only"
     ASK_ON_WRITE = "ask_on_write"
+    AUTO_ACCEPT_EDITS = "auto_accept_edits"
     WORKSPACE_SANDBOX = "workspace_sandbox"
     FULL_ACCESS = "full_access"
 

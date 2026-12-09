@@ -29,7 +29,9 @@ def build_decision_digest(rt: Any) -> dict[str, Any]:
             })
     pending_approvals: list[dict[str, Any]] = []
     try:
-        if hasattr(rt.store, "list_approvals"):
+        if hasattr(rt.store, "list_pending_approvals"):
+            pending_approvals = list(rt.store.list_pending_approvals() or [])[:20]
+        elif hasattr(rt.store, "list_approvals"):
             pending_approvals = list(rt.store.list_approvals(status="pending") or [])[:20]
     except Exception:  # noqa: BLE001
         pending_approvals = []
@@ -256,17 +258,61 @@ def autonomy_subagents_http(rt: Any, action: str, body: Mapping[str, Any] | None
         )
     if action == "workers_upsert":
         try:
+            bid = str(payload.get("bot_id") or "").strip()
+            existing = rt.bot_roster.get(bid) if bid else None
+            prev_snapshot = existing.to_dict() if existing is not None else None
             bot = rt.bot_roster.upsert(
-                bot_id=str(payload.get("bot_id") or ""),
-                name=str(payload.get("name") or ""),
-                specialty=str(payload.get("specialty") or ""),
-                instructions=str(payload.get("instructions") or ""),
+                bot_id=bid,
+                name=str(payload.get("name") or (existing.name if existing else "")),
+                specialty=str(payload.get("specialty") or (existing.specialty if existing else "")),
+                instructions=str(payload.get("instructions") or (existing.instructions if existing else "")),
                 model_override=str(payload.get("model_override") or ""),
-                enabled=bool(payload.get("enabled", True)),
+                enabled=bool(payload.get("enabled", existing.enabled if existing else True)),
+                approval_level=payload.get("approval_level") if "approval_level" in payload else None,
+                send_policy=payload.get("send_policy") if "send_policy" in payload else None,
+                spending_limit_usd=payload.get("spending_limit_usd") if "spending_limit_usd" in payload else None,
+                disabled_tools=payload.get("disabled_tools") if "disabled_tools" in payload else None,
+                is_chief=payload.get("is_chief") if "is_chief" in payload else None,
             )
-            return {"ok": True, "worker": bot.to_dict()}
+            undo_entry = None
+            if prev_snapshot is not None and hasattr(rt, "undo_receipts"):
+                undo_entry = rt.undo_receipts.record(
+                    kind="bot_profile",
+                    target_id=bot.bot_id,
+                    summary=f"Updated @{bot.bot_id} ({bot.approval_level}, send={bot.send_policy})",
+                    previous_state=prev_snapshot,
+                )
+            return {
+                "ok": True,
+                "worker": bot.to_dict(),
+                **({"undo_id": undo_entry["undo_id"], "undo_summary": undo_entry["summary"]} if undo_entry else {}),
+            }
         except ValueError as exc:
             return {"ok": False, "error": str(exc), "status": 400}
+    if action == "undo_config":
+        uid = str(payload.get("undo_id") or "").strip()
+        if not hasattr(rt, "undo_receipts"):
+            return {"ok": False, "error": "undo store unavailable", "status": 501}
+        rec = rt.undo_receipts.pop(uid)
+        if rec is None:
+            return {"ok": False, "error": f"Unknown or already undone receipt: {uid}", "status": 404}
+        if rec.get("kind") == "bot_profile":
+            prev = dict(rec.get("previous_state") or {})
+            restored = rt.bot_roster.upsert(
+                bot_id=str(prev.get("bot_id") or ""),
+                name=str(prev.get("name") or ""),
+                specialty=str(prev.get("specialty") or ""),
+                instructions=str(prev.get("instructions") or ""),
+                model_override=str(prev.get("model_override") or ""),
+                enabled=bool(prev.get("enabled", True)),
+                approval_level=prev.get("approval_level"),
+                send_policy=prev.get("send_policy"),
+                spending_limit_usd=prev.get("spending_limit_usd"),
+                disabled_tools=prev.get("disabled_tools"),
+                is_chief=prev.get("is_chief"),
+            )
+            return {"ok": True, "undone": uid, "worker": restored.to_dict()}
+        return {"ok": False, "error": f"Unsupported undo kind: {rec.get('kind')}", "status": 400}
     if action == "assignment_message":
         aid = str(payload.get("assignment_id") or "").strip()
         msg = str(payload.get("message") or "").strip()

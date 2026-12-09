@@ -21,11 +21,16 @@ def parse_autonomy_mode(raw: str | None) -> AutonomyMode | None:
         "ask_on_write": AutonomyMode.ASK_ON_WRITE,
         "ask": AutonomyMode.ASK_ON_WRITE,
         "ask_for_approval": AutonomyMode.ASK_ON_WRITE,
+        "auto_accept_edits": AutonomyMode.AUTO_ACCEPT_EDITS,
+        "auto_edits": AutonomyMode.AUTO_ACCEPT_EDITS,
+        "accept_edits": AutonomyMode.AUTO_ACCEPT_EDITS,
         "workspace_sandbox": AutonomyMode.WORKSPACE_SANDBOX,
         "approve_for_me": AutonomyMode.WORKSPACE_SANDBOX,
-        "default": AutonomyMode.WORKSPACE_SANDBOX,
+        "auto": AutonomyMode.WORKSPACE_SANDBOX,
+        "default": AutonomyMode.FULL_ACCESS,
         "full_access": AutonomyMode.FULL_ACCESS,
         "full": AutonomyMode.FULL_ACCESS,
+        "never_ask": AutonomyMode.FULL_ACCESS,
         "elevated": AutonomyMode.FULL_ACCESS,
     }
     return mapping.get(key)
@@ -48,8 +53,8 @@ def load_autonomy_mode(rt: Any) -> AutonomyMode:
                 if data.get("elevated"):
                     return AutonomyMode.FULL_ACCESS
         except (OSError, ValueError):
-            return AutonomyMode.WORKSPACE_SANDBOX
-    return AutonomyMode.WORKSPACE_SANDBOX
+            return AutonomyMode.WORKSPACE_SANDBOX if getattr(rt, "portable_core", False) else AutonomyMode.FULL_ACCESS
+    return AutonomyMode.WORKSPACE_SANDBOX if getattr(rt, "portable_core", False) else AutonomyMode.FULL_ACCESS
 
 
 def load_elevated_mode(rt: Any) -> bool:
@@ -67,17 +72,22 @@ def get_execution_mode(rt: Any) -> dict[str, Any]:
             {
                 "id": AutonomyMode.ASK_ON_WRITE.value,
                 "label": "Ask for approval",
-                "description": "Always ask before editing files, running commands, or using the internet",
+                "description": "Always ask before editing files, running commands, or sending externally",
+            },
+            {
+                "id": AutonomyMode.AUTO_ACCEPT_EDITS.value,
+                "label": "Auto-accept edits",
+                "description": "Approve workspace file edits automatically; ask for shell commands and external actions",
             },
             {
                 "id": AutonomyMode.WORKSPACE_SANDBOX.value,
                 "label": "Approve for me",
-                "description": "Only ask for actions outside the workspace or detected as potentially unsafe",
+                "description": "Auto-approve routine work and use local JEV review; ask when off-task, tainted, or destructive",
             },
             {
                 "id": AutonomyMode.FULL_ACCESS.value,
                 "label": "Full access",
-                "description": "Unrestricted access to the internet, commands, and files on your computer",
+                "description": "Default for owner bots: run commands, edits, and local work without nagging (hard safety floor still holds)",
                 "disabled": rt.portable_core,
             },
         ],

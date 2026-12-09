@@ -11,13 +11,36 @@ import json
 import re
 import threading
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
-__all__ = ["BotRoster", "SpecialistBot", "DEFAULT_SPECIALISTS"]
+__all__ = ["BotRoster", "SpecialistBot", "DEFAULT_SPECIALISTS", "VALID_APPROVAL_LEVELS", "VALID_SEND_POLICIES"]
 
 _SLUG_RE = re.compile(r"[^a-z0-9_-]+")
+VALID_APPROVAL_LEVELS = frozenset({"ask_on_write", "auto_accept_edits", "workspace_sandbox", "full_access"})
+VALID_SEND_POLICIES = frozenset({"ask", "allow_connected"})
+
+
+def _clean_approval_level(raw: Any, default: str = "full_access") -> str:
+    val = str(raw or "").strip().lower()
+    aliases = {
+        "ask": "ask_on_write",
+        "auto_edits": "auto_accept_edits",
+        "auto": "workspace_sandbox",
+        "approve_for_me": "workspace_sandbox",
+        "full": "full_access",
+        "never_ask": "full_access",
+    }
+    norm = aliases.get(val, val)
+    return norm if norm in VALID_APPROVAL_LEVELS else default
+
+
+def _clean_send_policy(raw: Any, default: str = "ask") -> str:
+    val = str(raw or "").strip().lower()
+    if val in ("allow", "send_without_asking", "auto", "allow_connected"):
+        return "allow_connected"
+    return val if val in VALID_SEND_POLICIES else default
 
 
 @dataclass
@@ -30,12 +53,21 @@ class SpecialistBot:
     enabled: bool = True
     builtin: bool = False
     created_at: float = 0.0
+    approval_level: str = "full_access"
+    send_policy: str = "ask"
+    spending_limit_usd: float | None = None
+    disabled_tools: list[str] = field(default_factory=list)
+    is_chief: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any]) -> "SpecialistBot":
+        raw_limit = raw.get("spending_limit_usd")
+        limit = float(raw_limit) if isinstance(raw_limit, (int, float)) and raw_limit >= 0 else None
+        raw_disabled = raw.get("disabled_tools")
+        disabled = [str(t).strip().lower() for t in raw_disabled if str(t).strip()] if isinstance(raw_disabled, list) else []
         return cls(
             bot_id=str(raw.get("bot_id") or "").strip(),
             name=str(raw.get("name") or "").strip(),
@@ -45,6 +77,11 @@ class SpecialistBot:
             enabled=bool(raw.get("enabled", True)),
             builtin=bool(raw.get("builtin", False)),
             created_at=float(raw.get("created_at") or 0.0),
+            approval_level=_clean_approval_level(raw.get("approval_level"), "full_access"),
+            send_policy=_clean_send_policy(raw.get("send_policy"), "ask"),
+            spending_limit_usd=limit,
+            disabled_tools=disabled,
+            is_chief=bool(raw.get("is_chief", False)),
         )
 
 
@@ -171,6 +208,11 @@ class BotRoster:
         instructions: str = "",
         model_override: str = "",
         enabled: bool = True,
+        approval_level: str | None = None,
+        send_policy: str | None = None,
+        spending_limit_usd: float | None = None,
+        disabled_tools: Sequence[str] | None = None,
+        is_chief: bool | None = None,
     ) -> SpecialistBot:
         clean_name = " ".join(str(name or "").split()).strip()[:60]
         if not clean_name:
@@ -182,6 +224,16 @@ class BotRoster:
         if not clean_spec:
             raise ValueError("Specialty description is required.")
         clean_instr = str(instructions or "").strip()[:1500] or f"You are Jaeger's {clean_name} specialist ({clean_spec}). Execute assigned tasks cleanly and report verified results."
+        clean_disabled = (
+            sorted({str(t).strip().lower() for t in disabled_tools if str(t).strip()})
+            if disabled_tools is not None
+            else None
+        )
+        clean_limit = (
+            max(0.0, float(spending_limit_usd))
+            if spending_limit_usd is not None
+            else None
+        )
         with self._lock:
             bots = self._load_unlocked()
             now = time.time()
@@ -192,10 +244,15 @@ class BotRoster:
                         name=clean_name,
                         specialty=clean_spec,
                         instructions=clean_instr,
-                        model_override=str(model_override or "").strip()[:120],
+                        model_override=str(model_override or existing.model_override).strip()[:120],
                         enabled=bool(enabled),
                         builtin=existing.builtin,
                         created_at=existing.created_at or now,
+                        approval_level=_clean_approval_level(approval_level, existing.approval_level) if approval_level is not None else existing.approval_level,
+                        send_policy=_clean_send_policy(send_policy, existing.send_policy) if send_policy is not None else existing.send_policy,
+                        spending_limit_usd=clean_limit if spending_limit_usd is not None else existing.spending_limit_usd,
+                        disabled_tools=clean_disabled if clean_disabled is not None else list(existing.disabled_tools),
+                        is_chief=bool(is_chief) if is_chief is not None else existing.is_chief,
                     )
                     bots[idx] = updated
                     self._save_unlocked(bots)
@@ -209,6 +266,11 @@ class BotRoster:
                 enabled=bool(enabled),
                 builtin=False,
                 created_at=now,
+                approval_level=_clean_approval_level(approval_level, "full_access"),
+                send_policy=_clean_send_policy(send_policy, "ask"),
+                spending_limit_usd=clean_limit,
+                disabled_tools=clean_disabled or [],
+                is_chief=bool(is_chief) if is_chief is not None else False,
             )
             bots.append(created)
             self._save_unlocked(bots)

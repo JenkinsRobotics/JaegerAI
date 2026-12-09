@@ -429,6 +429,14 @@ def register_autonomy_board_routes(
         res = await asyncio.to_thread(autonomy_subagents_handler, "assignment_message", {**body, "assignment_id": request.match_info["assignment_id"]})
         return web.json_response(res, status=200 if res.get("ok") else int(res.get("status") or 400))
 
+    async def autonomy_undo_post(request: web.Request) -> web.Response:
+        if not is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Undo requires owner access."}, status=403)
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "undo unavailable"}, status=501)
+        res = await asyncio.to_thread(autonomy_subagents_handler, "undo_config", {"undo_id": request.match_info["undo_id"]})
+        return web.json_response(res, status=200 if res.get("ok") else int(res.get("status") or 400))
+
     async def autonomy_check_back_cancel_post(request: web.Request) -> web.Response:
         if not is_owner_actor(request):
             return web.json_response({"ok": False, "error": "Check-back cancel requires owner access."}, status=403)
@@ -467,6 +475,7 @@ def register_autonomy_board_routes(
     app.router.add_put("/v1/autonomy/board/templates/{template_id}", autonomy_templates)
     app.router.add_post("/v1/autonomy/board/templates/{template_id}/run", autonomy_templates)
     app.router.add_post("/v1/autonomy/workers", autonomy_workers_post)
+    app.router.add_post("/v1/autonomy/undo/{undo_id}", autonomy_undo_post)
     app.router.add_post("/v1/autonomy/assignments/{assignment_id}/message", autonomy_assignment_message_post)
     app.router.add_post("/v1/autonomy/check-backs/{check_id}/cancel", autonomy_check_back_cancel_post)
     app.router.add_get("/v1/cognition/state", get_cognition_state)

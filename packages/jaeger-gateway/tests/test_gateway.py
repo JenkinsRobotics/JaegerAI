@@ -1147,15 +1147,16 @@ async def test_execution_mode_3way_picker_remote_exec_aliases_and_safe_restart(t
             rt._gateway_restart(reason="unit_test", dry_run=True)
         rt.governor.release_estop()
 
-        # 3. GET/PUT /v1/execution-mode switches cleanly across all 3 modes & persists
+        # 3. GET/PUT /v1/execution-mode defaults to full_access locally & switches cleanly across all 4 modes
         app = rt.build_app(serve_ui=False)
         async with TestClient(TestServer(app)) as client:
             r_get = await client.get("/v1/execution-mode")
             assert r_get.status == 200
-            assert (await r_get.json())["autonomy_mode"] == "workspace_sandbox"
+            assert (await r_get.json())["autonomy_mode"] == "full_access"
 
             for mode_id, expected_elev in (
                 ("ask_on_write", False),
+                ("auto_accept_edits", False),
                 ("full_access", True),
                 ("workspace_sandbox", False),
             ):

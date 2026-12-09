@@ -12,6 +12,7 @@ from jaeger_loop import AgentLoop
 from jaeger_tools import ToolRegistry, ToolSpec, register_progressive_tool_bridge
 
 from ..store import AGENT_SESSION_ID
+from .approval_policy import resolve_effective_approval_level
 from .board_worker_coordinator import task_board_update
 from .bot_dm_service import append_agent_session
 from .tool_dispatcher import tools_for_workspace
@@ -56,22 +57,36 @@ def build_subagent_loop(
         if child_workspace != rt.workspace and child_workspace.is_dir()
         else rt.tools
     )
+    bot = rt.bot_roster.get(role) if hasattr(rt, "bot_roster") else None
+    child_mode = resolve_effective_approval_level(
+        bot_level=bot.approval_level if bot is not None else rt._autonomy_mode,
+        chief_level=rt._autonomy_mode,
+        untrusted=False,
+    )
     child_tools = ToolRegistry(
         workspace=child_workspace,
         policy=rt.policy,
         sandbox=rt.sandbox,
-        autonomy_mode=rt._autonomy_mode,
+        autonomy_mode=child_mode,
         approval_handler=rt._request_tool_approval,
     )
     read_only_child = bool(effective_profile and effective_profile.read_only_default)
+    base_auto_excluded = AUTONOMOUS_EXCLUDED_TOOLS - {"batch_move_mail", "sweep_mail"}
+    if bot is not None and bot.send_policy == "allow_connected":
+        base_auto_excluded = base_auto_excluded - {"send_email", "mail_send", "channel_send", "send_message"}
+    bot_disabled = frozenset(bot.disabled_tools) if bot is not None else frozenset()
     excluded = (
-        AUTONOMOUS_EXCLUDED_TOOLS
+        base_auto_excluded
+        | bot_disabled
         | {"message_subagent", "dispatch_autonomous_work", "coordinate_bots", "task_board_add", "create_worker"}
         if is_autonomous
-        else frozenset({
-            "delegate_task", "delegate_status", "message_subagent", "dispatch_autonomous_work",
-            "propose_scheduled_job", "propose_work_plan", "coordinate_bots", "task_board_add", "create_worker",
-        })
+        else (
+            bot_disabled
+            | frozenset({
+                "delegate_task", "delegate_status", "message_subagent", "dispatch_autonomous_work",
+                "propose_scheduled_job", "propose_work_plan", "coordinate_bots", "task_board_add", "create_worker",
+            })
+        )
     )
     rebound_meta_tools = frozenset({"tool_search", "tool_describe", "tool_call"})
     for name, spec in source_registry._tools.items():  # noqa: SLF001
