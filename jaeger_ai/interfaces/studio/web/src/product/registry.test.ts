@@ -41,11 +41,11 @@ describe('JaegerAI composition', () => {
     expect(enginePages.subagents).toBeUndefined();
   });
 
-  it('keeps every original sidebar route under exactly six sections', () => {
+  it('keeps every original sidebar route plus side-by-side Chat v2 under the shell sections', () => {
     const navigation = sections(() => null);
-    expect(navigation.map(section => section.title)).toEqual(['Chat', 'Work', 'Agents', 'Studio', 'Robot', 'Settings']);
+    expect(navigation.map(section => section.title)).toEqual(['Chat', 'Chat v2', 'Work', 'Agents', 'Studio', 'Robot', 'Settings']);
     const namedPages = [
-      'chat', 'rooms', 'pages', 'routines', 'board', 'efficiency', 'workspace', 'tasks', 'goals', 'subagents',
+      'chat', 'chat-v2', 'rooms', 'pages', 'routines', 'board', 'efficiency', 'workspace', 'tasks', 'goals', 'subagents',
       'cadence', 'proposals', 'scheduled', 'integrations', 'skills', 'tools', 'perform', 'scenes', 'sequences',
       'bitmaps', 'editors', 'droid', 'device', 'outputs', 'system', 'avatars', 'character', 'demo', 'assets',
       'settings-home', 'ai-work', 'ai-goals', 'ai-research', 'ai-memory', 'ai-integrations', 'ai-tools', 'ai-skills',

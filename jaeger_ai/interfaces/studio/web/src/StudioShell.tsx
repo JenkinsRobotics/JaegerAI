@@ -126,7 +126,7 @@ export function StudioShell({
         }}
       >
         <div className="operator-page quick-chat">
-          <ApprovalRequests sessionId={currentSession} />
+          {page !== "chat-v2" && <ApprovalRequests sessionId={currentSession} />}
           {(error || state.error) && <div className="banner error" role="alert">{error || state.error}</div>}
           <div className="page-body chat-body">
             <ErrorBoundary label="Quick chat" resetKeys={[currentSession]}>{children}</ErrorBoundary>
@@ -179,7 +179,7 @@ export function StudioShell({
         data-studio-section={sectionId}
         data-workspace-style={Boolean(sectionId) || undefined}
       >
-        <ApprovalRequests sessionId={currentSession} />
+        {page !== "chat-v2" && <ApprovalRequests sessionId={currentSession} />}
         <h1 className="sr-only">{productTitles[page] || TITLES[page]}</h1>
         {(error || state.error) && (
           <div role="alert" className="banner error">
@@ -193,7 +193,7 @@ export function StudioShell({
             <button aria-label="Dismiss notice" onClick={() => setNotice("")}>×</button>
           </div>
         )}
-        <div className={page === "chat" ? "page-body chat-body" : "page-body"}>
+        <div className={page === "chat" || page === "chat-v2" ? "page-body chat-body" : "page-body"}>
           <ErrorBoundary label={productTitles[page] || TITLES[page] || "View"} resetKeys={[page]}>
             {children}
           </ErrorBoundary>

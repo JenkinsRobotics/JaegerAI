@@ -18,6 +18,12 @@ export function sections(history: (close: () => void, floating: boolean) => Reac
       ],
     },
     {
+      id: "chat-v2", title: "Chat v2", icon: "sparkles",
+      items: [
+        { ...item("chat-v2", "Chat v2", "sparkles"), hidden: true },
+      ],
+    },
+    {
       id: "work", title: "Work", icon: "tasks",
       items: [
         item("board", "Work board", "tasks"),

@@ -571,6 +571,19 @@ class HostFullDuplexController:
                 self.own_voice_drops += 1
                 self._screen.live_metrics.record("own_voice_rejected", text=heard[:120], similarity=own.similarity)
                 return
+            # Extra acoustic-tail guard when hardware AEC is unavailable (e.g. split Mac Studio Speakers):
+            # drop short <= 3-word speaker-bleed fragments heard while speaking or within 1.8 s of TTS.
+            audio_aec = bool(self._audio and getattr(self._audio, "_vp_active", False))
+            since_tts = self.own_voice_guard.seconds_since_last_speech()
+            heard_words = heard.split()
+            if (
+                not audio_aec
+                and len(heard_words) <= 3
+                and (self.is_speaking or (since_tts is not None and since_tts < 1.8))
+            ):
+                self.own_voice_drops += 1
+                self._screen.live_metrics.record("own_voice_rejected", text=heard[:120], reason="no_aec_short_echo_tail")
+                return
             # Media playback bleed suppression via Gateway DualStreamAudioHub — skip HTTP when Watch-Along is OFF!
             watch_live = getattr(self._screen, "watch_live", None)
             watch_running = bool(watch_live is not None and getattr(watch_live, "running", False))

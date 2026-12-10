@@ -136,10 +136,59 @@ def test_own_voice_guard_rejects_echo_and_accepts_interruption() -> None:
     sub = guard.check_candidate("hidden inside the red thermos on the top shelf", now=102.0)
     assert sub.is_own_voice is True
 
+    # Short identifier echo from TTS (e.g. "sub_ops_9199c621" heard back as "Sub-ops.") -> rejected
+    guard.record_assistant_speech("Done — I spun up sub_ops_9199c621 to compare Hermes.", now=110.0)
+    assert guard.check_candidate("Sub-ops.", now=113.0).is_own_voice is True
+    assert guard.check_candidate("sub ops for her.", now=113.5).is_own_voice is True
+
     # Genuine human interruption -> accepted
     human = guard.check_candidate("Wait stop, what am I holding right now?", now=102.5)
     assert human.is_own_voice is False
-    assert guard.snapshot()["own_voice_rejected"] == 1
+    assert guard.snapshot()["own_voice_rejected"] == 3
+
+
+def test_split_audio_without_hardware_aec_never_self_barges_or_loops() -> None:
+    barges: list[float] = []
+    utterances: list[bytes] = []
+    duplex = NativeFullDuplexAudio(
+        sample_rate=16000,
+        block_ms=20,
+        barge_in_ms=150,
+        tts_start_grace_ms=180,
+        silence_hangover_ms=120,
+        min_speech_ms=160,
+        on_barge_in=lambda: barges.append(time.monotonic()),
+        on_utterance=utterances.append,
+    )
+    duplex._running = True
+    duplex._split_audio_routing = True
+    duplex._vp_active = False  # Hardware AEC off on split Mac Studio Speakers
+    duplex._playing = True
+    duplex._tts_started_at = 10.0
+
+    t_axis = np.linspace(0, 0.02, 320, dtype=np.float32)
+    speaker_bleed = (0.22 * np.sin(2 * np.pi * 240 * t_axis)).astype(np.float32)
+    quiet = (0.002 * np.sin(2 * np.pi * 120 * t_axis)).astype(np.float32)
+
+    # Loud speaker output during TTS playback must NOT self-barge or emit an utterance
+    for i in range(30):
+        duplex.process_mic_block(speaker_bleed, now=10.30 + i * 0.02)
+    assert len(barges) == 0
+    assert len(utterances) == 0
+
+    # Room reverb immediately after playback ends (within 0.75 s cooldown) must also be dropped
+    duplex._playing = False
+    duplex._playback_ended_at = 11.0
+    for i in range(20):
+        duplex.process_mic_block(speaker_bleed, now=11.05 + i * 0.02)
+    assert len(utterances) == 0
+
+    # Real human speech AFTER cooldown completes is captured normally
+    for i in range(15):
+        duplex.process_mic_block(speaker_bleed, now=12.0 + i * 0.02)
+    for i in range(10):
+        duplex.process_mic_block(quiet, now=12.35 + i * 0.02)
+    assert len(utterances) == 1
 
 
 def test_native_duplex_grace_window_and_sustained_barge_in() -> None:

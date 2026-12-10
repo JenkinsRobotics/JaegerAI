@@ -36,6 +36,10 @@ except ImportError:  # pragma: no cover — optional on headless / Portable Core
 from .sensory_gate import VETO, CrossSensorSurpriseGate
 
 _WORD_RE = re.compile(r"[a-z0-9']+")
+_ECHO_STOPWORDS = frozenset({
+    "the", "and", "for", "her", "his", "our", "its", "are", "was", "were",
+    "that", "this", "with", "from", "you", "your", "have", "has", "had", "not",
+})
 
 
 def _default_coreaudio_device(direction: str) -> int | None:
@@ -259,7 +263,8 @@ class OwnVoiceGuard:
 
     @staticmethod
     def _norm(text: str) -> str:
-        return " ".join(_WORD_RE.findall((text or "").lower()))
+        cleaned = re.sub(r"[_/\-]+", " ", (text or "").lower())
+        return " ".join(_WORD_RE.findall(cleaned))
 
     def record_assistant_speech(self, text: str, *, now: float | None = None) -> None:
         cleaned = self._norm(text)
@@ -269,23 +274,38 @@ class OwnVoiceGuard:
         with self._lock:
             self._recent.append((ts, cleaned))
 
+    def seconds_since_last_speech(self, *, now: float | None = None) -> float | None:
+        ts = time.monotonic() if now is None else float(now)
+        with self._lock:
+            if not self._recent:
+                return None
+            return max(0.0, ts - self._recent[-1][0])
+
     def check_candidate(self, candidate: str, *, now: float | None = None) -> EchoCheckResult:
         cand = self._norm(candidate)
         if not cand:
             return EchoCheckResult(False, 0.0, 0.0, "empty")
         ts = time.monotonic() if now is None else float(now)
-        cand_toks = {w for w in cand.split() if len(w) >= 3}
+        cand_words = cand.split()
+        cand_toks = {w for w in cand_words if len(w) >= 3 and w not in _ECHO_STOPWORDS}
+        if not cand_toks:
+            cand_toks = {w for w in cand_words if len(w) >= 3}
         with self._lock:
-            recent = [txt for t, txt in self._recent if (ts - t) <= self._window_s]
-        if not recent:
+            recent_pairs = [(t, txt) for t, txt in self._recent if (ts - t) <= self._window_s]
+        if not recent_pairs:
             return EchoCheckResult(False, 0.0, 0.0, "no_recent_assistant_speech")
 
         best_sim = 0.0
         best_ov = 0.0
         best_match = ""
-        for spoken in recent:
-            # Substring check for leaked fragments of a longer spoken sentence
-            if len(cand) >= 12 and cand in spoken:
+        for spoken_at, spoken in recent_pairs:
+            # Substring check for leaked fragments of a longer spoken sentence (including short 2-word
+            # identifier echoes like "sub ops" from "sub_ops_9199c621" within 10s of playback).
+            padded_spoken = f" {spoken} "
+            padded_cand = f" {cand} "
+            if (len(cand) >= 12 and cand in spoken) or (
+                len(cand) >= 6 and len(cand_words) >= 2 and (ts - spoken_at) <= 10.0 and padded_cand in padded_spoken
+            ):
                 with self._lock:
                     self.rejected_count += 1
                 return EchoCheckResult(True, 1.0, 1.0, "substring_of_assistant_speech", spoken[:160])
@@ -297,7 +317,17 @@ class OwnVoiceGuard:
                 best_ov = ov
                 best_match = spoken
 
-        if best_sim >= self._sim_thresh or (len(cand_toks) >= 3 and best_ov >= self._tok_thresh):
+        if best_sim >= self._sim_thresh or (len(cand_toks) >= 2 and best_ov >= self._tok_thresh and len(cand_words) <= 5):
+            with self._lock:
+                self.rejected_count += 1
+            return EchoCheckResult(
+                True,
+                round(best_sim, 3),
+                round(best_ov, 3),
+                "own_voice_similarity_rejected",
+                best_match[:160],
+            )
+        if len(cand_toks) >= 3 and best_ov >= self._tok_thresh:
             with self._lock:
                 self.rejected_count += 1
             return EchoCheckResult(
@@ -513,7 +543,9 @@ class NativeFullDuplexAudio:
         self._queued_buffers = 0
         self._playing = False
         self._tts_started_at = 0.0
+        self._playback_ended_at = 0.0
         self._play_deadline_mono = 0.0
+        self.no_aec_cooldown_s = 0.75
         self._play_epoch = 0
         self._last_input_cb_at = 0.0
         self._input_callbacks = 0
@@ -576,6 +608,7 @@ class NativeFullDuplexAudio:
                 return False
             self._queued_buffers = 0
             self._playing = False
+            self._playback_ended_at = ts
             self._play_deadline_mono = 0.0
             self.stuck_playback_recoveries += 1
             return True
@@ -999,6 +1032,7 @@ class NativeFullDuplexAudio:
                     break
             self._queued_buffers = 0
             self._playing = False
+            self._playback_ended_at = t0
             self._play_deadline_mono = 0.0
             if self._player is not None and self._running:
                 self._pending_player_stop = t0
@@ -1063,6 +1097,7 @@ class NativeFullDuplexAudio:
                             self._queued_buffers = max(0, self._queued_buffers - 1)
                             if self._queued_buffers == 0 and self._play_q.empty():
                                 self._playing = False
+                                self._playback_ended_at = time.monotonic()
 
                 try:
                     player.scheduleBuffer_completionCallbackType_completionHandler_(
@@ -1115,6 +1150,24 @@ class NativeFullDuplexAudio:
         self.last_rms = round(rms, 5)
         speech_classified = self._speech_vad.is_speech(block)
         speaking_now = self.is_playing
+        # CRITICAL ANTI-SELF-LOOP GUARD: When live hardware Apple VoiceProcessingIO AEC is NOT active
+        # (e.g. split audio routing playing TTS out of Mac Studio Speakers into an open desk mic),
+        # suppress mic capture during playback + a 750 ms room-reverb cooldown so Jaeger NEVER hears
+        # its own speakers, self-barges, transcribes its own TTS, and messages itself in a loop.
+        no_aec_live = (self._running or self._split_audio_routing) and not self._vp_active
+        if no_aec_live:
+            in_reverb_tail = self._playback_ended_at > 0.0 and (ts - self._playback_ended_at) < self.no_aec_cooldown_s
+            if speaking_now or in_reverb_tail:
+                self._barge_loud_ms = 0.0
+                self._pre_roll.clear()
+                if self._in_speech:
+                    self._speech_chunks = []
+                    self._in_speech = False
+                    self._speech_ms = 0.0
+                    self._silence_ms = 0.0
+                    self._set_vad_state("listening")
+                return
+
         in_start_grace = speaking_now and (ts - self._tts_started_at) < self.tts_start_grace_s
         base_thresh = max(self.vad_threshold, self._noise_floor * 3.0)
         barge_thresh = max(self.vad_threshold * 3.2, self._noise_floor * 4.2)

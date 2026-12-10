@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { DroidPage } from "./DroidPage";
+import { HermesChatView } from "./hermes-chat/HermesChatView";
 import { operatorPage } from "./operator-pages";
 import { Panes } from "./Panes";
 import { ProductPage } from "./product/ProductPage";
@@ -31,6 +32,9 @@ export function StudioRouteSwitch({
 
   if (page === "chat") {
     content = <StudioChatView compact={compact} session={session} />;
+  }
+  if (page === "chat-v2") {
+    content = <HermesChatView />;
   }
   if (page === "rooms") content = <RoomsView />;
   if (page === "pages") {

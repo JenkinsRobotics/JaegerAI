@@ -109,9 +109,14 @@ export function AppShell({ id, brand, sections, current, onSelect, tools, settin
   const [folded, setFolded] = useState<Record<string, boolean>>({});   // captions folded this visit; before that, as remembered
   const leaving = useRef<number | undefined>(undefined);
   const menuTrigger = useRef<HTMLButtonElement | null>(null);
+  const hasPanelContent = (s: ShellSection | undefined) =>
+    Boolean(s && (s.panel || s.searchable || s.items.some(it => !it.hidden)));
   const stay = () => window.clearTimeout(leaving.current);
   const close = () => { stay(); setPeek(null); };
-  const peekIn = (section: string) => { stay(); if (!docked && !narrow && !menu) setPeek(section); };
+  const peekIn = (section: string) => {
+    stay();
+    if (!docked && !narrow && !menu && hasPanelContent(sections.find(s => s.id === section))) setPeek(section);
+  };
   const peekOut = () => { stay(); if (!narrow) leaving.current = window.setTimeout(() => setPeek(null), 400); };   // time to cross from the button to the panel
   useEffect(() => {                                       // a press anywhere else shuts a floating panel
     if (!peek && !menu) return;
@@ -130,7 +135,7 @@ export function AppShell({ id, brand, sections, current, onSelect, tools, settin
   const go = (it: ShellItem) => { it.onSelect ? it.onSelect() : onSelect?.(it.id); };
   const press = (s: ShellSection) => {
     setActive(s.id);
-    if (!docked) { stay(); setPeek(s.id); }
+    if (!docked) { stay(); setPeek(hasPanelContent(s) ? s.id : null); }
     if (categoryClick === 'navigate' && s.items.length && !s.items.some(it => it.id === current)) go(s.items[0]);
   };
   const dock = () => { const next = !dockWanted; setDockWanted(next); remember(`nx-shell-${id}-dock`, next); if (next && peek) setActive(peek); close(); };
@@ -224,8 +229,8 @@ export function AppShell({ id, brand, sections, current, onSelect, tools, settin
           aria-pressed={header.right.open} onClick={header.right.onToggle}><Icon name="sidebar-right" /></button> : null}
         </span>
       </header> : null}
-      {docked ? <aside className="nx-dock jg-content-canvas" aria-label="Section pages">{panel(sections.find(s => s.id === active), false)}</aside> : null}
-      {!docked && peek ? <div className="nx-fly jg-glass-chrome jg-glass-chrome--sheet" role="group" aria-label="Section pages" onMouseEnter={stay} onMouseLeave={() => { if (!narrow) peekOut(); }}>{panel(sections.find(s => s.id === peek), true)}</div> : null}
+      {docked && hasPanelContent(sections.find(s => s.id === active)) ? <aside className="nx-dock jg-content-canvas" aria-label="Section pages">{panel(sections.find(s => s.id === active), false)}</aside> : null}
+      {!docked && peek && hasPanelContent(sections.find(s => s.id === peek)) ? <div className="nx-fly jg-glass-chrome jg-glass-chrome--sheet" role="group" aria-label="Section pages" onMouseEnter={stay} onMouseLeave={() => { if (!narrow) peekOut(); }}>{panel(sections.find(s => s.id === peek), true)}</div> : null}
       {menus?.filter(m => m.id === menu).map(m => <div key={m.id} className="nx-pop jg-glass-chrome jg-glass-chrome--sheet" role="dialog" aria-label={m.label}>{m.content(() => setMenu(null))}</div>)}
       {header?.newMenu && menu === NEW ? <div className="nx-pop nx-pop-top jg-glass-chrome jg-glass-chrome--sheet" role="dialog" aria-label={header.newLabel ?? 'New'}>{header.newMenu(() => setMenu(null))}</div> : null}
       {menu === MORE ? (
