@@ -31,6 +31,8 @@ export function ChatControls({ settings, state, menu, onMenu, onSaved, onAttach,
 }) {
   const root = useRef<HTMLDivElement>(null);
   const modelSearch = useRef<HTMLInputElement>(null);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
   const [draft, setDraft] = useState(settings);
   const [models, setModels] = useState<Model[]>([]);
   const [tools, setTools] = useState<Tool[]>([]);
@@ -59,7 +61,7 @@ export function ChatControls({ settings, state, menu, onMenu, onSaved, onAttach,
       return api<Model[]>("/api/models");
     };
     Promise.all([
-      bareGatewayMode ? Promise.resolve(settings) : api<Settings>("/api/settings"),
+      bareGatewayMode ? Promise.resolve(settingsRef.current) : api<Settings>("/api/settings"),
       menu === "models" ? fetchModelsList() : Promise.resolve([]),
       !bareGatewayMode && (menu === "tools" || menu === "permissions") ? api<Tool[]>("/api/tools") : Promise.resolve(null),
     ]).then(([s, m, t]) => { if (active) { setDraft(s); setModels(m); if (t) setTools(t); } })
@@ -71,7 +73,7 @@ export function ChatControls({ settings, state, menu, onMenu, onSaved, onAttach,
     };
     document.addEventListener("pointerdown", outside); document.addEventListener("keydown", escape);
     return () => { active = false; document.removeEventListener("pointerdown", outside); document.removeEventListener("keydown", escape); };
-  }, [bareGatewayMode, menu, onMenu, settings]);
+  }, [bareGatewayMode, menu, onMenu]);
   const blocked = saving || loading || state.status === "working" || state.status === "starting" || state.queued > 0;
   const changeAgent = (patch: Partial<AgentSettings>) => setDraft(d => ({ ...d, agent: { ...d.agent, ...patch } }));
   const changeVoice = (patch: Partial<Settings["voice"]>) => setDraft(d => ({ ...d, voice: { ...d.voice, ...patch } }));
@@ -89,11 +91,20 @@ export function ChatControls({ settings, state, menu, onMenu, onSaved, onAttach,
         return;
       }
       const result = await api<{settings: Settings; state: State; restarted: boolean}>("/api/chat/settings", patch);
-      const mergedState = isStudioCanonicalWsEnabled() && state.session
-        ? { ...result.state, session: state.session }
+      const wsMode = isStudioCanonicalWsEnabled();
+      // In canonical WS mode, Gateway /v1/models/select already applied the change synchronously;
+      // do not let legacy operator runtime restart status ("starting") lock out the WS chat UI.
+      const mergedState = wsMode
+        ? {
+            ...result.state,
+            ready: state.ready,
+            status: state.status,
+            session: state.session || result.state.session,
+            model: result.state.model || patch.agent?.model || state.model,
+          }
         : result.state;
       setDraft(result.settings); onSaved(result.settings, mergedState);
-      setNotice(result.restarted ? "Applying your selection. Chat stays here while the agent loads." : "Saved. Ready for your next message.");
+      setNotice(!wsMode && result.restarted ? "Applying your selection. Chat stays here while the agent loads." : "Saved. Ready for your next message.");
     } catch (e) { setError((e as Error).message); }
     finally { setSaving(false); }
   }

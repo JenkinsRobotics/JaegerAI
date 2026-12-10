@@ -99,8 +99,10 @@ test("ChatControls groups models by Local and Cloud providers, hides non-chat mo
         ok: true,
         json: async () => ({
           settings: { ...settings, agent: { ...settings.agent, ...patch.agent } },
-          state: { ...state, session: "gateway-sess_jaeger_chat", model: patch.agent.model },
-          restarted: false,
+          // Simulate legacy operator host returning status="starting" on model change;
+          // canonical WS mode must preserve ready/status so switching models again stays enabled.
+          state: { ...state, status: "starting", ready: false, session: "gateway-sess_jaeger_chat", model: patch.agent.model },
+          restarted: true,
         }),
       };
     }
@@ -151,6 +153,8 @@ test("ChatControls groups models by Local and Cloud providers, hides non-chat mo
   const write = calls.find(c => c.url === "/api/chat/settings");
   expect(JSON.parse(write!.body!)).toEqual({ agent: { model: "gguf:gemma-4-E4B-it-Q4_K_M", model_path: "" } });
   expect(save.mock.calls[0][1].session).toBe("gateway-sess_custom_tab");
+  expect(save.mock.calls[0][1].status).toBe("ready");
+  expect(save.mock.calls[0][1].ready).toBe(true);
 });
 
 test("ChatControls supports canonical bare-Gateway mode via /v1/models and /v1/models/select", async () => {
