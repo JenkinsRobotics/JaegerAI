@@ -56,14 +56,28 @@ function sameState(a: State, b: State): boolean {
   );
 }
 
+function isInternalGatewaySession(sid: string): boolean {
+  const clean = sid.trim();
+  return (
+    clean === "sess_jaeger_agents" ||
+    clean === "sess_jaeger_test" ||
+    clean.startsWith("sess_job_") ||
+    clean.startsWith("sess_subagent_") ||
+    clean.startsWith("sess_auto_") ||
+    clean.startsWith("sess_agent_")
+  );
+}
+
 function handlesToConversations(handles: Awaited<ReturnType<typeof studioWsBridge.listSessions>>): ConversationSummary[] {
-  return handles.map((h) => ({
-    id: toStudioSessionId(h.session_id),
-    title: h.title || "New chat",
-    created: Math.floor(h.updated_at || Date.now() / 1000),
-    updated: Math.floor(h.updated_at || Date.now() / 1000),
-    turns: 0,
-  }));
+  return handles
+    .filter((h) => !isInternalGatewaySession(h.session_id))
+    .map((h) => ({
+      id: toStudioSessionId(h.session_id),
+      title: h.title || "New chat",
+      created: Math.floor(h.updated_at || Date.now() / 1000),
+      updated: Math.floor(h.updated_at || Date.now() / 1000),
+      turns: 0,
+    }));
 }
 
 export function useStudioEventStream({
@@ -119,13 +133,16 @@ export function useStudioEventStream({
     if (sequence !== readSequence.current) return;
 
     let convs = handlesToConversations(handles);
-    let targetSid = getActiveSessionId();
+    const defaultConvId = convs.find((c) => c.id === MAIN_CHAT_KEY)?.id || convs[0]?.id || "";
+    const curActive = getActiveSessionId();
+    let targetSid = curActive && curActive.startsWith("gateway-") ? curActive : "";
 
     if (!targetSid) {
       const urlSid =
         typeof window !== "undefined" ? (new URLSearchParams(window.location.search).get("session") || "").trim() : "";
       const savedSid = loadWsActiveSession();
-      const desired = urlSid ? toStudioSessionId(urlSid) : savedSid;
+      const rawDesired = urlSid ? toStudioSessionId(urlSid) : savedSid;
+      const desired = rawDesired && rawDesired.startsWith("gateway-") ? rawDesired : "";
       if (desired && convs.some((c) => c.id === desired)) {
         targetSid = desired;
       } else if (desired) {
@@ -166,14 +183,14 @@ export function useStudioEventStream({
                 ];
               }
             } catch {
-              targetSid = convs[0]?.id || "";
+              targetSid = defaultConvId;
             }
           } else {
-            targetSid = convs[0]?.id || "";
+            targetSid = defaultConvId;
           }
         }
       } else {
-        targetSid = convs[0]?.id || "";
+        targetSid = defaultConvId;
       }
     }
 
@@ -194,7 +211,31 @@ export function useStudioEventStream({
         isMainChat: targetSid === MAIN_CHAT_KEY,
       });
     } else {
-      await hydrateWsSession(targetSid);
+      try {
+        await hydrateWsSession(targetSid);
+      } catch {
+        // Stale or deleted active session must never trap bootWs in an infinite offline loop.
+        if (defaultConvId && defaultConvId !== targetSid) {
+          targetSid = defaultConvId;
+          await hydrateWsSession(targetSid);
+        } else {
+          const created = await studioWsBridge.createSession("New chat");
+          targetSid = toStudioSessionId(created.handle.session_id);
+          convs = [
+            {
+              id: targetSid,
+              title: created.handle.title || "New chat",
+              created: Math.floor(created.handle.updated_at || Date.now() / 1000),
+              updated: Math.floor(created.handle.updated_at || Date.now() / 1000),
+              turns: 0,
+            },
+            ...convs,
+          ];
+          reconcileServerTurns(targetSid, storedMessagesToStudioTurns(created.messages ?? []), {
+            isMainChat: targetSid === MAIN_CHAT_KEY,
+          });
+        }
+      }
     }
 
     // Recover pending approvals on any other tab that is currently waiting for approval.
@@ -304,6 +345,36 @@ export function useStudioEventStream({
     if (wsMode) {
       let active = true;
       let retry: ReturnType<typeof setTimeout>;
+      const offWsState = studioWsBridge.subscribeState((snap) => {
+        if (!active) return;
+        const sid = getActiveSessionId();
+        const isRunning = sid ? studioWsBridge.isSessionRunning(sid) : false;
+        setState((prev) => {
+          const next: State = {
+            ...prev,
+            ready: snap.helloCompleted && snap.connectionState === "connected",
+            status:
+              snap.helloCompleted && snap.connectionState === "connected"
+                ? isRunning
+                  ? "working"
+                  : "ready"
+                : snap.connectionState === "connecting" ||
+                    snap.connectionState === "reconnecting" ||
+                    snap.connectionState === "connected"
+                  ? "connecting"
+                  : "offline",
+            session: sid || prev.session,
+            product: "jaeger-ai",
+          };
+          return sameState(prev, next) ? prev : next;
+        });
+      });
+
+      const offSnapshot = studioWsBridge.onSnapshotRequired((studioSid) => {
+        if (!active) return;
+        void hydrateWsSession(studioSid).catch(() => undefined);
+      });
+
       const bootWs = () => {
         void refreshWs().catch(() => {
           if (active) {
@@ -313,6 +384,17 @@ export function useStudioEventStream({
         });
       };
       bootWs();
+
+      const onRecover = () => {
+        if (!active || (typeof document !== "undefined" && document.hidden)) return;
+        const snap = studioWsBridge.getStateSnapshot();
+        if (!snap.helloCompleted || snap.connectionState !== "connected") {
+          clearTimeout(retry);
+          bootWs();
+        }
+      };
+      window.addEventListener("online", onRecover);
+      document.addEventListener("visibilitychange", onRecover);
 
       // Populate active model metadata from canonical Gateway `/v1/models` (zero legacy `/api/*` traffic).
       void api<{
@@ -343,37 +425,11 @@ export function useStudioEventStream({
           .catch(() => undefined);
       }
 
-      const offWsState = studioWsBridge.subscribeState((snap) => {
-        if (!active) return;
-        const sid = getActiveSessionId();
-        const isRunning = sid ? studioWsBridge.isSessionRunning(sid) : false;
-        setState((prev) => {
-          const next: State = {
-            ...prev,
-            ready: snap.helloCompleted && snap.connectionState === "connected",
-            status:
-              snap.helloCompleted && snap.connectionState === "connected"
-                ? isRunning
-                  ? "working"
-                  : "ready"
-                : snap.connectionState === "connecting" || snap.connectionState === "reconnecting"
-                  ? "connecting"
-                  : "offline",
-            session: sid || prev.session,
-            product: "jaeger-ai",
-          };
-          return sameState(prev, next) ? prev : next;
-        });
-      });
-
-      const offSnapshot = studioWsBridge.onSnapshotRequired((studioSid) => {
-        if (!active) return;
-        void hydrateWsSession(studioSid).catch(() => undefined);
-      });
-
       return () => {
         active = false;
         clearTimeout(retry);
+        window.removeEventListener("online", onRecover);
+        document.removeEventListener("visibilitychange", onRecover);
         offWsState();
         offSnapshot();
       };

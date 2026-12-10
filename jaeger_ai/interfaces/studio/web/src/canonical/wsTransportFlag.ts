@@ -47,9 +47,26 @@ function readStorage(storage?: Pick<Storage, "getItem"> | null): Pick<Storage, "
   return null;
 }
 
+function isLoopbackHost(hostname: string): boolean {
+  const low = hostname.trim().toLowerCase();
+  return low === "127.0.0.1" || low === "localhost" || low === "::1" || low === "[::1]";
+}
+
+function isLoopbackWsUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return isLoopbackHost(parsed.hostname);
+  } catch {
+    return /^wss?:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(\/|$)/i.test(trimmed);
+  }
+}
+
 export function isStudioCanonicalWsEnabled(
   search?: string,
   storage?: Pick<Storage, "getItem"> | null,
+  pageLocation?: { protocol?: string; hostname?: string } | null,
 ): boolean {
   const params = readSearchParams(search);
   const queryFlag = (params.get("ws_chat") ?? "").trim().toLowerCase();
@@ -72,6 +89,25 @@ export function isStudioCanonicalWsEnabled(
       // Fall through to default when storage is restricted.
     }
   }
+
+  // When accessed over HTTPS or a remote host (e.g. Tailscale Serve on iPhone/iPad/Safari)
+  // behind Studio's operator host (:8798), a loopback ws://127.0.0.1:33418 URL is unreachable
+  // (blocked by Mixed Content or pointing to the client device itself). Fall back to Studio's
+  // same-origin HTTPS operator host transport unless an explicit non-loopback ?ws= URL was given.
+  if (runtimeOperatorHostAvailable && runtimeCanonicalWsDefault) {
+    const loc = pageLocation ?? (typeof window !== "undefined" ? window.location : null);
+    const proto = String(loc?.protocol || "").toLowerCase();
+    const host = String(loc?.hostname || "");
+    const remoteOrHttps = proto === "https:" || (host !== "" && !isLoopbackHost(host));
+    if (remoteOrHttps) {
+      const explicitWs = (params.get("ws") ?? "").trim();
+      const targetWs = explicitWs || runtimeGatewayWsUrl;
+      if (targetWs && (isLoopbackWsUrl(targetWs) || (proto === "https:" && targetWs.toLowerCase().startsWith("ws://")))) {
+        return false;
+      }
+    }
+  }
+
   return runtimeCanonicalWsDefault;
 }
 

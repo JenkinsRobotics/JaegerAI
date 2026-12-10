@@ -149,6 +149,7 @@ export class JaegerWsClient {
   private nextReqSeq = 0;
   private reconnectAttempts = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private helloWatchdog: ReturnType<typeof setTimeout> | null = null;
   private watermarks = new Map<string, number>();
 
   private pendingCalls = new Map<
@@ -244,6 +245,17 @@ export class JaegerWsClient {
       if (this.socket !== ws) return;
       this.reconnectAttempts = 0;
       this.setState("connected");
+      this.clearHelloWatchdog();
+      // Guard against half-open sockets where gateway.ready / client.hello stalls after TCP connect.
+      this.helloWatchdog = setTimeout(() => {
+        if (this.socket === ws && this.state === "connected") {
+          try {
+            ws.close(4000, "hello_timeout");
+          } catch {
+            // Ignore close errors.
+          }
+        }
+      }, 6000);
     };
 
     ws.onmessage = (ev) => {
@@ -257,6 +269,7 @@ export class JaegerWsClient {
 
     ws.onclose = () => {
       if (this.socket !== ws) return;
+      this.clearHelloWatchdog();
       this.socket = null;
       this.rejectAllPending(new Error("WebSocket disconnected"));
       if (this.state === "closed") return;
@@ -269,6 +282,7 @@ export class JaegerWsClient {
 
   close(): void {
     this.clearReconnectTimer();
+    this.clearHelloWatchdog();
     this.setState("closed");
     const ws = this.socket;
     this.socket = null;
@@ -363,6 +377,13 @@ export class JaegerWsClient {
     }
   }
 
+  private clearHelloWatchdog(): void {
+    if (this.helloWatchdog !== null) {
+      clearTimeout(this.helloWatchdog);
+      this.helloWatchdog = null;
+    }
+  }
+
   private scheduleReconnect(): void {
     this.clearReconnectTimer();
     this.reconnectAttempts += 1;
@@ -452,6 +473,7 @@ export class JaegerWsClient {
     watermarks: Record<string, number>,
     restarted: boolean,
   ): Promise<void> {
+    const activeSocket = this.socket;
     try {
       const hello = await this.call("client.hello", {
         client_id: this.clientId,
@@ -460,6 +482,7 @@ export class JaegerWsClient {
         authority_epoch: previousEpoch,
         watermarks,
       });
+      if (this.socket !== activeSocket) return;
       this.authorityEpoch = hello.authority_epoch;
       this.instanceId = hello.instance_id;
       for (const replay of hello.replays ?? []) {
@@ -495,11 +518,21 @@ export class JaegerWsClient {
         }
         this.trackSession(replay.session_id, replay.latest_seq);
       }
+      this.clearHelloWatchdog();
       for (const listener of this.helloListeners) {
         listener(hello);
       }
     } catch {
-      // Connection may have dropped mid-hello; onclose schedules reconnect.
+      // Force-close only THIS socket if its handshake failed so onclose triggers clean reconnect
+      // without ever closing a newer replacement socket.
+      if (activeSocket && this.socket === activeSocket && this.state === "connected") {
+        this.clearHelloWatchdog();
+        try {
+          activeSocket.close(4000, "hello_failed");
+        } catch {
+          // Ignore close errors.
+        }
+      }
     }
   }
 }

@@ -147,6 +147,33 @@ describe("wsTransportFlag", () => {
       "ws://127.0.0.1:9999/v1/rpc/ws",
     );
   });
+
+  it("falls back to operator host HTTP/SSE on remote/HTTPS origins when Gateway WS URL is loopback", () => {
+    setStudioOperatorHostAvailable(true);
+    setStudioCanonicalWsDefault(true);
+    setStudioGatewayWsUrl("ws://127.0.0.1:33418/v1/rpc/ws");
+
+    // Local loopback stays on canonical WS
+    expect(isStudioCanonicalWsEnabled("", makeFakeStorage(), { protocol: "http:", hostname: "127.0.0.1" })).toBe(true);
+    expect(isStudioCanonicalWsEnabled("", makeFakeStorage(), { protocol: "http:", hostname: "localhost" })).toBe(true);
+
+    // Remote Tailnet HTTPS falls back to same-origin operator host transport instead of failing Mixed Content
+    expect(
+      isStudioCanonicalWsEnabled("", makeFakeStorage(), { protocol: "https:", hostname: "mac.tail80f206.ts.net" }),
+    ).toBe(false);
+    // Remote LAN HTTP falls back when WS URL targets loopback 127.0.0.1
+    expect(
+      isStudioCanonicalWsEnabled("", makeFakeStorage(), { protocol: "http:", hostname: "192.168.1.50" }),
+    ).toBe(false);
+    // Explicit secure remote ?ws=wss://... stays on canonical WS
+    expect(
+      isStudioCanonicalWsEnabled(
+        "?ws=wss://mac.tail80f206.ts.net/v1/rpc/ws",
+        makeFakeStorage(),
+        { protocol: "https:", hostname: "mac.tail80f206.ts.net" },
+      ),
+    ).toBe(true);
+  });
 });
 
 describe("StudioWsBridge", () => {

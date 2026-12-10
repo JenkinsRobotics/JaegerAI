@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { AgentIcon } from "./AgentIcon";
 import { AgentMenu } from "./AgentMenu";
 import { AppShell, Row, type ShellMenu } from "./app-shell/AppShell";
+import { isStudioCanonicalWsEnabled } from "./canonical/wsTransportFlag";
 import { ContextMenu, ContextRing, contextUsed } from "./ContextMenu";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { sections as buildSections } from "./navigation";
@@ -10,6 +11,7 @@ import { productTitles } from "./product/registry";
 import { UnifiedChatSidebar } from "./product/UnifiedChatSidebar";
 import { ApprovalRequests } from "./settings/ApprovalRequests";
 import { getOrCreateSlice } from "./studioStreamStore";
+import type { Settings, State } from "./types";
 import type { StudioSessionController } from "./useStudioSession";
 import "./workspacePages.css";
 
@@ -56,6 +58,22 @@ export function StudioShell({
   const newChat = () => { void changeChat(); };
   const visit = (id: string) => { if (compact) openMain(id); else { location.hash = id; setPage(id); } };
 
+  const applySavedState = (next: Settings, current?: State) => {
+    setSettings(next);
+    if (!current) return;
+    setState(
+      isStudioCanonicalWsEnabled()
+        ? {
+            ...current,
+            ready: state.ready,
+            status: state.status,
+            session: state.session || current.session,
+            model: current.model || state.model,
+          }
+        : current,
+    );
+  };
+
   const menus: ShellMenu[] = [
     {
       id: "context",
@@ -67,7 +85,7 @@ export function StudioShell({
             state={state}
             settings={settings}
             busy={chatBusy}
-            onSaved={(next, current) => { setSettings(next); setState(current); }}
+            onSaved={(next, current) => applySavedState(next, current)}
             onNewChat={() => { close(); visit("chat"); newChat(); }}
             onTasks={() => { close(); visit("tasks"); }}
           />
@@ -79,7 +97,7 @@ export function StudioShell({
       label: state.robot_name || "Agent",
       icon: <AgentIcon name={state.robot_name || "Agent"} avatar={settings?.avatar} pack={settings?.appearance.agent_icon_pack} />,
       content: () => settings
-        ? <AgentMenu state={state} settings={settings} onSaved={(next, current) => { setSettings(next); if (current) setState(current); }} />
+        ? <AgentMenu state={state} settings={settings} onSaved={(next, current) => applySavedState(next, current)} />
         : <div className="nx-pop-head">Loading…</div>,
     },
   ];
