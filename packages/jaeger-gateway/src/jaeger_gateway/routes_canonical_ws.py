@@ -48,7 +48,7 @@ from .contracts.canonical import (
     SessionResumeParams,
 )
 from .contracts.events import ExecutionState
-from .coordinator import RunCoordinator
+from .coordinator import RunCoordinator, SubmissionMaterializationError
 from .routes_helpers import (
     ACTOR_KEY,
     SCOPES_KEY,
@@ -386,7 +386,9 @@ class CanonicalRpcAuthority:
             subscribe(params.session_id, int(window["latest_seq"]))
         return window
 
-    def _refuse_submit(self, params: PromptSubmitParams, reason: str, *, gen: int = 0) -> dict[str, Any]:
+    def _refuse_submit(
+        self, params: PromptSubmitParams, reason: str, *, gen: int = 0, replayed: bool = False
+    ) -> dict[str, Any]:
         return {
             "admitted": False,
             "session_id": params.session_id,
@@ -395,7 +397,7 @@ class CanonicalRpcAuthority:
             "execution_generation": gen,
             "queued": False,
             "queue_position": 0,
-            "replayed": False,
+            "replayed": bool(replayed),
             "refusal_reason": reason,
         }
 
@@ -431,6 +433,12 @@ class CanonicalRpcAuthority:
                     request_id=req_id,
                 ),
             )
+        except SubmissionMaterializationError as exc:
+            cur_gen = max(
+                self._coordinator.active_generation(params.session_id),
+                self._hub.current_generation(params.session_id),
+            )
+            return self._refuse_submit(params, str(exc), gen=cur_gen, replayed=exc.replayed)
         except (RequestConflictError, RuntimeError, OSError) as exc:
             cur_gen = max(
                 self._coordinator.active_generation(params.session_id),

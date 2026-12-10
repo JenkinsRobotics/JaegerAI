@@ -24,6 +24,14 @@ OWNER_SCHEDULE_PROPOSAL_ALLOWED: ContextVar[bool] = ContextVar("owner_schedule_p
 ACTIVE_RUN_CONTEXT: ContextVar[dict[str, Any]] = ContextVar("active_run_context", default={})
 
 
+class SubmissionMaterializationError(RuntimeError):
+    """Raised when materializing a newly admitted submission fails (or replays that recorded failure)."""
+
+    def __init__(self, message: str, *, replayed: bool = False) -> None:
+        super().__init__(message)
+        self.replayed = bool(replayed)
+
+
 @dataclass
 class _QueuedRun:
     session_id: str
@@ -353,6 +361,9 @@ class RunCoordinator:
                 live = self._live_requests.get(rid)
                 if live is not None:
                     return rid, live, True
+                if req["status"] == "admission_failed":
+                    recorded_err = str((req.get("result") or {}).get("error") or "submission_materialization_failed")
+                    raise SubmissionMaterializationError(recorded_err, replayed=True)
                 if req["status"] in ("queued", "running"):
                     raise RuntimeError("Request is recorded but has no live execution; check its status before retrying")
                 receipt: Future[Mapping[str, Any]] = Future()
@@ -363,8 +374,12 @@ class RunCoordinator:
                 try:
                     mat_prompt, mat_images, mat_image_atts = materialize_submission(rid)
                 except Exception as exc:
-                    self._store.settle_request(rid, "error", {"ok": False, "verdict": "error", "error": str(exc)})
-                    raise
+                    self._store.settle_request(
+                        rid,
+                        "admission_failed",
+                        {"ok": False, "verdict": "admission_failed", "error": str(exc)},
+                    )
+                    raise SubmissionMaterializationError(str(exc), replayed=False) from exc
                 prompt = mat_prompt
                 images = mat_images
                 image_attachments = mat_image_atts
@@ -693,4 +708,9 @@ class RunCoordinator:
         self._fiber.join(timeout=2.0)
 
 
-__all__ = ["OWNER_SCHEDULE_PROPOSAL_ALLOWED", "RunCoordinator", "RunExecutor"]
+__all__ = [
+    "OWNER_SCHEDULE_PROPOSAL_ALLOWED",
+    "RunCoordinator",
+    "RunExecutor",
+    "SubmissionMaterializationError",
+]

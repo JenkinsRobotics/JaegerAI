@@ -666,3 +666,66 @@ async def test_canonical_ws_file_send_lost_ack_midstream_reconnect_recovers_exac
     finally:
         release_turn.set()
         coordinator.close()
+
+
+@pytest.mark.asyncio
+async def test_canonical_ws_failed_attachment_write_retry_returns_recorded_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = GatewayStore(tmp_path / "gateway.sqlite3")
+    hub = SessionEventHub()
+    runs = 0
+
+    def execute(_sid: str, _prompt: str, _gen: int, _ev_hub: SessionEventHub) -> dict[str, Any]:
+        nonlocal runs
+        runs += 1
+        return {"ok": True, "content": "should_not_run"}
+
+    coordinator = RunCoordinator(store=store, hub=hub, executor=execute)
+    file_b64 = base64.b64encode(b"fail-write=1\n").decode("ascii")
+    try:
+        app = create_gateway_app(store=store, coordinator=coordinator, hub=hub)
+        async with TestClient(TestServer(app)) as client:
+            async with client.ws_connect(CANONICAL_WS_PATH) as ws:
+                await _wait_for_event(ws, "gateway.ready")
+                sid = (await _rpc(ws, "c1", "session.create", {"title": "WriteFail"}))["result"]["handle"]["session_id"]
+
+                # Force Path.write_bytes to fail on the upload write
+                orig_write_bytes = Path.write_bytes
+                writes_attempted = 0
+
+                def failing_write_bytes(self: Path, data: bytes) -> int:
+                    nonlocal writes_attempted
+                    if "uploads" in self.parts:
+                        writes_attempted += 1
+                        raise OSError("simulated disk full during upload")
+                    return orig_write_bytes(self, data)
+
+                monkeypatch.setattr(Path, "write_bytes", failing_write_bytes)
+
+                payload = {
+                    "session_id": sid,
+                    "input_id": "write_fail_1",
+                    "prompt": "inspect broken upload",
+                    "attachments": [{"name": "doc.txt", "mime_type": "text/plain", "data_base64": file_b64}],
+                }
+                first = await _rpc(ws, "p1", "prompt.submit", payload)
+                assert first["result"]["admitted"] is False
+                assert first["result"]["replayed"] is False
+                assert "simulated disk full" in (first["result"]["refusal_reason"] or "")
+                assert writes_attempted == 1
+                assert runs == 0
+
+                # Restore normal writes — retrying the SAME input_id MUST STILL return the recorded failure
+                # (never admitted: true and never executing a turn or writing files).
+                monkeypatch.setattr(Path, "write_bytes", orig_write_bytes)
+                retry = await _rpc(ws, "p2", "prompt.submit", payload)
+                assert retry["result"]["admitted"] is False
+                assert retry["result"]["replayed"] is True
+                assert "simulated disk full" in (retry["result"]["refusal_reason"] or "")
+                assert runs == 0
+                assert store.list_messages(sid) == []
+                uploads_dir = tmp_path / "uploads" / sid
+                assert not uploads_dir.exists() or list(uploads_dir.iterdir()) == []
+    finally:
+        coordinator.close()

@@ -423,38 +423,49 @@ def materialize_canonical_submission(
 
     saved_images: list[dict[str, Any]] = []
     cleaned_images = [img.canonical_b64 for img in validated.images]
-    if validated.images:
-        target_dir = _ensure_session_dir()
-        for idx, img in enumerate(validated.images):
-            fname = f"{safe_req}_img_{idx + 1}.{img.ext}"
-            dest = target_dir / fname
-            dest.write_bytes(img.raw_bytes)
-            saved_images.append(
-                {
-                    "index": idx + 1,
-                    "name": fname,
-                    "session_id": safe_sid,
-                    "size": len(img.raw_bytes),
-                    "mime": img.mime,
-                    "path": str(dest),
-                }
-            )
-
+    written_paths: list[Path] = []
     ordered_blocks: list[tuple[int, str]] = []
-    for pf in validated.path_files:
-        size_kb = max(1, round(pf.size / 1024))
-        ordered_blocks.append((pf.order_index, f"[Attached file: {pf.name} ({size_kb} KB) — at {pf.resolved_path}]"))
+    try:
+        if validated.images:
+            target_dir = _ensure_session_dir()
+            for idx, img in enumerate(validated.images):
+                fname = f"{safe_req}_img_{idx + 1}.{img.ext}"
+                dest = target_dir / fname
+                dest.write_bytes(img.raw_bytes)
+                written_paths.append(dest)
+                saved_images.append(
+                    {
+                        "index": idx + 1,
+                        "name": fname,
+                        "session_id": safe_sid,
+                        "size": len(img.raw_bytes),
+                        "mime": img.mime,
+                        "path": str(dest),
+                    }
+                )
 
-    if validated.inline_files:
-        target_dir = _ensure_session_dir()
-        for idx, item in enumerate(validated.inline_files):
-            dest = target_dir / f"{safe_req}_{idx}_{item.safe_name[:120]}"
-            dest.write_bytes(item.raw_bytes)
-            excerpt = _extract_text_excerpt(item.safe_name, item.raw_bytes)
-            kb = max(1, round(len(item.raw_bytes) / 1024))
-            header = f"[Attached file: {item.orig_name} ({kb} KB) — saved at {dest}]"
-            block = f"{header}\n```\n{excerpt}\n```" if excerpt else header
-            ordered_blocks.append((item.order_index, block))
+        for pf in validated.path_files:
+            size_kb = max(1, round(pf.size / 1024))
+            ordered_blocks.append((pf.order_index, f"[Attached file: {pf.name} ({size_kb} KB) — at {pf.resolved_path}]"))
+
+        if validated.inline_files:
+            target_dir = _ensure_session_dir()
+            for idx, item in enumerate(validated.inline_files):
+                dest = target_dir / f"{safe_req}_{idx}_{item.safe_name[:120]}"
+                dest.write_bytes(item.raw_bytes)
+                written_paths.append(dest)
+                excerpt = _extract_text_excerpt(item.safe_name, item.raw_bytes)
+                kb = max(1, round(len(item.raw_bytes) / 1024))
+                header = f"[Attached file: {item.orig_name} ({kb} KB) — saved at {dest}]"
+                block = f"{header}\n```\n{excerpt}\n```" if excerpt else header
+                ordered_blocks.append((item.order_index, block))
+    except Exception:
+        for orphan in written_paths:
+            try:
+                orphan.unlink(missing_ok=True)
+            except OSError:
+                logger.debug("Failed to clean up partial upload %s after materialization error", orphan)
+        raise
 
     ordered_blocks.sort(key=lambda pair: pair[0])
     effective_prompt = validated.admission_prompt

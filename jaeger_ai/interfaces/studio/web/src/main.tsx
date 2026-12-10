@@ -5,6 +5,7 @@ import { RichTUI } from "./RichTUI";
 import { createRoot } from "react-dom/client";
 import { Menu } from "./Menu";
 import { App } from "./App";
+import { CanonicalChatSurface } from "./canonical/CanonicalChatSurface";
 import { DisplayWindow } from "./DisplayWindow";
 import { FloatingInput } from "./floating/FloatingInput";
 import { OfflineBanner } from "./OfflineBanner";
@@ -45,11 +46,20 @@ async function boot() {
     return;
   }
   registerServiceWorker();
-  const cfg: Partial<BodyConfig> & { runtime?: string } = await fetch('/ui/config').then(r => r.ok ? r.json() : {}).catch(() => ({}));
-  const showBanner = surface !== "menu" && surface !== "display" && surface !== "floating";
+  const cfg: Partial<BodyConfig> & { runtime?: string } =
+    surface === "canonical-chat"
+      ? {}
+      : await fetch('/ui/config').then(r => r.ok ? r.json() : {}).catch(() => ({}));
+  const showBanner =
+    surface !== "menu" &&
+    surface !== "display" &&
+    surface !== "floating" &&
+    surface !== "canonical-chat";
   createRoot(document.getElementById("root")!).render(
     <>
-      {surface === "tui" ? (
+      {surface === "canonical-chat" ? (
+        <CanonicalChatSurface />
+      ) : surface === "tui" ? (
         <RichTUI />
       ) : surface === "menu" ? (
         <Menu />
