@@ -182,11 +182,11 @@ class SubsystemSupervisor:
                     if pending:
                         loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
                 except Exception as exc:  # noqa: BLE001
-                    logger.debug("Cleanup of isolated loop for %r encountered: %s", spec.name, exc)
+                    logger.debug("Cleanup of isolated loop for %r encountered: %s", spec.name, exc, exc_info=True)
                 try:
                     loop.close()
                 except Exception as exc:  # noqa: BLE001
-                    logger.debug("Closing isolated loop for %r encountered: %s", spec.name, exc)
+                    logger.debug("Closing isolated loop for %r encountered: %s", spec.name, exc, exc_info=True)
                 with self._lock:
                     if rec.loop is loop:
                         rec.loop = None
@@ -228,7 +228,7 @@ class SubsystemSupervisor:
                             finally:
                                 tmp_loop.close()
             except Exception as exc:  # noqa: BLE001
-                logger.warning("Isolated subsystem %r stop hook error: %s", name, exc)
+                logger.warning("Isolated subsystem %r stop hook error: %s", name, exc, exc_info=True)
             finally:
                 if loop is not None and loop.is_running():
                     try:
@@ -278,6 +278,7 @@ class SubsystemSupervisor:
                     if probe_detail:
                         detail = str(probe_detail)
                 except Exception as exc:  # noqa: BLE001
+                    logger.warning("Isolated subsystem %r health probe failed: %s", rec.spec.name, exc, exc_info=True)
                     healthy = False
                     detail = f"health_probe_error: {type(exc).__name__}: {exc}"[:240]
             out.append(
