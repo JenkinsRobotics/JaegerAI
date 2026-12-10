@@ -1,0 +1,969 @@
+{
+  "files": {
+    "jaeger_ai/interfaces/macos-shell/Scripts/dev-token-proxy.py": {
+      "JH001": 1
+    },
+    "jaeger_ai/interfaces/nexus/__main__.py": {
+      "JH001": 3,
+      "JH003": 2,
+      "JH004": 4
+    },
+    "jaeger_ai/interfaces/nexus/faces.py": {
+      "JH001": 5
+    },
+    "jaeger_ai/interfaces/nexus/gateway.py": {
+      "JH001": 4,
+      "JH003": 1,
+      "JH008": 1
+    },
+    "jaeger_ai/interfaces/nexus/host_duplex.py": {
+      "JH001": 8,
+      "JH003": 4,
+      "JH008": 2
+    },
+    "jaeger_ai/interfaces/nexus/live_turn.py": {
+      "JH003": 3
+    },
+    "jaeger_ai/interfaces/nexus/menubar_popover.py": {
+      "JH001": 1
+    },
+    "jaeger_ai/interfaces/nexus/native.py": {
+      "JH001": 14,
+      "JH003": 2,
+      "JH008": 1
+    },
+    "jaeger_ai/interfaces/nexus/serve.py": {
+      "JH001": 3,
+      "JH003": 1
+    },
+    "jaeger_ai/interfaces/nexus/shell.py": {
+      "JH001": 13,
+      "JH004": 8
+    },
+    "jaeger_ai/interfaces/nexus/spellcheck.py": {
+      "JH001": 2,
+      "JH003": 1
+    },
+    "jaeger_ai/interfaces/nexus/supervisor.py": {
+      "JH001": 14
+    },
+    "jaeger_ai/interfaces/nexus/voice.py": {
+      "JH001": 6,
+      "JH003": 4
+    },
+    "jaeger_ai/interfaces/nexus/voice_worker.py": {
+      "JH001": 9,
+      "JH003": 5
+    },
+    "jaeger_ai/interfaces/nexus/watch_live.py": {
+      "JH001": 1
+    },
+    "jaeger_ai/interfaces/studio/__main__.py": {
+      "JH001": 5,
+      "JH003": 1
+    },
+    "jaeger_ai/interfaces/studio/build.py": {
+      "JH004": 2
+    },
+    "jaeger_ai/interfaces/studio/defaults.py": {
+      "JH001": 5
+    },
+    "jaeger_ai/interfaces/studio/gateway.py": {
+      "JH008": 1
+    },
+    "jaeger_ai/interfaces/studio/host.py": {
+      "JH001": 3,
+      "JH003": 3,
+      "JH008": 1
+    },
+    "jaeger_ai/interfaces/studio/launcher.py": {
+      "JH004": 6
+    },
+    "jaeger_ai/interfaces/studio/model_state.py": {
+      "JH001": 1
+    },
+    "jaeger_ai/interfaces/studio/native.py": {
+      "JH001": 1
+    },
+    "jaeger_ai/interfaces/studio/native_tiling.py": {
+      "JH001": 2
+    },
+    "jaeger_ai/interfaces/studio/operator.py": {
+      "JH001": 11
+    },
+    "jaeger_ai/interfaces/studio/routes.py": {
+      "JH001": 11,
+      "JH003": 2
+    },
+    "jaeger_ai/interfaces/studio/runtime.py": {
+      "JH001": 4,
+      "JH008": 1
+    },
+    "jaeger_ai/interfaces/ui/scripts/build-external.py": {
+      "JH004": 3
+    },
+    "packages/jaeger-acp/src/jaeger_acp/bridge.py": {
+      "JH001": 1,
+      "JH003": 1
+    },
+    "packages/jaeger-acp/src/jaeger_acp/client.py": {
+      "JH001": 7,
+      "JH003": 2
+    },
+    "packages/jaeger-acp/src/jaeger_acp/registry.py": {
+      "JH001": 2
+    },
+    "packages/jaeger-acp/src/jaeger_acp/worktree.py": {
+      "JH001": 1
+    },
+    "packages/jaeger-authority/src/jaeger_authority/destructive.py": {
+      "JH001": 1,
+      "JH008": 1
+    },
+    "packages/jaeger-authority/src/jaeger_authority/engine.py": {
+      "JH003": 1
+    },
+    "packages/jaeger-authority/src/jaeger_authority/inspectors.py": {
+      "JH001": 2
+    },
+    "packages/jaeger-authority/src/jaeger_authority/privacy.py": {
+      "JH001": 1
+    },
+    "packages/jaeger-authority/src/jaeger_authority/redact.py": {
+      "JH003": 1
+    },
+    "packages/jaeger-authority/src/jaeger_authority/sandbox.py": {
+      "JH001": 1
+    },
+    "packages/jaeger-authority/src/jaeger_authority/tirith.py": {
+      "JH001": 1,
+      "JH003": 1
+    },
+    "packages/jaeger-avatar/src/jaeger_avatar/living_link.py": {
+      "JH001": 3,
+      "JH003": 1,
+      "JH008": 1
+    },
+    "packages/jaeger-avatar/src/jaeger_avatar/packs.py": {
+      "JH001": 1
+    },
+    "packages/jaeger-avatar/src/jaeger_avatar/store.py": {
+      "JH008": 1
+    },
+    "packages/jaeger-browser/build.py": {
+      "JH004": 2
+    },
+    "packages/jaeger-channels/src/jaeger_channels/adapters.py": {
+      "JH001": 4,
+      "JH003": 5
+    },
+    "packages/jaeger-channels/src/jaeger_channels/relay.py": {
+      "JH003": 1
+    },
+    "packages/jaeger-channels/src/jaeger_channels/webhook.py": {
+      "JH001": 1,
+      "JH003": 1
+    },
+    "packages/jaeger-checkpoints/src/jaeger_checkpoints/shadow_manager.py": {
+      "JH001": 4,
+      "JH003": 4
+    },
+    "packages/jaeger-checkpoints/src/jaeger_checkpoints/store.py": {
+      "JH004": 1
+    },
+    "packages/jaeger-cognition/src/jaeger_cognition/autodream.py": {
+      "JH001": 5,
+      "JH003": 1
+    },
+    "packages/jaeger-cognition/src/jaeger_cognition/characters.py": {
+      "JH001": 4,
+      "JH003": 1,
+      "JH008": 2,
+      "JH009": 1
+    },
+    "packages/jaeger-cognition/src/jaeger_cognition/dossiers.py": {
+      "JH001": 2
+    },
+    "packages/jaeger-cognition/src/jaeger_cognition/identity.py": {
+      "JH003": 1
+    },
+    "packages/jaeger-cognition/src/jaeger_cognition/life_loop.py": {
+      "JH001": 4,
+      "JH003": 3,
+      "JH008": 1
+    },
+    "packages/jaeger-cognition/src/jaeger_cognition/owner_model.py": {
+      "JH001": 2
+    },
+    "packages/jaeger-cognition/src/jaeger_cognition/project_context.py": {
+      "JH001": 2
+    },
+    "packages/jaeger-cognition/src/jaeger_cognition/reflection.py": {
+      "JH001": 5,
+      "JH003": 2,
+      "JH008": 1
+    },
+    "packages/jaeger-cognition/src/jaeger_cognition/routine_learning.py": {
+      "JH001": 4,
+      "JH009": 1
+    },
+    "packages/jaeger-cognition/src/jaeger_cognition/synthesis.py": {
+      "JH003": 2
+    },
+    "packages/jaeger-droid/src/jaeger_droid/audio_streams.py": {
+      "JH001": 3
+    },
+    "packages/jaeger-droid/src/jaeger_droid/avaudio_duplex.py": {
+      "JH001": 11,
+      "JH003": 13,
+      "JH009": 1
+    },
+    "packages/jaeger-droid/src/jaeger_droid/host_droid.py": {
+      "JH001": 12,
+      "JH003": 3,
+      "JH009": 1
+    },
+    "packages/jaeger-droid/src/jaeger_droid/people.py": {
+      "JH001": 3,
+      "JH003": 3,
+      "JH008": 1
+    },
+    "packages/jaeger-droid/src/jaeger_droid/person_overlay.py": {
+      "JH001": 1,
+      "JH003": 4
+    },
+    "packages/jaeger-droid/src/jaeger_droid/reflex.py": {
+      "JH001": 3
+    },
+    "packages/jaeger-droid/src/jaeger_droid/supervisor.py": {
+      "JH001": 2,
+      "JH003": 4
+    },
+    "packages/jaeger-droid/src/jaeger_droid/voice_service.py": {
+      "JH001": 1
+    },
+    "packages/jaeger-embodiment-minecraft/src/jaeger_embodiment_minecraft/embodiment.py": {
+      "JH001": 6,
+      "JH003": 2,
+      "JH008": 1
+    },
+    "packages/jaeger-events/src/jaeger_events/telemetry.py": {
+      "JH001": 9,
+      "JH003": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/auth.py": {
+      "JH001": 3
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/authorized_tasks.py": {
+      "JH001": 2,
+      "JH009": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/browser_manager.py": {
+      "JH001": 3,
+      "JH003": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/channel_agent_repo.py": {
+      "JH003": 2
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/checkpoint_repo.py": {
+      "JH001": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/checkpoints.py": {
+      "JH001": 2
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/client.py": {
+      "JH001": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/client_controls.py": {
+      "JH003": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/coordinator.py": {
+      "JH001": 4,
+      "JH003": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/diagnostics_service.py": {
+      "JH001": 2,
+      "JH003": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/droid_voice.py": {
+      "JH003": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/global_events.py": {
+      "JH001": 3
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/modules.py": {
+      "JH001": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/multimodal_turn.py": {
+      "JH001": 1,
+      "JH003": 3
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/nexus_deck_actions.py": {
+      "JH001": 10,
+      "JH003": 2
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/nexus_deck_service.py": {
+      "JH001": 1,
+      "JH003": 4
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/nexus_http_compat.py": {
+      "JH001": 4,
+      "JH003": 2,
+      "JH007": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/nexus_media_compat.py": {
+      "JH001": 2
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/nexus_screen_helpers.py": {
+      "JH001": 7
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/office_state.py": {
+      "JH001": 2,
+      "JH007": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/permissions.py": {
+      "JH001": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/routes_autonomy_board.py": {
+      "JH003": 6,
+      "JH007": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/routes_channels_remote.py": {
+      "JH003": 2
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/routes_droid_os.py": {
+      "JH001": 1,
+      "JH003": 1,
+      "JH004": 3,
+      "JH007": 1,
+      "JH008": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/routes_embodiment.py": {
+      "JH001": 2,
+      "JH003": 4,
+      "JH007": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/routes_feed_youtube.py": {
+      "JH003": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/routes_grokbot.py": {
+      "JH003": 9,
+      "JH007": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/routes_helpers.py": {
+      "JH001": 3,
+      "JH004": 2
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/routes_mcp_and_bots.py": {
+      "JH003": 9
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/routes_memory_research.py": {
+      "JH001": 1,
+      "JH003": 2,
+      "JH007": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/routes_models.py": {
+      "JH003": 5
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/routes_nexus_compat.py": {
+      "JH001": 4,
+      "JH003": 5,
+      "JH007": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/routes_office_avatar.py": {
+      "JH003": 1,
+      "JH007": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/routes_rooms_acp.py": {
+      "JH003": 5
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/routes_runs_ws.py": {
+      "JH001": 7,
+      "JH003": 2,
+      "JH007": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/routes_sessions.py": {
+      "JH001": 1,
+      "JH003": 2,
+      "JH007": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/routes_sessions_ext.py": {
+      "JH003": 4,
+      "JH007": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/routes_system_admin.py": {
+      "JH001": 3,
+      "JH003": 8,
+      "JH004": 1,
+      "JH007": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/approval_coordinator.py": {
+      "JH001": 6,
+      "JH003": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/approval_policy.py": {
+      "JH003": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/artifacts_research_service.py": {
+      "JH001": 5
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/assignment_coordinator.py": {
+      "JH001": 3
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/autodream_coordinator.py": {
+      "JH001": 6,
+      "JH007": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/autonomy_http_service.py": {
+      "JH001": 4,
+      "JH003": 2
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/avatar_expression_bridge.py": {
+      "JH001": 4,
+      "JH003": 2
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/awareness_onboarding_service.py": {
+      "JH001": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/board_worker_coordinator.py": {
+      "JH001": 4,
+      "JH008": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/bot_dm_service.py": {
+      "JH001": 4
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/channel_bridge_service.py": {
+      "JH001": 5,
+      "JH003": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/character_catalog_service.py": {
+      "JH001": 3
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/droid_embodiment_bridge.py": {
+      "JH001": 5
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/grokbot_rooms_service.py": {
+      "JH001": 1,
+      "JH003": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/grokbot_team_service.py": {
+      "JH001": 4
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/health_restart_service.py": {
+      "JH001": 4,
+      "JH003": 5
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/instance_lock.py": {
+      "JH001": 4
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/memory_wiki_service.py": {
+      "JH001": 4,
+      "JH003": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/model_catalog_service.py": {
+      "JH001": 1,
+      "JH003": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/people_watch_service.py": {
+      "JH001": 5,
+      "JH003": 2
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/predictive_synthesis.py": {
+      "JH001": 2,
+      "JH003": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/proactive_agenda.py": {
+      "JH001": 3,
+      "JH003": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/runtime_bootstrap.py": {
+      "JH001": 2
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/runtime_config_helpers.py": {
+      "JH001": 4,
+      "JH003": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/runtime_embodiment_bootstrap.py": {
+      "JH001": 2
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/scheduler_service.py": {
+      "JH001": 2,
+      "JH003": 4
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/serve_launcher.py": {
+      "JH001": 4
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/session_lifecycle.py": {
+      "JH001": 1,
+      "JH003": 2
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/subagent_delegator.py": {
+      "JH001": 10,
+      "JH003": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/subagent_loop_builder.py": {
+      "JH001": 1,
+      "JH003": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/system_soak_service.py": {
+      "JH001": 8,
+      "JH003": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/tool_apple_integration.py": {
+      "JH001": 2,
+      "JH003": 1,
+      "JH008": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/tool_browser_remote.py": {
+      "JH001": 4,
+      "JH003": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/tool_dispatcher.py": {
+      "JH003": 2
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/turn_context_builder.py": {
+      "JH001": 5,
+      "JH003": 2
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/turn_model_router.py": {
+      "JH001": 1,
+      "JH003": 3
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/turn_runner.py": {
+      "JH001": 3,
+      "JH007": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/vision_camera_service.py": {
+      "JH001": 2,
+      "JH008": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/vision_inference_service.py": {
+      "JH003": 2
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/youtube_media_service.py": {
+      "JH001": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/schedule_repo.py": {
+      "JH001": 2
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/server.py": {
+      "JH007": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/session_repo.py": {
+      "JH001": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/sse_middleware.py": {
+      "JH001": 5
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/store_db.py": {
+      "JH001": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/stream.py": {
+      "JH001": 2
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/supervised_browser.py": {
+      "JH001": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/tool_workspace.py": {
+      "JH001": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/tools/__init__.py": {
+      "JH003": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/tools/tools_coding_workspace.py": {
+      "JH007": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/tools/tools_core_chat.py": {
+      "JH007": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/tools/tools_droid_vision.py": {
+      "JH007": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/tools/tools_grokbot_team.py": {
+      "JH007": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/tools/tools_media_browser.py": {
+      "JH007": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/tools/tools_memory_goals.py": {
+      "JH007": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/tools/tools_orchestration_schedule.py": {
+      "JH007": 1
+    },
+    "packages/jaeger-gateway/src/jaeger_gateway/watch_along.py": {
+      "JH001": 2
+    },
+    "packages/jaeger-hardware/src/jaeger_hardware/bust.py": {
+      "JH001": 4
+    },
+    "packages/jaeger-hardware/src/jaeger_hardware/nexus.py": {
+      "JH001": 3
+    },
+    "packages/jaeger-hardware/src/jaeger_hardware/power.py": {
+      "JH001": 2,
+      "JH003": 2
+    },
+    "packages/jaeger-hardware/src/jaeger_hardware/registry.py": {
+      "JH003": 1
+    },
+    "packages/jaeger-hardware/src/jaeger_hardware/safety.py": {
+      "JH001": 1,
+      "JH003": 3
+    },
+    "packages/jaeger-hardware/src/jaeger_hardware/safety_supervisor.py": {
+      "JH001": 4,
+      "JH003": 5
+    },
+    "packages/jaeger-hardware/src/jaeger_hardware/streamdeck_hid.py": {
+      "JH001": 12,
+      "JH003": 1,
+      "JH009": 1
+    },
+    "packages/jaeger-kokoro-tts/jaeger_kokoro_tts/bus_player.py": {
+      "JH001": 1,
+      "JH003": 1
+    },
+    "packages/jaeger-kokoro-tts/jaeger_kokoro_tts/engine.py": {
+      "JH001": 7,
+      "JH003": 8,
+      "JH009": 1
+    },
+    "packages/jaeger-kokoro-tts/jaeger_kokoro_tts/node.py": {
+      "JH001": 2,
+      "JH003": 5
+    },
+    "packages/jaeger-kokoro-tts/jaeger_kokoro_tts/persistent_player.py": {
+      "JH001": 8,
+      "JH003": 1
+    },
+    "packages/jaeger-loop/src/jaeger_loop/hooks.py": {
+      "JH001": 2,
+      "JH003": 1
+    },
+    "packages/jaeger-loop/src/jaeger_loop/interrupt.py": {
+      "JH001": 3,
+      "JH003": 1
+    },
+    "packages/jaeger-loop/src/jaeger_loop/loop.py": {
+      "JH001": 6,
+      "JH003": 8,
+      "JH007": 1,
+      "JH009": 1
+    },
+    "packages/jaeger-loop/src/jaeger_loop/primitives.py": {
+      "JH008": 1
+    },
+    "packages/jaeger-loop/src/jaeger_loop/safety.py": {
+      "JH001": 1
+    },
+    "packages/jaeger-lsp/src/jaeger_lsp/diagnostics.py": {
+      "JH001": 1
+    },
+    "packages/jaeger-macos/src/jaeger_macos/appleevents.py": {
+      "JH001": 1,
+      "JH003": 1
+    },
+    "packages/jaeger-macos/src/jaeger_macos/apps.py": {
+      "JH001": 1
+    },
+    "packages/jaeger-macos/src/jaeger_macos/calendar.py": {
+      "JH001": 2
+    },
+    "packages/jaeger-macos/src/jaeger_macos/home.py": {
+      "JH001": 3
+    },
+    "packages/jaeger-macos/src/jaeger_macos/imessage.py": {
+      "JH001": 1
+    },
+    "packages/jaeger-macos/src/jaeger_macos/reminders.py": {
+      "JH001": 2
+    },
+    "packages/jaeger-macos/src/jaeger_macos/tcc.py": {
+      "JH001": 2,
+      "JH003": 5
+    },
+    "packages/jaeger-mcp/src/jaeger_mcp/budget.py": {
+      "JH001": 2
+    },
+    "packages/jaeger-mcp/src/jaeger_mcp/client.py": {
+      "JH001": 11,
+      "JH003": 7,
+      "JH009": 1
+    },
+    "packages/jaeger-mcp/src/jaeger_mcp/oauth.py": {
+      "JH001": 7,
+      "JH003": 3,
+      "JH009": 1
+    },
+    "packages/jaeger-mcp/src/jaeger_mcp/schema_cache.py": {
+      "JH001": 2
+    },
+    "packages/jaeger-memory/src/jaeger_memory/compactor.py": {
+      "JH001": 4
+    },
+    "packages/jaeger-memory/src/jaeger_memory/context_guard.py": {
+      "JH001": 5,
+      "JH003": 1
+    },
+    "packages/jaeger-memory/src/jaeger_memory/statusbar.py": {
+      "JH001": 1
+    },
+    "packages/jaeger-memory/src/jaeger_memory/store.py": {
+      "JH004": 4
+    },
+    "packages/jaeger-memory/src/jaeger_memory/wiki.py": {
+      "JH001": 3
+    },
+    "packages/jaeger-models/src/jaeger_models/decide.py": {
+      "JH001": 5,
+      "JH003": 1,
+      "JH008": 1,
+      "JH009": 1
+    },
+    "packages/jaeger-models/src/jaeger_models/fallback_chain.py": {
+      "JH001": 1,
+      "JH003": 1
+    },
+    "packages/jaeger-models/src/jaeger_models/hwfit.py": {
+      "JH001": 1,
+      "JH003": 1
+    },
+    "packages/jaeger-models/src/jaeger_models/llama_server.py": {
+      "JH001": 4,
+      "JH003": 1
+    },
+    "packages/jaeger-models/src/jaeger_models/local_budget.py": {
+      "JH001": 2
+    },
+    "packages/jaeger-models/src/jaeger_models/local_engine.py": {
+      "JH001": 5
+    },
+    "packages/jaeger-models/src/jaeger_models/model_risk.py": {
+      "JH003": 2
+    },
+    "packages/jaeger-models/src/jaeger_models/provider_config.py": {
+      "JH001": 4
+    },
+    "packages/jaeger-models/src/jaeger_models/provider_telemetry.py": {
+      "JH001": 6,
+      "JH003": 4
+    },
+    "packages/jaeger-models/src/jaeger_models/providers.py": {
+      "JH001": 10,
+      "JH003": 5,
+      "JH008": 1,
+      "JH009": 1
+    },
+    "packages/jaeger-models/src/jaeger_models/roundtable.py": {
+      "JH003": 2
+    },
+    "packages/jaeger-models/src/jaeger_models/router.py": {
+      "JH001": 1,
+      "JH003": 2
+    },
+    "packages/jaeger-orchestration/src/jaeger_orchestration/assignment_runtime.py": {
+      "JH001": 3,
+      "JH008": 1,
+      "JH009": 1
+    },
+    "packages/jaeger-orchestration/src/jaeger_orchestration/deep_research.py": {
+      "JH001": 6,
+      "JH003": 1
+    },
+    "packages/jaeger-orchestration/src/jaeger_orchestration/dry_run.py": {
+      "JH003": 1
+    },
+    "packages/jaeger-orchestration/src/jaeger_orchestration/governor.py": {
+      "JH001": 5,
+      "JH008": 1
+    },
+    "packages/jaeger-orchestration/src/jaeger_orchestration/orchestrator.py": {
+      "JH001": 3,
+      "JH003": 1
+    },
+    "packages/jaeger-orchestration/src/jaeger_orchestration/pregel.py": {
+      "JH008": 1
+    },
+    "packages/jaeger-orchestration/src/jaeger_orchestration/roster.py": {
+      "JH001": 1
+    },
+    "packages/jaeger-orchestration/src/jaeger_orchestration/sysmon.py": {
+      "JH001": 7,
+      "JH003": 1
+    },
+    "packages/jaeger-orchestration/src/jaeger_orchestration/task_board.py": {
+      "JH001": 10,
+      "JH008": 1,
+      "JH009": 1
+    },
+    "packages/jaeger-orchestration/src/jaeger_orchestration/workflow.py": {
+      "JH003": 1
+    },
+    "packages/jaeger-protocols/src/jaeger_protocols/hive.py": {
+      "JH001": 3
+    },
+    "packages/jaeger-realtime/src/jaeger_realtime/speech_prep.py": {
+      "JH001": 1
+    },
+    "packages/jaeger-reliability/src/jaeger_reliability/engine.py": {
+      "JH001": 2,
+      "JH003": 1
+    },
+    "packages/jaeger-reliability/src/jaeger_reliability/errors.py": {
+      "JH001": 1
+    },
+    "packages/jaeger-reliability/src/jaeger_reliability/hermes_schema_sanitizer.py": {
+      "JH008": 1
+    },
+    "packages/jaeger-reliability/src/jaeger_reliability/tool_repair.py": {
+      "JH001": 4,
+      "JH008": 1
+    },
+    "packages/jaeger-rooms/src/jaeger_rooms/store.py": {
+      "JH003": 2
+    },
+    "packages/jaeger-satellite/src/jaeger_satellite/protocol.py": {
+      "JH001": 2
+    },
+    "packages/jaeger-skills/src/jaeger_skills/merge.py": {
+      "JH001": 1
+    },
+    "packages/jaeger-skills/src/jaeger_skills/skill_linter.py": {
+      "JH001": 1
+    },
+    "packages/jaeger-skills/src/jaeger_skills/skills_ast_audit.py": {
+      "JH001": 2
+    },
+    "packages/jaeger-skills/src/jaeger_skills/skills_guard.py": {
+      "JH001": 4,
+      "JH008": 1,
+      "JH009": 1
+    },
+    "packages/jaeger-skills/src/jaeger_skills/skills_guard_credentials.py": {
+      "JH001": 1
+    },
+    "packages/jaeger-skills/src/jaeger_skills/workspace.py": {
+      "JH001": 1
+    },
+    "packages/jaeger-tools/src/jaeger_tools/aider_search_replace.py": {
+      "JH001": 4
+    },
+    "packages/jaeger-tools/src/jaeger_tools/arg_coercion.py": {
+      "JH001": 1
+    },
+    "packages/jaeger-tools/src/jaeger_tools/browser_guard.py": {
+      "JH001": 2
+    },
+    "packages/jaeger-tools/src/jaeger_tools/builtins.py": {
+      "JH001": 4,
+      "JH003": 3,
+      "JH007": 1,
+      "JH009": 1
+    },
+    "packages/jaeger-tools/src/jaeger_tools/diagnostics.py": {
+      "JH001": 7,
+      "JH008": 1
+    },
+    "packages/jaeger-tools/src/jaeger_tools/evidence.py": {
+      "JH001": 1
+    },
+    "packages/jaeger-tools/src/jaeger_tools/mentions.py": {
+      "JH001": 1
+    },
+    "packages/jaeger-tools/src/jaeger_tools/pty_manager.py": {
+      "JH001": 5
+    },
+    "packages/jaeger-tools/src/jaeger_tools/registry.py": {
+      "JH003": 3
+    },
+    "packages/jaeger-tools/src/jaeger_tools/remote_exec.py": {
+      "JH001": 4,
+      "JH008": 1,
+      "JH009": 1
+    },
+    "packages/jaeger-tools/src/jaeger_tools/tool_registry.py": {
+      "JH003": 1
+    },
+    "packages/jaeger-tools/src/jaeger_tools/tool_schema.py": {
+      "JH001": 1
+    },
+    "packages/jaeger-tools/src/jaeger_tools/web_search.py": {
+      "JH001": 5,
+      "JH003": 1
+    },
+    "packages/jaeger-vision/src/jaeger_vision/camera_hub.py": {
+      "JH003": 2
+    },
+    "packages/jaeger-vision/src/jaeger_vision/live.py": {
+      "JH001": 12,
+      "JH003": 9
+    },
+    "packages/jaeger-vision/src/jaeger_vision/sentry.py": {
+      "JH001": 2
+    },
+    "packages/jaeger-wake/src/jaeger_wake/engine.py": {
+      "JH001": 2,
+      "JH003": 4
+    },
+    "packages/jaeger-whisper-stt/jaeger_whisper_stt/cli.py": {
+      "JH001": 1,
+      "JH003": 2
+    },
+    "packages/jaeger-whisper-stt/jaeger_whisper_stt/engine/_base.py": {
+      "JH001": 4,
+      "JH003": 2
+    },
+    "packages/jaeger-whisper-stt/jaeger_whisper_stt/engine/bench.py": {
+      "JH003": 1
+    },
+    "packages/jaeger-whisper-stt/jaeger_whisper_stt/engine/continuous/pipeline.py": {
+      "JH001": 3,
+      "JH003": 2
+    },
+    "packages/jaeger-whisper-stt/jaeger_whisper_stt/engine/phrase_word/pipeline.py": {
+      "JH001": 1
+    },
+    "packages/jaeger-whisper-stt/jaeger_whisper_stt/engine/two_pass/pipeline.py": {
+      "JH001": 3,
+      "JH003": 3
+    },
+    "packages/jaeger-whisper-stt/jaeger_whisper_stt/engine/window/pipeline.py": {
+      "JH001": 4,
+      "JH003": 2
+    },
+    "packages/jaeger-whisper-stt/jaeger_whisper_stt/hearing.py": {
+      "JH001": 1
+    },
+    "packages/jaeger-whisper-stt/jaeger_whisper_stt/node.py": {
+      "JH001": 8,
+      "JH003": 2
+    },
+    "packages/jaeger-whisper-stt/jaeger_whisper_stt/offline.py": {
+      "JH001": 1,
+      "JH004": 1,
+      "JH008": 1
+    },
+    "packages/jaeger-youtube/src/jaeger_youtube/browse.py": {
+      "JH003": 1
+    },
+    "packages/jaeger-youtube/src/jaeger_youtube/data_api.py": {
+      "JH001": 2
+    },
+    "packages/jaeger-youtube/src/jaeger_youtube/feed.py": {
+      "JH001": 2,
+      "JH003": 2,
+      "JH008": 1
+    },
+    "packages/jaeger-youtube/src/jaeger_youtube/research.py": {
+      "JH001": 2,
+      "JH003": 3
+    }
+  },
+  "schema_version": 1,
+  "targets": {
+    "MAX_FILE_LINES": 800,
+    "MAX_FUNC_LINES": 250,
+    "MAX_NESTING_DEPTH": 6
+  }
+}

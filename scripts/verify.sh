@@ -13,9 +13,15 @@ RAW_TARGET="${1:-all}"
 TARGET="${RAW_TARGET#--}"
 
 run_evals() {
-  echo "=== [EVALS & FITNESS] Behavioral Consistency (60 cases) + Architecture Fitness + Layering + Hygiene ==="
+  echo "=== [EVALS & FITNESS] Behavioral Consistency (60 cases) + Architecture Fitness + Stage 0 Gates + Layering + Hygiene ==="
+  "${VENV_PY}" -B "${REPO_ROOT}/scripts/check_health.py"
+  "${VENV_PY}" -B "${REPO_ROOT}/scripts/gen_gateway_contracts.py" --check
+  "${VENV_PY}" -B "${REPO_ROOT}/scripts/prompt_surface.py" check
   "${VENV_PY}" -B -m pytest -q --no-header -p no:cacheprovider \
     packages/jaeger-evals/tests \
+    packages/jaeger-gateway/tests/test_contract_codegen.py \
+    dev/tests/test_code_health_ratchet.py \
+    dev/tests/test_prompt_surface.py \
     dev/tests/test_architecture_fitness.py \
     dev/tests/test_package_layering.py \
     dev/tests/test_personal_data_hygiene.py \

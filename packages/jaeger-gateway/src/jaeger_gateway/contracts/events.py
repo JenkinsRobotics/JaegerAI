@@ -1,0 +1,135 @@
+"""Canonical monotonic generation-fenced gateway events (`jaeger-gateway-v1`)."""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import Field
+
+from .base import JsonValue, Payload, WireEnum
+from .registry import gateway_event
+from .server_requests import PendingPromptEntry
+
+
+class ExecutionState(WireEnum):
+    IDLE = "idle"
+    RUNNING = "running"
+    WAITING_APPROVAL = "waiting_approval"
+    RECOVERING = "recovering"
+    ERROR = "error"
+
+
+class GatewayReadyPayload(Payload):
+    protocol: Literal["jaeger-gateway-v1"] = "jaeger-gateway-v1"
+    instance_id: str
+    authority_epoch: int
+    gateway_version: str
+    capabilities: list[str] = Field(default_factory=list)
+
+
+class MessageDeltaPayload(Payload):
+    session_id: str
+    request_id: str
+    execution_generation: int
+    delta: str
+    channel: Literal["answer", "reasoning"] = "answer"
+
+
+class MessageCompletePayload(Payload):
+    session_id: str
+    request_id: str
+    execution_generation: int
+    message_id: int | None = None
+    content: str
+    verdict: str = "complete"
+    error: str | None = None
+
+
+class ToolStartPayload(Payload):
+    session_id: str
+    request_id: str
+    execution_generation: int
+    call_id: str
+    tool_name: str
+    step: int = 0
+    summary: str = ""
+    arguments: dict[str, JsonValue] = Field(default_factory=dict)
+
+
+class ToolCompletePayload(Payload):
+    session_id: str
+    request_id: str
+    execution_generation: int
+    call_id: str
+    tool_name: str
+    step: int = 0
+    ok: bool = True
+    output_preview: str = ""
+    error: str | None = None
+    duration_ms: int = 0
+
+
+class TurnStatePayload(Payload):
+    session_id: str
+    request_id: str | None = None
+    execution_generation: int
+    state: ExecutionState
+    phase: str = ""
+    queued_count: int = 0
+
+
+class TurnRecoveryWaitPayload(Payload):
+    session_id: str
+    request_id: str
+    execution_generation: int
+    cycle: int
+    total_cycles: int
+    wait_seconds: float
+    reason: str
+    notice: str
+
+
+class RequestOpenPayload(Payload):
+    prompt: PendingPromptEntry
+
+
+class RequestCancelPayload(Payload):
+    session_id: str
+    prompt_id: str
+    execution_generation: int
+    reason: str = "cancelled"
+
+
+class SessionUpdatedPayload(Payload):
+    session_id: str
+    revision: int
+    title: str | None = None
+    model: str | None = None
+    archived: bool | None = None
+    execution_state: ExecutionState | None = None
+
+
+gateway_event("gateway.ready", payload=GatewayReadyPayload, doc="Initial handshake announcement upon WebSocket upgrade.")
+gateway_event("message.delta", payload=MessageDeltaPayload, doc="Prefix-stable incremental assistant text or reasoning chunk.")
+gateway_event("message.complete", payload=MessageCompletePayload, doc="Terminal assistant turn payload sealing the streamed message.")
+gateway_event("tool.start", payload=ToolStartPayload, doc="Notification that an agent tool invocation has started.")
+gateway_event("tool.complete", payload=ToolCompletePayload, doc="Notification that an agent tool invocation has finished.")
+gateway_event("turn.state", payload=TurnStatePayload, doc="Authoritative session execution state transition.")
+gateway_event("turn.recovery_wait", payload=TurnRecoveryWaitPayload, doc="Visible transient provider backoff countdown.")
+gateway_event("request.open", payload=RequestOpenPayload, doc="A new interactive approval or clarification prompt is open.")
+gateway_event("request.cancel", payload=RequestCancelPayload, doc="An open interactive prompt was resolved, timed out, or cancelled.")
+gateway_event("session.updated", payload=SessionUpdatedPayload, doc="Session metadata or revision changed on the authority.")
+
+__all__ = [
+    "ExecutionState",
+    "GatewayReadyPayload",
+    "MessageCompletePayload",
+    "MessageDeltaPayload",
+    "RequestCancelPayload",
+    "RequestOpenPayload",
+    "SessionUpdatedPayload",
+    "ToolCompletePayload",
+    "ToolStartPayload",
+    "TurnRecoveryWaitPayload",
+    "TurnStatePayload",
+]

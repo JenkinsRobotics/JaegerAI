@@ -1,0 +1,178 @@
+{
+  "core_chat_tools": [
+    "memory_forget",
+    "memory_list",
+    "memory_recall",
+    "memory_remember",
+    "self_health",
+    "tool_call",
+    "tool_describe",
+    "tool_search",
+    "web_fetch",
+    "web_search"
+  ],
+  "domain_toolsets": [
+    {
+      "description": "HomeKit / HomeClaw smart lighting, scenes, rooms, and desk lamp control",
+      "exact_tools": [
+        "desk_light",
+        "home_control",
+        "homekit_set",
+        "homekit_list",
+        "homekit_rooms"
+      ],
+      "name": "home_control",
+      "prefixes": [
+        "homekit_",
+        "home_",
+        "mcp_homeclaw"
+      ]
+    },
+    {
+      "description": "Live camera vision, 2-axis PTZ gimbal control, gestures, people recognition & standby",
+      "exact_tools": [
+        "droid_look",
+        "droid_act",
+        "identify_room_people",
+        "remember_person",
+        "live_vision_start",
+        "live_vision_stop",
+        "live_vision_status",
+        "avatar_perform",
+        "switch_character",
+        "save_operator_calibration"
+      ],
+      "name": "droid_vision",
+      "prefixes": [
+        "droid_",
+        "live_vision_",
+        "jp01_"
+      ]
+    },
+    {
+      "description": "Mac audio speaker routing, Safari/browser URL opening, YouTube playback & inline chat media",
+      "exact_tools": [
+        "audio_output",
+        "open_in_browser",
+        "send_chat_media",
+        "watch_along_recall",
+        "web_search",
+        "youtube_latest_playlist_video",
+        "youtube_watch_video",
+        "youtube_analyze_video"
+      ],
+      "name": "media_browser",
+      "prefixes": [
+        "youtube_",
+        "watch_along_"
+      ]
+    },
+    {
+      "description": "Native macOS Apple Mail, Calendar, Reminders, Notes, Messages, Contacts, Photos, Music & Shortcuts",
+      "exact_tools": [
+        "apple_mail",
+        "apple_calendar",
+        "apple_reminders",
+        "apple_notes",
+        "apple_messages",
+        "apple_contacts",
+        "apple_photos",
+        "apple_music",
+        "apple_shortcuts"
+      ],
+      "name": "apple_pim",
+      "prefixes": [
+        "apple_",
+        "macos_"
+      ]
+    },
+    {
+      "description": "Workspace files, code editing, tests, shell execution, git, and FTS workspace search/indexing",
+      "exact_tools": [
+        "read_file",
+        "write_file",
+        "edit_file",
+        "apply_patch",
+        "search_files",
+        "glob",
+        "shell",
+        "execute_code",
+        "index_workspace",
+        "search_workspace",
+        "code_diagnostics",
+        "git_worktree",
+        "acp_delegate",
+        "acp_agents_list"
+      ],
+      "name": "coding_workspace",
+      "prefixes": [
+        "git_",
+        "lsp_",
+        "acp_"
+      ]
+    },
+    {
+      "description": "Tailscale peers, SSH remote host discovery/connection, NAS/server storage, and remote command execution",
+      "exact_tools": [
+        "remote_hosts",
+        "remote_discover",
+        "remote_connect",
+        "remote_exec",
+        "tailscale_peers",
+        "tailscale_connect"
+      ],
+      "name": "remote_nodes",
+      "prefixes": [
+        "remote_",
+        "tailscale_"
+      ]
+    },
+    {
+      "description": "Persistent goals, work plans, scheduled jobs, stateful bot routines, follow-ups, live pages, Focus threads, and delegation",
+      "exact_tools": [
+        "persistent_goals",
+        "propose_work_plan",
+        "propose_scheduled_job",
+        "list_scheduled_jobs",
+        "manage_scheduled_job",
+        "save_routine",
+        "list_routines",
+        "run_routine_now",
+        "save_progress",
+        "read_progress",
+        "follow_up",
+        "upsert_live_page",
+        "list_live_pages",
+        "delegate_task",
+        "session_search",
+        "session_list",
+        "session_delete",
+        "session_reset",
+        "gateway_restart"
+      ],
+      "name": "memory_goals_schedule",
+      "prefixes": [
+        "session_",
+        "goal_"
+      ]
+    },
+    {
+      "description": "Lightweight always-available core memory, web search, self-health & overflow tool_search",
+      "exact_tools": [
+        "self_health",
+        "memory_recall",
+        "memory_remember",
+        "memory_list",
+        "memory_forget",
+        "web_search",
+        "web_fetch",
+        "tool_search",
+        "tool_describe",
+        "tool_call"
+      ],
+      "name": "core_chat",
+      "prefixes": []
+    }
+  ],
+  "schema_version": 1
+}
