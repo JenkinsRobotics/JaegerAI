@@ -310,11 +310,29 @@ def _coerce_value(val: Any, prop_schema: Mapping[str, Any], depth: int = 0) -> A
     return val
 
 
+_WRAPPER_ARG_KEYS = frozenset({"arguments", "parameters", "params", "input", "kwargs"})
+
+
 def repair_arguments(tool_name: str, raw_args: Any, schema: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    """Deterministically repair malformed JSON/fences/literals and coerce types to schema."""
+    """Deterministically repair malformed JSON/fences/literals, unwrap nested containers, and coerce types."""
     args = _parse_loose_mapping(raw_args)
     props = (schema or {}).get("properties")
     if isinstance(props, Mapping):
+        for _ in range(2):
+            if len(args) != 1:
+                break
+            only_key, only_val = next(iter(args.items()))
+            if only_key not in _WRAPPER_ARG_KEYS or only_key in props:
+                break
+            if isinstance(only_val, Mapping):
+                args = dict(only_val)
+            elif isinstance(only_val, str) and only_val.strip():
+                try:
+                    args = _parse_loose_mapping(only_val)
+                except ValueError:
+                    break
+            else:
+                break
         for key, prop_schema in props.items():
             if key in args and isinstance(prop_schema, Mapping):
                 args[key] = _coerce_value(args[key], prop_schema)

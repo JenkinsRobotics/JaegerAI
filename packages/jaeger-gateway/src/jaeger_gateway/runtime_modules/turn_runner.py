@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import time
 import uuid
 from typing import Any, Mapping
@@ -37,6 +38,17 @@ from .awareness_onboarding_service import awareness_brief
 from .character_catalog_service import resolve_run_character_and_agent
 from .execution_mode_service import get_effective_session_mode
 from .memory_wiki_service import memory_snapshot_block
+try:
+    from ..auth.guest_profile import filter_guest_tools, guest_system_prompt_addendum, is_guest_session
+except ImportError:
+    def is_guest_session(_session_id: str | None) -> bool:
+        return False
+
+    def filter_guest_tools(names: Any) -> list[str]:
+        return list(names)
+
+    def guest_system_prompt_addendum() -> str:
+        return ""
 from .tool_dispatcher import tools_for_workspace, workspace_for_session
 from .turn_context_builder import (
     authorized_mode_prompt_note,
@@ -48,6 +60,27 @@ from .turn_context_builder import (
 )
 from .turn_model_router import record_turn_telemetry, resolve_turn_model
 from .vision_inference_service import describe_images
+
+
+_VISUAL_PROMPT_RE = re.compile(
+    r"\b(?:diagram|flowchart|mermaid|architecture|how\s+does\s+.*work|where\s+does\s+.*break|"
+    r"compare|comparison|table|chart|benchmark|visuali[sz]e|pipeline\s+flow)\b",
+    re.IGNORECASE,
+)
+
+
+def _configured_remote_aliases(rt: Any) -> tuple[str, ...]:
+    try:
+        hosts_fn = getattr(getattr(rt, "remote_hosts", None), "list_public", None)
+        if not callable(hosts_fn):
+            return ()
+        return tuple(
+            str(h.get("alias") or "").strip()
+            for h in hosts_fn()
+            if isinstance(h, Mapping) and h.get("enabled", True) and str(h.get("alias") or "").strip()
+        )
+    except Exception:  # noqa: BLE001
+        return ()
 
 
 class _ScopedToolsetRouter:
@@ -259,13 +292,14 @@ def execute_turn(
         turn_workspace = workspace_for_session(rt, session_id)
         turn_tools = tools_for_workspace(rt, turn_workspace)
         effective_prompt, _expanded_mentions = expand_file_mentions(effective_prompt, turn_workspace)
-        project_context_block = compile_project_context_block(turn_workspace)
         session_mode = get_effective_session_mode(rt, session_id)
         available_tool_names = [
             str(t.get("name") or "")
             for t in (turn_tools.list_tools() or ())
             if isinstance(t, Mapping) and t.get("name")
         ]
+        if is_guest_session(session_id):
+            available_tool_names = filter_guest_tools(available_tool_names)
         is_local_owner_chat = session_id == MAIN_CHAT_SESSION_ID and bool(
             OWNER_SCHEDULE_PROPOSAL_ALLOWED.get() or intake.get("owner_local", False)
         )
@@ -274,21 +308,32 @@ def execute_turn(
             if (not client_restricted and is_local_owner_chat and "propose_work_plan" in available_tool_names and _proactive_initiative_enabled(rt))
             else ()
         )
-        turn_toolset_router: Any = _ScopedToolsetRouter(DomainToolsetRouter(), promoted=promoted_tools) if promoted_tools else DomainToolsetRouter()
+        remote_aliases = _configured_remote_aliases(rt)
+        base_router = DomainToolsetRouter(
+            extra_domain_keywords={"remote_nodes": remote_aliases} if remote_aliases else None
+        )
+        turn_toolset_router: Any = _ScopedToolsetRouter(base_router, promoted=promoted_tools) if promoted_tools else base_router
         turn_tool_plan = turn_toolset_router.select(
             effective_prompt,
             available_tools=available_tool_names,
             max_active=24,
         )
+        # Only load repo AGENTS.md / project instructions on coding/workspace turns (saves ~1,800 chars on personal chat)
+        project_context_block = (
+            compile_project_context_block(turn_workspace)
+            if "coding_workspace" in turn_tool_plan.domains
+            else ""
+        )
         domain_guidance_block = compose_domain_prompt(
             turn_tool_plan.domains,
             active_tools=turn_tool_plan.active_tools,
         )
+        include_visuals_guide = bool(_VISUAL_PROMPT_RE.search(effective_prompt or ""))
         static_rules = (
             "\n"
             + compose_core_prompt()
             + (("\n" + domain_guidance_block) if domain_guidance_block else "")
-            + INLINE_VISUALS_PROMPT_GUIDE
+            + (INLINE_VISUALS_PROMPT_GUIDE if include_visuals_guide else "")
         )
         capability_tail = compose_capability_tail(build_capability_truth(rt))
         landmarks_summary = rt.room_landmarks.summarize_room() if hasattr(rt, "room_landmarks") else ""
@@ -334,6 +379,7 @@ def execute_turn(
             workspace=turn_workspace,
             system_prompt=(
                 layered_identity_prompt
+                + (guest_system_prompt_addendum() if is_guest_session(session_id) else "")
                 + ("\nOwner conversation instructions:\n" + client_controls.system_prompt if client_controls.system_prompt else "")
                 + {"low": "\nReasoning effort: low. Use a direct approach to the task.",
                    "medium": "",

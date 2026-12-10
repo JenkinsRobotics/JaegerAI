@@ -19,6 +19,30 @@ from jaeger_contracts import ModelPort, ModelProfile
 
 from .catalog import ModelCatalog
 from .decide import DecisionRouter, RouteDecision
+from .fallback_chain import FallbackReason, SharedProviderRestRegistry, classify_provider_error
+
+
+def _provider_rest_key(model: ModelPort) -> str:
+    """Derive a stable provider cooldown key for SharedProviderRestRegistry."""
+    raw_id = str(getattr(model, "model_id", "") or getattr(model, "name", "") or "").strip().lower()
+    raw_name = str(getattr(model, "name", "") or "").strip().lower()
+    if raw_id.endswith((":cloud", "-cloud")) or raw_name.endswith((":cloud", "-cloud")):
+        return "ollama_cloud"
+    for pref in ("ollama_cloud:", "gemini:", "google:", "anthropic:", "openai:", "openrouter:", "xai:", "deepseek:"):
+        if raw_id.startswith(pref) or raw_name.startswith(pref):
+            key = pref.rstrip(":")
+            return "gemini" if key == "google" else key
+    if raw_id.startswith("gemini-") or ":gemini-" in raw_name:
+        return "gemini"
+    if raw_id.startswith("claude-") or ":claude-" in raw_name:
+        return "anthropic"
+    if raw_id.startswith(("gpt-", "o1-", "o3-", "o4-")):
+        return "openai"
+    if raw_name.startswith("ollama:"):
+        return "ollama"
+    if "/" in raw_id:
+        return "openrouter"
+    return raw_name.split(":", 1)[0] or "default"
 
 
 class ReplayModel:
@@ -149,6 +173,7 @@ class StickyFallbackModel:
     sticky: bool = True
     prepare_request: Callable[[ModelPort, Sequence[Mapping[str, Any]], dict[str, Any]], tuple[Sequence[Mapping[str, Any]], dict[str, Any]]] | None = None
     classify_failure: Callable[[Exception], str] | None = None
+    rests: SharedProviderRestRegistry | None = None
     _pinned: ModelPort | None = field(default=None, init=False, repr=False)
     last_attempts: list[ModelRequestAttempt] = field(default_factory=list, init=False, repr=False)
 
@@ -182,12 +207,20 @@ class StickyFallbackModel:
         for m in (self.primary, *self.fallbacks):
             if m not in candidates:
                 candidates.append(m)
+        if self.rests is not None and len(candidates) > 1:
+            ready = [m for m in candidates if self.rests.is_resting(_provider_rest_key(m)) is None]
+            if ready:
+                resting = [m for m in candidates if m not in ready]
+                candidates = [*ready, *resting]
 
         last_exc: Exception | None = None
         for idx, model in enumerate(candidates):
+            pkey = _provider_rest_key(model)
             try:
                 res = self._invoke(model, messages, kwargs)
                 self.last_attempts.append(ModelRequestAttempt(model_name=model.name, ok=True))
+                if self.rests is not None:
+                    self.rests.clear_rest(pkey)
                 if self.sticky and model is not self.primary:
                     self._pinned = model
                 return res
@@ -198,6 +231,10 @@ class StickyFallbackModel:
                     ModelRequestAttempt(model_name=model.name, ok=False, error_type=type(exc).__name__,
                                         error=str(exc)[:240], error_category=category)
                 )
+                if self.rests is not None:
+                    reason = classify_provider_error(str(exc))
+                    if reason != FallbackReason.NO_FALLBACK:
+                        self.rests.mark_resting(pkey, reason)
                 if category == "fatal":
                     raise
                 msg = str(exc).lower()
@@ -275,12 +312,14 @@ class JevRoutedModel:
         router: DecisionRouter,
         default_target: str = "local",
         resource_policy: Any = None,
+        rests: SharedProviderRestRegistry | None = None,
     ) -> None:
         self.local_model = local_model
         self.cloud_model = cloud_model
         self.router = router
         self._default_target = "cloud" if default_target == "cloud" else "local"
         self._resource_policy = resource_policy
+        self.rests = rests
         self.last_decision: RouteDecision | None = None
         self.last_governance: dict[str, Any] | None = None
         self.last_attempts: list[ModelRequestAttempt] = []
@@ -450,8 +489,13 @@ class JevRoutedModel:
         )
 
         candidates = [chosen, backup] if allow_backup else [chosen]
+        if self.rests is not None and len(candidates) > 1:
+            ready = [m for m in candidates if self.rests.is_resting(_provider_rest_key(m)) is None]
+            if ready:
+                candidates = [*ready, *[m for m in candidates if m not in ready]]
         last_exc: Exception | None = None
         for model in candidates:
+            pkey = _provider_rest_key(model)
             try:
                 call_kwargs = dict(kwargs)
                 # When JEV picks the lightweight local model for a quick non-sensitive response,
@@ -495,9 +539,15 @@ class JevRoutedModel:
                     call_kwargs["think"] = False
                 res = model.complete(messages, **call_kwargs)
                 self.last_attempts.append(ModelRequestAttempt(model_name=model.name, ok=True))
+                if self.rests is not None:
+                    self.rests.clear_rest(pkey)
                 return res
             except Exception as exc:  # noqa: BLE001
                 last_exc = exc
+                if self.rests is not None:
+                    reason = classify_provider_error(str(exc))
+                    if reason != FallbackReason.NO_FALLBACK:
+                        self.rests.mark_resting(pkey, reason)
                 self.last_attempts.append(
                     ModelRequestAttempt(
                         model_name=model.name,

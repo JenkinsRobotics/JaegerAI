@@ -52,6 +52,7 @@ from .execution_mode_service import (
     set_session_mode,
 )
 from .health_restart_service import gateway_restart, self_health
+from .instance_lock import GatewayInstanceLock, resolve_effective_state_dir
 from .grokbot_rooms_service import export_team_pack_markdown, import_team_pack_markdown, post_room_message
 from .grokbot_team_service import run_routine_now, send_async_bot_message, trigger_routine_webhook
 from .mcp_registry_service import (
@@ -340,81 +341,94 @@ async def run_serve_modular_gateway(
         raise ValueError("Jaeger Core must listen on loopback. Use a local browser.")
     allow_lan_env = not portable_core and _env_truthy("JAEGER_ALLOW_LAN_ACCESS", False)
 
-    runtime = ModularGatewayRuntime(
-        state_dir=state_dir, workspace=workspace, static_ui_dir=static_ui_dir, portable_core=portable_core,
-    )
-    if not portable_core:
-        try:
-            runtime.sysmon.start()
-        except Exception:  # noqa: BLE001
-            pass
-        if runtime.routing.load().routing_mode == "jev":
-            def _warm_jev() -> None:
-                try:
-                    gguf = discover_jev_gguf(runtime.state_dir)
-                    if gguf is not None and llamacpp_available():
-                        get_cached_llamacpp_scorer(gguf)
-                except Exception:  # noqa: BLE001
-                    pass
-            threading.Thread(target=_warm_jev, name="jaeger-jev-warm", daemon=True).start()
-        try:
-            runtime.droid.refresh_devices()
-            runtime.droid.reflex.start()
-        except Exception:  # noqa: BLE001
-            pass
+    effective_state_dir = resolve_effective_state_dir(state_dir, portable_core=portable_core)
+    lock_wait_raw = os.environ.get("JAEGER_LOCK_WAIT_S", "").strip()
+    lock_wait_s = float(lock_wait_raw) if lock_wait_raw else 1.5
+    instance_lock = GatewayInstanceLock(effective_state_dir, port=gw_port)
+    instance_lock.acquire(wait_s=lock_wait_s)
 
-    api_allow_private = (
-        runtime.auth.allow_private_network_unauthenticated
-        or allow_lan_env
-        or not GatewayAuthPolicy._is_loopback(gw_host)
-    )
-    api_auth = (
-        replace(runtime.auth, allow_private_network_unauthenticated=True)
-        if api_allow_private and not runtime.auth.allow_private_network_unauthenticated
-        else runtime.auth
-    )
-
-    ui_allow_private = (
-        runtime.auth.allow_private_network_unauthenticated
-        or allow_lan_env
-        or ui_host in ("0.0.0.0", "::")
-        or not GatewayAuthPolicy._is_loopback(ui_host)
-    )
-    ui_auth = (
-        replace(runtime.auth, allow_private_network_unauthenticated=True)
-        if ui_allow_private and not runtime.auth.allow_private_network_unauthenticated
-        else runtime.auth
-    )
-
-    api_app = runtime.build_app(serve_ui=False, auth=api_auth)
-    ui_app = runtime.build_app(serve_ui=True, auth=ui_auth)
-
-    api_runner = rt_web.AppRunner(api_app)
-    ui_runner = rt_web.AppRunner(ui_app)
-    await api_runner.setup()
-    await ui_runner.setup()
-
-    api_site = rt_web.TCPSite(api_runner, gw_host, gw_port)
-    ui_site = rt_web.TCPSite(ui_runner, ui_host, ui_port)
-    await api_site.start()
-    await ui_site.start()
-
-    gw_host_fmt = f"[{gw_host}]" if ":" in gw_host and not gw_host.startswith("[") else gw_host
-    ui_host_fmt = f"[{ui_host}]" if ":" in ui_host and not ui_host.startswith("[") else ui_host
-    print(f"[jaeger-gateway] Modular API listening on http://{gw_host_fmt}:{gw_port}", flush=True)
-    print(f"[jaeger-gateway] Modular WebUI listening on http://{ui_host_fmt}:{ui_port}", flush=True)
-
-    stop_event = rt_asyncio.Event()
-    loop = rt_asyncio.get_running_loop()
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        try:
-            loop.add_signal_handler(sig, stop_event.set)
-        except NotImplementedError:
-            pass
-
+    runtime: Any = None
+    api_runner: Any = None
+    ui_runner: Any = None
     try:
+        runtime = ModularGatewayRuntime(
+            state_dir=state_dir, workspace=workspace, static_ui_dir=static_ui_dir, portable_core=portable_core,
+        )
+        if not portable_core:
+            try:
+                runtime.sysmon.start()
+            except Exception:  # noqa: BLE001
+                pass
+            if runtime.routing.load().routing_mode == "jev":
+                def _warm_jev() -> None:
+                    try:
+                        gguf = discover_jev_gguf(runtime.state_dir)
+                        if gguf is not None and llamacpp_available():
+                            get_cached_llamacpp_scorer(gguf)
+                    except Exception:  # noqa: BLE001
+                        pass
+                threading.Thread(target=_warm_jev, name="jaeger-jev-warm", daemon=True).start()
+            try:
+                runtime.droid.refresh_devices()
+                runtime.droid.reflex.start()
+            except Exception:  # noqa: BLE001
+                pass
+
+        api_allow_private = (
+            runtime.auth.allow_private_network_unauthenticated
+            or allow_lan_env
+            or not GatewayAuthPolicy._is_loopback(gw_host)
+        )
+        api_auth = (
+            replace(runtime.auth, allow_private_network_unauthenticated=True)
+            if api_allow_private and not runtime.auth.allow_private_network_unauthenticated
+            else runtime.auth
+        )
+
+        ui_allow_private = (
+            runtime.auth.allow_private_network_unauthenticated
+            or allow_lan_env
+            or ui_host in ("0.0.0.0", "::")
+            or not GatewayAuthPolicy._is_loopback(ui_host)
+        )
+        ui_auth = (
+            replace(runtime.auth, allow_private_network_unauthenticated=True)
+            if ui_allow_private and not runtime.auth.allow_private_network_unauthenticated
+            else runtime.auth
+        )
+
+        api_app = runtime.build_app(serve_ui=False, auth=api_auth)
+        ui_app = runtime.build_app(serve_ui=True, auth=ui_auth)
+
+        api_runner = rt_web.AppRunner(api_app)
+        ui_runner = rt_web.AppRunner(ui_app)
+        await api_runner.setup()
+        await ui_runner.setup()
+
+        api_site = rt_web.TCPSite(api_runner, gw_host, gw_port)
+        ui_site = rt_web.TCPSite(ui_runner, ui_host, ui_port)
+        await api_site.start()
+        await ui_site.start()
+
+        gw_host_fmt = f"[{gw_host}]" if ":" in gw_host and not gw_host.startswith("[") else gw_host
+        ui_host_fmt = f"[{ui_host}]" if ":" in ui_host and not ui_host.startswith("[") else ui_host
+        print(f"[jaeger-gateway] Modular API listening on http://{gw_host_fmt}:{gw_port}", flush=True)
+        print(f"[jaeger-gateway] Modular WebUI listening on http://{ui_host_fmt}:{ui_port}", flush=True)
+
+        stop_event = rt_asyncio.Event()
+        loop = rt_asyncio.get_running_loop()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            try:
+                loop.add_signal_handler(sig, stop_event.set)
+            except NotImplementedError:
+                pass
+
         await stop_event.wait()
     finally:
-        runtime.close()
-        await ui_runner.cleanup()
-        await api_runner.cleanup()
+        if runtime is not None:
+            runtime.close()
+        if ui_runner is not None:
+            await ui_runner.cleanup()
+        if api_runner is not None:
+            await api_runner.cleanup()
+        instance_lock.release()

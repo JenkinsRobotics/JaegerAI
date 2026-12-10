@@ -17,9 +17,10 @@ def test_main_model_history_is_session_scoped_and_paged(tmp_path):
         runtime.model = ReplayModel([{"content": "ok"}])
         _, future = runtime.coordinator.submit(session, "next task")
         assert future.result(timeout=15)["content"] == "ok"
-        contents = [row["content"] for row in runtime.model.calls[0]["messages"]]
-        joined_all = "\n".join(str(c) for c in contents)
-        assert contents.count("next task") == 1
+        contents = [str(row["content"]) for row in runtime.model.calls[0]["messages"]]
+        joined_all = "\n".join(contents)
+        assert sum(1 for c in contents if "next task" in c) == 1
+        assert contents[-1].endswith("next task")
         assert contents.index("first in main") < contents.index("progress 9")
         assert "private to other session" not in joined_all
     finally:

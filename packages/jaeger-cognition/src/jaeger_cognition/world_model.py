@@ -256,14 +256,12 @@ class WorldModelStore:
 
         if droid:
             awake = bool(droid.get("awake"))
-            pose = droid.get("pose") or {}
-            track = "tracking" if pose.get("tracking") else "static"
-            reflex = droid.get("reflex") or {}
-            auto_park = f", auto_park={reflex.get('idle_park_s')}s" if reflex.get("auto_park_enabled") else ""
             if awake:
+                pose = droid.get("pose") or {}
+                track = "tracking" if pose.get("tracking") else "static"
+                reflex = droid.get("reflex") or {}
+                auto_park = f", auto_park={reflex.get('idle_park_s')}s" if reflex.get("auto_park_enabled") else ""
                 lines.append(f"- Droid Body: awake ({track}{auto_park})")
-            else:
-                lines.append(f"- Droid Body: standby/asleep (camera parked, NOT an E-Stop; text chat stays active while Mac app is open{auto_park})")
 
         if minecraft:
             mc_state = minecraft.get("state") or minecraft
@@ -280,9 +278,6 @@ class WorldModelStore:
                     f"- Minecraft Body: LIVE @ ({pos.get('x', 0)},{pos.get('y', 64)},{pos.get('z', 0)}) "
                     f"{biome}, hp={hp:.0f}/20 food={food:.0f}/20{p_str}{f_str}"
                 )
-            else:
-                goal_txt = str(mc_state.get("active_goal") or "").strip()[:70]
-                lines.append(f"- Minecraft Body: standby" + (f" (goal: {goal_txt})" if goal_txt else ""))
 
         if goals:
             top = "; ".join(f"[{g.get('domain', 'general')}] {str(g.get('title') or '')[:55]}" for g in goals[:3])

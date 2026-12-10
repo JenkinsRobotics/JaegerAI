@@ -265,6 +265,7 @@ def build_active_model(rt: Any, *, explicit_model_id: str | None = None) -> Any:
                 router=decision_router,
                 default_target="cloud",
                 resource_policy=lambda ctx: evaluate_resource_route(rt, ctx),
+                rests=getattr(rt, "provider_rests", None),
             )
 
     primary_id = (explicit_model_id or cfg.primary or "").strip() or None
@@ -277,7 +278,11 @@ def build_active_model(rt: Any, *, explicit_model_id: str | None = None) -> Any:
         fallback = build_default_model(model=fallback_id)
         if isinstance(fallback, OllamaModel):
             fallback.reasoning_effort = cfg.reasoning_effort
-        return StickyFallbackModel(primary=primary, fallbacks=(fallback,))
+        return StickyFallbackModel(
+            primary=primary,
+            fallbacks=(fallback,),
+            rests=getattr(rt, "provider_rests", None),
+        )
     return primary
 
 
@@ -343,19 +348,59 @@ def background_model(rt: Any, *, is_autonomous: bool = False) -> Any:
         if gov.get("target") == "local" and local_id:
             m = build_default_model(model=local_id)
             if cloud_bg_id and cloud_bg_id != local_id and not gov.get("circuit_tripped"):
-                return StickyFallbackModel(primary=m, fallbacks=(build_default_model(model=cloud_bg_id),),
-                                           classify_failure=rt.reliability.classify_error)
+                return StickyFallbackModel(
+                    primary=m,
+                    fallbacks=(build_default_model(model=cloud_bg_id),),
+                    classify_failure=rt.reliability.classify_error,
+                    rests=getattr(rt, "provider_rests", None),
+                )
             return m
         if cloud_bg_id:
             m = build_default_model(model=cloud_bg_id)
             if local_id and local_id != cloud_bg_id:
-                return StickyFallbackModel(primary=m, fallbacks=(build_default_model(model=local_id),),
-                                           classify_failure=rt.reliability.classify_error)
+                return StickyFallbackModel(
+                    primary=m,
+                    fallbacks=(build_default_model(model=local_id),),
+                    classify_failure=rt.reliability.classify_error,
+                    rests=getattr(rt, "provider_rests", None),
+                )
             return m
     bg_id = cfg.background
     if not bg_id:
         return rt.model
     return build_default_model(model=bg_id)
+
+
+def infer_model_provider(model_id: str) -> str:
+    """Deterministically infer telemetry provider name from a model identifier."""
+    raw = str(model_id or "").strip().lower()
+    if not raw:
+        return "unknown"
+    if raw.endswith((":cloud", "-cloud")) or raw.startswith("ollama_cloud:"):
+        return "ollama_cloud"
+    for prefix, provider in (
+        ("gemini:", "gemini"),
+        ("google:", "gemini"),
+        ("anthropic:", "anthropic"),
+        ("openai:", "openai"),
+        ("openrouter:", "openrouter"),
+        ("xai:", "xai"),
+        ("deepseek:", "deepseek"),
+        ("ollama:", "ollama_local"),
+    ):
+        if raw.startswith(prefix):
+            return provider
+    if raw.startswith("gemini-"):
+        return "gemini"
+    if raw.startswith("claude-"):
+        return "anthropic"
+    if raw.startswith(("gpt-", "o1", "o3", "o4")):
+        return "openai"
+    if raw.startswith("grok-"):
+        return "xai"
+    if "/" in raw:
+        return "openrouter"
+    return "ollama_local"
 
 
 def warm_primary_model(rt: Any, *, keep_alive: str = "15m") -> dict[str, Any]:
@@ -365,7 +410,7 @@ def warm_primary_model(rt: Any, *, keep_alive: str = "15m") -> dict[str, Any]:
         policy = rt.routing.load()
         base = base_model(rt)
         fallback_model = str(getattr(base, "model_id", "") or getattr(base, "name", "") or "")
-        model_name = str(getattr(policy, "primary_model", "") or fallback_model).strip()
+        model_name = str(getattr(policy, "primary", "") or getattr(policy, "primary_model", "") or fallback_model).strip()
     except Exception:  # noqa: BLE001
         model_name = ""
     if not model_name:
@@ -416,7 +461,7 @@ def record_turn_telemetry(
     try:
         verdict = str(result.get("verdict") or "").strip().lower()
         content = str(result.get("content") or "")
-        provider = "ollama_cloud" if ":cloud" in model_id else ("openrouter" if "/" in model_id else "ollama_local")
+        provider = infer_model_provider(model_id)
         http_status = 500 if verdict in ("error", "failed", "loop_halted", "timeout") else 200
         usage = result.get("usage") if isinstance(result.get("usage"), Mapping) else {}
         prompt_tokens = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0) or max(1, len(prompt or "") // 4)

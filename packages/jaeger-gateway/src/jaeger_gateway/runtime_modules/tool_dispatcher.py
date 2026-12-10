@@ -114,6 +114,17 @@ def tools_for_workspace(rt: Any, workspace: Path) -> ToolRegistry:
         return scoped
 
 
+def invalidate_session_tool_registries(rt: Any) -> int:
+    """Clear cached per-workspace ToolRegistries after execution-mode or MCP changes and sync live PTY sandboxes."""
+    with rt._session_tool_registries_lock:
+        cleared = len(rt._session_tool_registries)
+        rt._session_tool_registries.clear()
+        for pty_mgr in rt._session_pty_managers.values():
+            if hasattr(pty_mgr, "_sandbox"):
+                pty_mgr._sandbox = rt.sandbox  # noqa: SLF001
+    return cleared
+
+
 def register_platform_tools_on(rt: Any) -> None:
     register_platform_tools(rt)
 

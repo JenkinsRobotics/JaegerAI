@@ -108,6 +108,37 @@ def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
     def _import_team_pack(args: Mapping[str, Any]) -> dict[str, Any]:
         return import_team_pack_markdown(runtime, str(args.get("markdown") or ""))
 
+    def _acp_agents_list(_args: Mapping[str, Any]) -> dict[str, Any]:
+        bridge = getattr(runtime, "acp_bridge", None)
+        if bridge is None:
+            return {"ok": False, "agents": [], "error": "ACP bridge unavailable"}
+        agents = bridge.discover(force=False)
+        return {"ok": True, "agents": agents, "count": len(agents)}
+
+    def _acp_delegate(args: Mapping[str, Any]) -> dict[str, Any]:
+        if runtime.governor.snapshot().get("estop_active"):
+            return {"ok": False, "error": "ACP delegation blocked while E-Stop is active."}
+        bridge = getattr(runtime, "acp_bridge", None)
+        if bridge is None:
+            return {"ok": False, "error": "ACP bridge unavailable"}
+        prompt_text = str(args.get("prompt") or "").strip()
+        if not prompt_text:
+            return {"ok": False, "error": "prompt is required"}
+        agent_id = str(args.get("agent_id") or "").strip().lower()
+        agent_ids = [agent_id] if agent_id else None
+        cwd = str(args.get("folder") or args.get("cwd") or "").strip() or None
+        thread_id = str(args.get("thread_id") or "").strip()
+        use_worktree = bool(args.get("use_worktree", False))
+        timeout_s = max(10.0, min(float(args.get("timeout_s") or 180.0), 600.0))
+        return bridge.run_prompt(
+            prompt=prompt_text,
+            agent_ids=agent_ids,
+            cwd=cwd,
+            thread_id=thread_id,
+            use_worktree=use_worktree,
+            timeout_s=timeout_s,
+        )
+
     reg(
         "save_routine",
         "Create or update a per-bot recurring routine (cron, interval, webhook, or event) with durable progress note.",
@@ -253,6 +284,30 @@ def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
         "Import a 1-file TEAM.md pack to install specialist bots, rooms, routines, and pages.",
         {"type": "object", "properties": {"markdown": {"type": "string"}}, "required": ["markdown"]},
         _import_team_pack,
+    )
+    reg(
+        "acp_agents_list",
+        "List installed local ACP coding CLI agents (claude, codex, gemini, cursor) available for delegation.",
+        {"type": "object", "properties": {}},
+        _acp_agents_list,
+        read_only=True,
+    )
+    reg(
+        "acp_delegate",
+        "Delegate a coding, debugging, or engineering task to an installed local ACP CLI agent (claude, codex, gemini, cursor) with optional git worktree isolation.",
+        {
+            "type": "object",
+            "properties": {
+                "prompt": {"type": "string", "description": "Clear engineering task prompt."},
+                "agent_id": {"type": "string", "enum": ["claude", "codex", "gemini", "cursor"], "description": "Optional preferred CLI agent; auto-selects with fallback if omitted."},
+                "folder": {"type": "string", "description": "Optional workspace path."},
+                "thread_id": {"type": "string", "description": "Optional thread id for git worktree isolation."},
+                "use_worktree": {"type": "boolean", "default": False},
+                "timeout_s": {"type": "number", "default": 180},
+            },
+            "required": ["prompt"],
+        },
+        _acp_delegate,
     )
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import threading
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
@@ -39,7 +40,7 @@ def _invoke_bot_in_room(rt: Any, room: Room, bot_id: str, prompt: str, _round_nu
         effective_profile=profile,
         is_autonomous=True,
     )
-    res = loop.run(prompt, max_steps=12)
+    res = loop.run_turn(prompt, max_steps=12)
     if isinstance(res, Mapping):
         return str(res.get("content") or res.get("error") or "").strip()
     return str(getattr(res, "content", "") or "").strip()
@@ -129,7 +130,13 @@ def post_room_message(
                         if isinstance(raw, Mapping)
                         else str(raw or "").strip()
                     )
-                except Exception:  # noqa: BLE001
+                except Exception as exc:  # noqa: BLE001
+                    err_text = f"{type(exc).__name__}: {exc}"
+                    print(f"[jaeger-rooms] bot {bot_id} failed in room {room.slug}: {err_text}", file=sys.stderr, flush=True)
+                    rt.global_bus.publish(
+                        "room.error",
+                        {"room_id": room.room_id, "slug": room.slug, "bot_id": bot_id, "error": err_text[:300]},
+                    )
                     content = ""
                 if not content or content.strip().lower() == "(pass)":
                     continue

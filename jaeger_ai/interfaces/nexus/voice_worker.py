@@ -513,6 +513,13 @@ def main():
                     if h_inst is not None:
                         segs = h_inst.transcribe(pcm, language='en')
                         text = ' '.join((getattr(s, 'text', '') or '').strip() for s in segs).strip()
+                        try:
+                            from jaeger_gateway.droid_voice import is_whisper_hallucination
+                            if text and is_whisper_hallucination(text):
+                                safe_emit({'id': rid, 'text': '', 'filtered': True, 'ms': round((time.time() - began) * 1000)})
+                                continue
+                        except Exception:  # noqa: BLE001
+                            pass
                         safe_emit({'id': rid, 'text': text, 'ms': round((time.time() - began) * 1000)})
                         continue
                 safe_emit({'id': rid, 'error': 'use gateway transcribe'})

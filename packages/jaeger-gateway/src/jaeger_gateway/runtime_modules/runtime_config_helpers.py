@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 import os
 import subprocess
+import sys
+import threading
 import tomllib
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from jaeger_models import clear_llamacpp_scorer_cache
 
@@ -82,41 +86,70 @@ def refresh_device_registry(rt: Any) -> dict[str, Any]:
     return rt.device_registry.snapshot()
 
 
-def close_runtime(rt: Any) -> None:
+def _run_bounded_close(label: str, fn: Callable[[], Any], *, timeout_s: float = 3.0) -> None:
+    """Invoke a sync or async shutdown hook with a hard timeout so SIGTERM never hangs."""
+    def _runner() -> None:
+        try:
+            res = fn()
+            if inspect.isawaitable(res):
+                try:
+                    asyncio.run(res)
+                except RuntimeError:
+                    loop = asyncio.new_event_loop()
+                    try:
+                        loop.run_until_complete(res)
+                    finally:
+                        loop.close()
+        except Exception as exc:  # noqa: BLE001
+            print(f"[jaeger-gateway] shutdown hook '{label}' ignored error: {exc}", file=sys.stderr, flush=True)
+
+    t = threading.Thread(target=_runner, name=f"jaeger-close-{label}", daemon=True)
+    t.start()
+    t.join(timeout=max(0.1, float(timeout_s)))
+
+
+def close_runtime(rt: Any, *, hook_timeout_s: float = 3.0) -> None:
     rt._scheduler_stop.set()
     if getattr(rt, "_scheduler_thread", None) is not None:
-        rt._scheduler_thread.join(timeout=3.0)
+        rt._scheduler_thread.join(timeout=min(3.0, hook_timeout_s))
+    if getattr(rt, "cognition", None) is not None and hasattr(rt.cognition, "stop"):
+        _run_bounded_close("cognition", rt.cognition.stop, timeout_s=hook_timeout_s)
+    if getattr(rt, "board_dispatcher", None) is not None and hasattr(rt.board_dispatcher, "stop"):
+        _run_bounded_close("board_dispatcher", rt.board_dispatcher.stop, timeout_s=hook_timeout_s)
     if getattr(rt, "pty", None) is not None:
-        rt.pty.close_all()
+        _run_bounded_close("pty", rt.pty.close_all, timeout_s=hook_timeout_s)
     for manager in getattr(rt, "_session_pty_managers", {}).values():
-        manager.close_all()
+        _run_bounded_close("session_pty", manager.close_all, timeout_s=hook_timeout_s)
     if getattr(rt, "mcp_oauth", None) is not None:
-        rt.mcp_oauth.close()
+        _run_bounded_close("mcp_oauth", rt.mcp_oauth.close, timeout_s=hook_timeout_s)
     if getattr(rt, "browser_manager", None) is not None:
-        rt.browser_manager.close()
+        _run_bounded_close("browser_manager", rt.browser_manager.close, timeout_s=hook_timeout_s)
     if getattr(rt, "sysmon", None) is not None:
-        rt.sysmon.stop()
+        _run_bounded_close("sysmon", rt.sysmon.stop, timeout_s=hook_timeout_s)
     if getattr(rt, "droid", None) is not None and getattr(rt.droid, "reflex", None) is not None:
-        rt.droid.reflex.stop()
+        _run_bounded_close("droid_reflex", rt.droid.reflex.stop, timeout_s=hook_timeout_s)
     if getattr(rt, "live_vision", None) is not None:
-        rt.live_vision.stop(reason="gateway_shutdown")
-        rt.droid.close_camera()
+        _run_bounded_close("live_vision", lambda: rt.live_vision.stop(reason="gateway_shutdown"), timeout_s=hook_timeout_s)
+        if getattr(rt, "droid", None) is not None:
+            _run_bounded_close("droid_camera", rt.droid.close_camera, timeout_s=hook_timeout_s)
     if getattr(rt, "camera_hub", None) is not None:
-        rt.camera_hub.stop(reason="gateway_shutdown")
+        _run_bounded_close("camera_hub", lambda: rt.camera_hub.stop(reason="gateway_shutdown"), timeout_s=hook_timeout_s)
     if getattr(rt, "headless_voice", None) is not None:
-        rt.headless_voice.stop(reason="gateway_shutdown")
+        _run_bounded_close("headless_voice", lambda: rt.headless_voice.stop(reason="gateway_shutdown"), timeout_s=hook_timeout_s)
     if getattr(rt, "safety_supervisor", None) is not None:
-        rt.safety_supervisor.stop_watchdog()
+        _run_bounded_close("safety_supervisor", rt.safety_supervisor.stop_watchdog, timeout_s=hook_timeout_s)
     if getattr(rt, "ros2_bridge", None) is not None:
-        rt.ros2_bridge.stop()
+        _run_bounded_close("ros2_bridge", rt.ros2_bridge.stop, timeout_s=hook_timeout_s)
     if getattr(rt, "spatial_world", None) is not None:
-        rt.spatial_world.close()
+        _run_bounded_close("spatial_world", rt.spatial_world.close, timeout_s=hook_timeout_s)
     if getattr(rt, "minecraft", None) is not None:
-        rt.minecraft.close()
+        _run_bounded_close("minecraft", rt.minecraft.close, timeout_s=hook_timeout_s)
     if getattr(rt, "subagents", None) is not None:
-        rt.subagents.close()
-    rt.mcp.close()
-    rt.coordinator.close()
+        _run_bounded_close("subagents", rt.subagents.close, timeout_s=hook_timeout_s)
+    if getattr(rt, "mcp", None) is not None:
+        _run_bounded_close("mcp", rt.mcp.close, timeout_s=hook_timeout_s)
+    if getattr(rt, "coordinator", None) is not None:
+        _run_bounded_close("coordinator", rt.coordinator.close, timeout_s=hook_timeout_s)
     try:
         clear_llamacpp_scorer_cache()
     except Exception:  # noqa: BLE001

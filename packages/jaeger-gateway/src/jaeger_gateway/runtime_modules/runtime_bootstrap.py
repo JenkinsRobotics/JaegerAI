@@ -133,6 +133,30 @@ def _init_core_stores(rt: Any, *, state_dir: Path | None, workspace: Path | None
     rt._boot_app_version = probe_app_version(rt.workspace)
     rt.events = EventBus()
     rt.global_bus = GlobalEventBus()
+    _bridged_loop_events = frozenset({
+        "context.compacted",
+        "tools.promoted",
+        "turn.strategy_shift",
+        "turn.convergence_forced",
+        "turn.loop_halted",
+        "turn.budget_exhausted",
+        "subagent.spawned",
+        "subagent.completed",
+        "subagent.message",
+    })
+
+    def _bridge_to_global_bus(ev: Any) -> None:
+        ev_type = str(getattr(ev, "event_type", "") or "")
+        if ev_type not in _bridged_loop_events:
+            return
+        target_type = ev_type if ev_type.startswith("subagent.") else f"loop.{ev_type}"
+        payload = dict(getattr(ev, "payload", None) or {})
+        sid = str(getattr(ev, "session_id", "") or "")
+        if sid and "session_id" not in payload:
+            payload["session_id"] = sid
+        rt.global_bus.publish(target_type, payload)
+
+    rt.events.subscribe("*", _bridge_to_global_bus, name="gateway_global_bus_bridge")
     rt._last_mc_chat_reply_at = 0.0
     rt.memory = SqliteStateMemory(rt.state_dir)
     rt.learning = PersistentLearningStore(rt.state_dir)

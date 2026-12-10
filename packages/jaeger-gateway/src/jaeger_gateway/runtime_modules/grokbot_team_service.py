@@ -12,6 +12,7 @@ from jaeger_orchestration import BotRoutine, FollowUpItem, RoutineError, is_sile
 
 from ..store import MAIN_CHAT_SESSION_ID
 from .bot_dm_service import append_bot_dm_message, ensure_bot_dm_session
+from .turn_model_router import record_turn_telemetry
 
 MAX_BOT_EXCHANGE_HOPS = 6
 
@@ -36,9 +37,24 @@ def dispatch_routine_run(rt: Any, routine: BotRoutine, *, trigger_payload: Mappi
         prompt += f"\n\n[Trigger payload]\n{str(dict(trigger_payload))[:1500]}"
     profile = _bot_sandbox_profile(rt, routine.folder)
     sid = ensure_bot_dm_session(rt, routine.bot_id)
+    t0 = time.monotonic()
 
     def _on_complete(result: Mapping[str, Any]) -> None:
         res = dict(result or {})
+        aid = str(res.get("agent_id") or "")
+        elapsed_ms = int((time.monotonic() - t0) * 1000)
+        try:
+            bg_model_id = (rt._subagent_meta.get(aid) or {}).get("model_id", routine.bot_id)
+            record_turn_telemetry(
+                rt,
+                model_id=str(bg_model_id),
+                prompt=prompt[:400],
+                result=res,
+                elapsed_ms=elapsed_ms,
+                session_id=sid,
+            )
+        except Exception:  # noqa: BLE001
+            pass
         ok = bool(res.get("ok", True)) and not res.get("error")
         rt.routines.record_outcome(routine.routine_id, "completed" if ok else "failed")
         content = str(res.get("content") or res.get("error") or "").strip()
@@ -114,9 +130,24 @@ def dispatch_follow_up(rt: Any, item: FollowUpItem) -> dict[str, Any]:
     )
     profile = _bot_sandbox_profile(rt)
     sid = ensure_bot_dm_session(rt, item.bot_id)
+    t0 = time.monotonic()
 
     def _on_complete(result: Mapping[str, Any]) -> None:
         res = dict(result or {})
+        aid = str(res.get("agent_id") or "")
+        elapsed_ms = int((time.monotonic() - t0) * 1000)
+        try:
+            bg_model_id = (rt._subagent_meta.get(aid) or {}).get("model_id", item.bot_id)
+            record_turn_telemetry(
+                rt,
+                model_id=str(bg_model_id),
+                prompt=prompt[:400],
+                result=res,
+                elapsed_ms=elapsed_ms,
+                session_id=sid,
+            )
+        except Exception:  # noqa: BLE001
+            pass
         content = str(res.get("content") or "").strip()
         if not content or is_silent_pass(content):
             rt.follow_ups.mark_passed(item.follow_up_id)

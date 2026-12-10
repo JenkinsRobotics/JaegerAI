@@ -111,6 +111,11 @@ _TARGETED_TEST_RE = re.compile(
     r"dotnet\s+test|mvn\s+test|gradle[^\n;&|]*\btest|sh\s+test[_./-])",
     re.IGNORECASE,
 )
+_SHELL_POLL_CMD_RE = re.compile(
+    r"^\s*(?:(?:ls|ps|pgrep|pidof|cat|tail|head|stat|test|sleep|df|du|uptime|wc|grep|rg|find)\b|"
+    r"ssh\s+\S+\s+['\"]?\s*(?:ls|ps|pgrep|pidof|cat|tail|head|stat|test|sleep|df|du|uptime|wc|grep)\b)",
+    re.IGNORECASE,
+)
 _CODE_EXTENSIONS = frozenset({
     ".py", ".ts", ".tsx", ".js", ".jsx", ".rs", ".go", ".c", ".cpp", ".h", ".hpp", ".java", ".swift", ".rb",
 })
@@ -259,6 +264,11 @@ class TaskConvergenceController:
         self._edit_alarm_fired: bool = False
         self._shell_alarm_fired: bool = False
         self._verified_after_edit: bool = False
+        self.poll_calls_in_row: int = 0
+        self._poll_alarm_fired: bool = False
+        self.check_back_scheduled: bool = False
+        self.calls_after_check_back: int = 0
+        self.duplicate_check_back: bool = False
 
     @property
     def mutated_files(self) -> list[str]:
@@ -287,10 +297,29 @@ class TaskConvergenceController:
         self._verify_guard.record_tool_result(tool_name, arguments, ok=ok)
         name = (tool_name or "").strip().lower()
 
+        if self.check_back_scheduled:
+            self.calls_after_check_back += 1
+            if name == "check_back":
+                self.duplicate_check_back = True
+                return (
+                    "DUPLICATE CHECK-BACK: A check-back is already scheduled for this turn. "
+                    "Stop calling tools and answer the user now."
+                )
+
+        if name == "check_back" and ok:
+            self.check_back_scheduled = True
+            self.poll_calls_in_row = 0
+            return (
+                "CHECK-BACK SCHEDULED: Stop polling and do NOT call check_back again in this turn. "
+                "Summarize what is running and when you will check back, then reply to the user now."
+            )
+
         if name in _CODE_EDIT_TOOLS and ok:
             self.stage = "edit"
             self._verified_after_edit = False
             self.read_calls_since_edit = 0
+            self.poll_calls_in_row = 0
+            self._poll_alarm_fired = False
             self.edits_since_verify += 1
             self.shell_failures_in_row = 0
             self._shell_alarm_fired = False
@@ -307,19 +336,33 @@ class TaskConvergenceController:
                 )
             return None
 
-        if name in _VERIFY_TOOLS:
+        if name in _VERIFY_TOOLS or name == "remote_exec":
             self.stage = "verify"
             self.edits_since_verify = 0
             self._edit_alarm_fired = False
             if ok:
                 args = dict(arguments or {})
                 command = str(args.get("command") or args.get("code") or args.get("script") or "")
+                is_poll_cmd = not self.mutated_files and bool(_SHELL_POLL_CMD_RE.search(command))
                 if self.mutated_files and _TARGETED_TEST_RE.search(command):
                     self._verified_after_edit = True
-                self.read_calls_since_edit = 0
-                self._read_alarm_fired = False
                 self.shell_failures_in_row = 0
                 self._shell_alarm_fired = False
+                if is_poll_cmd:
+                    self.poll_calls_in_row += 1
+                    self.read_calls_since_edit += 1
+                    if not self._poll_alarm_fired and self.poll_calls_in_row >= 3:
+                        self._poll_alarm_fired = True
+                        return (
+                            f"STRATEGY SHIFT (polling loop): You ran {self.poll_calls_in_row} consecutive "
+                            "read/poll shell commands without taking action or answering. Stop polling — "
+                            "if a long job is running, call `check_back` once and answer the user now."
+                        )
+                else:
+                    self.poll_calls_in_row = 0
+                    self._poll_alarm_fired = False
+                    self.read_calls_since_edit = 0
+                    self._read_alarm_fired = False
             else:
                 self.shell_failures_in_row += 1
                 if not self._shell_alarm_fired and self.shell_failures_in_row >= self._max_shell_failures:
@@ -357,7 +400,11 @@ class TaskConvergenceController:
         return None
 
     def force_synthesis_reason(self, workspace: Path | str | None = None) -> str | None:
-        """Stop after verified completion or pure exploration that ignored its warning."""
+        """Stop after verified completion, scheduled check-back yield, or polling/exploration stall."""
+        if self.duplicate_check_back or (self.check_back_scheduled and self.calls_after_check_back >= 2):
+            return "a check_back is already scheduled for this turn; stop foreground polling and hand control back to the user"
+        if self.poll_calls_in_row >= 5:
+            return f"made {self.poll_calls_in_row} consecutive shell/remote polling calls without advancing or answering"
         if self._verified_after_edit and not self.missing_artifacts(workspace):
             return "the requested code edit has a successful targeted test; further tool calls would be over-verification"
         hard_read_limit = self._max_read_stall * 2
@@ -455,23 +502,29 @@ _PROGRESSIVE_THRESHOLD = 24
 
 
 def _format_deferred_catalog(deferred_tools: Sequence[Mapping[str, Any]]) -> str:
-    """Compact deterministic listing of deferred tools (Hermes tool_search catalog pattern)."""
+    """Compact deterministic summary of deferred tool categories (< 450 chars, preserves KV cache)."""
     if not deferred_tools:
         return ""
-    grouped: dict[str, list[str]] = {}
+    counts: dict[str, int] = {}
+    total = 0
     for td in deferred_tools:
         name = str(td.get("name") or "").strip()
         if not name:
             continue
+        total += 1
         prefix = name.split("_", 1)[0] if "_" in name else "other"
-        grouped.setdefault(prefix, []).append(name)
-    lines = [
-        "\nAdditional specialized tools (schemas deferred to save context; use `tool_search`, `tool_describe`, or `tool_call` — or call directly if you know the schema):"
-    ]
-    for grp in sorted(grouped):
-        names = ", ".join(sorted(grouped[grp]))
-        lines.append(f"- {grp}: {names}")
-    return "\n".join(lines)
+        counts[prefix] = counts.get(prefix, 0) + 1
+    if not total:
+        return ""
+    top_groups = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:14]
+    summary = ", ".join(f"{grp}({cnt})" for grp, cnt in top_groups)
+    extra = len(counts) - len(top_groups)
+    if extra > 0:
+        summary += f", +{extra} more groups"
+    return (
+        f"\nDeferred tools ({total} not loaded to save context: {summary}): "
+        "call `tool_search(query=...)` if you need a tool outside your active schemas."
+    )
 
 
 class AgentLoop:
@@ -906,15 +959,16 @@ class AgentLoop:
         self._middlewares = instantiate_middlewares_for_run(saved_middlewares, self._session_id)
         self._apply_turn_toolset_routing(prompt)
         try:
+            volatile_tail = self._volatile_system_suffix.strip()
+            user_content = (
+                f"<system-reminder>\n{volatile_tail}\n</system-reminder>\n\n{prompt}"
+                if volatile_tail
+                else prompt
+            )
             messages: list[dict[str, Any]] = [
                 {"role": "system", "content": self._effective_system_prompt()},
                 *(dict(message) for message in history),
-                *(
-                    [{"role": "system", "content": self._volatile_system_suffix.strip()}]
-                    if self._volatile_system_suffix.strip()
-                    else []
-                ),
-                {"role": "user", "content": prompt},
+                {"role": "user", "content": user_content},
             ]
             ctx = TurnContext(session_id=self._session_id, messages=messages)
             verify_guard = (

@@ -13,6 +13,7 @@ from jaeger_contracts import AutonomyMode
 from jaeger_loop import AgentMode
 
 from .runtime_config_helpers import _env_truthy
+from .tool_dispatcher import invalidate_session_tool_registries
 
 
 def parse_autonomy_mode(raw: str | None) -> AutonomyMode | None:
@@ -153,6 +154,7 @@ def set_execution_mode(
         if rt.pty is not None:
             rt.pty._sandbox = rt.sandbox  # noqa: SLF001
     rt.tools._autonomy_mode = rt._autonomy_mode  # noqa: SLF001
+    invalidate_session_tool_registries(rt)
     return get_execution_mode(rt)
 
 

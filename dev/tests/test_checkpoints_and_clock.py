@@ -116,8 +116,11 @@ def test_kv_prefix_cache_stable_and_volatile_clock_at_tail(tmp_path: Path) -> No
         assert "Current local date/time:" not in eff
         loop.run_turn("what time is it?", history=[{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"}])
         sent_msgs = replay.calls[-1]["messages"]
+        assert sum(1 for m in sent_msgs if m["role"] == "system") == 1
         assert sent_msgs[0]["role"] == "system" and "Current local date/time:" not in sent_msgs[0]["content"]
-        assert sent_msgs[-2]["role"] == "system" and "Current local date/time:" in sent_msgs[-2]["content"]
-        assert sent_msgs[-1] == {"role": "user", "content": "what time is it?"}
+        assert sent_msgs[-1]["role"] == "user"
+        assert "<system-reminder>" in sent_msgs[-1]["content"]
+        assert "Current local date/time:" in sent_msgs[-1]["content"]
+        assert sent_msgs[-1]["content"].endswith("what time is it?")
     finally:
         rt.close()

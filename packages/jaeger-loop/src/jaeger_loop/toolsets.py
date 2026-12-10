@@ -10,7 +10,7 @@ chains, while capping active schemas at `max_active=24`.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 import re
 
@@ -140,20 +140,23 @@ DEFAULT_DOMAIN_TOOLSETS: tuple[DomainToolset, ...] = (
             "search_workspace",
             "code_diagnostics",
             "git_worktree",
+            "acp_delegate",
+            "acp_agents_list",
         ),
-        prefixes=("git_", "lsp_"),
+        prefixes=("git_", "lsp_", "acp_"),
         patterns=_rx(
-            r"(?:\b[\w-]+\.(?:py|ts|tsx|js|jsx|rs|go|sh|toml|yaml|yml|json|md)\b|\bpytest\b|\bcodebase\b|\brepo\b|\brefactor\b|\bpackages/|\b_resolve_)",
+            r"(?:\b[\w-]+\.(?:py|ts|tsx|js|jsx|rs|go|sh|toml|yaml|yml|json|md)\b|\bpytest\b|\bcodebase\b|\brepo\b|\brefactor\b|\bpackages/|\b_resolve_|\bacp\b|\bclaude\s+code\b|\bcodex\s+cli\b)",
             r"\b(?:index\s+(?:my\s+)?~?/|indexed\s+workspace|workspace\s+index|fts\s+workspace|run\s+(?:tests?|pytest|build)|fix\s+the\s+.*bug|read\s+.*file|edit\s+.*code)\b",
         ),
     ),
     DomainToolset(
         name="remote_nodes",
-        description="Tailscale peers, SSH remote host discovery/connection, and remote command execution",
-        exact_tools=("remote_discover", "remote_connect", "remote_exec", "tailscale_peers", "tailscale_connect"),
+        description="Tailscale peers, SSH remote host discovery/connection, NAS/server storage, and remote command execution",
+        exact_tools=("remote_hosts", "remote_discover", "remote_connect", "remote_exec", "tailscale_peers", "tailscale_connect"),
         prefixes=("remote_", "tailscale_"),
         patterns=_rx(
-            r"\b(?:tailscale|ssh\s+hosts?|remote\s+(?:gpu|machine|workstation|host|exec)|linux\s+workstation|nvidia-smi)\b",
+            r"\b(?:tailscale|ssh(?:\s+hosts?)?|scp|rsync|remote\s+(?:gpu|machine|workstation|host|exec|server)|linux\s+workstation|nvidia-smi)\b",
+            r"\b(?:nas|unraid|synology|storage\s+(?:pool|server|array|usage)|disk\s+(?:space|usage|cleanup)|free\s+space\s+on)\b",
         ),
     ),
     DomainToolset(
@@ -212,9 +215,22 @@ DEFAULT_DOMAIN_TOOLSETS: tuple[DomainToolset, ...] = (
 class DomainToolsetRouter:
     """Routes any user prompt in <1 ms to its matching Domain Toolset(s), capped at <= 24 tools."""
 
-    def __init__(self, toolsets: Sequence[DomainToolset] = DEFAULT_DOMAIN_TOOLSETS) -> None:
+    def __init__(
+        self,
+        toolsets: Sequence[DomainToolset] = DEFAULT_DOMAIN_TOOLSETS,
+        *,
+        extra_domain_keywords: Mapping[str, Sequence[str]] | None = None,
+    ) -> None:
         self._toolsets = tuple(toolsets)
         self._by_name = {ts.name: ts for ts in self._toolsets}
+        self._extra_patterns: dict[str, tuple[re.Pattern[str], ...]] = {}
+        for dom_name, keywords in (extra_domain_keywords or {}).items():
+            cleaned = [str(k).strip() for k in keywords if str(k or "").strip() and len(str(k).strip()) >= 2]
+            if cleaned:
+                joined = "|".join(re.escape(k) for k in cleaned)
+                self._extra_patterns[str(dom_name)] = (
+                    re.compile(rf"(?<![A-Za-z0-9_])(?:{joined})(?![A-Za-z0-9_])", re.IGNORECASE),
+                )
 
     @property
     def toolsets(self) -> tuple[DomainToolset, ...]:
@@ -226,6 +242,9 @@ class DomainToolsetRouter:
             if ts.name == "core_chat":
                 continue
             sc = ts.score_prompt(prompt_text)
+            for pat in self._extra_patterns.get(ts.name, ()):
+                if pat.search(prompt_text or ""):
+                    sc += 2
             if sc > 0:
                 scored.append((-sc, idx, ts.name))
         if not scored:

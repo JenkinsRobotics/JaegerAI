@@ -1348,12 +1348,11 @@ def test_single_thread_auto_rollover_live_truth_and_sliding_window(tmp_path: Pat
 
         sent = captured_calls[0]
         sys_prompt = str(sent[0]["content"])
-        # 1. Authoritative Live Runtime Truth injected with full_access + unconfined + shell=available
-        assert "Live runtime truth" in sys_prompt
-        assert "Execution mode: full_access" in sys_prompt
+        # 1. Authoritative compact runtime truth injected with full_access + unconfined (no fake 226/226 tool claim)
+        assert "<runtime_truth>" in sys_prompt
+        assert "Mode: full_access" in sys_prompt
         assert "sandbox=unconfined" in sys_prompt
-        assert "shell=available" in sys_prompt
-        assert "remote_exec=available" in sys_prompt
+        assert "Live callable tools:" not in sys_prompt
         # 2. Old user intent preserved in compact rolling digest, while stale Seatbelt refusal is NOT replayed verbatim
         assert "Set up Minecraft server on RackPC001" in sys_prompt
         non_system_text = "\n".join(str(m.get("content") or "") for m in sent[1:])
@@ -1640,7 +1639,7 @@ async def test_stop_during_provider_stream_preserves_next_queued_turn(tmp_path: 
         name = model_id = "controlled"
 
         def complete(self, messages, **kwargs):
-            if messages[-1]["content"] == "First":
+            if str(messages[-1]["content"]).endswith("First"):
                 started.set()
                 assert release.wait(5)
                 _emit_delta("text", "Discard this token")

@@ -10,6 +10,80 @@ from pathlib import Path
 
 _DEFAULT_WAKE_ALIASES = ("jaeger", "jager", "yeager", "yager", "droid", "assistant")
 
+_WHISPER_EXACT_HALLUCINATIONS: frozenset[str] = frozenset({
+    "you",
+    "bye",
+    "bye bye",
+    "goodbye",
+    "thank you",
+    "thanks",
+    "thank you for watching",
+    "thanks for watching",
+    "thank you so much for watching",
+    "thanks so much for watching",
+    "thank you for listening",
+    "thanks for listening",
+    "please subscribe",
+    "like and subscribe",
+    "please like and subscribe",
+    "subscribe to the channel",
+    "subscribe to my channel",
+    "see you next time",
+    "see you soon",
+    "see you tomorrow",
+    "see you in the next video",
+    "see you in the next one",
+    "mbc news",
+    "all rights reserved",
+})
+
+_WHISPER_SUBSTRING_HALLUCINATIONS: tuple[str, ...] = (
+    "subtitles by",
+    "transcribed by",
+    "amara.org",
+    "captioning by",
+    "captioned by",
+    "mbc news",
+    "all rights reserved",
+    "like and subscribe",
+    "subscribe to the channel",
+    "subscribe to my channel",
+    "thank you for watching",
+    "thanks for watching",
+    "thank you so much for watching",
+    "see you in the next video",
+)
+
+
+def is_whisper_hallucination(transcript: str) -> bool:
+    """Detect classic Whisper silence/TV/outro hallucinations before they enter chat or Reflexion."""
+    raw = (transcript or "").strip()
+    if not raw:
+        return True
+    stripped = raw.replace("[BLANK_AUDIO]", "").strip()
+    if not stripped:
+        return True
+    if re.fullmatch(r"[\[\(\*♪♫♩♬].*[\]\)\*♪♫♩♬]", stripped):
+        return True
+    norm = re.sub(r"[^\w\s']", " ", stripped.lower())
+    norm = re.sub(r"\s+", " ", norm).strip()
+    if not norm:
+        return True
+    if norm in _WHISPER_EXACT_HALLUCINATIONS:
+        return True
+    if any(marker in norm for marker in _WHISPER_SUBSTRING_HALLUCINATIONS):
+        return True
+    # Reject degenerate repetition loops like "okay okay okay okay" or "yes yes yes"
+    words = norm.split()
+    if len(words) >= 3:
+        counts: dict[str, int] = {}
+        for w in words:
+            counts[w] = counts.get(w, 0) + 1
+        top_count = max(counts.values())
+        if top_count >= 3 and (top_count / len(words)) >= 0.75:
+            return True
+    return False
+
 
 def _wake_alias_pattern(extra_aliases: tuple[str, ...] = ()) -> str:
     env_raw = os.environ.get("JAEGER_WAKE_ALIASES", "")
@@ -106,7 +180,7 @@ def transcribe_clip(
             )
             segments = json.loads(report.with_suffix(".json").read_text())["transcription"]
             transcript = " ".join(segment["text"].strip() for segment in segments).replace("[BLANK_AUDIO]", "").strip()
-            if not transcript or re.fullmatch(r"[\[\(\*♪].*[\]\)\*♪]", transcript):
+            if is_whisper_hallucination(transcript):
                 return {"transcript": "", "notice": "Silence or non-speech audio ignored."}
             intent = detect_voice_intent(transcript)
             result: dict[str, str] = {"transcript": transcript}

@@ -256,7 +256,15 @@ def register_orchestration_schedule_tools(runtime: Any, reg: ToolRegFn) -> None:
                 goal_id=str(args.get("goal_id") or ""),
                 dedupe_key=str(args.get("dedupe_key") or ""),
             )
-            return {"ok": True, "check_back": cb.to_dict()}
+            return {
+                "ok": True,
+                "check_back": cb.to_dict(),
+                "yield_turn": True,
+                "next_step": (
+                    "Check-back scheduled. Stop calling polling tools now, briefly report what is running "
+                    "and when you will follow up, and return control to the user."
+                ),
+            }
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
 

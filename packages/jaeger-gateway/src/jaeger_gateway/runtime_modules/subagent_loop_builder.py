@@ -4,11 +4,14 @@ from __future__ import annotations
 
 from dataclasses import replace
 import json
+import os
 import re
 from typing import Any, Mapping
 
 from jaeger_contracts import SandboxProfile, ToolResult
 from jaeger_loop import AgentLoop
+from jaeger_loop.toolsets import DomainToolsetRouter, ToolsetPlan
+from jaeger_orchestration import PriorityTier
 from jaeger_tools import ToolRegistry, ToolSpec, register_progressive_tool_bridge
 
 from ..store import AGENT_SESSION_ID
@@ -16,6 +19,7 @@ from .approval_policy import resolve_effective_approval_level
 from .board_worker_coordinator import task_board_update
 from .bot_dm_service import append_agent_session
 from .tool_dispatcher import tools_for_workspace
+from .turn_model_router import infer_model_provider
 
 AUTONOMOUS_EXCLUDED_TOOLS: frozenset[str] = frozenset({
     "delegate_task",
@@ -36,6 +40,146 @@ AUTONOMOUS_EXCLUDED_TOOLS: frozenset[str] = frozenset({
     "hardware_move",
     "gateway_restart",
 })
+
+_SUBAGENT_PINNED_TOOLS: tuple[str, ...] = (
+    "report_to_parent",
+    "task_board_update",
+    "save_progress",
+    "read_progress",
+    "tool_search",
+    "tool_describe",
+    "tool_call",
+)
+
+_ROLE_DEFAULT_DOMAINS: dict[str, tuple[str, ...]] = {
+    "ops": ("remote_nodes", "coding_workspace"),
+    "devops": ("remote_nodes", "coding_workspace"),
+    "infra": ("remote_nodes", "coding_workspace"),
+    "sysadmin": ("remote_nodes", "coding_workspace"),
+    "coder": ("coding_workspace",),
+    "builder": ("coding_workspace",),
+    "engineer": ("coding_workspace",),
+    "dev": ("coding_workspace",),
+    "qa": ("coding_workspace",),
+    "researcher": ("core_chat", "memory_goals_schedule"),
+    "research": ("core_chat", "memory_goals_schedule"),
+    "analyst": ("core_chat", "coding_workspace"),
+    "finance": ("coding_workspace", "apple_pim"),
+    "steward": ("coding_workspace", "apple_pim"),
+    "life_os": ("apple_pim", "memory_goals_schedule"),
+    "mail": ("apple_pim", "memory_goals_schedule"),
+    "organizer": ("apple_pim", "memory_goals_schedule"),
+}
+
+
+class _SubagentToolsetRouter:
+    """Role-scoped progressive tool router capping worker schemas to <= 16 tools."""
+
+    def __init__(
+        self,
+        role: str,
+        *,
+        extra_domain_keywords: Mapping[str, tuple[str, ...]] | None = None,
+    ) -> None:
+        self._role = (role or "").strip().lower()
+        self._base = DomainToolsetRouter(extra_domain_keywords=extra_domain_keywords)
+
+    def select(
+        self,
+        prompt_text: str,
+        *,
+        available_tools: Any,
+        max_active: int = 16,
+        max_domains: int = 2,
+    ) -> ToolsetPlan:
+        cap = max(8, min(int(max_active), 16))
+        avail = [str(t).strip() for t in available_tools if str(t or "").strip()]
+        avail_set = set(avail)
+
+        # Combine prompt-routed domains with role default domains (capped at max_domains)
+        prompt_plan = self._base.select(
+            f"{self._role} {prompt_text}",
+            available_tools=avail,
+            max_active=cap,
+            max_domains=max_domains,
+        )
+        domains: list[str] = [d for d in prompt_plan.domains if d != "core_chat"]
+        for role_dom in _ROLE_DEFAULT_DOMAINS.get(self._role, ()):
+            if role_dom != "core_chat" and role_dom not in domains and len(domains) < max_domains:
+                domains.append(role_dom)
+        if not domains:
+            domains.append("coding_workspace")
+
+        active: list[str] = []
+        seen: set[str] = set()
+
+        def _add(name: str) -> None:
+            if len(active) < cap and name in avail_set and name not in seen:
+                active.append(name)
+                seen.add(name)
+
+        # 1. Always pin compact worker coordination + progressive bridge tools
+        for pinned in _SUBAGENT_PINNED_TOOLS:
+            _add(pinned)
+
+        # 2. Fill remaining slots from matched role + prompt domain toolsets
+        by_name = {ts.name: ts for ts in self._base.toolsets}
+        for dom_name in domains:
+            ts = by_name.get(dom_name)
+            if ts is None:
+                continue
+            for exact in ts.exact_tools:
+                _add(exact)
+            for nm in avail:
+                if ts.matches_tool(nm):
+                    _add(nm)
+
+        # 3. Backfill high-value general worker utilities if room remains
+        for fallback in ("shell", "read_file", "edit_file", "write_file", "search_files", "web_search", "memory_recall", "check_back"):
+            _add(fallback)
+
+        deferred = tuple(nm for nm in avail if nm not in seen)
+        return ToolsetPlan(domains=tuple(domains), active_tools=tuple(active), deferred_tools=deferred)
+
+
+class _GovernorGuardedModel:
+    """Wrap a local-capable subagent ModelPort with ResourceGovernor heavy-model acquire/release."""
+
+    def __init__(self, inner: Any, *, governor: Any, owner_tag: str, is_autonomous: bool) -> None:
+        self._inner = inner
+        self._governor = governor
+        self._owner_tag = owner_tag
+        self._tier = PriorityTier.AWARENESS_SAFETY if is_autonomous else PriorityTier.OWNER_WORK
+
+    @property
+    def name(self) -> str:
+        return getattr(self._inner, "name", "guarded_model")
+
+    @property
+    def model_id(self) -> str:
+        base = getattr(self._inner, "active_model", getattr(self._inner, "primary", self._inner))
+        return str(getattr(base, "model_id", getattr(base, "name", "local")))
+
+    def profile(self, model_id: str | None = None) -> Any:
+        return self._inner.profile(model_id or self.model_id)
+
+    def complete(self, messages: Any, **kwargs: Any) -> Any:
+        mid = self.model_id
+        needs_local_slot = infer_model_provider(mid) == "ollama_local"
+        acquired = False
+        if needs_local_slot and self._governor is not None:
+            acquired, reason = self._governor.acquire_heavy_model(
+                mid,
+                tier=self._tier,
+                owner_tag=self._owner_tag,
+            )
+            if not acquired:
+                raise RuntimeError(f"Local subagent model slot unavailable ({mid}): {reason}")
+        try:
+            return self._inner.complete(messages, **kwargs)
+        finally:
+            if acquired and self._governor is not None:
+                self._governor.release_heavy_model(mid)
 
 
 def build_subagent_loop(
@@ -204,9 +348,34 @@ def build_subagent_loop(
         else f"You are a focused {role} worker subagent ({child_id}) working for Jaeger."
     )
     model = rt._background_model(is_autonomous=is_autonomous)
-    primary_model = getattr(model, "primary", model)
+    primary_model = getattr(model, "active_model", getattr(model, "primary", model))
+    resolved_mid = str(getattr(primary_model, "model_id", getattr(primary_model, "name", "")))
     if child_id in rt._subagent_meta:
-        rt._subagent_meta[child_id]["model_id"] = getattr(primary_model, "model_id", model.name)
+        rt._subagent_meta[child_id]["model_id"] = resolved_mid
+    if getattr(rt, "governor", None) is not None and infer_model_provider(resolved_mid) == "ollama_local":
+        model = _GovernorGuardedModel(
+            model,
+            governor=rt.governor,
+            owner_tag=child_id,
+            is_autonomous=is_autonomous,
+        )
+    remote_keywords: tuple[str, ...] = ()
+    try:
+        hosts_fn = getattr(getattr(rt, "remote_hosts", None), "list_public", None)
+        if callable(hosts_fn):
+            remote_keywords = tuple(
+                str(h.get("alias") or h.get("name") or h.get("host_id") or "").strip()
+                for h in hosts_fn()
+                if isinstance(h, Mapping) and h.get("enabled", True)
+                and str(h.get("alias") or h.get("name") or h.get("host_id") or "").strip()
+            )
+    except Exception:  # noqa: BLE001
+        remote_keywords = ()
+    progressive_enabled = os.environ.get("JAEGER_ALL_TOOLS", "").strip().lower() not in ("1", "true", "yes")
+    subagent_router = _SubagentToolsetRouter(
+        role,
+        extra_domain_keywords={"remote_nodes": remote_keywords} if remote_keywords else None,
+    )
     return AgentLoop(
         model=model,
         tools=child_tools,
@@ -215,6 +384,10 @@ def build_subagent_loop(
         events=rt.events,
         session_id=child_id,
         name=f"jaeger_subagent:{role}",
+        progressive_tools=progressive_enabled,
+        toolset_router=subagent_router,
+        max_active_tools=16,
+        workspace=child_workspace,
         system_prompt=(
             f"{role_intro} (Worker ID: {child_id})\n"
             f"Scratch workspace: put ALL temporary, probe, diagnostic, or one-off scripts in `{scratch_dir}` — "

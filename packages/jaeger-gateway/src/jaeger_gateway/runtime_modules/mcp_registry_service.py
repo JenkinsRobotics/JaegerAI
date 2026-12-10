@@ -12,6 +12,7 @@ from jaeger_mcp import (
     remove_mcp_server_config,
     save_mcp_server_config,
 )
+from .tool_dispatcher import invalidate_session_tool_registries
 
 
 def upsert_mcp_server(rt: Any, spec: Mapping[str, Any], *, connect: bool = True) -> list[dict[str, Any]]:
@@ -53,7 +54,9 @@ def upsert_mcp_server(rt: Any, spec: Mapping[str, Any], *, connect: bool = True)
         )
     configs = save_mcp_server_config(rt._mcp_config_path, cfg)
     if connect:
-        return rt.mcp.reload(configs, registry=rt.tools)
+        res = rt.mcp.reload(configs, registry=rt.tools)
+        invalidate_session_tool_registries(rt)
+        return res
     rt.mcp._configs = {c.name: c for c in configs if c.enabled}  # noqa: SLF001
     return rt.mcp.list_servers_health()
 
@@ -69,6 +72,7 @@ def on_mcp_oauth_token_ready(rt: Any, record: Any) -> None:
     )
     configs = save_mcp_server_config(rt._mcp_config_path, cfg)
     rt.mcp.reload(configs, registry=rt.tools)
+    invalidate_session_tool_registries(rt)
 
 
 def mcp_oauth_start(rt: Any, body: Mapping[str, Any]) -> dict[str, Any]:
@@ -125,12 +129,16 @@ def mcp_oauth_refresh(rt: Any, name: str) -> dict[str, Any]:
 def delete_mcp_server(rt: Any, name: str) -> list[dict[str, Any]]:
     rt.mcp_oauth.store.delete(name)
     configs = remove_mcp_server_config(rt._mcp_config_path, name)
-    return rt.mcp.reload(configs, registry=rt.tools)
+    res = rt.mcp.reload(configs, registry=rt.tools)
+    invalidate_session_tool_registries(rt)
+    return res
 
 
 def reload_mcp_servers(rt: Any) -> list[dict[str, Any]]:
     configs = load_mcp_server_configs(rt._mcp_config_path)
-    return rt.mcp.reload(configs, registry=rt.tools)
+    res = rt.mcp.reload(configs, registry=rt.tools)
+    invalidate_session_tool_registries(rt)
+    return res
 
 
 def mcp_manage_tool(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:

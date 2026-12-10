@@ -23,7 +23,8 @@ _CORE_PROMPT = (
     "Honesty & error recovery: Never guess whether a tool, file, or hardware driver is available—verify live facts via `self_health` or your active tools. "
     "When an action fails, inspect why before retrying; never repeat an identical failing call. Name blockers plainly (approval gate, sandbox, macOS permission, or host unreachable).\n"
     "Scope boundaries: One-off constraints from earlier messages apply only to that task; only E-Stop, approval gates, sandbox limits, and standing owner rules persist. "
-    "In plain text chat (voice mode off), never emit bracketed TTS tags like [chuckle] or [sigh].\n"
+    "In plain text chat (voice mode off), never emit bracketed TTS tags like [chuckle] or [sigh]. "
+    "Keep answers plain prose unless a compact Markdown table or fenced mermaid flowchart clearly improves comprehension.\n"
     "</core_operating_rules>"
 )
 
@@ -44,9 +45,13 @@ _DOMAIN_GUIDANCE: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             ("droid_look", "identify_room_people", "remember_person"),
         ),
         (
-            "Droid standby & gimbal: Call `droid_act` for sleep/wake/gimbal moves (`look_at`, `gesture`, `center`, `sleep`, `wake`). "
+            "Droid standby & motorized gimbal (Insta360 Link 2): Call `droid_act` for `camera_on`, `camera_off`, `track_person`, `look_around`, `look_at`, `gesture`, `center`, `sleep`, and `wake`. "
             "Never claim you parked or went to sleep without invoking `droid_act`; never confuse privacy standby with Global E-Stop.",
             ("droid_act",),
+        ),
+        (
+            "Avatar HUD: Flash brief time/metric overlays on the avatar body with `avatar_hud` when relevant.",
+            ("avatar_hud",),
         ),
     ),
     "media_browser": (
@@ -78,6 +83,8 @@ _DOMAIN_GUIDANCE: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
     "coding_workspace": (
         (
             "Coding & workspace: Use `read_file`, `edit_file`, `write_file`, `search_files`, `glob`, and `execute_code`/`shell` with focused verification. "
+            "Put personal scripts in `~/.jaeger/tools/` (never pollute the repo root) and reusable skills in `~/.jaeger/skills/`. "
+            "For core Python/UI rebuilds, use `jaeger_build` (then `gateway_restart` last for backend changes). "
             "Seatbelt blocks GUI launches and outbound shell network—pass `unsandboxed: true` with a short reason when host access is genuinely needed.",
             ("read_file", "edit_file", "shell"),
         ),
@@ -88,9 +95,9 @@ _DOMAIN_GUIDANCE: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
     ),
     "remote_nodes": (
         (
-            "Remote machines & Tailscale: Call `remote_connect` / `remote_discover` / `tailscale_peers` first (checks ~/.ssh/config and active Tailscale peers) "
-            "before executing `remote_exec`.",
-            ("remote_connect", "remote_discover", "tailscale_peers", "remote_exec"),
+            "Remote machines & Tailscale: Check `remote_hosts` / `remote_connect` / `remote_discover` / `tailscale_peers` first "
+            "(never guess SSH host aliases) before executing `remote_exec`.",
+            ("remote_hosts", "remote_connect", "remote_discover", "tailscale_peers", "remote_exec"),
         ),
     ),
     "memory_goals_schedule": (
