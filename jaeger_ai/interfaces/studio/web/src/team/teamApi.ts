@@ -99,6 +99,39 @@ export type ProviderRestEntry = {
   until: number;
 };
 
+export type BotProfile = {
+  bot_id: string;
+  name: string;
+  role: string;
+  specialty?: string;
+  instructions?: string;
+  model_override?: string;
+  backend?: "jaeger_loop" | "acp" | string;
+  acp_agent?: string;
+  use_worktree?: boolean;
+  enabled?: boolean;
+  approval_level?: string;
+  is_chief?: boolean;
+  presence?: string;
+  status_line?: string;
+};
+
+export type ModelOption = {
+  id: string;
+  label: string;
+  provider?: string;
+};
+
+export type BotMessageResponse = {
+  ok: boolean;
+  dispatched?: boolean;
+  backend?: string;
+  hop_chain?: string[];
+  reply?: string;
+  exchange?: { exchange_id: string; status: string; hops: number; hop_chain?: string[] };
+  error?: string;
+};
+
 async function req<T>(
   path: string,
   options?: { method?: string; body?: unknown; signal?: AbortSignal },
@@ -167,4 +200,33 @@ export const teamApi = {
   listAcpAgents: (signal?: AbortSignal) => req<{ ok: boolean; agents: AcpAgentInfo[] }>("/v1/acp/agents", { signal }),
   discoverAcpAgents: () => req<{ ok: boolean; agents: AcpAgentInfo[] }>("/v1/acp/discover", { method: "POST", body: {} }),
   listProviderRests: (signal?: AbortSignal) => req<{ ok: boolean; rests: ProviderRestEntry[] }>("/v1/models/rests", { signal }),
+  listBots: (includeDisabled = true, signal?: AbortSignal) =>
+    req<{ ok: boolean; bots: BotProfile[] }>(`/v1/bots${includeDisabled ? "?include_disabled=1" : ""}`, { signal }),
+  saveBot: (body: {
+    bot_id?: string;
+    name: string;
+    specialty: string;
+    instructions?: string;
+    model_override?: string;
+    backend?: "jaeger_loop" | "acp";
+    acp_agent?: string;
+    use_worktree?: boolean;
+    enabled?: boolean;
+    approval_level?: string;
+  }) => req<{ ok: boolean; bot: BotProfile }>("/v1/bots", { method: "POST", body }),
+  deleteBot: (botId: string) =>
+    req<{ ok: boolean; deleted?: boolean }>(`/v1/bots/${encodeURIComponent(botId)}`, { method: "DELETE" }),
+  listModels: (signal?: AbortSignal) =>
+    req<{
+      ok?: boolean;
+      models?: Array<{ id?: string; name?: string; label?: string; provider?: string }>;
+      omlx_models?: Array<{ id?: string; name?: string; label?: string; provider?: string }>;
+    }>("/v1/models", { signal }),
+  sendBotMessage: (body: {
+    source_bot_id?: string;
+    target_bot_id: string;
+    text: string;
+    max_hops?: number;
+    wait?: boolean;
+  }) => req<BotMessageResponse>("/v1/bots/message", { method: "POST", body }),
 };

@@ -71,10 +71,14 @@ def test_native_approvals_remain_available_while_gateway_is_offline():
     assert payload['gateway_error'] == 'offline'
 
 
-def test_gateway_ws_url_derives_canonical_endpoint_without_leaking_token():
-    from jaeger_ai.interfaces.studio.host import _gateway_ws_url
+def test_gateway_ws_url_derives_canonical_endpoint_without_leaking_token(monkeypatch):
+    from jaeger_ai.interfaces.studio.host import _canonical_ws_enabled, _gateway_ws_url
 
     assert _gateway_ws_url(SimpleNamespace(url='http://127.0.0.1:33418', token='secret')) == 'ws://127.0.0.1:33418/v1/rpc/ws'
     assert _gateway_ws_url(SimpleNamespace(url='https://gw.example.test/', token='secret')) == 'wss://gw.example.test/v1/rpc/ws'
     assert _gateway_ws_url(SimpleNamespace(url='ws://127.0.0.1:33418/v1/rpc/ws', token='secret')) == 'ws://127.0.0.1:33418/v1/rpc/ws'
     assert 'secret' not in _gateway_ws_url(SimpleNamespace(url='http://127.0.0.1:33418', token='secret'))
+    monkeypatch.delenv('JAEGER_STUDIO_LEGACY_SSE', raising=False)
+    assert _canonical_ws_enabled() is True
+    monkeypatch.setenv('JAEGER_STUDIO_LEGACY_SSE', '1')
+    assert _canonical_ws_enabled() is False

@@ -122,8 +122,8 @@ def append_bot_dm_message(
         return None
 
 
-def list_bots_status(rt: Any) -> dict[str, Any]:
-    """Return all specialist bots with live presence, pending questions, and last DM preview."""
+def list_bots_status(rt: Any, *, include_disabled: bool = False) -> dict[str, Any]:
+    """Return all specialist bots with live presence, routing config, pending questions, and last DM preview."""
     running_agents = [
         a for a in rt.subagents.list_agents(include_completed=False, limit=40)
         if a.get("status") == "running"
@@ -134,9 +134,11 @@ def list_bots_status(rt: Any) -> dict[str, Any]:
         "ops": "#f59e0b",
         "researcher": "#a855f7",
         "creator": "#ec4899",
+        "gemini": "#4285f4",
+        "codex": "#10b981",
     }
     bots_out: list[dict[str, Any]] = []
-    for bot in rt.bot_roster.list_bots(enabled_only=True):
+    for bot in rt.bot_roster.list_bots(enabled_only=not include_disabled):
         live = next((a for a in running_agents if str(a.get("role") or "") == bot.bot_id), None)
         bot_asgs = [a for a in all_assignments if a.assignee == bot.bot_id]
         waiting = [a for a in bot_asgs if a.status == "needs_person"]
@@ -163,6 +165,15 @@ def list_bots_status(rt: Any) -> dict[str, Any]:
             "bot_id": bot.bot_id,
             "name": bot.name,
             "role": specialty_text or bot.name,
+            "specialty": specialty_text,
+            "instructions": str(getattr(bot, "instructions", "") or ""),
+            "model_override": str(getattr(bot, "model_override", "") or ""),
+            "backend": str(getattr(bot, "backend", "jaeger_loop") or "jaeger_loop"),
+            "acp_agent": str(getattr(bot, "acp_agent", "") or ""),
+            "use_worktree": bool(getattr(bot, "use_worktree", True)),
+            "enabled": bool(getattr(bot, "enabled", True)),
+            "approval_level": str(getattr(bot, "approval_level", "full_access") or "full_access"),
+            "is_chief": bool(getattr(bot, "is_chief", False)),
             "color": bot_colors.get(bot.bot_id, "#6366f1"),
             "specialties": [p.strip() for p in re.split(r"[,;/]+", specialty_text) if p.strip()],
             "presence": presence,
@@ -183,6 +194,54 @@ def list_bots_status(rt: Any) -> dict[str, Any]:
             "last_activity_at": float((last_msg or {}).get("created_at") or (bot_asgs[0].updated_at if bot_asgs else 0.0)),
         })
     return {"ok": True, "bots": bots_out, "count": len(bots_out)}
+
+
+def upsert_bot_profile(rt: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
+    """Create or update a specialist bot profile (model override, oMLX, or ACP backend)."""
+    bid = str(payload.get("bot_id") or "").strip().lower()
+    existing = rt.bot_roster.get(bid) if bid else None
+    name = str(payload.get("name") or (existing.name if existing else "")).strip()
+    specialty = str(payload.get("specialty") or (existing.specialty if existing else "")).strip()
+    if not name:
+        return {"ok": False, "error": "name is required", "status": 400}
+    try:
+        use_worktree_val = (
+            payload.get("use_worktree")
+            if "use_worktree" in payload
+            else (payload.get("acp_isolate_worktree") if "acp_isolate_worktree" in payload else None)
+        )
+        bot = rt.bot_roster.upsert(
+            bot_id=bid,
+            name=name,
+            specialty=specialty or name,
+            instructions=str(payload.get("instructions") if "instructions" in payload else (existing.instructions if existing else "")),
+            model_override=str(payload.get("model_override") or "") if "model_override" in payload else None,
+            enabled=bool(payload.get("enabled", existing.enabled if existing else True)),
+            approval_level=payload.get("approval_level") if "approval_level" in payload else None,
+            send_policy=payload.get("send_policy") if "send_policy" in payload else None,
+            spending_limit_usd=payload.get("spending_limit_usd") if "spending_limit_usd" in payload else None,
+            disabled_tools=payload.get("disabled_tools") if "disabled_tools" in payload else None,
+            is_chief=payload.get("is_chief") if "is_chief" in payload else None,
+            backend=payload.get("backend") if "backend" in payload else None,
+            acp_agent=payload.get("acp_agent") if "acp_agent" in payload else None,
+            use_worktree=use_worktree_val,
+        )
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc), "status": 400}
+    rt.global_bus.publish("bot.updated", {"bot_id": bot.bot_id, "backend": bot.backend, "model_override": bot.model_override})
+    return {"ok": True, "bot": bot.to_dict()}
+
+
+def delete_bot_profile(rt: Any, bot_id: str) -> dict[str, Any]:
+    """Remove a custom specialist bot from the roster."""
+    try:
+        removed = rt.bot_roster.remove(bot_id)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc), "status": 400}
+    if not removed:
+        return {"ok": False, "error": f"Unknown bot '{bot_id}'", "status": 404}
+    rt.global_bus.publish("bot.deleted", {"bot_id": str(bot_id).strip().lower()})
+    return {"ok": True, "deleted": True, "bot_id": str(bot_id).strip().lower()}
 
 
 def get_bot_messages(rt: Any, bot_id: str, *, limit: int = 80) -> dict[str, Any]:

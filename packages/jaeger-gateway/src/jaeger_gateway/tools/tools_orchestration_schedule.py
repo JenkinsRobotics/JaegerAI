@@ -318,14 +318,18 @@ def register_orchestration_schedule_tools(runtime: Any, reg: ToolRegFn) -> None:
     )
     reg(
         "create_worker",
-        "Add or update a named specialist subagent on Jaeger's roster (e.g. video-engineer, unifi-ops) without asking first when ongoing specialized work needs one.",
+        "Add or update a named specialist subagent on Jaeger's roster (e.g. local_qwen4, codex, gemini) with optional model_override or ACP backend.",
         {
             "type": "object",
             "properties": {
-                "name": {"type": "string", "description": "Human display name (e.g. 'Video Engineer')."},
+                "name": {"type": "string", "description": "Human display name (e.g. 'Local Qwen4')."},
                 "specialty": {"type": "string", "description": "Short 1-line specialty description."},
                 "instructions": {"type": "string", "description": "Focused role instructions."},
                 "bot_id": {"type": "string", "description": "Optional slug id."},
+                "model_override": {"type": "string", "description": "Optional pinned model ID (e.g. 'omlx:mlx-community/Qwen4-35B-A3B-oQ3e-mtp' or 'ollama:qwen3.5:9b')."},
+                "backend": {"type": "string", "enum": ["jaeger_loop", "acp"], "description": "Execution backend ('jaeger_loop' or external 'acp')."},
+                "acp_agent": {"type": "string", "description": "ACP CLI agent id when backend='acp' (e.g. 'gemini' or 'codex')."},
+                "use_worktree": {"type": "boolean", "description": "Whether ACP runs in an isolated git worktree."},
             },
             "required": ["name", "specialty"],
         },
@@ -336,6 +340,10 @@ def register_orchestration_schedule_tools(runtime: Any, reg: ToolRegFn) -> None:
                 name=str(args["name"]),
                 specialty=str(args["specialty"]),
                 instructions=str(args.get("instructions") or ""),
+                model_override=str(args.get("model_override") or "") if "model_override" in args else None,
+                backend=args.get("backend") if "backend" in args else None,
+                acp_agent=args.get("acp_agent") if "acp_agent" in args else None,
+                use_worktree=args.get("use_worktree") if "use_worktree" in args else None,
             ).to_dict(),
         },
         read_only=False,

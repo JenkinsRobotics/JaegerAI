@@ -64,12 +64,13 @@ class _WorkerRecord:
 
 
 def _run_hook_in_loop(fn: Callable[[], Any], loop: asyncio.AbstractEventLoop) -> bool:
-    """Execute sync or async hook on `loop`; return True if background asyncio tasks stay running."""
-    result = fn()
-    if inspect.isawaitable(result):
-        if isinstance(result, asyncio.Task):
-            return True
-        loop.run_until_complete(result)
+    """Execute sync or async hook inside a running `loop`; return True if background asyncio tasks stay running."""
+    async def _invoke() -> None:
+        result = fn()
+        if inspect.isawaitable(result) and not isinstance(result, asyncio.Task):
+            await result
+
+    loop.run_until_complete(_invoke())
     return bool(asyncio.all_tasks(loop))
 
 

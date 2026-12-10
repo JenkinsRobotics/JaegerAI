@@ -227,7 +227,7 @@ class BotRoster:
         name: str,
         specialty: str,
         instructions: str = "",
-        model_override: str = "",
+        model_override: str | None = None,
         enabled: bool = True,
         approval_level: str | None = None,
         send_policy: str | None = None,
@@ -268,7 +268,11 @@ class BotRoster:
                         name=clean_name,
                         specialty=clean_spec,
                         instructions=clean_instr,
-                        model_override=str(model_override or existing.model_override).strip()[:120],
+                        model_override=(
+                            str(model_override).strip()[:120]
+                            if model_override is not None
+                            else existing.model_override
+                        ),
                         enabled=bool(enabled),
                         builtin=existing.builtin,
                         created_at=existing.created_at or now,
@@ -305,6 +309,26 @@ class BotRoster:
             bots.append(created)
             self._save_unlocked(bots)
             return created
+
+    def remove(self, bot_id: str) -> bool:
+        """Remove a non-chief specialist bot from the roster."""
+        key = str(bot_id or "").strip().lower()
+        if not key:
+            return False
+        with self._lock:
+            bots = self._load_unlocked()
+            kept: list[SpecialistBot] = []
+            removed = False
+            for bot in bots:
+                if bot.bot_id == key:
+                    if bot.is_chief:
+                        raise ValueError("Cannot remove the Chief of Staff bot.")
+                    removed = True
+                    continue
+                kept.append(bot)
+            if removed:
+                self._save_unlocked(kept)
+            return removed
 
     def pick_best_bot(self, text: str) -> SpecialistBot:
         """Simple deterministic router picking the best enabled specialist for a task description."""

@@ -578,6 +578,7 @@ class BotExchangeStore:
                     detail TEXT NOT NULL DEFAULT '',
                     status TEXT NOT NULL DEFAULT 'queued',
                     hops INTEGER NOT NULL DEFAULT 0,
+                    hop_chain TEXT NOT NULL DEFAULT '[]',
                     created_at REAL NOT NULL,
                     updated_at REAL NOT NULL
                 );
@@ -585,8 +586,33 @@ class BotExchangeStore:
                     ON bot_exchanges(source_bot_id, target_bot_id, created_at DESC);
                 """
             )
+            cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(bot_exchanges)").fetchall()}
+            if "hop_chain" not in cols:
+                conn.execute("ALTER TABLE bot_exchanges ADD COLUMN hop_chain TEXT NOT NULL DEFAULT '[]'")
 
-    def enqueue(self, *, source_bot_id: str, target_bot_id: str, text: str, hops: int = 0) -> dict[str, Any]:
+    @staticmethod
+    def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+        out = dict(row)
+        raw_chain = out.get("hop_chain")
+        if isinstance(raw_chain, str):
+            try:
+                parsed = json.loads(raw_chain)
+                out["hop_chain"] = [str(x) for x in parsed] if isinstance(parsed, list) else []
+            except ValueError:
+                out["hop_chain"] = []
+        elif not isinstance(raw_chain, list):
+            out["hop_chain"] = []
+        return out
+
+    def enqueue(
+        self,
+        *,
+        source_bot_id: str,
+        target_bot_id: str,
+        text: str,
+        hops: int = 0,
+        hop_chain: Sequence[str] | None = None,
+    ) -> dict[str, Any]:
         src = str(source_bot_id or "").strip().lower()
         dst = str(target_bot_id or "").strip().lower()
         body = str(text or "").strip()
@@ -596,13 +622,16 @@ class BotExchangeStore:
             raise RoutineError("self_message", "A bot cannot message itself.")
         if len(body.encode("utf-8")) > 32000:
             raise RoutineError("too_large", "Bot message exceeds 32,000 byte limit.")
+        chain = [str(item).strip().lower() for item in (hop_chain or (src, dst)) if str(item or "").strip()]
+        if not chain:
+            chain = [src, dst]
         eid = f"bx_{uuid.uuid4().hex[:10]}"
         now = time.time()
         with self._lock, self._connect() as conn:
             conn.execute(
-                """INSERT INTO bot_exchanges(exchange_id, source_bot_id, target_bot_id, request_text, status, hops, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, 'queued', ?, ?, ?)""",
-                (eid, src, dst, body, int(hops), now, now),
+                """INSERT INTO bot_exchanges(exchange_id, source_bot_id, target_bot_id, request_text, status, hops, hop_chain, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?)""",
+                (eid, src, dst, body, int(hops), json.dumps(chain), now, now),
             )
         return {
             "exchange_id": eid,
@@ -613,9 +642,15 @@ class BotExchangeStore:
             "detail": "",
             "status": "queued",
             "hops": int(hops),
+            "hop_chain": chain,
             "created_at": now,
             "updated_at": now,
         }
+
+    def get(self, exchange_id: str) -> dict[str, Any] | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT * FROM bot_exchanges WHERE exchange_id = ?", (str(exchange_id),)).fetchone()
+        return self._row_to_dict(row) if row is not None else None
 
     def settle(self, exchange_id: str, *, status: str, reply: str = "", detail: str = "") -> dict[str, Any]:
         st = str(status or "completed").strip().lower()
@@ -632,7 +667,7 @@ class BotExchangeStore:
             if cur.rowcount == 0:
                 raise RoutineError("not_found", f"Exchange not found: {exchange_id}", status=404)
             row = conn.execute("SELECT * FROM bot_exchanges WHERE exchange_id = ?", (str(exchange_id),)).fetchone()
-        return dict(row)
+        return self._row_to_dict(row)
 
     def pair_conversation(self, bot_a: str, bot_b: str, *, limit: int = 200) -> list[dict[str, Any]]:
         a, b = str(bot_a).strip().lower(), str(bot_b).strip().lower()
@@ -643,7 +678,7 @@ class BotExchangeStore:
                    ORDER BY created_at ASC LIMIT ?""",
                 (a, b, b, a, max(1, min(int(limit), 200))),
             ).fetchall()
-        return [dict(r) for r in rows]
+        return [self._row_to_dict(r) for r in rows]
 
 
 def collapse_consecutive_exchanges(viewer_bot_id: str, exchanges: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:

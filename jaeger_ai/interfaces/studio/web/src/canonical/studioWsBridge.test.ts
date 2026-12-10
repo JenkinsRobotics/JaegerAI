@@ -6,8 +6,11 @@ import {
   STUDIO_WS_FLAG_STORAGE_KEY,
   STUDIO_WS_URL_STORAGE_KEY,
   isStudioCanonicalWsEnabled,
+  isStudioOperatorHostAvailable,
   resolveStudioGatewayWsUrl,
+  setStudioCanonicalWsDefault,
   setStudioGatewayWsUrl,
+  setStudioOperatorHostAvailable,
 } from "./wsTransportFlag";
 
 class FakeSocket implements WebSocketLike {
@@ -104,17 +107,29 @@ async function flushMicrotasks(turns = 6): Promise<void> {
 describe("wsTransportFlag", () => {
   afterEach(() => {
     setStudioGatewayWsUrl("");
+    setStudioCanonicalWsDefault(true);
+    setStudioOperatorHostAvailable(false);
   });
 
-  it("is strictly off by default", () => {
+  it("is ON by default in 1.0.8 and respects explicit opt-out or host config", () => {
+    expect(isStudioCanonicalWsEnabled("", makeFakeStorage())).toBe(true);
+    expect(isStudioCanonicalWsEnabled("?foo=bar", makeFakeStorage())).toBe(true);
+    expect(isStudioOperatorHostAvailable()).toBe(false);
+    setStudioOperatorHostAvailable(true);
+    expect(isStudioOperatorHostAvailable()).toBe(true);
+    setStudioCanonicalWsDefault(false);
     expect(isStudioCanonicalWsEnabled("", makeFakeStorage())).toBe(false);
-    expect(isStudioCanonicalWsEnabled("?foo=bar", makeFakeStorage())).toBe(false);
   });
 
-  it("enables only on explicit query or localStorage opt-in and respects explicit opt-out", () => {
+  it("honors explicit query or localStorage overrides in both directions", () => {
+    setStudioCanonicalWsDefault(false);
     expect(isStudioCanonicalWsEnabled("?ws_chat=1", makeFakeStorage())).toBe(true);
     expect(isStudioCanonicalWsEnabled("?transport=ws", makeFakeStorage())).toBe(true);
     expect(isStudioCanonicalWsEnabled("", makeFakeStorage({ [STUDIO_WS_FLAG_STORAGE_KEY]: "1" }))).toBe(true);
+    setStudioCanonicalWsDefault(true);
+    expect(
+      isStudioCanonicalWsEnabled("", makeFakeStorage({ [STUDIO_WS_FLAG_STORAGE_KEY]: "0" })),
+    ).toBe(false);
     expect(
       isStudioCanonicalWsEnabled("?ws_chat=0", makeFakeStorage({ [STUDIO_WS_FLAG_STORAGE_KEY]: "1" })),
     ).toBe(false);

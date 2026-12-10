@@ -8,7 +8,7 @@ async function currentStudioSession(page: Page): Promise<{ studioId: string; gwI
 }
 
 async function openFreshStudioSession(page: Page): Promise<{ studioId: string; gwId: string }> {
-  await page.goto("/?ws_chat=1");
+  await page.goto("/");
   const initial = await currentStudioSession(page);
   await page.locator("button.chat-tab-new").click();
   await expect(page.locator("section.card.conversation")).not.toHaveAttribute("data-chat-session", initial.studioId);

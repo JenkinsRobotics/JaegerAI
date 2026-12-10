@@ -24,7 +24,7 @@ from .autodream_coordinator import autodream_http
 from .autonomy_http_service import autonomy_grants_http, autonomy_subagents_http, build_decision_digest
 from .avatar_expression_bridge import avatar_packs_info, avatar_perform_tool
 from .awareness_onboarding_service import awareness_state, complete_onboarding, onboarding_status, return_briefing
-from .bot_dm_service import get_bot_messages, list_bots_status, send_bot_dm
+from .bot_dm_service import delete_bot_profile, get_bot_messages, list_bots_status, send_bot_dm, upsert_bot_profile
 from .channel_bridge_service import agent_bus_http
 from .character_catalog_service import (
     activate_character_card,
@@ -272,7 +272,9 @@ def build_runtime_app(
         on_approvals_polled=lambda: note_ui_approval_poll(rt),
         permission_rules_getter=rt.permission_rules.list_rules,
         permission_rule_deleter=rt.permission_rules.remove_rule,
-        bots_status_getter=lambda: list_bots_status(rt),
+        bots_status_getter=lambda **kw: list_bots_status(rt, **kw),
+        bot_upserter=lambda pl: upsert_bot_profile(rt, pl),
+        bot_deleter=lambda bid: delete_bot_profile(rt, bid),
         bot_messages_getter=lambda bid, **kw: get_bot_messages(rt, bid, **kw),
         bot_dm_sender=lambda bid, pl: send_bot_dm(rt, bid, pl),
         artifacts_getter=lambda **kw: list_artifacts(rt, **kw),

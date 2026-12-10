@@ -8,7 +8,7 @@ import {
   studioWsBridge,
   toStudioSessionId,
 } from "./canonical/studioWsBridge";
-import { isStudioCanonicalWsEnabled } from "./canonical/wsTransportFlag";
+import { isStudioCanonicalWsEnabled, isStudioOperatorHostAvailable } from "./canonical/wsTransportFlag";
 import type { ChatMenu } from "./ChatControls";
 import type { MainChatMessage } from "./chat/MainChatPreview";
 import type { ConversationSummary } from "./ConversationHistory";
@@ -314,6 +314,27 @@ export function useStudioEventStream({
       };
       bootWs();
 
+      // Populate active model metadata from canonical Gateway `/v1/models` (zero legacy `/api/*` traffic).
+      void api<{ primary?: string; active_model?: string; provider?: string }>("/v1/models")
+        .then((m) => {
+          if (!active || !m) return;
+          const mod = String(m.active_model || m.primary || "").trim();
+          const prov = String(m.provider || "").trim();
+          if (mod || prov) {
+            setState((prev) => ({ ...prev, model: mod || prev.model, provider: prov || prev.provider }));
+          }
+        })
+        .catch(() => undefined);
+
+      // Only load operator host `/api/settings` when hosted behind Studio host (`:8798`), never on bare Gateway.
+      if (isStudioOperatorHostAvailable()) {
+        void api<Settings>("/api/settings")
+          .then((nextSettings) => {
+            if (active && nextSettings) setSettings(nextSettings);
+          })
+          .catch(() => undefined);
+      }
+
       const offWsState = studioWsBridge.subscribeState((snap) => {
         if (!active) return;
         const sid = getActiveSessionId();
@@ -440,7 +461,7 @@ export function useStudioEventStream({
   }, [state.status, refresh, wsMode]);
 
   useEffect(() => {
-    if (wsMode || page !== "chat") return;
+    if (page !== "chat") return;
     let active = true;
     let timer: number | undefined;
     let previous = "";
@@ -463,7 +484,7 @@ export function useStudioEventStream({
     };
     void poll();
     return () => { active = false; window.clearTimeout(timer); };
-  }, [page, wsMode]);
+  }, [page]);
 
   return {
     state,

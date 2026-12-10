@@ -44,7 +44,7 @@ export function StudioRouteSwitch({
       />
     );
   }
-  if (page === "routines") content = <RoutinesAcpView />;
+  if (page === "routines") content = <RoutinesAcpView onOpenBot={session.openBotDm} />;
   if (page === "workspace" || page === "tasks" || page === "goals") {
     content = (
       <Panes id="workspace" panes={[{

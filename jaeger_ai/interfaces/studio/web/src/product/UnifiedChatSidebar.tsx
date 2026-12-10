@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { Icon } from "../app-shell/AppShell";
+import { studioWsBridge } from "../canonical/studioWsBridge";
+import { isStudioCanonicalWsEnabled } from "../canonical/wsTransportFlag";
 import { ChatMenu, type ChatChange, type ChatMenuAnchor } from "../ChatMenu";
 import type { ConversationSummary } from "../ConversationHistory";
 import { BOT_DM_PREFIX, MAIN_CHAT_KEY, MAIN_CHAT_SESSION_ID } from "./sessionIds";
@@ -28,6 +30,9 @@ export type BotContact = {
   last_message?: string;
   last_activity_at?: number;
   running_agent_id?: string;
+  backend?: string;
+  acp_agent?: string;
+  model_override?: string;
 };
 
 export function sessionKind(session?: string): "main" | "bot" | "focus" {
@@ -142,14 +147,43 @@ export function UnifiedChatSidebar({
     };
   }, []);
 
-  const send = (path: string, body: object) =>
-    api<{ conversations: ConversationSummary[] }>(path, body).then(
+  const send = (path: string, body: object) => {
+    if (isStudioCanonicalWsEnabled()) {
+      const payload = body as { id?: string; name?: string; archived?: boolean };
+      const targetId = String(payload.id || "");
+      if (targetId.startsWith("gateway-") && (path === "/api/conversation/update" || path === "/api/conversation/delete")) {
+        const patch =
+          path === "/api/conversation/delete"
+            ? { archived: true }
+            : {
+                ...(typeof payload.name === "string" ? { title: payload.name } : {}),
+                ...(typeof payload.archived === "boolean" ? { archived: payload.archived } : {}),
+              };
+        return studioWsBridge
+          .mutateSession(targetId, patch)
+          .then(
+            (handle) => {
+              setError("");
+              const next =
+                path === "/api/conversation/delete"
+                  ? conversations.filter((item) => item.id !== targetId)
+                  : conversations.map((item) =>
+                      item.id === targetId ? { ...item, title: handle.title || item.title } : item,
+                    );
+              onChanged?.(next);
+            },
+            (e) => setError((e as Error).message),
+          );
+      }
+    }
+    return api<{ conversations: ConversationSummary[] }>(path, body).then(
       result => {
         setError("");
         onChanged?.(result.conversations);
       },
       e => setError((e as Error).message),
     );
+  };
   const change = (id: string, values: ChatChange) => send("/api/conversation/update", { id, ...values });
 
   const q = query.trim().toLowerCase();
@@ -234,6 +268,13 @@ export function UnifiedChatSidebar({
         <div className="ucs-section ucs-agents-section" data-section="agents">
           <div className="ucs-section-head">
             <span className="history-caption">Agents (Direct)</span>
+            <a
+              href="#routines"
+              className="ucs-mini-btn"
+              title="Customize specialist bots, local oMLX/Ollama models, and ACP agents"
+            >
+              Configure
+            </a>
           </div>
           <div className="ucs-bot-list" role="list" aria-label="Agent direct messages">
             {foundBots.map(bot => {
@@ -256,7 +297,7 @@ export function UnifiedChatSidebar({
                     type="button"
                     className="history-open ucs-bot-open"
                     aria-current={isSelected ? "page" : undefined}
-                    title={`${bot.name} — ${bot.status_line || bot.role}`}
+                    title={`${bot.name} — ${bot.status_line || bot.role}${bot.backend === "acp" ? ` [ACP: ${bot.acp_agent || "auto"}]` : bot.model_override ? ` [${bot.model_override}]` : ""}`}
                     onClick={() => onOpenBot(bot.bot_id)}
                   >
                     <span

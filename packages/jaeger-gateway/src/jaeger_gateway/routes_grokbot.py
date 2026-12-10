@@ -219,13 +219,17 @@ def register_grokbot_routes(
         if isinstance(body, web.Response):
             return body
         try:
+            raw_chain = body.get("hop_chain")
             res = await asyncio.to_thread(
                 bot_messenger,
                 source_bot_id=str(body.get("source_bot_id") or "chief"),
                 target_bot_id=str(body.get("target_bot_id") or ""),
                 text=str(body.get("text") or ""),
                 hops=int(body.get("hops") or 0),
+                hop_chain=raw_chain if isinstance(raw_chain, list) else None,
+                max_hops=int(body["max_hops"]) if body.get("max_hops") is not None else None,
                 dispatch=bool(body.get("dispatch", True)),
+                wait=bool(body.get("wait", False)),
             )
             return web.json_response(res, status=201)
         except Exception as exc:  # noqa: BLE001

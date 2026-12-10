@@ -546,6 +546,11 @@ def _gateway_ws_url(gateway) -> str:
     return base if base.endswith("/v1/rpc/ws") else f"{base}/v1/rpc/ws"
 
 
+def _canonical_ws_enabled() -> bool:
+    """Canonical Gateway `/v1/rpc/ws` chat transport is ON by default in 1.0.8."""
+    return (os.environ.get("JAEGER_STUDIO_LEGACY_SSE") or "").strip().lower() not in {"1", "true", "yes", "on"}
+
+
 def create_server(operator, *, port, dist, feature_dist):
     foundation.STATIC = Path(dist)
     server = foundation.create_server(operator, port)
@@ -559,5 +564,7 @@ def create_server(operator, *, port, dist, feature_dist):
     operator._live_experience = server.live
     server.screen.config.update(title="Jaeger AI", name=operator.settings.robot_name,
                                 product="jaeger-ai", foundation_version="1.6.1",
-                                gateway_ws_url=_gateway_ws_url(operator.gateway))
+                                gateway_ws_url=_gateway_ws_url(operator.gateway),
+                                canonical_ws_chat=_canonical_ws_enabled(),
+                                has_operator_host=True)
     return server

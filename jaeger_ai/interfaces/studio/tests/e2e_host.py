@@ -253,4 +253,7 @@ if __name__ == '__main__':
         os.environ['JAEGER_STATE_DIR'] = path
         os.environ['JAEGER_NO_ATTACH'] = '1'
         os.environ['JAEGER_TEST_HEADLESS'] = '1'
+        # Legacy 1.0.6 product-tests explicitly intercept /api/chat and /api/stop;
+        # real Studio defaults to canonical /v1/rpc/ws (proved by canonical-tests & acp-tests).
+        os.environ.setdefault('JAEGER_STUDIO_LEGACY_SSE', '1')
         asyncio.run(serve(Path(path)))

@@ -266,13 +266,16 @@ def autonomy_subagents_http(rt: Any, action: str, body: Mapping[str, Any] | None
                 name=str(payload.get("name") or (existing.name if existing else "")),
                 specialty=str(payload.get("specialty") or (existing.specialty if existing else "")),
                 instructions=str(payload.get("instructions") or (existing.instructions if existing else "")),
-                model_override=str(payload.get("model_override") or ""),
+                model_override=str(payload.get("model_override") or "") if "model_override" in payload else None,
                 enabled=bool(payload.get("enabled", existing.enabled if existing else True)),
                 approval_level=payload.get("approval_level") if "approval_level" in payload else None,
                 send_policy=payload.get("send_policy") if "send_policy" in payload else None,
                 spending_limit_usd=payload.get("spending_limit_usd") if "spending_limit_usd" in payload else None,
                 disabled_tools=payload.get("disabled_tools") if "disabled_tools" in payload else None,
                 is_chief=payload.get("is_chief") if "is_chief" in payload else None,
+                backend=payload.get("backend") if "backend" in payload else None,
+                acp_agent=payload.get("acp_agent") if "acp_agent" in payload else None,
+                use_worktree=payload.get("use_worktree") if "use_worktree" in payload else (payload.get("acp_isolate_worktree") if "acp_isolate_worktree" in payload else None),
             )
             undo_entry = None
             if prev_snapshot is not None and hasattr(rt, "undo_receipts"):
@@ -310,6 +313,9 @@ def autonomy_subagents_http(rt: Any, action: str, body: Mapping[str, Any] | None
                 spending_limit_usd=prev.get("spending_limit_usd"),
                 disabled_tools=prev.get("disabled_tools"),
                 is_chief=prev.get("is_chief"),
+                backend=prev.get("backend"),
+                acp_agent=prev.get("acp_agent"),
+                use_worktree=prev.get("use_worktree"),
             )
             return {"ok": True, "undone": uid, "worker": restored.to_dict()}
         return {"ok": False, "error": f"Unsupported undo kind: {rec.get('kind')}", "status": 400}

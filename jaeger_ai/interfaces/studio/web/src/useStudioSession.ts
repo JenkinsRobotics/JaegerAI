@@ -7,7 +7,7 @@ import {
   studioWsBridge,
   toStudioSessionId,
 } from "./canonical/studioWsBridge";
-import { isStudioCanonicalWsEnabled } from "./canonical/wsTransportFlag";
+import { isStudioCanonicalWsEnabled, isStudioOperatorHostAvailable } from "./canonical/wsTransportFlag";
 import type { ChatMenu } from "./ChatControls";
 import type { DraftImage } from "./chat/Composer";
 import type { MainChatMessage } from "./chat/MainChatPreview";
@@ -269,7 +269,23 @@ export function useStudioSession(compact: boolean) {
     resumeTabs();
     if (getActiveSessionId() === MAIN_CHAT_KEY) return;
     if (wsMode) {
-      await changeChat(MAIN_CHAT_KEY);
+      const snap = await studioWsBridge.ensureMainSession();
+      const key = toStudioSessionId(snap.handle.session_id);
+      const now = Math.floor(snap.handle.updated_at || Date.now() / 1000);
+      setConversations(prev => [
+        { id: key, title: snap.handle.title || "Jaeger (Main)", created: now, updated: now, turns: 0 },
+        ...prev.filter(item => item.id !== key),
+      ]);
+      reconcileServerTurns(key, storedMessagesToStudioTurns(snap.messages ?? []), { isMainChat: true });
+      setSessionStreaming(
+        key,
+        snap.handle.execution_state === "running" ||
+          snap.handle.execution_state === "waiting_approval" ||
+          snap.handle.execution_state === "recovering",
+      );
+      switchClientTab(key);
+      saveWsActiveSession(key);
+      resumeTabs();
       return;
     }
     if (operatorWorking) {
@@ -339,9 +355,13 @@ export function useStudioSession(compact: boolean) {
   }), [act, bots, compact, operatorWorking, refresh, resumeTabs, setConversations, switchClientTab, wsMode]);
 
   const freshTopic = useCallback(async () => {
+    if (wsMode && !isStudioOperatorHostAvailable()) {
+      await changeChat();
+      return;
+    }
     await api("/api/chat/fresh-topic", { session: MAIN_CHAT_KEY });
     await refresh();
-  }, [refresh]);
+  }, [changeChat, refresh, wsMode]);
 
   const openMain = useCallback((targetPage: string) => {
     const bridge = (window as unknown as { pywebview?: { api?: { open_page: (page: string) => Promise<void> } } }).pywebview?.api;

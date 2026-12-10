@@ -1,10 +1,12 @@
 import {act,cleanup,render,screen,fireEvent} from '@testing-library/react';
 import {afterEach,expect,it,vi} from 'vitest';
+import {setStudioCanonicalWsDefault} from '../canonical/wsTransportFlag';
 import {GatewayBrowser} from './GatewayBrowser';
 
-afterEach(()=>{cleanup();vi.unstubAllGlobals();});
+afterEach(()=>{cleanup();vi.unstubAllGlobals();setStudioCanonicalWsDefault(true);});
 
 it('opens only this conversation’s browser events and closes its stream',()=>{
+  setStudioCanonicalWsDefault(false);
   let stream: MockEvents;
   class MockEvents {
     onmessage?: (event:{data:string})=>void;

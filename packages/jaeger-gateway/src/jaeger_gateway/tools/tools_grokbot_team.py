@@ -5,7 +5,11 @@ from __future__ import annotations
 from typing import Any, Mapping
 
 from ..runtime_modules.grokbot_rooms_service import import_team_pack_markdown, post_room_message
-from ..runtime_modules.grokbot_team_service import run_routine_now, send_async_bot_message
+from ..runtime_modules.grokbot_team_service import (
+    get_active_bot_hop_chain,
+    run_routine_now,
+    send_async_bot_message,
+)
 
 
 def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
@@ -62,13 +66,17 @@ def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
         return {"ok": runtime.follow_ups.cancel(fid), "follow_up_id": fid}
 
     def _message_bot(args: Mapping[str, Any]) -> dict[str, Any]:
+        active_chain = get_active_bot_hop_chain()
+        src = str(args.get("source_bot_id") or (active_chain[-1] if active_chain else "chief")).strip().lower()
         return send_async_bot_message(
             runtime,
-            source_bot_id=str(args.get("source_bot_id") or "chief"),
+            source_bot_id=src,
             target_bot_id=str(args.get("target_bot_id") or ""),
             text=str(args.get("text") or ""),
-            hops=int(args.get("hops") or 0),
+            hop_chain=active_chain if active_chain else None,
+            max_hops=int(args["max_hops"]) if args.get("max_hops") is not None else None,
             dispatch=bool(args.get("dispatch", True)),
+            wait=bool(args.get("wait", False)),
         )
 
     def _upsert_live_page(args: Mapping[str, Any]) -> dict[str, Any]:
@@ -220,13 +228,15 @@ def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
     )
     reg(
         "message_bot",
-        "Send an asynchronous message to another specialist bot without blocking the current turn.",
+        "Send a hop-capped, cycle-checked message or handoff to another specialist bot (supports local oMLX/Ollama and ACP @gemini/@codex bots). Set wait=true to wait for its reply.",
         {
             "type": "object",
             "properties": {
                 "source_bot_id": {"type": "string"},
                 "target_bot_id": {"type": "string"},
                 "text": {"type": "string"},
+                "wait": {"type": "boolean", "default": False},
+                "max_hops": {"type": "integer"},
             },
             "required": ["target_bot_id", "text"],
         },

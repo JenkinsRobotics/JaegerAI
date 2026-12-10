@@ -12,8 +12,8 @@ async function proveAcpAgentVerticalSlice(
   const gwSid = `sess_bot_${agentId}`;
   const studioSid = `gateway-${gwSid}`;
 
-  // Open isolated Studio directly on the ACP specialist bot session via canonical WS
-  await page.goto(`/?ws_chat=1&session=${encodeURIComponent(gwSid)}`);
+  // Open isolated Studio directly on the ACP specialist bot session via default canonical WS (no ?ws_chat=1 flag needed)
+  await page.goto(`/?session=${encodeURIComponent(gwSid)}`);
   await expect(page.locator("section.card.conversation")).toHaveAttribute("data-chat-session", studioSid);
 
   // 1) Send a coding task -> live streaming + approval dialog + reload recovery + preserved worktree

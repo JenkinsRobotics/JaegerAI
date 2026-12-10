@@ -13,7 +13,9 @@ def register_mcp_and_bot_routes(
     app: web.Application,
     *,
     is_owner_actor: Callable[[web.Request], bool],
-    bots_status_getter: Callable[[], dict[str, Any]] | None = None,
+    bots_status_getter: Callable[..., dict[str, Any]] | None = None,
+    bot_upserter: Callable[[Mapping[str, Any]], dict[str, Any]] | None = None,
+    bot_deleter: Callable[[str], dict[str, Any]] | None = None,
     bot_messages_getter: Callable[..., dict[str, Any]] | None = None,
     bot_dm_sender: Callable[[str, Mapping[str, Any]], dict[str, Any]] | None = None,
     mcp_provider: Callable[[], list[dict[str, Any]]] | None = None,
@@ -26,10 +28,45 @@ def register_mcp_and_bot_routes(
 ) -> None:
     """Register `/v1/bots*` and `/v1/mcp*` routes cleanly on the Gateway aiohttp app."""
 
-    async def list_bots_route(_request: web.Request) -> web.Response:
+    async def list_bots_route(request: web.Request) -> web.Response:
         if bots_status_getter is None:
             return web.json_response({"ok": True, "bots": [], "count": 0})
-        return web.json_response(await asyncio.to_thread(bots_status_getter))
+        include_disabled = (request.query.get("include_disabled") or "").strip().lower() in ("1", "true", "yes")
+
+        def _fetch() -> dict[str, Any]:
+            if include_disabled:
+                try:
+                    return bots_status_getter(include_disabled=True)
+                except TypeError:
+                    return bots_status_getter()
+            return bots_status_getter()
+
+        return web.json_response(await asyncio.to_thread(_fetch))
+
+    async def upsert_bot_route(request: web.Request) -> web.Response:
+        if not is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Updating bots requires owner access."}, status=403)
+        if bot_upserter is None:
+            return web.json_response({"ok": False, "error": "bot upsert unavailable"}, status=501)
+        try:
+            body = await request.json()
+        except ValueError:
+            return web.json_response({"ok": False, "error": "Invalid JSON body"}, status=400)
+        if not isinstance(body, Mapping):
+            return web.json_response({"ok": False, "error": "JSON object required"}, status=400)
+        res = await asyncio.to_thread(bot_upserter, body)
+        status = int(res.get("status") or (200 if res.get("ok") else 400))
+        return web.json_response(res, status=status)
+
+    async def delete_bot_route(request: web.Request) -> web.Response:
+        if not is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Deleting bots requires owner access."}, status=403)
+        if bot_deleter is None:
+            return web.json_response({"ok": False, "error": "bot delete unavailable"}, status=501)
+        bot_id = request.match_info["bot_id"]
+        res = await asyncio.to_thread(bot_deleter, bot_id)
+        status = int(res.get("status") or (200 if res.get("ok") else 400))
+        return web.json_response(res, status=status)
 
     async def get_bot_messages_route(request: web.Request) -> web.Response:
         if bot_messages_getter is None:
@@ -135,6 +172,8 @@ def register_mcp_and_bot_routes(
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
     app.router.add_get("/v1/bots", list_bots_route)
+    app.router.add_post("/v1/bots", upsert_bot_route)
+    app.router.add_delete("/v1/bots/{bot_id}", delete_bot_route)
     app.router.add_get("/v1/bots/{bot_id}/messages", get_bot_messages_route)
     app.router.add_post("/v1/bots/{bot_id}/chat", send_bot_dm_route)
     app.router.add_get("/v1/mcp/servers", list_mcp_servers)

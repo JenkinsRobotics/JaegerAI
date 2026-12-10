@@ -196,7 +196,9 @@ def create_gateway_app(
     on_approvals_polled: Callable[[], None] | None = None,
     permission_rules_getter: Callable[[], list[dict[str, Any]]] | None = None,
     permission_rule_deleter: Callable[[str], bool] | None = None,
-    bots_status_getter: Callable[[], dict[str, Any]] | None = None,
+    bots_status_getter: Callable[..., dict[str, Any]] | None = None,
+    bot_upserter: Callable[[Mapping[str, Any]], dict[str, Any]] | None = None,
+    bot_deleter: Callable[[str], dict[str, Any]] | None = None,
     bot_messages_getter: Callable[..., dict[str, Any]] | None = None,
     bot_dm_sender: Callable[[str, Mapping[str, Any]], dict[str, Any]] | None = None,
     artifacts_getter: Callable[..., dict[str, Any]] | None = None,
@@ -320,7 +322,8 @@ def create_gateway_app(
     register_grokbot_routes(app, grokbot_team=grokbot_team, global_bus=global_bus)
     register_rooms_acp_routes(app, grokbot_team=grokbot_team, global_bus=global_bus)
     register_mcp_and_bot_routes(
-        app, is_owner_actor=is_owner_actor, bots_status_getter=bots_status_getter, bot_messages_getter=bot_messages_getter,
+        app, is_owner_actor=is_owner_actor, bots_status_getter=bots_status_getter,
+        bot_upserter=bot_upserter, bot_deleter=bot_deleter, bot_messages_getter=bot_messages_getter,
         bot_dm_sender=bot_dm_sender, mcp_provider=mcp_provider, mcp_upsert=mcp_upsert, mcp_delete=mcp_delete,
         mcp_reload=mcp_reload, mcp_oauth_start=mcp_oauth_start, mcp_oauth_status=mcp_oauth_status, mcp_oauth_refresh=mcp_oauth_refresh,
     )

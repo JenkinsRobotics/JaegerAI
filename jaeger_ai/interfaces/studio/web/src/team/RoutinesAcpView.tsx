@@ -1,14 +1,19 @@
 import { useCallback, useEffect, useState } from "react";
+import { BotCustomizeCard } from "./BotCustomizeCard";
 import {
   teamApi,
   type AcpAgentInfo,
+  type BotProfile,
   type BotRoutine,
   type FollowUpItem,
+  type ModelOption,
   type ProviderRestEntry,
 } from "./teamApi";
 import "./teamViews.css";
 
-export function RoutinesAcpView() {
+export function RoutinesAcpView({ onOpenBot }: { onOpenBot?: (botId: string) => void } = {}) {
+  const [bots, setBots] = useState<BotProfile[]>([]);
+  const [models, setModels] = useState<ModelOption[]>([]);
   const [routines, setRoutines] = useState<BotRoutine[]>([]);
   const [followUps, setFollowUps] = useState<FollowUpItem[]>([]);
   const [acpAgents, setAcpAgents] = useState<AcpAgentInfo[]>([]);
@@ -23,16 +28,30 @@ export function RoutinesAcpView() {
 
   const loadAll = useCallback(async (signal?: AbortSignal) => {
     setError("");
-    const [r, f, a, pr] = await Promise.allSettled([
+    const [r, f, a, pr, b, m] = await Promise.allSettled([
       teamApi.listRoutines(signal),
       teamApi.listFollowUps(signal),
       teamApi.listAcpAgents(signal),
       teamApi.listProviderRests(signal),
+      teamApi.listBots(true, signal),
+      teamApi.listModels(signal),
     ]);
     if (r.status === "fulfilled") setRoutines(r.value.routines || []);
     if (f.status === "fulfilled") setFollowUps(f.value.follow_ups || []);
     if (a.status === "fulfilled") setAcpAgents(a.value.agents || []);
     if (pr.status === "fulfilled") setRests(pr.value.rests || []);
+    if (b.status === "fulfilled") setBots(b.value.bots || []);
+    if (m.status === "fulfilled") {
+      const seen = new Set<string>();
+      const opts: ModelOption[] = [];
+      for (const row of [...(m.value.omlx_models || []), ...(m.value.models || [])]) {
+        const id = String(row.id || row.name || "").trim();
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        opts.push({ id, label: String(row.label || id), provider: row.provider });
+      }
+      setModels(opts);
+    }
   }, []);
 
   useEffect(() => {
@@ -137,14 +156,23 @@ export function RoutinesAcpView() {
 
       {error ? <div className="banner error" role="alert">{error}</div> : null}
 
+      <BotCustomizeCard
+        bots={bots}
+        acpAgents={acpAgents}
+        models={models}
+        busy={busy}
+        onBusy={setBusy}
+        onReload={() => loadAll()}
+        onError={setError}
+        onOpenBot={onOpenBot}
+      />
+
       {showNew && (
         <form className="jg-team-form" onSubmit={(e) => void handleCreateRoutine(e)}>
           <select aria-label="Owning bot" value={botId} onChange={(e) => setBotId(e.target.value)}>
-            <option value="coder">@coder</option>
-            <option value="ops">@ops</option>
-            <option value="researcher">@researcher</option>
-            <option value="creator">@creator</option>
-            <option value="chief">@chief</option>
+            {Array.from(new Set(["coder", "ops", "researcher", "creator", "chief", ...bots.map((b) => b.bot_id)])).map((id) => (
+              <option key={id} value={id}>@{id}</option>
+            ))}
           </select>
           <input aria-label="Routine name" placeholder="Routine name (e.g. Morning PR Sweep)" value={name} onChange={(e) => setName(e.target.value)} required />
           <input aria-label="Cron expression" placeholder="Cron (e.g. 0 9 * * *)" value={cronExpr} onChange={(e) => setCronExpr(e.target.value)} required />

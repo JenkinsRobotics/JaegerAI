@@ -443,6 +443,31 @@ export class StudioWsBridge {
     }
   }
 
+  async ensureMainSession(title = "Jaeger (Main)"): Promise<SessionSnapshotResult> {
+    const gwSid = "sess_jaeger_chat";
+    const studioSid = toStudioSessionId(gwSid);
+    try {
+      return await this.resumeSessionWithMessages(studioSid, 200);
+    } catch {
+      return this.createSession(title, gwSid);
+    }
+  }
+
+  async mutateSession(
+    studioSessionId: string,
+    patch: { title?: string | null; model?: string | null; workspace?: string | null; archived?: boolean | null },
+  ): Promise<SessionHandle> {
+    const gwSid = toGatewaySessionId(studioSessionId);
+    if (!gwSid) {
+      throw new Error(`Invalid Gateway session id: ${studioSessionId}`);
+    }
+    const client = await this.ensureReady();
+    return client.call("session.mutate", {
+      session_id: gwSid,
+      ...patch,
+    });
+  }
+
   async resumeSessionWithMessages(
     studioSessionId: string,
     messageLimit = 200,
