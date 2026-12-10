@@ -51,7 +51,7 @@ from .deep_research import (
     safe_fetch_text,
 )
 from .dry_run import DryRunReport, DryRunSimulator, SimulatedStep
-from .governor import HeavyModelLease, PriorityTier, ResourceGovernor
+from .governor import HeavyModelLease, PriorityTier, ResidencyBackend, ResourceGovernor
 from .orchestrator import (
     CronJob,
     CronScheduler,
@@ -114,6 +114,7 @@ __all__ = [
     "FollowUpItem",
     "FollowUpStore",
     "GraphInterrupt",
+    "HeavyModelLease",
     "KANBAN_COLUMNS",
     "KanbanBoard",
     "OneShotReminder",
@@ -121,8 +122,11 @@ __all__ = [
     "PregelGraph",
     "PregelRunResult",
     "PressureAction",
+    "PriorityTier",
+    "ResidencyBackend",
     "ResearchReport",
     "ResearchSource",
+    "ResourceGovernor",
     "RoutineError",
     "RoutineStore",
     "RunAuthorization",

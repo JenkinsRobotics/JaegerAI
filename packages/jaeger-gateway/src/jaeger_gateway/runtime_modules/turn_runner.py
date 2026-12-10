@@ -20,7 +20,12 @@ from jaeger_loop import (
     load_shell_hooks,
 )
 from jaeger_loop.toolsets import DomainToolsetRouter
-from jaeger_models import OllamaModel
+from jaeger_models import (
+    OllamaModel,
+    build_default_model,
+    estimate_local_model_gb,
+    infer_local_model_backend,
+)
 from jaeger_orchestration import PriorityTier
 from jaeger_tools import expand_file_mentions
 
@@ -198,10 +203,24 @@ def execute_turn(
     images: list[str] | None = None,
 ) -> Mapping[str, Any]:
     from .acp_turn_runner import execute_acp_bot_turn, resolve_acp_bot_for_turn
+    from .subagent_loop_builder import guard_local_model_port
 
-    acp_bot = resolve_acp_bot_for_turn(rt, session_id, ACTIVE_RUN_CONTEXT.get() or {})
+    run_ctx_initial = ACTIVE_RUN_CONTEXT.get() or {}
+    acp_bot = resolve_acp_bot_for_turn(rt, session_id, run_ctx_initial)
     if acp_bot is not None:
         return execute_acp_bot_turn(rt, acp_bot, session_id, prompt, generation, hub)
+
+    direct_bot = None
+    if hasattr(rt, "bot_roster") and rt.bot_roster is not None:
+        bot_lookup = (
+            session_id[len("sess_bot_") :].strip().lower()
+            if str(session_id or "").startswith("sess_bot_")
+            else str(run_ctx_initial.get("agent_id") or "").strip().lower()
+        )
+        if bot_lookup:
+            cand_bot = rt.bot_roster.get(bot_lookup)
+            if cand_bot is not None and getattr(cand_bot, "enabled", True) and getattr(cand_bot, "backend", "jaeger_loop") != "acp":
+                direct_bot = cand_bot
 
     client_controls = ClientControls.parse((ACTIVE_RUN_CONTEXT.get() or {}).get("client_controls"))
     client_restricted = not client_controls.tools_enabled or client_controls.read_only_tools or bool(client_controls.disabled_tools)
@@ -224,13 +243,18 @@ def execute_turn(
         except Exception:  # noqa: BLE001
             pass
     turn_model, task_route = resolve_turn_model(rt, prompt)
+    bot_override = str(getattr(direct_bot, "model_override", "") or "").strip() if direct_bot is not None else ""
     if client_controls.model:
         turn_model = rt._build_active_model(explicit_model_id=client_controls.model)
         task_route = "client"
-    base_mod = getattr(turn_model, "active_model", turn_model)
-    model_id = getattr(base_mod, "model_id", base_mod.name)
-    remote_ollama = isinstance(base_mod, OllamaModel) and str(model_id).endswith((":cloud", "-cloud"))
-    might_use_local = (not remote_ollama) or hasattr(turn_model, "local_model")
+    elif bot_override:
+        turn_model = build_default_model(model=bot_override)
+        task_route = f"bot:{direct_bot.bot_id}"
+    base_mod = getattr(turn_model, "active_model", getattr(turn_model, "primary", turn_model))
+    model_id = str(getattr(base_mod, "model_id", base_mod.name))
+    local_backend = infer_local_model_backend(model_id)
+    needs_local_slot = local_backend is not None
+    might_use_local = needs_local_slot or hasattr(turn_model, "local_model")
     acquired = False
     try:
         effective_prompt = prompt
@@ -266,12 +290,40 @@ def execute_turn(
                 f"Owner's message: {prompt or '(no text — describe what you see)'}"
             )
 
-        if not remote_ollama:
+        if needs_local_slot:
             acquired, reason = rt.governor.acquire_heavy_model(
-                model_id, tier=PriorityTier.OWNER_WORK, owner_tag=session_id,
+                model_id,
+                tier=PriorityTier.OWNER_WORK,
+                owner_tag=session_id,
+                estimated_gb=estimate_local_model_gb(model_id),
+                backend=local_backend,
             )
             if not acquired:
                 raise RuntimeError(f"Local chat model slot unavailable: {reason}.")
+            # If a local-primary fallback wrapper also carries local fallback legs, guard those
+            # fallback legs so a mid-turn failover can never silently load a second heavy model.
+            if hasattr(turn_model, "fallbacks") and getattr(turn_model, "fallbacks", None):
+                from dataclasses import replace as _dc_replace
+
+                turn_model = _dc_replace(
+                    turn_model,
+                    fallbacks=tuple(
+                        guard_local_model_port(fb, governor=rt.governor, owner_tag=session_id, is_autonomous=False)
+                        for fb in turn_model.fallbacks
+                    ),
+                    overflow_fallbacks=tuple(
+                        guard_local_model_port(fb, governor=rt.governor, owner_tag=session_id, is_autonomous=False)
+                        for fb in getattr(turn_model, "overflow_fallbacks", ())
+                    ),
+                )
+        elif might_use_local or hasattr(turn_model, "fallbacks"):
+            # Cloud-primary hybrid/fallback models only grab the local heavy-model slot if a local leg executes.
+            turn_model = guard_local_model_port(
+                turn_model,
+                governor=rt.governor,
+                owner_tag=session_id,
+                is_autonomous=False,
+            )
 
         recent_verbatim_newest, digest_prompt_note = collect_hysteresis_history(
             rt, session_id, prompt, effective_prompt, images,
@@ -291,6 +343,12 @@ def execute_turn(
             prompt_text=effective_prompt,
             embodiment_kind=embodiment_kind,
         )
+        if direct_bot is not None and getattr(direct_bot, "instructions", ""):
+            layered_identity_prompt = (
+                f"{layered_identity_prompt}\n\n"
+                f"[Specialist Bot: {direct_bot.name} (@{direct_bot.bot_id})]\n"
+                f"{direct_bot.instructions}"
+            )
         share_owner_context = active_char is None or active_char.share_owner_memory
         owner_memory_block = memory_snapshot_block(rt) if share_owner_context else ""
         effective_owner_profile_context = owner_profile_context if share_owner_context else ""

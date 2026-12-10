@@ -13,6 +13,7 @@ import json
 import os
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from contextvars import ContextVar
@@ -45,6 +46,16 @@ def _emit_delta(kind: str, delta: str) -> None:
             pass
 
 
+_LOOPBACK_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def _open_http(req: urllib.request.Request, *, timeout: float) -> Any:
+    host = (urllib.parse.urlsplit(req.full_url).hostname or "").strip().lower()
+    if host in ("127.0.0.1", "localhost", "::1"):
+        return _LOOPBACK_OPENER.open(req, timeout=timeout)
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
 def _post_json(
     url: str,
     payload: Mapping[str, Any],
@@ -56,7 +67,7 @@ def _post_json(
     req_headers = {"Content-Type": "application/json", **dict(headers or {})}
     req = urllib.request.Request(url, data=data, headers=req_headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+        with _open_http(req, timeout=timeout_s) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
             return json.loads(raw) if raw.strip() else {}
     except urllib.error.HTTPError as exc:
@@ -75,7 +86,7 @@ def _post_stream_lines(
     req_headers = {"Content-Type": "application/json", **dict(headers or {})}
     req = urllib.request.Request(url, data=data, headers=req_headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+        with _open_http(req, timeout=timeout_s) as resp:
             for raw_line in resp:
                 yield raw_line.decode("utf-8", errors="replace").rstrip("\r\n")
     except urllib.error.HTTPError as exc:
@@ -90,7 +101,7 @@ def _get_json(
     timeout_s: float = 5.0,
 ) -> dict[str, Any]:
     req = urllib.request.Request(url, headers=dict(headers or {}), method="GET")
-    with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+    with _open_http(req, timeout=timeout_s) as resp:
         raw = resp.read().decode("utf-8", errors="replace")
         return json.loads(raw) if raw.strip() else {}
 
@@ -987,6 +998,8 @@ def is_cloud_model_id(model_id: str, *, size_bytes: int | None = None) -> bool:
     low = (model_id or "").strip().lower()
     if not low:
         return False
+    if low.startswith(("omlx:", "mlx:", "gguf:")):
+        return False
     if low.startswith(("anthropic:", "openai:", "openrouter:", "gemini:", "google:")):
         return True
     if low.endswith((":cloud", "-cloud")) or ":cloud" in low or "-cloud" in low:
@@ -1009,6 +1022,10 @@ def build_default_model(
     if not isinstance(overlaid, str):
         return overlaid
     chosen = overlaid.strip() or chosen_raw
+    if chosen.startswith("omlx:"):
+        from .omlx import OmlxLocalModel
+
+        return OmlxLocalModel(chosen)
     if chosen.startswith("mlx:"):
         from .local_engine import MlxLocalModel
 

@@ -379,6 +379,10 @@ def infer_model_provider(model_id: str) -> str:
     if raw.endswith((":cloud", "-cloud")) or raw.startswith("ollama_cloud:"):
         return "ollama_cloud"
     for prefix, provider in (
+        ("omlx:", "omlx_local"),
+        ("mlx:", "local_mlx"),
+        ("gguf:", "local_gguf"),
+        ("local/", "local_mlx"),
         ("gemini:", "gemini"),
         ("google:", "gemini"),
         ("anthropic:", "anthropic"),
@@ -416,7 +420,7 @@ def warm_primary_model(rt: Any, *, keep_alive: str = "15m") -> dict[str, Any]:
     if not model_name:
         return {"ok": False, "warmed": False, "reason": "no_primary_model"}
     ollama_model = model_name.split(":", 1)[1] if model_name.startswith("ollama:") else model_name
-    if any(model_name.startswith(p) for p in ("openai:", "anthropic:", "gemini:", "google:", "mlx:", "gguf:")):
+    if any(model_name.startswith(p) for p in ("openai:", "anthropic:", "gemini:", "google:", "omlx:", "mlx:", "gguf:")):
         return {"ok": True, "warmed": False, "model": model_name, "reason": "non_ollama_provider"}
     ollama_base = (os.environ.get("OLLAMA_HOST") or os.environ.get("JAEGER_OLLAMA_URL") or "http://127.0.0.1:11434").rstrip("/")
     if not ollama_base.startswith(("http://", "https://")):

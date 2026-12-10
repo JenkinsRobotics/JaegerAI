@@ -38,7 +38,13 @@ from jaeger_models import (
     ConversationCacheMarkStore,
     ProviderConfigStore,
     SharedProviderRestRegistry,
+    list_resident_local_models,
+    list_resident_ollama_models,
+    list_resident_omlx_models,
     load_secrets_into_env,
+    unload_resident_local_model,
+    unload_resident_ollama_models_verified,
+    unload_resident_omlx_models,
 )
 from jaeger_orchestration import (
     AssignmentRuntime,
@@ -180,8 +186,13 @@ def _init_core_stores(rt: Any, *, state_dir: Path | None, workspace: Path | None
         idle_cooldown_s=60.0,
         estop_latch=rt.estop_latch,
     )
-    if not os.environ.get("PYTEST_CURRENT_TEST"):
-        rt.governor.register_unload_hook("ollama", lambda _m, _r: unload_resident_ollama_models())
+    register_default_residency_backends(
+        rt.governor,
+        include_network_engines=(
+            not os.environ.get("PYTEST_CURRENT_TEST")
+            or _env_truthy("JAEGER_ENABLE_RESIDENCY_BACKENDS", False)
+        ),
+    )
     chassis_cfg_path = droid_state_dir / "chassis.yaml"
     rt.chassis_profile = ChassisProfile.load(chassis_cfg_path) if chassis_cfg_path.is_file() else ChassisProfile()
     rt.device_registry = DeviceRegistry(profile=rt.chassis_profile, boot_id=rt.estop_latch.boot_id)
@@ -432,6 +443,41 @@ def _init_tools_models_and_coordinator(
     rt._scheduler_stop = threading.Event()
     rt._scheduler_thread = None
     rt.subsystem_supervisor = build_runtime_subsystem_supervisor(rt, portable_core=portable_core)
+
+
+def register_default_residency_backends(
+    governor: ResourceGovernor,
+    *,
+    include_network_engines: bool = True,
+    ollama_url: str | None = None,
+    omlx_url: str | None = None,
+    omlx_api_key: str | None = None,
+) -> None:
+    """Register verifiable cross-engine residency probes & unloaders on a ResourceGovernor."""
+    governor.register_residency_backend(
+        "local_engine",
+        list_resident=list_resident_local_models,
+        unload_all=lambda _keep, _reason: unload_resident_local_model(),
+    )
+    if include_network_engines:
+        governor.register_residency_backend(
+            "ollama",
+            list_resident=lambda: list_resident_ollama_models(base_url=ollama_url),
+            unload_all=lambda keep, _reason: unload_resident_ollama_models_verified(
+                keep_model_id=keep,
+                base_url=ollama_url,
+            ),
+        )
+        governor.register_residency_backend(
+            "omlx",
+            list_resident=lambda: list_resident_omlx_models(base_url=omlx_url, api_key=omlx_api_key),
+            unload_all=lambda keep, _reason: unload_resident_omlx_models(
+                keep_model_id=keep,
+                base_url=omlx_url,
+                api_key=omlx_api_key,
+            ),
+        )
+        governor.register_unload_hook("ollama", lambda _m, _r: unload_resident_ollama_models())
 
 
 def bootstrap_runtime(

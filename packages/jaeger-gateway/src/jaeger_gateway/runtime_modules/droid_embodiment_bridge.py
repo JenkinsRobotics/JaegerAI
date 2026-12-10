@@ -83,9 +83,15 @@ def droid_act(rt: Any, action: str, args: Mapping[str, Any]) -> dict[str, Any]:
             out["standby"] = True
             out["preset"] = "privacy"
             if not os.environ.get("PYTEST_CURRENT_TEST"):
+                def _sleep_evict_models() -> None:
+                    if getattr(rt, "governor", None) is not None and hasattr(rt.governor, "evict_all_resident"):
+                        rt.governor.evict_all_resident(reason="droid_sleep")
+                    else:
+                        unload_resident_ollama_models()
+
                 threading.Thread(
-                    target=unload_resident_ollama_models,
-                    name="jaeger-sleep-unload-ollama",
+                    target=_sleep_evict_models,
+                    name="jaeger-sleep-unload-models",
                     daemon=True,
                 ).start()
                 threading.Thread(

@@ -143,6 +143,17 @@ PROVIDER_SPECS: tuple[ProviderSpec, ...] = (
         description="On-device Apple Silicon GGUF inference — zero API cost, private, and supports pulling local & :cloud tags.",
     ),
     ProviderSpec(
+        id="omlx",
+        name="oMLX (Local Apple Silicon MLX)",
+        kind="local",
+        api_key_env="OMLX_API_KEY",
+        base_url_env="OMLX_BASE_URL",
+        default_base_url="http://127.0.0.1:8000",
+        model_prefix="omlx:",
+        docs_url="https://github.com/jundot/omlx",
+        description="On-device MLX inference server (including SSD N-gram Offload for Qwen4-35B on 32 GB Apple Silicon).",
+    ),
+    ProviderSpec(
         id="ollama_cloud",
         name="Ollama Cloud",
         kind="cloud",

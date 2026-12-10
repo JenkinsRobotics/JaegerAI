@@ -185,6 +185,7 @@ def estimate_model_pricing(
 
     inferred_provider = provider
     for pref, pname in (
+        ("omlx:", "omlx_local"),
         ("mlx:", "local_mlx"),
         ("gguf:", "local_gguf"),
         ("anthropic:", "anthropic"),

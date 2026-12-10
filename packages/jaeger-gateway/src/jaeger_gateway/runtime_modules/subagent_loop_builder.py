@@ -11,6 +11,14 @@ from typing import Any, Mapping
 from jaeger_contracts import SandboxProfile, ToolResult
 from jaeger_loop import AgentLoop
 from jaeger_loop.toolsets import DomainToolsetRouter, ToolsetPlan
+from jaeger_models import (
+    JevRoutedModel,
+    StickyFallbackModel,
+    build_default_model,
+    estimate_local_model_gb,
+    infer_local_model_backend,
+    is_local_heavy_model,
+)
 from jaeger_orchestration import PriorityTier
 from jaeger_tools import ToolRegistry, ToolSpec, register_progressive_tool_bridge
 
@@ -19,7 +27,6 @@ from .approval_policy import resolve_effective_approval_level
 from .board_worker_coordinator import task_board_update
 from .bot_dm_service import append_agent_session
 from .tool_dispatcher import tools_for_workspace
-from .turn_model_router import infer_model_provider
 
 AUTONOMOUS_EXCLUDED_TOOLS: frozenset[str] = frozenset({
     "delegate_task",
@@ -143,7 +150,7 @@ class _SubagentToolsetRouter:
 
 
 class _GovernorGuardedModel:
-    """Wrap a local-capable subagent ModelPort with ResourceGovernor heavy-model acquire/release."""
+    """Wrap any local heavy ModelPort (Ollama, oMLX, MLX, GGUF) with ResourceGovernor cross-engine residency."""
 
     def __init__(self, inner: Any, *, governor: Any, owner_tag: str, is_autonomous: bool) -> None:
         self._inner = inner
@@ -165,21 +172,81 @@ class _GovernorGuardedModel:
 
     def complete(self, messages: Any, **kwargs: Any) -> Any:
         mid = self.model_id
-        needs_local_slot = infer_model_provider(mid) == "ollama_local"
+        local_backend = infer_local_model_backend(mid)
         acquired = False
-        if needs_local_slot and self._governor is not None:
+        if local_backend is not None and self._governor is not None:
             acquired, reason = self._governor.acquire_heavy_model(
                 mid,
                 tier=self._tier,
                 owner_tag=self._owner_tag,
+                estimated_gb=estimate_local_model_gb(mid),
+                backend=local_backend,
             )
             if not acquired:
-                raise RuntimeError(f"Local subagent model slot unavailable ({mid}): {reason}")
+                raise RuntimeError(f"Local model slot unavailable ({mid}): {reason}")
         try:
             return self._inner.complete(messages, **kwargs)
         finally:
             if acquired and self._governor is not None:
                 self._governor.release_heavy_model(mid)
+
+
+def guard_local_model_port(
+    model: Any,
+    *,
+    governor: Any,
+    owner_tag: str,
+    is_autonomous: bool = False,
+) -> Any:
+    """Ensure every local heavy-model leg (direct, JevRoutedModel, StickyFallbackModel) is governor-guarded."""
+    if governor is None or model is None or isinstance(model, _GovernorGuardedModel):
+        return model
+    if isinstance(model, JevRoutedModel):
+        return JevRoutedModel(
+            local_model=guard_local_model_port(
+                model.local_model,
+                governor=governor,
+                owner_tag=owner_tag,
+                is_autonomous=is_autonomous,
+            ),
+            cloud_model=guard_local_model_port(
+                model.cloud_model,
+                governor=governor,
+                owner_tag=owner_tag,
+                is_autonomous=is_autonomous,
+            ),
+            router=model.router,
+            default_target=model._default_target,  # noqa: SLF001
+            resource_policy=model._resource_policy,  # noqa: SLF001
+            rests=model.rests,
+        )
+    if isinstance(model, StickyFallbackModel):
+        return replace(
+            model,
+            primary=guard_local_model_port(
+                model.primary,
+                governor=governor,
+                owner_tag=owner_tag,
+                is_autonomous=is_autonomous,
+            ),
+            fallbacks=tuple(
+                guard_local_model_port(fb, governor=governor, owner_tag=owner_tag, is_autonomous=is_autonomous)
+                for fb in model.fallbacks
+            ),
+            overflow_fallbacks=tuple(
+                guard_local_model_port(fb, governor=governor, owner_tag=owner_tag, is_autonomous=is_autonomous)
+                for fb in model.overflow_fallbacks
+            ),
+        )
+    mid = str(getattr(model, "model_id", getattr(model, "name", "")))
+    if is_local_heavy_model(mid):
+        return _GovernorGuardedModel(
+            model,
+            governor=governor,
+            owner_tag=owner_tag,
+            is_autonomous=is_autonomous,
+        )
+    return model
 
 
 def build_subagent_loop(
@@ -347,13 +414,17 @@ def build_subagent_loop(
         if spec_bot is not None and spec_bot.instructions
         else f"You are a focused {role} worker subagent ({child_id}) working for Jaeger."
     )
-    model = rt._background_model(is_autonomous=is_autonomous)
+    bot_override = str(getattr(spec_bot, "model_override", "") or "").strip() if spec_bot is not None else ""
+    if bot_override:
+        model = build_default_model(model=bot_override)
+    else:
+        model = rt._background_model(is_autonomous=is_autonomous)
     primary_model = getattr(model, "active_model", getattr(model, "primary", model))
     resolved_mid = str(getattr(primary_model, "model_id", getattr(primary_model, "name", "")))
     if child_id in rt._subagent_meta:
         rt._subagent_meta[child_id]["model_id"] = resolved_mid
-    if getattr(rt, "governor", None) is not None and infer_model_provider(resolved_mid) == "ollama_local":
-        model = _GovernorGuardedModel(
+    if getattr(rt, "governor", None) is not None:
+        model = guard_local_model_port(
             model,
             governor=rt.governor,
             owner_tag=child_id,

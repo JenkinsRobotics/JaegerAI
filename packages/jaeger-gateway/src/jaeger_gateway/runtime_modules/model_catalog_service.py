@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import sys
 import threading
@@ -16,6 +17,7 @@ from jaeger_models import (
     ModelEvalSuite,
     ModelRoundtable,
     OllamaModel,
+    ResidencyProbeError,
     RoundtableParticipant,
     build_default_model,
     build_static_risk_card,
@@ -25,7 +27,9 @@ from jaeger_models import (
     fetch_openrouter_telemetry,
     install_local_model,
     is_cloud_model_id,
+    list_omlx_models,
     list_resident_local_models,
+    list_resident_omlx_models,
     on_device_runtime_info,
     recommend_models,
 )
@@ -128,10 +132,18 @@ def models_info(rt: Any) -> dict[str, Any]:
 
     for nm in discover_local_models(rt.state_dir):
         _append(nm)
+    for om_entry in list_omlx_models():
+        _append(om_entry)
     for m in ollama_models:
         _append(m)
 
-    running_models = [*list_resident_local_models(), *running_models]
+    omlx_running: list[dict[str, Any]] = []
+    try:
+        omlx_running = list_resident_omlx_models()
+    except ResidencyProbeError as exc:
+        logging.getLogger(__name__).debug("oMLX running-model probe skipped in catalog: %s", exc)
+        omlx_running = []
+    running_models = [*list_resident_local_models(), *omlx_running, *running_models]
 
     for item in rt.provider_config.cloud_catalog(installed_ids=seen):
         if item.get("pinned") or (item.get("provider_configured") and not item.get("pullable")):
