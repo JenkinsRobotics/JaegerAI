@@ -75,6 +75,17 @@ def is_chat_capable_model_id(model_id: str) -> bool:
     return not any(tok in low for tok in _NON_CHAT_MODEL_MARKERS)
 
 
+def _canonical_active_model_id(rt: Any, cfg: Any | None = None) -> str:
+    """Preserve provider prefix (e.g. `gemini:`, `omlx:`) when runtime model strips it."""
+    base = base_model(rt)
+    raw = str(getattr(base, "model_id", getattr(base, "name", "")) or "").strip()
+    routing_cfg = cfg if cfg is not None else rt.routing.load()
+    primary = str(getattr(routing_cfg, "primary", "") or "").strip()
+    if primary and raw and (primary == raw or primary.endswith(f":{raw}")):
+        return primary
+    return raw or primary
+
+
 def ollama_client(rt: Any) -> OllamaModel:
     base = base_model(rt)
     if isinstance(base, OllamaModel):
@@ -144,7 +155,8 @@ def models_info(rt: Any) -> dict[str, Any]:
         om = ollama_client(rt)
         ollama_models = om.list_models()
         running_models = om.list_running()
-    active = getattr(base, "model_id", base.name)
+    routing_cfg = rt.routing.load()
+    active = _canonical_active_model_id(rt, routing_cfg)
 
     seen: set[str] = set()
     models: list[dict[str, Any]] = []
@@ -210,7 +222,7 @@ def models_info(rt: Any) -> dict[str, Any]:
         "active": active,
         "models": models,
         "running_models": running_models,
-        "routing": rt.routing.load().to_dict(),
+        "routing": routing_cfg.to_dict(),
         "jev_active": isinstance(rt.model, JevRoutedModel),
         "last_jev_decision": last_jev,
         "jev_engine": jev_engine_status(rt),
@@ -230,12 +242,11 @@ def select_model(rt: Any, model_id: str) -> dict[str, Any]:
     else:
         cfg = rt.routing.update(primary=model_id, coding_model=coding_update)
         rt.model = rt._build_active_model(explicit_model_id=model_id)
-    base = base_model(rt)
-    return {"active": getattr(base, "model_id", base.name), "routing": cfg.to_dict()}
+    return {"active": _canonical_active_model_id(rt, cfg), "routing": cfg.to_dict()}
 
 
 def get_routing(rt: Any) -> dict[str, Any]:
-    base = base_model(rt)
+    routing_cfg = rt.routing.load()
     last_jev = None
     last_gov = None
     if isinstance(rt.model, JevRoutedModel):
@@ -243,8 +254,8 @@ def get_routing(rt: Any) -> dict[str, Any]:
             last_jev = rt.model.last_decision.to_dict()
         last_gov = rt.model.last_governance
     return {
-        "active": getattr(base, "model_id", base.name),
-        "routing": rt.routing.load().to_dict(),
+        "active": _canonical_active_model_id(rt, routing_cfg),
+        "routing": routing_cfg.to_dict(),
         "jev_active": isinstance(rt.model, JevRoutedModel),
         "last_jev_decision": last_jev,
         "last_governance": last_gov,

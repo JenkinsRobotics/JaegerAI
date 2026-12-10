@@ -189,3 +189,49 @@ def test_select_model_updates_active_model_jev_slot_and_aligned_coding_model(tmp
     assert res_keep["active"] == "gguf:gemma-4-E4B-it-Q4_K_M"
     assert res_keep["routing"]["coding_model"] == "kimi-k2.7-code:cloud"
     assert res_keep["routing"]["jev_local_model"] == "gguf:gemma-4-E4B-it-Q4_K_M"
+
+
+def test_canonical_active_model_preserves_provider_prefix_without_duplicate_entry(monkeypatch, tmp_path: Path) -> None:
+    """When OpenAICompatibleModel strips `gemini:` from `.model_id`, catalog & select still return `gemini:...`."""
+    routing = HybridRoutingStore(tmp_path)
+    routing.update(primary="gemini:gemini-2.5-flash")
+
+    class _StrippingRuntime(_FakeRuntime):
+        def _build_active_model(self, *, explicit_model_id: str | None = None) -> Any:
+            chosen = explicit_model_id or self.routing.load().primary
+            self.rebuilt_ids.append(chosen)
+            bare = chosen.split(":", 1)[1] if chosen.startswith(("gemini:", "omlx:")) else chosen
+            return _FakeModel(bare)
+
+    rt = _StrippingRuntime(
+        state_dir=tmp_path,
+        routing=routing,
+        provider_config=_FakeProviderConfig(
+            [
+                {
+                    "id": "gemini:gemini-2.5-flash",
+                    "provider": "gemini",
+                    "label": "Gemini 2.5 Flash",
+                    "provider_configured": True,
+                    "pullable": False,
+                    "pinned": False,
+                }
+            ]
+        ),
+        model=_FakeModel("gemini-2.5-flash"),
+        rebuilt_ids=[],
+    )
+    monkeypatch.setattr(model_catalog_service, "discover_local_models", lambda _sd: [])
+    monkeypatch.setattr(model_catalog_service, "list_omlx_models", lambda: [])
+    monkeypatch.setattr(model_catalog_service, "list_resident_omlx_models", lambda: [])
+    monkeypatch.setattr(model_catalog_service, "list_resident_local_models", lambda: [])
+    monkeypatch.setattr(model_catalog_service, "ollama_client", lambda _rt: _FakeOllama([]))
+
+    sel = select_model(rt, "gemini:gemini-2.5-flash")
+    assert sel["active"] == "gemini:gemini-2.5-flash"
+
+    info = models_info(rt)
+    assert info["active"] == "gemini:gemini-2.5-flash"
+    ids = [m["id"] for m in info["models"]]
+    assert ids == ["gemini:gemini-2.5-flash"]
+

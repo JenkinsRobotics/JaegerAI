@@ -232,8 +232,8 @@ BUILTIN_CLOUD_MODELS: tuple[dict[str, Any], ...] = (
     {"id": "openrouter:google/gemini-2.5-pro", "provider": "openrouter", "label": "Gemini 2.5 Pro (OpenRouter)", "pullable": False, "notes": "1M-context reasoning via OpenRouter."},
     {"id": "openrouter:deepseek/deepseek-r1", "provider": "openrouter", "label": "DeepSeek R1 (OpenRouter)", "pullable": False, "notes": "Open-weights reasoning model via OpenRouter."},
     # Google Gemini
-    {"id": "gemini:gemini-2.5-pro", "provider": "gemini", "label": "Gemini 2.5 Pro", "pullable": False, "notes": "Direct Google AI Studio — 1M context, strong coding & multimodal."},
     {"id": "gemini:gemini-2.5-flash", "provider": "gemini", "label": "Gemini 2.5 Flash", "pullable": False, "notes": "Direct Google AI Studio — ultra-fast & low cost."},
+    {"id": "gemini:gemini-pro-latest", "provider": "gemini", "label": "Gemini Pro (Latest)", "pullable": False, "notes": "Direct Google AI Studio — 1M context, flagship coding & multimodal."},
 )
 
 
