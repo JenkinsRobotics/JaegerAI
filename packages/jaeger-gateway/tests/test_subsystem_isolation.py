@@ -198,6 +198,7 @@ def test_modular_runtime_isolates_all_optional_workers_when_disabled(
     t0 = time.monotonic()
     rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path / "ws")
     try:
+        rt.subsystem_supervisor.start_all_nonblocking()
         boot_s = time.monotonic() - t0
         assert boot_s < 5.0
         status = rt.subsystem_supervisor.detailed_status()

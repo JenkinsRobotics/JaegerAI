@@ -428,8 +428,6 @@ def _init_tools_models_and_coordinator(
     rt._scheduler_stop = threading.Event()
     rt._scheduler_thread = None
     rt.subsystem_supervisor = build_runtime_subsystem_supervisor(rt, portable_core=portable_core)
-    if not os.environ.get("JAEGER_DEFER_SUBSYSTEM_START"):
-        rt.subsystem_supervisor.start_all_nonblocking()
 
 
 def bootstrap_runtime(
