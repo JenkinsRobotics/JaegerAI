@@ -596,6 +596,12 @@ class RunCoordinator:
                 asst_metadata["media"] = outbound_media
             if reply_visuals:
                 asst_metadata["visuals"] = reply_visuals
+            if isinstance(result.get("worktree"), Mapping) and result["worktree"]:
+                asst_metadata["worktree"] = dict(result["worktree"])
+            if result.get("agent_id"):
+                asst_metadata["agent_id"] = str(result["agent_id"])
+            if result.get("error"):
+                asst_metadata["error"] = str(result["error"])
             self._store.append_message(
                 item.session_id,
                 "assistant",

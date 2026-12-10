@@ -414,9 +414,13 @@ export class StudioWsBridge {
     return handles;
   }
 
-  async createSession(title = "New chat"): Promise<SessionSnapshotResult> {
+  async createSession(title = "New chat", sessionId?: string): Promise<SessionSnapshotResult> {
     const client = await this.ensureReady();
-    const snap = await client.call("session.create", { title, source: "web" });
+    const snap = await client.call("session.create", {
+      title,
+      source: "web",
+      ...(sessionId ? { session_id: sessionId } : {}),
+    });
     this.recordSessionState(
       snap.handle.session_id,
       snap.handle.execution_generation,
@@ -426,6 +430,17 @@ export class StudioWsBridge {
     this.mergeOpenRequests(snap.open_requests, snap.handle.session_id);
     this.emitState();
     return snap;
+  }
+
+  async ensureBotSession(botId: string, title?: string): Promise<SessionSnapshotResult> {
+    const cleanId = botId.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "_");
+    const gwSid = `sess_bot_${cleanId}`;
+    const studioSid = toStudioSessionId(gwSid);
+    try {
+      return await this.resumeSessionWithMessages(studioSid, 200);
+    } catch {
+      return this.createSession(title || `Direct Chat · @${cleanId}`, gwSid);
+    }
   }
 
   async resumeSessionWithMessages(

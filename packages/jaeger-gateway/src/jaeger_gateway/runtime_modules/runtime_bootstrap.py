@@ -283,7 +283,11 @@ def _init_autonomy_and_orchestration(rt: Any, *, portable_core: bool) -> None:
     rt.bot_exchanges = BotExchangeStore(rt.state_dir)
     rt.rooms = RoomStore(rt.state_dir)
     rt.room_router = RoomTurnRouter(rt.rooms)
-    rt.acp_bridge = AcpAgentBridge(workspace=rt.workspace, rests=rt.provider_rests)
+    rt.acp_bridge = AcpAgentBridge(
+        workspace=rt.workspace,
+        rests=rt.provider_rests,
+        worktree_dir=(rt.state_dir / "acp-worktrees") if portable_core else None,
+    )
     rt.undo_receipts = UndoReceiptStore()
     rt.assignments = AssignmentRuntime(
         rt.state_dir,

@@ -299,6 +299,30 @@ export function useStudioSession(compact: boolean) {
     if (!compact) { location.hash = "chat"; setPage("chat"); }
     const targetKey = `gateway-sess_bot_${botId}`;
     if (getActiveSessionId() === targetKey) { resumeTabs(); return; }
+    if (wsMode) {
+      const botMeta = bots.find(b => b.bot_id === botId);
+      const snap = await studioWsBridge.ensureBotSession(
+        botId,
+        botMeta ? `Direct Chat · ${botMeta.name}` : `Direct Chat · @${botId}`,
+      );
+      const key = toStudioSessionId(snap.handle.session_id);
+      const now = Math.floor(snap.handle.updated_at || Date.now() / 1000);
+      setConversations(prev => [
+        { id: key, title: snap.handle.title || `Direct Chat · @${botId}`, created: now, updated: now, turns: 0 },
+        ...prev.filter(item => item.id !== key),
+      ]);
+      reconcileServerTurns(key, storedMessagesToStudioTurns(snap.messages ?? []), { isMainChat: false });
+      setSessionStreaming(
+        key,
+        snap.handle.execution_state === "running" ||
+          snap.handle.execution_state === "waiting_approval" ||
+          snap.handle.execution_state === "recovering",
+      );
+      switchClientTab(key);
+      saveWsActiveSession(key);
+      resumeTabs();
+      return;
+    }
     if (operatorWorking) {
       switchClientTab(targetKey);
       setDeferredSelectSession(targetKey);
@@ -312,7 +336,7 @@ export function useStudioSession(compact: boolean) {
       resumeTabs();
       await refresh();
     } finally { setChangingChat(false); }
-  }), [act, compact, operatorWorking, refresh, resumeTabs, switchClientTab]);
+  }), [act, bots, compact, operatorWorking, refresh, resumeTabs, setConversations, switchClientTab, wsMode]);
 
   const freshTopic = useCallback(async () => {
     await api("/api/chat/fresh-topic", { session: MAIN_CHAT_KEY });
@@ -344,7 +368,9 @@ export function useStudioSession(compact: boolean) {
     const text = draft;
     const filesToSend = hasFiles ? [...attachments] : [];
     const session = currentSession;
-    const isGatewayChat = session.startsWith("gateway-") && !session.startsWith(BOT_DM_PREFIX);
+    const isGatewayChat = wsMode
+      ? session.startsWith("gateway-")
+      : session.startsWith("gateway-") && !session.startsWith(BOT_DM_PREFIX);
     const clientSwitchedWhileBusy = operatorWorking && session !== getBackendSessionId() && isGatewayChat;
     void act(async () => {
       if (wsMode && isGatewayChat) {

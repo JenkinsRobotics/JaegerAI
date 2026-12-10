@@ -145,7 +145,32 @@ export function useStudioEventStream({
             ];
           }
         } catch {
-          targetSid = convs[0]?.id || "";
+          if (desired.startsWith(BOT_DM_PREFIX)) {
+            try {
+              const botId = desired.slice(BOT_DM_PREFIX.length);
+              const createdBot = await studioWsBridge.ensureBotSession(botId);
+              targetSid = toStudioSessionId(createdBot.handle.session_id);
+              reconcileServerTurns(targetSid, storedMessagesToStudioTurns(createdBot.messages ?? []), {
+                isMainChat: false,
+              });
+              if (!convs.some((c) => c.id === targetSid)) {
+                convs = [
+                  {
+                    id: targetSid,
+                    title: createdBot.handle.title || `Direct Chat · @${botId}`,
+                    created: Math.floor(createdBot.handle.updated_at || Date.now() / 1000),
+                    updated: Math.floor(createdBot.handle.updated_at || Date.now() / 1000),
+                    turns: 0,
+                  },
+                  ...convs,
+                ];
+              }
+            } catch {
+              targetSid = convs[0]?.id || "";
+            }
+          } else {
+            targetSid = convs[0]?.id || "";
+          }
         }
       } else {
         targetSid = convs[0]?.id || "";

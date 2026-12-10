@@ -15,7 +15,7 @@ import type { ConversationSummary } from "./ConversationHistory";
 import { GatewayBrowser } from "./product/GatewayBrowser";
 import { StudioLiveWorkCard } from "./product/StudioLiveWorkCard";
 import { StudioTopicRail, type StudioCheckpoint } from "./product/StudioTopicRail";
-import { BOT_DM_PREFIX, MAIN_CHAT_KEY, type BotContact } from "./product/UnifiedChatSidebar";
+import { MAIN_CHAT_KEY, type BotContact } from "./product/UnifiedChatSidebar";
 import {
   getOrCreateSlice,
   saveScrollForSession,
@@ -432,7 +432,7 @@ export function StudioChatPane({
           recall={commands.recall}
           stop={() => void act(async () => {
             if (isStudioCanonicalWsEnabled()) {
-              if (currentSession.startsWith("gateway-") && !currentSession.startsWith(BOT_DM_PREFIX)) {
+              if (currentSession.startsWith("gateway-")) {
                 await studioWsBridge.stopTurn(currentSession);
               }
               return;

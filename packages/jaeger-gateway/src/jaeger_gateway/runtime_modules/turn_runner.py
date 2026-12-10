@@ -197,6 +197,12 @@ def execute_turn(
     hub: SessionEventHub,
     images: list[str] | None = None,
 ) -> Mapping[str, Any]:
+    from .acp_turn_runner import execute_acp_bot_turn, resolve_acp_bot_for_turn
+
+    acp_bot = resolve_acp_bot_for_turn(rt, session_id, ACTIVE_RUN_CONTEXT.get() or {})
+    if acp_bot is not None:
+        return execute_acp_bot_turn(rt, acp_bot, session_id, prompt, generation, hub)
+
     client_controls = ClientControls.parse((ACTIVE_RUN_CONTEXT.get() or {}).get("client_controls"))
     client_restricted = not client_controls.tools_enabled or client_controls.read_only_tools or bool(client_controls.disabled_tools)
     goal_reply = None if client_restricted else rt._chat_goal(session_id, prompt, images)

@@ -15,11 +15,24 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-__all__ = ["BotRoster", "SpecialistBot", "DEFAULT_SPECIALISTS", "VALID_APPROVAL_LEVELS", "VALID_SEND_POLICIES"]
+__all__ = [
+    "BotRoster",
+    "SpecialistBot",
+    "DEFAULT_SPECIALISTS",
+    "VALID_APPROVAL_LEVELS",
+    "VALID_BOT_BACKENDS",
+    "VALID_SEND_POLICIES",
+]
 
 _SLUG_RE = re.compile(r"[^a-z0-9_-]+")
 VALID_APPROVAL_LEVELS = frozenset({"ask_on_write", "auto_accept_edits", "workspace_sandbox", "full_access"})
 VALID_SEND_POLICIES = frozenset({"ask", "allow_connected"})
+VALID_BOT_BACKENDS = frozenset({"jaeger_loop", "acp"})
+
+
+def _clean_backend(raw: Any, default: str = "jaeger_loop") -> str:
+    val = str(raw or "").strip().lower()
+    return val if val in VALID_BOT_BACKENDS else default
 
 
 def _clean_approval_level(raw: Any, default: str = "full_access") -> str:
@@ -58,6 +71,9 @@ class SpecialistBot:
     spending_limit_usd: float | None = None
     disabled_tools: list[str] = field(default_factory=list)
     is_chief: bool = False
+    backend: str = "jaeger_loop"
+    acp_agent: str = ""
+    use_worktree: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -68,6 +84,8 @@ class SpecialistBot:
         limit = float(raw_limit) if isinstance(raw_limit, (int, float)) and raw_limit >= 0 else None
         raw_disabled = raw.get("disabled_tools")
         disabled = [str(t).strip().lower() for t in raw_disabled if str(t).strip()] if isinstance(raw_disabled, list) else []
+        backend = _clean_backend(raw.get("backend"), "jaeger_loop")
+        acp_agent = str(raw.get("acp_agent") or "").strip().lower()
         return cls(
             bot_id=str(raw.get("bot_id") or "").strip(),
             name=str(raw.get("name") or "").strip(),
@@ -82,6 +100,9 @@ class SpecialistBot:
             spending_limit_usd=limit,
             disabled_tools=disabled,
             is_chief=bool(raw.get("is_chief", False)),
+            backend=backend,
+            acp_agent=acp_agent,
+            use_worktree=bool(raw.get("use_worktree", True)),
         )
 
 
@@ -213,6 +234,9 @@ class BotRoster:
         spending_limit_usd: float | None = None,
         disabled_tools: Sequence[str] | None = None,
         is_chief: bool | None = None,
+        backend: str | None = None,
+        acp_agent: str | None = None,
+        use_worktree: bool | None = None,
     ) -> SpecialistBot:
         clean_name = " ".join(str(name or "").split()).strip()[:60]
         if not clean_name:
@@ -253,6 +277,9 @@ class BotRoster:
                         spending_limit_usd=clean_limit if spending_limit_usd is not None else existing.spending_limit_usd,
                         disabled_tools=clean_disabled if clean_disabled is not None else list(existing.disabled_tools),
                         is_chief=bool(is_chief) if is_chief is not None else existing.is_chief,
+                        backend=_clean_backend(backend, existing.backend) if backend is not None else existing.backend,
+                        acp_agent=str(acp_agent).strip().lower()[:60] if acp_agent is not None else existing.acp_agent,
+                        use_worktree=bool(use_worktree) if use_worktree is not None else existing.use_worktree,
                     )
                     bots[idx] = updated
                     self._save_unlocked(bots)
@@ -271,6 +298,9 @@ class BotRoster:
                 spending_limit_usd=clean_limit,
                 disabled_tools=clean_disabled or [],
                 is_chief=bool(is_chief) if is_chief is not None else False,
+                backend=_clean_backend(backend, "jaeger_loop"),
+                acp_agent=str(acp_agent or "").strip().lower()[:60],
+                use_worktree=True if use_worktree is None else bool(use_worktree),
             )
             bots.append(created)
             self._save_unlocked(bots)

@@ -306,11 +306,19 @@ class CanonicalRpcAuthority:
         self, params: SessionCreateParams, caller: CallerContext, subscribe: Callable[[str, int], None]
     ) -> dict[str, Any]:
         self._require_owner(caller, "session.create")
-        row = self._store.create_session(
-            title=params.title or "New Session",
-            workspace=params.workspace or "",
-            session_id=params.session_id,
-        )
+        req_sid = (params.session_id or "").strip() or None
+        row = self._store.get_session(req_sid) if req_sid else None
+        if row is None:
+            meta: dict[str, Any] | None = None
+            if req_sid and req_sid.startswith("sess_bot_"):
+                bot_id = req_sid[len("sess_bot_") :].strip().lower()
+                meta = {"kind": "bot_dm", "bot_id": bot_id, "internal": True}
+            row = self._store.create_session(
+                title=params.title or "New Session",
+                workspace=params.workspace or "",
+                metadata=meta,
+                session_id=req_sid,
+            )
         sid = str(row["session_id"])
         cursor = self._hub.latest_seq(sid)
         subscribe(sid, cursor)

@@ -663,4 +663,80 @@ describe("StudioWsBridge", () => {
     expect(turns[0]?.outcome).toBe("interrupted");
     bridge.closeAll();
   });
+
+  it("ensures a bot session via session.resume fallback to session.create without legacy HTTP", async () => {
+    const sockets: FakeSocket[] = [];
+    const bridge = new StudioWsBridge({
+      urlResolver: () => "ws://127.0.0.1:33418/v1/rpc/ws",
+      journal: new MemorySubmissionJournal(),
+      webSocketFactory: () => {
+        const s = new FakeSocket();
+        sockets.push(s);
+        return s;
+      },
+    });
+    const ensurePromise = bridge.ensureBotSession("gemini", "Direct Chat · Gemini");
+    await flushMicrotasks();
+
+    const sock = sockets[0]!;
+    sock.emitOpen();
+    sock.emitFrame({
+      jsonrpc: "2.0",
+      method: "event",
+      params: {
+        event: "gateway.ready",
+        seq: 0,
+        authority_epoch: 900,
+        timestamp_ms: 1,
+        payload: { protocol: "jaeger-gateway-v1", instance_id: "gw_bot", authority_epoch: 900, gateway_version: "1.0.8" },
+      },
+    });
+    await flushMicrotasks();
+    const hello = sock.sent.find((m) => m.method === "client.hello")!;
+    sock.emitFrame({
+      jsonrpc: "2.0",
+      id: hello.id,
+      result: { instance_id: "gw_bot", authority_epoch: 900, replays: [], open_requests: [] },
+    });
+    await flushMicrotasks();
+
+    const resumeReq = sock.sent.find((m) => m.method === "session.resume")!;
+    expect(resumeReq.params).toMatchObject({ session_id: "sess_bot_gemini" });
+    sock.emitFrame({
+      jsonrpc: "2.0",
+      id: resumeReq.id,
+      error: { code: 4004, message: "Session not found: sess_bot_gemini" },
+    });
+    await flushMicrotasks();
+
+    const createReq = sock.sent.find((m) => m.method === "session.create")!;
+    expect(createReq.params).toEqual({
+      title: "Direct Chat · Gemini",
+      source: "web",
+      session_id: "sess_bot_gemini",
+    });
+    sock.emitFrame({
+      jsonrpc: "2.0",
+      id: createReq.id,
+      result: {
+        handle: {
+          session_id: "sess_bot_gemini",
+          instance_id: "gw_bot",
+          authority_epoch: 900,
+          revision: 1,
+          execution_generation: 0,
+          execution_state: "idle",
+          title: "Direct Chat · Gemini",
+        },
+        latest_seq: 0,
+        messages: [],
+        queued: [],
+        open_requests: [],
+      },
+    });
+
+    const snap = await ensurePromise;
+    expect(snap.handle.session_id).toBe("sess_bot_gemini");
+    bridge.closeAll();
+  });
 });
