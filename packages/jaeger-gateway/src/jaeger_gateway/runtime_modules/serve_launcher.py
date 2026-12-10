@@ -313,6 +313,7 @@ def build_runtime_app(
             "import_team_pack": lambda md: import_team_pack_markdown(rt, md),
             "export_team_pack": lambda **kw: export_team_pack_markdown(rt, **kw),
         },
+        subsystem_supervisor=getattr(rt, "subsystem_supervisor", None),
     )
 
 
@@ -358,25 +359,15 @@ async def run_serve_modular_gateway(
         runtime = ModularGatewayRuntime(
             state_dir=state_dir, workspace=workspace, static_ui_dir=static_ui_dir, portable_core=portable_core,
         )
-        if not portable_core:
-            try:
-                runtime.sysmon.start()
-            except Exception:  # noqa: BLE001
-                pass
-            if runtime.routing.load().routing_mode == "jev":
-                def _warm_jev() -> None:
-                    try:
-                        gguf = discover_jev_gguf(runtime.state_dir)
-                        if gguf is not None and llamacpp_available():
-                            get_cached_llamacpp_scorer(gguf)
-                    except Exception:  # noqa: BLE001
-                        pass
-                threading.Thread(target=_warm_jev, name="jaeger-jev-warm", daemon=True).start()
-            try:
-                runtime.droid.refresh_devices()
-                runtime.droid.reflex.start()
-            except Exception:  # noqa: BLE001
-                pass
+        if not portable_core and runtime.routing.load().routing_mode == "jev":
+            def _warm_jev() -> None:
+                try:
+                    gguf = discover_jev_gguf(runtime.state_dir)
+                    if gguf is not None and llamacpp_available():
+                        get_cached_llamacpp_scorer(gguf)
+                except Exception:  # noqa: BLE001
+                    pass
+            threading.Thread(target=_warm_jev, name="jaeger-jev-warm", daemon=True).start()
 
         api_allow_private = (
             runtime.auth.allow_private_network_unauthenticated

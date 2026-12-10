@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { PromptAttachment } from "@jaeger/ui-protocol";
 import { api } from "../api";
 import { ChatControls, type ChatMenu } from "../ChatControls";
 import { VoiceButtons } from "../VoiceButtons";
@@ -32,7 +33,7 @@ export function Composer({
   recall,
   connectedBody = false,
   targetLabel,
-  images = [], onImages, suggestion, predictions, togglePredictions,
+  images = [], onImages, attachments = [], onAttachments, suggestion, predictions, togglePredictions,
 }: {
   draft: string;
   setDraft: (text: string) => void;
@@ -56,6 +57,8 @@ export function Composer({
   targetLabel?: string;
   images?: DraftImage[];
   onImages?: (update: (current: DraftImage[]) => DraftImage[]) => void;
+  attachments?: PromptAttachment[];
+  onAttachments?: (update: (current: PromptAttachment[]) => PromptAttachment[]) => void;
   suggestion?: string;
   predictions?: boolean;
   togglePredictions?: () => void;
@@ -72,6 +75,7 @@ export function Composer({
   const [reading, setReading] = useState(false);
   const alive = useRef(false);
   const picker = useRef<HTMLInputElement>(null);
+  const filePicker = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useLayoutEffect(() => {
@@ -100,6 +104,31 @@ export function Composer({
     } catch (error) { if (alive.current) onError(String(error)); }
     finally { if (alive.current) setReading(false); }
   }
+  async function attachFiles(files: File[]) {
+    if (!onAttachments || reading || sending || !files.length) return;
+    if (attachments.length + files.length > 8 || files.some(f => f.size > 10 * 1024 * 1024)) {
+      onError("Attach up to 8 files, at most 10 MiB each."); return;
+    }
+    setReading(true);
+    try {
+      const added = await Promise.all(files.map(file => new Promise<PromptAttachment>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const raw = String(reader.result || "");
+          const comma = raw.indexOf(",");
+          resolve({
+            name: file.name,
+            mime_type: file.type || "application/octet-stream",
+            data_base64: comma >= 0 ? raw.slice(comma + 1) : raw,
+          });
+        };
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(file);
+      })));
+      onAttachments(current => [...current, ...added]);
+    } catch (error) { if (alive.current) onError(String(error)); }
+    finally { if (alive.current) setReading(false); }
+  }
   async function previewClipboard() {
     setReading(true);
     try {
@@ -121,7 +150,7 @@ export function Composer({
       onDrop={e => { if (onImages && e.dataTransfer.files.length) { e.preventDefault(); void attach(Array.from(e.dataTransfer.files)); } }}
       onSubmit={(e) => {
         e.preventDefault();
-        if (!reading && (!images.length || (!command && state.status === "ready"))) send();
+        if (!reading && (!(images.length || attachments.length) || (!command && state.status === "ready"))) send();
       }}
     >
       {completion.menu}
@@ -144,6 +173,14 @@ export function Composer({
           </span>
         ))}
         {working && <small className="studio-image-note" role="status">Finish or stop the current task to send images.</small>}
+      </div>}
+      {attachments.length > 0 && <div className="studio-image-drafts" aria-label="Attached files">
+        {attachments.map((file, index) => (
+          <span key={`${file.name}_${index}`} className="studio-file-chip" data-testid="studio-attached-file">
+            <span>{file.name}</span>
+            <button type="button" disabled={sending || reading} onClick={() => onAttachments?.(current => current.filter(item => item !== file))} aria-label={`Remove ${file.name}`}>×</button>
+          </span>
+        ))}
       </div>}
       {!draft && !images.length && suggestion && (
         <button
@@ -206,7 +243,7 @@ export function Composer({
             (settings?.app?.send_with_enter !== false || e.metaKey || e.ctrlKey)
           ) {
             e.preventDefault();
-            if (!reading && (!images.length || (!command && state.status === "ready"))) send();
+            if (!reading && (!(images.length || attachments.length) || (!command && state.status === "ready"))) send();
           }
         }}
       />
@@ -250,6 +287,31 @@ export function Composer({
                 </button>
               </>
             )}
+            {onAttachments && (
+              <>
+                <input
+                  ref={filePicker}
+                  hidden
+                  type="file"
+                  multiple
+                  data-testid="studio-file-input"
+                  onChange={e => { void attachFiles(Array.from(e.target.files || [])); e.target.value = ""; }}
+                />
+                <button
+                  type="button"
+                  className="composer-icon composer-utility"
+                  disabled={reading || sending}
+                  data-testid="studio-attach-file-btn"
+                  onClick={() => filePicker.current?.click()}
+                  aria-label="Attach files"
+                  title="Attach file"
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+                  </svg>
+                </button>
+              </>
+            )}
             {togglePredictions && (
               <button
                 type="button"
@@ -267,12 +329,12 @@ export function Composer({
             )}
           </>
         );
-        const hasPayload = Boolean(draft.trim() || images.length > 0);
+        const hasPayload = Boolean(draft.trim() || images.length > 0 || attachments.length > 0);
         const sendDisabled =
           !hasPayload ||
           sending ||
           reading ||
-          (images.length > 0 && (working || command)) ||
+          ((images.length > 0 || attachments.length > 0) && (working || command)) ||
           (connectedBody && working) ||
           commandBusy ||
           (!command && !["ready", "working"].includes(state.status));

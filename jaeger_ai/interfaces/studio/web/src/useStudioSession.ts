@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { PromptAttachment } from "@jaeger/ui-protocol";
 import { api } from "./api";
-import { studioWsBridge } from "./canonical/studioWsBridge";
+import {
+  saveWsActiveSession,
+  storedMessagesToStudioTurns,
+  studioWsBridge,
+  toStudioSessionId,
+} from "./canonical/studioWsBridge";
 import { isStudioCanonicalWsEnabled } from "./canonical/wsTransportFlag";
 import type { ChatMenu } from "./ChatControls";
 import type { DraftImage } from "./chat/Composer";
@@ -18,11 +24,14 @@ import {
   getActiveSessionId,
   getBackendSessionId,
   getOrCreateSlice,
+  reconcileServerTurns,
   saveScrollForSession,
   setActiveSession,
   setDeferredSelectSession,
   setDraftForSession,
+  setSessionStreaming,
   startActiveTurn,
+  updateAttachmentsForSession,
   updateImagesForSession,
   useStudioStore,
 } from "./studioStreamStore";
@@ -50,8 +59,10 @@ export function useStudioSession(compact: boolean) {
   const feedByRequest = activeSlice.feedByRequest;
   const draft = activeSlice.draft;
   const images = activeSlice.images;
+  const attachments = activeSlice.attachments;
   const foldTurnId = activeSlice.foldTurnId;
   const earlierShown = activeSlice.earlierShown;
+  const wsMode = isStudioCanonicalWsEnabled();
 
   const [changingChat, setChangingChat] = useState(false);
   const [mainPreview, setMainPreview] = useState<{ messages: MainChatMessage[]; draft: string }>();
@@ -121,9 +132,27 @@ export function useStudioSession(compact: boolean) {
     updateImagesForSession(session, update);
   }, []);
 
-  const checkpoints = useCheckpoints(currentSession, history.at(-1)?.id, !compact && route === "chat", setError);
+  const changeAttachments = useCallback((session: string, update: (current: PromptAttachment[]) => PromptAttachment[]) => {
+    updateAttachmentsForSession(session, update);
+  }, []);
+
+  const currentTabStreaming = Boolean(
+    activeTurn ||
+      streamingSessions.has(currentSession) ||
+      (wsMode && currentSession && studioWsBridge.isSessionRunning(currentSession)),
+  );
+  const effectiveState = useMemo(() => {
+    if (!wsMode) return state;
+    return {
+      ...state,
+      session: currentSession || state.session,
+      status: state.ready ? (currentTabStreaming ? "working" : "ready") : state.status,
+    };
+  }, [wsMode, state, currentSession, currentTabStreaming]);
+
+  const checkpoints = useCheckpoints(currentSession, history.at(-1)?.id, !wsMode && !compact && route === "chat", setError);
   const suggestion = useNextPrompt(
-    currentSession, history.at(-1)?.answer || "", state.status === "ready" && !activeTurn && route === "chat", predictions,
+    currentSession, history.at(-1)?.answer || "", !wsMode && effectiveState.status === "ready" && !activeTurn && route === "chat", predictions,
   );
 
   const stick = useStickToBottom({
@@ -145,13 +174,13 @@ export function useStudioSession(compact: boolean) {
     }
   }, []);
 
-  const operatorWorking = ["working", "starting", "switching"].includes(state.status);
+  const operatorWorking = ["working", "starting", "switching"].includes(effectiveState.status);
   const showingMainPreview = Boolean(mainPreview && currentSession !== MAIN_CHAT_KEY);
   useEffect(() => {
-    if (currentSession === MAIN_CHAT_KEY || ["error", "offline", "stopped"].includes(state.status)) setMainPreview(undefined);
-  }, [currentSession, state.status]);
+    if (currentSession === MAIN_CHAT_KEY || ["error", "offline", "stopped"].includes(effectiveState.status)) setMainPreview(undefined);
+  }, [currentSession, effectiveState.status]);
 
-  const chatBusy = showingMainPreview || changingChat || state.queued > 0 || ["working", "starting", "switching", "connecting", "offline"].includes(state.status);
+  const chatBusy = showingMainPreview || changingChat || effectiveState.queued > 0 || ["working", "starting", "switching", "connecting", "offline"].includes(effectiveState.status);
 
   const switchClientTab = useCallback((targetId: string) => {
     const prev = getActiveSessionId();
@@ -167,6 +196,40 @@ export function useStudioSession(compact: boolean) {
 
   const changeChat = useCallback((session?: string) => act(async () => {
     if (session && session === getActiveSessionId()) { resumeTabsRef.current(); return; }
+    if (wsMode) {
+      if (session) {
+        switchClientTab(session);
+        saveWsActiveSession(session);
+        resumeTabsRef.current();
+        if (session.startsWith("gateway-")) {
+          const snap = await studioWsBridge.resumeSessionWithMessages(session, 200);
+          reconcileServerTurns(session, storedMessagesToStudioTurns(snap.messages ?? []), {
+            isMainChat: session === MAIN_CHAT_KEY,
+          });
+          setSessionStreaming(
+            session,
+            snap.handle.execution_state === "running" ||
+              snap.handle.execution_state === "waiting_approval" ||
+              snap.handle.execution_state === "recovering",
+          );
+        }
+        return;
+      }
+      const created = await studioWsBridge.createSession("New chat");
+      const key = toStudioSessionId(created.handle.session_id);
+      const now = Math.floor(created.handle.updated_at || Date.now() / 1000);
+      setConversations(prev => [
+        { id: key, title: created.handle.title || "New chat", created: now, updated: now, turns: 0 },
+        ...prev.filter(item => item.id !== key),
+      ]);
+      reconcileServerTurns(key, storedMessagesToStudioTurns(created.messages ?? []), {
+        isMainChat: key === MAIN_CHAT_KEY,
+      });
+      switchClientTab(key);
+      saveWsActiveSession(key);
+      resumeTabsRef.current();
+      return;
+    }
     if (operatorWorking) {
       if (session) {
         switchClientTab(session);
@@ -194,7 +257,7 @@ export function useStudioSession(compact: boolean) {
       resumeTabsRef.current();
       await refresh();
     } finally { setChangingChat(false); }
-  }), [act, operatorWorking, refresh, setConversations, switchClientTab]);
+  }), [act, operatorWorking, refresh, setConversations, switchClientTab, wsMode]);
 
   const { tabs, closeTab, closeAllTabs, allClosed, resumeTabs } = useChatTabs(
     conversations, currentSession, changingChat, id => void changeChat(id),
@@ -205,6 +268,10 @@ export function useStudioSession(compact: boolean) {
     if (!compact && !stayInView) { location.hash = "chat"; setPage("chat"); }
     resumeTabs();
     if (getActiveSessionId() === MAIN_CHAT_KEY) return;
+    if (wsMode) {
+      await changeChat(MAIN_CHAT_KEY);
+      return;
+    }
     if (operatorWorking) {
       switchClientTab(MAIN_CHAT_KEY);
       setDeferredSelectSession(MAIN_CHAT_KEY);
@@ -226,7 +293,7 @@ export function useStudioSession(compact: boolean) {
       setMainPreview(undefined);
       throw err;
     } finally { setChangingChat(false); }
-  }), [act, compact, lastMainHistory, operatorWorking, refresh, resumeTabs, switchClientTab]);
+  }), [act, changeChat, compact, lastMainHistory, operatorWorking, refresh, resumeTabs, switchClientTab, wsMode]);
 
   const openBotDm = useCallback((botId: string) => act(async () => {
     if (!compact) { location.hash = "chat"; setPage("chat"); }
@@ -270,18 +337,20 @@ export function useStudioSession(compact: boolean) {
   const send = (steer?: boolean) => {
     if (changingChat || (mainPreview && currentSession !== MAIN_CHAT_KEY)) return;
     if (parseCommand(draft)) { void commands.run(draft); return; }
-    if (sendingRef.current || (!draft.trim() && !images.length) || !["ready", "working"].includes(state.status)) return;
+    const hasFiles = wsMode && attachments.length > 0;
+    if (sendingRef.current || (!draft.trim() && !images.length && !hasFiles) || !["ready", "working"].includes(effectiveState.status)) return;
     sendingRef.current = true;
     setSending(true);
     const text = draft;
+    const filesToSend = hasFiles ? [...attachments] : [];
     const session = currentSession;
     const isGatewayChat = session.startsWith("gateway-") && !session.startsWith(BOT_DM_PREFIX);
     const clientSwitchedWhileBusy = operatorWorking && session !== getBackendSessionId() && isGatewayChat;
     void act(async () => {
-      if (isStudioCanonicalWsEnabled() && isGatewayChat) {
+      if (wsMode && isGatewayChat) {
         const promptText = messageText(text);
-        const steering = !images.length && (steer ?? (state.status === "working" && commands.busyMode === "steer"));
-        if (steering && !clientSwitchedWhileBusy) {
+        const steering = !images.length && !filesToSend.length && (steer ?? (effectiveState.status === "working" && commands.busyMode === "steer"));
+        if (steering) {
           const steerRes = await studioWsBridge.steerTurn(session, promptText);
           commands.remember(text);
           if (getActiveSessionId() === session) {
@@ -300,11 +369,14 @@ export function useStudioSession(compact: boolean) {
           studioSessionId: session,
           prompt: promptText,
           images: imagePayloads,
+          attachments: filesToSend,
         });
         commands.remember(text);
         if (images.length) changeImages(session, current => current.filter(image => !images.includes(image)));
+        if (filesToSend.length) changeAttachments(session, current => current.filter(file => !filesToSend.includes(file)));
         if (!submitRes.queued) {
-          startActiveTurn(session, submitRes.requestId, promptText);
+          const displayUserText = promptText || `Attached ${filesToSend.map(file => file.name).join(", ")}`;
+          startActiveTurn(session, submitRes.requestId, displayUserText);
         }
         if (getActiveSessionId() === session) {
           if (draftRef.current === text) setDraft("");
@@ -421,8 +493,9 @@ export function useStudioSession(compact: boolean) {
   }, [setDraft]);
 
   return {
-    route, page, setPage, state, setState, settings, setSettings,
+    route, page, setPage, state: effectiveState, setState, settings, setSettings,
     currentSession, history, activeTurn, feed, feedByRequest, draft, setDraft, images, changeImages,
+    attachments, changeAttachments,
     foldTurnId, earlierShown, conversations, setConversations, bots, changingChat,
     mainPreview, setMainPreview, showingMainPreview, chatBusy, streamingSessions,
     avatarShown, toggleAvatar, activityVisible, toggleActivity, trayOpen, toggleTray, workspaceVisible, toggleWorkspace,

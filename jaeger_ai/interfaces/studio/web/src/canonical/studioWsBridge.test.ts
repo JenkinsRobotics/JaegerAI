@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemorySubmissionJournal, type WebSocketLike } from "@jaeger/ui-protocol";
 import type { GatewayActivityEvent, GatewayStreamCallbacks } from "../gatewayStreamManager";
-import { StudioWsBridge, toGatewaySessionId } from "./studioWsBridge";
+import { StudioWsBridge, storedMessagesToStudioTurns, toGatewaySessionId } from "./studioWsBridge";
 import {
   STUDIO_WS_FLAG_STORAGE_KEY,
   STUDIO_WS_URL_STORAGE_KEY,
@@ -491,6 +491,176 @@ describe("StudioWsBridge", () => {
 
     await expect(p).rejects.toThrow("attachment_write_failed: disk full");
     expect(journal.load()).toEqual([]);
+    bridge.closeAll();
+  });
+
+  it("targets prompt.stop to the exact tab session and execution_generation", async () => {
+    const sockets: FakeSocket[] = [];
+    const bridge = new StudioWsBridge({
+      urlResolver: () => "ws://127.0.0.1:33418/v1/rpc/ws",
+      journal: new MemorySubmissionJournal(),
+      webSocketFactory: () => {
+        const s = new FakeSocket();
+        sockets.push(s);
+        return s;
+      },
+    });
+    const cbA = makeCallbacks("gateway-sess_tab_a");
+    const cbB = makeCallbacks("gateway-sess_tab_b");
+    bridge.attachSession("gateway-sess_tab_a", cbA.cb, () => {});
+    bridge.attachSession("gateway-sess_tab_b", cbB.cb, () => {});
+
+    const sock = sockets[0]!;
+    sock.emitOpen();
+    sock.emitFrame({
+      jsonrpc: "2.0",
+      method: "event",
+      params: {
+        event: "gateway.ready",
+        seq: 0,
+        authority_epoch: 700,
+        timestamp_ms: 1,
+        payload: { protocol: "jaeger-gateway-v1", instance_id: "gw_stop", authority_epoch: 700, gateway_version: "1.0.8" },
+      },
+    });
+    await flushMicrotasks();
+    const hello = sock.sent.find((m) => m.method === "client.hello")!;
+    sock.emitFrame({
+      jsonrpc: "2.0",
+      id: hello.id,
+      result: { instance_id: "gw_stop", authority_epoch: 700, replays: [], open_requests: [] },
+    });
+    await flushMicrotasks();
+
+    // Tab A is on generation 2, Tab B is on generation 4
+    sock.emitFrame({
+      jsonrpc: "2.0",
+      method: "event",
+      params: {
+        event: "turn.state",
+        seq: 1,
+        authority_epoch: 700,
+        session_id: "sess_tab_a",
+        execution_generation: 2,
+        timestamp_ms: 2,
+        payload: { session_id: "sess_tab_a", request_id: "req_a", execution_generation: 2, state: "running", phase: "run.started" },
+      },
+    });
+    sock.emitFrame({
+      jsonrpc: "2.0",
+      method: "event",
+      params: {
+        event: "turn.state",
+        seq: 1,
+        authority_epoch: 700,
+        session_id: "sess_tab_b",
+        execution_generation: 4,
+        timestamp_ms: 3,
+        payload: { session_id: "sess_tab_b", request_id: "req_b", execution_generation: 4, state: "running", phase: "run.started" },
+      },
+    });
+
+    const stopPromise = bridge.stopTurn("gateway-sess_tab_b");
+    await flushMicrotasks();
+    const stopReq = sock.sent.find((m) => m.method === "prompt.stop")!;
+    expect(stopReq.params).toEqual({ session_id: "sess_tab_b", execution_generation: 4 });
+    sock.emitFrame({
+      jsonrpc: "2.0",
+      id: stopReq.id,
+      result: { ok: true, session_id: "sess_tab_b", execution_generation: 4, detail: "Stopped" },
+    });
+    const stopRes = await stopPromise;
+    expect(stopRes.ok).toBe(true);
+    expect(bridge.isSessionRunning("gateway-sess_tab_a")).toBe(true);
+    bridge.closeAll();
+  });
+
+  it("tracks live request.open approvals, recovers via hello open_requests, and sends request.respond", async () => {
+    const sockets: FakeSocket[] = [];
+    const seen: number[] = [];
+    const bridge = new StudioWsBridge({
+      urlResolver: () => "ws://127.0.0.1:33418/v1/rpc/ws",
+      journal: new MemorySubmissionJournal(),
+      webSocketFactory: () => {
+        const s = new FakeSocket();
+        sockets.push(s);
+        return s;
+      },
+    });
+    bridge.subscribeApprovals((rows) => seen.push(rows.length));
+    const cb = makeCallbacks("gateway-sess_appr");
+    bridge.attachSession("gateway-sess_appr", cb.cb, () => {});
+
+    const sock = sockets[0]!;
+    sock.emitOpen();
+    sock.emitFrame({
+      jsonrpc: "2.0",
+      method: "event",
+      params: {
+        event: "gateway.ready",
+        seq: 0,
+        authority_epoch: 800,
+        timestamp_ms: 1,
+        payload: { protocol: "jaeger-gateway-v1", instance_id: "gw_ap", authority_epoch: 800, gateway_version: "1.0.8" },
+      },
+    });
+    await flushMicrotasks();
+    const hello = sock.sent.find((m) => m.method === "client.hello")!;
+    sock.emitFrame({
+      jsonrpc: "2.0",
+      id: hello.id,
+      result: {
+        instance_id: "gw_ap",
+        authority_epoch: 800,
+        replays: [],
+        open_requests: [
+          {
+            kind: "approval",
+            prompt_id: "appr_1",
+            session_id: "sess_appr",
+            execution_generation: 3,
+            created_at: 100,
+            approval: {
+              prompt_id: "appr_1",
+              session_id: "sess_appr",
+              execution_generation: 3,
+              tool_name: "shell",
+              summary: "Run deploy script",
+              choices: ["approve", "deny"],
+            },
+            clarify: null,
+          },
+        ],
+      },
+    });
+    await flushMicrotasks();
+
+    expect(bridge.getPendingApprovals("gateway-sess_appr")).toHaveLength(1);
+    const respPromise = bridge.respondApproval("appr_1", "approve");
+    await flushMicrotasks();
+    const respondReq = sock.sent.find((m) => m.method === "request.respond")!;
+    expect(respondReq.params).toEqual({
+      prompt_id: "appr_1",
+      session_id: "sess_appr",
+      execution_generation: 3,
+      payload: { decision: "approve" },
+    });
+    sock.emitFrame({
+      jsonrpc: "2.0",
+      id: respondReq.id,
+      result: { ok: true, prompt_id: "appr_1", status: "approved" },
+    });
+    await respPromise;
+    expect(bridge.getPendingApprovals("gateway-sess_appr")).toHaveLength(0);
+    expect(seen).toContain(1);
+    expect(seen.at(-1)).toBe(0);
+
+    const turns = storedMessagesToStudioTurns([
+      { id: 1, role: "user", content: "hi", created_at: 1, request_id: "r1" },
+      { id: 2, role: "assistant", content: "stopped", created_at: 2, request_id: "r1", metadata: { verdict: "cancelled" } },
+    ]);
+    expect(turns).toHaveLength(1);
+    expect(turns[0]?.outcome).toBe("interrupted");
     bridge.closeAll();
   });
 });

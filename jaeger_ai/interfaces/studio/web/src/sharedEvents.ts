@@ -6,6 +6,8 @@
  * `/api/*` fetches, iframe loads, and route navigations.
  */
 
+import { isStudioCanonicalWsEnabled } from "./canonical/wsTransportFlag";
+
 type Listener = (event: MessageEvent) => void;
 
 const listeners = new Set<Listener>();
@@ -52,6 +54,9 @@ function wireUnload() {
 }
 
 export function subscribeStudioEvents(listener: Listener): () => void {
+  if (isStudioCanonicalWsEnabled()) {
+    return () => {};
+  }
   listeners.add(listener);
   if (!source && typeof EventSource !== 'undefined') {
     wireUnload();

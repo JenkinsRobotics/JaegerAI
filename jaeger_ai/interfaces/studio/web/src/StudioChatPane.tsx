@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, type MutableRefObject } from "react";
 import { flushSync } from "react-dom";
+import type { PromptAttachment } from "@jaeger/ui-protocol";
 import type { ActivityEvent } from "./Activity";
 import { api } from "./api";
 import { studioWsBridge } from "./canonical/studioWsBridge";
@@ -68,6 +69,8 @@ export function StudioChatPane({
   setEditing,
   images,
   changeImages,
+  attachments,
+  changeAttachments,
   suggestion,
   predictions,
   setPredictions,
@@ -127,6 +130,8 @@ export function StudioChatPane({
   setEditing: (editing: boolean) => void;
   images: DraftImage[];
   changeImages: (session: string, update: (current: DraftImage[]) => DraftImage[]) => void;
+  attachments: PromptAttachment[];
+  changeAttachments: (session: string, update: (current: PromptAttachment[]) => PromptAttachment[]) => void;
   suggestion: string;
   predictions: boolean;
   setPredictions: (next: boolean) => void;
@@ -410,6 +415,8 @@ export function StudioChatPane({
           targetLabel={selectedBot?.name}
           images={images}
           onImages={update => changeImages(currentSession || "__boot__", update)}
+          attachments={isStudioCanonicalWsEnabled() ? attachments : undefined}
+          onAttachments={isStudioCanonicalWsEnabled() ? (update => changeAttachments(currentSession || "__boot__", update)) : undefined}
           suggestion={suggestion}
           predictions={predictions}
           togglePredictions={() => { localStorage.setItem("jaeger.webui.predictions", predictions ? "off" : "on"); setPredictions(!predictions); }}
@@ -424,9 +431,11 @@ export function StudioChatPane({
           busyMode={commands.busyMode}
           recall={commands.recall}
           stop={() => void act(async () => {
-            if (isStudioCanonicalWsEnabled() && currentSession.startsWith("gateway-") && !currentSession.startsWith(BOT_DM_PREFIX)) {
-              const stopped = await studioWsBridge.stopTurn(currentSession);
-              if (stopped) return;
+            if (isStudioCanonicalWsEnabled()) {
+              if (currentSession.startsWith("gateway-") && !currentSession.startsWith(BOT_DM_PREFIX)) {
+                await studioWsBridge.stopTurn(currentSession);
+              }
+              return;
             }
             await api("/api/stop", {});
           })}

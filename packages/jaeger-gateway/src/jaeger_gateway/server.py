@@ -213,6 +213,7 @@ def create_gateway_app(
     mcp_prompt_getter: Callable[[str, str, Mapping[str, str] | None], dict[str, Any]] | None = None,
     droid_os: Mapping[str, Any] | None = None,
     grokbot_team: Mapping[str, Any] | None = None,
+    subsystem_supervisor: Any = None,
 ) -> web.Application:
     """Create the standalone aiohttp Gateway + optional static WebUI application."""
     policy = auth or GatewayAuthPolicy(allow_loopback_unauthenticated=True)
@@ -279,6 +280,33 @@ def create_gateway_app(
         browser_grant=browser_grant, browser_stop=browser_stop,
         on_approval_resolved=on_approval_resolved, on_approvals_polled=on_approvals_polled,
     )
+    active_supervisor = subsystem_supervisor
+    if active_supervisor is None and any(s is not None for s in (cognition_loop, board_dispatcher, channel_ingress)):
+        from .runtime_modules.subsystem_supervisor import SubsystemSpec, SubsystemSupervisor
+
+        active_supervisor = SubsystemSupervisor()
+        if cognition_loop is not None or board_dispatcher is not None:
+            def _start_autonomy_inline() -> None:
+                if cognition_loop is not None:
+                    cognition_loop.start()
+                if board_dispatcher is not None:
+                    board_dispatcher.start()
+
+            async def _stop_autonomy_inline() -> None:
+                for svc in (cognition_loop, board_dispatcher):
+                    if svc is not None:
+                        res = svc.stop()
+                        if inspect.isawaitable(res):
+                            await res
+
+            active_supervisor.register(
+                SubsystemSpec(name="autonomy", start_fn=_start_autonomy_inline, stop_fn=_stop_autonomy_inline)
+            )
+        if channel_ingress is not None:
+            active_supervisor.register(
+                SubsystemSpec(name="integrations", start_fn=channel_ingress.start, stop_fn=channel_ingress.stop)
+            )
+
     register_canonical_ws_routes(
         app,
         store=store,
@@ -286,6 +314,7 @@ def create_gateway_app(
         hub=hub,
         runtime_info=runtime_info,
         on_approval_resolved=on_approval_resolved,
+        subsystem_supervisor=active_supervisor,
     )
     register_jobs_routines_routes(app, store=store)
     register_grokbot_routes(app, grokbot_team=grokbot_team, global_bus=global_bus)
@@ -344,6 +373,7 @@ def create_gateway_app(
         model_warmer=model_warmer, health_auditor=health_auditor, self_healer=self_healer,
         gateway_restarter=gateway_restarter, soak_reporter=soak_reporter, soak_resetter=soak_resetter,
         efficiency_getter=efficiency_getter, onboarding_provider=onboarding_provider, onboarding_completer=onboarding_completer,
+        subsystem_supervisor=active_supervisor,
     )
     register_identity_routes(
         app, identity_store=identity_store, owner_forecast_provider=owner_forecast_provider,
@@ -389,20 +419,15 @@ def create_gateway_app(
         transcribe_clip_fn=transcribe_fn, system_monitor_getter=system_monitor_getter, droid_actor=droid_actor,
     )
 
-    for svc in (cognition_loop, board_dispatcher, channel_ingress):
-        if svc is not None:
-            async def _start_svc(_app: web.Application, s: Any = svc) -> None:
-                res = s.start()
-                if inspect.isawaitable(res) and not isinstance(res, asyncio.Future):
-                    await res
+    if active_supervisor is not None:
+        async def _start_subsystems(_app: web.Application) -> None:
+            active_supervisor.start_all_nonblocking()
 
-            async def _stop_svc(_app: web.Application, s: Any = svc) -> None:
-                res = s.stop()
-                if inspect.isawaitable(res):
-                    await res
+        async def _stop_subsystems(_app: web.Application) -> None:
+            await asyncio.to_thread(active_supervisor.stop_all, timeout_s=1.5)
 
-            app.on_startup.append(_start_svc)
-            app.on_cleanup.append(_stop_svc)
+        app.on_startup.append(_start_subsystems)
+        app.on_cleanup.append(_stop_subsystems)
 
     if static_ui_dir is not None and static_ui_dir.is_dir():
         ui_root = static_ui_dir.resolve()

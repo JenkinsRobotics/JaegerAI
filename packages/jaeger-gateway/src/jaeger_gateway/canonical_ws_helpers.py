@@ -98,9 +98,13 @@ def translate_hub_event(rec: Mapping[str, Any]) -> tuple[str, dict[str, Any], in
             },
             gen,
         )
-    if raw_event in ("run.completed", "run.failed"):
+    if raw_event in ("run.completed", "run.failed", "run.cancelled"):
         err = payload.get("error")
-        verdict = str(payload.get("verdict") or ("error" if raw_event == "run.failed" else "complete"))
+        default_verdict = (
+            "cancelled" if raw_event == "run.cancelled"
+            else ("error" if raw_event == "run.failed" else "complete")
+        )
+        verdict = str(payload.get("verdict") or default_verdict)
         return (
             "message.complete",
             {

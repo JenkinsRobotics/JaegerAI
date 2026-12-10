@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ActivityEvent } from "./Activity";
 import { api } from "./api";
+import {
+  loadWsActiveSession,
+  saveWsActiveSession,
+  storedMessagesToStudioTurns,
+  studioWsBridge,
+  toStudioSessionId,
+} from "./canonical/studioWsBridge";
+import { isStudioCanonicalWsEnabled } from "./canonical/wsTransportFlag";
 import type { ChatMenu } from "./ChatControls";
 import type { MainChatMessage } from "./chat/MainChatPreview";
 import type { ConversationSummary } from "./ConversationHistory";
@@ -24,6 +32,7 @@ import {
   setActiveSession,
   setBackendSession,
   setDeferredSelectSession,
+  setSessionStreaming,
   startActiveTurn,
   syncActiveGatewayStreams,
 } from "./studioStreamStore";
@@ -47,6 +56,16 @@ function sameState(a: State, b: State): boolean {
   );
 }
 
+function handlesToConversations(handles: Awaited<ReturnType<typeof studioWsBridge.listSessions>>): ConversationSummary[] {
+  return handles.map((h) => ({
+    id: toStudioSessionId(h.session_id),
+    title: h.title || "New chat",
+    created: Math.floor(h.updated_at || Date.now() / 1000),
+    updated: Math.floor(h.updated_at || Date.now() / 1000),
+    turns: 0,
+  }));
+}
+
 export function useStudioEventStream({
   compact,
   page,
@@ -64,8 +83,16 @@ export function useStudioEventStream({
   setError: (error: string) => void;
   setNotice: (notice: string) => void;
 }) {
+  const wsMode = isStudioCanonicalWsEnabled();
   const [state, setState] = useState<State>({
-    ready: false, status: "connecting", model: "", provider: "", queued: 0, voice: false, robot_name: "Jaeger",
+    ready: false,
+    status: "connecting",
+    model: "",
+    provider: "",
+    queued: 0,
+    voice: false,
+    robot_name: "Jaeger",
+    product: "jaeger-ai",
   });
   const [settings, setSettings] = useState<Settings | null>(null);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
@@ -74,7 +101,115 @@ export function useStudioEventStream({
   const lastMainHistory = useRef<MainChatMessage[]>([]);
   const readSequence = useRef(0);
 
-  const refresh = useCallback(async () => {
+  const hydrateWsSession = useCallback(async (studioSid: string) => {
+    const snap = await studioWsBridge.resumeSessionWithMessages(studioSid, 200);
+    const turns = storedMessagesToStudioTurns(snap.messages ?? []);
+    reconcileServerTurns(studioSid, turns, { isMainChat: studioSid === MAIN_CHAT_KEY });
+    const running =
+      snap.handle.execution_state === "running" ||
+      snap.handle.execution_state === "waiting_approval" ||
+      snap.handle.execution_state === "recovering";
+    setSessionStreaming(studioSid, running);
+    return snap;
+  }, []);
+
+  const refreshWs = useCallback(async () => {
+    const sequence = ++readSequence.current;
+    const handles = await studioWsBridge.listSessions(100);
+    if (sequence !== readSequence.current) return;
+
+    let convs = handlesToConversations(handles);
+    let targetSid = getActiveSessionId();
+
+    if (!targetSid) {
+      const urlSid =
+        typeof window !== "undefined" ? (new URLSearchParams(window.location.search).get("session") || "").trim() : "";
+      const savedSid = loadWsActiveSession();
+      const desired = urlSid ? toStudioSessionId(urlSid) : savedSid;
+      if (desired && convs.some((c) => c.id === desired)) {
+        targetSid = desired;
+      } else if (desired) {
+        try {
+          const resumed = await hydrateWsSession(desired);
+          targetSid = toStudioSessionId(resumed.handle.session_id);
+          if (!convs.some((c) => c.id === targetSid)) {
+            convs = [
+              {
+                id: targetSid,
+                title: resumed.handle.title || "New chat",
+                created: Math.floor(resumed.handle.updated_at || Date.now() / 1000),
+                updated: Math.floor(resumed.handle.updated_at || Date.now() / 1000),
+                turns: 0,
+              },
+              ...convs,
+            ];
+          }
+        } catch {
+          targetSid = convs[0]?.id || "";
+        }
+      } else {
+        targetSid = convs[0]?.id || "";
+      }
+    }
+
+    if (!targetSid) {
+      const created = await studioWsBridge.createSession("New chat");
+      targetSid = toStudioSessionId(created.handle.session_id);
+      convs = [
+        {
+          id: targetSid,
+          title: created.handle.title || "New chat",
+          created: Math.floor(created.handle.updated_at || Date.now() / 1000),
+          updated: Math.floor(created.handle.updated_at || Date.now() / 1000),
+          turns: 0,
+        },
+        ...convs,
+      ];
+      reconcileServerTurns(targetSid, storedMessagesToStudioTurns(created.messages ?? []), {
+        isMainChat: targetSid === MAIN_CHAT_KEY,
+      });
+    } else {
+      await hydrateWsSession(targetSid);
+    }
+
+    // Recover pending approvals on any other tab that is currently waiting for approval.
+    for (const h of handles) {
+      const sid = toStudioSessionId(h.session_id);
+      if (sid !== targetSid && h.execution_state === "waiting_approval") {
+        void studioWsBridge.resumeSessionWithMessages(sid, 20).catch(() => undefined);
+      }
+    }
+
+    if (sequence !== readSequence.current) return;
+
+    const convSnap = JSON.stringify(convs);
+    if (convSnap !== conversationsSnapRef.current) {
+      conversationsSnapRef.current = convSnap;
+      setConversations(convs);
+    }
+
+    if (!getActiveSessionId()) {
+      adoptBootDraftIfAny(targetSid);
+    }
+    setActiveSession(targetSid);
+    setBackendSession(targetSid);
+    saveWsActiveSession(targetSid);
+
+    const isRunning = studioWsBridge.isSessionRunning(targetSid);
+    setState((prev) => {
+      const next: State = {
+        ...prev,
+        ready: true,
+        status: isRunning ? "working" : "ready",
+        session: targetSid,
+        product: "jaeger-ai",
+        error: undefined,
+      };
+      return sameState(prev, next) ? prev : next;
+    });
+  }, [hydrateWsSession]);
+
+  const refreshLegacy = useCallback(async () => {
     const sequence = ++readSequence.current;
     const value = await api<Conversation>("/api/conversation");
     if (sequence !== readSequence.current) return;
@@ -118,22 +253,78 @@ export function useStudioEventStream({
     }
   }, [setChatMenu, setEditing, setError, setNotice]);
 
+  const refresh = wsMode ? refreshWs : refreshLegacy;
+
   useEffect(() => {
     configureGatewayStreamCallbacks({
       onComplete: (completedSession) => {
+        if (wsMode) {
+          void hydrateWsSession(completedSession).catch(() => undefined);
+          return;
+        }
         if (completedSession === getBackendSessionId()) void refresh().catch(() => undefined);
         else void fetchGatewaySessionHistory(completedSession);
       },
       onBotEvent: () => {
+        if (wsMode) return;
         void refresh().catch(() => undefined);
         void api<{ bots: BotContact[] }>("/v1/bots")
           .then(({ bots: contacts }) => { if (Array.isArray(contacts)) setBots(contacts); })
           .catch(() => undefined);
       },
     });
-  }, [refresh]);
+  }, [hydrateWsSession, refresh, wsMode]);
 
   useEffect(() => {
+    if (wsMode) {
+      let active = true;
+      let retry: ReturnType<typeof setTimeout>;
+      const bootWs = () => {
+        void refreshWs().catch(() => {
+          if (active) {
+            setState((s) => (s.status === "offline" && !s.ready ? s : { ...s, status: "offline", ready: false }));
+            retry = setTimeout(bootWs, 1500);
+          }
+        });
+      };
+      bootWs();
+
+      const offWsState = studioWsBridge.subscribeState((snap) => {
+        if (!active) return;
+        const sid = getActiveSessionId();
+        const isRunning = sid ? studioWsBridge.isSessionRunning(sid) : false;
+        setState((prev) => {
+          const next: State = {
+            ...prev,
+            ready: snap.helloCompleted && snap.connectionState === "connected",
+            status:
+              snap.helloCompleted && snap.connectionState === "connected"
+                ? isRunning
+                  ? "working"
+                  : "ready"
+                : snap.connectionState === "connecting" || snap.connectionState === "reconnecting"
+                  ? "connecting"
+                  : "offline",
+            session: sid || prev.session,
+            product: "jaeger-ai",
+          };
+          return sameState(prev, next) ? prev : next;
+        });
+      });
+
+      const offSnapshot = studioWsBridge.onSnapshotRequired((studioSid) => {
+        if (!active) return;
+        void hydrateWsSession(studioSid).catch(() => undefined);
+      });
+
+      return () => {
+        active = false;
+        clearTimeout(retry);
+        offWsState();
+        offSnapshot();
+      };
+    }
+
     let active = true;
     let retry: ReturnType<typeof setTimeout>;
     const load = () => Promise.all([api<Settings>("/api/settings"), refresh()])
@@ -193,7 +384,7 @@ export function useStudioEventStream({
       document.removeEventListener("visibilitychange", onVisible);
       unsubEvents();
     };
-  }, [refresh, setError]);
+  }, [hydrateWsSession, refresh, refreshWs, setError, wsMode]);
 
   useEffect(() => {
     syncActiveGatewayStreams(currentSession, page === "chat" || page === "droid" || compact);
@@ -214,16 +405,17 @@ export function useStudioEventStream({
   }, []);
 
   useEffect(() => {
+    if (wsMode) return;
     const deferred = getDeferredSelectSession();
     if (!deferred || ["working", "starting", "switching"].includes(state.status)) return;
     setDeferredSelectSession("");
     if (deferred === getActiveSessionId() && deferred !== getBackendSessionId()) {
       void api("/api/conversation/select", { session: deferred }).then(() => refresh()).catch(() => undefined);
     }
-  }, [state.status, refresh]);
+  }, [state.status, refresh, wsMode]);
 
   useEffect(() => {
-    if (page !== "chat") return;
+    if (wsMode || page !== "chat") return;
     let active = true;
     let timer: number | undefined;
     let previous = "";
@@ -246,7 +438,7 @@ export function useStudioEventStream({
     };
     void poll();
     return () => { active = false; window.clearTimeout(timer); };
-  }, [page]);
+  }, [page, wsMode]);
 
   return {
     state,

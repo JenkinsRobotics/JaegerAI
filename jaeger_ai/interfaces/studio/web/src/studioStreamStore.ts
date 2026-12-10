@@ -1,4 +1,5 @@
 import { useCallback, useSyncExternalStore } from "react";
+import type { PromptAttachment } from "@jaeger/ui-protocol";
 import type { ActivityEvent } from "./Activity";
 import type { DraftImage } from "./chat/Composer";
 import {
@@ -33,6 +34,7 @@ export interface SessionSlice {
   streaming: boolean;
   draft: string;
   images: DraftImage[];
+  attachments: PromptAttachment[];
   scroll: ScrollSnapshot;
   foldTurnId: number;
   hasFoldInit: boolean;
@@ -76,6 +78,7 @@ function createSlice(sessionId: string): SessionSlice {
     streaming: false,
     draft: "",
     images: [],
+    attachments: [],
     scroll: { ...DEFAULT_SCROLL },
     foldTurnId: 0,
     hasFoldInit: false,
@@ -102,6 +105,7 @@ export function adoptBootDraftIfAny(targetSessionId: string): void {
   const target = getOrCreateSlice(targetSessionId);
   if (boot.draft && !target.draft) target.draft = boot.draft;
   if (boot.images.length && !target.images.length) target.images = boot.images;
+  if (boot.attachments.length && !target.attachments.length) target.attachments = boot.attachments;
   sessions.delete("__boot__");
 }
 
@@ -250,6 +254,22 @@ export function setDraftForSession(sessionId: string, value: string): void {
 export function updateImagesForSession(sessionId: string, update: (current: DraftImage[]) => DraftImage[]): void {
   const slice = getOrCreateSlice(sessionId);
   slice.images = update(slice.images);
+  emitStore();
+}
+
+export function updateAttachmentsForSession(
+  sessionId: string,
+  update: (current: PromptAttachment[]) => PromptAttachment[],
+): void {
+  const slice = getOrCreateSlice(sessionId);
+  slice.attachments = update(slice.attachments);
+  emitStore();
+}
+
+export function setSessionStreaming(sessionId: string, streaming: boolean): void {
+  const slice = getOrCreateSlice(sessionId);
+  if (slice.streaming === streaming) return;
+  slice.streaming = streaming;
   emitStore();
 }
 

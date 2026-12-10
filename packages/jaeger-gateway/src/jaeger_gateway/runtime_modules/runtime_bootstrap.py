@@ -98,7 +98,7 @@ from .memory_wiki_service import evolve_auto_skill, read_auto_skill, save_auto_s
 from .predictive_synthesis import discover_work_plans, predictive_synthesis_tick
 from .runtime_config_helpers import _env_truthy, default_ui_dir, probe_app_version, probe_git_commit
 from .runtime_embodiment_bootstrap import init_embodiment_and_vision
-from .scheduler_service import scheduler_loop
+from .subsystem_supervisor import build_runtime_subsystem_supervisor
 from .system_soak_service import on_system_pressure, on_system_sample, record_soak_sample
 
 
@@ -401,12 +401,6 @@ def _init_tools_models_and_coordinator(
         oauth_manager=rt.mcp_oauth,
         schema_cache_path=rt.state_dir / "mcp_schema_cache.json",
     )
-    if mcp_configs and not portable_core:
-        try:
-            rt.mcp.register_into_registry(rt.tools)
-        except Exception:  # noqa: BLE001
-            pass
-
     rt.model = rt._build_active_model(explicit_model_id=model_id)
     if portable_core and static_ui_dir is None:
         core_ui = rt.state_dir / "ui/dist"
@@ -432,10 +426,10 @@ def _init_tools_models_and_coordinator(
     rt.store.reconcile_claimed_jobs(completion_checker=rt._verify_workspace_completion)
     record_soak_sample(rt, min_interval_s=0.0)
     rt._scheduler_stop = threading.Event()
-    rt._scheduler_thread = threading.Thread(
-        target=lambda: scheduler_loop(rt), name="jaeger-scheduler", daemon=True
-    )
-    rt._scheduler_thread.start()
+    rt._scheduler_thread = None
+    rt.subsystem_supervisor = build_runtime_subsystem_supervisor(rt, portable_core=portable_core)
+    if not os.environ.get("JAEGER_DEFER_SUBSYSTEM_START"):
+        rt.subsystem_supervisor.start_all_nonblocking()
 
 
 def bootstrap_runtime(

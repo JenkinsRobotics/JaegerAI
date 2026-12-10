@@ -49,6 +49,7 @@ def register_system_admin_routes(
     efficiency_getter: Callable[[], dict[str, Any]] | None = None,
     onboarding_provider: Callable[[], dict[str, Any]] | None = None,
     onboarding_completer: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    subsystem_supervisor: Any = None,
 ) -> ModuleToggleRegistry:
     """Register `/health`, `/v1/system/*`, `/v1/diagnostics`, and `/v1/onboarding*` routes."""
     modules = modules_registry if modules_registry is not None else ModuleToggleRegistry(store.db_path.parent)
@@ -60,6 +61,11 @@ def register_system_admin_routes(
                 extra = await asyncio.wait_for(asyncio.to_thread(runtime_info), timeout=3.0)
             except asyncio.TimeoutError:
                 extra = {"degraded_probe": True}
+        subsystems_info = (
+            subsystem_supervisor.snapshot()
+            if subsystem_supervisor is not None and hasattr(subsystem_supervisor, "snapshot")
+            else []
+        )
         return web.json_response({
             "ok": True,
             "status": "ok",
@@ -69,8 +75,14 @@ def register_system_admin_routes(
             "all_green": True,
             "uptime_s": round(time.time() - started_at, 1),
             "pid": os.getpid(),
+            "subsystems": subsystems_info,
             **extra,
         })
+
+    async def get_system_subsystems(_request: web.Request) -> web.Response:
+        if subsystem_supervisor is None:
+            return web.json_response({"ok": True, "subsystems": {}})
+        return web.json_response({"ok": True, "subsystems": subsystem_supervisor.detailed_status()})
 
     async def diagnostics(_request: web.Request) -> web.Response:
         extra = runtime_info() if runtime_info is not None else {}
@@ -355,6 +367,7 @@ def register_system_admin_routes(
 
     app.router.add_get("/health", health)
     app.router.add_get("/v1/diagnostics", diagnostics)
+    app.router.add_get("/v1/system/subsystems", get_system_subsystems)
     app.router.add_get("/v1/system/mode", get_system_mode)
     app.router.add_post("/v1/system/mode", set_system_mode)
     app.router.add_post("/v1/system/warm", post_system_warm)

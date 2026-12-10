@@ -36,7 +36,7 @@ export function StudioShell({
       conversations={conversations}
       bots={bots}
       selected={allClosed && !compact ? undefined : currentSession}
-      hasDraft={id => Boolean((id === currentSession ? draft : getOrCreateSlice(id).draft)?.trim() || getOrCreateSlice(id).images.length)}
+      hasDraft={id => Boolean((id === currentSession ? draft : getOrCreateSlice(id).draft)?.trim() || getOrCreateSlice(id).images.length || getOrCreateSlice(id).attachments.length)}
       busy={chatBusy}
       streamingIds={streamingSessions}
       ready={state.ready}
@@ -108,7 +108,7 @@ export function StudioShell({
         }}
       >
         <div className="operator-page quick-chat">
-          <ApprovalRequests />
+          <ApprovalRequests sessionId={currentSession} />
           {(error || state.error) && <div className="banner error" role="alert">{error || state.error}</div>}
           <div className="page-body chat-body">
             <ErrorBoundary label="Quick chat" resetKeys={[currentSession]}>{children}</ErrorBoundary>
@@ -161,7 +161,7 @@ export function StudioShell({
         data-studio-section={sectionId}
         data-workspace-style={Boolean(sectionId) || undefined}
       >
-        <ApprovalRequests />
+        <ApprovalRequests sessionId={currentSession} />
         <h1 className="sr-only">{productTitles[page] || TITLES[page]}</h1>
         {(error || state.error) && (
           <div role="alert" className="banner error">

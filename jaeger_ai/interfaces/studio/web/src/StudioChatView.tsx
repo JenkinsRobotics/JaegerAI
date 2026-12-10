@@ -61,6 +61,8 @@ export function StudioChatView({
                 setEditing={session.setEditing}
                 images={session.images}
                 changeImages={session.changeImages}
+                attachments={session.attachments}
+                changeAttachments={session.changeAttachments}
                 suggestion={session.suggestion}
                 predictions={session.predictions}
                 setPredictions={session.setPredictions}

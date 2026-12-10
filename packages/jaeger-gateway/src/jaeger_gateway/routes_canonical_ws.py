@@ -89,6 +89,7 @@ class CanonicalRpcAuthority:
         hub: SessionEventHub,
         runtime_info: Callable[[], Mapping[str, Any]] | None = None,
         on_approval_resolved: Callable[[str, str, str], None] | None = None,
+        subsystem_supervisor: Any = None,
         gateway_version: str = "1.0.8",
     ) -> None:
         self._store = store
@@ -96,6 +97,7 @@ class CanonicalRpcAuthority:
         self._hub = hub
         self._runtime_info = runtime_info
         self._on_approval_resolved = on_approval_resolved
+        self._subsystem_supervisor = subsystem_supervisor
         self._gateway_version = gateway_version
         self.instance_id = f"gw_{uuid.uuid4().hex[:12]}"
         self.authority_epoch = max(1, int(time.time() * 1000))
@@ -284,6 +286,12 @@ class CanonicalRpcAuthority:
         self, _params: RuntimeDescribeParams, _caller: CallerContext, _subscribe: Any
     ) -> dict[str, Any]:
         info = self._runtime_info() if callable(self._runtime_info) else {}
+        subsystems: list[dict[str, Any]] = [
+            {"name": "sqlite_store", "healthy": True, "isolated": False, "detail": "WAL journal active"},
+            {"name": "run_coordinator", "healthy": True, "isolated": False, "detail": "single-fiber active"},
+        ]
+        if self._subsystem_supervisor is not None and hasattr(self._subsystem_supervisor, "snapshot"):
+            subsystems.extend(self._subsystem_supervisor.snapshot())
         return {
             "protocol": PROTOCOL_VERSION,
             "instance_id": self.instance_id,
@@ -291,10 +299,7 @@ class CanonicalRpcAuthority:
             "gateway_version": str(info.get("version") or self._gateway_version),
             "default_model": str(info.get("model") or info.get("default_model") or ""),
             "methods": sorted(CANONICAL_METHODS.keys()),
-            "subsystems": [
-                {"name": "sqlite_store", "healthy": True, "isolated": False, "detail": "WAL journal active"},
-                {"name": "run_coordinator", "healthy": True, "isolated": False, "detail": "single-fiber active"},
-            ],
+            "subsystems": subsystems,
         }
 
     def _handle_session_create(
@@ -451,7 +456,7 @@ class CanonicalRpcAuthority:
 
         qstate = self._coordinator.queue_state(params.session_id)
         q_ids = [item["request_id"] for item in qstate.get("queue", ())]
-        queued = rid in q_ids
+        queued = bool(qstate.get("active")) and (rid in q_ids)
         gen = max(self._coordinator.active_generation(params.session_id), self._hub.current_generation(params.session_id))
         return {
             "admitted": True,
@@ -610,6 +615,7 @@ def register_canonical_ws_routes(
     hub: SessionEventHub,
     runtime_info: Callable[[], Mapping[str, Any]] | None = None,
     on_approval_resolved: Callable[[str, str, str], None] | None = None,
+    subsystem_supervisor: Any = None,
 ) -> CanonicalRpcAuthority:
     """Mount `/v1/rpc/ws` canonical JSON-RPC WebSocket transport onto ``app``."""
     authority = CanonicalRpcAuthority(
@@ -618,6 +624,7 @@ def register_canonical_ws_routes(
         hub=hub,
         runtime_info=runtime_info,
         on_approval_resolved=on_approval_resolved,
+        subsystem_supervisor=subsystem_supervisor,
     )
 
     async def canonical_ws(request: web.Request) -> web.WebSocketResponse:

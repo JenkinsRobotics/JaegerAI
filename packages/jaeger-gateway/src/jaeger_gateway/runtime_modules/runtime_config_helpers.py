@@ -109,6 +109,12 @@ def _run_bounded_close(label: str, fn: Callable[[], Any], *, timeout_s: float = 
 
 
 def close_runtime(rt: Any, *, hook_timeout_s: float = 3.0) -> None:
+    if getattr(rt, "subsystem_supervisor", None) is not None:
+        _run_bounded_close(
+            "subsystem_supervisor",
+            lambda: rt.subsystem_supervisor.stop_all(timeout_s=min(2.0, hook_timeout_s)),
+            timeout_s=hook_timeout_s,
+        )
     rt._scheduler_stop.set()
     if getattr(rt, "_scheduler_thread", None) is not None:
         rt._scheduler_thread.join(timeout=min(3.0, hook_timeout_s))

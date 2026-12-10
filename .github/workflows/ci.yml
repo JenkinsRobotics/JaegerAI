@@ -183,7 +183,7 @@ jobs:
           npm test
           npx vite build
           test ! -d dist
-      - name: Run Chromium canonical WS proofs (lost-ACK + ordinary Refresh)
+      - name: Run Chromium Stage 1B/2/3 proofs (normal, stopped workers, hung workers)
         working-directory: jaeger_ai/interfaces/studio/web
         env:
           AGENT_PYTHON: python
@@ -192,6 +192,8 @@ jobs:
         run: |
           npx playwright install --with-deps --only-shell chromium
           npx playwright test --config playwright.canonical.config.ts --reporter=list
+          STUDIO_WORKER_FAULT_MODE=stopped STUDIO_CANONICAL_PORT=18810 npx playwright test --config playwright.canonical.config.ts canonical-tests/studio-ws-e2e.spec.ts --reporter=list
+          STUDIO_WORKER_FAULT_MODE=hung STUDIO_CANONICAL_PORT=18811 npx playwright test --config playwright.canonical.config.ts canonical-tests/studio-ws-e2e.spec.ts --reporter=list
 
   studio:
     name: Studio foundation and Gateway integration
