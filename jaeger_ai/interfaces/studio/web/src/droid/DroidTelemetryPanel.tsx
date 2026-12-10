@@ -24,12 +24,10 @@ export function DroidSafetyOverview({
   if (!safetyState && !powerState && !deviceManifest && !hiveState) return null;
   return (
     <section
+      className="droid-card"
       style={{
-        padding: 14,
-        borderRadius: 12,
-        border: "1px solid var(--border, rgba(255,255,255,0.12))",
         display: "grid",
-        gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
+        gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 200px), 1fr))",
         gap: 10,
         fontSize: 12.5,
       }}
@@ -90,7 +88,7 @@ export function DroidTelemetryPanel({
 }) {
   return (
     <>
-      <section style={{ padding: 16, borderRadius: 12, border: "1px solid var(--border, rgba(255,255,255,0.12))", display: "grid", gap: 10 }}>
+      <section className="droid-card" style={{ display: "grid", gap: 10 }}>
         <div style={{ display: "flex", justifyContent: "space-between" }}>
           <strong>Live Camera Feed</strong>
           <span>{awake ? "LIVE" : "PARKED"}</span>
@@ -125,7 +123,7 @@ export function DroidTelemetryPanel({
         ) : null}
       </section>
 
-      <section style={{ padding: 16, borderRadius: 12, border: "1px solid var(--border, rgba(255,255,255,0.12))", display: "grid", gap: 10, alignContent: "start" }}>
+      <section className="droid-card" style={{ display: "grid", gap: 10, alignContent: "start" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <strong>Agent Mind · Thinking, Planning &amp; Doing</strong>
           <span style={{ fontSize: 12, opacity: 0.8 }}>{agentPhase}</span>
@@ -143,7 +141,7 @@ export function DroidTelemetryPanel({
         )}
       </section>
 
-      <section style={{ padding: 16, borderRadius: 12, border: "1px solid var(--border, rgba(255,255,255,0.12))", display: "grid", gap: 10, alignContent: "start" }}>
+      <section className="droid-card" style={{ display: "grid", gap: 10, alignContent: "start" }}>
         <strong>Watch-Along Memory &amp; Stream Deck</strong>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, fontSize: 13 }}>
           <div>Media Segments: <b>{watch?.audio_streams?.media_segments_buffered ?? 0}</b></div>

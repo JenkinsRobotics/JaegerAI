@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import { WorkTabs } from "./WorkTabs";
 import type { BoardData } from "./types";
 import "./efficiency.css";
 import { categoryNames } from "./categories";
@@ -91,7 +90,6 @@ export function Efficiency() {
           <option value={168}>Last 7 days</option>
         </select>
       </header>
-      <WorkTabs current="efficiency" />
       <CurrentWork current={data?.current} disconnected={!!error} />
       {error && <p role="alert">{error}</p>}
       {!data ? (

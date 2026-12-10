@@ -54,7 +54,7 @@ export function Settings({ health }: { health: Health | null }) {
   };
   return (
     <div className="settings">
-      <header>{note ? <p className="note" role="status">{note}</p> : null}</header>
+      <header><h2>Display</h2>{note ? <p className="note" role="status">{note}</p> : null}</header>
       <section><h3>Hardware panel</h3><p>What the avatar's stream is converted to for the real display. These apply at once.</p>
         <div className="fields">
           <Field label="Width" aria-label="Width of hardware panel" value={s.panel.width} min={1} max={1024} onChange={v => change('panel', 'width', v)} />

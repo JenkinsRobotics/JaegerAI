@@ -14,7 +14,7 @@ export function System() {
   if (!r) return <div className="tool-page"><p>{note || 'Loading…'}</p></div>;
   return (
     <div className="tool-page">
-      <header><p>{r.ready ? 'The agent is ready.' : r.why || 'The agent is loading.'}</p></header>
+      <header><h2>System</h2><p>{r.ready ? 'The agent is ready.' : r.why || 'The agent is loading.'}</p></header>
       {note ? <p className="note" role="alert">{note}</p> : null}
       <div className="panel"><h3>Now</h3><dl>
         <dt>Avatar</dt><dd>{r.avatar || '—'}</dd><dt>Drawn with</dt><dd>{r.renderer || '—'}</dd><dt>Tools</dt><dd>{r.tools ?? '—'}</dd><dt>Context</dt><dd>{r.context ? `${r.context} tokens` : '—'}</dd></dl></div>

@@ -8,7 +8,6 @@
 /* Shared operational controls keep the Settings navigation and do not offer unrelated work tabs. */
 .settings-surface{display:contents}
 .page-body:has(> .settings-surface > .settings-page){padding:0}
-.settings-surface .space-tabs{display:none}
 .menu-design-preview { margin-top: 16px; max-width: 390px; }
 .menu-icon-preview { display: flex; align-items: center; gap: 9px; width: fit-content; padding: 7px 12px; margin: 0 0 10px auto; border-radius: 8px; background: var(--aether-color-bg-control); font-size: 12px; }
 .menu-icon-preview img { width: 18px; height: 18px; object-fit: contain; }

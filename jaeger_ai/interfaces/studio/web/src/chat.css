@@ -265,6 +265,9 @@
 }
 
 @media (pointer: coarse) {
+  .nx-app .operator-page .composer textarea {
+    font-size: max(16px, var(--agent-chat-size, 16px));
+  }
   .nx-app .operator-page .composer .composer-footer .chat-controls .composer-icon,
   .nx-app .operator-page .composer .composer-footer :is(.composer-icon, .spell-toggle, .composer-access, .composer-model, .composer-send, .composer-stop, .composer-steer, .composer-voice) {
     width: auto;

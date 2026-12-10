@@ -135,7 +135,7 @@ for (const width of widths) {
     await menu.getByRole('button', { name: 'Workspace', exact: true }).click();
     await page.keyboard.press('Escape');
     const workspace = page.getByRole('region', { name: 'Workspace', exact: true });
-    const nav = workspace.getByRole('navigation', { name: 'Agent space views' });
+    const nav = workspace.getByRole('navigation', { name: 'Workspace views' });
     const files = workspace.getByRole('searchbox', { name: 'Search the workspace' });
     await expect(files).toBeVisible();
     report.push({ route: 'chat', frame: '/', state: 'pane: Workspace files', controls: await inventoryControls(workspace) });
@@ -154,14 +154,6 @@ for (const width of widths) {
     await expect(workspace.getByRole('button', { name: 'New goal' })).toBeVisible();
     await nav.getByRole('button', { name: 'Files', exact: true }).click();
     await expect(files).toBeVisible();
-    for (const [name, route] of [
-      ['Work board', 'board'], ['Agent OEE', 'efficiency'], ['Sub-agents', 'subagents'], ['Autonomy', 'cadence'], ['Proposals', 'proposals'],
-    ]) {
-      await nav.getByRole('button', { name, exact: true }).click();
-      await expect(page.locator('[data-studio-route]')).toHaveAttribute('data-studio-route', route);
-      await page.goto('/#chat');
-      await expect(files).toBeVisible();
-    }
     await openShellMenu(page, 'Context');
     await page.getByRole('dialog', { name: 'Context', exact: true }).getByRole('button', { name: 'Tasks & helpers', exact: true }).click();
     await expect(page.locator('[data-studio-route]')).toHaveAttribute('data-studio-route', 'tasks');

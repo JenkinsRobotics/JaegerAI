@@ -1,16 +1,102 @@
-/** Product navigation: agent work, scripted performances, then embodiment. */
-import type {ReactNode} from 'react';
-import type {ShellSection} from './app-shell/AppShell';
-import {SETTINGS_ITEMS,SETTINGS_ALIASES} from './settings/catalog';
-const item=(id:string,label:string,icon:string,group?:string)=>({id,label,icon,group});
-export function sections(history:(close:()=>void,floating:boolean)=>ReactNode):ShellSection[]{return [
-  {id:'chat',title:'Chat',icon:'comment',controls:'conversation-history',items:[{...item('chat','Conversation','comment'),hidden:true}],panel:history},
-  {id:'space',title:'Agent space',icon:'folder',items:[item('rooms','Group rooms','comment'),item('pages','Live pages','edit'),item('routines','Bot routines & ACP','history'),item('board','Work board','tasks'),item('efficiency','Agent OEE','gauge'),item('workspace','Workspace','folder'),item('tasks','Tasks','workflow'),item('goals','Goals','tasks'),item('subagents','Sub-agents','workflow'),item('cadence','Autonomy','gauge'),item('proposals','Proposals','sparkles')]},
-  {id:'scheduled',title:'Scheduled',icon:'history',items:[item('scheduled','Scheduled tasks','history')]},
-  {id:'customize',title:'Customize',icon:'plug',items:[item('integrations','Plugins & integrations','plug'),item('skills','Skills','sparkles'),item('tools','Tools','wrench')]},
-  {id:'animatronics',title:'Animatronics',icon:'play',divider:true,items:[item('perform','Stage & cues','play'),item('scenes','Scenes & interactions','film'),item('sequences','Motion sequences','workflow'),item('bitmaps','Bitmap editor','edit'),{...item('editors','All editors','tools'),hidden:true}]},
-  {id:'droid',title:'Droid',icon:'audio',divider:true,items:[item('droid','Droid & Live Voice','audio')]},
-  {id:'robot',title:'Robot',icon:'hardware',items:[item('device','This robot','hardware'),item('outputs','Outputs','display'),item('system','System','gauge')]},
-  {id:'avatar',title:'Avatar',icon:'character',items:[item('avatars','Avatar library','library'),item('character','Character','character'),item('demo','Pack demo','play'),item('assets','Assets','folder')]},
-  {id:'settings',title:'Settings',icon:'settings',bottom:true,searchable:true,items:[item('settings-home','All settings','settings'),...SETTINGS_ITEMS.map(s=>({...s,searchText:s.hint})),...Object.keys(SETTINGS_ALIASES).filter(id=>!SETTINGS_ITEMS.some(s=>s.id===id)).map(id=>({...item(id,id,'settings'),hidden:true}))]},
-];}
+import type { ReactNode } from "react";
+import type { ShellSection } from "./app-shell/AppShell";
+import { productPages, type ProductPageId } from "./product/registry";
+import { SETTINGS_ALIASES, SETTINGS_ITEMS } from "./settings/catalog";
+
+const item = (id: string, label: string, icon: string, group?: string) => ({ id, label, icon, group });
+const product = (id: ProductPageId, icon: string, group?: string) =>
+  item(id, productPages[id].title, icon, group);
+const setting = (entry: typeof SETTINGS_ITEMS[number]) => ({ ...entry, searchText: entry.hint });
+
+export function sections(history: (close: () => void, floating: boolean) => ReactNode): ShellSection[] {
+  return [
+    {
+      id: "chat", title: "Chat", icon: "comment", controls: "conversation-history", panel: history,
+      items: [
+        { ...item("chat", "Conversation", "comment"), hidden: true },
+        item("rooms", "Group rooms", "comment"),
+      ],
+    },
+    {
+      id: "work", title: "Work", icon: "tasks",
+      items: [
+        item("board", "Work board", "tasks"),
+        item("tasks", "Tasks", "workflow"),
+        item("goals", "Goals", "tasks"),
+        product("ai-work", "workflow", "Planning"),
+        product("ai-goals", "tasks", "Planning"),
+        item("proposals", "Proposals", "sparkles", "Planning"),
+        item("scheduled", "Scheduled tasks", "history", "Planning"),
+        item("cadence", "Autonomy", "gauge", "Planning"),
+        item("workspace", "Workspace", "folder", "Files & research"),
+        item("pages", "Live pages", "edit", "Files & research"),
+        product("ai-research", "sparkles", "Files & research"),
+      ],
+    },
+    {
+      id: "agents", title: "Agents", icon: "workflow",
+      items: [
+        product("ai-office", "workflow"),
+        product("ai-assignments", "tasks"),
+        item("subagents", "Sub-agents", "workflow"),
+        product("ai-roster", "brain", "Team"),
+        product("ai-agents", "character", "Team"),
+        item("routines", "Bot routines & ACP", "history", "Team"),
+        product("ai-logs", "history", "Activity"),
+        item("efficiency", "Agent OEE", "gauge", "Activity"),
+      ],
+    },
+    {
+      id: "studio", title: "Studio", icon: "film", divider: true,
+      items: [
+        product("ai-studio", "edit"),
+        product("ai-creator", "film"),
+        product("ai-feed", "history", "Media"),
+        product("ai-youtube", "play", "Media"),
+        product("ai-media", "folder", "Media"),
+        item("avatars", "Avatar library", "library", "Avatars"),
+        item("character", "Character", "character", "Avatars"),
+        item("demo", "Pack demo", "play", "Avatars"),
+        item("assets", "Assets", "folder", "Avatars"),
+        item("perform", "Stage & cues", "play", "Animatronics"),
+        item("scenes", "Scenes & interactions", "film", "Animatronics"),
+        item("sequences", "Motion sequences", "workflow", "Animatronics"),
+        item("bitmaps", "Bitmap editor", "edit", "Animatronics"),
+        { ...item("editors", "All editors", "tools"), hidden: true },
+      ],
+    },
+    {
+      id: "robot", title: "Robot", icon: "hardware",
+      items: [
+        item("droid", "Droid & Live Voice", "audio"),
+        product("ai-droid", "hardware"),
+        product("ai-live", "mic"),
+        item("device", "This robot", "hardware", "Hardware"),
+        item("outputs", "Outputs", "display", "Hardware"),
+        item("system", "System", "gauge", "Hardware"),
+        ...SETTINGS_ITEMS.filter(entry => entry.group === "Robot & Avatar").map(setting),
+      ],
+    },
+    {
+      id: "settings", title: "Settings", icon: "settings", bottom: true, searchable: true,
+      items: [
+        item("settings-home", "All settings", "settings"),
+        ...SETTINGS_ITEMS.filter(entry => entry.group !== "Robot & Avatar").map(setting),
+        product("ai-memory", "brain", "Gateway"),
+        product("ai-tools", "wrench", "Gateway"),
+        product("ai-skills", "sparkles", "Gateway"),
+        { ...product("ai-settings", "settings", "Gateway"), id: "ai-settings-settings" },
+        { ...product("ai-models", "hardware", "Gateway"), id: "ai-models-settings" },
+        { ...product("ai-integrations", "plug", "Gateway"), id: "ai-integrations-settings" },
+        item("tools", "Tools", "wrench", "Gateway"),
+        // Select Settings for existing links to pages that share a menu entry.
+        { ...item("integrations", "Plugins & integrations", "plug"), hidden: true },
+        { ...item("skills", "Skills", "sparkles"), hidden: true },
+        { ...product("ai-integrations", "plug"), hidden: true },
+        ...Object.keys(SETTINGS_ALIASES)
+          .filter(id => !SETTINGS_ITEMS.some(entry => entry.id === id))
+          .map(id => ({ ...item(id, id, "settings"), hidden: true })),
+      ],
+    },
+  ];
+}

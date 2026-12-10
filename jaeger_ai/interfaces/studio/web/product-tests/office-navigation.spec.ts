@@ -1,6 +1,7 @@
 import { expect, inventoryControls, nativeFeature, selectAuditedOption, test } from './audit-fixture';
 
-for (const route of ['ai-office', 'subagents', 'config-subagents']) for (const width of [390, 565, 1440]) {
+const route = 'ai-office';
+for (const width of [390, 565, 1440]) {
   test(`Office navigation, roster, and motion editor work on ${route} at ${width}px`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 900 });
     await page.addInitScript(() => {

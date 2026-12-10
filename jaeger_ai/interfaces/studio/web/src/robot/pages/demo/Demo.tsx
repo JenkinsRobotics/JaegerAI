@@ -54,6 +54,7 @@ export function Demo() {
   return (
     <div className="demo">
       <div className="demo-bar">
+        <h2 className="jg-page-title">Pack demo</h2>
         <label>Pack <select aria-label="Pack" value={pack} onChange={e => { setPack(e.target.value); setKey(''); }}>{shelf.map(p => <option key={p.pack} value={p.pack}>{p.name}</option>)}</select></label>
         <label>Look <select aria-label="Look" value={look?.key ?? ''} onChange={e => setKey(e.target.value)} disabled={!bodies.length}>{bodies.map(l => <option key={l.key} value={l.key}>{l.key.replaceAll('_', ' ')} · {l.adapter}</option>)}</select></label>
         <label>Size <select value={size} onChange={e => setSize(+e.target.value)}>{SIZES.map(s => <option key={s} value={s}>{s} × {s}</option>)}</select></label>

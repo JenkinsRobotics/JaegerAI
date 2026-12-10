@@ -1,4 +1,4 @@
-import { expect, inventoryControls, nativeFeature, selectAuditedOption, test } from './audit-fixture';
+import { expect, inventoryControls, selectAuditedOption, test } from './audit-fixture';
 
 for (const width of [390, 565, 1440]) {
   test(`Agent space opens each destination and uses its own controls outside Settings at ${width}px`, async ({ page }, info) => {
@@ -8,29 +8,29 @@ for (const width of [390, 565, 1440]) {
     let route = 'board';
     const shell = page.locator('[data-studio-route]');
     const nav = page.getByRole('navigation', { name: 'Agent space views' });
-    const choose = async (label: string, destination: string, selection = true) => {
-      await expect(nav).toBeVisible();
-      report.push({ route, frame: '/', state: `Agent space views before choosing ${label}`, controls: await inventoryControls(nav) });
-      const button = nav.getByRole('button', { name: label, exact: true });
-      await button.click();
+    const choose = async (section: 'Work' | 'Agents', label: string, destination: string) => {
+      await page.getByRole('button', { name: section + ' section', exact: true }).click();
+      const panel = page.getByLabel('Section pages').filter({ visible: true });
+      report.push({ route, frame: '/', state: section + ' sidebar before choosing ' + label, controls: await inventoryControls(panel) });
+      await panel.getByRole('button', { name: label, exact: true }).click();
       await expect(shell).toHaveAttribute('data-studio-route', destination);
-      if (selection) await expect(button).toHaveAttribute('aria-current', 'page');
+      await expect(nav).toHaveCount(0);
       route = destination;
     };
-    await choose('Files', 'workspace');
-    await choose('Tasks', 'workspace');
+    await expect(nav).toHaveCount(0);
+    await choose('Work', 'Workspace', 'workspace');
+    await expect(page.getByRole('searchbox', { name: 'Search the workspace' })).toBeVisible();
+    await choose('Work', 'Tasks', 'tasks');
     await expect(page.getByRole('textbox', { name: 'Agent task' })).toBeVisible();
-    await choose('Goals', 'workspace');
+    await choose('Work', 'Goals', 'goals');
     await expect(page.getByRole('button', { name: 'New goal' })).toBeVisible();
-    await choose('Work board', 'board');
-    await choose('Autonomy', 'cadence');
-    await choose('Proposals', 'proposals');
-    await choose('Sub-agents', 'subagents', false);
-    await expect(page.locator('.ai-feature iframe')).toHaveCount(0);
-    await expect(nativeFeature(page)).toBeVisible();
-    await page.goto('/#board');
-    route = 'board';
-    await choose('Agent OEE', 'efficiency');
+    await choose('Work', 'Work board', 'board');
+    await choose('Work', 'Autonomy', 'cadence');
+    await expect(page.getByText('Ready-card pickup')).toBeVisible();
+    await choose('Work', 'Proposals', 'proposals');
+    await choose('Agents', 'Sub-agents', 'subagents');
+    await expect(page.getByRole('combobox', { name: 'Filter sub-agents' })).toBeVisible();
+    await choose('Agents', 'Agent OEE', 'efficiency');
     const period = page.getByRole('combobox', { name: 'OEE time window' });
     await expect(period).toHaveValue('24');
     const heading = page.locator('.oee-heading');

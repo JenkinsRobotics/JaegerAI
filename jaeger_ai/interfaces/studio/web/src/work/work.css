@@ -1,7 +1,4 @@
 /* Work views share the app's macOS materials, focus behavior and accent. */
-.space-tabs {
-  flex-wrap: wrap;
-}
 .work-section {
   display: flex;
   flex-direction: column;

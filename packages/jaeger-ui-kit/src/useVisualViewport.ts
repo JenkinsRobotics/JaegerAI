@@ -15,7 +15,7 @@ export interface UseVisualViewportOptions {
   syncToRoot?: boolean;
   /** Target element for CSS variable & attribute sync (defaults to document.documentElement). */
   target?: HTMLElement | null;
-  /** Minimum inset (px) above which the software keyboard is considered open (default: 100). */
+  /** Minimum visible-height loss (px) above which the keyboard is considered open (default: 100). */
   keyboardThresholdPx?: number;
 }
 
@@ -54,7 +54,9 @@ function readVisualViewport(keyboardThresholdPx: number): VisualViewportState {
   const offsetLeft = Math.max(0, Math.round(vv.offsetLeft));
   const scale = typeof vv.scale === "number" && Number.isFinite(vv.scale) ? vv.scale : 1;
   const keyboardInset = Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop));
-  const isKeyboardOpen = keyboardInset >= keyboardThresholdPx;
+  // Safari can pan the viewport after focusing an input, leaving little space below it.
+  // Use the lost height to detect the keyboard, and exclude zoom-only height changes.
+  const isKeyboardOpen = Math.abs(scale - 1) < 0.01 && innerHeight - vv.height >= keyboardThresholdPx;
 
   return {
     height,

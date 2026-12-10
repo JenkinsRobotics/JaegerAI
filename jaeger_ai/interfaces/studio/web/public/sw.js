@@ -6,7 +6,7 @@
  *   - WebSockets (/v1/ws, upgrade: websocket)
  *   - Mutating requests (non-GET) or API routes (/v1/*, /api/*, /agent/*, /ui/config, /health)
  */
-const CACHE_NAME = 'jaeger-studio-shell-v1';
+const CACHE_NAME = 'jaeger-studio-shell-v2';
 const PRECACHE_URLS = [
   '/',
   '/manifest.webmanifest',

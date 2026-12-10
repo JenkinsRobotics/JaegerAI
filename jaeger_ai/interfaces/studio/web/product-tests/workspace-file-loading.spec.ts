@@ -51,7 +51,7 @@ for (const route of ['workspace', 'config-workspace']) for (const width of [390,
     const space = page.locator('.page-body .workspace');
     const file = (name: string) => space.getByRole('button', { name: new RegExp(`^${name}`) });
     const tabs = space.getByRole('navigation', { name: 'Agent space views' });
-    const tab = (name: string) => tabs.getByRole('button', { name, exact: true });
+    const activeRoute = page.locator('[data-studio-route]');
     const editor = space.getByRole('textbox', { name: 'File contents' });
     const content = space.locator('.workspace-preview');
     const back = space.getByRole('button', { name: 'Back to the workspace' });
@@ -111,38 +111,19 @@ for (const route of ['workspace', 'config-workspace']) for (const width of [390,
       await file('latest.md').click();
       await expect(content.getByRole('heading', { name: 'Latest fixture content' })).toBeVisible();
       releaseWork();
-      if (route === 'workspace') {
-        await tab('Tasks').click();
-      } else {
-        await expect(tabs).toBeHidden();
-        await space.getByRole('button', { name: 'Ask agent', exact: true }).click();
-        await expect(space.getByRole('textbox', { name: 'Agent task' })).toHaveValue('Review the file workspace/latest.md and help me with it.');
-      }
+      await expect(tabs).toHaveCount(0);
+      await space.getByRole('button', { name: 'Ask agent', exact: true }).click();
+      await expect(activeRoute).toHaveAttribute('data-studio-route', route === 'workspace' ? 'tasks' : 'config-tasks');
+      await expect(space.getByRole('textbox', { name: 'Agent task' })).toHaveValue('Review the file workspace/latest.md and help me with it.');
       await expect(space.getByRole('alert')).toContainText('Fixture work summary unavailable');
       await expect(space.getByRole('button', { name: 'Assign task' })).toBeDisabled();
-      if (route === 'workspace') {
-        await tab('Files').click();
-        await expect(content.getByRole('heading', { name: 'Latest fixture content' })).toBeVisible();
-      }
+      await page.goBack();
+      await expect(activeRoute).toHaveAttribute('data-studio-route', route);
+      await expect(content.getByRole('heading', { name: 'Latest fixture content' })).toBeVisible();
       delayWork = false;
       await refresh.click();
       await expect(space.getByRole('alert')).toHaveCount(0);
       await expect(space.locator('.space-heading')).toContainText('Fixture agent');
-      if (route === 'workspace') {
-        await tab('Goals').click();
-        await expect(space.getByRole('button', { name: 'New goal', exact: true })).toBeVisible();
-        await tab('Files').click();
-        report.push({ route, frame: '/', state: 'page: Agent space file navigation', controls: await inventoryControls(tabs) });
-        for (const [name, destination] of [
-          ['Work board', 'board'], ['Agent OEE', 'efficiency'], ['Sub-agents', 'subagents'],
-          ['Autonomy', 'cadence'], ['Proposals', 'proposals'],
-        ]) {
-          await tab(name).click();
-          await expect(page.locator('[data-studio-route]')).toHaveAttribute('data-studio-route', destination);
-          await page.goBack();
-          await expect(page.locator('[data-studio-route]')).toHaveAttribute('data-studio-route', route);
-        }
-      }
     } finally {
       releaseWork();
       releaseFirst();

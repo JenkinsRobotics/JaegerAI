@@ -2,7 +2,6 @@ import { createElement } from 'react';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
 import {
-  extendSections,
   productPage,
   productPages,
   productURL,
@@ -11,6 +10,7 @@ import {
   type ProductPageId,
 } from './registry';
 import { ProductPage } from './ProductPage';
+import { sections } from '../navigation';
 
 describe('JaegerAI composition', () => {
   beforeEach(() => {
@@ -38,19 +38,24 @@ describe('JaegerAI composition', () => {
     }
     expect(productPage('ai-roster').path).toBe('/office');
     expect(enginePages.integrations).toBeUndefined();
+    expect(enginePages.subagents).toBeUndefined();
   });
 
-  it('retains every foundation section and adds Office and Studio', () => {
-    const base = ['chat', 'space', 'customize', 'animatronics', 'robot', 'settings'].map((id) => ({
-      id,
-      title: id,
-      icon: 'folder',
-      items: [{ id: id + '-original', label: id, icon: 'folder' }],
-    }));
-    const extended = extendSections(base);
-    for (const section of base) expect(extended.find((s) => s.id === section.id)?.items).toContainEqual(section.items[0]);
-    expect(extended.map((s) => s.id)).toEqual(expect.arrayContaining(['office', 'studio']));
-    expect(base.every((s) => s.items.length === 1)).toBe(true);
+  it('keeps every original sidebar route under exactly six sections', () => {
+    const navigation = sections(() => null);
+    expect(navigation.map(section => section.title)).toEqual(['Chat', 'Work', 'Agents', 'Studio', 'Robot', 'Settings']);
+    const namedPages = [
+      'chat', 'rooms', 'pages', 'routines', 'board', 'efficiency', 'workspace', 'tasks', 'goals', 'subagents',
+      'cadence', 'proposals', 'scheduled', 'integrations', 'skills', 'tools', 'perform', 'scenes', 'sequences',
+      'bitmaps', 'editors', 'droid', 'device', 'outputs', 'system', 'avatars', 'character', 'demo', 'assets',
+      'settings-home', 'ai-work', 'ai-goals', 'ai-research', 'ai-memory', 'ai-integrations', 'ai-tools', 'ai-skills',
+      'ai-droid', 'ai-live', 'ai-settings-settings', 'ai-models-settings', 'ai-integrations-settings',
+      'ai-office', 'ai-assignments', 'ai-logs', 'ai-roster', 'ai-agents', 'ai-feed', 'ai-creator', 'ai-youtube',
+      'ai-studio', 'ai-media',
+    ];
+    const routeIds = navigation.flatMap(section => section.items.map(item => item.id));
+    expect(new Set(routeIds).size).toBe(routeIds.length);
+    expect(routeIds).toEqual(expect.arrayContaining(namedPages));
   });
 
   it('settings links keep their own shell selection and reach real feature pages', () => {

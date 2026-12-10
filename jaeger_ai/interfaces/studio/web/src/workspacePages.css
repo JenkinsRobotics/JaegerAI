@@ -1,0 +1,342 @@
+/* Adapt Studio workspace pages to the same workspace surfaces used by Persistent goals.
+   Scope the adapter to Studio so the shared views keep their other hosts' layouts. */
+[data-workspace-style] {
+  --aether-color-bg-canvas: var(--jg-bg);
+  --aether-color-bg-panel: var(--jg-surface);
+  --aether-color-bg-rail: var(--jg-surface);
+  --aether-color-bg-control: var(--jg-surface-elevated);
+  --aether-color-bg-hover: var(--jg-surface-subtle);
+  --aether-color-bg-selected: var(--jg-accent-soft);
+  --aether-color-border: var(--jg-border-subtle);
+  --aether-color-border-subtle: var(--jg-border-subtle);
+  --aether-color-border-control: var(--jg-border-strong);
+  --aether-color-text: var(--jg-text-primary);
+  --aether-color-text-dim: var(--jg-text-secondary);
+  --aether-color-accent: var(--jg-accent);
+  --aether-color-text-on-selected: var(--jg-on-accent);
+  --bg: var(--jg-bg);
+  --panel: var(--jg-surface);
+  --panel2: var(--jg-surface-elevated);
+  --line: var(--jg-glass-border);
+  --ink: var(--jg-text-primary);
+  --dim: var(--jg-text-secondary);
+  --accent: var(--jg-accent);
+  --accent-ink: var(--jg-on-accent);
+}
+
+[data-workspace-style] > .page-body {
+  background: var(--jg-bg);
+  color: var(--jg-text-primary);
+  padding: 0;
+}
+
+[data-workspace-style] :is(
+  .work-view, .workspace, .jg-team-page, .lo-shell, .settings-page, .tools-page,
+  .jg-ushell__main > .jg-content:has(> .jg-mh-page)
+) {
+  width: min(100%, var(--jg-workspace-max-width));
+  max-width: none;
+  margin-inline: auto;
+  padding: var(--jg-workspace-padding);
+}
+
+[data-workspace-style] :is(.lo-shell, .jg-ushell__main) {
+  background: var(--jg-bg);
+}
+
+[data-workspace-style] :is(.jg-mh-page, .lo-main) {
+  max-width: none;
+  padding: 0;
+}
+
+[data-workspace-style] :is(.workspace, .jg-team-page, .jg-mh-page, .lo-shell) {
+  gap: var(--jg-workspace-gap);
+}
+
+[data-workspace-style] :is(
+  .work-hero, .space-heading, .jg-team-head, .lo-topbar, .jg-mh-header,
+  .settings-page > header, .jg-workspace-page > form.jg-card,
+  .jg-studio-head, .character-heading, .demo-bar,
+  .tools-heading, .connections-heading, .jg-tools-heading, .jg-browser-intro, .jg-settings-detail > h2,
+  .device-heading, .jg-droid-header, .workspace-topbar,
+  .robot-ui .library-bar, .robot-ui :is(.tool-page, .settings) > header,
+  [data-testid="jaeger-virtual-office"] > .jg-card:first-child
+) {
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 20px 22px;
+  border: 1px solid var(--jg-glass-border);
+  border-radius: var(--jg-radius-lg);
+  background: var(--jg-glass-card);
+  box-shadow: var(--jg-shadow-md);
+}
+
+[data-workspace-style] :is(
+  .work-hero h1, .space-heading h2, .jg-team-head h2, .lo-workspace-title, .jg-mh-title,
+  .settings-page > header .settings-title, .jg-workspace-page > form.jg-card > h2,
+  .device-dashboard .device-heading h2, .jg-droid-header h3,
+  .robot-ui :is(.tool-page, .settings) > header h2,
+  .jg-studio-head strong, .robot-ui .character-heading h1,
+  .tools-title, .connections-heading h2, .jg-tools-heading h1, .jg-browser-intro h1, .jg-settings-detail > h2,
+  [data-testid="jaeger-virtual-office"] > .jg-card:first-child strong
+) {
+  color: var(--jg-text-primary);
+  font-size: var(--jg-workspace-title-size);
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+}
+
+[data-workspace-style] :is(.work-hero p, .space-heading p, .jg-team-head p, .settings-page > header p:not(.settings-title)) {
+  color: var(--jg-text-secondary);
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+
+[data-workspace-style] :is(
+  .work-kpi, .work-card, .work-worker, .jg-team-card, .jg-team-form,
+  .lo-widget, .jg-mh-panel, .jg-mh-layer-card, .work-metrics > div,
+  .oee-scores > article, [data-testid="jaeger-virtual-office"] .jg-card,
+  .kanban-column, .board-detail, .proposal-card, .work-now, .space-request,
+  .space-goal-form, .space-goal, .workspace-files, .workspace-preview,
+  .workspace:not(.work-center) > .workspace-actions,
+  .settings-section, .jg-team-list, .jg-team-detail, .droid-card,
+  .jg-timeline-tracks, .character-workspace > header, .demo-side,
+  .stage-script, .stage-monitor, .tools-policy, .jg-tools-controls, .jg-browser-card, .jg-settings-detail .jg-card,
+  .device-overview, .system-section, .jg-droid-panel .jg-card, .live-stage-log,
+  .robot-ui :is(.pack-card, .pack-details, .tool-page .panel, .settings > section)
+) {
+  border: 1px solid var(--jg-glass-border);
+  border-radius: var(--jg-radius-lg);
+  background: var(--jg-glass-card);
+  box-shadow: var(--jg-shadow-sm);
+}
+
+[data-workspace-style] :is(.work-actions button, .jg-team-btn, .lo-btn, .lo-icon-btn, .space-heading button, .space-heading select, .workspace-actions button, .work-filters button, .settings-buttons button) {
+  border-radius: var(--jg-radius-sm);
+  border-color: var(--jg-glass-border);
+}
+
+[data-studio-section="agents"] button.lo-icon-btn {
+  padding: 0;
+}
+
+@media (pointer: coarse) {
+  [data-studio-section="agents"] button.lo-icon-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+[data-workspace-style] :is(.work-nav-tab, .jg-mh-tab) {
+  border-radius: var(--jg-radius-sm);
+}
+
+[data-workspace-style] :is(.work-nav-tab.on, .jg-mh-tab.is-active) {
+  color: var(--jg-text-primary);
+  border-color: var(--jg-glass-border-hi);
+  background: var(--jg-accent-soft);
+}
+
+[data-workspace-style] :is(.work-kpi-strip, .work-fleet-grid, .work-cadence-grid) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12em), 1fr));
+}
+
+[data-workspace-style] .settings-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jg-workspace-gap);
+}
+
+[data-workspace-style] .settings-page > header,
+[data-workspace-style] .settings-page > .settings-section,
+[data-workspace-style] .settings-page > .page-actions {
+  margin: 0;
+}
+
+[data-workspace-style] .settings-page > .page-actions {
+  position: static;
+  flex-wrap: wrap;
+}
+
+[data-studio-section="work"] :is(
+  .workspace:not(.work-center) > .workspace-actions, .space-goal, .workspace-files,
+  .settings-section, .work-now
+) {
+  padding: 14px 16px;
+}
+
+[data-studio-section="work"] .workspace-files:empty {
+  display: none;
+}
+
+[data-studio-section="work"] .workspace .board-tile {
+  border-radius: var(--jg-radius-md);
+  border-color: var(--jg-glass-border);
+}
+
+[data-studio-section="work"] .workspace .board-tile[aria-pressed="true"] {
+  border-color: var(--jg-accent);
+}
+
+[data-studio-section="work"] .work-filters button[aria-pressed="true"] {
+  color: var(--jg-text-primary);
+  background: var(--jg-accent-soft);
+}
+
+[data-studio-section="robot"] :is(
+  .droid-page, .device-dashboard, .jg-droid-panel, .nx-workspace,
+  .robot-ui .library, .robot-ui .tool-page, .robot-ui .settings
+) {
+  width: min(100%, var(--jg-workspace-max-width));
+  max-width: none;
+  margin-inline: auto;
+  padding: var(--jg-workspace-padding);
+}
+
+[data-studio-section="robot"] :is(.droid-page, .droid-detail-grid) {
+  display: grid;
+  gap: var(--jg-workspace-gap);
+  min-width: 0;
+}
+
+[data-studio-section="robot"] .droid-detail-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+}
+
+[data-studio-section="robot"] :is(.droid-card, .device-overview, .system-section, .settings-section) {
+  padding: 14px 16px;
+}
+
+[data-workspace-style] .settings-page :is(.card, .settings-fields) {
+  padding: 18px 20px;
+  margin: 0;
+  border: 1px solid var(--jg-glass-border);
+  border-radius: var(--jg-radius-lg);
+  background: var(--jg-glass-card);
+  box-shadow: var(--jg-shadow-sm);
+}
+
+[data-studio-section="robot"] :is(.device-heading, .workspace-topbar, .robot-ui .tool-page > header) {
+  margin-bottom: var(--jg-workspace-gap);
+}
+
+[data-studio-section="robot"] .jg-droid-header {
+  margin-bottom: 8px;
+}
+
+[data-studio-section="robot"] :is(.robot-ui, .nx-workspace, .jg-ushell[data-destination="droid"]) {
+  background: var(--jg-bg);
+}
+
+[data-studio-section="robot"] .robot-ui :is(.settings, .tool-page) > header p {
+  margin-bottom: 0;
+}
+
+:is([data-studio-section="studio"], [data-studio-section="settings"]) :is(
+  .robot-ui .library, .robot-ui .tool-page, .robot-ui .demo, .robot-ui .character-workspace
+) {
+  width: min(100%, var(--jg-workspace-max-width));
+  max-width: none;
+  margin-inline: auto;
+  padding: var(--jg-workspace-padding);
+}
+
+:is([data-studio-section="studio"], [data-studio-section="settings"]) .robot-ui {
+  background: var(--jg-bg);
+}
+
+[data-studio-section="studio"] :is(.asset-editor, .stage-page, .character-workspace) > header,
+[data-studio-section="studio"] .robot-ui .tool-page > header {
+  margin-bottom: var(--jg-workspace-gap);
+}
+
+[data-studio-section="studio"] .jg-studio-timeline {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  box-shadow: none;
+}
+
+[data-studio-section="studio"] .jg-studio-head {
+  margin-bottom: var(--jg-workspace-gap);
+}
+
+[data-studio-section="studio"] :is(.stage-script, .stage-monitor, .jg-timeline-tracks) {
+  padding: 14px 16px;
+}
+
+[data-studio-section="studio"] .character-heading {
+  flex-wrap: wrap;
+}
+
+[data-studio-section="studio"] .character-heading > div {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+[data-studio-section="settings"] :is(.settings-section, .tools-policy, .jg-settings-nav, .connections-browser .library-bar) {
+  padding: 14px 16px;
+}
+
+[data-studio-section="settings"] .connections-browser :is(.library-bar, .gateway-mcp-addons) {
+  border: 1px solid var(--jg-glass-border);
+  border-radius: var(--jg-radius-lg);
+  background: var(--jg-glass-card);
+  box-shadow: var(--jg-shadow-sm);
+}
+
+[data-studio-section="settings"] .settings-links {
+  margin-block: 0;
+}
+
+[data-studio-section="settings"] :is(.tools-filters, .settings-buttons, .page-actions) {
+  flex-wrap: wrap;
+}
+
+[data-studio-section="settings"] .jg-settings-nav {
+  border-color: var(--jg-glass-border);
+  background: var(--jg-surface);
+}
+
+/* The transcript stays on the canvas. Style the controls around it as workspace chrome. */
+[data-studio-section="chat"] .chat-body :is(.chat-tabs, .composer, .chat-popover) {
+  background: var(--jg-glass-card);
+  border-color: var(--jg-glass-border);
+}
+
+[data-studio-section="chat"] .chat-body .composer {
+  border-radius: var(--jg-radius-lg);
+  box-shadow: var(--jg-shadow-md);
+}
+
+[data-studio-section="chat"] .chat-body .composer:focus-within {
+  border-color: var(--jg-glass-border-hi);
+}
+
+[data-studio-section="chat"] .chat-body .chat-tab[data-current] {
+  background: var(--jg-accent-soft);
+  color: var(--jg-text-primary);
+  box-shadow: inset 0 -2px var(--jg-accent);
+}
+
+[data-studio-section="chat"] .chat-body .conversation .messages {
+  background: transparent;
+  color: var(--jg-text-primary);
+}
+
+[data-studio-section="chat"] .chat-body .conversation .msg.user {
+  background: var(--jg-surface-elevated);
+  color: var(--jg-text-primary);
+}
+
+[data-studio-section="chat"] .chat-body .composer-footer .composer-send {
+  background: var(--jg-accent);
+  color: var(--jg-on-accent);
+}
+
+[data-studio-section="chat"] .chat-body .composer-footer .composer-send:disabled {
+  background: var(--jg-surface-subtle);
+  color: var(--jg-text-secondary);
+}

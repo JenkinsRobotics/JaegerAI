@@ -1,11 +1,10 @@
 /** Agent space is a view of the robot's actual workspace and primary work queue. */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { Icon } from "./app-shell/AppShell";
 import { ReplyMarkdown } from "./ReplyMarkdown";
 import "./workspace.css";
 import { readWorkspaceDraft, keepWorkspaceDraft, type OpenFile } from "./workspaceDraft";
-import {WorkTabs} from './work/WorkTabs';
 import {TaskReceipt} from './work/TaskReceipt';
 import {type Task, type Goal, type Work, running} from './work/types';
 
@@ -14,9 +13,18 @@ const size = (n: number) => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).to
 const when = (n: number) => new Date(n * 1000).toLocaleString([], {month:"short", day:"numeric", hour:"numeric", minute:"2-digit"});
 const download = (path: string) => `/api/workspace/download?path=${encodeURIComponent(path)}`;
 
-export function Workspace({ tick, initialTab = "files" }: {tick: string; initialTab?: "files" | "tasks" | "goals"}) {
+export type WorkspaceView = "files" | "tasks" | "goals";
+const workspaceViews = [["files", "Files"], ["tasks", "Tasks"], ["goals", "Goals"]] as const;
+const workspaceTitles = { files: "Workspace", tasks: "Tasks", goals: "Goals" };
+
+export function Workspace({ tick, view, onViewChange }: {
+  tick: string;
+  view?: WorkspaceView;
+  onViewChange?: (view: WorkspaceView) => void;
+}) {
   const [savedDraft] = useState(readWorkspaceDraft);
-  const [tab, setTab] = useState(initialTab);
+  const [paneView, setPaneView] = useState<WorkspaceView>("files");
+  const tab = view ?? paneView;
   const [files, setFiles] = useState<File[]>([]), [folder, setFolder] = useState("");
   const [work, setWork] = useState<Work | null>(null), [find, setFind] = useState("");
   const [filter, setFilter] = useState("all");
@@ -98,9 +106,13 @@ export function Workspace({ tick, initialTab = "files" }: {tick: string; initial
     ++fileRevision.current;
     setReadingFile("");
   };
-  const selectTab = (next: "files" | "tasks" | "goals") => {
-    if (next !== tab) cancelFilePreview();
-    setTab(next);
+  useLayoutEffect(() => {
+    ++fileRevision.current;
+    setReadingFile("");
+  }, [tab]);
+  const selectTab = (next: WorkspaceView) => {
+    if (onViewChange) onViewChange(next);
+    else setPaneView(next);
   };
   const showFile = async (path: string) => {
     const revision = ++fileRevision.current;
@@ -209,10 +221,18 @@ export function Workspace({ tick, initialTab = "files" }: {tick: string; initial
     : loadingWork ? "Loading work summary…" : "Work summary unavailable";
   return <div className="workspace agent-space">
     <header className="space-heading">
-      <div><h2>Agent space</h2><p>{summary}</p></div>
+      <div><h2>{view ? workspaceTitles[view] : "Agent space"}</h2><p>{summary}</p></div>
       <button aria-label="Refresh Agent space" title="Refresh" disabled={busy} onClick={refreshVisible}>↻</button>
     </header>
-    <WorkTabs current={tab==='files'?'workspace':tab} onSelect={id=>{if(id==='workspace'||id==='tasks'||id==='goals')selectTab(id==='workspace'?'files':id);else location.hash=id;}}/>
+    {view === undefined && (
+      <nav className="workspace-pane-nav" aria-label="Workspace views">
+        {workspaceViews.map(([id, label]) => (
+          <button key={id} type="button" aria-current={tab === id ? "page" : undefined} onClick={() => selectTab(id)}>
+            {label}
+          </button>
+        ))}
+      </nav>
+    )}
     {error && <p className="workspace-feedback error" role="alert">{error}</p>}
     {loadError && <p className="workspace-feedback error" role="alert">{loadError}</p>}
     {notice && <p className="workspace-feedback" role="status">{notice}</p>}

@@ -18,7 +18,7 @@ export function Assets({ go }: { go: (id: string) => void }) {
   };
   return (
     <div className="tool-page">
-      <header><p>{assets.length} files the engine plays, apart from the avatar packs. Play opens one in a virtual player.</p></header>
+      <header><h2>Assets</h2><p>{assets.length} files the engine plays, apart from the avatar packs. Play opens one in a virtual player.</p></header>
       {note ? <p className="note" role="alert">{note}</p> : null}
       <div className="chips">{kinds.map(k => <button key={k} className={k === kind ? 'on' : ''} onClick={() => setKind(k)}>{k} · {assets.filter(a => a.kind === k).length}</button>)}</div>
       <div className="panel row">

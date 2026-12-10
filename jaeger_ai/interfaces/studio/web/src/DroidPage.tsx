@@ -421,22 +421,22 @@ export function DroidPage({ onNavigate }: { onNavigate?: (page: string) => void 
 
   return (
     <ErrorBoundary label="Droid OS">
-      <div style={{ padding: "20px 24px 36px", maxWidth: 1080, margin: "0 auto", display: "grid", gap: 16 }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
-          <div>
-            <h2 style={{ margin: 0, fontSize: 20 }}>Droid OS &amp; Embodiment</h2>
-            <p style={{ margin: "4px 0 0", opacity: 0.7, fontSize: 13 }}>
+      <div className="droid-page">
+        <header className="jg-page-hero droid-page-heading">
+          <div className="jg-page-hero-copy">
+            <h2 className="jg-page-title">Droid OS &amp; Embodiment</h2>
+            <p className="jg-page-subtitle">
               Chassis-independent robotics runtime: local vision, headless voice, durable E-Stop, power &amp; Hive status
             </p>
           </div>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <div className="jg-page-hero-actions">
             <button type="button" disabled={busy} onClick={() => void act(awake ? "camera_off" : "camera_on")}>
               {awake ? "Privacy Park (-85°)" : "Wake Camera"}
             </button>
             <button type="button" disabled={busy} onClick={() => void lookNow()}>
               What Am I Holding?
             </button>
-            <button type="button" disabled={estopPending} onClick={() => void changeEstop(true)}>
+            <button type="button" className="danger" disabled={estopPending} onClick={() => void changeEstop(true)}>
               Emergency Stop (Latch)
             </button>
             {estop ? (
@@ -452,7 +452,7 @@ export function DroidPage({ onNavigate }: { onNavigate?: (page: string) => void 
             <a href="#stream-deck" style={{ alignSelf: "center", fontSize: 13, display: "inline-flex", alignItems: "center", minHeight: 28, padding: "0 4px" }}>Stream Deck →</a>
             {onNavigate ? <button type="button" onClick={() => onNavigate("chat")}>Back to Chat</button> : null}
           </div>
-        </div>
+        </header>
 
         <DroidSafetyOverview estop={estop} safetyState={safetyState} powerState={powerState} deviceManifest={deviceManifest} hiveState={hiveState} />
         {estopNotice && <div role="status" style={{ padding: "8px 12px", borderRadius: 8, background: "rgba(56,189,248,0.12)", fontSize: 13 }}>{estopNotice}</div>}
@@ -460,7 +460,7 @@ export function DroidPage({ onNavigate }: { onNavigate?: (page: string) => void 
 
         <DroidControlDeck busy={busy} deckState={deckState} modState={modState} onRunDeckAction={runDeckAction} onUpdateModules={updateModules} />
 
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 16 }}>
+        <div className="droid-detail-grid">
           <DroidTelemetryPanel
             awake={awake} estop={estop} busy={busy} streamTick={streamTick} pose={pose}
             lookResult={lookResult} liveObjects={liveObjects} agentPhase={agentPhase}

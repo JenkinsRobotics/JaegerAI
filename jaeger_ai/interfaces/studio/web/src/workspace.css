@@ -9,10 +9,9 @@
 .workspace a {color:var(--ink);text-decoration:none;border-radius:6px;padding:6px}
 .workspace a:hover {background:var(--aether-color-bg-hover)}
 .workspace .nx-icon {width:17px;height:17px;flex:none}
-.space-tabs {display:flex;gap:6px;border-bottom:1px solid var(--aether-color-border-subtle);padding-bottom:12px}
-.operator-page .space-tabs button {border:0;background:transparent;color:var(--dim);display:flex;align-items:center;gap:8px;padding:7px 12px}
-.operator-page .space-tabs button[aria-current=page] {background:var(--aether-color-bg-selected);color:var(--ink)}
-.space-tabs small {opacity:.6;font-size:11px}
+.workspace-pane-nav {display:flex;flex-wrap:wrap;gap:6px;border-bottom:1px solid var(--aether-color-border-subtle);padding-bottom:12px}
+.operator-page .workspace-pane-nav button {border:0;background:transparent;color:var(--dim);display:flex;align-items:center;gap:8px;padding:7px 12px}
+.operator-page .workspace-pane-nav button[aria-current=page] {background:var(--aether-color-bg-selected);color:var(--ink)}
 .workspace-actions {display:flex;flex-wrap:wrap;align-items:center;gap:10px}
 .workspace-actions > :first-child {margin-right:auto}
 .workspace-actions h3 {font-size:13px;font-weight:500;margin:0}

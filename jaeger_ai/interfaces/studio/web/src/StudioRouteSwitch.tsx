@@ -45,13 +45,23 @@ export function StudioRouteSwitch({
     );
   }
   if (page === "routines") content = <RoutinesAcpView />;
-  if (page === "workspace") {
-    content = <Panes id="workspace" panes={[{ id: "workspace", title: "Workspace", content: <Workspace tick={`${state.status}${state.queued}`} /> }]} />;
+  if (page === "workspace" || page === "tasks" || page === "goals") {
+    content = (
+      <Panes id="workspace" panes={[{
+        id: "workspace",
+        title: "Workspace",
+        content: <Workspace
+          tick={`${state.status}${state.queued}`}
+          view={page === "workspace" ? "files" : page}
+          onViewChange={view => {
+            const target = view === "files" ? "workspace" : view;
+            location.hash = isSettingsRoute(route) ? settingsTarget(target) : target;
+          }}
+        />,
+      }]} />
+    );
   }
   if (page === "efficiency") content = <Efficiency />;
-  if (page === "tasks") {
-    content = <Panes id="tasks" panes={[{ id: "tasks", title: "Tasks", content: <Workspace key="tasks" tick={`${state.status}${state.queued}`} initialTab="tasks" /> }]} />;
-  }
   if (page === "board" || page === "subagents" || page === "cadence" || page === "proposals") {
     content = <WorkCenter view={page} tick={`${state.status}${state.queued}`} />;
   }
@@ -73,7 +83,6 @@ export function StudioRouteSwitch({
       </div>
     );
   }
-  if (page === "goals") content = <Workspace key="goals" tick={`${state.status}${state.queued}`} initialTab="goals" />;
   if (page === "droid") content = <DroidPage onNavigate={target => { location.hash = target; setPage(target); }} />;
   if (page === "scheduled") content = <Scheduled />;
   if (["scenes", "sequences", "bitmaps"].includes(page)) {

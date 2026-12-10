@@ -6,11 +6,12 @@ import { ContextMenu, ContextRing, contextUsed } from "./ContextMenu";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { sections as buildSections } from "./navigation";
 import { TITLES } from "./operator-pages/catalog";
-import { extendSections, productTitles } from "./product/registry";
+import { productTitles } from "./product/registry";
 import { UnifiedChatSidebar } from "./product/UnifiedChatSidebar";
 import { ApprovalRequests } from "./settings/ApprovalRequests";
 import { getOrCreateSlice } from "./studioStreamStore";
 import type { StudioSessionController } from "./useStudioSession";
+import "./workspacePages.css";
 
 export function StudioShell({
   compact,
@@ -30,7 +31,7 @@ export function StudioShell({
     changeChat, openMainChat, openBotDm, freshTopic, openMain,
   } = session;
 
-  const sections = extendSections(buildSections((close, floating) => (
+  const sections = buildSections((close, floating) => (
     <UnifiedChatSidebar
       conversations={conversations}
       bots={bots}
@@ -48,8 +49,9 @@ export function StudioShell({
       onNew={() => { close(); if (!compact) { location.hash = "chat"; setPage("chat"); } void changeChat(); }}
       onClose={close}
     />
-  )));
+  ));
 
+  const sectionId = sections.find(section => section.items.some(item => item.id === route))?.id;
   const brand = { name: "Jaeger", suffix: "AI", mark: `/api/identity/app.png?icon=${settings?.appearance.app_icon || "legacy"}` };
   const newChat = () => { void changeChat(); };
   const visit = (id: string) => { if (compact) openMain(id); else { location.hash = id; setPage(id); } };
@@ -153,7 +155,12 @@ export function StudioShell({
       menus={menus}
       tray={<p className="tray-empty">The bottom tray. Nothing uses it yet.</p>}
     >
-      <div className="operator-page" data-studio-route={route}>
+      <div
+        className="operator-page"
+        data-studio-route={route}
+        data-studio-section={sectionId}
+        data-workspace-style={Boolean(sectionId) || undefined}
+      >
         <ApprovalRequests />
         <h1 className="sr-only">{productTitles[page] || TITLES[page]}</h1>
         {(error || state.error) && (

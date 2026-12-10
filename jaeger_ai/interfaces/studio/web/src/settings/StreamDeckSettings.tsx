@@ -325,7 +325,7 @@ export function StreamDeckSettings() {
                 : nd?.hid?.last_error || 'Stream Deck V2 not detected on USB.'}
             </p>
           </div>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
             <span
               style={{
                 fontSize: 12,
@@ -351,7 +351,7 @@ export function StreamDeckSettings() {
               Select a key in Awake mode to reassign it. Standby shows the configured Wake keys and any latched E-Stop.
             </p>
           </div>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
             <button
               type="button"
               disabled={busy}
@@ -600,7 +600,7 @@ export function StreamDeckSettings() {
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(170px, 1fr))',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 170px), 1fr))',
               gap: 12,
               marginTop: 6,
             }}
@@ -637,7 +637,7 @@ export function StreamDeckSettings() {
                     />
                     Include in slideshow
                   </label>
-                  <div style={{ display: 'flex', gap: 6 }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                     <button
                       type="button"
                       aria-label={wp.active ? `Active wallpaper: ${wp.name}` : `Use ${wp.name} now`}

@@ -120,3 +120,11 @@
   .robot-ui .integration-list .pack-name b { white-space: normal; }
   .robot-ui .integration-list .pack-name small { display: none; }
 }
+.connections-browser .gateway-mcp-addons {
+  margin-bottom: 18px;
+  padding: 14px 16px;
+  border: 1px solid var(--aether-color-border);
+  border-radius: 12px;
+  background: var(--aether-color-bg-panel);
+  color: var(--aether-color-text);
+}

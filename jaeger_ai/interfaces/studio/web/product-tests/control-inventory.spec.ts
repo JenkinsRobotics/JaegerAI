@@ -2,10 +2,10 @@ import type { Locator, Page } from '@playwright/test';
 import { expect, inventoryControls as controls, nativeFeature, selectAuditedOption, test } from './audit-fixture';
 import { writeFile } from 'node:fs/promises';
 import { sections } from '../src/navigation';
-import { enginePages, extendSections, productTitles } from '../src/product/registry';
+import { enginePages, productTitles } from '../src/product/registry';
 import { SCHEMA_PAGES, SETTINGS_ALIASES } from '../src/settings/catalog';
 
-const navigation = extendSections(sections(() => null));
+const navigation = sections(() => null);
 const routes = [...new Set([...navigation.flatMap(section => section.items.map(item => item.id)), ...Object.keys(productTitles)])];
 
 for (const width of [390, 565, 1440]) {
@@ -242,7 +242,7 @@ for (const width of [390, 565, 1440]) test(`exercise search fields and native di
 });
 
 for (const width of [390, 565, 1440]) {
-  test(`every sidebar navigation row opens its own route at ${width}px`, async ({ page, baseURL }, info) => {
+  test(`all six sections and every sidebar page open at ${width}px`, async ({ page, baseURL }, info) => {
     test.setTimeout(180_000);
     await page.setViewportSize({ width, height: 900 });
     const origin = new URL(baseURL!).origin;
@@ -257,6 +257,7 @@ for (const width of [390, 565, 1440]) {
     });
     await page.goto('/#chat');
     await expect(page.getByRole('navigation', { name: 'Sections', exact: true })).toBeVisible();
+    await expect(page.locator('.nx-tray nav .nx-cat')).toHaveCount(6);
     const panel = page.getByLabel('Section pages').filter({ visible: true });
     const more = page.getByRole('button', { name: 'More sections', exact: true });
     const openSection = async (title: string) => {
@@ -305,6 +306,9 @@ for (const width of [390, 565, 1440]) {
             const active = page.locator('[data-studio-route]');
             result.observed = await active.getAttribute('data-studio-route');
             await expect(active).toHaveAttribute('data-studio-route', item.id, { timeout: 10000 });
+            await expect.soft(active.locator('.page-body > :visible').first(), `${item.id} renders its page`).toBeVisible({ timeout: 4000 });
+            await expect.soft(page.locator('.nx-app')).toHaveCount(1);
+            await expect.soft(active.locator('.studio-error-boundary')).toHaveCount(0);
             result.observed = item.id;
           });
         }

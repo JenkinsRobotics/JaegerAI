@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 
 test('Pack demo puts a look on its own stage, lists the pack files and closes its player on leaving', async ({ page, request }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Avatar section' }).click();
+  await page.getByRole('button', { name: 'Studio section' }).click();
   await page.getByRole('button', { name: 'Pack demo', exact: true }).click();
   await expect(page.locator('.demo-stage iframe')).toBeVisible({ timeout: 30000 });
   expect((await (await request.get('/players')).json()).length).toBe(1);

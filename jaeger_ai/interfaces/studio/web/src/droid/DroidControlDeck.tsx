@@ -23,7 +23,7 @@ export function DroidControlDeck({
   return (
     <>
       {deckState ? (
-        <section style={{ padding: 16, borderRadius: 14, border: "1px solid var(--border, rgba(255,255,255,0.12))", background: "rgba(255,255,255,0.02)", display: "grid", gap: 14 }}>
+        <section className="droid-card" style={{ display: "grid", gap: 14 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
               <div>
@@ -172,7 +172,7 @@ export function DroidControlDeck({
       ) : null}
 
       {modState?.modules ? (
-        <section style={{ padding: 14, borderRadius: 12, border: "1px solid var(--border, rgba(255,255,255,0.12))", display: "grid", gap: 10 }}>
+        <section className="droid-card" style={{ display: "grid", gap: 10 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
             <strong>Inputs &amp; Interfaces (Hot Toggles)</strong>
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>

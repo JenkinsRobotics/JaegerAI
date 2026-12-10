@@ -1,6 +1,7 @@
 /** memory page: owns its catalog queries and form state. */
 import { useState } from 'react';
 import { api } from '../api';
+import { SettingsPage } from '../SettingsPage';
 import { Card, Field } from './controls';
 import { useDraft, usePageControls, usePageQuery, type PageProps } from './usePageControls';
 export function MemoryPage(props: PageProps) {
@@ -11,7 +12,7 @@ export function MemoryPage(props: PageProps) {
   const [factValue, setFactValue] = useDraft('agent-memory-factValue');
   usePageQuery('/api/memory', setFacts, setError, 30000);
   return (
-    <>
+    <SettingsPage title="Memory" hint="Review and edit the facts saved by the agent.">
       <Card title="Remember a fact">
         <form
           onSubmit={(e) => {
@@ -77,6 +78,6 @@ export function MemoryPage(props: PageProps) {
           ))}
         {!Object.keys(facts).length && <p className="dim">No saved facts.</p>}
       </Card>
-    </>
+    </SettingsPage>
   );
 }

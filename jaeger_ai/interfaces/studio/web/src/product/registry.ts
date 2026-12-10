@@ -1,5 +1,4 @@
 /** JaegerAI additions. Every Agent 1.6.1 route remains in the base navigation. */
-import type {ShellSection} from '../app-shell/AppShell';
 import {MAIN_CHAT_SESSION_ID} from './sessionIds';
 
 export const productPages = {
@@ -36,20 +35,6 @@ export type NativeProductRoute = {
 };
 
 export const productTitles: Record<string,string> = Object.fromEntries(Object.entries(productPages).map(([id,page])=>[id,page.title]));
-const item = (id: ProductPageId, icon: string, group?: string) => ({id,label:productPages[id].title,icon,group});
-
-export function extendSections(base: ShellSection[]): ShellSection[] {
-  const sections = base.map(section => ({...section, items:[...section.items]}));
-  const add = (section: string, items: ShellSection["items"]) => sections.find(s=>s.id===section)?.items.push(...items);
-  add('space', [item('ai-work','workflow','JaegerAI'),item('ai-goals','tasks','JaegerAI'),item('ai-research','sparkles','JaegerAI'),item('ai-memory','brain','JaegerAI')]);
-  add('customize',[item('ai-integrations','plug','JaegerAI Gateway'),item('ai-tools','wrench','JaegerAI Gateway'),item('ai-skills','sparkles','JaegerAI Gateway')]);
-  add('robot',[item('ai-droid','hardware'),item('ai-live','mic','Live stage & voice')]);
-  add('settings',[item('ai-settings','settings','JaegerAI'),item('ai-models','hardware','JaegerAI'),item('ai-integrations','plug','JaegerAI')].map(row=>({...row,id:row.id+'-settings'})));
-  sections.splice(2,0,{id:'office',title:'Office',icon:'workflow',items:[item('ai-office','workflow'),item('ai-assignments','tasks'),item('ai-logs','history'),item('ai-roster','brain'),item('ai-agents','character')]});
-  const at = sections.findIndex(s=>s.id==='animatronics');
-  sections.splice(at,0,{id:'studio',title:'Studio',icon:'film',divider:true,items:[item('ai-feed','history'),item('ai-creator','film'),item('ai-youtube','play'),item('ai-studio','edit'),item('ai-media','folder')]});
-  return sections;
-}
 // Separate route IDs keep shared controls inside the selected Settings section.
 for (const id of ['ai-settings','ai-models','ai-integrations'] as const) productTitles[id+'-settings'] = productPages[id].title;
 
@@ -81,7 +66,7 @@ export function nativeProductRoute(id: string): NativeProductRoute | undefined {
 export const enginePages: Record<string, ProductPageId> = {
   models: 'ai-models',
   skills: 'ai-skills',
-  helpers: 'ai-assignments', subagents: 'ai-office',
+  helpers: 'ai-assignments',
 };
 
 export function productURL(page: string, theme: string) {

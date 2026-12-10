@@ -280,14 +280,6 @@ export function GatewayMcpAddons() {
     <section
       className="settings-section gateway-mcp-addons"
       aria-label="Gateway MCP Add-ons"
-      style={{
-        border: '1px solid var(--aether-color-border, #344253)',
-        borderRadius: 12,
-        padding: '14px 16px',
-        marginBottom: 18,
-        background: 'var(--aether-color-bg-panel)',
-        color: 'var(--aether-color-text)',
-      }}
     >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 10 }}>
         <div>

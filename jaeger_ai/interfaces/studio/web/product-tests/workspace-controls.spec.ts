@@ -92,10 +92,8 @@ for (const route of ['workspace', 'config-workspace']) for (const width of [390,
 for (const width of [390, 565, 1440]) {
   test(`Goal controls preserve planned status, notes and the Gateway checkpoint at ${width}px`, async ({ page, baseURL }) => {
     await page.setViewportSize({ width, height: 900 });
-    await page.goto('/#workspace');
+    await page.goto('/#goals');
     const workspace = page.locator('.page-body .workspace');
-    const nav = workspace.getByRole('navigation', { name: 'Agent space views' });
-    await nav.getByRole('button', { name: 'Goals', exact: true }).click();
     await workspace.getByRole('button', { name: 'New goal' }).click();
     const title = workspace.getByLabel('Goal title');
     const notes = workspace.getByLabel('Goal notes');

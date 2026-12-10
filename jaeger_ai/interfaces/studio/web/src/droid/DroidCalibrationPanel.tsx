@@ -29,7 +29,7 @@ export function DroidCalibrationPanel({
 }) {
   return (
     <>
-      <section style={{ padding: 16, borderRadius: 12, border: "1px solid var(--border, rgba(255,255,255,0.12))", display: "grid", gap: 10, alignContent: "start" }}>
+      <section className="droid-card" style={{ display: "grid", gap: 10, alignContent: "start" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <strong>People in Room &amp; Face Memory</strong>
           <button type="button" disabled={busy} onClick={() => void onScanPeople()}>
@@ -62,7 +62,7 @@ export function DroidCalibrationPanel({
         </div>
       </section>
 
-      <section style={{ padding: 16, borderRadius: 12, border: "1px solid var(--border, rgba(255,255,255,0.12))", display: "grid", gap: 10, alignContent: "start" }}>
+      <section className="droid-card" style={{ display: "grid", gap: 10, alignContent: "start" }}>
         <strong>Voice Engine &amp; Her OS1 Calibration</strong>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, fontSize: 12.5 }}>
           <label style={{ display: "grid", gap: 4 }}>

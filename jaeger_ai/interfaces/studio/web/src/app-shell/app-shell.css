@@ -520,7 +520,13 @@
   padding: 0 10px;
 }
 
-/* Hide bottom pill bar when iOS soft keyboard is open to preserve transcript space */
+/* Keep the shell inside the visible area when the keyboard pans the layout viewport. */
+.nx-app.jg-shell-root[data-keyboard-open="true"] {
+  position: fixed;
+  inset: var(--jg-viewport-offset-top, 0px) 0 auto;
+}
+
+/* Give the composer and transcript the space occupied by the navigation bar. */
 :root[data-keyboard-open="true"] .nx-app.jg-shell-root > .nx-tray,
 .nx-app.jg-shell-root[data-keyboard-open="true"] > .nx-tray {
   display: none;

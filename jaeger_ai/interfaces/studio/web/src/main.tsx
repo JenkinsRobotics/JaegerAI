@@ -32,9 +32,20 @@ function registerServiceWorker() {
 }
 
 async function boot() {
+  const surface = new URLSearchParams(location.search).get("surface");
+  // Hard guard: never render the full Studio shell recursively inside an iframe.
+  if (typeof window !== "undefined" && window.self !== window.top && surface !== "menu" && surface !== "display") {
+    try {
+      if (window.top && window.top.location.origin === location.origin) {
+        window.top.location.replace(location.href);
+      }
+    } catch {
+      /* cross-origin frame: refuse recursive mount */
+    }
+    return;
+  }
   registerServiceWorker();
   const cfg: Partial<BodyConfig> & { runtime?: string } = await fetch('/ui/config').then(r => r.ok ? r.json() : {}).catch(() => ({}));
-  const surface = new URLSearchParams(location.search).get("surface");
   const showBanner = surface !== "menu" && surface !== "display" && surface !== "floating";
   createRoot(document.getElementById("root")!).render(
     <>

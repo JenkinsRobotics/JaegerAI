@@ -6,7 +6,7 @@ for (const width of [390, 565, 1440]) {
     await page.goto('/#chat');
     const show = page.getByRole('button', { name: 'Show section names', exact: true });
     const hide = page.getByRole('button', { name: 'Show icons only', exact: true });
-    const section = page.getByRole('button', { name: 'Office section', exact: true });
+    const section = page.getByRole('button', { name: 'Agents section', exact: true });
     const label = section.locator('.nx-label');
     const main = page.locator('.nx-main');
     const report: { route: string; frame: string; state: string; controls: Awaited<ReturnType<typeof inventoryControls>> }[] = [];

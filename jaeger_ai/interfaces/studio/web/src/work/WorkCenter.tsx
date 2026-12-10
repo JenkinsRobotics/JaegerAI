@@ -1,12 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
-import { WorkTabs } from "./WorkTabs";
 import { WorkBoard } from "./WorkBoard";
 import { SubAgents } from "./SubAgents";
 import { Autonomy } from "./Autonomy";
 import { Proposals } from "./Proposals";
 import { CurrentWork } from "./CurrentWork";
 import type { Work, BoardData } from "./types";
+
+const titles = {
+  board: "Work board",
+  subagents: "Sub-agents",
+  cadence: "Autonomy",
+  proposals: "Proposals",
+};
 export function WorkCenter({
   view,
   tick,
@@ -71,7 +77,7 @@ export function WorkCenter({
     <div className="workspace agent-space work-center">
       <header className="space-heading">
         <div>
-          <h2>Agent space</h2>
+          <h2>{titles[view]}</h2>
           <p>{work ? work.state.robot_name : "Loading work…"}</p>
         </div>
         <button
@@ -82,7 +88,6 @@ export function WorkCenter({
           ↻
         </button>
       </header>
-      <WorkTabs current={view} />
       <CurrentWork current={work?.current} disconnected={!!loadError} />
       {(error || loadError) && (
         <p role="alert" className="workspace-feedback error">

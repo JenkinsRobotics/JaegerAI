@@ -7,6 +7,7 @@ import logging
 import mimetypes
 import os
 from pathlib import Path
+import re
 import secrets
 import sys
 from urllib.error import HTTPError
@@ -310,12 +311,51 @@ class Handler(foundation.Handler):
         if target is None:
             return False
         if self.trusted():
+            is_embedded_iframe = (
+                (self.headers.get('Sec-Fetch-Dest') or '').strip().lower() == 'iframe'
+                or 'nexus' in query
+                or 'foundation' in query
+            )
+            if is_embedded_iframe:
+                # Never 302-redirect an old cached iframe back to `/` (which nests Studio inside Studio!).
+                # Self-heal by purging stale Service Worker caches and reloading the top window cleanly.
+                safe_target = re.sub(r'[^a-zA-Z0-9_-]+', '', target) or 'chat'
+                body = (
+                    "<!doctype html><html><head><meta charset='utf-8'></head><body><script>"
+                    "(async function(){"
+                    "try{if('serviceWorker' in navigator){const rs=await navigator.serviceWorker.getRegistrations();"
+                    "await Promise.all(rs.map(r=>r.unregister()));}"
+                    "if('caches' in window){const ks=await caches.keys();await Promise.all(ks.map(k=>caches.delete(k)));}"
+                    "}catch(e){}"
+                    f"try{{window.top.location.replace('/#{safe_target}');}}catch(e){{location.replace('/#{safe_target}');}}"
+                    "})();</script></body></html>"
+                ).encode('utf-8')
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/html; charset=utf-8')
+                self.send_header('Cache-Control', 'no-store, must-revalidate')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return True
             self.send_response(302)
             self.send_header('Location', f'/#{target}')
             self.send_header('Cache-Control', 'no-store')
             self.send_header('Content-Length', '0')
             self.end_headers()
         return True
+
+    def end_headers(self):
+        split = urlsplit(getattr(self, 'path', '') or '')
+        req_path = split.path or '/'
+        query = parse_qs(split.query)
+        if req_path in {'/', '/index.html', '/sw.js'}:
+            self.send_header('Cache-Control', 'no-store, must-revalidate')
+        if req_path in {'/', '/index.html'}:
+            is_menu_preview = query.get('surface') == ['menu'] and query.get('preview') == ['1']
+            if not is_menu_preview:
+                self.send_header('X-Frame-Options', 'DENY')
+                self.send_header('Content-Security-Policy', "frame-ancestors 'none'")
+        super().end_headers()
 
     def do_GET(self):
         if self._compat_redirect() or self._proxy("GET") or self._features():

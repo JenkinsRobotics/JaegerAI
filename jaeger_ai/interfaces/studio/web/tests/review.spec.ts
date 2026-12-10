@@ -16,13 +16,13 @@ test('Agent space files and goals persist and use the shared workspace',async({p
  expect((await download).suggestedFilename()).toBe('review.md');
  await page.getByRole('button',{name:'Ask agent',exact:true}).click();
  await expect(page.getByLabel('Agent task')).toHaveValue(/workspace\/notes\/review.md/);
- await page.getByRole('navigation',{name:'Agent space views'}).getByRole('button',{name:/^Goals/}).click();await page.getByRole('button',{name:'New goal',exact:true}).click();
+ await page.locator('.nx-dock').getByRole('button',{name:'Goals',exact:true}).click();await page.getByRole('button',{name:'New goal',exact:true}).click();
  await page.getByLabel('Goal title').fill('Deliver the reviewed plan');await page.getByLabel('Goal notes').fill('A file and reviewed next steps.');
  await page.getByRole('button',{name:'Save goal',exact:true}).click();
  await expect(page.getByRole('heading',{name:'Deliver the reviewed plan'})).toBeVisible();
  await page.getByRole('button',{name:'Mark complete',exact:true}).click();
  await expect(page.getByRole('button',{name:'Reopen goal',exact:true})).toBeVisible();
- await page.reload();await page.getByRole('navigation',{name:'Agent space views'}).getByRole('button',{name:/^Goals/}).click();
+ await page.reload();await page.locator('.nx-dock').getByRole('button',{name:'Goals',exact:true}).click();
  await expect(page.getByRole('button',{name:'Reopen goal',exact:true})).toBeVisible();
  await page.getByRole('button',{name:'Reopen goal',exact:true}).click();await page.getByRole('button',{name:'Work on goal',exact:true}).click();
  await expect(page.getByLabel('Task goal')).not.toHaveValue('');

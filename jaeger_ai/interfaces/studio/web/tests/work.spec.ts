@@ -37,7 +37,7 @@ test('project sources and Deep Think approval are real persisted records',async(
  const title='Episode sources '+Date.now();
  await page.getByLabel('Project name',{exact:true}).fill(title);await page.getByLabel('Sources',{exact:true}).fill('workspace/outline.md\nhttps://example.com');await page.getByLabel('Desired outcome',{exact:true}).fill('Compare the sources for our episode.');await page.getByRole('button',{name:'Save project work',exact:true}).click();
  await expect(page.getByRole('region',{name:'Selected card'})).toContainText('workspace/outline.md');
- await page.getByRole('navigation',{name:'Agent space views'}).getByRole('button',{name:'Proposals',exact:true}).click();
+ await page.locator('.nx-dock').getByRole('button',{name:'Proposals',exact:true}).click();
  const idea='Improve research skill '+Date.now();await page.getByLabel('New proposal').fill(idea);await page.getByRole('button',{name:'Add proposal',exact:true}).click();
  const row=page.locator('.proposal-card').filter({hasText:idea});await expect(row).toContainText('Awaiting approval');await row.getByRole('button',{name:'Approve proposal',exact:true}).click();await expect(row.getByRole('button',{name:'Run Deep Think',exact:true})).toBeVisible();
  expect(await(await request.get('/api/tasks')).json()).toEqual(beforeTasks);
@@ -66,8 +66,8 @@ test('capability map exposes backend access and unfinished integrations',async({
 });
 for(const width of [1440,1100,700])test(`work views fit the macOS shell at ${width}px`,async({page})=>{
  await page.setViewportSize({width,height:980});const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
- for(const view of ['board','subagents','cadence','proposals','capabilities']){
-  await page.goto('/#'+view);await expect(page.getByRole('heading',{name:view==='capabilities'?'Capability map':'Agent space',exact:true})).toBeVisible();
+ for(const [view,title] of [['board','Work board'],['subagents','Sub-agents'],['cadence','Autonomy'],['proposals','Proposals'],['capabilities','Capability map']]){
+  await page.goto('/#'+view);await expect(page.getByRole('heading',{name:title,level:2,exact:true})).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(0);
   await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   const outside=await page.locator('.nx-main button,.nx-main input,.nx-main select').evaluateAll(elements=>elements.filter(el=>{const r=el.getBoundingClientRect();return r.width>0&&r.height>0&&r.y>=0&&r.y<innerHeight&&(r.left<0||r.right>innerWidth+1);}).map(el=>el.textContent));

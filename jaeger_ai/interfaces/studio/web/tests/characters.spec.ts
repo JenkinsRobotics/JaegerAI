@@ -116,7 +116,7 @@ test('new profiles and unsaved character edits survive section navigation', asyn
   await page.getByRole('combobox', { name: 'Character profile', exact: true }).selectOption('alternate');
   await page.getByLabel('Role', { exact: true }).fill('A new character draft');
   await page.getByRole('button', { name: 'Chat section', exact: true }).click();
-  await page.getByRole('button', { name: 'Avatar section', exact: true }).click();
+  await page.getByRole('button', { name: 'Studio section', exact: true }).click();
   await page.getByRole('button', { name: 'Character', exact: true }).click();
   await page.getByRole('tab', { name: 'Character', exact: true }).click();
   await page.getByRole('combobox', { name: 'Character profile', exact: true }).selectOption('alternate');
@@ -148,7 +148,7 @@ test('portrait cards show authored data, activate and open the standalone Charac
   await card.getByRole('button', { name: 'Open character', exact: true }).click();
   await expect(page).toHaveURL(/#character$/);
   await expect(page.getByRole('combobox', { name: 'Choose character' })).toHaveValue('jaeger');
-  await page.getByRole('button', { name: 'Avatar section', exact: true }).click();
+  await page.getByRole('button', { name: 'Studio section', exact: true }).click();
   await page.getByRole('button', { name: 'Avatar library', exact: true }).click();
   await page.getByRole('button', { name: 'View', exact: true }).click();
   await page.getByRole('menuitemradio', { name: /List view/ }).click();

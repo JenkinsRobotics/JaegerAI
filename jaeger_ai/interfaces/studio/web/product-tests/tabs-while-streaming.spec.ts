@@ -103,7 +103,7 @@ test('switching tabs mid-stream is non-blocking and preserves Tab B draft/scroll
   await tabBMessages.evaluate(el => { el.scrollTop = 12; });
 
   // Visit a non-chat tab (Agent space -> Work board) and return to Chat.
-  await page.getByRole('button', { name: 'Agent space section', exact: true }).click();
+  await page.getByRole('button', { name: 'Work section', exact: true }).click();
   await expect(page.locator('[data-studio-route]')).toHaveAttribute('data-studio-route', 'board');
   await page.getByRole('button', { name: 'Chat section', exact: true }).click();
   await expect(page.locator('[data-studio-route]')).toHaveAttribute('data-studio-route', 'chat');

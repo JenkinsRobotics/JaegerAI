@@ -3,25 +3,25 @@ import {SETTINGS_ITEMS} from '../src/settings/catalog';
 const panel='.nx-dock .nx-panel-title';
 test('every Settings sidebar control stays in Settings',async({page})=>{
  await page.goto('/#settings-home');
- for(const item of SETTINGS_ITEMS){
+ for(const item of SETTINGS_ITEMS.filter(item=>item.group!=='Robot & Avatar')){
   await page.getByRole('button',{name:item.label,exact:true}).click();
   await expect(page).toHaveURL(new RegExp('#'+item.id+'$'));
   await expect(page.locator(panel)).toHaveText('Settings');
   await expect(page.getByRole('searchbox',{name:'Search settings navigation'})).toBeVisible();
  }
 });
-test('embodiment, autonomy and capability links keep the Settings context',async({page})=>{
+test('embodiment links open Robot and policy links stay in Settings',async({page})=>{
  await page.goto('/#embodiment');
  await page.getByRole('link',{name:'Open avatar packs →',exact:true}).click();
- await expect(page).toHaveURL(/#config-avatars$/);await expect(page.locator(panel)).toHaveText('Settings');
+ await expect(page).toHaveURL(/#config-avatars$/);await expect(page.locator(panel)).toHaveText('Robot');
  await page.goto('/#permissions');await page.getByRole('link',{name:'Autonomy and limits →'}).click();
  await expect(page).toHaveURL(/#config-cadence$/);await expect(page.locator(panel)).toHaveText('Settings');
  await expect(page.getByRole('navigation',{name:'Agent space views'})).not.toBeVisible();
  await page.goto('/#capabilities');await page.getByRole('searchbox',{name:'Search capabilities'}).fill('Kanban');
  await page.getByRole('link',{name:'Open controls →'}).click();
  await expect(page).toHaveURL(/#config-board$/);await expect(page.locator(panel)).toHaveText('Settings');
- await page.getByRole('button',{name:'Agent space section',exact:true}).click();
- await expect(page.locator(panel)).toHaveText('Agent space');await expect(page).toHaveURL(/#board$/);
+ await page.getByRole('button',{name:'Work section',exact:true}).click();
+ await expect(page.locator(panel)).toHaveText('Work');await expect(page).toHaveURL(/#board$/);
 });
 
 test('avatar preview opened from Settings stays there and releases its player',async({page,request})=>{

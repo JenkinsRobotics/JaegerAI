@@ -1519,11 +1519,18 @@
 }
 
 /* Modular Workspace Pages (Jenkins Robotics × iOS 27 Liquid Glass) */
+:root {
+  --jg-workspace-max-width: 1080px;
+  --jg-workspace-padding: clamp(18px, 2.8vw, 32px);
+  --jg-workspace-gap: 18px;
+  --jg-workspace-title-size: clamp(1.25rem, 2vw, 1.55rem);
+}
+
 .jg-workspace-page {
-  width: min(100%, 1080px);
+  width: min(100%, var(--jg-workspace-max-width));
   margin-inline: auto;
-  padding: clamp(18px, 2.8vw, 32px);
-  gap: 18px;
+  padding: var(--jg-workspace-padding);
+  gap: var(--jg-workspace-gap);
 }
 
 .jg-page-hero {
@@ -1567,7 +1574,7 @@
 
 .jg-page-title {
   margin: 0;
-  font-size: clamp(1.25rem, 2vw, 1.55rem);
+  font-size: var(--jg-workspace-title-size);
   font-weight: 650;
   letter-spacing: -0.025em;
   color: var(--jg-text-primary);
