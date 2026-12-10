@@ -1,6 +1,24 @@
 """jaeger-loop: standalone middleware-composable AgentLoop, state machine, mailbox, backstop & cancellation."""
 
-from . import backstop, budget, hooks, interrupt, modes, nudge, primitives, safety, toolsets
+from . import auto_recovery, backstop, budget, hooks, interrupt, liveness, modes, nudge, primitives, safety, toolsets
+from .auto_recovery import (
+    ClassifiedError,
+    DEFAULT_AUTO_RECOVERY_CYCLES,
+    RecoveryInterruptedError,
+    classify_provider_error,
+    extract_retry_after_seconds,
+    invoke_with_auto_recovery,
+    resolve_auto_recovery_cycles,
+)
+from .liveness import (
+    ActivitySnapshot,
+    AwakeIdleMeter,
+    DEFAULT_TURN_LIVENESS_POLL_S,
+    DEFAULT_TURN_LIVENESS_TIMEOUT_S,
+    TurnLivenessWatchdog,
+    read_awake_clock,
+    resolve_turn_liveness_settings,
+)
 from .hooks import (
     HookOutcome,
     ShellHookMiddleware,
@@ -72,12 +90,18 @@ from .safety import (
 )
 
 __all__ = [
+    "ActivitySnapshot",
     "AgentInterrupted",
     "AgentLoop",
     "AgentMode",
+    "AwakeIdleMeter",
     "CallProgress",
     "CancelScope",
     "CapabilityOrdering",
+    "ClassifiedError",
+    "DEFAULT_AUTO_RECOVERY_CYCLES",
+    "DEFAULT_TURN_LIVENESS_POLL_S",
+    "DEFAULT_TURN_LIVENESS_TIMEOUT_S",
     "HookOutcome",
     "LearningNudgeTracker",
     "LoopEffect",
@@ -94,6 +118,7 @@ __all__ = [
     "PLAN_MODE_SYSTEM_NOTE",
     "PlanModeMiddleware",
     "PostEditVerificationGuard",
+    "RecoveryInterruptedError",
     "ShellHookMiddleware",
     "ShellHookRule",
     "StaleCallTimeout",
@@ -101,6 +126,7 @@ __all__ = [
     "TurnBudget",
     "TurnBudgetLimits",
     "TurnContext",
+    "TurnLivenessWatchdog",
     "TurnMailbox",
     "TurnVerdict",
     "TwoTierLoopDetector",
@@ -108,16 +134,24 @@ __all__ = [
     "WARN_IDENTICAL_CALLS",
     "WARN_SEMANTIC_FAILURES",
     "WARN_TOOL_CALLS",
+    "auto_recovery",
     "backstop",
     "budget",
     "call_signature",
     "cancelled_tool_result",
+    "classify_provider_error",
     "collapse_generated_repetition",
     "extract_requested_artifacts",
+    "extract_retry_after_seconds",
     "hooks",
     "instantiate_middlewares_for_run",
     "interrupt",
     "interruptible_call",
+    "invoke_with_auto_recovery",
+    "liveness",
+    "read_awake_clock",
+    "resolve_auto_recovery_cycles",
+    "resolve_turn_liveness_settings",
     "is_untrusted_tool",
     "load_shell_hooks",
     "loop_halt_reason",

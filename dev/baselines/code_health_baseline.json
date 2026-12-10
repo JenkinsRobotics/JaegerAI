@@ -643,7 +643,7 @@
       "JH003": 1
     },
     "packages/jaeger-loop/src/jaeger_loop/loop.py": {
-      "JH001": 6,
+      "JH001": 4,
       "JH003": 8,
       "JH007": 1,
       "JH009": 1

@@ -13,8 +13,10 @@ combining the strongest donor patterns:
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from enum import Enum
@@ -36,7 +38,16 @@ from jaeger_memory.compactor import (
 )
 from jaeger_memory.context_guard import ContextBudget, ContextGuard
 
+from .auto_recovery import (
+    RecoveryInterruptedError,
+    invoke_with_auto_recovery,
+    resolve_auto_recovery_cycles,
+)
 from .backstop import MAX_TOOL_CALLS
+from .liveness import TurnLivenessWatchdog, resolve_turn_liveness_settings
+
+logger = logging.getLogger(__name__)
+DEFAULT_COMPACTION_SUMMARY_TIMEOUT_S = 25.0
 
 
 class TurnVerdict(str, Enum):
@@ -551,6 +562,11 @@ class AgentLoop:
         max_active_tools: int = 24,
         workspace: Path | None = None,
         volatile_system_suffix: str = "",
+        liveness_timeout_s: float | None = None,
+        liveness_poll_s: float | None = None,
+        auto_recovery_cycles: int | None = None,
+        auto_recovery_schedule: tuple[float, ...] | None = None,
+        compaction_summary_timeout_s: float | None = None,
     ) -> None:
         self._name = name
         self._model = model
@@ -563,6 +579,20 @@ class AgentLoop:
         self._volatile_system_suffix = volatile_system_suffix or ""
         self._max_context_tokens = max_context_tokens
         self._compact_threshold = compact_threshold
+        self._liveness_timeout_s, self._liveness_poll_s = resolve_turn_liveness_settings(
+            timeout_s=liveness_timeout_s,
+            poll_s=liveness_poll_s,
+        )
+        self._auto_recovery_cycles = resolve_auto_recovery_cycles(auto_recovery_cycles)
+        self._auto_recovery_schedule = auto_recovery_schedule
+        self._compaction_summary_timeout_s = max(
+            0.05,
+            float(
+                compaction_summary_timeout_s
+                if compaction_summary_timeout_s is not None
+                else os.environ.get("JAEGER_COMPACTION_SUMMARY_TIMEOUT_S", str(DEFAULT_COMPACTION_SUMMARY_TIMEOUT_S))
+            ),
+        )
         self._window = self._resolve_window()
         self._session_id = session_id
         self._verify_after_edit = bool(verify_after_edit)
@@ -581,23 +611,41 @@ class AgentLoop:
         self._init_progressive_tools()
 
     def _summarize_for_compaction(self, snippet_text: str) -> str:
-        """LLM-backed structured compaction summary (falls back gracefully to deterministic digest)."""
+        """Bounded LLM-backed compaction summary with deterministic fallback on stall/error."""
         prompt = (
             "Summarize this earlier conversation excerpt concisely for seamless continuation. "
             "Preserve exact file paths, decisions made, tool outcomes, errors, and open next steps "
             "in under 220 words:\n\n"
             + snippet_text[:6000]
         )
-        try:
-            resp = self._model.complete(
-                [{"role": "user", "content": prompt}],
-                tools=[],
-                temperature=0.1,
-                max_tokens=450,
+        done = threading.Event()
+        box: dict[str, Any] = {}
+
+        def _run() -> None:
+            try:
+                resp = self._model.complete(
+                    [{"role": "user", "content": prompt}],
+                    tools=[],
+                    temperature=0.1,
+                    max_tokens=450,
+                )
+                box["text"] = str(resp.get("content") or "").strip()
+            except Exception as exc:
+                logger.warning("Compaction summary LLM failed; falling back to deterministic digest", exc_info=exc)
+                box["text"] = ""
+            finally:
+                done.set()
+
+        worker = threading.Thread(target=_run, name="jaeger-compact-summary", daemon=True)
+        worker.start()
+        if not done.wait(self._compaction_summary_timeout_s):
+            logger.warning(
+                "Compaction summary LLM timed out after %.1fs; falling back to deterministic digest",
+                self._compaction_summary_timeout_s,
             )
-            return str(resp.get("content") or "").strip()
-        except Exception:  # noqa: BLE001
+            self._emit("context.compaction_summary_timeout", {"timeout_s": self._compaction_summary_timeout_s})
             return ""
+        return str(box.get("text") or "")
 
     def _init_progressive_tools(self) -> None:
         """Partition large tool catalogs into a cache-stable core prefix + append-only tail."""
@@ -794,8 +842,10 @@ class AgentLoop:
         allow_tools: bool = True,
         allowed_tool_names: frozenset[str] | None = None,
         cancel_event: Any = None,
+        mailbox: Any = None,
+        cancel_scope: Any = None,
     ) -> Mapping[str, Any]:
-        def base(c: TurnContext) -> Mapping[str, Any]:
+        def _single_provider_call(c: TurnContext) -> Mapping[str, Any]:
             tool_schemas = self._model_tool_schemas() if allow_tools else []
             if allowed_tool_names is not None:
                 tool_schemas = [
@@ -805,9 +855,42 @@ class AgentLoop:
             if cancel_event is not None:
                 try:
                     return self._model.complete(c.messages, tools=tool_schemas, cancel_event=cancel_event)
-                except TypeError:
-                    pass
+                except TypeError as exc:
+                    logger.debug("Model.complete does not accept cancel_event: %s", exc)
             return self._model.complete(c.messages, tools=tool_schemas)
+
+        def base(c: TurnContext) -> Mapping[str, Any]:
+            def _should_interrupt() -> bool:
+                if cancel_scope is not None and getattr(cancel_scope, "is_cancelled", False):
+                    return True
+                if mailbox is not None and (mailbox.has_abort() or len(mailbox) > 0):
+                    return True
+                return False
+
+            def _on_wait(info: dict[str, Any]) -> None:
+                self._emit("turn.recovery_wait", {"step": c.step, **info})
+                wait_cb = c.metadata.get("_on_recovery_wait")
+                if callable(wait_cb):
+                    wait_cb(info)
+
+            def _on_tick() -> None:
+                touch_cb = c.metadata.get("_liveness_touch")
+                if callable(touch_cb):
+                    touch_cb("recovery_wait")
+
+            kwargs: dict[str, Any] = {
+                "max_cycles": self._auto_recovery_cycles,
+                "has_streamed_output": lambda: bool(c.metadata.get("_streamed_answer_on_call")),
+                "reset_stream_flag": lambda: c.metadata.__setitem__("_streamed_answer_on_call", False),
+                "cancel_event": cancel_event,
+                "should_interrupt": _should_interrupt,
+                "on_wait": _on_wait,
+                "on_tick": _on_tick,
+            }
+            if self._auto_recovery_schedule is not None:
+                kwargs["schedule"] = self._auto_recovery_schedule
+                kwargs["jitter_ratio"] = 0.0
+            return invoke_with_auto_recovery(lambda: _single_provider_call(c), **kwargs)
 
         chain = base
         for mw in reversed(self._middlewares):
@@ -955,9 +1038,42 @@ class AgentLoop:
     ) -> Mapping[str, Any]:
         from .primitives import MailPriority, instantiate_middlewares_for_run
 
+        def _start_liveness_watchdog(
+            ctx: TurnContext, *, mailbox: Any, cancel_scope: Any
+        ) -> TurnLivenessWatchdog | None:
+            if self._liveness_timeout_s is None:
+                return None
+
+            def _on_liveness_timeout(snap: Any, reason: str) -> None:
+                self._emit(
+                    "turn.liveness_timeout",
+                    {
+                        "generation": snap.generation,
+                        "awake_idle_s": round(snap.awake_idle_s, 2),
+                        "reason": reason,
+                    },
+                )
+                if mailbox is not None and hasattr(mailbox, "abort"):
+                    mailbox.abort(reason)
+                if cancel_scope is not None and hasattr(cancel_scope, "cancel"):
+                    try:
+                        cancel_scope.cancel(reason)
+                    except TypeError:
+                        cancel_scope.cancel()
+
+            watchdog = TurnLivenessWatchdog(
+                session_id=self._session_id,
+                timeout_s=self._liveness_timeout_s,
+                poll_s=self._liveness_poll_s,
+                on_timeout=_on_liveness_timeout,
+            ).start()
+            ctx.metadata["_liveness_touch"] = lambda label="": watchdog.touch(label=label)
+            return watchdog
+
         saved_middlewares = self._middlewares
         self._middlewares = instantiate_middlewares_for_run(saved_middlewares, self._session_id)
         self._apply_turn_toolset_routing(prompt)
+        liveness_wd: TurnLivenessWatchdog | None = None
         try:
             volatile_tail = self._volatile_system_suffix.strip()
             user_content = (
@@ -971,6 +1087,7 @@ class AgentLoop:
                 {"role": "user", "content": user_content},
             ]
             ctx = TurnContext(session_id=self._session_id, messages=messages)
+            liveness_wd = _start_liveness_watchdog(ctx, mailbox=mailbox, cancel_scope=cancel_scope)
             verify_guard = (
                 PostEditVerificationGuard(max_nudges=1, workspace=self._workspace)
                 if self._verify_after_edit
@@ -1072,11 +1189,20 @@ class AgentLoop:
                         }
                     self._emit("turn.continued", {"step": step, "slice_steps": slice_steps})
                 self._emit("step.model_start", {"step": step})
-                resp = self._invoke_model(
-                    ctx,
-                    allowed_tool_names=_VERIFY_TOOLS if convergence.must_verify_now else None,
-                    cancel_event=getattr(mailbox, "abort_event", None),
-                )
+                if liveness_wd is not None:
+                    liveness_wd.touch(label=f"step_{step}_model")
+                try:
+                    resp = self._invoke_model(
+                        ctx,
+                        allowed_tool_names=_VERIFY_TOOLS if convergence.must_verify_now else None,
+                        cancel_event=getattr(mailbox, "abort_event", None),
+                        mailbox=mailbox,
+                        cancel_scope=cancel_scope,
+                    )
+                except RecoveryInterruptedError:
+                    resp = {}
+                if liveness_wd is not None:
+                    liveness_wd.touch(label=f"step_{step}_model_done")
                 _record_usage(resp)
                 # A stop or steer can arrive while the provider is producing this reply.
                 # Check before accepting its final answer or dispatching its proposed tools.
@@ -1384,4 +1510,6 @@ class AgentLoop:
                 "usage": dict(usage_totals),
             }
         finally:
+            if liveness_wd is not None:
+                liveness_wd.stop()
             self._middlewares = saved_middlewares

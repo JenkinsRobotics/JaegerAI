@@ -53,6 +53,7 @@ from .execution_mode_service import (
 )
 from .health_restart_service import gateway_restart, self_health
 from .instance_lock import GatewayInstanceLock, resolve_effective_state_dir
+from .startup_watchdog import arm_startup_watchdog
 from .grokbot_rooms_service import export_team_pack_markdown, import_team_pack_markdown, post_room_message
 from .grokbot_team_service import run_routine_now, send_async_bot_message, trigger_routine_webhook
 from .mcp_registry_service import (
@@ -346,11 +347,14 @@ async def run_serve_modular_gateway(
     lock_wait_s = float(lock_wait_raw) if lock_wait_raw else 1.5
     instance_lock = GatewayInstanceLock(effective_state_dir, port=gw_port)
     instance_lock.acquire(wait_s=lock_wait_s)
+    startup_watchdog = arm_startup_watchdog(state_dir=effective_state_dir)
 
     runtime: Any = None
     api_runner: Any = None
     ui_runner: Any = None
     try:
+        if startup_watchdog is not None:
+            startup_watchdog.report_progress("runtime_init")
         runtime = ModularGatewayRuntime(
             state_dir=state_dir, workspace=workspace, static_ui_dir=static_ui_dir, portable_core=portable_core,
         )
@@ -397,6 +401,8 @@ async def run_serve_modular_gateway(
             else runtime.auth
         )
 
+        if startup_watchdog is not None:
+            startup_watchdog.report_progress("bind_listeners")
         api_app = runtime.build_app(serve_ui=False, auth=api_auth)
         ui_app = runtime.build_app(serve_ui=True, auth=ui_auth)
 
@@ -409,6 +415,8 @@ async def run_serve_modular_gateway(
         ui_site = rt_web.TCPSite(ui_runner, ui_host, ui_port)
         await api_site.start()
         await ui_site.start()
+        if startup_watchdog is not None:
+            startup_watchdog.disarm(reason="listeners_bound")
 
         gw_host_fmt = f"[{gw_host}]" if ":" in gw_host and not gw_host.startswith("[") else gw_host
         ui_host_fmt = f"[{ui_host}]" if ":" in ui_host and not ui_host.startswith("[") else ui_host
@@ -425,6 +433,8 @@ async def run_serve_modular_gateway(
 
         await stop_event.wait()
     finally:
+        if startup_watchdog is not None:
+            startup_watchdog.disarm(reason="shutdown")
         if runtime is not None:
             runtime.close()
         if ui_runner is not None:

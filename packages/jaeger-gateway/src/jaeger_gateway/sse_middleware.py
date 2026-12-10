@@ -80,6 +80,11 @@ class _SseLoopMiddleware:
                 raise _StoppedStream()
             _maybe_announce_route()
             streamed_any = True
+            liveness_touch = ctx.metadata.get("_liveness_touch")
+            if callable(liveness_touch):
+                liveness_touch("stream_delta")
+            if kind != "thinking" and delta:
+                ctx.metadata["_streamed_answer_on_call"] = True
             ev_name = "thinking.delta" if kind == "thinking" else "text.delta"
             self._hub.publish(
                 self._session_id,
@@ -88,11 +93,29 @@ class _SseLoopMiddleware:
                 generation=self._generation,
             )
 
+        prev_wait_cb = ctx.metadata.get("_on_recovery_wait")
+
+        def _publish_recovery_wait(info: Mapping[str, Any]) -> None:
+            self._hub.publish(
+                self._session_id,
+                "turn.recovery_wait",
+                dict(info),
+                generation=self._generation,
+            )
+            if callable(prev_wait_cb):
+                prev_wait_cb(info)
+
+        ctx.metadata["_on_recovery_wait"] = _publish_recovery_wait
         with bind_stream_sink(_sink):
             try:
                 resp = call_next(ctx)
             except _StoppedStream:
                 return {}
+            finally:
+                if prev_wait_cb is None:
+                    ctx.metadata.pop("_on_recovery_wait", None)
+                else:
+                    ctx.metadata["_on_recovery_wait"] = prev_wait_cb
         _maybe_announce_route()
         if self._mailbox is not None and self._mailbox.has_abort():
             return {}
