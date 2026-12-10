@@ -145,8 +145,8 @@ DEFAULT_DOMAIN_TOOLSETS: tuple[DomainToolset, ...] = (
         ),
         prefixes=("git_", "lsp_", "acp_"),
         patterns=_rx(
-            r"(?:\b[\w-]+\.(?:py|ts|tsx|js|jsx|rs|go|sh|toml|yaml|yml|json|md)\b|\bpytest\b|\bcodebase\b|\brepo\b|\brefactor\b|\bpackages/|\b_resolve_|\bacp\b|\bclaude\s+code\b|\bcodex\s+cli\b)",
-            r"\b(?:index\s+(?:my\s+)?~?/|indexed\s+workspace|workspace\s+index|fts\s+workspace|run\s+(?:tests?|pytest|build)|fix\s+the\s+.*bug|read\s+.*file|edit\s+.*code)\b",
+            r"(?:\b[\w-]+\.(?:py|ts|tsx|js|jsx|rs|go|sh|toml|yaml|yml|json|md|txt|csv|log|html|css|swift|c|cpp|h)\b|\bpytest\b|\bcodebase\b|\brepo\b|\brefactor\b|\bpackages/|\b_resolve_|\bacp\b|\bclaude\s+code\b|\bcodex\s+cli\b)",
+            r"\b(?:workspace|index\s+(?:my\s+)?~?/|indexed\s+workspace|workspace\s+index|fts\s+workspace|run\s+(?:tests?|pytest|build)|fix\s+the\s+.*bug|read\s+.*file|write\s+.*file|edit\s+.*(?:code|file))\b",
         ),
     ),
     DomainToolset(

@@ -67,3 +67,8 @@ def test_agent_loop_pre_promotes_routed_domain_tools_under_24_schema_cap() -> No
     third_turn_tools = model.seen_tool_names[-1]
     assert len(third_turn_tools) <= 24
     assert "apple_mail" in third_turn_tools and "apple_calendar" in third_turn_tools
+
+    loop.run_turn("Report the portability marker from the supplied workspace sample.")
+    fourth_turn_tools = model.seen_tool_names[-1]
+    assert len(fourth_turn_tools) <= 24
+    assert "read_file" in fourth_turn_tools and "edit_file" in fourth_turn_tools
