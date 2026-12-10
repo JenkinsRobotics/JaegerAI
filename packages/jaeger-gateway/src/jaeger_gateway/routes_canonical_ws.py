@@ -1,0 +1,767 @@
+"""Canonical bidirectional JSON-RPC WebSocket route (`/v1/rpc/ws`, `jaeger-gateway-v1`).
+
+Dedicated chat/session/approval authority transport leaving Droid OS safety &
+status on `/v1/ws` completely untouched. Every inbound method param and every
+outbound result/event payload is validated against ``jaeger_gateway.contracts``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+import uuid
+from typing import Any, Callable, Mapping
+
+from aiohttp import WSMsgType, web
+
+from .contracts import (
+    CANONICAL_METHODS,
+    CANONICAL_WS_PATH,
+    PROTOCOL_VERSION,
+    ContractValidationError,
+    validate_event_payload,
+    validate_method_params,
+    validate_method_result,
+)
+from .contracts.canonical import (
+    ClientHelloParams,
+    PromptQueueReplaceParams,
+    PromptSteerParams,
+    PromptStopParams,
+    PromptSubmitParams,
+    RequestRespondParams,
+    RuntimeDescribeParams,
+    SessionCreateParams,
+    SessionEventsSinceParams,
+    SessionListParams,
+    SessionMutateParams,
+    SessionResumeParams,
+)
+from .contracts.events import ExecutionState
+from .coordinator import RunCoordinator
+from .store import GatewayStore, RequestConflictError
+from .stream import SessionEventHub
+
+logger = logging.getLogger(__name__)
+
+
+def _now_ms() -> int:
+    return int(time.time() * 1000)
+
+
+def _approval_row_to_pending_prompt(row: Mapping[str, Any]) -> dict[str, Any]:
+    aid = str(row.get("approval_id") or row.get("id") or "")
+    sid = str(row.get("session_id") or "")
+    tool_name = str(row.get("tool_name") or "tool")
+    summary = str(row.get("prompt") or row.get("summary") or f"Approve {tool_name}")
+    created_at = float(row.get("created_at") or time.time())
+    gen = max(1, int(row.get("execution_generation") or 1))
+    return {
+        "kind": "approval",
+        "prompt_id": aid,
+        "session_id": sid,
+        "execution_generation": gen,
+        "created_at": created_at,
+        "approval": {
+            "prompt_id": aid,
+            "session_id": sid,
+            "execution_generation": gen,
+            "tool_name": tool_name,
+            "summary": summary,
+            "command": row.get("command"),
+            "arguments": {},
+            "choices": ["approve", "allow_always", "deny"],
+            "timeout_s": 300,
+        },
+        "clarify": None,
+    }
+
+
+def _translate_hub_event(
+    rec: Mapping[str, Any],
+    *,
+    authority_epoch: int,
+    fallback_generation: int,
+) -> tuple[str, dict[str, Any], int] | None:
+    """Map an internal SessionEventHub event onto a canonical `jaeger-gateway-v1` event."""
+    raw_event = str(rec.get("event") or "")
+    payload = rec.get("payload") if isinstance(rec.get("payload"), Mapping) else {}
+    sid = str(rec.get("session_id") or payload.get("session_id") or "")
+    req_id = str(payload.get("request_id") or "")
+    gen = int(payload.get("generation") or payload.get("execution_generation") or fallback_generation or 0)
+
+    if raw_event in ("text.delta", "thinking.delta"):
+        channel = "reasoning" if raw_event == "thinking.delta" else "answer"
+        return (
+            "message.delta",
+            {
+                "session_id": sid,
+                "request_id": req_id,
+                "execution_generation": gen,
+                "delta": str(payload.get("delta") or ""),
+                "channel": channel,
+            },
+            gen,
+        )
+    if raw_event in ("turn.completed", "run.completed", "run.failed"):
+        err = payload.get("error")
+        verdict = str(payload.get("verdict") or ("error" if raw_event == "run.failed" else "complete"))
+        return (
+            "message.complete",
+            {
+                "session_id": sid,
+                "request_id": req_id,
+                "execution_generation": gen,
+                "message_id": payload.get("message_id"),
+                "content": str(payload.get("content") or payload.get("answer") or ""),
+                "verdict": verdict,
+                "error": str(err) if err else None,
+            },
+            gen,
+        )
+    if raw_event == "tool.started":
+        return (
+            "tool.start",
+            {
+                "session_id": sid,
+                "request_id": req_id,
+                "execution_generation": gen,
+                "call_id": str(payload.get("call_id") or rec.get("seq") or ""),
+                "tool_name": str(payload.get("tool") or payload.get("tool_name") or "tool"),
+                "step": int(payload.get("step") or 0),
+                "summary": str(payload.get("summary") or ""),
+                "arguments": dict(payload.get("arguments") or {}) if isinstance(payload.get("arguments"), Mapping) else {},
+            },
+            gen,
+        )
+    if raw_event in ("tool.completed", "tool.failed"):
+        ok = raw_event == "tool.completed"
+        return (
+            "tool.complete",
+            {
+                "session_id": sid,
+                "request_id": req_id,
+                "execution_generation": gen,
+                "call_id": str(payload.get("call_id") or rec.get("seq") or ""),
+                "tool_name": str(payload.get("tool") or payload.get("tool_name") or "tool"),
+                "step": int(payload.get("step") or 0),
+                "ok": ok,
+                "output_preview": str(payload.get("output") or "")[:1000],
+                "error": str(payload.get("error")) if payload.get("error") else None,
+                "duration_ms": int(payload.get("duration_ms") or 0),
+            },
+            gen,
+        )
+    if raw_event == "turn.recovery_wait":
+        return (
+            "turn.recovery_wait",
+            {
+                "session_id": sid,
+                "request_id": req_id,
+                "execution_generation": gen,
+                "cycle": int(payload.get("cycle") or 1),
+                "total_cycles": int(payload.get("total_cycles") or 1),
+                "wait_seconds": float(payload.get("wait_seconds") or 0.0),
+                "reason": str(payload.get("reason") or "transient"),
+                "notice": str(payload.get("notice") or ""),
+            },
+            gen,
+        )
+    if raw_event in ("run.started", "run.finished", "queue.updated"):
+        state = ExecutionState.RUNNING if raw_event == "run.started" else ExecutionState.IDLE
+        if raw_event == "queue.updated":
+            state = ExecutionState.RUNNING if payload.get("active") else ExecutionState.IDLE
+        return (
+            "turn.state",
+            {
+                "session_id": sid,
+                "request_id": req_id or payload.get("active_request_id"),
+                "execution_generation": gen,
+                "state": state.value,
+                "phase": raw_event,
+                "queued_count": int(payload.get("count") or 0),
+            },
+            gen,
+        )
+    if raw_event == "approval.requested":
+        prompt = _approval_row_to_pending_prompt({**payload, "session_id": sid, "execution_generation": max(1, gen)})
+        return ("request.open", {"prompt": prompt}, max(1, gen))
+    if raw_event == "approval.resolved":
+        return (
+            "request.cancel",
+            {
+                "session_id": sid,
+                "prompt_id": str(payload.get("approval_id") or payload.get("prompt_id") or ""),
+                "execution_generation": max(1, gen),
+                "reason": str(payload.get("decision") or "resolved"),
+            },
+            max(1, gen),
+        )
+    _ = authority_epoch
+    return None
+
+
+class CanonicalRpcAuthority:
+    """Single-authority dispatcher backing `/v1/rpc/ws`."""
+
+    def __init__(
+        self,
+        *,
+        store: GatewayStore,
+        coordinator: RunCoordinator,
+        hub: SessionEventHub,
+        runtime_info: Callable[[], Mapping[str, Any]] | None = None,
+        on_approval_resolved: Callable[[str, str, str], None] | None = None,
+        gateway_version: str = "1.0.8",
+    ) -> None:
+        self._store = store
+        self._coordinator = coordinator
+        self._hub = hub
+        self._runtime_info = runtime_info
+        self._on_approval_resolved = on_approval_resolved
+        self._gateway_version = gateway_version
+        self.instance_id = f"gw_{uuid.uuid4().hex[:12]}"
+        self.authority_epoch = max(1, int(time.time()))
+        self._revisions: dict[str, int] = {}
+
+    def _revision(self, session_id: str) -> int:
+        return self._revisions.get(session_id, 1)
+
+    def _bump_revision(self, session_id: str) -> int:
+        nxt = self._revision(session_id) + 1
+        self._revisions[session_id] = nxt
+        return nxt
+
+    def _session_handle(self, row: Mapping[str, Any]) -> dict[str, Any]:
+        sid = str(row["session_id"])
+        active_gen = self._coordinator.active_generation(sid)
+        hub_gen = self._hub.current_generation(sid)
+        gen = max(active_gen, hub_gen)
+        pending_approvals = self._store.list_pending_approvals(session_id=sid)
+        if pending_approvals:
+            exec_state = ExecutionState.WAITING_APPROVAL.value
+        elif active_gen > 0:
+            exec_state = ExecutionState.RUNNING.value
+        else:
+            exec_state = ExecutionState.IDLE.value
+        return {
+            "session_id": sid,
+            "instance_id": self.instance_id,
+            "authority_epoch": self.authority_epoch,
+            "revision": self._revision(sid),
+            "execution_generation": gen,
+            "execution_state": exec_state,
+            "title": str(row.get("title") or ""),
+            "model": row.get("model"),
+            "workspace": row.get("workspace") or None,
+            "archived": str(row.get("status") or "") == "archived",
+            "updated_at": float(row.get("updated_at") or row.get("created_at") or 0.0),
+        }
+
+    def _stored_messages(self, session_id: str, *, limit: int) -> list[dict[str, Any]]:
+        rows = self._store.list_messages(session_id, limit=max(1, min(limit, 500)), latest=True)
+        out: list[dict[str, Any]] = []
+        for row in rows:
+            role = str(row.get("role") or "assistant")
+            if role not in ("user", "assistant", "system", "tool"):
+                role = "assistant"
+            meta = row.get("metadata") if isinstance(row.get("metadata"), Mapping) else {}
+            out.append(
+                {
+                    "id": int(row.get("id") or 0),
+                    "role": role,
+                    "content": str(row.get("content") or ""),
+                    "created_at": float(row.get("created_at") or 0.0),
+                    "request_id": meta.get("request_id"),
+                    "metadata": dict(meta),
+                }
+            )
+        return out
+
+    def _session_snapshot(self, row: Mapping[str, Any], *, include_messages: bool, message_limit: int) -> dict[str, Any]:
+        sid = str(row["session_id"])
+        qstate = self._coordinator.queue_state(sid)
+        queued = [
+            {
+                "input_id": str(item["request_id"]),
+                "request_id": str(item["request_id"]),
+                "text": str(item["prompt"]),
+                "queued_at": float(item.get("enqueued_at") or 0.0),
+            }
+            for item in qstate.get("queue", ())
+        ]
+        approvals = [_approval_row_to_pending_prompt(a) for a in self._store.list_pending_approvals(session_id=sid)]
+        return {
+            "handle": self._session_handle(row),
+            "latest_seq": self._hub.latest_seq(sid),
+            "messages": self._stored_messages(sid, limit=message_limit) if include_messages else [],
+            "queued": queued,
+            "open_requests": approvals,
+        }
+
+    def _replay_window(self, session_id: str, *, after_seq: int, limit: int = 500) -> dict[str, Any]:
+        if self._store.get_session(session_id) is None:
+            return {
+                "session_id": session_id,
+                "authority_epoch": self.authority_epoch,
+                "latest_seq": 0,
+                "truncated": False,
+                "snapshot_required": False,
+                "events": [],
+                "error": "not_found",
+            }
+        raw_items = self._hub.replay_after(session_id, after_seq=max(0, after_seq))
+        fallback_gen = self._hub.current_generation(session_id)
+        translated: list[dict[str, Any]] = []
+        for rec in raw_items:
+            mapped = _translate_hub_event(rec, authority_epoch=self.authority_epoch, fallback_generation=fallback_gen)
+            if mapped is None:
+                continue
+            ev_name, ev_payload, ev_gen = mapped
+            validated = validate_event_payload(ev_name, ev_payload).model_dump(mode="json", exclude_none=False)
+            translated.append(
+                {
+                    "seq": max(1, int(rec["seq"])),
+                    "event": ev_name,
+                    "session_id": session_id,
+                    "authority_epoch": self.authority_epoch,
+                    "execution_generation": max(0, ev_gen),
+                    "timestamp_ms": _now_ms(),
+                    "payload": validated,
+                }
+            )
+        truncated = len(translated) > limit
+        if truncated:
+            translated = translated[-limit:]
+        return {
+            "session_id": session_id,
+            "authority_epoch": self.authority_epoch,
+            "latest_seq": self._hub.latest_seq(session_id),
+            "truncated": truncated,
+            "snapshot_required": truncated,
+            "events": translated,
+            "error": None,
+        }
+
+    def _handle_client_hello(self, params: ClientHelloParams, subscribe: Callable[[str, int], None]) -> dict[str, Any]:
+        replays: list[dict[str, Any]] = []
+        seen_prompt_ids: set[str] = set()
+        open_requests: list[dict[str, Any]] = []
+
+        for sid, watermark in sorted(params.watermarks.items()):
+            epoch_mismatch = params.authority_epoch is not None and params.authority_epoch != self.authority_epoch
+            window = self._replay_window(sid, after_seq=0 if epoch_mismatch else watermark)
+            if epoch_mismatch and window["error"] is None:
+                window["snapshot_required"] = True
+            replays.append(window)
+            if window["error"] is None:
+                subscribe(sid, int(window["latest_seq"]))
+                for row in self._store.list_pending_approvals(session_id=sid):
+                    entry = _approval_row_to_pending_prompt(row)
+                    pid = entry["prompt_id"]
+                    if pid and pid not in seen_prompt_ids:
+                        seen_prompt_ids.add(pid)
+                        open_requests.append(entry)
+
+        return {
+            "instance_id": self.instance_id,
+            "authority_epoch": self.authority_epoch,
+            "server_requests_enabled": bool(params.supports_server_requests),
+            "replays": replays,
+            "open_requests": open_requests,
+        }
+
+    def _handle_runtime_describe(self, _params: RuntimeDescribeParams, _subscribe: Any) -> dict[str, Any]:
+        info = self._runtime_info() if callable(self._runtime_info) else {}
+        return {
+            "protocol": PROTOCOL_VERSION,
+            "instance_id": self.instance_id,
+            "authority_epoch": self.authority_epoch,
+            "gateway_version": str(info.get("version") or self._gateway_version),
+            "default_model": str(info.get("model") or info.get("default_model") or ""),
+            "methods": sorted(CANONICAL_METHODS.keys()),
+            "subsystems": [
+                {"name": "sqlite_store", "healthy": True, "isolated": False, "detail": "WAL journal active"},
+                {"name": "run_coordinator", "healthy": True, "isolated": False, "detail": "single-fiber active"},
+            ],
+        }
+
+    def _handle_session_create(self, params: SessionCreateParams, subscribe: Callable[[str, int], None]) -> dict[str, Any]:
+        row = self._store.create_session(
+            title=params.title or "New Session",
+            workspace=params.workspace or "",
+            session_id=params.session_id,
+        )
+        sid = str(row["session_id"])
+        subscribe(sid, self._hub.latest_seq(sid))
+        return self._session_snapshot(row, include_messages=True, message_limit=50)
+
+    def _handle_session_resume(self, params: SessionResumeParams, subscribe: Callable[[str, int], None]) -> dict[str, Any]:
+        row = self._store.get_session(params.session_id)
+        if row is None:
+            raise ContractValidationError(4004, f"Session not found: {params.session_id}", field_path="session_id")
+        subscribe(params.session_id, max(params.after_seq, self._hub.latest_seq(params.session_id)))
+        return self._session_snapshot(row, include_messages=params.include_messages, message_limit=params.message_limit)
+
+    def _handle_session_list(self, params: SessionListParams, _subscribe: Any) -> dict[str, Any]:
+        rows = self._store.list_sessions(limit=max(1, min(params.limit, 500)))
+        handles = [
+            self._session_handle(row)
+            for row in rows
+            if params.include_archived or str(row.get("status") or "") != "archived"
+        ]
+        return {"sessions": handles}
+
+    def _handle_session_mutate(self, params: SessionMutateParams, _subscribe: Any) -> dict[str, Any]:
+        row = self._store.get_session(params.session_id)
+        if row is None:
+            raise ContractValidationError(4004, f"Session not found: {params.session_id}", field_path="session_id")
+        cur_rev = self._revision(params.session_id)
+        if params.expected_revision is not None and params.expected_revision != cur_rev:
+            raise ContractValidationError(
+                4009,
+                f"Revision mismatch: expected {params.expected_revision}, current {cur_rev}",
+                field_path="expected_revision",
+            )
+        if params.title is not None:
+            updated = self._store.rename_session(params.session_id, params.title)
+            if updated is not None:
+                row = updated
+        if params.archived is not None:
+            self._store.set_session_status(params.session_id, "archived" if params.archived else "active")
+            row = self._store.get_session(params.session_id) or row
+        self._bump_revision(params.session_id)
+        return self._session_handle(row)
+
+    def _handle_session_events_since(
+        self, params: SessionEventsSinceParams, subscribe: Callable[[str, int], None]
+    ) -> dict[str, Any]:
+        window = self._replay_window(params.session_id, after_seq=params.after_seq, limit=params.limit)
+        if window["error"] is None:
+            subscribe(params.session_id, int(window["latest_seq"]))
+        return window
+
+    def _handle_prompt_submit(self, params: PromptSubmitParams, subscribe: Callable[[str, int], None]) -> dict[str, Any]:
+        if self._store.get_session(params.session_id) is None:
+            return {
+                "admitted": False,
+                "session_id": params.session_id,
+                "input_id": params.input_id,
+                "request_id": params.input_id,
+                "execution_generation": 0,
+                "queued": False,
+                "queue_position": 0,
+                "replayed": False,
+                "refusal_reason": "session_not_found",
+            }
+        # Subscribe BEFORE admitting so no live delta from this submission is missed.
+        subscribe(params.session_id, self._hub.latest_seq(params.session_id))
+        prior = self._store.get_request(params.input_id)
+        try:
+            rid, _fut = self._coordinator.submit(
+                params.session_id,
+                params.prompt,
+                request_id=params.input_id,
+                images=list(params.images) or None,
+            )
+        except RequestConflictError as exc:
+            return {
+                "admitted": False,
+                "session_id": params.session_id,
+                "input_id": params.input_id,
+                "request_id": params.input_id,
+                "execution_generation": max(self._coordinator.active_generation(params.session_id), self._hub.current_generation(params.session_id)),
+                "queued": False,
+                "queue_position": 0,
+                "replayed": False,
+                "refusal_reason": str(exc),
+            }
+        except RuntimeError as exc:
+            return {
+                "admitted": False,
+                "session_id": params.session_id,
+                "input_id": params.input_id,
+                "request_id": params.input_id,
+                "execution_generation": self._hub.current_generation(params.session_id),
+                "queued": False,
+                "queue_position": 0,
+                "replayed": False,
+                "refusal_reason": str(exc),
+            }
+
+        qstate = self._coordinator.queue_state(params.session_id)
+        q_ids = [item["request_id"] for item in qstate.get("queue", ())]
+        queued = rid in q_ids
+        gen = max(self._coordinator.active_generation(params.session_id), self._hub.current_generation(params.session_id))
+        return {
+            "admitted": True,
+            "session_id": params.session_id,
+            "input_id": params.input_id,
+            "request_id": rid,
+            "execution_generation": gen,
+            "queued": queued,
+            "queue_position": (q_ids.index(rid) + 1) if queued else 0,
+            "replayed": prior is not None,
+            "refusal_reason": None,
+        }
+
+    def _handle_prompt_stop(self, params: PromptStopParams, _subscribe: Any) -> dict[str, Any]:
+        active_gen = self._coordinator.active_generation(params.session_id)
+        if active_gen == 0:
+            return {
+                "ok": False,
+                "session_id": params.session_id,
+                "execution_generation": 0,
+                "detail": "no_active_run",
+            }
+        if params.execution_generation != active_gen:
+            return {
+                "ok": False,
+                "session_id": params.session_id,
+                "execution_generation": active_gen,
+                "detail": f"stale_generation: expected {active_gen}, got {params.execution_generation}",
+            }
+        res = self._coordinator.cancel_active(params.session_id, reason="Stopped via canonical RPC")
+        return {
+            "ok": bool(res.get("cancelled")),
+            "session_id": params.session_id,
+            "execution_generation": active_gen,
+            "detail": str(res.get("reason") or res.get("message") or ""),
+        }
+
+    def _handle_prompt_steer(self, params: PromptSteerParams, _subscribe: Any) -> dict[str, Any]:
+        active_gen = self._coordinator.active_generation(params.session_id)
+        if active_gen == 0:
+            return {
+                "ok": False,
+                "session_id": params.session_id,
+                "execution_generation": 0,
+                "detail": "no_active_run",
+            }
+        if params.execution_generation != active_gen:
+            return {
+                "ok": False,
+                "session_id": params.session_id,
+                "execution_generation": active_gen,
+                "detail": f"stale_generation: expected {active_gen}, got {params.execution_generation}",
+            }
+        res = self._coordinator.steer(params.session_id, params.text, existing_only=True)
+        return {
+            "ok": bool(res.get("steered")),
+            "session_id": params.session_id,
+            "execution_generation": active_gen,
+            "detail": str(res.get("mode") or "steered"),
+        }
+
+    def _handle_prompt_queue_replace(self, params: PromptQueueReplaceParams, _subscribe: Any) -> dict[str, Any]:
+        ok = self._coordinator.replace_queued(params.session_id, params.input_id, params.text)
+        gen = max(self._coordinator.active_generation(params.session_id), self._hub.current_generation(params.session_id))
+        return {
+            "ok": ok,
+            "session_id": params.session_id,
+            "execution_generation": gen,
+            "detail": "updated" if ok else "queued_item_not_found",
+        }
+
+    def _handle_request_respond(self, params: RequestRespondParams, _subscribe: Any) -> dict[str, Any]:
+        decision = str(params.payload.get("decision") or "deny").strip().lower()
+        always = decision in ("allow_always", "always")
+        note = str(params.payload.get("note") or ("approved_always" if always else ""))
+        row = self._store.resolve_approval(
+            params.prompt_id,
+            decision="approve" if always else decision,
+            note=note,
+            allow_schedule_approval=True,
+        )
+        if row is None:
+            return {"ok": False, "prompt_id": params.prompt_id, "status": "not_found"}
+        notify_dec = "allow_always" if (always and row.get("status") == "approved") else str(row.get("status") or decision)
+        if self._on_approval_resolved is not None:
+            self._on_approval_resolved(params.prompt_id, notify_dec, str(row.get("session_id") or params.session_id))
+        self._hub.publish(
+            params.session_id,
+            "approval.resolved",
+            {"approval_id": params.prompt_id, "decision": notify_dec},
+            generation=self._hub.current_generation(params.session_id),
+        )
+        return {"ok": True, "prompt_id": params.prompt_id, "status": str(row.get("status") or notify_dec)}
+
+    def dispatch(self, method: str, raw_params: object, subscribe: Callable[[str, int], None]) -> dict[str, Any]:
+        validated_params = validate_method_params(method, raw_params)
+        table: dict[str, Callable[[Any, Callable[[str, int], None]], dict[str, Any]]] = {
+            "client.hello": self._handle_client_hello,
+            "runtime.describe": self._handle_runtime_describe,
+            "session.create": self._handle_session_create,
+            "session.resume": self._handle_session_resume,
+            "session.list": self._handle_session_list,
+            "session.mutate": self._handle_session_mutate,
+            "session.events.since": self._handle_session_events_since,
+            "prompt.submit": self._handle_prompt_submit,
+            "prompt.stop": self._handle_prompt_stop,
+            "prompt.steer": self._handle_prompt_steer,
+            "prompt.queue_replace": self._handle_prompt_queue_replace,
+            "request.respond": self._handle_request_respond,
+        }
+        handler = table.get(method)
+        if handler is None:
+            raise ContractValidationError(-32601, f"Unimplemented canonical method: {method}")
+        raw_result = handler(validated_params, subscribe)
+        return validate_method_result(method, raw_result).model_dump(mode="json", exclude_none=False)
+
+
+def register_canonical_ws_routes(
+    app: web.Application,
+    *,
+    store: GatewayStore,
+    coordinator: RunCoordinator,
+    hub: SessionEventHub,
+    runtime_info: Callable[[], Mapping[str, Any]] | None = None,
+    on_approval_resolved: Callable[[str, str, str], None] | None = None,
+) -> CanonicalRpcAuthority:
+    """Mount `/v1/rpc/ws` canonical JSON-RPC WebSocket transport onto ``app``."""
+    authority = CanonicalRpcAuthority(
+        store=store,
+        coordinator=coordinator,
+        hub=hub,
+        runtime_info=runtime_info,
+        on_approval_resolved=on_approval_resolved,
+    )
+
+    async def canonical_ws(request: web.Request) -> web.WebSocketResponse:
+        ws = web.WebSocketResponse(heartbeat=20.0)
+        await ws.prepare(request)
+        send_lock = asyncio.Lock()
+        pump_tasks: dict[str, asyncio.Task[None]] = {}
+        pump_cursors: dict[str, int] = {}
+
+        async def _send_json(frame: Mapping[str, Any]) -> None:
+            async with send_lock:
+                if not ws.closed:
+                    await ws.send_json(dict(frame))
+
+        async def _session_pump(session_id: str) -> None:
+            try:
+                while not ws.closed:
+                    cursor = pump_cursors.get(session_id, 0)
+                    events = await hub.wait_for_events_async(session_id, cursor, timeout=10.0)
+                    if not events:
+                        continue
+                    fallback_gen = hub.current_generation(session_id)
+                    for rec in events:
+                        seq = int(rec["seq"])
+                        pump_cursors[session_id] = max(pump_cursors.get(session_id, 0), seq)
+                        mapped = _translate_hub_event(
+                            rec,
+                            authority_epoch=authority.authority_epoch,
+                            fallback_generation=fallback_gen,
+                        )
+                        if mapped is None:
+                            continue
+                        ev_name, ev_payload, ev_gen = mapped
+                        validated = validate_event_payload(ev_name, ev_payload).model_dump(
+                            mode="json", exclude_none=False
+                        )
+                        await _send_json(
+                            {
+                                "jsonrpc": "2.0",
+                                "method": "event",
+                                "params": {
+                                    "event": ev_name,
+                                    "seq": seq,
+                                    "authority_epoch": authority.authority_epoch,
+                                    "session_id": session_id,
+                                    "execution_generation": max(0, ev_gen),
+                                    "timestamp_ms": _now_ms(),
+                                    "payload": validated,
+                                },
+                            }
+                        )
+            except (asyncio.CancelledError, ConnectionResetError) as exc:
+                logger.debug("Canonical WS pump ended for session=%s (%s)", session_id, type(exc).__name__)
+                return
+            except Exception:
+                logger.exception("Canonical WS event pump failed for session=%s", session_id)
+
+        def _subscribe(session_id: str, start_cursor: int) -> None:
+            if session_id in pump_tasks and not pump_tasks[session_id].done():
+                return
+            pump_cursors[session_id] = max(0, int(start_cursor))
+            task = asyncio.create_task(_session_pump(session_id), name=f"jaeger-ws-pump-{session_id[:12]}")
+            pump_tasks[session_id] = task
+
+        ready_payload = validate_event_payload(
+            "gateway.ready",
+            {
+                "protocol": PROTOCOL_VERSION,
+                "instance_id": authority.instance_id,
+                "authority_epoch": authority.authority_epoch,
+                "gateway_version": authority._gateway_version,
+                "capabilities": ["resumed_handshake", "server_requests", "generation_fencing"],
+            },
+        ).model_dump(mode="json", exclude_none=False)
+        await _send_json(
+            {
+                "jsonrpc": "2.0",
+                "method": "event",
+                "params": {
+                    "event": "gateway.ready",
+                    "seq": 0,
+                    "authority_epoch": authority.authority_epoch,
+                    "timestamp_ms": _now_ms(),
+                    "payload": ready_payload,
+                },
+            }
+        )
+
+        try:
+            async for msg in ws:
+                if msg.type == WSMsgType.ERROR:
+                    break
+                if msg.type != WSMsgType.TEXT:
+                    continue
+                req_id = ""
+                try:
+                    frame = json.loads(msg.data)
+                    if not isinstance(frame, dict):
+                        raise ContractValidationError(-32600, "JSON-RPC frame must be an object")
+                    req_id = str(frame.get("id") or "")
+                    method = str(frame.get("method") or "")
+                    params = frame.get("params") if frame.get("params") is not None else {}
+                    result = authority.dispatch(method, params, _subscribe)
+                    await _send_json({"jsonrpc": "2.0", "id": req_id, "result": result})
+                except json.JSONDecodeError as exc:
+                    await _send_json(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "error": {"code": -32700, "message": f"Invalid JSON: {exc.msg}"},
+                        }
+                    )
+                except ContractValidationError as exc:
+                    err_obj: dict[str, Any] = {"code": exc.code, "message": str(exc)}
+                    if exc.field_path:
+                        err_obj["field_path"] = exc.field_path
+                    await _send_json({"jsonrpc": "2.0", "id": req_id, "error": err_obj})
+                except Exception as exc:
+                    logger.exception("Unhandled canonical WS RPC error for id=%s", req_id)
+                    await _send_json(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "error": {"code": -32603, "message": f"Internal error: {type(exc).__name__}"},
+                        }
+                    )
+        finally:
+            for task in pump_tasks.values():
+                task.cancel()
+            if pump_tasks:
+                await asyncio.gather(*pump_tasks.values(), return_exceptions=True)
+        return ws
+
+    app.router.add_get(CANONICAL_WS_PATH, canonical_ws)
+    return authority
+
+
+__all__ = ["CanonicalRpcAuthority", "register_canonical_ws_routes"]

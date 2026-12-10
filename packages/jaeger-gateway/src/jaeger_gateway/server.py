@@ -13,10 +13,12 @@ from typing import Any, Callable, Mapping
 from aiohttp import web
 
 from .auth import GatewayAuthPolicy, _is_valid_local_host, _is_valid_ts_net_host
+from .contracts import CANONICAL_WS_PATH
 from .coordinator import RunCoordinator
 from .droid_voice import transcribe_clip
 from .modules import ModuleToggleRegistry
 from .routes_autonomy_board import register_autonomy_board_routes
+from .routes_canonical_ws import register_canonical_ws_routes
 from .routes_channels_remote import register_channels_remote_routes
 from .routes_droid_os import register_droid_os_routes
 from .routes_embodiment import register_embodiment_routes
@@ -238,7 +240,7 @@ def create_gateway_app(
                 return web.json_response({"ok": False, "error": "invalid Host header (DNS rebinding blocked)"}, status=403)
         if request.path == "/health" or not request.path.startswith("/v1/"):
             return await handler(request)
-        if request.path == "/v1/ws" and "websocket" in (request.headers.get("Upgrade") or "").lower():
+        if request.path in ("/v1/ws", CANONICAL_WS_PATH) and "websocket" in (request.headers.get("Upgrade") or "").lower():
             ws_headers = dict(request.headers)
             q_tok = (request.query.get("token") or "").strip()
             if q_tok and "authorization" not in {k.lower() for k in ws_headers}:
@@ -276,6 +278,14 @@ def create_gateway_app(
         app, store=store, coordinator=coordinator, hub=hub, global_bus=global_bus, evidence_store=evidence_store,
         browser_grant=browser_grant, browser_stop=browser_stop,
         on_approval_resolved=on_approval_resolved, on_approvals_polled=on_approvals_polled,
+    )
+    register_canonical_ws_routes(
+        app,
+        store=store,
+        coordinator=coordinator,
+        hub=hub,
+        runtime_info=runtime_info,
+        on_approval_resolved=on_approval_resolved,
     )
     register_jobs_routines_routes(app, store=store)
     register_grokbot_routes(app, grokbot_team=grokbot_team, global_bus=global_bus)

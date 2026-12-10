@@ -79,6 +79,54 @@ class RunCoordinator:
         self._fiber = threading.Thread(target=self._loop, name="jaeger-run-coordinator", daemon=True)
         self._fiber.start()
 
+    def active_generation(self, session_id: str) -> int:
+        """Return the active execution generation for ``session_id`` (0 when idle)."""
+        with self._doorbell:
+            if session_id not in self._active_sessions:
+                return 0
+            return int(self._active_generations.get(session_id, 0))
+
+    def replace_queued(self, session_id: str, request_id: str, new_prompt: str | None) -> bool:
+        """Edit a pending queued prompt in place, or cancel it when ``new_prompt`` is None."""
+        if new_prompt is None:
+            return self.cancel_queued(session_id, request_id)
+        cleaned = new_prompt.strip()
+        if not cleaned:
+            return False
+        replaced = False
+        with self._doorbell:
+            pending = self._queues.get(session_id)
+            if pending:
+                updated: deque[_QueuedRun] = deque()
+                while pending:
+                    item = pending.popleft()
+                    if not replaced and item.request_id == request_id:
+                        updated.append(
+                            _QueuedRun(
+                                session_id=item.session_id,
+                                request_id=item.request_id,
+                                prompt=cleaned,
+                                future=item.future,
+                                start_guard=item.start_guard,
+                                owner_schedule_proposal_allowed=item.owner_schedule_proposal_allowed,
+                                images=item.images,
+                                image_attachments=item.image_attachments,
+                                character_id=item.character_id,
+                                agent_id=item.agent_id,
+                                embodiment=item.embodiment,
+                                client_controls=item.client_controls,
+                                voice_mode=item.voice_mode,
+                                enqueued_at=item.enqueued_at,
+                            )
+                        )
+                        replaced = True
+                    else:
+                        updated.append(item)
+                self._queues[session_id] = updated
+        if replaced:
+            self._publish_queue_state(session_id)
+        return replaced
+
     def get_active_mailbox(self, session_id: str) -> TurnMailbox | None:
         """Return the live TurnMailbox for an active session run (or None if idle)."""
         with self._doorbell:

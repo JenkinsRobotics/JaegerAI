@@ -136,6 +136,15 @@ class SessionEventHub:
             )
             self._notify_waiters_locked(session_id, cond)
 
+    def current_generation(self, session_id: str) -> int:
+        with self._lock:
+            return int(self._stream.current_generation(session_id))
+
+    def latest_seq(self, session_id: str) -> int:
+        with self._lock:
+            envs = self._stream.read_since(session_id, after_seq=0)
+            return int(envs[-1].seq) if envs else 0
+
     def replay_after(self, session_id: str, after_seq: int = 0) -> list[dict[str, Any]]:
         envs = self._stream.read_since(session_id, after_seq=after_seq)
         return [
