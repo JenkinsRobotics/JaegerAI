@@ -1,7 +1,7 @@
 {
   "name": "jaeger-ai-studio",
   "private": true,
-  "version": "1.0.8",
+  "version": "0.0.8",
   "type": "module",
   "description": "Complete Agent 1.6.1 operator UI with JaegerAI product extensions",
   "scripts": {

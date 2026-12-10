@@ -2,9 +2,9 @@ name: JaegerAI CI
 
 on:
   push:
-    branches: [master, dev, dev-1.0.8]
+    branches: [master, dev, dev-0.0.8, dev-0.0.9]
   pull_request:
-    branches: [master, dev-1.0.8]
+    branches: [master, dev-0.0.8]
   workflow_call:
   workflow_dispatch:
 

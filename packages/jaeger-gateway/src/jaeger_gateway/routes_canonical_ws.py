@@ -90,7 +90,7 @@ class CanonicalRpcAuthority:
         runtime_info: Callable[[], Mapping[str, Any]] | None = None,
         on_approval_resolved: Callable[[str, str, str], None] | None = None,
         subsystem_supervisor: Any = None,
-        gateway_version: str = "1.0.8",
+        gateway_version: str = "0.0.8",
     ) -> None:
         self._store = store
         self._coordinator = coordinator

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 
-__version__ = "1.0.8"
+__version__ = "0.0.8"
 __all__ = ["ModularGatewayRuntime", "serve_modular_gateway", "__version__"]
 
 
