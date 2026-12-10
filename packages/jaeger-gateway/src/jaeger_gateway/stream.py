@@ -111,6 +111,7 @@ class SessionEventHub:
                 "event": env.event_type,
                 "payload": dict(env.payload),
                 "session_id": env.session_id,
+                "generation": int(env.generation),
             }
             if request_id and self._save_tool_receipt is not None and event in ("tool.completed", "tool.failed"):
                 receipt = {"status": event.removeprefix("tool.")}
@@ -153,6 +154,7 @@ class SessionEventHub:
                 "event": env.event_type,
                 "payload": dict(env.payload),
                 "session_id": env.session_id,
+                "generation": int(env.generation),
             }
             for env in envs
         ]

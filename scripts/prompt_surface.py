@@ -24,12 +24,8 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SNAPSHOT_DIR = REPO_ROOT / "dev" / "tests" / "fixtures" / "prompt_surface"
 
-for rel in (
-    "packages/jaeger-gateway/src",
-    "packages/jaeger-loop/src",
-    "packages/jaeger-contracts/src",
-):
-    candidate = str(REPO_ROOT / rel)
+for _pkg_src in sorted((REPO_ROOT / "packages").glob("jaeger-*/src")):
+    candidate = str(_pkg_src)
     if candidate not in sys.path:
         sys.path.insert(0, candidate)
 

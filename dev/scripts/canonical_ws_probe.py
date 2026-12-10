@@ -3,11 +3,12 @@
 
 Boots a real aiohttp Jaeger Gateway against a temporary state directory (never
 touching `~/.jaeger`), opens real WebSocket clients over loopback TCP, and
-verifies four end-to-end modes without mocking the wire:
+verifies five end-to-end modes without mocking the wire:
   - text: two viewers stream + detach + third viewer replays via client.hello
   - stop: stale generation refused; active generation aborts in-flight run
   - approval: pending approval restores on reconnect and resolves via request.respond
   - coexistence: Droid `/v1/ws` ping/hello coexists cleanly with `/v1/rpc/ws`
+  - restart: real second Gateway boot over the same SQLite DB forces snapshot & streams new epoch
 """
 
 from __future__ import annotations
@@ -78,7 +79,6 @@ async def run_probe() -> dict[str, Any]:
                 mb.abort_event.wait(5.0)
                 return {"ok": False, "verdict": "loop_halted", "content": "Stopped"}
             ev_hub.publish(sid, "text.delta", {"delta": f"echo:{prompt}"}, generation=gen)
-            ev_hub.publish(sid, "turn.completed", {"content": f"echo:{prompt}", "verdict": "complete"}, generation=gen)
             return {"ok": True, "content": f"echo:{prompt}"}
 
         coordinator = RunCoordinator(store=store, hub=hub, executor=_execute)
@@ -125,6 +125,7 @@ async def run_probe() -> dict[str, Any]:
                     assert stale["result"]["ok"] is False
                     live = await _rpc(ws, "8", "prompt.stop", {"session_id": sid_stop, "execution_generation": gen})
                     assert live["result"]["ok"] is True
+                    await _wait_event(ws, "message.complete")
                 receipt["checks"]["generation_fenced_stop"] = "pass"
 
                 # 3. Approval restore + resolve
@@ -158,6 +159,50 @@ async def run_probe() -> dict[str, Any]:
         finally:
             coordinator.close()
             await runner.cleanup()
+
+        # 5. Real Gateway restart recovery (Boot 2 over the SAME SQLite DB)
+        await asyncio.sleep(0.01)
+        store2 = GatewayStore(Path(tmp) / "gateway.sqlite3")
+        hub2 = SessionEventHub()
+        coord2 = RunCoordinator(
+            store=store2,
+            hub=hub2,
+            executor=lambda s, p, g, h: (
+                h.publish(s, "text.delta", {"delta": f"boot2:{p}"}, generation=g),
+                {"ok": True, "content": f"boot2:{p}"},
+            )[-1],
+        )
+        app2 = create_gateway_app(store=store2, coordinator=coord2, hub=hub2)
+        runner2 = web.AppRunner(app2)
+        await runner2.setup()
+        site2 = web.TCPSite(runner2, "127.0.0.1", 0)
+        await site2.start()
+        port2 = int(site2._server.sockets[0].getsockname()[1])  # type: ignore[union-attr]
+        ws_url2 = f"ws://127.0.0.1:{port2}{CANONICAL_WS_PATH}"
+        try:
+            async with ClientSession() as http2:
+                async with http2.ws_connect(ws_url2) as ws_r:
+                    ready2 = await _wait_event(ws_r, "gateway.ready")
+                    epoch2 = ready2["params"]["authority_epoch"]
+                    assert epoch2 != epoch
+                    hello2 = await _rpc(
+                        ws_r,
+                        "11",
+                        "client.hello",
+                        {"client_id": "probe_restart", "authority_epoch": epoch, "watermarks": {sid: 2}},
+                    )
+                    assert hello2["result"]["replays"][0]["snapshot_required"] is True
+                    await _rpc(ws_r, "12", "prompt.submit", {"session_id": sid, "input_id": "probe_b2", "prompt": "alive"})
+                    delta2 = await _wait_event(ws_r, "message.delta")
+                    assert delta2["params"]["authority_epoch"] == epoch2
+                    assert delta2["params"]["payload"]["delta"] == "boot2:alive"
+                    complete2 = await _wait_event(ws_r, "message.complete")
+                    assert complete2["params"]["authority_epoch"] == epoch2
+                    assert complete2["params"]["payload"]["content"] == "boot2:alive"
+                receipt["checks"]["restart_recovery"] = "pass"
+        finally:
+            coord2.close()
+            await runner2.cleanup()
 
     receipt["ok"] = True
     receipt["timestamp"] = round(time.time(), 3)

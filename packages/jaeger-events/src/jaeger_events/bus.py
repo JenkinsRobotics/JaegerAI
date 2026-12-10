@@ -145,6 +145,7 @@ class FencedEventStream:
                 event_type=event_type,
                 payload=dict(payload),
                 session_id=session_id,
+                generation=int(generation),
                 trace_id=trace_id,
                 span_id=span_id,
                 durable=durable,

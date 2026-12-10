@@ -245,7 +245,6 @@
     "src/work/TaskRecovery.tsx": "ae60473fc7afe05e0e2b98a4a740a33229bd40439ce1a35e827d77dfc695eac9",
     "src/work/WorkBoard.tsx": "f04a7f16ce346ddfcb84ff0e6ff621a0500ad24d18b180af8e42547cc1f3f1d5",
     "src/work/WorkCenter.tsx": "bcf7149e069ecb4fdc9d863ea6cd430ffd1d47fe0fe4a51a617dd82f825a1e0b",
-    "src/work/WorkTabs.tsx": "8fae567380f88ad38749da964058dc36ede61c34d6c49e7a308c0d9a3c07e20a",
     "src/work/categories.ts": "b0c0dce24d5c5fbada2ea9e42977d3b682bf7ba749abcc2436df47921d944eae",
     "src/work/current-work.css": "65fc4e5e4e348b0053f710a6af31f2e8b4a45fba9676006995ce49d532ca4af8",
     "src/work/current-work.test.tsx": "514cb9e089343c74542ab2ac6f71375d1cd538956b8227b1f6d6db7f17fdbc07",

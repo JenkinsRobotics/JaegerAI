@@ -120,6 +120,7 @@ CREATE TABLE IF NOT EXISTS approvals (
     tool_name TEXT NOT NULL,
     prompt TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'pending',
+    execution_generation INTEGER NOT NULL DEFAULT 1,
     decision TEXT,
     note TEXT NOT NULL DEFAULT '',
     created_at REAL NOT NULL,
@@ -266,6 +267,9 @@ class StoreDatabase:
             request_cols = {row["name"] for row in conn.execute("PRAGMA table_info(requests)")}
             if "admitted_prompt" not in request_cols:
                 conn.execute("ALTER TABLE requests ADD COLUMN admitted_prompt TEXT")
+            approval_cols = {row["name"] for row in conn.execute("PRAGMA table_info(approvals)")}
+            if "execution_generation" not in approval_cols:
+                conn.execute("ALTER TABLE approvals ADD COLUMN execution_generation INTEGER NOT NULL DEFAULT 1")
             existing_cols = {row["name"] for row in conn.execute("PRAGMA table_info(scheduled_jobs)")}
             for col_name, col_decl in (
                 ("series_id", "TEXT"),

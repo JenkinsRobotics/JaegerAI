@@ -1,8 +1,9 @@
 """Canonical bidirectional JSON-RPC WebSocket route (`/v1/rpc/ws`, `jaeger-gateway-v1`).
 
 Dedicated chat/session/approval authority transport leaving Droid OS safety &
-status on `/v1/ws` completely untouched. Every inbound method param and every
-outbound result/event payload is validated against ``jaeger_gateway.contracts``.
+status on `/v1/ws` completely untouched. Enforces HTTP-equivalent per-method
+authorization, strict approval session/generation verification, per-event
+generation fidelity, and truthful attachment/model forwarding.
 """
 
 from __future__ import annotations
@@ -16,6 +17,12 @@ from typing import Any, Callable, Mapping
 
 from aiohttp import WSMsgType, web
 
+from .canonical_ws_helpers import (
+    CallerContext,
+    approval_row_to_pending_prompt,
+    prepare_canonical_submission,
+    translate_hub_event,
+)
 from .contracts import (
     CANONICAL_METHODS,
     CANONICAL_WS_PATH,
@@ -41,6 +48,13 @@ from .contracts.canonical import (
 )
 from .contracts.events import ExecutionState
 from .coordinator import RunCoordinator
+from .routes_helpers import (
+    ACTOR_KEY,
+    SCOPES_KEY,
+    is_external_channel_session,
+    is_owner_actor,
+    owner_local_only,
+)
 from .store import GatewayStore, RequestConflictError
 from .stream import SessionEventHub
 
@@ -51,156 +65,16 @@ def _now_ms() -> int:
     return int(time.time() * 1000)
 
 
-def _approval_row_to_pending_prompt(row: Mapping[str, Any]) -> dict[str, Any]:
-    aid = str(row.get("approval_id") or row.get("id") or "")
-    sid = str(row.get("session_id") or "")
-    tool_name = str(row.get("tool_name") or "tool")
-    summary = str(row.get("prompt") or row.get("summary") or f"Approve {tool_name}")
-    created_at = float(row.get("created_at") or time.time())
-    gen = max(1, int(row.get("execution_generation") or 1))
-    return {
-        "kind": "approval",
-        "prompt_id": aid,
-        "session_id": sid,
-        "execution_generation": gen,
-        "created_at": created_at,
-        "approval": {
-            "prompt_id": aid,
-            "session_id": sid,
-            "execution_generation": gen,
-            "tool_name": tool_name,
-            "summary": summary,
-            "command": row.get("command"),
-            "arguments": {},
-            "choices": ["approve", "allow_always", "deny"],
-            "timeout_s": 300,
-        },
-        "clarify": None,
-    }
-
-
-def _translate_hub_event(
-    rec: Mapping[str, Any],
-    *,
-    authority_epoch: int,
-    fallback_generation: int,
-) -> tuple[str, dict[str, Any], int] | None:
-    """Map an internal SessionEventHub event onto a canonical `jaeger-gateway-v1` event."""
-    raw_event = str(rec.get("event") or "")
-    payload = rec.get("payload") if isinstance(rec.get("payload"), Mapping) else {}
-    sid = str(rec.get("session_id") or payload.get("session_id") or "")
-    req_id = str(payload.get("request_id") or "")
-    gen = int(payload.get("generation") or payload.get("execution_generation") or fallback_generation or 0)
-
-    if raw_event in ("text.delta", "thinking.delta"):
-        channel = "reasoning" if raw_event == "thinking.delta" else "answer"
-        return (
-            "message.delta",
-            {
-                "session_id": sid,
-                "request_id": req_id,
-                "execution_generation": gen,
-                "delta": str(payload.get("delta") or ""),
-                "channel": channel,
-            },
-            gen,
-        )
-    if raw_event in ("turn.completed", "run.completed", "run.failed"):
-        err = payload.get("error")
-        verdict = str(payload.get("verdict") or ("error" if raw_event == "run.failed" else "complete"))
-        return (
-            "message.complete",
-            {
-                "session_id": sid,
-                "request_id": req_id,
-                "execution_generation": gen,
-                "message_id": payload.get("message_id"),
-                "content": str(payload.get("content") or payload.get("answer") or ""),
-                "verdict": verdict,
-                "error": str(err) if err else None,
-            },
-            gen,
-        )
-    if raw_event == "tool.started":
-        return (
-            "tool.start",
-            {
-                "session_id": sid,
-                "request_id": req_id,
-                "execution_generation": gen,
-                "call_id": str(payload.get("call_id") or rec.get("seq") or ""),
-                "tool_name": str(payload.get("tool") or payload.get("tool_name") or "tool"),
-                "step": int(payload.get("step") or 0),
-                "summary": str(payload.get("summary") or ""),
-                "arguments": dict(payload.get("arguments") or {}) if isinstance(payload.get("arguments"), Mapping) else {},
-            },
-            gen,
-        )
-    if raw_event in ("tool.completed", "tool.failed"):
-        ok = raw_event == "tool.completed"
-        return (
-            "tool.complete",
-            {
-                "session_id": sid,
-                "request_id": req_id,
-                "execution_generation": gen,
-                "call_id": str(payload.get("call_id") or rec.get("seq") or ""),
-                "tool_name": str(payload.get("tool") or payload.get("tool_name") or "tool"),
-                "step": int(payload.get("step") or 0),
-                "ok": ok,
-                "output_preview": str(payload.get("output") or "")[:1000],
-                "error": str(payload.get("error")) if payload.get("error") else None,
-                "duration_ms": int(payload.get("duration_ms") or 0),
-            },
-            gen,
-        )
-    if raw_event == "turn.recovery_wait":
-        return (
-            "turn.recovery_wait",
-            {
-                "session_id": sid,
-                "request_id": req_id,
-                "execution_generation": gen,
-                "cycle": int(payload.get("cycle") or 1),
-                "total_cycles": int(payload.get("total_cycles") or 1),
-                "wait_seconds": float(payload.get("wait_seconds") or 0.0),
-                "reason": str(payload.get("reason") or "transient"),
-                "notice": str(payload.get("notice") or ""),
-            },
-            gen,
-        )
-    if raw_event in ("run.started", "run.finished", "queue.updated"):
-        state = ExecutionState.RUNNING if raw_event == "run.started" else ExecutionState.IDLE
-        if raw_event == "queue.updated":
-            state = ExecutionState.RUNNING if payload.get("active") else ExecutionState.IDLE
-        return (
-            "turn.state",
-            {
-                "session_id": sid,
-                "request_id": req_id or payload.get("active_request_id"),
-                "execution_generation": gen,
-                "state": state.value,
-                "phase": raw_event,
-                "queued_count": int(payload.get("count") or 0),
-            },
-            gen,
-        )
-    if raw_event == "approval.requested":
-        prompt = _approval_row_to_pending_prompt({**payload, "session_id": sid, "execution_generation": max(1, gen)})
-        return ("request.open", {"prompt": prompt}, max(1, gen))
-    if raw_event == "approval.resolved":
-        return (
-            "request.cancel",
-            {
-                "session_id": sid,
-                "prompt_id": str(payload.get("approval_id") or payload.get("prompt_id") or ""),
-                "execution_generation": max(1, gen),
-                "reason": str(payload.get("decision") or "resolved"),
-            },
-            max(1, gen),
-        )
-    _ = authority_epoch
-    return None
+def _caller_from_request(request: web.Request) -> CallerContext:
+    actor = str(request.get(ACTOR_KEY) or "unknown")
+    raw_scopes = request.get(SCOPES_KEY)
+    scopes = frozenset(raw_scopes) if isinstance(raw_scopes, (set, frozenset, list, tuple)) else frozenset()
+    return CallerContext(
+        actor=actor,
+        scopes=scopes,
+        is_owner=is_owner_actor(request),
+        is_owner_local=owner_local_only(request),
+    )
 
 
 class CanonicalRpcAuthority:
@@ -223,7 +97,7 @@ class CanonicalRpcAuthority:
         self._on_approval_resolved = on_approval_resolved
         self._gateway_version = gateway_version
         self.instance_id = f"gw_{uuid.uuid4().hex[:12]}"
-        self.authority_epoch = max(1, int(time.time()))
+        self.authority_epoch = max(1, int(time.time() * 1000))
         self._revisions: dict[str, int] = {}
 
     def _revision(self, session_id: str) -> int:
@@ -234,12 +108,27 @@ class CanonicalRpcAuthority:
         self._revisions[session_id] = nxt
         return nxt
 
-    def _session_handle(self, row: Mapping[str, Any]) -> dict[str, Any]:
+    def _require_owner(self, caller: CallerContext, action: str) -> None:
+        if not caller.is_owner:
+            raise ContractValidationError(4003, f"{action} requires owner access.")
+
+    def _check_session_visible(self, caller: CallerContext, session_id: str) -> bool:
+        if not caller.is_owner_local and is_external_channel_session(self._store, session_id):
+            return False
+        return True
+
+    def _visible_approvals(self, caller: CallerContext, *, session_id: str) -> list[dict[str, Any]]:
+        rows = self._store.list_pending_approvals(session_id=session_id)
+        if not caller.is_owner_local:
+            rows = [row for row in rows if row.get("tool_name") != "schedule-proposal"]
+        return [approval_row_to_pending_prompt(row) for row in rows]
+
+    def _session_handle(self, row: Mapping[str, Any], *, caller: CallerContext) -> dict[str, Any]:
         sid = str(row["session_id"])
         active_gen = self._coordinator.active_generation(sid)
         hub_gen = self._hub.current_generation(sid)
         gen = max(active_gen, hub_gen)
-        pending_approvals = self._store.list_pending_approvals(session_id=sid)
+        pending_approvals = self._visible_approvals(caller, session_id=sid)
         if pending_approvals:
             exec_state = ExecutionState.WAITING_APPROVAL.value
         elif active_gen > 0:
@@ -280,7 +169,9 @@ class CanonicalRpcAuthority:
             )
         return out
 
-    def _session_snapshot(self, row: Mapping[str, Any], *, include_messages: bool, message_limit: int) -> dict[str, Any]:
+    def _session_snapshot(
+        self, row: Mapping[str, Any], *, caller: CallerContext, include_messages: bool, message_limit: int
+    ) -> dict[str, Any]:
         sid = str(row["session_id"])
         qstate = self._coordinator.queue_state(sid)
         queued = [
@@ -292,17 +183,18 @@ class CanonicalRpcAuthority:
             }
             for item in qstate.get("queue", ())
         ]
-        approvals = [_approval_row_to_pending_prompt(a) for a in self._store.list_pending_approvals(session_id=sid)]
         return {
-            "handle": self._session_handle(row),
+            "handle": self._session_handle(row, caller=caller),
             "latest_seq": self._hub.latest_seq(sid),
             "messages": self._stored_messages(sid, limit=message_limit) if include_messages else [],
             "queued": queued,
-            "open_requests": approvals,
+            "open_requests": self._visible_approvals(caller, session_id=sid),
         }
 
-    def _replay_window(self, session_id: str, *, after_seq: int, limit: int = 500) -> dict[str, Any]:
-        if self._store.get_session(session_id) is None:
+    def _replay_window(
+        self, session_id: str, *, caller: CallerContext, after_seq: int, limit: int = 500
+    ) -> dict[str, Any]:
+        if not self._check_session_visible(caller, session_id) or self._store.get_session(session_id) is None:
             return {
                 "session_id": session_id,
                 "authority_epoch": self.authority_epoch,
@@ -313,10 +205,9 @@ class CanonicalRpcAuthority:
                 "error": "not_found",
             }
         raw_items = self._hub.replay_after(session_id, after_seq=max(0, after_seq))
-        fallback_gen = self._hub.current_generation(session_id)
         translated: list[dict[str, Any]] = []
         for rec in raw_items:
-            mapped = _translate_hub_event(rec, authority_epoch=self.authority_epoch, fallback_generation=fallback_gen)
+            mapped = translate_hub_event(rec)
             if mapped is None:
                 continue
             ev_name, ev_payload, ev_gen = mapped
@@ -345,21 +236,22 @@ class CanonicalRpcAuthority:
             "error": None,
         }
 
-    def _handle_client_hello(self, params: ClientHelloParams, subscribe: Callable[[str, int], None]) -> dict[str, Any]:
+    def _handle_client_hello(
+        self, params: ClientHelloParams, caller: CallerContext, subscribe: Callable[[str, int], None]
+    ) -> dict[str, Any]:
         replays: list[dict[str, Any]] = []
         seen_prompt_ids: set[str] = set()
         open_requests: list[dict[str, Any]] = []
 
         for sid, watermark in sorted(params.watermarks.items()):
             epoch_mismatch = params.authority_epoch is not None and params.authority_epoch != self.authority_epoch
-            window = self._replay_window(sid, after_seq=0 if epoch_mismatch else watermark)
+            window = self._replay_window(sid, caller=caller, after_seq=0 if epoch_mismatch else watermark)
             if epoch_mismatch and window["error"] is None:
                 window["snapshot_required"] = True
             replays.append(window)
             if window["error"] is None:
                 subscribe(sid, int(window["latest_seq"]))
-                for row in self._store.list_pending_approvals(session_id=sid):
-                    entry = _approval_row_to_pending_prompt(row)
+                for entry in self._visible_approvals(caller, session_id=sid):
                     pid = entry["prompt_id"]
                     if pid and pid not in seen_prompt_ids:
                         seen_prompt_ids.add(pid)
@@ -373,7 +265,9 @@ class CanonicalRpcAuthority:
             "open_requests": open_requests,
         }
 
-    def _handle_runtime_describe(self, _params: RuntimeDescribeParams, _subscribe: Any) -> dict[str, Any]:
+    def _handle_runtime_describe(
+        self, _params: RuntimeDescribeParams, _caller: CallerContext, _subscribe: Any
+    ) -> dict[str, Any]:
         info = self._runtime_info() if callable(self._runtime_info) else {}
         return {
             "protocol": PROTOCOL_VERSION,
@@ -388,7 +282,10 @@ class CanonicalRpcAuthority:
             ],
         }
 
-    def _handle_session_create(self, params: SessionCreateParams, subscribe: Callable[[str, int], None]) -> dict[str, Any]:
+    def _handle_session_create(
+        self, params: SessionCreateParams, caller: CallerContext, subscribe: Callable[[str, int], None]
+    ) -> dict[str, Any]:
+        self._require_owner(caller, "session.create")
         row = self._store.create_session(
             title=params.title or "New Session",
             workspace=params.workspace or "",
@@ -396,25 +293,42 @@ class CanonicalRpcAuthority:
         )
         sid = str(row["session_id"])
         subscribe(sid, self._hub.latest_seq(sid))
-        return self._session_snapshot(row, include_messages=True, message_limit=50)
+        return self._session_snapshot(row, caller=caller, include_messages=True, message_limit=50)
 
-    def _handle_session_resume(self, params: SessionResumeParams, subscribe: Callable[[str, int], None]) -> dict[str, Any]:
+    def _handle_session_resume(
+        self, params: SessionResumeParams, caller: CallerContext, subscribe: Callable[[str, int], None]
+    ) -> dict[str, Any]:
+        if not self._check_session_visible(caller, params.session_id):
+            raise ContractValidationError(4004, f"Session not found: {params.session_id}", field_path="session_id")
         row = self._store.get_session(params.session_id)
         if row is None:
             raise ContractValidationError(4004, f"Session not found: {params.session_id}", field_path="session_id")
         subscribe(params.session_id, max(params.after_seq, self._hub.latest_seq(params.session_id)))
-        return self._session_snapshot(row, include_messages=params.include_messages, message_limit=params.message_limit)
+        return self._session_snapshot(
+            row,
+            caller=caller,
+            include_messages=params.include_messages,
+            message_limit=params.message_limit,
+        )
 
-    def _handle_session_list(self, params: SessionListParams, _subscribe: Any) -> dict[str, Any]:
+    def _handle_session_list(
+        self, params: SessionListParams, caller: CallerContext, _subscribe: Any
+    ) -> dict[str, Any]:
         rows = self._store.list_sessions(limit=max(1, min(params.limit, 500)))
         handles = [
-            self._session_handle(row)
+            self._session_handle(row, caller=caller)
             for row in rows
-            if params.include_archived or str(row.get("status") or "") != "archived"
+            if self._check_session_visible(caller, str(row["session_id"]))
+            and (params.include_archived or str(row.get("status") or "") != "archived")
         ]
         return {"sessions": handles}
 
-    def _handle_session_mutate(self, params: SessionMutateParams, _subscribe: Any) -> dict[str, Any]:
+    def _handle_session_mutate(
+        self, params: SessionMutateParams, caller: CallerContext, _subscribe: Any
+    ) -> dict[str, Any]:
+        self._require_owner(caller, "session.mutate")
+        if not self._check_session_visible(caller, params.session_id):
+            raise ContractValidationError(4004, f"Session not found: {params.session_id}", field_path="session_id")
         row = self._store.get_session(params.session_id)
         if row is None:
             raise ContractValidationError(4004, f"Session not found: {params.session_id}", field_path="session_id")
@@ -433,63 +347,72 @@ class CanonicalRpcAuthority:
             self._store.set_session_status(params.session_id, "archived" if params.archived else "active")
             row = self._store.get_session(params.session_id) or row
         self._bump_revision(params.session_id)
-        return self._session_handle(row)
+        return self._session_handle(row, caller=caller)
 
     def _handle_session_events_since(
-        self, params: SessionEventsSinceParams, subscribe: Callable[[str, int], None]
+        self, params: SessionEventsSinceParams, caller: CallerContext, subscribe: Callable[[str, int], None]
     ) -> dict[str, Any]:
-        window = self._replay_window(params.session_id, after_seq=params.after_seq, limit=params.limit)
+        epoch_mismatch = params.authority_epoch is not None and params.authority_epoch != self.authority_epoch
+        window = self._replay_window(
+            params.session_id,
+            caller=caller,
+            after_seq=0 if epoch_mismatch else params.after_seq,
+            limit=params.limit,
+        )
+        if epoch_mismatch and window["error"] is None:
+            window["snapshot_required"] = True
         if window["error"] is None:
             subscribe(params.session_id, int(window["latest_seq"]))
         return window
 
-    def _handle_prompt_submit(self, params: PromptSubmitParams, subscribe: Callable[[str, int], None]) -> dict[str, Any]:
-        if self._store.get_session(params.session_id) is None:
-            return {
-                "admitted": False,
-                "session_id": params.session_id,
-                "input_id": params.input_id,
-                "request_id": params.input_id,
-                "execution_generation": 0,
-                "queued": False,
-                "queue_position": 0,
-                "replayed": False,
-                "refusal_reason": "session_not_found",
-            }
-        # Subscribe BEFORE admitting so no live delta from this submission is missed.
+    def _refuse_submit(self, params: PromptSubmitParams, reason: str, *, gen: int = 0) -> dict[str, Any]:
+        return {
+            "admitted": False,
+            "session_id": params.session_id,
+            "input_id": params.input_id,
+            "request_id": params.input_id,
+            "execution_generation": gen,
+            "queued": False,
+            "queue_position": 0,
+            "replayed": False,
+            "refusal_reason": reason,
+        }
+
+    def _handle_prompt_submit(
+        self, params: PromptSubmitParams, caller: CallerContext, subscribe: Callable[[str, int], None]
+    ) -> dict[str, Any]:
+        if not self._check_session_visible(caller, params.session_id) or self._store.get_session(params.session_id) is None:
+            return self._refuse_submit(params, "session_not_found")
+        try:
+            effective_prompt, cleaned_images, saved_images, client_controls = prepare_canonical_submission(
+                self._store,
+                params.session_id,
+                prompt=params.prompt,
+                attachments=params.attachments,
+                images=params.images,
+                model=params.model,
+            )
+        except ValueError as exc:
+            return self._refuse_submit(params, str(exc))
+
         subscribe(params.session_id, self._hub.latest_seq(params.session_id))
         prior = self._store.get_request(params.input_id)
         try:
             rid, _fut = self._coordinator.submit(
                 params.session_id,
-                params.prompt,
+                effective_prompt,
                 request_id=params.input_id,
-                images=list(params.images) or None,
+                owner_schedule_proposal_allowed=caller.is_owner_local,
+                images=cleaned_images or None,
+                image_attachments=saved_images or None,
+                client_controls=client_controls,
             )
-        except RequestConflictError as exc:
-            return {
-                "admitted": False,
-                "session_id": params.session_id,
-                "input_id": params.input_id,
-                "request_id": params.input_id,
-                "execution_generation": max(self._coordinator.active_generation(params.session_id), self._hub.current_generation(params.session_id)),
-                "queued": False,
-                "queue_position": 0,
-                "replayed": False,
-                "refusal_reason": str(exc),
-            }
-        except RuntimeError as exc:
-            return {
-                "admitted": False,
-                "session_id": params.session_id,
-                "input_id": params.input_id,
-                "request_id": params.input_id,
-                "execution_generation": self._hub.current_generation(params.session_id),
-                "queued": False,
-                "queue_position": 0,
-                "replayed": False,
-                "refusal_reason": str(exc),
-            }
+        except (RequestConflictError, RuntimeError) as exc:
+            cur_gen = max(
+                self._coordinator.active_generation(params.session_id),
+                self._hub.current_generation(params.session_id),
+            )
+            return self._refuse_submit(params, str(exc), gen=cur_gen)
 
         qstate = self._coordinator.queue_state(params.session_id)
         q_ids = [item["request_id"] for item in qstate.get("queue", ())]
@@ -507,15 +430,15 @@ class CanonicalRpcAuthority:
             "refusal_reason": None,
         }
 
-    def _handle_prompt_stop(self, params: PromptStopParams, _subscribe: Any) -> dict[str, Any]:
+    def _handle_prompt_stop(
+        self, params: PromptStopParams, caller: CallerContext, _subscribe: Any
+    ) -> dict[str, Any]:
+        self._require_owner(caller, "prompt.stop")
+        if not self._check_session_visible(caller, params.session_id):
+            raise ContractValidationError(4004, f"Session not found: {params.session_id}", field_path="session_id")
         active_gen = self._coordinator.active_generation(params.session_id)
         if active_gen == 0:
-            return {
-                "ok": False,
-                "session_id": params.session_id,
-                "execution_generation": 0,
-                "detail": "no_active_run",
-            }
+            return {"ok": False, "session_id": params.session_id, "execution_generation": 0, "detail": "no_active_run"}
         if params.execution_generation != active_gen:
             return {
                 "ok": False,
@@ -531,15 +454,15 @@ class CanonicalRpcAuthority:
             "detail": str(res.get("reason") or res.get("message") or ""),
         }
 
-    def _handle_prompt_steer(self, params: PromptSteerParams, _subscribe: Any) -> dict[str, Any]:
+    def _handle_prompt_steer(
+        self, params: PromptSteerParams, caller: CallerContext, _subscribe: Any
+    ) -> dict[str, Any]:
+        self._require_owner(caller, "prompt.steer")
+        if not self._check_session_visible(caller, params.session_id):
+            raise ContractValidationError(4004, f"Session not found: {params.session_id}", field_path="session_id")
         active_gen = self._coordinator.active_generation(params.session_id)
         if active_gen == 0:
-            return {
-                "ok": False,
-                "session_id": params.session_id,
-                "execution_generation": 0,
-                "detail": "no_active_run",
-            }
+            return {"ok": False, "session_id": params.session_id, "execution_generation": 0, "detail": "no_active_run"}
         if params.execution_generation != active_gen:
             return {
                 "ok": False,
@@ -555,7 +478,12 @@ class CanonicalRpcAuthority:
             "detail": str(res.get("mode") or "steered"),
         }
 
-    def _handle_prompt_queue_replace(self, params: PromptQueueReplaceParams, _subscribe: Any) -> dict[str, Any]:
+    def _handle_prompt_queue_replace(
+        self, params: PromptQueueReplaceParams, caller: CallerContext, _subscribe: Any
+    ) -> dict[str, Any]:
+        self._require_owner(caller, "prompt.queue_replace")
+        if not self._check_session_visible(caller, params.session_id):
+            raise ContractValidationError(4004, f"Session not found: {params.session_id}", field_path="session_id")
         ok = self._coordinator.replace_queued(params.session_id, params.input_id, params.text)
         gen = max(self._coordinator.active_generation(params.session_id), self._hub.current_generation(params.session_id))
         return {
@@ -565,32 +493,60 @@ class CanonicalRpcAuthority:
             "detail": "updated" if ok else "queued_item_not_found",
         }
 
-    def _handle_request_respond(self, params: RequestRespondParams, _subscribe: Any) -> dict[str, Any]:
+    def _handle_request_respond(
+        self, params: RequestRespondParams, caller: CallerContext, _subscribe: Any
+    ) -> dict[str, Any]:
+        self._require_owner(caller, "request.respond")
+        existing = self._store.get_approval(params.prompt_id)
+        if existing is None or str(existing.get("status") or "") != "pending":
+            return {"ok": False, "prompt_id": params.prompt_id, "status": "not_found"}
+        is_schedule = str(existing.get("tool_name") or "") == "schedule-proposal"
+        if is_schedule and not caller.is_owner_local:
+            return {"ok": False, "prompt_id": params.prompt_id, "status": "not_found"}
+        approval_sid = str(existing.get("session_id") or "")
+        if not self._check_session_visible(caller, approval_sid):
+            return {"ok": False, "prompt_id": params.prompt_id, "status": "not_found"}
+        if approval_sid != params.session_id:
+            return {"ok": False, "prompt_id": params.prompt_id, "status": "session_mismatch"}
+        expected_gen = max(1, int(existing.get("execution_generation") or 1))
+        if params.execution_generation != expected_gen:
+            return {"ok": False, "prompt_id": params.prompt_id, "status": "stale_generation"}
+
         decision = str(params.payload.get("decision") or "deny").strip().lower()
-        always = decision in ("allow_always", "always")
+        if is_schedule and decision not in ("approve", "deny"):
+            raise ContractValidationError(4001, "schedule-proposal decision must be approve or deny", field_path="payload.decision")
+        always = (not is_schedule) and decision in ("allow_always", "always")
         note = str(params.payload.get("note") or ("approved_always" if always else ""))
         row = self._store.resolve_approval(
             params.prompt_id,
             decision="approve" if always else decision,
             note=note,
-            allow_schedule_approval=True,
+            allow_schedule_approval=caller.is_owner_local,
         )
         if row is None:
             return {"ok": False, "prompt_id": params.prompt_id, "status": "not_found"}
         notify_dec = "allow_always" if (always and row.get("status") == "approved") else str(row.get("status") or decision)
         if self._on_approval_resolved is not None:
-            self._on_approval_resolved(params.prompt_id, notify_dec, str(row.get("session_id") or params.session_id))
+            self._on_approval_resolved(params.prompt_id, notify_dec, approval_sid)
         self._hub.publish(
-            params.session_id,
+            approval_sid,
             "approval.resolved",
-            {"approval_id": params.prompt_id, "decision": notify_dec},
-            generation=self._hub.current_generation(params.session_id),
+            {"approval_id": params.prompt_id, "decision": notify_dec, "execution_generation": expected_gen},
+            generation=self._hub.current_generation(approval_sid),
         )
         return {"ok": True, "prompt_id": params.prompt_id, "status": str(row.get("status") or notify_dec)}
 
-    def dispatch(self, method: str, raw_params: object, subscribe: Callable[[str, int], None]) -> dict[str, Any]:
+    def dispatch(
+        self,
+        method: str,
+        raw_params: object,
+        subscribe: Callable[[str, int], None],
+        *,
+        caller: CallerContext | None = None,
+    ) -> dict[str, Any]:
+        effective_caller = caller or CallerContext()
         validated_params = validate_method_params(method, raw_params)
-        table: dict[str, Callable[[Any, Callable[[str, int], None]], dict[str, Any]]] = {
+        table: dict[str, Callable[[Any, CallerContext, Callable[[str, int], None]], dict[str, Any]]] = {
             "client.hello": self._handle_client_hello,
             "runtime.describe": self._handle_runtime_describe,
             "session.create": self._handle_session_create,
@@ -607,7 +563,7 @@ class CanonicalRpcAuthority:
         handler = table.get(method)
         if handler is None:
             raise ContractValidationError(-32601, f"Unimplemented canonical method: {method}")
-        raw_result = handler(validated_params, subscribe)
+        raw_result = handler(validated_params, effective_caller, subscribe)
         return validate_method_result(method, raw_result).model_dump(mode="json", exclude_none=False)
 
 
@@ -632,6 +588,7 @@ def register_canonical_ws_routes(
     async def canonical_ws(request: web.Request) -> web.WebSocketResponse:
         ws = web.WebSocketResponse(heartbeat=20.0)
         await ws.prepare(request)
+        caller = _caller_from_request(request)
         send_lock = asyncio.Lock()
         pump_tasks: dict[str, asyncio.Task[None]] = {}
         pump_cursors: dict[str, int] = {}
@@ -648,15 +605,10 @@ def register_canonical_ws_routes(
                     events = await hub.wait_for_events_async(session_id, cursor, timeout=10.0)
                     if not events:
                         continue
-                    fallback_gen = hub.current_generation(session_id)
                     for rec in events:
                         seq = int(rec["seq"])
                         pump_cursors[session_id] = max(pump_cursors.get(session_id, 0), seq)
-                        mapped = _translate_hub_event(
-                            rec,
-                            authority_epoch=authority.authority_epoch,
-                            fallback_generation=fallback_gen,
-                        )
+                        mapped = translate_hub_event(rec)
                         if mapped is None:
                             continue
                         ev_name, ev_payload, ev_gen = mapped
@@ -678,8 +630,8 @@ def register_canonical_ws_routes(
                                 },
                             }
                         )
-            except (asyncio.CancelledError, ConnectionResetError) as exc:
-                logger.debug("Canonical WS pump ended for session=%s (%s)", session_id, type(exc).__name__)
+            except (asyncio.CancelledError, ConnectionResetError):
+                logger.debug("Canonical WS pump closed for session=%s", session_id)
                 return
             except Exception:
                 logger.exception("Canonical WS event pump failed for session=%s", session_id)
@@ -729,7 +681,7 @@ def register_canonical_ws_routes(
                     req_id = str(frame.get("id") or "")
                     method = str(frame.get("method") or "")
                     params = frame.get("params") if frame.get("params") is not None else {}
-                    result = authority.dispatch(method, params, _subscribe)
+                    result = authority.dispatch(method, params, _subscribe, caller=caller)
                     await _send_json({"jsonrpc": "2.0", "id": req_id, "result": result})
                 except json.JSONDecodeError as exc:
                     await _send_json(
@@ -764,4 +716,4 @@ def register_canonical_ws_routes(
     return authority
 
 
-__all__ = ["CanonicalRpcAuthority", "register_canonical_ws_routes"]
+__all__ = ["CallerContext", "CanonicalRpcAuthority", "register_canonical_ws_routes"]

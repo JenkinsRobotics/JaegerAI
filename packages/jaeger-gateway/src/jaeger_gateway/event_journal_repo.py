@@ -260,14 +260,22 @@ class EventJournalRepository:
                 hub.stage_notification(event, recipient, label)
                 conn.execute("DELETE FROM notification_events WHERE event=?", (event,))
 
-    def create_approval(self, session_id: str, tool_name: str, prompt: str) -> dict[str, Any]:
+    def create_approval(
+        self,
+        session_id: str,
+        tool_name: str,
+        prompt: str,
+        *,
+        execution_generation: int = 1,
+    ) -> dict[str, Any]:
         aid = f"apr_{uuid.uuid4().hex[:10]}"
         now = time.time()
+        gen = max(1, int(execution_generation))
         with self._db._lock, self._db.connect() as conn:
             conn.execute(
-                """INSERT INTO approvals(approval_id, session_id, tool_name, prompt, status, created_at)
-                   VALUES (?, ?, ?, ?, 'pending', ?)""",
-                (aid, session_id, tool_name, prompt, now),
+                """INSERT INTO approvals(approval_id, session_id, tool_name, prompt, status, execution_generation, created_at)
+                   VALUES (?, ?, ?, ?, 'pending', ?, ?)""",
+                (aid, session_id, tool_name, prompt, gen, now),
             )
         return {
             "approval_id": aid,
@@ -275,6 +283,7 @@ class EventJournalRepository:
             "tool_name": tool_name,
             "prompt": prompt,
             "status": "pending",
+            "execution_generation": gen,
             "created_at": now,
         }
 

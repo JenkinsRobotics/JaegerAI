@@ -361,8 +361,12 @@ class GatewayStore:
     def stage_notification_emails(self, hub) -> None:
         self._events.stage_notification_emails(hub)
 
-    def create_approval(self, session_id: str, tool_name: str, prompt: str) -> dict[str, Any]:
-        return self._events.create_approval(session_id, tool_name, prompt)
+    def create_approval(
+        self, session_id: str, tool_name: str, prompt: str, *, execution_generation: int = 1,
+    ) -> dict[str, Any]:
+        return self._events.create_approval(
+            session_id, tool_name, prompt, execution_generation=execution_generation,
+        )
 
     def get_approval(self, approval_id: str) -> dict[str, Any] | None:
         return self._events.get_approval(approval_id)

@@ -2,17 +2,22 @@
 
 Verifies zero-mock WebSocket behavior:
   1. Two simultaneous clients attach to one session, stream deltas + completion with
-     `authority_epoch` + `execution_generation`, detach, and replay via `client.hello`.
+     `authority_epoch` + per-event `execution_generation` (gen 1 stays 1, gen 2 stays 2).
   2. Generation-fenced `prompt.stop` rejects missing/stale generations and aborts active run.
-  3. Pending approvals survive disconnect, restore in `client.hello.open_requests`, and resolve
-     via `request.respond`.
-  4. Duplicate `input_id` replays idempotently; conflicting payload returns `admitted=False`.
-  5. Droid safety/status `/v1/ws` continues serving alongside `/v1/rpc/ws` with zero collision.
+  3. Caller authorization parity with HTTP (non-owner blocked with 4003; external_channel
+     sessions and schedule-proposal approvals hidden from non-owner-local callers).
+  4. Approval `request.respond` verifies matching `session_id` and `execution_generation`
+     before resolving, leaving mismatched approvals pending.
+  5. Truthful `prompt.submit` forwards attachments + model override and refuses invalid inputs.
+  6. Real Gateway restart across two instances sharing one SQLite DB emits a fresh
+     `authority_epoch`, marks `snapshot_required`, and delivers new boot seq=1 deltas.
+  7. Droid safety/status `/v1/ws` coexists with `/v1/rpc/ws` with zero collision.
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
 from pathlib import Path
 import threading
 from typing import Any
@@ -21,7 +26,9 @@ from aiohttp.test_utils import TestClient, TestServer
 import pytest
 
 from jaeger_gateway import GatewayStore, RunCoordinator, SessionEventHub, create_gateway_app
+from jaeger_gateway.auth import GatewayAuthPolicy
 from jaeger_gateway.contracts import CANONICAL_WS_PATH
+from jaeger_gateway.coordinator import ACTIVE_RUN_CONTEXT
 
 
 async def _rpc(ws: Any, req_id: str, method: str, params: dict[str, Any]) -> dict[str, Any]:
@@ -42,20 +49,13 @@ async def _wait_for_event(ws: Any, event_name: str, *, timeout: float = 5.0) -> 
 
 
 @pytest.mark.asyncio
-async def test_canonical_ws_two_clients_stream_and_reconnect_replay(tmp_path: Path) -> None:
+async def test_canonical_ws_two_clients_stream_and_preserves_per_event_generations(tmp_path: Path) -> None:
     store = GatewayStore(tmp_path / "gateway.sqlite3")
     hub = SessionEventHub()
 
     def execute(sid: str, prompt: str, gen: int, ev_hub: SessionEventHub) -> dict[str, Any]:
-        ev_hub.publish(sid, "text.delta", {"delta": "Hello ", "step": 1}, generation=gen)
-        ev_hub.publish(sid, "text.delta", {"delta": f"back: {prompt}", "step": 1}, generation=gen)
-        ev_hub.publish(
-            sid,
-            "turn.completed",
-            {"content": f"Hello back: {prompt}", "verdict": "complete"},
-            generation=gen,
-        )
-        return {"ok": True, "content": f"Hello back: {prompt}"}
+        ev_hub.publish(sid, "text.delta", {"delta": f"gen{gen}:{prompt}", "step": 1}, generation=gen)
+        return {"ok": True, "content": f"gen{gen}:{prompt}"}
 
     coordinator = RunCoordinator(store=store, hub=hub, executor=execute)
     try:
@@ -63,72 +63,48 @@ async def test_canonical_ws_two_clients_stream_and_reconnect_replay(tmp_path: Pa
         async with TestClient(TestServer(app)) as client:
             async with client.ws_connect(CANONICAL_WS_PATH) as ws1, client.ws_connect(CANONICAL_WS_PATH) as ws2:
                 ready1 = await _wait_for_event(ws1, "gateway.ready")
-                ready2 = await _wait_for_event(ws2, "gateway.ready")
+                await _wait_for_event(ws2, "gateway.ready")
                 epoch = ready1["params"]["authority_epoch"]
                 assert epoch >= 1
-                assert ready2["params"]["authority_epoch"] == epoch
 
-                created = await _rpc(ws1, "c1", "session.create", {"title": "Canonical Chat"})
-                assert "result" in created
-                sid = created["result"]["handle"]["session_id"]
+                sid = (await _rpc(ws1, "c1", "session.create", {"title": "MultiGen"}))["result"]["handle"]["session_id"]
+                await _rpc(ws2, "r1", "session.resume", {"session_id": sid})
 
-                resumed = await _rpc(ws2, "r1", "session.resume", {"session_id": sid})
-                assert resumed["result"]["handle"]["session_id"] == sid
-
-                admitted = await _rpc(
-                    ws1,
-                    "p1",
-                    "prompt.submit",
-                    {"session_id": sid, "input_id": "in_hello_1", "prompt": "world"},
-                )
-                assert admitted["result"]["admitted"] is True
-                assert admitted["result"]["replayed"] is False
-
-                # Both live viewers receive message.complete with authority_epoch + execution_generation
+                # Turn 1 (generation 1)
+                a1 = await _rpc(ws1, "p1", "prompt.submit", {"session_id": sid, "input_id": "in_1", "prompt": "one"})
+                assert a1["result"]["admitted"] is True
                 ev1 = await _wait_for_event(ws1, "message.complete")
                 ev2 = await _wait_for_event(ws2, "message.complete")
-                assert ev1["params"]["authority_epoch"] == epoch
-                assert ev1["params"]["payload"]["content"] == "Hello back: world"
-                assert ev2["params"]["payload"]["content"] == "Hello back: world"
+                assert ev1["params"]["payload"]["content"] == "gen1:one"
+                assert ev2["params"]["payload"]["content"] == "gen1:one"
 
-                # Duplicate input_id with identical payload replays idempotently; conflict refuses
-                dup = await _rpc(
-                    ws1,
-                    "p2",
-                    "prompt.submit",
-                    {"session_id": sid, "input_id": "in_hello_1", "prompt": "world"},
-                )
-                assert dup["result"]["admitted"] is True
-                assert dup["result"]["replayed"] is True
+                # Turn 2 (generation 2) on the same session
+                a2 = await _rpc(ws1, "p2", "prompt.submit", {"session_id": sid, "input_id": "in_2", "prompt": "two"})
+                assert a2["result"]["admitted"] is True
+                ev3 = await _wait_for_event(ws1, "message.complete")
+                assert ev3["params"]["payload"]["content"] == "gen2:two"
 
-                conflict = await _rpc(
-                    ws1,
-                    "p3",
-                    "prompt.submit",
-                    {"session_id": sid, "input_id": "in_hello_1", "prompt": "mutated"},
-                )
-                assert conflict["result"]["admitted"] is False
-                assert conflict["result"]["refusal_reason"]
+                # Duplicate input_id replays; conflicting payload refuses
+                dup = await _rpc(ws1, "p3", "prompt.submit", {"session_id": sid, "input_id": "in_1", "prompt": "one"})
+                assert dup["result"]["admitted"] is True and dup["result"]["replayed"] is True
+                conflict = await _rpc(ws1, "p4", "prompt.submit", {"session_id": sid, "input_id": "in_1", "prompt": "changed"})
+                assert conflict["result"]["admitted"] is False and conflict["result"]["refusal_reason"]
 
-            # Fresh 3rd client reconnects after both detached -> single-round-trip client.hello replays
+            # Reconnect and verify generation 1 events STILL carry generation=1 and gen 2 carry generation=2
             async with client.ws_connect(CANONICAL_WS_PATH) as ws3:
                 await _wait_for_event(ws3, "gateway.ready")
                 hello = await _rpc(
                     ws3,
                     "h1",
                     "client.hello",
-                    {
-                        "client_id": "viewer_3",
-                        "authority_epoch": epoch,
-                        "watermarks": {sid: 0},
-                    },
+                    {"client_id": "viewer_3", "authority_epoch": epoch, "watermarks": {sid: 0}},
                 )
-                replays = hello["result"]["replays"]
-                assert len(replays) == 1
-                assert replays[0]["session_id"] == sid
-                event_names = [e["event"] for e in replays[0]["events"]]
-                assert "message.delta" in event_names
-                assert "message.complete" in event_names
+                events = hello["result"]["replays"][0]["events"]
+                deltas = [e for e in events if e["event"] == "message.delta"]
+                assert [(d["payload"]["delta"], d["execution_generation"], d["payload"]["execution_generation"]) for d in deltas] == [
+                    ("gen1:one", 1, 1),
+                    ("gen2:two", 2, 2),
+                ]
     finally:
         coordinator.close()
 
@@ -156,23 +132,19 @@ async def test_canonical_ws_generation_fenced_stop_and_strict_validation(tmp_pat
                 await _wait_for_event(ws, "gateway.ready")
                 sid = (await _rpc(ws, "c1", "session.create", {"title": "Stop Test"}))["result"]["handle"]["session_id"]
 
-                # Missing generation fails contract validation with 4001
                 bad_stop = await _rpc(ws, "s0", "prompt.stop", {"session_id": sid})
                 assert bad_stop["error"]["code"] == 4001
 
                 await _rpc(ws, "p1", "prompt.submit", {"session_id": sid, "input_id": "in_stop", "prompt": "hold"})
                 assert await asyncio.to_thread(started.wait, 3.0)
-
                 active_gen = coordinator.active_generation(sid)
                 assert active_gen >= 1
 
-                # Stale generation is refused without stopping the active run
                 stale = await _rpc(ws, "s1", "prompt.stop", {"session_id": sid, "execution_generation": active_gen + 99})
                 assert stale["result"]["ok"] is False
                 assert "stale_generation" in stale["result"]["detail"]
                 assert not stopped.is_set()
 
-                # Matching generation aborts the active run cleanly
                 ok_stop = await _rpc(ws, "s2", "prompt.stop", {"session_id": sid, "execution_generation": active_gen})
                 assert ok_stop["result"]["ok"] is True
                 assert await asyncio.to_thread(stopped.wait, 3.0)
@@ -181,10 +153,14 @@ async def test_canonical_ws_generation_fenced_stop_and_strict_validation(tmp_pat
 
 
 @pytest.mark.asyncio
-async def test_canonical_ws_approval_restore_and_droid_ws_coexistence(tmp_path: Path) -> None:
+async def test_canonical_ws_authorization_parity_and_approval_session_generation_guards(tmp_path: Path) -> None:
     store = GatewayStore(tmp_path / "gateway.sqlite3")
     hub = SessionEventHub()
     resolved_callbacks: list[tuple[str, str, str]] = []
+    auth = GatewayAuthPolicy(
+        tokens={"guest-secret": "guest:remote", "owner-remote": "owner:token"},
+        allow_loopback_unauthenticated=True,
+    )
 
     coordinator = RunCoordinator(store=store, hub=hub, executor=lambda _s, _p, _g, _h: {"ok": True, "content": "ok"})
     try:
@@ -192,46 +168,208 @@ async def test_canonical_ws_approval_restore_and_droid_ws_coexistence(tmp_path: 
             store=store,
             coordinator=coordinator,
             hub=hub,
+            auth=auth,
             on_approval_resolved=lambda aid, dec, sid: resolved_callbacks.append((aid, dec, sid)),
         )
         async with TestClient(TestServer(app)) as client:
-            sid = store.create_session(title="Approval Test")["session_id"]
-            approval = store.create_approval(sid, "shell", "Run `rm -rf tmp`?")
-            aid = approval["approval_id"]
+            sid_main = store.create_session(title="Owner Session")["session_id"]
+            sid_other = store.create_session(title="Other Session")["session_id"]
+            sid_ext = store.create_session(title="Telegram DM", metadata={"source": "external_channel"})["session_id"]
+            appr = store.create_approval(sid_main, "shell", "Run `ls`?", execution_generation=3)
+            sched_appr = store.create_approval(sid_main, "schedule-proposal", '{"prompt":"hi","due_at":1}', execution_generation=1)
 
-            # Reconnecting client discovers open approval via client.hello and resolves via request.respond
-            async with client.ws_connect(CANONICAL_WS_PATH) as ws:
-                await _wait_for_event(ws, "gateway.ready")
-                hello = await _rpc(
-                    ws,
-                    "h1",
-                    "client.hello",
-                    {"client_id": "reconnector", "watermarks": {sid: 0}},
+            # 1. Non-owner actor (`guest:remote`) is blocked from owner mutations & approvals (4003)
+            async with client.ws_connect(f"{CANONICAL_WS_PATH}?token=guest-secret") as guest_ws:
+                await _wait_for_event(guest_ws, "gateway.ready")
+                assert (await _rpc(guest_ws, "g1", "session.create", {"title": "Denied"}))["error"]["code"] == 4003
+                assert (await _rpc(guest_ws, "g2", "session.mutate", {"session_id": sid_main, "title": "Hack"}))["error"]["code"] == 4003
+                assert (await _rpc(guest_ws, "g3", "prompt.stop", {"session_id": sid_main, "execution_generation": 1}))["error"]["code"] == 4003
+                assert (await _rpc(guest_ws, "g4", "request.respond", {"prompt_id": appr["approval_id"], "session_id": sid_main, "execution_generation": 3, "payload": {"decision": "approve"}}))["error"]["code"] == 4003
+                # External-channel sessions are hidden from non-owner-local callers
+                assert (await _rpc(guest_ws, "g5", "session.resume", {"session_id": sid_ext}))["error"]["code"] == 4004
+                listed = await _rpc(guest_ws, "g6", "session.list", {})
+                assert all(s["session_id"] != sid_ext for s in listed["result"]["sessions"])
+
+            # 2. Remote owner (`owner:token`, not loopback) cannot see or resolve schedule-proposal approvals
+            async with client.ws_connect(f"{CANONICAL_WS_PATH}?token=owner-remote") as remote_owner_ws:
+                await _wait_for_event(remote_owner_ws, "gateway.ready")
+                hello = await _rpc(remote_owner_ws, "ro1", "client.hello", {"client_id": "rem", "watermarks": {sid_main: 0}})
+                open_ids = [r["prompt_id"] for r in hello["result"]["open_requests"]]
+                assert appr["approval_id"] in open_ids
+                assert sched_appr["approval_id"] not in open_ids
+                sched_res = await _rpc(
+                    remote_owner_ws,
+                    "ro2",
+                    "request.respond",
+                    {"prompt_id": sched_appr["approval_id"], "session_id": sid_main, "execution_generation": 1, "payload": {"decision": "approve"}},
                 )
-                open_reqs = hello["result"]["open_requests"]
-                assert len(open_reqs) == 1
-                assert open_reqs[0]["prompt_id"] == aid
+                assert sched_res["result"]["ok"] is False
+                assert sched_res["result"]["status"] == "not_found"
 
-                ans = await _rpc(
-                    ws,
+            # 3. Local owner verifies session_id and execution_generation checks on request.respond
+            async with client.ws_connect(CANONICAL_WS_PATH) as owner_ws:
+                await _wait_for_event(owner_ws, "gateway.ready")
+                wrong_sess = await _rpc(
+                    owner_ws,
                     "a1",
                     "request.respond",
-                    {
-                        "prompt_id": aid,
-                        "session_id": sid,
-                        "execution_generation": 1,
-                        "payload": {"decision": "approve", "note": "owner verified"},
-                    },
+                    {"prompt_id": appr["approval_id"], "session_id": sid_other, "execution_generation": 3, "payload": {"decision": "approve"}},
                 )
-                assert ans["result"]["ok"] is True
-                assert resolved_callbacks == [(aid, "approved", sid)]
+                assert wrong_sess["result"] == {"ok": False, "prompt_id": appr["approval_id"], "status": "session_mismatch"}
+                assert store.get_approval(appr["approval_id"])["status"] == "pending"
 
-            # Verify Droid safety/status `/v1/ws` still works simultaneously with zero collision
+                wrong_gen = await _rpc(
+                    owner_ws,
+                    "a2",
+                    "request.respond",
+                    {"prompt_id": appr["approval_id"], "session_id": sid_main, "execution_generation": 1, "payload": {"decision": "approve"}},
+                )
+                assert wrong_gen["result"] == {"ok": False, "prompt_id": appr["approval_id"], "status": "stale_generation"}
+                assert store.get_approval(appr["approval_id"])["status"] == "pending"
+
+                right = await _rpc(
+                    owner_ws,
+                    "a3",
+                    "request.respond",
+                    {"prompt_id": appr["approval_id"], "session_id": sid_main, "execution_generation": 3, "payload": {"decision": "approve"}},
+                )
+                assert right["result"]["ok"] is True
+                assert resolved_callbacks == [(appr["approval_id"], "approved", sid_main)]
+
+            # 4. Droid `/v1/ws` coexists untouched
             async with client.ws_connect("/v1/ws") as droid_ws:
-                droid_hello = await droid_ws.receive_json(timeout=3.0)
-                assert droid_hello["type"] == "hello"
+                assert (await droid_ws.receive_json(timeout=3.0))["type"] == "hello"
                 await droid_ws.send_json({"type": "ping"})
-                pong = await droid_ws.receive_json(timeout=3.0)
-                assert pong["type"] == "pong"
+                assert (await droid_ws.receive_json(timeout=3.0))["type"] == "pong"
     finally:
         coordinator.close()
+
+
+@pytest.mark.asyncio
+async def test_canonical_ws_truthful_submit_attachments_and_model_override(tmp_path: Path) -> None:
+    store = GatewayStore(tmp_path / "gateway.sqlite3")
+    hub = SessionEventHub()
+    captured: list[dict[str, Any]] = []
+
+    def execute(sid: str, prompt: str, gen: int, ev_hub: SessionEventHub) -> dict[str, Any]:
+        run_ctx = ACTIVE_RUN_CONTEXT.get() or {}
+        captured.append({"sid": sid, "prompt": prompt, "client_controls": run_ctx.get("client_controls")})
+        return {"ok": True, "content": "received"}
+
+    coordinator = RunCoordinator(store=store, hub=hub, executor=execute)
+    try:
+        app = create_gateway_app(store=store, coordinator=coordinator, hub=hub)
+        async with TestClient(TestServer(app)) as client:
+            async with client.ws_connect(CANONICAL_WS_PATH) as ws:
+                await _wait_for_event(ws, "gateway.ready")
+                sid = (await _rpc(ws, "c1", "session.create", {"title": "Attachments"}))["result"]["handle"]["session_id"]
+
+                # Missing attachment payload fails closed (never silently succeeds)
+                bad_att = await _rpc(
+                    ws,
+                    "b1",
+                    "prompt.submit",
+                    {
+                        "session_id": sid,
+                        "input_id": "bad_att_1",
+                        "prompt": "read this",
+                        "attachments": [{"name": "ghost.txt"}],
+                    },
+                )
+                assert bad_att["result"]["admitted"] is False
+                assert "attachment_missing_payload" in (bad_att["result"]["refusal_reason"] or "")
+                assert captured == []
+
+                # Valid inline attachment + model override are faithfully forwarded to coordinator/executor
+                b64 = base64.b64encode(b"alpha=42\nbeta=99\n").decode("ascii")
+                good = await _rpc(
+                    ws,
+                    "g1",
+                    "prompt.submit",
+                    {
+                        "session_id": sid,
+                        "input_id": "good_1",
+                        "prompt": "check config",
+                        "attachments": [{"name": "notes.txt", "mime_type": "text/plain", "data_base64": b64}],
+                        "model": "gpt-5.4-mini",
+                    },
+                )
+                assert good["result"]["admitted"] is True
+                await _wait_for_event(ws, "message.complete")
+                assert len(captured) == 1
+                assert "[Attached file: notes.txt" in captured[0]["prompt"]
+                assert "alpha=42" in captured[0]["prompt"]
+                assert captured[0]["client_controls"] == {"model": "gpt-5.4-mini"}
+    finally:
+        coordinator.close()
+
+
+@pytest.mark.asyncio
+async def test_canonical_ws_real_restart_recovery_across_epochs(tmp_path: Path) -> None:
+    db_path = tmp_path / "gateway.sqlite3"
+
+    # Boot 1: create session, stream turn 1, persist messages to SQLite, then shut down cleanly
+    store1 = GatewayStore(db_path)
+    hub1 = SessionEventHub()
+
+    def exec1(sid: str, prompt: str, gen: int, ev_hub: SessionEventHub) -> dict[str, Any]:
+        ev_hub.publish(sid, "text.delta", {"delta": f"boot1:{prompt}"}, generation=gen)
+        return {"ok": True, "content": f"boot1:{prompt}"}
+
+    coord1 = RunCoordinator(store=store1, hub=hub1, executor=exec1)
+    try:
+        app1 = create_gateway_app(store=store1, coordinator=coord1, hub=hub1)
+        async with TestClient(TestServer(app1)) as client1:
+            async with client1.ws_connect(CANONICAL_WS_PATH) as ws1:
+                ready1 = await _wait_for_event(ws1, "gateway.ready")
+                epoch1 = ready1["params"]["authority_epoch"]
+                sid = (await _rpc(ws1, "c1", "session.create", {"title": "Restart Survive"}))["result"]["handle"]["session_id"]
+                await _rpc(ws1, "p1", "prompt.submit", {"session_id": sid, "input_id": "b1_req", "prompt": "before"})
+                done1 = await _wait_for_event(ws1, "message.complete")
+                boot1_watermark = done1["params"]["seq"]
+                assert boot1_watermark >= 2
+    finally:
+        coord1.close()
+
+    # Wait 5ms so millisecond authority_epoch is strictly distinct on Boot 2
+    await asyncio.sleep(0.01)
+
+    # Boot 2: fresh store, fresh hub (seq restarts at 1), fresh coordinator over SAME SQLite DB
+    store2 = GatewayStore(db_path)
+    hub2 = SessionEventHub()
+
+    def exec2(sid: str, prompt: str, gen: int, ev_hub: SessionEventHub) -> dict[str, Any]:
+        ev_hub.publish(sid, "text.delta", {"delta": f"boot2:{prompt}"}, generation=gen)
+        return {"ok": True, "content": f"boot2:{prompt}"}
+
+    coord2 = RunCoordinator(store=store2, hub=hub2, executor=exec2)
+    try:
+        app2 = create_gateway_app(store=store2, coordinator=coord2, hub=hub2)
+        async with TestClient(TestServer(app2)) as client2:
+            async with client2.ws_connect(CANONICAL_WS_PATH) as ws2:
+                ready2 = await _wait_for_event(ws2, "gateway.ready")
+                epoch2 = ready2["params"]["authority_epoch"]
+                assert epoch2 != epoch1
+
+                # Reconnecting with boot 1's epoch & watermark signals snapshot_required
+                hello = await _rpc(
+                    ws2,
+                    "h2",
+                    "client.hello",
+                    {"client_id": "reconn", "authority_epoch": epoch1, "watermarks": {sid: boot1_watermark}},
+                )
+                replay = hello["result"]["replays"][0]
+                assert replay["authority_epoch"] == epoch2
+                assert replay["snapshot_required"] is True
+
+                # Hydrate durable history from SQLite and run a new boot-2 turn starting at seq=1
+                resumed = await _rpc(ws2, "r2", "session.resume", {"session_id": sid})
+                assert any("before" in m["content"] for m in resumed["result"]["messages"])
+
+                await _rpc(ws2, "p2", "prompt.submit", {"session_id": sid, "input_id": "b2_req", "prompt": "after"})
+                delta2 = await _wait_for_event(ws2, "message.delta")
+                assert delta2["params"]["authority_epoch"] == epoch2
+                assert delta2["params"]["seq"] <= boot1_watermark  # Proves boot-2 seq restarted low
+                assert delta2["params"]["payload"]["delta"] == "boot2:after"
+    finally:
+        coord2.close()

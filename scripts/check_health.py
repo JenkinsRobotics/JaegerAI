@@ -185,7 +185,9 @@ def _check_untimed_call(call: ast.Call) -> str | None:
         )
         if owner_name == "subprocess" and attr in _UNTIMED_SUBPROCESS_ATTRS:
             return f"subprocess.{attr}() without timeout="
-        if owner_name in ("requests", "urllib", "request", "httpx") and attr in _UNTIMED_HTTP_ATTRS:
+        if owner_name in ("requests", "httpx") and attr in _UNTIMED_HTTP_ATTRS:
+            return f"{owner_name}.{attr}() without timeout="
+        if owner_name in ("urllib", "request") and attr == "urlopen":
             return f"{owner_name}.{attr}() without timeout="
     return None
 

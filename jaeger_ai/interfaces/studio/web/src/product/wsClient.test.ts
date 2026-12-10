@@ -150,4 +150,128 @@ describe("JaegerWsClient", () => {
     await expect(badCall).rejects.toBeInstanceOf(JaegerRpcError);
     client.close();
   });
+
+  it("resets per-session watermarks on Gateway restart so boot-2 seq=1 deltas are never dropped", async () => {
+    const sockets: FakeSocket[] = [];
+    const seenDeltas: Array<{ seq: number; epoch: number; delta: string }> = [];
+    const snapshotRequests: string[] = [];
+
+    const client = new JaegerWsClient({
+      url: "http://127.0.0.1:33418",
+      clientId: "restart_ui",
+      reconnect: false,
+      journal: new MemorySubmissionJournal(),
+      webSocketFactory: () => {
+        const s = new FakeSocket();
+        sockets.push(s);
+        return s;
+      },
+    });
+    client.onEvent((frame) => {
+      if (frame.params.event === "message.delta") {
+        const payload = frame.params.payload as { delta: string };
+        seenDeltas.push({
+          seq: frame.params.seq,
+          epoch: frame.params.authority_epoch,
+          delta: payload.delta,
+        });
+      }
+    });
+    client.onSnapshotRequired((sid) => snapshotRequests.push(sid));
+
+    // Boot 1 (epoch 100): observe seq=1, seq=2, seq=3
+    client.connect();
+    const sock1 = sockets[0]!;
+    sock1.emitOpen();
+    sock1.emitFrame({
+      jsonrpc: "2.0",
+      method: "event",
+      params: {
+        event: "gateway.ready",
+        seq: 0,
+        authority_epoch: 100,
+        timestamp_ms: 1,
+        payload: { protocol: "jaeger-gateway-v1", instance_id: "gw_boot1", authority_epoch: 100, gateway_version: "1.0.8", capabilities: [] },
+      },
+    });
+    for (const seq of [1, 2, 3]) {
+      sock1.emitFrame({
+        jsonrpc: "2.0",
+        method: "event",
+        params: {
+          event: "message.delta",
+          seq,
+          authority_epoch: 100,
+          session_id: "s1",
+          execution_generation: 1,
+          timestamp_ms: seq,
+          payload: { session_id: "s1", request_id: "r1", execution_generation: 1, delta: `b1_${seq}`, channel: "answer" },
+        },
+      });
+    }
+    expect(client.getWatermark("s1")).toBe(3);
+
+    // Gateway restarts -> socket 1 closes, client reconnects to Boot 2 (epoch 200, instance gw_boot2)
+    sock1.close();
+    client.connect();
+    const sock2 = sockets[1]!;
+    sock2.emitOpen();
+    sock2.emitFrame({
+      jsonrpc: "2.0",
+      method: "event",
+      params: {
+        event: "gateway.ready",
+        seq: 0,
+        authority_epoch: 200,
+        timestamp_ms: 10,
+        payload: { protocol: "jaeger-gateway-v1", instance_id: "gw_boot2", authority_epoch: 200, gateway_version: "1.0.8", capabilities: [] },
+      },
+    });
+    // Watermark must reset to 0 immediately for the new epoch
+    expect(client.getWatermark("s1")).toBe(0);
+    expect(sock2.sent[0]?.method).toBe("client.hello");
+    expect((sock2.sent[0]?.params as Record<string, unknown>).authority_epoch).toBe(100);
+
+    sock2.emitFrame({
+      jsonrpc: "2.0",
+      id: sock2.sent[0]!.id,
+      result: {
+        instance_id: "gw_boot2",
+        authority_epoch: 200,
+        server_requests_enabled: true,
+        replays: [
+          {
+            session_id: "s1",
+            authority_epoch: 200,
+            latest_seq: 0,
+            truncated: false,
+            snapshot_required: true,
+            events: [],
+            error: null,
+          },
+        ],
+        open_requests: [],
+      },
+    });
+    await Promise.resolve();
+    expect(snapshotRequests).toEqual(["s1"]);
+
+    // Boot 2 emits its first new delta at seq=1 -> MUST be delivered, never dropped!
+    sock2.emitFrame({
+      jsonrpc: "2.0",
+      method: "event",
+      params: {
+        event: "message.delta",
+        seq: 1,
+        authority_epoch: 200,
+        session_id: "s1",
+        execution_generation: 1,
+        timestamp_ms: 11,
+        payload: { session_id: "s1", request_id: "r2", execution_generation: 1, delta: "b2_first", channel: "answer" },
+      },
+    });
+    expect(seenDeltas.at(-1)).toEqual({ seq: 1, epoch: 200, delta: "b2_first" });
+    expect(client.getWatermark("s1")).toBe(1);
+    client.close();
+  });
 });

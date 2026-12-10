@@ -211,6 +211,7 @@ class EventEnvelope:
     event_type: str
     payload: Mapping[str, Any]
     session_id: str = "default"
+    generation: int = 0
     trace_id: str = ""
     span_id: str = ""
     durable: bool = True

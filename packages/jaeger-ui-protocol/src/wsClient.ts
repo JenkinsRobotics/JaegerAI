@@ -160,6 +160,7 @@ export class JaegerWsClient {
   private stateListeners = new Set<(state: WsConnectionState) => void>();
   private helloListeners = new Set<(res: ClientHelloResult) => void>();
   private readyListeners = new Set<(ready: GatewayReadyPayload) => void>();
+  private snapshotRequiredListeners = new Set<(sessionId: string) => void>();
 
   constructor(options: JaegerWsClientOptions) {
     this.wsUrl = buildCanonicalWsUrl(options.url, options.token);
@@ -219,6 +220,11 @@ export class JaegerWsClient {
   onReady(listener: (ready: GatewayReadyPayload) => void): () => void {
     this.readyListeners.add(listener);
     return () => this.readyListeners.delete(listener);
+  }
+
+  onSnapshotRequired(listener: (sessionId: string) => void): () => void {
+    this.snapshotRequiredListeners.add(listener);
+    return () => this.snapshotRequiredListeners.delete(listener);
   }
 
   connect(): void {
@@ -398,17 +404,32 @@ export class JaegerWsClient {
 
       if (event === "gateway.ready") {
         const ready = frame.params.payload as GatewayReadyPayload;
-        this.instanceId = ready.instance_id;
         const prevEpoch = this.authorityEpoch;
+        const prevInstance = this.instanceId;
+        const prevWatermarks: Record<string, number> = {};
+        for (const [sid, seq] of this.watermarks.entries()) {
+          prevWatermarks[sid] = seq;
+        }
+        const restarted =
+          (prevEpoch !== null && prevEpoch !== ready.authority_epoch) ||
+          (prevInstance !== "" && prevInstance !== ready.instance_id);
+        this.instanceId = ready.instance_id;
         this.authorityEpoch = ready.authority_epoch;
+        if (restarted) {
+          // New Gateway boot resets in-memory hub sequence numbers to 1; reset watermarks
+          // immediately BEFORE accepting new-epoch frames so seq=1..N are never dropped.
+          for (const sid of this.watermarks.keys()) {
+            this.watermarks.set(sid, 0);
+          }
+        }
         for (const listener of this.readyListeners) {
           listener(ready);
         }
-        void this.sendClientHello(prevEpoch);
+        void this.sendClientHello(prevEpoch, prevWatermarks, restarted);
       } else if (session_id && seq > 0) {
         const prev = this.watermarks.get(session_id) ?? 0;
         if (seq <= prev) {
-          return; // Deduplicate already-seen seq on replay/overlap.
+          return; // Deduplicate already-seen seq within the same authority epoch.
         }
         this.watermarks.set(session_id, seq);
       }
@@ -419,11 +440,11 @@ export class JaegerWsClient {
     }
   }
 
-  private async sendClientHello(previousEpoch: number | null): Promise<void> {
-    const watermarks: Record<string, number> = {};
-    for (const [sid, seq] of this.watermarks.entries()) {
-      watermarks[sid] = seq;
-    }
+  private async sendClientHello(
+    previousEpoch: number | null,
+    watermarks: Record<string, number>,
+    restarted: boolean,
+  ): Promise<void> {
     try {
       const hello = await this.call("client.hello", {
         client_id: this.clientId,
@@ -438,6 +459,11 @@ export class JaegerWsClient {
         if (replay.error === "not_found") {
           this.watermarks.delete(replay.session_id);
           continue;
+        }
+        if (replay.snapshot_required || restarted) {
+          for (const listener of this.snapshotRequiredListeners) {
+            listener(replay.session_id);
+          }
         }
         for (const ev of replay.events ?? []) {
           const prev = this.watermarks.get(replay.session_id) ?? 0;

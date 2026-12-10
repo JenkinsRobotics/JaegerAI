@@ -8,10 +8,12 @@ import AppKit
 import JaegerShellCore
 import WebKit
 
+#if compiler(>=6.2)
 @available(macOS 26, *)
 private final class ChromeGlassBackdropView: NSGlassEffectView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
+#endif
 
 private final class ChromeVibrancyBackdropView: NSVisualEffectView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -90,6 +92,7 @@ enum NativeChrome {
         let height = CGFloat(NativeChromeContract.bandHeight)
         let frame = NSRect(x: 0, y: max(0, bounds.height - height), width: width, height: height)
 
+        #if compiler(>=6.2)
         if #available(macOS 26, *) {
             let glass = ChromeGlassBackdropView(frame: frame)
             glass.identifier = backdropIdentifier
@@ -98,15 +101,16 @@ enum NativeChrome {
             glass.tintColor = nil
             glass.autoresizingMask = [.width, .minYMargin]
             webView.addSubview(glass, positioned: .below, relativeTo: nil)
-        } else {
-            let effect = ChromeVibrancyBackdropView(frame: frame)
-            effect.identifier = backdropIdentifier
-            effect.material = .titlebar
-            effect.blendingMode = .withinWindow
-            effect.state = .followsWindowActiveState
-            effect.autoresizingMask = [.width, .minYMargin]
-            webView.addSubview(effect, positioned: .below, relativeTo: nil)
+            return
         }
+        #endif
+        let effect = ChromeVibrancyBackdropView(frame: frame)
+        effect.identifier = backdropIdentifier
+        effect.material = .titlebar
+        effect.blendingMode = .withinWindow
+        effect.state = .followsWindowActiveState
+        effect.autoresizingMask = [.width, .minYMargin]
+        webView.addSubview(effect, positioned: .below, relativeTo: nil)
     }
 
     /// WebKit stores underPageBackgroundColor resolved, so set it again for each appearance.

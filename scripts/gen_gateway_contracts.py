@@ -23,11 +23,12 @@ from pydantic import BaseModel
 from pydantic_core import PydanticUndefined
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-GATEWAY_SRC = REPO_ROOT / "packages" / "jaeger-gateway" / "src"
 DEFAULT_TS_OUT = REPO_ROOT / "packages" / "jaeger-ui-protocol" / "src" / "gateway-contract.generated.ts"
 
-if str(GATEWAY_SRC) not in sys.path:
-    sys.path.insert(0, str(GATEWAY_SRC))
+for _pkg_src in sorted((REPO_ROOT / "packages").glob("jaeger-*/src")):
+    _src_str = str(_pkg_src)
+    if _src_str not in sys.path:
+        sys.path.insert(0, _src_str)
 
 
 def _is_model_type(tp: Any) -> bool:

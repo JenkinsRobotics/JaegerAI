@@ -44,10 +44,11 @@ jobs:
           python -m pip install "aiohttp>=3.10" "httpx>=0.27" "mcp>=1.0" "pydantic>=2.7" "pyyaml>=6.0" pytest pytest-asyncio hypothesis ruff
       - name: Run critical Python checks and Stage 0 gates
         run: |
+          STANDALONE_SRC_PATHS="packages/jaeger-contracts/src:packages/jaeger-models/src:packages/jaeger-tools/src:packages/jaeger-loop/src:packages/jaeger-memory/src:packages/jaeger-authority/src:packages/jaeger-orchestration/src:packages/jaeger-reliability/src:packages/jaeger-events/src:packages/jaeger-gateway/src:packages/jaeger-mcp/src:packages/jaeger-macos/src:packages/jaeger-lsp/src:packages/jaeger-checkpoints/src:packages/jaeger-skills/src:packages/jaeger-cognition/src:packages/jaeger-avatar/src:packages/jaeger-business/src:packages/jaeger-youtube/src:packages/jaeger-channels/src:packages/jaeger-embodiment-minecraft/src:packages/jaeger-hardware/src:packages/jaeger-droid/src:packages/jaeger-wake/src:packages/jaeger-choreography/src:packages/jaeger-satellite/src:packages/jaeger-realtime/src:packages/jaeger-vision/src:packages/jaeger-evals/src:packages/jaeger-protocols/src"
           ruff check --no-cache --select E9,F63,F7,F82 .
-          python -B scripts/check_health.py
-          python -B scripts/gen_gateway_contracts.py --check
-          python -B scripts/prompt_surface.py check
+          PYTHONPATH="${STANDALONE_SRC_PATHS}:." python -B scripts/check_health.py
+          PYTHONPATH="${STANDALONE_SRC_PATHS}:." python -B scripts/gen_gateway_contracts.py --check
+          PYTHONPATH="${STANDALONE_SRC_PATHS}:." python -B scripts/prompt_surface.py check
       - name: Run standalone package, layering, E2E, and hygiene tests
         run: |
           STANDALONE_SRC_PATHS="packages/jaeger-contracts/src:packages/jaeger-models/src:packages/jaeger-tools/src:packages/jaeger-loop/src:packages/jaeger-memory/src:packages/jaeger-authority/src:packages/jaeger-orchestration/src:packages/jaeger-reliability/src:packages/jaeger-events/src:packages/jaeger-gateway/src:packages/jaeger-mcp/src:packages/jaeger-macos/src:packages/jaeger-lsp/src:packages/jaeger-checkpoints/src:packages/jaeger-skills/src:packages/jaeger-cognition/src:packages/jaeger-avatar/src:packages/jaeger-business/src:packages/jaeger-youtube/src:packages/jaeger-channels/src:packages/jaeger-embodiment-minecraft/src:packages/jaeger-hardware/src:packages/jaeger-droid/src:packages/jaeger-wake/src:packages/jaeger-choreography/src:packages/jaeger-satellite/src:packages/jaeger-realtime/src:packages/jaeger-vision/src:packages/jaeger-evals/src:packages/jaeger-protocols/src"

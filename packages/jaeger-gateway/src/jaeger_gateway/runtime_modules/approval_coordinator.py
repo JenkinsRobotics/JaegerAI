@@ -171,7 +171,10 @@ def request_tool_approval(rt: Any, proposal: Any, verdict: Any) -> bool:
     prompt_text = f"{prefix}{reason}\nAction: {tool_name}({preview})"
     if session_id == MAIN_CHAT_SESSION_ID:
         rt.store.main_chat_session()
-    row = rt.store.create_approval(session_id, tool_name, prompt_text)
+    effective_gen = max(1, int(generation))
+    row = rt.store.create_approval(
+        session_id, tool_name, prompt_text, execution_generation=effective_gen,
+    )
     aid = str(row["approval_id"])
 
     ev = threading.Event()
@@ -183,6 +186,7 @@ def request_tool_approval(rt: Any, proposal: Any, verdict: Any) -> bool:
     payload = {
         "approval_id": aid,
         "session_id": session_id,
+        "execution_generation": effective_gen,
         "tool_name": tool_name,
         "prompt": prompt_text,
         "rule_pattern": rule_pattern,

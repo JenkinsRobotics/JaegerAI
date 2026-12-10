@@ -334,7 +334,6 @@
     "packages/jaeger-gateway/src/jaeger_gateway/routes_droid_os.py": {
       "JH001": 1,
       "JH003": 1,
-      "JH004": 3,
       "JH007": 1,
       "JH008": 1
     },
@@ -351,8 +350,7 @@
       "JH007": 1
     },
     "packages/jaeger-gateway/src/jaeger_gateway/routes_helpers.py": {
-      "JH001": 3,
-      "JH004": 2
+      "JH001": 3
     },
     "packages/jaeger-gateway/src/jaeger_gateway/routes_mcp_and_bots.py": {
       "JH003": 9
@@ -394,7 +392,6 @@
     "packages/jaeger-gateway/src/jaeger_gateway/routes_system_admin.py": {
       "JH001": 3,
       "JH003": 8,
-      "JH004": 1,
       "JH007": 1
     },
     "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/approval_coordinator.py": {
