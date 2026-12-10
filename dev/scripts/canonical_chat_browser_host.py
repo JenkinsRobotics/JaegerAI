@@ -49,6 +49,7 @@ async def run_host(dist_dir: Path, port: int) -> None:
         "dropped_ack_count": 0,
         "replayed_ack_observed": 0,
         "drop_next_submit_ack": False,
+        "hold_next_turn": False,
         "model_received": None,
         "prompts_received": [],
     }
@@ -75,7 +76,8 @@ async def run_host(dist_dir: Path, port: int) -> None:
             part2 = "Part 2: recovered-mid-stream"
             ev_hub.publish(sid, "text.delta", {"delta": part1}, generation=gen)
             chunk1_emitted.set()
-            release_turn.wait(15.0)
+            if state["hold_next_turn"]:
+                release_turn.wait(15.0)
             ev_hub.publish(sid, "text.delta", {"delta": part2}, generation=gen)
             return {"ok": True, "content": part1 + part2}
 
@@ -95,9 +97,23 @@ async def run_host(dist_dir: Path, port: int) -> None:
             chunk1_emitted.clear()
             release_turn.clear()
             state["drop_next_submit_ack"] = True
+            state["hold_next_turn"] = True
             return web.json_response({"ok": True, "armed": True})
 
+        async def handle_reset(_request: web.Request) -> web.Response:
+            chunk1_emitted.clear()
+            release_turn.set()
+            state["execution_count"] = 0
+            state["dropped_ack_count"] = 0
+            state["replayed_ack_observed"] = 0
+            state["drop_next_submit_ack"] = False
+            state["hold_next_turn"] = False
+            state["model_received"] = None
+            state["prompts_received"] = []
+            return web.json_response({"ok": True, "reset": True})
+
         async def handle_release(_request: web.Request) -> web.Response:
+            state["hold_next_turn"] = False
             release_turn.set()
             return web.json_response({"ok": True, "released": True})
 
@@ -197,6 +213,7 @@ async def run_host(dist_dir: Path, port: int) -> None:
         front_app = web.Application()
         front_app.router.add_get("/health", handle_health)
         front_app.router.add_post("/__proof/arm-drop-next-ack", handle_arm_drop)
+        front_app.router.add_post("/__proof/reset", handle_reset)
         front_app.router.add_post("/__proof/release-turn", handle_release)
         front_app.router.add_get("/__proof/status", handle_status)
         front_app.router.add_get(CANONICAL_WS_PATH, handle_ws_proxy)

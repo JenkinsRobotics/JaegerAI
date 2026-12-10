@@ -2,6 +2,8 @@ import { useCallback, useLayoutEffect, useMemo, useRef, type MutableRefObject } 
 import { flushSync } from "react-dom";
 import type { ActivityEvent } from "./Activity";
 import { api } from "./api";
+import { studioWsBridge } from "./canonical/studioWsBridge";
+import { isStudioCanonicalWsEnabled } from "./canonical/wsTransportFlag";
 import { ChatWelcome } from "./chat/ChatWelcome";
 import { Composer, type DraftImage } from "./chat/Composer";
 import { LiveWork } from "./chat/LiveWork";
@@ -12,7 +14,7 @@ import type { ConversationSummary } from "./ConversationHistory";
 import { GatewayBrowser } from "./product/GatewayBrowser";
 import { StudioLiveWorkCard } from "./product/StudioLiveWorkCard";
 import { StudioTopicRail, type StudioCheckpoint } from "./product/StudioTopicRail";
-import { MAIN_CHAT_KEY, type BotContact } from "./product/UnifiedChatSidebar";
+import { BOT_DM_PREFIX, MAIN_CHAT_KEY, type BotContact } from "./product/UnifiedChatSidebar";
 import {
   getOrCreateSlice,
   saveScrollForSession,
@@ -421,7 +423,13 @@ export function StudioChatPane({
           commandBusy={commands.busy}
           busyMode={commands.busyMode}
           recall={commands.recall}
-          stop={() => void act(() => api("/api/stop", {}))}
+          stop={() => void act(async () => {
+            if (isStudioCanonicalWsEnabled() && currentSession.startsWith("gateway-") && !currentSession.startsWith(BOT_DM_PREFIX)) {
+              const stopped = await studioWsBridge.stopTurn(currentSession);
+              if (stopped) return;
+            }
+            await api("/api/stop", {});
+          })}
           onSaved={(next, current) => { setSettings(next); setState(current); }}
           onPage={id => { if (compact) openMain(id); else { location.hash = id; setPage(id); } }}
           onError={setError}

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   BrowserStorageSubmissionJournal,
+  JaegerRpcError,
   JaegerWsClient,
   type ClientHelloResult,
   type JsonRpcEventFrame,
@@ -13,6 +14,46 @@ import {
   type WebSocketLike,
   type WsConnectionState,
 } from "@jaeger/ui-protocol";
+
+export interface SessionIdStore {
+  load(): string | null;
+  save(sessionId: string | null): void;
+}
+
+export class BrowserSessionIdStore implements SessionIdStore {
+  private readonly key: string;
+  constructor(storageKey: string) {
+    this.key = `${storageKey}:active_session`;
+  }
+  load(): string | null {
+    if (typeof localStorage === "undefined") return null;
+    try {
+      const val = localStorage.getItem(this.key);
+      return val && val.trim() ? val.trim() : null;
+    } catch {
+      return null;
+    }
+  }
+  save(sessionId: string | null): void {
+    if (typeof localStorage === "undefined") return;
+    try {
+      if (sessionId && sessionId.trim()) localStorage.setItem(this.key, sessionId.trim());
+      else localStorage.removeItem(this.key);
+    } catch {
+      // Ignore quota / privacy mode errors.
+    }
+  }
+}
+
+export class MemorySessionIdStore implements SessionIdStore {
+  private current: string | null = null;
+  load(): string | null {
+    return this.current;
+  }
+  save(sessionId: string | null): void {
+    this.current = sessionId && sessionId.trim() ? sessionId.trim() : null;
+  }
+}
 
 export interface CanonicalChatMessage {
   key: string;
@@ -30,6 +71,7 @@ export interface UseCanonicalChatOptions {
   initialSessionId?: string | null;
   storageKey?: string;
   journal?: SubmissionJournal;
+  sessionStore?: SessionIdStore;
   webSocketFactory?: (url: string) => WebSocketLike;
   maxReconnectDelayMs?: number;
 }
@@ -84,6 +126,7 @@ export function useCanonicalChat(options: UseCanonicalChatOptions) {
   const [error, setError] = useState<string | null>(null);
 
   const clientRef = useRef<JaegerWsClient | null>(null);
+  const sessionStoreRef = useRef<SessionIdStore | null>(null);
   const sessionIdRef = useRef<string | null>(options.initialSessionId ?? null);
   const hydratedRef = useRef(false);
   const flushingRef = useRef(false);
@@ -101,11 +144,25 @@ export function useCanonicalChat(options: UseCanonicalChatOptions) {
       message_limit: 200,
     });
     sessionIdRef.current = snap.handle.session_id;
+    sessionStoreRef.current?.save(snap.handle.session_id);
     setSessionId(snap.handle.session_id);
     setExecutionGeneration((prev) => Math.max(prev, snap.handle.execution_generation));
     setRunning(snap.handle.execution_state === "running");
     client.trackSession(snap.handle.session_id, snap.latest_seq);
     setMessages((prev) => mergeSnapshotMessages(prev, snap.messages ?? []));
+  }, []);
+
+  const createFreshSession = useCallback(async (client: JaegerWsClient) => {
+    const created = await client.call("session.create", { title: "Canonical Chat" });
+    const activeSid = created.handle.session_id;
+    sessionIdRef.current = activeSid;
+    sessionStoreRef.current?.save(activeSid);
+    setSessionId(activeSid);
+    setExecutionGeneration(created.handle.execution_generation);
+    setRunning(created.handle.execution_state === "running");
+    client.trackSession(activeSid, created.latest_seq);
+    setMessages((prev) => mergeSnapshotMessages(prev, created.messages ?? []));
+    return activeSid;
   }, []);
 
   const flushPendingSubmissions = useCallback(
@@ -160,9 +217,12 @@ export function useCanonicalChat(options: UseCanonicalChatOptions) {
   );
 
   useEffect(() => {
-    const journal =
-      options.journal ??
-      new BrowserStorageSubmissionJournal(options.storageKey || "jaeger.ws.pending_submissions.v1");
+    const storageKey = options.storageKey || "jaeger.ws.pending_submissions.v1";
+    const journal = options.journal ?? new BrowserStorageSubmissionJournal(storageKey);
+    const sessionStore =
+      options.sessionStore ??
+      (options.journal ? new MemorySessionIdStore() : new BrowserSessionIdStore(storageKey));
+    sessionStoreRef.current = sessionStore;
     const client = new JaegerWsClient({
       url: options.wsUrl,
       token: options.token,
@@ -262,16 +322,21 @@ export function useCanonicalChat(options: UseCanonicalChatOptions) {
         try {
           let activeSid = sessionIdRef.current;
           if (!hydratedRef.current) {
-            if (options.initialSessionId) {
-              await hydrateSession(client, options.initialSessionId);
-              activeSid = sessionIdRef.current;
+            const targetSid = options.initialSessionId || sessionStore.load();
+            if (targetSid) {
+              try {
+                await hydrateSession(client, targetSid);
+                activeSid = sessionIdRef.current;
+              } catch (err) {
+                if (err instanceof JaegerRpcError && err.code === 4004) {
+                  sessionStore.save(null);
+                  activeSid = await createFreshSession(client);
+                } else {
+                  throw err;
+                }
+              }
             } else {
-              const created = await client.call("session.create", { title: "Canonical Chat" });
-              activeSid = created.handle.session_id;
-              sessionIdRef.current = activeSid;
-              setSessionId(activeSid);
-              client.trackSession(activeSid, created.latest_seq);
-              setMessages((prev) => mergeSnapshotMessages(prev, created.messages ?? []));
+              activeSid = await createFreshSession(client);
             }
             hydratedRef.current = true;
           } else if (activeSid) {
@@ -305,8 +370,10 @@ export function useCanonicalChat(options: UseCanonicalChatOptions) {
     options.initialSessionId,
     options.storageKey,
     options.journal,
+    options.sessionStore,
     options.webSocketFactory,
     options.maxReconnectDelayMs,
+    createFreshSession,
     hydrateSession,
     flushPendingSubmissions,
     syncPendingCount,
@@ -397,6 +464,20 @@ export function useCanonicalChat(options: UseCanonicalChatOptions) {
     }
   }, [executionGeneration]);
 
+  const startNewSession = useCallback(async () => {
+    const client = clientRef.current;
+    if (!client) return;
+    setError(null);
+    setMessages([]);
+    setRunning(false);
+    setExecutionGeneration(0);
+    try {
+      await createFreshSession(client);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, [createFreshSession]);
+
   return {
     connectionState,
     sessionId,
@@ -409,5 +490,6 @@ export function useCanonicalChat(options: UseCanonicalChatOptions) {
     error,
     sendPrompt,
     stopTurn,
+    startNewSession,
   };
 }

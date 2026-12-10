@@ -530,6 +530,22 @@ def _load_macos_dispatcher():
         return dispatch_apple_tool
 
 
+def _gateway_ws_url(gateway) -> str:
+    """Return the canonical `/v1/rpc/ws` URL for the configured Gateway without any secret token."""
+    raw = str(getattr(gateway, "url", "") or "").strip().rstrip("/")
+    if not raw:
+        return ""
+    if raw.startswith("https://"):
+        base = "wss://" + raw[len("https://"):]
+    elif raw.startswith("http://"):
+        base = "ws://" + raw[len("http://"):]
+    elif raw.startswith(("ws://", "wss://")):
+        base = raw
+    else:
+        return ""
+    return base if base.endswith("/v1/rpc/ws") else f"{base}/v1/rpc/ws"
+
+
 def create_server(operator, *, port, dist, feature_dist):
     foundation.STATIC = Path(dist)
     server = foundation.create_server(operator, port)
@@ -542,5 +558,6 @@ def create_server(operator, *, port, dist, feature_dist):
     server.live = LiveExperience(operator.gateway)
     operator._live_experience = server.live
     server.screen.config.update(title="Jaeger AI", name=operator.settings.robot_name,
-                                product="jaeger-ai", foundation_version="1.6.1")
+                                product="jaeger-ai", foundation_version="1.6.1",
+                                gateway_ws_url=_gateway_ws_url(operator.gateway))
     return server

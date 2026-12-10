@@ -6,6 +6,7 @@ import { createRoot } from "react-dom/client";
 import { Menu } from "./Menu";
 import { App } from "./App";
 import { CanonicalChatSurface } from "./canonical/CanonicalChatSurface";
+import { setStudioGatewayWsUrl } from "./canonical/wsTransportFlag";
 import { DisplayWindow } from "./DisplayWindow";
 import { FloatingInput } from "./floating/FloatingInput";
 import { OfflineBanner } from "./OfflineBanner";
@@ -46,10 +47,11 @@ async function boot() {
     return;
   }
   registerServiceWorker();
-  const cfg: Partial<BodyConfig> & { runtime?: string } =
+  const cfg: Partial<BodyConfig> & { runtime?: string; gateway_ws_url?: string } =
     surface === "canonical-chat"
       ? {}
       : await fetch('/ui/config').then(r => r.ok ? r.json() : {}).catch(() => ({}));
+  if (cfg.gateway_ws_url) setStudioGatewayWsUrl(cfg.gateway_ws_url);
   const showBanner =
     surface !== "menu" &&
     surface !== "display" &&

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
+import { studioWsBridge } from "./canonical/studioWsBridge";
+import { isStudioCanonicalWsEnabled } from "./canonical/wsTransportFlag";
 import type { ChatMenu } from "./ChatControls";
 import type { DraftImage } from "./chat/Composer";
 import type { MainChatMessage } from "./chat/MainChatPreview";
@@ -273,8 +275,50 @@ export function useStudioSession(compact: boolean) {
     setSending(true);
     const text = draft;
     const session = currentSession;
-    const clientSwitchedWhileBusy = operatorWorking && session !== getBackendSessionId() && session.startsWith("gateway-") && !session.startsWith(BOT_DM_PREFIX);
+    const isGatewayChat = session.startsWith("gateway-") && !session.startsWith(BOT_DM_PREFIX);
+    const clientSwitchedWhileBusy = operatorWorking && session !== getBackendSessionId() && isGatewayChat;
     void act(async () => {
+      if (isStudioCanonicalWsEnabled() && isGatewayChat) {
+        const promptText = messageText(text);
+        const steering = !images.length && (steer ?? (state.status === "working" && commands.busyMode === "steer"));
+        if (steering && !clientSwitchedWhileBusy) {
+          const steerRes = await studioWsBridge.steerTurn(session, promptText);
+          commands.remember(text);
+          if (getActiveSessionId() === session) {
+            if (draftRef.current === text) setDraft("");
+            setEditing(false);
+            if (steerRes.delivery === "queued") {
+              setNotice("The active turn ended; your message is queued as a follow-up.");
+            }
+          } else {
+            setDraftForSession(session, "");
+          }
+          return;
+        }
+        const imagePayloads = images.map(image => image.url.split(",", 2)[1]).filter(Boolean);
+        const submitRes = await studioWsBridge.submitTurn({
+          studioSessionId: session,
+          prompt: promptText,
+          images: imagePayloads,
+        });
+        commands.remember(text);
+        if (images.length) changeImages(session, current => current.filter(image => !images.includes(image)));
+        if (!submitRes.queued) {
+          startActiveTurn(session, submitRes.requestId, promptText);
+        }
+        if (getActiveSessionId() === session) {
+          if (draftRef.current === text) setDraft("");
+          setEditing(false);
+          if (submitRes.pendingRetry) {
+            setNotice("Connection interrupted while confirming send; retrying automatically on reconnect.");
+          } else if (submitRes.queued) {
+            setNotice("Message queued behind the active turn.");
+          }
+        } else {
+          setDraftForSession(session, "");
+        }
+        return;
+      }
       if (clientSwitchedWhileBusy) {
         const gwSid = session.slice("gateway-".length);
         const runRes = await api<{ ok?: boolean; request_id?: string; error?: string }>(`/v1/sessions/${encodeURIComponent(gwSid)}/runs`, {

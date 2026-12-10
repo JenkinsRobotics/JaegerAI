@@ -69,3 +69,12 @@ def test_native_approvals_remain_available_while_gateway_is_offline():
     _, payload = answer(app, 'GET', '/api/permissions', {})
     assert payload['pending'] == [{'id': 'native'}]
     assert payload['gateway_error'] == 'offline'
+
+
+def test_gateway_ws_url_derives_canonical_endpoint_without_leaking_token():
+    from jaeger_ai.interfaces.studio.host import _gateway_ws_url
+
+    assert _gateway_ws_url(SimpleNamespace(url='http://127.0.0.1:33418', token='secret')) == 'ws://127.0.0.1:33418/v1/rpc/ws'
+    assert _gateway_ws_url(SimpleNamespace(url='https://gw.example.test/', token='secret')) == 'wss://gw.example.test/v1/rpc/ws'
+    assert _gateway_ws_url(SimpleNamespace(url='ws://127.0.0.1:33418/v1/rpc/ws', token='secret')) == 'ws://127.0.0.1:33418/v1/rpc/ws'
+    assert 'secret' not in _gateway_ws_url(SimpleNamespace(url='http://127.0.0.1:33418', token='secret'))

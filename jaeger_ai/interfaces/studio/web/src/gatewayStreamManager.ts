@@ -1,4 +1,6 @@
 import { api } from "./api";
+import { studioWsBridge } from "./canonical/studioWsBridge";
+import { isStudioCanonicalWsEnabled } from "./canonical/wsTransportFlag";
 import { parseSafeJson } from "./ErrorBoundary";
 import type { ChatMedia, Turn } from "./types";
 
@@ -215,6 +217,10 @@ function openStreamConnection(entry: ManagedGatewayStream, cb: GatewayStreamCall
 
 export function ensureGatewayStream(sessionId: string, cb: GatewayStreamCallbacks): void {
   if (!sessionId.startsWith("gateway-")) return;
+  if (isStudioCanonicalWsEnabled()) {
+    studioWsBridge.attachSession(sessionId, cb, emitGatewayActivity);
+    return;
+  }
   const gwSid = sessionId.slice("gateway-".length);
   if (!gwSid) return;
   const existing = gatewayStreams.get(sessionId);
@@ -232,6 +238,10 @@ export function ensureGatewayStream(sessionId: string, cb: GatewayStreamCallback
 }
 
 export function closeGatewayStream(sessionId: string): void {
+  if (isStudioCanonicalWsEnabled()) {
+    studioWsBridge.detachSession(sessionId);
+    return;
+  }
   const entry = gatewayStreams.get(sessionId);
   if (!entry) return;
   entry.closed = true;
@@ -251,6 +261,10 @@ export function syncManagedGatewayStreams(
   onChatRoute: boolean,
   cb: GatewayStreamCallbacks,
 ): void {
+  if (isStudioCanonicalWsEnabled()) {
+    studioWsBridge.syncSessions(viewedSession, onChatRoute, cb, emitGatewayActivity);
+    return;
+  }
   for (const [sid] of gatewayStreams) {
     const keepForView = onChatRoute && sid === viewedSession;
     const keepForBackground = cb.isStreaming(sid);
@@ -264,12 +278,17 @@ export function syncManagedGatewayStreams(
 }
 
 export function reconnectManagedGatewayStreams(cb: GatewayStreamCallbacks): void {
+  if (isStudioCanonicalWsEnabled()) {
+    studioWsBridge.reconnectAll();
+    return;
+  }
   for (const entry of gatewayStreams.values()) {
     if (!entry.closed) openStreamConnection(entry, cb);
   }
 }
 
 export function closeAllManagedGatewayStreams(): void {
+  studioWsBridge.closeAll();
   for (const sid of [...gatewayStreams.keys()]) {
     closeGatewayStream(sid);
   }

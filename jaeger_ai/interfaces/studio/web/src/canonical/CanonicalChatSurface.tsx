@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import type { PromptAttachment, SubmissionJournal, WebSocketLike } from "@jaeger/ui-protocol";
-import { useCanonicalChat } from "./useCanonicalChat";
+import { useCanonicalChat, type SessionIdStore } from "./useCanonicalChat";
 import "./CanonicalChatSurface.css";
 
 export interface CanonicalChatSurfaceProps {
@@ -10,6 +10,7 @@ export interface CanonicalChatSurfaceProps {
   initialModel?: string;
   storageKey?: string;
   journal?: SubmissionJournal;
+  sessionStore?: SessionIdStore;
   webSocketFactory?: (url: string) => WebSocketLike;
   maxReconnectDelayMs?: number;
 }
@@ -47,6 +48,7 @@ export function CanonicalChatSurface(props: CanonicalChatSurfaceProps) {
     initialSessionId,
     storageKey,
     journal: props.journal,
+    sessionStore: props.sessionStore,
     webSocketFactory: props.webSocketFactory,
     maxReconnectDelayMs: props.maxReconnectDelayMs,
   });
@@ -117,6 +119,15 @@ export function CanonicalChatSurface(props: CanonicalChatSurfaceProps) {
           <span className="canonical-chat__pill" data-testid="canonical-reconnect-count">
             reconnects: {chat.reconnectCount}
           </span>
+          <button
+            type="button"
+            className="canonical-chat__btn"
+            data-testid="canonical-new-session-btn"
+            onClick={() => void chat.startNewSession()}
+            disabled={chat.connectionState !== "connected"}
+          >
+            New chat
+          </button>
         </div>
       </header>
 
