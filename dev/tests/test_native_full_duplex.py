@@ -378,7 +378,13 @@ def test_awareness_brief_distinguishes_standby_from_global_estop_and_voice_barge
         droid={"awake": False, "sleeping": True, "estop_latched": False, "pose": {"tracking": False}},
     )
     assert "Global E-Stop=clear" in brief
-    assert "NOT an E-Stop" in brief
+    assert "LATCHED" not in brief
+    assert "Droid Body:" not in brief
+    awake_brief = wm.build_awareness_brief(
+        governor={"host_available_gb": 12.0, "estop_active": False, "idle_life_enabled": True},
+        droid={"awake": True, "sleeping": False, "estop_latched": False, "pose": {"tracking": True}},
+    )
+    assert "Droid Body: awake (tracking)" in awake_brief
 
     # Voice barge-in cancellation must settle cleanly without polluting chat history with Aborted bubbles
     store = GatewayStore(tmp_path / "gw_barge.sqlite3")

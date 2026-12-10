@@ -31,12 +31,34 @@
       "@jaeger/ui-office/*": ["../../../../packages/jaeger-ui-office/src/*"],
       "@jaeger/ui-features": ["../../../../packages/jaeger-ui-features/src/index.ts"],
       "@jaeger/ui-features/*": ["../../../../packages/jaeger-ui-features/src/*"],
-      "react": ["../../ui/node_modules/@types/react/index.d.ts"],
-      "react/*": ["../../ui/node_modules/@types/react/*"],
-      "react-dom": ["../../ui/node_modules/@types/react-dom/index.d.ts"],
-      "react-dom/*": ["../../ui/node_modules/@types/react-dom/*"],
-      "three": ["../../ui/node_modules/@types/three/index.d.ts"],
-      "three/*": ["../../ui/node_modules/@types/three/*"],
+      "react": [
+        "../../ui/node_modules/@types/react/index.d.ts",
+        "../../studio/web/node_modules/@types/react/index.d.ts",
+        "node_modules/@types/react/index.d.ts"
+      ],
+      "react/*": [
+        "../../ui/node_modules/@types/react/*",
+        "../../studio/web/node_modules/@types/react/*",
+        "node_modules/@types/react/*"
+      ],
+      "react-dom": [
+        "../../ui/node_modules/@types/react-dom/index.d.ts",
+        "../../studio/web/node_modules/@types/react-dom/index.d.ts",
+        "node_modules/@types/react-dom/index.d.ts"
+      ],
+      "react-dom/*": [
+        "../../ui/node_modules/@types/react-dom/*",
+        "../../studio/web/node_modules/@types/react-dom/*",
+        "node_modules/@types/react-dom/*"
+      ],
+      "three": [
+        "../../ui/node_modules/@types/three/index.d.ts",
+        "../../studio/web/node_modules/@types/three/index.d.ts"
+      ],
+      "three/*": [
+        "../../ui/node_modules/@types/three/*",
+        "../../studio/web/node_modules/@types/three/*"
+      ],
       "@pixiv/three-vrm": ["node_modules/@pixiv/three-vrm/types/index.d.ts"]
     }
   },

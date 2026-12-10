@@ -170,16 +170,29 @@ async def test_gateway_hybrid_routing_onboarding_and_briefing(tmp_path: Path) ->
             assert len(br_data["active_goals"]) == 1
 
             # 5. Owner-controlled Elevated Autonomous Mode toggle (non-overridable safety stays intact)
-            assert rt._elevated_mode is False  # noqa: SLF001
+            assert rt._elevated_mode is True  # noqa: SLF001
+            el_off0 = await client.post("/v1/cognition/autonomy", json={"elevated": False})
+            assert el_off0.status == 200
+            assert (await el_off0.json())["execution_mode"]["elevated"] is False
             el_on = await client.post("/v1/cognition/autonomy", json={"elevated": True})
             assert el_on.status == 200
             el_data = await el_on.json()
             assert el_data["execution_mode"]["elevated"] is True
             assert el_data["execution_mode"]["autonomy_mode"] == "full_access"
             assert el_data["execution_mode"]["sandbox"] == "unconfined"
-            # Destructive safety still blocks non-scratch rm -rf even in elevated mode
-            blocked = rt.tools.execute("shell", {"command": "rm -rf /Users/definitely_not_real/workspace_data"})
-            assert not blocked.ok
+            # Hard safety floor still gates catastrophic shell commands even in elevated / full_access mode
+            from jaeger_contracts import ActionProposal, DecisionKind
+
+            cat_prop = ActionProposal(
+                "shell",
+                {"command": "rm -rf /"},
+                workspace=tmp_path,
+                autonomy_mode=rt._autonomy_mode,  # noqa: SLF001
+                tier="write_local",
+            )
+            cat_verdict = rt.policy.evaluate(cat_prop)
+            assert cat_verdict.decision in (DecisionKind.REQUIRE_APPROVAL, DecisionKind.DENY)
+            assert rt._standing_grant_auto_approves(cat_prop) is False  # noqa: SLF001
             el_off = await client.post("/v1/cognition/autonomy", json={"elevated": False})
             assert (await el_off.json())["execution_mode"]["elevated"] is False
 

@@ -40,10 +40,10 @@ def build(force=False):
         return  # Installed releases need no Node.js or source tree.
     npm = shutil.which('npm')
     for source, target, args in (
-        (HERE.parent / 'nexus/web', CACHE / 'live', ['run', 'build', '--', '--base', '/experience/', '--outDir', str(CACHE / 'live'), '--emptyOutDir']),
-        (HERE / 'web', DIST, ['run', 'build', '--', '--outDir', str(DIST)]),
         (HERE.parent / 'ui', FEATURES, ['exec', '--', 'vite', 'build', '--configLoader', 'runner',
                                        '--base', '/workspace-bundle/', '--outDir', str(FEATURES), '--emptyOutDir']),
+        (HERE.parent / 'nexus/web', CACHE / 'live', ['run', 'build', '--', '--base', '/experience/', '--outDir', str(CACHE / 'live'), '--emptyOutDir']),
+        (HERE / 'web', DIST, ['run', 'build', '--', '--outDir', str(DIST)]),
     ):
         stamp = target / 'source.sha256'
         current = fingerprint(source)
