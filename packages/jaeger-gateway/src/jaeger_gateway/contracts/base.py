@@ -15,6 +15,8 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict
 
 PROTOCOL_VERSION = "jaeger-gateway-v1"
+# Dedicated canonical JSON-RPC WebSocket path (keeps Droid safety/status on `/v1/ws` untouched).
+CANONICAL_WS_PATH = "/v1/rpc/ws"
 
 # Open JSON payload value (renders as `unknown` in generated TypeScript).
 JsonValue = Any
@@ -52,6 +54,7 @@ class ContractValidationError(ValueError):
 
 
 __all__ = [
+    "CANONICAL_WS_PATH",
     "ContractValidationError",
     "JsonValue",
     "PROTOCOL_VERSION",

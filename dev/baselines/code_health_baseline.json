@@ -453,9 +453,6 @@
       "JH001": 4,
       "JH003": 5
     },
-    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/instance_lock.py": {
-      "JH001": 4
-    },
     "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/memory_wiki_service.py": {
       "JH001": 4,
       "JH003": 1

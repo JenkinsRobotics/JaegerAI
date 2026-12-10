@@ -32,10 +32,11 @@ class StoredMessageRecord(Result):
 
 
 class EventRecord(Result):
-    seq: int
+    seq: int = Field(ge=1)
     event: str
     session_id: str
-    execution_generation: int
+    authority_epoch: int = Field(ge=1)
+    execution_generation: int = Field(ge=0)
     timestamp_ms: int
     payload: dict[str, JsonValue] = Field(default_factory=dict)
 
@@ -187,12 +188,12 @@ class PromptAdmissionResult(Result):
 
 class PromptStopParams(Params):
     session_id: str
-    execution_generation: int | None = None
+    execution_generation: int = Field(ge=1)
 
 
 class PromptSteerParams(Params):
     session_id: str
-    execution_generation: int | None = None
+    execution_generation: int = Field(ge=1)
     text: str
 
 
@@ -212,7 +213,7 @@ class PromptControlResult(Result):
 class RequestRespondParams(Params):
     prompt_id: str
     session_id: str
-    execution_generation: int
+    execution_generation: int = Field(ge=1)
     payload: dict[str, JsonValue] = Field(default_factory=dict)
 
 

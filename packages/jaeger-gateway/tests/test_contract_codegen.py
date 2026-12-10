@@ -10,6 +10,7 @@ import pytest
 
 from jaeger_gateway.contracts import (
     CANONICAL_METHODS,
+    CANONICAL_WS_PATH,
     GATEWAY_EVENTS,
     PROTOCOL_VERSION,
     SERVER_REQUESTS,
@@ -43,6 +44,10 @@ def test_generated_typescript_contract_matches_python_byte_for_byte() -> None:
 
 def test_canonical_registries_have_required_stage1b_surface() -> None:
     assert PROTOCOL_VERSION == "jaeger-gateway-v1"
+    assert CANONICAL_WS_PATH == "/v1/rpc/ws"
+    ts_text = TS_OUT.read_text(encoding="utf-8")
+    assert 'export const JAEGER_GATEWAY_WS_PATH = "/v1/rpc/ws" as const;' in ts_text
+    assert "authority_epoch: number;" in ts_text
     for method in (
         "client.hello",
         "runtime.describe",
@@ -82,6 +87,20 @@ def test_extra_forbid_rejects_unknown_params_with_field_path() -> None:
         )
     assert exc_info.value.code == 4001
     assert "typo_key" in exc_info.value.field_path
+
+
+def test_generation_fences_are_required_on_stop_steer_and_respond() -> None:
+    for method, payload in (
+        ("prompt.stop", {"session_id": "s1"}),
+        ("prompt.stop", {"session_id": "s1", "execution_generation": 0}),
+        ("prompt.steer", {"session_id": "s1", "text": "hold on"}),
+        ("prompt.steer", {"session_id": "s1", "execution_generation": -1, "text": "hold on"}),
+        ("request.respond", {"prompt_id": "p1", "session_id": "s1", "execution_generation": 0}),
+    ):
+        with pytest.raises(ContractValidationError) as exc_info:
+            validate_method_params(method, payload)
+        assert exc_info.value.code == 4001
+        assert "execution_generation" in exc_info.value.field_path
 
 
 def test_unknown_method_and_explicit_null_round_trip() -> None:

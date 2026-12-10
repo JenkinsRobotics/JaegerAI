@@ -11,6 +11,8 @@ JaegerAI separates every concern into an independently testable standalone packa
 - **24/7 Presence, Voice, Vision & Embodiment:** `jaeger-avatar`, `jaeger-kokoro-tts` (Apple Silicon MLX + `lip_marks()`), `jaeger-whisper-stt` (`hearing.py`), `jaeger-realtime` (`<ignore>/<reply>` gate, barge-in, `FullDuplexVoiceBridge`), `jaeger-vision` (`RollingFrameBuffer`), `jaeger-droid` (`HostDroidEmbodiment` for connected gimbal cameras/mics/speakers), `jaeger-embodiment-minecraft` (headless Mineflayer + Voyager MIT control primitives + `MinecraftSkillLibrary`), `jaeger-hardware` (JP01 bracket protocol + `EStopLatch`)
 - **Evals, Protocols & Gateway:** `jaeger-evals` (`SpanTree`, compaction verifier), `jaeger-protocols` (`AG-UI`, `A2UI`, `ACP`), `jaeger-gateway`
 
+Gateway writes the admitted prompt and request receipt to local SQLite before execution. A repeat request ID for the same session and prompt observes the existing execution or its stored result. A conflicting reuse is rejected before it can displace other work. After an interrupted start, chat work can still show a title from the accepted prompt even if no transcript message was written. Restart recovery reports the interruption and does not automatically rerun that request.
+
 ## React 19 / TypeScript Packages (5)
 
 - `@jaeger/ui-protocol` — Versioned event envelope, `SeqCursor`, SSE decoder, session reducer

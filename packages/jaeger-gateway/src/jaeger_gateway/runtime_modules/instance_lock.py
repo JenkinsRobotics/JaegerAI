@@ -1,14 +1,15 @@
-"""Single-instance OS file lock for Jaeger Gateway.
+"""Single-instance OS file lock for Jaeger Gateway (one owner per state directory).
 
 Acquired BEFORE instantiating ``ModularGatewayRuntime`` so a duplicate Gateway
-process (e.g., ``launchd`` vs ``Jaeger AI.app``) can NEVER touch SQLite, run
-``recover_interrupted_runs()``, revoke active worker leases, or spawn duplicate
-MCP child servers.
+process — even on a different HTTP port — can NEVER touch the same SQLite DB,
+run ``recover_interrupted_runs()``, revoke active worker leases, or spawn
+duplicate MCP child servers.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import os
 from pathlib import Path
 import time
@@ -19,9 +20,11 @@ try:
 except ImportError:  # pragma: no cover - non-POSIX fallback
     fcntl = None  # type: ignore[assignment]
 
+logger = logging.getLogger(__name__)
+
 
 class GatewayAlreadyRunningError(RuntimeError):
-    """Raised when another Gateway process already holds the state/port lock."""
+    """Raised when another Gateway process already owns the state directory lock."""
 
 
 def resolve_effective_state_dir(state_dir: Path | None, *, portable_core: bool = False) -> Path:
@@ -38,12 +41,14 @@ def resolve_effective_state_dir(state_dir: Path | None, *, portable_core: bool =
 
 
 class GatewayInstanceLock:
-    """Non-blocking POSIX ``flock`` guard scoped to ``(state_dir, port)``."""
+    """Non-blocking POSIX ``flock`` guard enforcing ONE Gateway owner per ``state_dir``."""
 
     def __init__(self, state_dir: Path, *, port: int) -> None:
         self._state_dir = Path(state_dir).expanduser().resolve()
         self._port = int(port)
-        self._lock_path = self._state_dir / "run" / f"gateway-{self._port}.lock"
+        # Keyed strictly by state_dir (not port) so two Gateways on different ports
+        # cannot open the same gateway.sqlite3 database simultaneously.
+        self._lock_path = self._state_dir / "run" / "gateway.lock"
         self._fd: int | None = None
 
     @property
@@ -56,14 +61,20 @@ class GatewayInstanceLock:
             if not raw:
                 return ""
             data = json.loads(raw)
-            if isinstance(data, dict) and data.get("pid"):
-                return f" (pid={data['pid']})"
-        except (OSError, ValueError):
-            pass
+            if isinstance(data, dict):
+                parts: list[str] = []
+                if data.get("pid"):
+                    parts.append(f"pid={data['pid']}")
+                if data.get("port"):
+                    parts.append(f"port={data['port']}")
+                if parts:
+                    return f" ({', '.join(parts)})"
+        except (OSError, ValueError) as exc:
+            logger.debug("Could not read Gateway lock metadata at %s: %s", self._lock_path, exc)
         return ""
 
     def acquire(self, *, wait_s: float = 0.0) -> None:
-        """Acquire exclusive OS lock or raise ``GatewayAlreadyRunningError``."""
+        """Acquire exclusive OS lock for ``state_dir`` or raise ``GatewayAlreadyRunningError``."""
         if self._fd is not None:
             return
         self._lock_path.parent.mkdir(parents=True, exist_ok=True)
@@ -81,12 +92,17 @@ class GatewayInstanceLock:
                     if time.monotonic() >= deadline:
                         holder = self._read_holder_summary()
                         raise GatewayAlreadyRunningError(
-                            f"Jaeger Gateway already running for state_dir={self._state_dir} "
-                            f"port={self._port}{holder}; refusing duplicate boot before touching SQLite."
+                            f"Jaeger Gateway already owns state_dir={self._state_dir}{holder} "
+                            f"(requested port={self._port}); refusing duplicate boot before touching SQLite."
                         ) from None
                     time.sleep(0.05)
             payload = json.dumps(
-                {"pid": os.getpid(), "port": self._port, "started_at": round(time.time(), 3)},
+                {
+                    "pid": os.getpid(),
+                    "port": self._port,
+                    "state_dir": str(self._state_dir),
+                    "started_at": round(time.time(), 3),
+                },
                 ensure_ascii=False,
             )
             os.ftruncate(fd, 0)
@@ -96,8 +112,8 @@ class GatewayInstanceLock:
         except Exception:
             try:
                 os.close(fd)
-            except OSError:
-                pass
+            except OSError as exc:
+                logger.debug("Failed to close lock fd after error: %s", exc)
             raise
 
     def release(self) -> None:
@@ -109,13 +125,13 @@ class GatewayInstanceLock:
             if fcntl is not None:
                 try:
                     fcntl.flock(fd, fcntl.LOCK_UN)
-                except OSError:
-                    pass
+                except OSError as exc:
+                    logger.debug("Failed to unlock Gateway lock fd: %s", exc)
         finally:
             try:
                 os.close(fd)
-            except OSError:
-                pass
+            except OSError as exc:
+                logger.debug("Failed to close Gateway lock fd: %s", exc)
 
     def __enter__(self) -> GatewayInstanceLock:
         self.acquire()

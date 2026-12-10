@@ -3,6 +3,7 @@
 // Source of truth: packages/jaeger-gateway/src/jaeger_gateway/contracts/
 
 export const JAEGER_GATEWAY_PROTOCOL = "jaeger-gateway-v1" as const;
+export const JAEGER_GATEWAY_WS_PATH = "/v1/rpc/ws" as const;
 
 export type ApprovalDecision = "approve" | "allow_always" | "deny";
 export type ClientSource = "desktop" | "web" | "tui" | "cli" | "mobile";
@@ -67,6 +68,7 @@ export interface EventRecord {
   seq: number;
   event: string;
   session_id: string;
+  authority_epoch: number;
   execution_generation: number;
   timestamp_ms: number;
   payload?: Record<string, unknown>;
@@ -142,13 +144,13 @@ export interface PromptQueueReplaceParams {
 
 export interface PromptSteerParams {
   session_id: string;
-  execution_generation?: number | null;
+  execution_generation: number;
   text: string;
 }
 
 export interface PromptStopParams {
   session_id: string;
-  execution_generation?: number | null;
+  execution_generation: number;
 }
 
 export interface PromptSubmitParams {
@@ -412,6 +414,7 @@ export interface JsonRpcEventFrame<E extends keyof GatewayEventMap = keyof Gatew
   params: {
     event: E;
     seq: number;
+    authority_epoch: number;
     session_id?: string;
     execution_generation?: number;
     timestamp_ms: number;

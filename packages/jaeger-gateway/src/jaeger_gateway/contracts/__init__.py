@@ -9,7 +9,16 @@ from __future__ import annotations
 from . import canonical as _canonical  # noqa: F401
 from . import events as _events  # noqa: F401
 from . import server_requests as _server_requests  # noqa: F401
-from .base import ContractValidationError, JsonValue, PROTOCOL_VERSION, Params, Payload, Result, WireEnum
+from .base import (
+    CANONICAL_WS_PATH,
+    ContractValidationError,
+    JsonValue,
+    PROTOCOL_VERSION,
+    Params,
+    Payload,
+    Result,
+    WireEnum,
+)
 from .registry import (
     CANONICAL_METHODS,
     GATEWAY_EVENTS,
@@ -24,6 +33,7 @@ from .registry import (
 
 __all__ = [
     "CANONICAL_METHODS",
+    "CANONICAL_WS_PATH",
     "ContractValidationError",
     "EventSpec",
     "GATEWAY_EVENTS",

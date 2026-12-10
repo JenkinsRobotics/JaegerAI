@@ -69,6 +69,7 @@ class RunCoordinator:
         self._lock = threading.Lock()
         self._doorbell = threading.Condition(self._lock)
         self._queues: dict[str, deque[_QueuedRun]] = {}
+        self._live_requests: dict[str, Future[Mapping[str, Any]]] = {}
         self._active_sessions: set[str] = set()
         self._active_requests: dict[str, str] = {}
         self._active_generations: dict[str, int] = {}
@@ -270,64 +271,76 @@ class RunCoordinator:
         client_controls: dict[str, Any] | None = None,
         voice_mode: bool = False,
     ) -> tuple[str, Future[Mapping[str, Any]]]:
-        """Admit a request idempotently with LangGraph-style multitask strategy (enqueue|reject|interrupt)."""
+        """Commit before queueing. A replay observes the original turn, never its busy strategy."""
         strat = (multitask_strategy or "enqueue").strip().lower()
         dropped_items: list[_QueuedRun] = []
         active_mb_to_abort: TurnMailbox | None = None
         with self._doorbell:
+            if self._closed:
+                raise RuntimeError("Run coordinator is closed")
             is_busy = session_id in self._active_sessions or bool(self._queues.get(session_id))
-            if strat == "reject" and is_busy:
+            if strat == "reject" and is_busy and (
+                not request_id or self._store.get_request(request_id) is None
+            ):
                 raise RuntimeError(f"Session {session_id!r} already has an active or queued run")
+
+            req, is_replay = self._store.admit_request(session_id, prompt, request_id=request_id)
+            rid = req["request_id"]
+            if is_replay:
+                live = self._live_requests.get(rid)
+                if live is not None:
+                    return rid, live
+                if req["status"] in ("queued", "running"):
+                    raise RuntimeError("Request is recorded but has no live execution; check its status before retrying")
+                receipt: Future[Mapping[str, Any]] = Future()
+                receipt.set_result(req["result"])
+                return rid, receipt
+
+            fut: Future[Mapping[str, Any]] = Future()
+            # A client detaching from a shared result must not cancel the admitted turn.
+            fut.set_running_or_notify_cancel()
+            self._live_requests[rid] = fut
+            fut.add_done_callback(lambda _done: self._forget_request(rid))
             if strat == "interrupt" and is_busy:
                 # Supersede queued work, abort active turn mailbox (Realtime barge-in), and mint a fresh generation
                 pending = self._queues.get(session_id)
                 if pending:
-                    while pending:
-                        dropped = pending.popleft()
-                        dropped_items.append(dropped)
-                        if not dropped.future.done():
-                            dropped.future.set_result({"ok": False, "verdict": "interrupted", "content": ""})
+                    dropped_items.extend(pending)
+                    pending.clear()
                 if session_id in self._active_sessions:
                     active_mb_to_abort = self._mailboxes.get(session_id)
                 self._hub.open_generation(session_id)
-        if active_mb_to_abort is not None:
-            active_mb_to_abort.abort("Superseded by newer turn")
-        for dropped in dropped_items:
-            self._store.settle_request(
-                dropped.request_id,
-                "interrupted",
-                {"ok": False, "verdict": "interrupted", "content": ""},
+            item = _QueuedRun(
+                session_id=session_id,
+                request_id=rid,
+                prompt=prompt,
+                future=fut,
+                start_guard=start_guard,
+                owner_schedule_proposal_allowed=owner_schedule_proposal_allowed,
+                images=list(images or []),
+                image_attachments=[dict(img) for img in (image_attachments or []) if isinstance(img, Mapping)],
+                character_id=character_id,
+                agent_id=agent_id,
+                embodiment=embodiment,
+                client_controls=dict(client_controls or {}),
+                voice_mode=bool(voice_mode),
             )
-
-        req, is_replay = self._store.admit_request(session_id, prompt, request_id=request_id)
-        rid = req["request_id"]
-        fut: Future[Mapping[str, Any]] = Future()
-        if is_replay and req["status"] in ("completed", "failed"):
-            fut.set_result(req["result"])
-            return rid, fut
-
-        item = _QueuedRun(
-            session_id=session_id,
-            request_id=rid,
-            prompt=prompt,
-            future=fut,
-            start_guard=start_guard,
-            owner_schedule_proposal_allowed=owner_schedule_proposal_allowed,
-            images=list(images or []),
-            image_attachments=[dict(img) for img in (image_attachments or []) if isinstance(img, Mapping)],
-            character_id=character_id,
-            agent_id=agent_id,
-            embodiment=embodiment,
-            client_controls=dict(client_controls or {}),
-            voice_mode=bool(voice_mode),
-        )
-        with self._doorbell:
             self._queues.setdefault(session_id, deque()).append(item)
             queued_behind = session_id in self._active_sessions
             self._doorbell.notify_all()
+        if active_mb_to_abort is not None:
+            active_mb_to_abort.abort("Superseded by newer turn")
+        for dropped in dropped_items:
+            outcome = {"ok": False, "verdict": "interrupted", "content": ""}
+            self._store.settle_request(dropped.request_id, "interrupted", outcome)
+            dropped.future.set_result(outcome)
         if queued_behind:
             self._publish_queue_state(session_id)
         return rid, fut
+
+    def _forget_request(self, request_id: str) -> None:
+        with self._doorbell:
+            self._live_requests.pop(request_id, None)
 
     def _pop_next_ready(self) -> _QueuedRun | None:
         for sid, q in self._queues.items():

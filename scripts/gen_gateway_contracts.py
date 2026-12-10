@@ -161,6 +161,7 @@ def _render_frame_envelopes() -> list[str]:
         "  params: {",
         "    event: E;",
         "    seq: number;",
+        "    authority_epoch: number;",
         "    session_id?: string;",
         "    execution_generation?: number;",
         "    timestamp_ms: number;",
@@ -174,6 +175,7 @@ def render_typescript() -> str:
     """Render the complete generated TypeScript contract file (LF line endings)."""
     from jaeger_gateway.contracts import (
         CANONICAL_METHODS,
+        CANONICAL_WS_PATH,
         GATEWAY_EVENTS,
         PROTOCOL_VERSION,
         SERVER_REQUESTS,
@@ -195,6 +197,7 @@ def render_typescript() -> str:
         "// Source of truth: packages/jaeger-gateway/src/jaeger_gateway/contracts/",
         "",
         f"export const JAEGER_GATEWAY_PROTOCOL = {json.dumps(PROTOCOL_VERSION)} as const;",
+        f"export const JAEGER_GATEWAY_WS_PATH = {json.dumps(CANONICAL_WS_PATH)} as const;",
         "",
     ]
 

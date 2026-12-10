@@ -30,7 +30,7 @@ class EventJournalRepository:
             rows = conn.execute(
                 """
                 WITH top_reqs AS (
-                    SELECT request_id, session_id, status, updated_at, result_json
+                    SELECT request_id, session_id, status, updated_at, result_json, admitted_prompt
                     FROM requests
                     WHERE session_id = ?
                     ORDER BY (status IN ('running', 'queued')) DESC, updated_at DESC
@@ -39,7 +39,7 @@ class EventJournalRepository:
                 SELECT r.request_id, r.session_id, r.status, r.updated_at,
                        json_extract(r.result_json, '$.verdict') AS verdict,
                        json_extract(r.result_json, '$.goal.goal_id') AS goal_id,
-                       m.id AS message_id, m.content AS prompt
+                       m.id AS message_id, COALESCE(m.content, r.admitted_prompt) AS prompt
                 FROM top_reqs r
                 LEFT JOIN messages m ON m.id = (
                     SELECT id FROM messages
@@ -95,22 +95,24 @@ class EventJournalRepository:
         fp = self.fingerprint(prompt, extra)
         now = time.time()
         with self._db._lock, self._db.connect() as conn:
-            row = conn.execute("SELECT * FROM requests WHERE request_id = ?", (rid,)).fetchone()
-            if row is not None:
-                if row["fingerprint"] != fp:
-                    raise RequestConflictError(f"request_id {rid!r} already used with different payload")
-                return {
-                    "request_id": row["request_id"],
-                    "session_id": row["session_id"],
-                    "status": row["status"],
-                    "result": json.loads(row["result_json"] or "{}"),
-                }, True
-            conn.execute(
-                """INSERT INTO requests(request_id, session_id, fingerprint, status, result_json, created_at, updated_at)
-                   VALUES (?, ?, ?, 'queued', '{}', ?, ?)""",
-                (rid, session_id, fp, now, now),
+            inserted = conn.execute(
+                """INSERT INTO requests(request_id, session_id, fingerprint, admitted_prompt, status,
+                                        result_json, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, 'queued', '{}', ?, ?)
+                   ON CONFLICT(request_id) DO NOTHING""",
+                (rid, session_id, fp, prompt, now, now),
             )
-        return {"request_id": rid, "session_id": session_id, "status": "queued", "result": {}}, False
+            if inserted.rowcount:
+                return {"request_id": rid, "session_id": session_id, "status": "queued", "result": {}}, False
+            row = conn.execute("SELECT * FROM requests WHERE request_id = ?", (rid,)).fetchone()
+            if row["session_id"] != session_id or row["fingerprint"] != fp:
+                raise RequestConflictError(f"request_id {rid!r} already used with different payload")
+            return {
+                "request_id": row["request_id"],
+                "session_id": row["session_id"],
+                "status": row["status"],
+                "result": json.loads(row["result_json"] or "{}"),
+            }, True
 
     def recover_interrupted_runs(self) -> None:
         """Save a restart handoff for abandoned running runs and sweep orphaned queued runs."""

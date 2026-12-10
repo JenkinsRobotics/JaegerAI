@@ -10,7 +10,7 @@
 
 1. **One Canonical Server, One Wire Protocol (`jaeger-gateway-v1`)**
    - Gateway (`packages/jaeger-gateway`, `:33418`) is the **single authority** for sessions, runs, streaming, approvals, clarifications, and replay.
-   - The Studio middleman (`jaeger_ai/interfaces/studio/host.py`, `:8798`) MUST NOT maintain a second session store or second event stream. By Stage 1B, Studio UI connects directly to Gateway `/v1/ws` using the generated `@jaeger/ui-protocol` client; `:8798` becomes either retired or a pure stateless static/native shim.
+   - The Studio middleman (`jaeger_ai/interfaces/studio/host.py`, `:8798`) MUST NOT maintain a second session store or second event stream. By Stage 1B, Studio UI connects directly to Gateway `/v1/rpc/ws` (leaving Droid safety/status `/v1/ws` untouched) using the generated `@jaeger/ui-protocol` client; `:8798` becomes either retired or a pure stateless static/native shim.
 2. **Python Is the Single Source of Truth for the Wire (`Pydantic -> TypeScript`)**
    - Every canonical RPC method (`Params` + `Result`), server→client interactive request (`approval.request`, `clarify.request`), and streamed event (`Payload`) is declared once in `packages/jaeger-gateway/src/jaeger_gateway/contracts/` using Pydantic v2 (`extra="forbid"`).
    - `scripts/gen_gateway_contracts.py` generates `packages/jaeger-ui-protocol/src/gateway-contract.generated.ts`.
@@ -29,9 +29,9 @@
    - **OS single-instance lock** (`instance_lock.py`, already landed) — prevents duplicate daemons and `launchd` crash-loops.
    - **Startup-liveness watchdog** (`startup_watchdog.py`) — stdlib-only thread armed *before* runtime bootstrap; dumps all thread stacks (`faulthandler`) and exits cleanly on startup deadlock.
    - **Awake-aware `TurnLivenessWatchdog`** (`jaeger_loop/liveness.py`) — tracks awake monotonic uptime (`CLOCK_UPTIME_RAW` on macOS) so laptop sleep never triggers false aborts, and cancels silently stalled turns under a `(generation, activity_ts)` lock.
-   - **Pre-delivery transient auto-recovery ladder** (`jaeger_loop/auto_recovery.py`) — when retries + fallback models exhaust on transient 5xx/overload/timeouts with zero streamed answer tokens, parks with an interruptible visible countdown (`15/30/60/60/60s` or `Retry-After`) before re-entering the retry loop.
+   - **Per-provider-call transient auto-recovery ladder** (`jaeger_loop/auto_recovery.py`) — retries ONLY the failed LLM provider call (never re-running prior tool side effects in the turn) when retries + fallback models exhaust on transient 5xx/overload/timeouts with zero tokens emitted on that call, parking with an interruptible visible countdown (`15/30/60/60/60s` or `Retry-After`).
 7. **Core Gateway Boots Fast and Isolated From Optional Subsystems**
-   - Core Gateway only requires: SQLite store, session coordinator, agent loop, model router, watchdogs, and `/v1/ws` + HTTP routes.
+   - Core Gateway only requires: SQLite store, session coordinator, agent loop, model router, watchdogs, and `/v1/rpc/ws` + HTTP routes.
    - Heavy/hardware/autonomous subsystems (Droid/gimbal/vision/voice, AutoDream/CognitiveLifeLoop/predictive synthesis, Minecraft, Avatar, MCP) initialize behind isolated supervisors with strict startup timeouts so a crash or stall in any optional module can NEVER wedge chat.
 8. **Repository Golden Rules Stay Intact**
    - Zero in-repo runtime junk (`~/.jaeger/venv`, `~/.cache/jaeger/...`).
@@ -51,7 +51,7 @@ flowchart LR
     end
 
     subgraph Wire["Single Generated Contract (jaeger-gateway-v1)"]
-        WS["/v1/ws Bidirectional JSON-RPC + Replay"]
+        WS["/v1/rpc/ws Bidirectional JSON-RPC + Replay"]
     end
 
     subgraph Core["Canonical Jaeger Gateway (:33418)"]
@@ -106,10 +106,10 @@ flowchart LR
 
 ---
 
-### Stage 1B — Canonical `/v1/ws` JSON-RPC Endpoint + Real Loopback Probe
+### Stage 1B — Canonical `/v1/rpc/ws` JSON-RPC Endpoint + Real Loopback Probe
 **Deliverables:**
 - `packages/jaeger-gateway/src/jaeger_gateway/ws_rpc.py` + `routes_canonical_ws.py`:
-  - Serves `/v1/ws` (`jaeger-gateway-v1`) validating every inbound param and outbound result against `jaeger_gateway.contracts`.
+  - Serves `/v1/rpc/ws` (`jaeger-gateway-v1`, keeping Droid safety/status on `/v1/ws` intact) validating every inbound param and outbound result against `jaeger_gateway.contracts`.
   - Implements: `client.hello` (single-round-trip capabilities + multi-session watermark replay + deduped `open_requests`), `session.create`, `session.resume`, `session.list`, `session.mutate`, `prompt.submit`, `prompt.stop`, `prompt.steer`, `prompt.queue_replace`, and bidirectional server→client `approval.request` / `clarify.request` with `request.respond`.
 - `packages/jaeger-ui-protocol/src/wsClient.ts`: typed browser/Node `JaegerWsClient` built strictly over `gateway-contract.generated.ts` (reconnect backoff, `client.hello` replay, generation fencing, local fsync/storage pending-submission journal).
 - `dev/scripts/canonical_ws_probe.py`: real end-to-end loopback probe (boots real Gateway on temp state dir + loopback mock OpenAI/Ollama server, connects two real WS clients simultaneously, streams, interrupts mid-tool, disconnects & replays history + pending approval without mocks).
@@ -122,7 +122,7 @@ flowchart LR
 
 ### Stage 2 — Single-Transport Studio Chat UI & Kill the `:8798` Dual-State Middleman
 **Deliverables:**
-- Replace dual-stream stitching (`useStudioEventStream.ts` + `studioStreamStore.ts` + `host.py`'s `jaeger_agent.ui` session layer) with `JaegerWsClient` talking directly to Gateway `/v1/ws`.
+- Replace dual-stream stitching (`useStudioEventStream.ts` + `studioStreamStore.ts` + `host.py`'s `jaeger_agent.ui` session layer) with `JaegerWsClient` talking directly to Gateway `/v1/rpc/ws`.
 - Upgrade chat transcript renderer to virtualized, glitch-free streaming (`@tanstack/react-virtual`, `streamdown`, `@tanstack/react-query`, granular per-slice subscriptions).
 - Enforce state-authority contract: backend is truth, optimistic send rolls back visibly on `admitted: false`, stale replies dropped by generation, zero focus hijack on background events, Apple responsive layout verified across 375px / 768px / 1440px.
 - Collapse `jaeger_ai/interfaces/studio/host.py` so `:8798` holds zero session state (or serve Studio static bundle directly from Gateway `:33418` with native `Jaeger AI.app` pointed straight at `:33418`).
@@ -139,8 +139,8 @@ flowchart LR
   1. **Embodiment & Hardware worker** (`jaeger-droid`, `jaeger-hardware`, `jaeger-vision`, `jaeger-voice`).
   2. **Autonomy worker** (`AutoDream`, `CognitiveLifeLoop`, `predictive_synthesis`, `TaskBoardDispatcher`).
   3. **External integrations** (`MCP` servers, `Minecraft`, `Avatar` bridges).
-- Core Gateway boots to `/health` + `/v1/ws` ready in `< 1.0 s` even when every optional worker is disabled, offline, or crashed.
+- Core Gateway boots to `/health` + `/v1/rpc/ws` ready in `< 1.0 s` even when every optional worker is disabled, offline, or crashed.
 
 **Exit Gate:**
-- Fault-injection tests prove killing or hanging any optional worker leaves `/v1/ws` chat latency `< 50 ms` and session continuity 100% intact.
+- Fault-injection tests prove killing or hanging any optional worker leaves `/v1/rpc/ws` chat latency `< 50 ms` and session continuity 100% intact.
 - Full `./jaeger verify --all` + `canonical_ws_probe.py` + `scripts/check_health.py` green.
