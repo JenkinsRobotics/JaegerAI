@@ -20,8 +20,9 @@ from aiohttp import WSMsgType, web
 from .canonical_ws_helpers import (
     CallerContext,
     approval_row_to_pending_prompt,
-    prepare_canonical_submission,
+    materialize_canonical_submission,
     translate_hub_event,
+    validate_canonical_submission,
 )
 from .contracts import (
     CANONICAL_METHODS,
@@ -170,7 +171,13 @@ class CanonicalRpcAuthority:
         return out
 
     def _session_snapshot(
-        self, row: Mapping[str, Any], *, caller: CallerContext, include_messages: bool, message_limit: int
+        self,
+        row: Mapping[str, Any],
+        *,
+        caller: CallerContext,
+        include_messages: bool,
+        message_limit: int,
+        latest_seq: int | None = None,
     ) -> dict[str, Any]:
         sid = str(row["session_id"])
         qstate = self._coordinator.queue_state(sid)
@@ -185,7 +192,7 @@ class CanonicalRpcAuthority:
         ]
         return {
             "handle": self._session_handle(row, caller=caller),
-            "latest_seq": self._hub.latest_seq(sid),
+            "latest_seq": self._hub.latest_seq(sid) if latest_seq is None else max(0, int(latest_seq)),
             "messages": self._stored_messages(sid, limit=message_limit) if include_messages else [],
             "queued": queued,
             "open_requests": self._visible_approvals(caller, session_id=sid),
@@ -204,7 +211,14 @@ class CanonicalRpcAuthority:
                 "events": [],
                 "error": "not_found",
             }
-        raw_items = self._hub.replay_after(session_id, after_seq=max(0, after_seq))
+        effective_after = max(0, int(after_seq))
+        raw_items, stream_latest, stream_earliest = self._hub.replay_snapshot(session_id, after_seq=effective_after)
+        # Replay and live subscription MUST share ONE consistent cursor derived from this exact
+        # atomic snapshot — never re-query `hub.latest_seq()` after the replay read!
+        cursor = int(raw_items[-1]["seq"]) if raw_items else stream_latest
+        evicted = stream_earliest > 0 and stream_earliest > (effective_after + 1)
+        ahead = effective_after > stream_latest
+
         translated: list[dict[str, Any]] = []
         for rec in raw_items:
             mapped = translate_hub_event(rec)
@@ -223,15 +237,16 @@ class CanonicalRpcAuthority:
                     "payload": validated,
                 }
             )
-        truncated = len(translated) > limit
-        if truncated:
+        limit_truncated = len(translated) > limit
+        if limit_truncated:
             translated = translated[-limit:]
+        truncated = limit_truncated or evicted
         return {
             "session_id": session_id,
             "authority_epoch": self.authority_epoch,
-            "latest_seq": self._hub.latest_seq(session_id),
+            "latest_seq": cursor,
             "truncated": truncated,
-            "snapshot_required": truncated,
+            "snapshot_required": truncated or ahead,
             "events": translated,
             "error": None,
         }
@@ -292,8 +307,9 @@ class CanonicalRpcAuthority:
             session_id=params.session_id,
         )
         sid = str(row["session_id"])
-        subscribe(sid, self._hub.latest_seq(sid))
-        return self._session_snapshot(row, caller=caller, include_messages=True, message_limit=50)
+        cursor = self._hub.latest_seq(sid)
+        subscribe(sid, cursor)
+        return self._session_snapshot(row, caller=caller, include_messages=True, message_limit=50, latest_seq=cursor)
 
     def _handle_session_resume(
         self, params: SessionResumeParams, caller: CallerContext, subscribe: Callable[[str, int], None]
@@ -303,12 +319,17 @@ class CanonicalRpcAuthority:
         row = self._store.get_session(params.session_id)
         if row is None:
             raise ContractValidationError(4004, f"Session not found: {params.session_id}", field_path="session_id")
-        subscribe(params.session_id, max(params.after_seq, self._hub.latest_seq(params.session_id)))
+        if params.after_seq > 0:
+            cursor = min(params.after_seq, self._hub.latest_seq(params.session_id))
+        else:
+            cursor = self._hub.history_cursor(params.session_id)
+        subscribe(params.session_id, cursor)
         return self._session_snapshot(
             row,
             caller=caller,
             include_messages=params.include_messages,
             message_limit=params.message_limit,
+            latest_seq=cursor,
         )
 
     def _handle_session_list(
@@ -384,9 +405,7 @@ class CanonicalRpcAuthority:
         if not self._check_session_visible(caller, params.session_id) or self._store.get_session(params.session_id) is None:
             return self._refuse_submit(params, "session_not_found")
         try:
-            effective_prompt, cleaned_images, saved_images, client_controls = prepare_canonical_submission(
-                self._store,
-                params.session_id,
+            validated = validate_canonical_submission(
                 prompt=params.prompt,
                 attachments=params.attachments,
                 images=params.images,
@@ -395,24 +414,32 @@ class CanonicalRpcAuthority:
         except ValueError as exc:
             return self._refuse_submit(params, str(exc))
 
-        subscribe(params.session_id, self._hub.latest_seq(params.session_id))
-        prior = self._store.get_request(params.input_id)
+        cursor_before_submit = self._hub.latest_seq(params.session_id)
         try:
-            rid, _fut = self._coordinator.submit(
+            rid, _fut, replayed = self._coordinator.submit_with_receipt(
                 params.session_id,
-                effective_prompt,
+                validated.admission_prompt,
                 request_id=params.input_id,
                 owner_schedule_proposal_allowed=caller.is_owner_local,
-                images=cleaned_images or None,
-                image_attachments=saved_images or None,
-                client_controls=client_controls,
+                client_controls=validated.client_controls,
+                fingerprint_prompt=validated.admission_prompt,
+                fingerprint_extra=validated.admission_extra,
+                materialize_submission=lambda req_id: materialize_canonical_submission(
+                    self._store,
+                    params.session_id,
+                    validated,
+                    request_id=req_id,
+                ),
             )
-        except (RequestConflictError, RuntimeError) as exc:
+        except (RequestConflictError, RuntimeError, OSError) as exc:
             cur_gen = max(
                 self._coordinator.active_generation(params.session_id),
                 self._hub.current_generation(params.session_id),
             )
             return self._refuse_submit(params, str(exc), gen=cur_gen)
+
+        sub_cursor = self._hub.history_cursor(params.session_id) if replayed else cursor_before_submit
+        subscribe(params.session_id, sub_cursor)
 
         qstate = self._coordinator.queue_state(params.session_id)
         q_ids = [item["request_id"] for item in qstate.get("queue", ())]
@@ -426,7 +453,7 @@ class CanonicalRpcAuthority:
             "execution_generation": gen,
             "queued": queued,
             "queue_position": (q_ids.index(rid) + 1) if queued else 0,
-            "replayed": prior is not None,
+            "replayed": replayed,
             "refusal_reason": None,
         }
 
@@ -681,8 +708,16 @@ def register_canonical_ws_routes(
                     req_id = str(frame.get("id") or "")
                     method = str(frame.get("method") or "")
                     params = frame.get("params") if frame.get("params") is not None else {}
-                    result = authority.dispatch(method, params, _subscribe, caller=caller)
+                    pending_subs: list[tuple[str, int]] = []
+                    result = authority.dispatch(
+                        method,
+                        params,
+                        lambda s, c: pending_subs.append((s, c)),
+                        caller=caller,
+                    )
                     await _send_json({"jsonrpc": "2.0", "id": req_id, "result": result})
+                    for sub_sid, sub_cursor in pending_subs:
+                        _subscribe(sub_sid, sub_cursor)
                 except json.JSONDecodeError as exc:
                     await _send_json(
                         {

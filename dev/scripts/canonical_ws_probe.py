@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import json
 import sys
 import tempfile
@@ -148,7 +149,32 @@ async def run_probe() -> dict[str, Any]:
                     assert resp["result"]["ok"] is True
                 receipt["checks"]["approval_restore_and_respond"] = "pass"
 
-                # 4. Droid /v1/ws coexistence
+                # 4. Idempotent file/model retry + conflict detection (zero duplicate uploads)
+                async with http.ws_connect(ws_url) as ws:
+                    await _wait_event(ws, "gateway.ready")
+                    sid_file = (await _rpc(ws, "f0", "session.create", {"title": "FileProbe"}))["result"]["handle"]["session_id"]
+                    b64 = base64.b64encode(b"probe_file=ok\n").decode("ascii")
+                    payload = {
+                        "session_id": sid_file,
+                        "input_id": "probe_file_1",
+                        "prompt": "read file",
+                        "attachments": [{"name": "probe.txt", "mime_type": "text/plain", "data_base64": b64}],
+                        "model": "gpt-5.4-mini",
+                    }
+                    first_f = await _rpc(ws, "f1", "prompt.submit", payload)
+                    assert first_f["result"]["admitted"] is True and first_f["result"]["replayed"] is False
+                    await _wait_event(ws, "message.complete")
+                    uploads_dir = Path(tmp) / "uploads" / sid_file
+                    assert len(list(uploads_dir.iterdir())) == 1
+                    retry_f = await _rpc(ws, "f2", "prompt.submit", payload)
+                    assert retry_f["result"]["admitted"] is True and retry_f["result"]["replayed"] is True
+                    assert len(list(uploads_dir.iterdir())) == 1
+                    bad_model_f = await _rpc(ws, "f3", "prompt.submit", {**payload, "model": "other-model"})
+                    assert bad_model_f["result"]["admitted"] is False
+                    assert len(list(uploads_dir.iterdir())) == 1
+                receipt["checks"]["idempotent_file_and_model_retry"] = "pass"
+
+                # 5. Droid /v1/ws coexistence
                 async with http.ws_connect(droid_url) as dws:
                     dhello = await dws.receive_json(timeout=3.0)
                     assert dhello["type"] == "hello"

@@ -274,4 +274,78 @@ describe("JaegerWsClient", () => {
     expect(client.getWatermark("s1")).toBe(1);
     client.close();
   });
+
+  it("preserves attachments and model in the durable journal when ACK is lost mid-flight", async () => {
+    const sockets: FakeSocket[] = [];
+    const journal = new MemorySubmissionJournal();
+    const client = new JaegerWsClient({
+      url: "http://127.0.0.1:33418",
+      clientId: "file_retry_ui",
+      reconnect: false,
+      journal,
+      webSocketFactory: () => {
+        const s = new FakeSocket();
+        sockets.push(s);
+        return s;
+      },
+    });
+
+    client.connect();
+    const sock1 = sockets[0]!;
+    sock1.emitOpen();
+
+    const submitParams = {
+      session_id: "s1",
+      input_id: "file_in_1",
+      prompt: "check attachment",
+      attachments: [{ name: "spec.txt", mime_type: "text/plain", data_base64: "cGF5bG9hZD0x" }],
+      model: "gpt-5.4-mini",
+    };
+
+    const firstAttempt = client.submitPrompt(submitParams);
+    // Socket disconnects BEFORE server ACK arrives
+    sock1.close();
+    await expect(firstAttempt).rejects.toThrow("WebSocket disconnected");
+
+    // Durable journal retains exact input_id, attachments, and model for retry
+    const pending = client.getPendingSubmissions();
+    expect(pending).toHaveLength(1);
+    expect(pending[0]?.input_id).toBe("file_in_1");
+    expect(pending[0]?.attachments).toEqual(submitParams.attachments);
+    expect(pending[0]?.model).toBe("gpt-5.4-mini");
+
+    // Reconnect and retry from journal -> server replays admission and journal retires cleanly
+    client.connect();
+    const sock2 = sockets[1]!;
+    sock2.emitOpen();
+    const retryPromise = client.submitPrompt({
+      session_id: pending[0]!.session_id,
+      input_id: pending[0]!.input_id,
+      prompt: pending[0]!.prompt,
+      attachments: pending[0]!.attachments,
+      model: pending[0]!.model,
+    });
+    const retryFrame = sock2.sent[0]!;
+    expect(retryFrame.method).toBe("prompt.submit");
+    sock2.emitFrame({
+      jsonrpc: "2.0",
+      id: retryFrame.id,
+      result: {
+        admitted: true,
+        session_id: "s1",
+        input_id: "file_in_1",
+        request_id: "file_in_1",
+        execution_generation: 1,
+        queued: false,
+        queue_position: 0,
+        replayed: true,
+        refusal_reason: null,
+      },
+    });
+    const res = await retryPromise;
+    expect(res.admitted).toBe(true);
+    expect(res.replayed).toBe(true);
+    expect(client.getPendingSubmissions()).toEqual([]);
+    client.close();
+  });
 });

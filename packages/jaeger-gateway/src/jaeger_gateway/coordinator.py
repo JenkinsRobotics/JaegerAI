@@ -302,7 +302,7 @@ class RunCoordinator:
             "reason": reason,
         }
 
-    def submit(
+    def submit_with_receipt(
         self,
         session_id: str,
         prompt: str,
@@ -318,11 +318,21 @@ class RunCoordinator:
         embodiment: str | None = None,
         client_controls: dict[str, Any] | None = None,
         voice_mode: bool = False,
-    ) -> tuple[str, Future[Mapping[str, Any]]]:
-        """Commit before queueing. A replay observes the original turn, never its busy strategy."""
+        fingerprint_prompt: str | None = None,
+        fingerprint_extra: Mapping[str, Any] | None = None,
+        materialize_submission: Callable[[str], tuple[str, list[str] | None, list[dict[str, Any]] | None]] | None = None,
+    ) -> tuple[str, Future[Mapping[str, Any]], bool]:
+        """Commit before queueing, returning `(request_id, future, is_replay)`.
+
+        When `materialize_submission` is provided, it runs strictly once inside the
+        admission lock AFTER `admit_request` confirms a brand-new `request_id`
+        (`is_replay is False`), so duplicate retries and conflicts never write
+        upload files to disk.
+        """
         strat = (multitask_strategy or "enqueue").strip().lower()
         dropped_items: list[_QueuedRun] = []
         active_mb_to_abort: TurnMailbox | None = None
+        admit_prompt = prompt if fingerprint_prompt is None else fingerprint_prompt
         with self._doorbell:
             if self._closed:
                 raise RuntimeError("Run coordinator is closed")
@@ -332,17 +342,32 @@ class RunCoordinator:
             ):
                 raise RuntimeError(f"Session {session_id!r} already has an active or queued run")
 
-            req, is_replay = self._store.admit_request(session_id, prompt, request_id=request_id)
+            req, is_replay = self._store.admit_request(
+                session_id,
+                admit_prompt,
+                request_id=request_id,
+                extra=fingerprint_extra,
+            )
             rid = req["request_id"]
             if is_replay:
                 live = self._live_requests.get(rid)
                 if live is not None:
-                    return rid, live
+                    return rid, live, True
                 if req["status"] in ("queued", "running"):
                     raise RuntimeError("Request is recorded but has no live execution; check its status before retrying")
                 receipt: Future[Mapping[str, Any]] = Future()
                 receipt.set_result(req["result"])
-                return rid, receipt
+                return rid, receipt, True
+
+            if materialize_submission is not None:
+                try:
+                    mat_prompt, mat_images, mat_image_atts = materialize_submission(rid)
+                except Exception as exc:
+                    self._store.settle_request(rid, "error", {"ok": False, "verdict": "error", "error": str(exc)})
+                    raise
+                prompt = mat_prompt
+                images = mat_images
+                image_attachments = mat_image_atts
 
             fut: Future[Mapping[str, Any]] = Future()
             # A client detaching from a shared result must not cancel the admitted turn.
@@ -384,6 +409,47 @@ class RunCoordinator:
             dropped.future.set_result(outcome)
         if queued_behind:
             self._publish_queue_state(session_id)
+        return rid, fut, False
+
+    def submit(
+        self,
+        session_id: str,
+        prompt: str,
+        *,
+        request_id: str | None = None,
+        multitask_strategy: str = "enqueue",
+        start_guard: Callable[[], bool] | None = None,
+        owner_schedule_proposal_allowed: bool = False,
+        images: list[str] | None = None,
+        image_attachments: list[dict[str, Any]] | None = None,
+        character_id: str | None = None,
+        agent_id: str | None = None,
+        embodiment: str | None = None,
+        client_controls: dict[str, Any] | None = None,
+        voice_mode: bool = False,
+        fingerprint_prompt: str | None = None,
+        fingerprint_extra: Mapping[str, Any] | None = None,
+        materialize_submission: Callable[[str], tuple[str, list[str] | None, list[dict[str, Any]] | None]] | None = None,
+    ) -> tuple[str, Future[Mapping[str, Any]]]:
+        """Commit before queueing. A replay observes the original turn, never its busy strategy."""
+        rid, fut, _replayed = self.submit_with_receipt(
+            session_id,
+            prompt,
+            request_id=request_id,
+            multitask_strategy=multitask_strategy,
+            start_guard=start_guard,
+            owner_schedule_proposal_allowed=owner_schedule_proposal_allowed,
+            images=images,
+            image_attachments=image_attachments,
+            character_id=character_id,
+            agent_id=agent_id,
+            embodiment=embodiment,
+            client_controls=client_controls,
+            voice_mode=voice_mode,
+            fingerprint_prompt=fingerprint_prompt,
+            fingerprint_extra=fingerprint_extra,
+            materialize_submission=materialize_submission,
+        )
         return rid, fut
 
     def _forget_request(self, request_id: str) -> None:

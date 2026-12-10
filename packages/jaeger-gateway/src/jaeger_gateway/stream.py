@@ -159,6 +159,25 @@ class SessionEventHub:
             for env in envs
         ]
 
+    def replay_snapshot(self, session_id: str, after_seq: int = 0) -> tuple[list[dict[str, Any]], int, int]:
+        """Atomically read `(events_after_seq, stream_latest_seq, stream_earliest_seq)` under one lock."""
+        with self._lock:
+            all_envs = self._stream.read_since(session_id, after_seq=0)
+            stream_earliest = int(all_envs[0].seq) if all_envs else 0
+            stream_latest = int(all_envs[-1].seq) if all_envs else 0
+            items = [
+                {
+                    "seq": env.seq,
+                    "event": env.event_type,
+                    "payload": dict(env.payload),
+                    "session_id": env.session_id,
+                    "generation": int(env.generation),
+                }
+                for env in all_envs
+                if env.seq > after_seq
+            ]
+            return items, stream_latest, stream_earliest
+
     def transcript_parts(self, session_id: str, request_id: str, final_content: str) -> list[dict[str, Any]]:
         """Project the visible turn into durable message parts."""
         parts: list[dict[str, Any]] = []

@@ -19,6 +19,7 @@ import {
   type JsonRpcEventFrame,
   type JsonRpcResponseFrame,
   type PromptAdmissionResult,
+  type PromptAttachment,
   type PromptSubmitParams,
   type RpcMethods,
 } from "./gateway-contract.generated";
@@ -29,6 +30,9 @@ export interface PendingSubmissionRecord {
   input_id: string;
   session_id: string;
   prompt: string;
+  attachments?: PromptAttachment[];
+  images?: string[];
+  model?: string | null;
   created_at: number;
 }
 
@@ -325,6 +329,9 @@ export class JaegerWsClient {
       input_id: params.input_id,
       session_id: params.session_id,
       prompt: params.prompt,
+      ...(params.attachments?.length ? { attachments: params.attachments } : {}),
+      ...(params.images?.length ? { images: params.images } : {}),
+      ...(params.model !== undefined ? { model: params.model } : {}),
       created_at: Date.now(),
     });
     this.journal.save(existing);

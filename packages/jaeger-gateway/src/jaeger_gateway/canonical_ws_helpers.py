@@ -2,14 +2,30 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 from dataclasses import dataclass
+import hashlib
+import logging
 from pathlib import Path
+import re
 import time
 from typing import Any, Mapping, Sequence
 
+logger = logging.getLogger(__name__)
+
 from .contracts.canonical import PromptAttachment
 from .contracts.events import ExecutionState
-from .routes_runs_ws import _clean_image_list, _save_run_files, _save_run_images
+from .routes_runs_ws import (
+    MAX_INLINE_TEXT_BYTES,
+    MAX_INLINE_TEXT_CHARS,
+    MAX_RUN_FILE_BYTES,
+    MAX_RUN_FILES,
+    MAX_RUN_IMAGE_BYTES,
+    MAX_RUN_IMAGES,
+    _TEXT_FILE_EXTS,
+    _uploads_root,
+)
 
 
 @dataclass(frozen=True)
@@ -179,19 +195,127 @@ def translate_hub_event(rec: Mapping[str, Any]) -> tuple[str, dict[str, Any], in
     return None
 
 
-def prepare_canonical_submission(
-    store: Any,
-    session_id: str,
+@dataclass(frozen=True)
+class ValidatedInlineFile:
+    order_index: int
+    orig_name: str
+    safe_name: str
+    mime_type: str | None
+    raw_bytes: bytes
+    sha256: str
+
+
+@dataclass(frozen=True)
+class ValidatedPathFile:
+    order_index: int
+    name: str
+    mime_type: str | None
+    resolved_path: str
+    size: int
+
+
+@dataclass(frozen=True)
+class ValidatedImage:
+    canonical_b64: str
+    raw_bytes: bytes
+    ext: str
+    mime: str
+    sha256: str
+
+
+@dataclass(frozen=True)
+class ValidatedCanonicalSubmission:
+    """Validated logical submission ready for fingerprint admission BEFORE writing any files."""
+
+    admission_prompt: str
+    model: str | None
+    client_controls: dict[str, Any] | None
+    inline_files: tuple[ValidatedInlineFile, ...]
+    path_files: tuple[ValidatedPathFile, ...]
+    images: tuple[ValidatedImage, ...]
+    admission_extra: dict[str, Any]
+
+
+def _decode_b64_payload(raw_data: str) -> bytes:
+    cleaned = (raw_data or "").strip()
+    if not cleaned:
+        raise ValueError("empty base64 payload")
+    b64_payload = (cleaned.split(",", 1)[1] if cleaned.startswith("data:") and "," in cleaned else cleaned).strip()
+    if not b64_payload:
+        raise ValueError("empty base64 payload")
+    try:
+        return base64.b64decode(b64_payload, validate=True)
+    except (ValueError, binascii.Error) as exc:
+        raise ValueError("invalid base64 payload") from exc
+
+
+def _decode_validated_image(raw_item: str) -> ValidatedImage:
+    try:
+        raw_bytes = _decode_b64_payload(raw_item)
+    except ValueError as exc:
+        raise ValueError("invalid_image_attachment: image must be valid base64 PNG or JPEG within size limit") from exc
+    if not raw_bytes or len(raw_bytes) > MAX_RUN_IMAGE_BYTES:
+        raise ValueError("invalid_image_attachment: image must be valid base64 PNG or JPEG within size limit")
+    is_png = raw_bytes[:8] == b"\x89PNG\r\n\x1a\n"
+    is_jpg = raw_bytes[:3] == b"\xff\xd8\xff"
+    if not (is_png or is_jpg):
+        raise ValueError("invalid_image_attachment: image must be valid base64 PNG or JPEG within size limit")
+    return ValidatedImage(
+        canonical_b64=base64.b64encode(raw_bytes).decode("ascii"),
+        raw_bytes=raw_bytes,
+        ext="png" if is_png else "jpg",
+        mime="image/png" if is_png else "image/jpeg",
+        sha256=hashlib.sha256(raw_bytes).hexdigest(),
+    )
+
+
+def _decode_validated_inline_file(att: PromptAttachment, order_index: int) -> ValidatedInlineFile:
+    orig_name = Path(str(att.name or f"attachment_{order_index + 1}")).name
+    safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", orig_name).strip("._") or f"attachment_{order_index + 1}"
+    try:
+        file_bytes = _decode_b64_payload(att.data_base64 or "")
+    except ValueError as exc:
+        raise ValueError("invalid_attachment_payload: base64 file decode failed or exceeded size limit") from exc
+    if not file_bytes or len(file_bytes) > MAX_RUN_FILE_BYTES:
+        raise ValueError("invalid_attachment_payload: base64 file decode failed or exceeded size limit")
+    return ValidatedInlineFile(
+        order_index=order_index,
+        orig_name=orig_name,
+        safe_name=safe_name,
+        mime_type=(att.mime_type or "").strip() or None,
+        raw_bytes=file_bytes,
+        sha256=hashlib.sha256(file_bytes).hexdigest(),
+    )
+
+
+def _extract_text_excerpt(safe_name: str, file_bytes: bytes) -> str:
+    ext = Path(safe_name).suffix.lower()
+    if len(file_bytes) <= MAX_INLINE_TEXT_BYTES and (ext in _TEXT_FILE_EXTS or b"\x00" not in file_bytes[:4096]):
+        try:
+            decoded = file_bytes.decode("utf-8")
+            if decoded.strip():
+                excerpt = decoded[:MAX_INLINE_TEXT_CHARS]
+                if len(decoded) > MAX_INLINE_TEXT_CHARS:
+                    excerpt += "\n... [truncated; full file saved on disk]"
+                return excerpt
+        except UnicodeDecodeError:
+            logger.debug("Skipping non-UTF-8 text excerpt for attachment %s", safe_name)
+            return ""
+    return ""
+
+
+def validate_canonical_submission(
     *,
     prompt: str,
     attachments: Sequence[PromptAttachment],
     images: Sequence[str],
     model: str | None,
-) -> tuple[str, list[str], list[dict[str, Any]], dict[str, Any] | None]:
-    """Validate and materialize attachments, images, and model override — fail closed on bad input."""
+) -> ValidatedCanonicalSubmission:
+    """Validate and fingerprint a canonical submission purely in memory (zero disk writes)."""
     from .client_controls import ClientControls
 
     cleaned_prompt = (prompt or "").strip()
+    cleaned_model: str | None = None
     client_controls: dict[str, Any] | None = None
     if model is not None:
         cleaned_model = model.strip()
@@ -200,55 +324,174 @@ def prepare_canonical_submission(
         ClientControls.parse({"model": cleaned_model})
         client_controls = {"model": cleaned_model}
 
-    cleaned_images: list[str] = []
-    saved_images: list[dict[str, Any]] = []
-    if images:
-        cleaned_images = _clean_image_list(list(images))
-        if len(cleaned_images) != len(images):
-            raise ValueError("invalid_image_attachment: image must be valid base64 PNG or JPEG within size limit")
-        saved_images = _save_run_images(store, session_id, cleaned_images)
+    if len(images) > MAX_RUN_IMAGES:
+        raise ValueError(f"invalid_image_attachment: at most {MAX_RUN_IMAGES} images allowed")
+    validated_images = tuple(_decode_validated_image(item) for item in images)
 
-    attachment_blocks: list[str] = []
-    inline_files: list[dict[str, str]] = []
-    for att in attachments:
+    inline_files: list[ValidatedInlineFile] = []
+    path_files: list[ValidatedPathFile] = []
+    attachment_fingerprints: list[dict[str, Any]] = []
+    for idx, att in enumerate(attachments):
+        mime = (att.mime_type or "").strip() or None
         if att.data_base64:
-            inline_files.append({"name": att.name, "data": att.data_base64})
+            decoded = _decode_validated_inline_file(att, idx)
+            inline_files.append(decoded)
+            attachment_fingerprints.append(
+                {
+                    "kind": "inline",
+                    "name": decoded.orig_name,
+                    "mime_type": decoded.mime_type,
+                    "size": len(decoded.raw_bytes),
+                    "sha256": decoded.sha256,
+                }
+            )
         elif att.path:
             resolved = Path(att.path).expanduser()
             if not resolved.is_file():
                 raise ValueError(f"attachment_path_not_found: {att.name}")
-            size_kb = max(1, round(resolved.stat().st_size / 1024))
-            attachment_blocks.append(f"[Attached file: {att.name} ({size_kb} KB) — at {resolved}]")
+            size_bytes = int(resolved.stat().st_size)
+            pf = ValidatedPathFile(
+                order_index=idx,
+                name=att.name,
+                mime_type=mime,
+                resolved_path=str(resolved),
+                size=size_bytes,
+            )
+            path_files.append(pf)
+            attachment_fingerprints.append(
+                {
+                    "kind": "path",
+                    "name": pf.name,
+                    "mime_type": pf.mime_type,
+                    "path": pf.resolved_path,
+                    "size": pf.size,
+                }
+            )
         else:
             raise ValueError(f"attachment_missing_payload: {att.name}")
 
-    if inline_files:
-        saved_files = _save_run_files(store, session_id, inline_files)
-        if len(saved_files) != len(inline_files):
-            raise ValueError("invalid_attachment_payload: base64 file decode failed or exceeded size limit")
-        for f in saved_files:
-            kb = max(1, round(f["size"] / 1024))
-            header = f"[Attached file: {f['name']} ({kb} KB) — saved at {f['path']}]"
-            attachment_blocks.append(f"{header}\n```\n{f['excerpt']}\n```" if f["excerpt"] else header)
+    if len(inline_files) > MAX_RUN_FILES:
+        raise ValueError(f"invalid_attachment_payload: at most {MAX_RUN_FILES} inline files allowed")
 
-    if not cleaned_prompt and not cleaned_images and not attachment_blocks:
+    has_attachments = bool(inline_files or path_files)
+    if not cleaned_prompt and not validated_images and not has_attachments:
         raise ValueError("prompt or attachment is required")
-    if not cleaned_prompt:
-        if attachment_blocks and cleaned_images:
-            cleaned_prompt = "Please inspect the attached images and files."
-        elif attachment_blocks:
-            cleaned_prompt = "Please inspect the attached file(s)."
+    admission_prompt = cleaned_prompt
+    if not admission_prompt:
+        if has_attachments and validated_images:
+            admission_prompt = "Please inspect the attached images and files."
+        elif has_attachments:
+            admission_prompt = "Please inspect the attached file(s)."
         else:
-            cleaned_prompt = "Please inspect the attached image(s)."
-    if attachment_blocks:
-        cleaned_prompt = f"{cleaned_prompt}\n\n" + "\n\n".join(attachment_blocks)
+            admission_prompt = "Please inspect the attached image(s)."
 
-    return cleaned_prompt, cleaned_images, saved_images, client_controls
+    admission_extra: dict[str, Any] = {
+        "canonical_v": 1,
+        "model": cleaned_model,
+        "attachments": attachment_fingerprints,
+        "images": [{"sha256": img.sha256, "size": len(img.raw_bytes), "mime": img.mime} for img in validated_images],
+    }
+    return ValidatedCanonicalSubmission(
+        admission_prompt=admission_prompt,
+        model=cleaned_model,
+        client_controls=client_controls,
+        inline_files=tuple(inline_files),
+        path_files=tuple(path_files),
+        images=validated_images,
+        admission_extra=admission_extra,
+    )
+
+
+def materialize_canonical_submission(
+    store: Any,
+    session_id: str,
+    validated: ValidatedCanonicalSubmission,
+    *,
+    request_id: str,
+) -> tuple[str, list[str], list[dict[str, Any]]]:
+    """Persist validated attachments & images once for a newly admitted request_id."""
+    safe_sid = re.sub(r"[^A-Za-z0-9._-]+", "_", session_id or "session")[:80] or "session"
+    safe_req = re.sub(r"[^A-Za-z0-9._-]+", "_", request_id or "req").strip("._")[:48] or "req"
+    session_dir: Path | None = None
+
+    def _ensure_session_dir() -> Path:
+        nonlocal session_dir
+        if session_dir is None:
+            session_dir = _uploads_root(store) / safe_sid
+            session_dir.mkdir(parents=True, exist_ok=True)
+        return session_dir
+
+    saved_images: list[dict[str, Any]] = []
+    cleaned_images = [img.canonical_b64 for img in validated.images]
+    if validated.images:
+        target_dir = _ensure_session_dir()
+        for idx, img in enumerate(validated.images):
+            fname = f"{safe_req}_img_{idx + 1}.{img.ext}"
+            dest = target_dir / fname
+            dest.write_bytes(img.raw_bytes)
+            saved_images.append(
+                {
+                    "index": idx + 1,
+                    "name": fname,
+                    "session_id": safe_sid,
+                    "size": len(img.raw_bytes),
+                    "mime": img.mime,
+                    "path": str(dest),
+                }
+            )
+
+    ordered_blocks: list[tuple[int, str]] = []
+    for pf in validated.path_files:
+        size_kb = max(1, round(pf.size / 1024))
+        ordered_blocks.append((pf.order_index, f"[Attached file: {pf.name} ({size_kb} KB) — at {pf.resolved_path}]"))
+
+    if validated.inline_files:
+        target_dir = _ensure_session_dir()
+        for idx, item in enumerate(validated.inline_files):
+            dest = target_dir / f"{safe_req}_{idx}_{item.safe_name[:120]}"
+            dest.write_bytes(item.raw_bytes)
+            excerpt = _extract_text_excerpt(item.safe_name, item.raw_bytes)
+            kb = max(1, round(len(item.raw_bytes) / 1024))
+            header = f"[Attached file: {item.orig_name} ({kb} KB) — saved at {dest}]"
+            block = f"{header}\n```\n{excerpt}\n```" if excerpt else header
+            ordered_blocks.append((item.order_index, block))
+
+    ordered_blocks.sort(key=lambda pair: pair[0])
+    effective_prompt = validated.admission_prompt
+    if ordered_blocks:
+        effective_prompt = f"{effective_prompt}\n\n" + "\n\n".join(block for _, block in ordered_blocks)
+    return effective_prompt, cleaned_images, saved_images
+
+
+def prepare_canonical_submission(
+    store: Any,
+    session_id: str,
+    *,
+    prompt: str,
+    attachments: Sequence[PromptAttachment],
+    images: Sequence[str],
+    model: str | None,
+    request_id: str = "",
+) -> tuple[str, list[str], list[dict[str, Any]], dict[str, Any] | None]:
+    """Validate and materialize a canonical submission in one call."""
+    validated = validate_canonical_submission(
+        prompt=prompt, attachments=attachments, images=images, model=model
+    )
+    effective_prompt, cleaned_images, saved_images = materialize_canonical_submission(
+        store, session_id, validated, request_id=request_id or str(int(time.time() * 1000))
+    )
+    return effective_prompt, cleaned_images, saved_images, validated.client_controls
 
 
 __all__ = [
     "CallerContext",
+    "ValidatedCanonicalSubmission",
+    "ValidatedImage",
+    "ValidatedInlineFile",
+    "ValidatedPathFile",
     "approval_row_to_pending_prompt",
+    "materialize_canonical_submission",
     "prepare_canonical_submission",
     "translate_hub_event",
+    "validate_canonical_submission",
 ]

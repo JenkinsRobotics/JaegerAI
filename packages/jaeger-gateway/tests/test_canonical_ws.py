@@ -373,3 +373,296 @@ async def test_canonical_ws_real_restart_recovery_across_epochs(tmp_path: Path) 
                 assert delta2["params"]["payload"]["delta"] == "boot2:after"
     finally:
         coord2.close()
+
+
+@pytest.mark.asyncio
+async def test_canonical_ws_replay_and_live_subscription_share_one_cursor_no_dropped_chunk(tmp_path: Path) -> None:
+    store = GatewayStore(tmp_path / "gateway.sqlite3")
+    hub = SessionEventHub()
+    coordinator = RunCoordinator(store=store, hub=hub, executor=lambda _s, p, _g, _h: {"ok": True, "content": p})
+    try:
+        app = create_gateway_app(store=store, coordinator=coordinator, hub=hub)
+        async with TestClient(TestServer(app)) as client:
+            sid = store.create_session(title="Gapless")["session_id"]
+            gen = hub.open_generation(sid, request_id="r_gap")
+            ev1 = hub.publish(sid, "text.delta", {"delta": "chunk-1"}, generation=gen)
+            assert ev1["seq"] == 1
+
+            # Inject event 2 immediately after replay_snapshot reads [event 1] and BEFORE
+            # client.hello subscribes the live pump — reproducing the classic replay/subscribe race.
+            orig_snapshot = hub.replay_snapshot
+            injected = {"done": False}
+
+            def racing_snapshot(session_id: str, after_seq: int = 0) -> tuple[list[dict[str, Any]], int, int]:
+                result = orig_snapshot(session_id, after_seq=after_seq)
+                if session_id == sid and not injected["done"]:
+                    injected["done"] = True
+                    hub.publish(sid, "text.delta", {"delta": "chunk-2"}, generation=gen)
+                return result
+
+            hub.replay_snapshot = racing_snapshot  # type: ignore[method-assign]
+
+            async with client.ws_connect(CANONICAL_WS_PATH) as ws:
+                ready = await _wait_for_event(ws, "gateway.ready")
+                epoch = ready["params"]["authority_epoch"]
+                hello = await _rpc(
+                    ws,
+                    "h_race",
+                    "client.hello",
+                    {"client_id": "race_viewer", "authority_epoch": epoch, "watermarks": {sid: 0}},
+                )
+                replay = hello["result"]["replays"][0]
+                assert replay["snapshot_required"] is False
+                assert replay["latest_seq"] == 1
+                assert [e["payload"]["delta"] for e in replay["events"]] == ["chunk-1"]
+
+                # Event 2 MUST arrive immediately via the live pump starting from cursor=1!
+                live_ev2 = await _wait_for_event(ws, "message.delta")
+                assert live_ev2["params"]["seq"] == 2
+                assert live_ev2["params"]["payload"]["delta"] == "chunk-2"
+
+            # Stale high watermark without authority_epoch must flag snapshot_required and reset cursor
+            hub.replay_snapshot = orig_snapshot  # type: ignore[method-assign]
+            async with client.ws_connect(CANONICAL_WS_PATH) as ws_stale:
+                await _wait_for_event(ws_stale, "gateway.ready")
+                hello_stale = await _rpc(
+                    ws_stale,
+                    "h_stale",
+                    "client.hello",
+                    {"client_id": "stale_viewer", "watermarks": {sid: 999}},
+                )
+                replay_stale = hello_stale["result"]["replays"][0]
+                assert replay_stale["snapshot_required"] is True
+                assert replay_stale["latest_seq"] == 2
+                hub.publish(sid, "text.delta", {"delta": "chunk-3"}, generation=gen)
+                live_ev3 = await _wait_for_event(ws_stale, "message.delta")
+                assert live_ev3["params"]["seq"] == 3
+                assert live_ev3["params"]["payload"]["delta"] == "chunk-3"
+    finally:
+        coordinator.close()
+
+
+@pytest.mark.asyncio
+async def test_canonical_ws_idempotent_file_and_model_retry_writes_once_and_detects_conflicts(tmp_path: Path) -> None:
+    store = GatewayStore(tmp_path / "gateway.sqlite3")
+    hub = SessionEventHub()
+    executions: list[dict[str, Any]] = []
+
+    def execute(sid: str, prompt: str, gen: int, ev_hub: SessionEventHub) -> dict[str, Any]:
+        run_ctx = ACTIVE_RUN_CONTEXT.get() or {}
+        executions.append({"prompt": prompt, "client_controls": run_ctx.get("client_controls")})
+        return {"ok": True, "content": "done"}
+
+    coordinator = RunCoordinator(store=store, hub=hub, executor=execute)
+    tiny_png_a = base64.b64encode(
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde"
+    ).decode("ascii")
+    tiny_png_b = base64.b64encode(
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x02\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde"
+    ).decode("ascii")
+    file_a_b64 = base64.b64encode(b"alpha=42\n").decode("ascii")
+    file_b_b64 = base64.b64encode(b"alpha=99\n").decode("ascii")
+
+    try:
+        app = create_gateway_app(store=store, coordinator=coordinator, hub=hub)
+        async with TestClient(TestServer(app)) as client:
+            async with client.ws_connect(CANONICAL_WS_PATH) as ws:
+                await _wait_for_event(ws, "gateway.ready")
+                sid = (await _rpc(ws, "c1", "session.create", {"title": "IdemFiles"}))["result"]["handle"]["session_id"]
+                uploads_dir = tmp_path / "uploads" / sid
+
+                # 1. First submit with file + image + model writes uploads exactly once
+                first = await _rpc(
+                    ws,
+                    "s1",
+                    "prompt.submit",
+                    {
+                        "session_id": sid,
+                        "input_id": "idem_file_1",
+                        "prompt": "inspect config",
+                        "attachments": [{"name": "notes.txt", "mime_type": "text/plain", "data_base64": file_a_b64}],
+                        "images": [f"data:image/png;base64,{tiny_png_a}"],
+                        "model": "gpt-5.4-mini",
+                    },
+                )
+                assert first["result"]["admitted"] is True
+                assert first["result"]["replayed"] is False
+                await _wait_for_event(ws, "message.complete")
+
+                files_after_first = sorted(p.name for p in uploads_dir.iterdir())
+                assert len(files_after_first) == 2
+                assert len(executions) == 1
+                assert executions[0]["client_controls"] == {"model": "gpt-5.4-mini"}
+
+                # 2. Exact retry with same input_id, prompt, file, image, and model replays with ZERO new files
+                retry = await _rpc(
+                    ws,
+                    "s2",
+                    "prompt.submit",
+                    {
+                        "session_id": sid,
+                        "input_id": "idem_file_1",
+                        "prompt": "inspect config",
+                        "attachments": [
+                            {
+                                "name": "notes.txt",
+                                "mime_type": "text/plain",
+                                "data_base64": f"data:text/plain;base64,{file_a_b64}",
+                            }
+                        ],
+                        "images": [tiny_png_a],
+                        "model": "gpt-5.4-mini",
+                    },
+                )
+                assert retry["result"]["admitted"] is True
+                assert retry["result"]["replayed"] is True
+                assert sorted(p.name for p in uploads_dir.iterdir()) == files_after_first
+                assert len(executions) == 1
+
+                # 3. Changing ONLY model under the same input_id MUST conflict (and write ZERO files)
+                bad_model = await _rpc(
+                    ws,
+                    "s3",
+                    "prompt.submit",
+                    {
+                        "session_id": sid,
+                        "input_id": "idem_file_1",
+                        "prompt": "inspect config",
+                        "attachments": [{"name": "notes.txt", "mime_type": "text/plain", "data_base64": file_a_b64}],
+                        "images": [tiny_png_a],
+                        "model": "qwen3:8b",
+                    },
+                )
+                assert bad_model["result"]["admitted"] is False
+                assert "already used" in (bad_model["result"]["refusal_reason"] or "")
+                assert sorted(p.name for p in uploads_dir.iterdir()) == files_after_first
+
+                # 4. Dropping model to None under the same input_id MUST also conflict
+                no_model = await _rpc(
+                    ws,
+                    "s4",
+                    "prompt.submit",
+                    {
+                        "session_id": sid,
+                        "input_id": "idem_file_1",
+                        "prompt": "inspect config",
+                        "attachments": [{"name": "notes.txt", "mime_type": "text/plain", "data_base64": file_a_b64}],
+                        "images": [tiny_png_a],
+                    },
+                )
+                assert no_model["result"]["admitted"] is False
+                assert sorted(p.name for p in uploads_dir.iterdir()) == files_after_first
+
+                # 5. Changing file content under the same filename & input_id MUST conflict (and write ZERO files)
+                bad_content = await _rpc(
+                    ws,
+                    "s5",
+                    "prompt.submit",
+                    {
+                        "session_id": sid,
+                        "input_id": "idem_file_1",
+                        "prompt": "inspect config",
+                        "attachments": [{"name": "notes.txt", "mime_type": "text/plain", "data_base64": file_b_b64}],
+                        "images": [tiny_png_a],
+                        "model": "gpt-5.4-mini",
+                    },
+                )
+                assert bad_content["result"]["admitted"] is False
+                assert sorted(p.name for p in uploads_dir.iterdir()) == files_after_first
+
+                # 6. Changing image content under the same input_id MUST conflict (and write ZERO files)
+                bad_img = await _rpc(
+                    ws,
+                    "s6",
+                    "prompt.submit",
+                    {
+                        "session_id": sid,
+                        "input_id": "idem_file_1",
+                        "prompt": "inspect config",
+                        "attachments": [{"name": "notes.txt", "mime_type": "text/plain", "data_base64": file_a_b64}],
+                        "images": [tiny_png_b],
+                        "model": "gpt-5.4-mini",
+                    },
+                )
+                assert bad_img["result"]["admitted"] is False
+                assert sorted(p.name for p in uploads_dir.iterdir()) == files_after_first
+                assert len(executions) == 1
+    finally:
+        coordinator.close()
+
+
+@pytest.mark.asyncio
+async def test_canonical_ws_file_send_lost_ack_midstream_reconnect_recovers_exactly_once(tmp_path: Path) -> None:
+    store = GatewayStore(tmp_path / "gateway.sqlite3")
+    hub = SessionEventHub()
+    chunk1_emitted = threading.Event()
+    release_turn = threading.Event()
+    runs = 0
+
+    def execute(sid: str, prompt: str, gen: int, ev_hub: SessionEventHub) -> dict[str, Any]:
+        nonlocal runs
+        runs += 1
+        assert "payload=verified" in prompt
+        ev_hub.publish(sid, "text.delta", {"delta": "first-half "}, generation=gen)
+        chunk1_emitted.set()
+        assert release_turn.wait(5.0)
+        ev_hub.publish(sid, "text.delta", {"delta": "second-half"}, generation=gen)
+        return {"ok": True, "content": "first-half second-half"}
+
+    coordinator = RunCoordinator(store=store, hub=hub, executor=execute)
+    file_b64 = base64.b64encode(b"payload=verified\n").decode("ascii")
+    try:
+        app = create_gateway_app(store=store, coordinator=coordinator, hub=hub)
+        async with TestClient(TestServer(app)) as client:
+            sid = store.create_session(title="LostAckRecovery")["session_id"]
+            uploads_dir = tmp_path / "uploads" / sid
+            submit_params = {
+                "session_id": sid,
+                "input_id": "lost_ack_1",
+                "prompt": "verify spec",
+                "attachments": [{"name": "spec.txt", "mime_type": "text/plain", "data_base64": file_b64}],
+                "model": "gpt-5.4-mini",
+            }
+
+            # 1. Client 1 sends file turn and disconnects BEFORE reading the RPC acknowledgment
+            async with client.ws_connect(CANONICAL_WS_PATH) as ws1:
+                ready1 = await _wait_for_event(ws1, "gateway.ready")
+                epoch = ready1["params"]["authority_epoch"]
+                await ws1.send_json({"jsonrpc": "2.0", "id": "drop_1", "method": "prompt.submit", "params": submit_params})
+                assert await asyncio.to_thread(chunk1_emitted.wait, 3.0)
+                # Drop ws1 immediately without waiting for the prompt.submit ACK
+
+            # 2. Client 2 reconnects mid-stream, replays chunk 1, retries the unacked file submit, and completes
+            async with client.ws_connect(CANONICAL_WS_PATH) as ws2:
+                await _wait_for_event(ws2, "gateway.ready")
+                hello = await _rpc(
+                    ws2,
+                    "h_rec",
+                    "client.hello",
+                    {"client_id": "recovered_ui", "authority_epoch": epoch, "watermarks": {sid: 0}},
+                )
+                replay = hello["result"]["replays"][0]
+                assert replay["snapshot_required"] is False
+                replayed_deltas = [e["payload"]["delta"] for e in replay["events"] if e["event"] == "message.delta"]
+                assert replayed_deltas == ["first-half "]
+
+                # Retry the exact same unacknowledged submission from durable client journal
+                retried = await _rpc(ws2, "retry_1", "prompt.submit", submit_params)
+                assert retried["result"]["admitted"] is True
+                assert retried["result"]["replayed"] is True
+
+                # Release the in-flight turn -> second delta + completion stream seamlessly over live pump
+                release_turn.set()
+                live_delta = await _wait_for_event(ws2, "message.delta")
+                assert live_delta["params"]["payload"]["delta"] == "second-half"
+                complete = await _wait_for_event(ws2, "message.complete")
+                assert complete["params"]["payload"]["content"] == "first-half second-half"
+
+            assert runs == 1
+            assert len(list(uploads_dir.iterdir())) == 1
+            msgs = store.list_messages(sid)
+            assert [m["role"] for m in msgs] == ["user", "assistant"]
+            assert msgs[1]["content"] == "first-half second-half"
+    finally:
+        release_turn.set()
+        coordinator.close()
