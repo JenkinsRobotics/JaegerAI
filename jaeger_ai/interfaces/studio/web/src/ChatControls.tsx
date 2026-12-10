@@ -1,8 +1,15 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { type AgentSettings, type Model, type Settings, type State, type Tool } from "./App";
 import { api } from "./api";
 import { Icon } from "./app-shell/AppShell";
+import { isStudioCanonicalWsEnabled, isStudioOperatorHostAvailable } from "./canonical/wsTransportFlag";
 import { ChatAdd } from "./ChatAdd";
+import {
+  classifyModelProvider,
+  groupChatModels,
+  isLocalProviderOrModel,
+  type ModelResidency,
+} from "./chatModelGroups";
 import { accessLevel, type Access } from "./access";
 
 export type ChatMenu = "" | "add" | "models" | "voice" | "tools" | "permissions";
@@ -32,18 +39,29 @@ export function ChatControls({ settings, state, menu, onMenu, onSaved, onAttach,
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [filter, setFilter] = useState("");
+  const [residencyScope, setResidencyScope] = useState<"all" | ModelResidency>("all");
+  const bareGatewayMode = isStudioCanonicalWsEnabled() && !isStudioOperatorHostAvailable();
   useEffect(() => {
+    if (bareGatewayMode) return;
     let active = true;
     api<Tool[]>("/api/tools").then(t => { if (active) setTools(t); }).catch(() => { if (active) setTools([]); });
     return () => { active = false; };
-  }, [settings.agent.disabled_tools, settings.integrations]);
+  }, [bareGatewayMode, settings.agent.disabled_tools, settings.integrations]);
   useEffect(() => {
     if (!menu) return;
     let active = true;
-    setLoading(true); setError(""); setNotice(""); setFilter("");
-    Promise.all([api<Settings>("/api/settings"),
-      menu === "models" ? api<Model[]>("/api/models") : Promise.resolve([]),
-      menu === "tools" || menu === "permissions" ? api<Tool[]>("/api/tools") : Promise.resolve(null),
+    setLoading(true); setError(""); setNotice(""); setFilter(""); setResidencyScope("all");
+    const fetchModelsList = async (): Promise<Model[]> => {
+      if (bareGatewayMode) {
+        const res = await api<{ models?: Model[] }>("/v1/models");
+        return (res.models || []).map(row => ({ ...row, source: row.provider || row.source || "Gateway" }));
+      }
+      return api<Model[]>("/api/models");
+    };
+    Promise.all([
+      bareGatewayMode ? Promise.resolve(settings) : api<Settings>("/api/settings"),
+      menu === "models" ? fetchModelsList() : Promise.resolve([]),
+      !bareGatewayMode && (menu === "tools" || menu === "permissions") ? api<Tool[]>("/api/tools") : Promise.resolve(null),
     ]).then(([s, m, t]) => { if (active) { setDraft(s); setModels(m); if (t) setTools(t); } })
       .catch(e => { if (active) setError(e.message); })
       .finally(() => { if (active) setLoading(false); });
@@ -53,21 +71,61 @@ export function ChatControls({ settings, state, menu, onMenu, onSaved, onAttach,
     };
     document.addEventListener("pointerdown", outside); document.addEventListener("keydown", escape);
     return () => { active = false; document.removeEventListener("pointerdown", outside); document.removeEventListener("keydown", escape); };
-  }, [menu, onMenu]);
+  }, [bareGatewayMode, menu, onMenu, settings]);
   const blocked = saving || loading || state.status === "working" || state.status === "starting" || state.queued > 0;
   const changeAgent = (patch: Partial<AgentSettings>) => setDraft(d => ({ ...d, agent: { ...d.agent, ...patch } }));
   const changeVoice = (patch: Partial<Settings["voice"]>) => setDraft(d => ({ ...d, voice: { ...d.voice, ...patch } }));
   async function save(patch: { agent?: Partial<AgentSettings>; voice?: Partial<Settings["voice"]> }) {
     setSaving(true); setError(""); setNotice("");
     try {
+      if (bareGatewayMode && patch.agent?.model) {
+        const selected = await api<{ active?: string }>("/v1/models/select", { model: patch.agent.model });
+        const nextModel = selected.active || patch.agent.model;
+        const meta = classifyModelProvider({ id: nextModel, source: "" });
+        const nextSettings = { ...draft, agent: { ...draft.agent, model: nextModel, provider: meta.providerKey } };
+        const nextState = { ...state, model: nextModel, provider: meta.providerKey };
+        setDraft(nextSettings); onSaved(nextSettings, nextState);
+        setNotice("Saved. Ready for your next message.");
+        return;
+      }
       const result = await api<{settings: Settings; state: State; restarted: boolean}>("/api/chat/settings", patch);
-      setDraft(result.settings); onSaved(result.settings, result.state);
+      const mergedState = isStudioCanonicalWsEnabled() && state.session
+        ? { ...result.state, session: state.session }
+        : result.state;
+      setDraft(result.settings); onSaved(result.settings, mergedState);
       setNotice(result.restarted ? "Applying your selection. Chat stays here while the agent loads." : "Saved. Ready for your next message.");
     } catch (e) { setError((e as Error).message); }
     finally { setSaving(false); }
   }
   const toggle = (next: ChatMenu) => onMenu(menu === next ? "" : next);
-  const local = ["llama_cpp", "mlx"].includes(state.provider);
+  const local = isLocalProviderOrModel(state.provider, state.model);
+  const allGroupedSections = useMemo(() => groupChatModels(models, "", "all", state.model), [models, state.model]);
+  const localCount = allGroupedSections.find(s => s.residency === "local")?.count ?? 0;
+  const cloudCount = allGroupedSections.find(s => s.residency === "cloud")?.count ?? 0;
+  const visibleSections = useMemo(
+    () => groupChatModels(models, filter, residencyScope, state.model),
+    [models, filter, residencyScope, state.model],
+  );
+  const selectModelOption = (m: Model) => {
+    const isManagedGatewayPrefix = /^(gguf|mlx|omlx|ollama|gemini|anthropic|openai|openrouter|xai|deepseek):/i.test(m.id);
+    const agentPatch = m.path && !isManagedGatewayPrefix
+      ? { provider: "llama_cpp", model: m.id, model_path: m.path, base_url: "", api_key_env: "" }
+      : { model: m.id, model_path: "" };
+    return save({ agent: agentPatch });
+  };
+  const refreshModelsList = async () => {
+    try {
+      setError("");
+      if (bareGatewayMode) {
+        const res = await api<{ models?: Model[] }>("/v1/models");
+        setModels((res.models || []).map(row => ({ ...row, source: row.provider || row.source || "Gateway" })));
+        return;
+      }
+      setModels(await api<Model[]>("/api/models/discover", {}));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
   // The access level, from the settings alone where it can be told (chat only, full), and from the tool list for read only.
   const notRead = tools.filter(t => t.side_effect !== "read").map(t => t.name);
   const access = accessLevel(draft.agent, tools);
@@ -91,12 +149,54 @@ export function ChatControls({ settings, state, menu, onMenu, onSaved, onAttach,
       {loading ? <p>Loading…</p> : <>
         {menu === "add" && <ChatAdd budget={attachmentBudget} onAttach={onAttach} onPage={onPage} onTools={() => onMenu("tools")} onClose={() => onMenu("")} />}
         {menu === "models" && <>
-          <label>Search models<input ref={modelSearch} value={filter} onChange={e => setFilter(e.target.value)} placeholder="Installed or discovered models" /></label>
+          <label>Search models<input ref={modelSearch} value={filter} onChange={e => setFilter(e.target.value)} placeholder="Search by model or provider (local, cloud, ollama, gemini…)" /></label>
           {filter && <button type="button" onClick={() => { setFilter(""); modelSearch.current?.focus(); }}>Clear model search</button>}
-          <div className="chat-options">{models.filter(m => m.id.toLowerCase().includes(filter.toLowerCase())).map(m => <button type="button" disabled={blocked} key={m.source+m.id} aria-pressed={m.id === state.model} onClick={() => save({agent: m.path ? { provider:"llama_cpp", model:m.id, model_path:m.path, base_url:"", api_key_env:"" } : {model:m.id, model_path:""}})}>
-            <span>{m.id}</span><small>{m.path ? "Local" : "Provider"}{m.id === state.model ? " ✓" : ""}</small>
-          </button>)}</div>
-          <button type="button" disabled={loading || saving} onClick={async () => { try { setError(""); setModels(await api<Model[]>("/api/models/discover", {})); } catch(e) { setError((e as Error).message); } }}>Refresh provider models</button>
+          {(localCount > 0 || cloudCount > 0) && (
+            <div className="chat-model-scope" role="group" aria-label="Filter models by local or cloud">
+              <button type="button" aria-pressed={residencyScope === "all"} onClick={() => setResidencyScope("all")}>All ({localCount + cloudCount})</button>
+              <button type="button" aria-pressed={residencyScope === "local"} onClick={() => setResidencyScope("local")}>Local ({localCount})</button>
+              <button type="button" aria-pressed={residencyScope === "cloud"} onClick={() => setResidencyScope("cloud")}>Cloud ({cloudCount})</button>
+            </div>
+          )}
+          <div className="chat-options chat-model-groups">
+            {visibleSections.length === 0 ? (
+              <p className="dim">No matching chat models found.</p>
+            ) : (
+              visibleSections.map(section => (
+                <div key={section.residency} className="chat-model-section" data-residency={section.residency}>
+                  <div className="chat-model-section-head">
+                    <span>{section.title}</span>
+                    <small>{section.count}</small>
+                  </div>
+                  {section.groups.map(group => (
+                    <div key={`${section.residency}:${group.providerKey}`} className="chat-model-provider-group" data-provider={group.providerKey}>
+                      <div className="chat-model-provider-head">{group.providerLabel}</div>
+                      {group.models.map(m => {
+                        const isActive = m.id === state.model;
+                        const detail = [
+                          typeof m.size_gb === "number" && m.size_gb > 0 ? `${m.size_gb.toFixed(1)} GB` : "",
+                          isActive ? "✓" : "",
+                        ].filter(Boolean).join(" ");
+                        return (
+                          <button
+                            type="button"
+                            disabled={blocked}
+                            key={`${m.source}:${m.id}`}
+                            aria-pressed={isActive}
+                            onClick={() => void selectModelOption(m)}
+                          >
+                            <span>{m.id}</span>
+                            {detail ? <small>{detail}</small> : null}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
+              ))
+            )}
+          </div>
+          <button type="button" disabled={loading || saving} onClick={() => void refreshModelsList()}>Refresh provider models</button>
           {state.product === 'jaeger-ai' ? <button type="button" onClick={()=>{onMenu('');onPage('models');}}>Providers, routing & model settings</button> : <details><summary>Model configuration</summary>
             <label>Provider<select value={draft.agent.provider} onChange={e => changeAgent({provider:e.target.value, model_path:["llama_cpp","mlx"].includes(e.target.value) ? draft.agent.model_path : ""})}>{["llama_cpp","mlx","openai","ollama","lmstudio","anthropic","gemini"].map(p=><option key={p}>{p}</option>)}</select></label>
             <label>Model ID<input value={draft.agent.model} onChange={e=>changeAgent({model:e.target.value})} /></label>

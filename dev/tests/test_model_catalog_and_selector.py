@@ -1,0 +1,191 @@
+"""Tests for Gateway model catalog residency/chat-capability metadata and chat model selection."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from jaeger_gateway.runtime_modules import model_catalog_service
+from jaeger_gateway.runtime_modules.model_catalog_service import (
+    is_chat_capable_model_id,
+    models_info,
+    select_model,
+)
+from jaeger_models import HybridRoutingStore
+
+
+class _FakeModel:
+    def __init__(self, model_id: str) -> None:
+        self.model_id = model_id
+        self.name = model_id
+
+
+class _FakeProviderConfig:
+    def __init__(self, items: list[dict[str, Any]]) -> None:
+        self._items = items
+
+    def cloud_catalog(self, *, installed_ids: set[str]) -> list[dict[str, Any]]:
+        return [item for item in self._items if item["id"] not in installed_ids]
+
+
+class _FakeOllama:
+    def __init__(self, models: list[dict[str, Any]]) -> None:
+        self._models = models
+
+    def list_models(self) -> list[dict[str, Any]]:
+        return list(self._models)
+
+    def list_running(self) -> list[dict[str, Any]]:
+        return []
+
+
+@dataclass
+class _FakeRuntime:
+    state_dir: Path
+    routing: HybridRoutingStore
+    provider_config: _FakeProviderConfig
+    model: Any
+    rebuilt_ids: list[str]
+
+    def _build_active_model(self, *, explicit_model_id: str | None = None) -> Any:
+        chosen = explicit_model_id or self.routing.load().primary
+        self.rebuilt_ids.append(chosen)
+        return _FakeModel(chosen)
+
+
+def test_is_chat_capable_model_id_filters_tts_stt_and_embeddings() -> None:
+    assert is_chat_capable_model_id("mlx:mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit") is False
+    assert is_chat_capable_model_id("qwen3-embedding:0.6b") is False
+    assert is_chat_capable_model_id("mxbai-embed-large:latest") is False
+    assert is_chat_capable_model_id("nomic-embed-text:latest") is False
+    assert is_chat_capable_model_id("whisper-large-v3") is False
+    assert is_chat_capable_model_id("bge-reranker-v2") is False
+    assert is_chat_capable_model_id("") is False
+
+    assert is_chat_capable_model_id("qwen3.5:9b-omb-64k") is True
+    assert is_chat_capable_model_id("gguf:gemma-4-E4B-it-Q4_K_M") is True
+    assert is_chat_capable_model_id("omlx:mlx-community/Qwen4-35B-A3B-oQ3e-mtp") is True
+    assert is_chat_capable_model_id("mistral-large-4:cloud") is True
+    assert is_chat_capable_model_id("gemini:gemini-2.5-flash") is True
+
+
+def test_models_info_adds_provider_label_residency_and_chat_capable(monkeypatch, tmp_path: Path) -> None:
+    routing = HybridRoutingStore(tmp_path)
+    routing.update(primary="mistral-large-4:cloud")
+    rt = _FakeRuntime(
+        state_dir=tmp_path,
+        routing=routing,
+        provider_config=_FakeProviderConfig(
+            [
+                {
+                    "id": "gemini:gemini-2.5-flash",
+                    "provider": "gemini",
+                    "label": "Gemini 2.5 Flash",
+                    "provider_configured": True,
+                    "pullable": False,
+                    "pinned": False,
+                },
+            ]
+        ),
+        model=_FakeModel("mistral-large-4:cloud"),
+        rebuilt_ids=[],
+    )
+
+    monkeypatch.setattr(
+        model_catalog_service,
+        "discover_local_models",
+        lambda _sd: [
+            {"id": "mlx:mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit", "provider": "local_mlx", "size": 700_000_000},
+            {"id": "gguf:gemma-4-E4B-it-Q4_K_M", "provider": "local_gguf", "size": 5_000_000_000},
+        ],
+    )
+    monkeypatch.setattr(
+        model_catalog_service,
+        "list_omlx_models",
+        lambda: [{"id": "omlx:mlx-community/Qwen4-35B-A3B-oQ3e-mtp", "provider": "omlx_local"}],
+    )
+    monkeypatch.setattr(model_catalog_service, "list_resident_omlx_models", lambda: [])
+    monkeypatch.setattr(model_catalog_service, "list_resident_local_models", lambda: [])
+    monkeypatch.setattr(
+        model_catalog_service,
+        "ollama_client",
+        lambda _rt: _FakeOllama(
+            [
+                {"id": "qwen3.5:9b-omb-64k", "size": 6_200_000_000},
+                {"id": "nomic-embed-text:latest", "size": 274_000_000},
+                {"id": "mistral-large-4:cloud", "size": 0},
+            ]
+        ),
+    )
+
+    info = models_info(rt)
+    by_id = {row["id"]: row for row in info["models"]}
+
+    assert by_id["mlx:mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit"]["residency"] == "local"
+    assert by_id["mlx:mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit"]["chat_capable"] is False
+
+    assert by_id["nomic-embed-text:latest"]["residency"] == "local"
+    assert by_id["nomic-embed-text:latest"]["chat_capable"] is False
+
+    assert by_id["gguf:gemma-4-E4B-it-Q4_K_M"]["residency"] == "local"
+    assert by_id["gguf:gemma-4-E4B-it-Q4_K_M"]["provider_label"] == "On-Device GGUF"
+    assert by_id["gguf:gemma-4-E4B-it-Q4_K_M"]["chat_capable"] is True
+
+    assert by_id["omlx:mlx-community/Qwen4-35B-A3B-oQ3e-mtp"]["residency"] == "local"
+    assert by_id["omlx:mlx-community/Qwen4-35B-A3B-oQ3e-mtp"]["provider_label"] == "oMLX (Local)"
+    assert by_id["omlx:mlx-community/Qwen4-35B-A3B-oQ3e-mtp"]["chat_capable"] is True
+
+    assert by_id["qwen3.5:9b-omb-64k"]["residency"] == "local"
+    assert by_id["qwen3.5:9b-omb-64k"]["provider_label"] == "Ollama (Local)"
+    assert by_id["qwen3.5:9b-omb-64k"]["chat_capable"] is True
+
+    assert by_id["mistral-large-4:cloud"]["residency"] == "cloud"
+    assert by_id["mistral-large-4:cloud"]["provider_label"] == "Ollama Cloud"
+    assert by_id["mistral-large-4:cloud"]["chat_capable"] is True
+
+    assert by_id["gemini:gemini-2.5-flash"]["residency"] == "cloud"
+    assert by_id["gemini:gemini-2.5-flash"]["provider_label"] == "Google Gemini"
+    assert by_id["gemini:gemini-2.5-flash"]["chat_capable"] is True
+
+
+def test_select_model_updates_active_model_jev_slot_and_aligned_coding_model(tmp_path: Path) -> None:
+    routing = HybridRoutingStore(tmp_path)
+    routing.update(
+        primary="mistral-large-4:cloud",
+        coding_model="mistral-large-4:cloud",
+        routing_mode="jev",
+        jev_local_model="qwen2.5-coder:7b",
+        jev_cloud_model="mistral-large-4:cloud",
+    )
+    rt = _FakeRuntime(
+        state_dir=tmp_path,
+        routing=routing,
+        provider_config=_FakeProviderConfig([]),
+        model=_FakeModel("mistral-large-4:cloud"),
+        rebuilt_ids=[],
+    )
+
+    # 1. Selecting a local model updates primary, aligned coding_model, and jev_local_model immediately.
+    res_local = select_model(rt, "qwen3.5:9b-omb-64k")
+    assert res_local["active"] == "qwen3.5:9b-omb-64k"
+    assert res_local["routing"]["primary"] == "qwen3.5:9b-omb-64k"
+    assert res_local["routing"]["coding_model"] == "qwen3.5:9b-omb-64k"
+    assert res_local["routing"]["jev_local_model"] == "qwen3.5:9b-omb-64k"
+    assert res_local["routing"]["jev_cloud_model"] == "mistral-large-4:cloud"
+    assert rt.rebuilt_ids[-1] == "qwen3.5:9b-omb-64k"
+
+    # 2. Selecting a cloud model updates primary, aligned coding_model, and jev_cloud_model immediately.
+    res_cloud = select_model(rt, "gemini:gemini-2.5-flash")
+    assert res_cloud["active"] == "gemini:gemini-2.5-flash"
+    assert res_cloud["routing"]["primary"] == "gemini:gemini-2.5-flash"
+    assert res_cloud["routing"]["coding_model"] == "gemini:gemini-2.5-flash"
+    assert res_cloud["routing"]["jev_cloud_model"] == "gemini:gemini-2.5-flash"
+    assert res_cloud["routing"]["jev_local_model"] == "qwen3.5:9b-omb-64k"
+
+    # 3. Distinct custom coding_model is preserved when switching chat primary.
+    routing.update(coding_model="kimi-k2.7-code:cloud")
+    res_keep = select_model(rt, "gguf:gemma-4-E4B-it-Q4_K_M")
+    assert res_keep["active"] == "gguf:gemma-4-E4B-it-Q4_K_M"
+    assert res_keep["routing"]["coding_model"] == "kimi-k2.7-code:cloud"
+    assert res_keep["routing"]["jev_local_model"] == "gguf:gemma-4-E4B-it-Q4_K_M"

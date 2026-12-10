@@ -37,6 +37,44 @@ from jaeger_models import (
 from .turn_model_router import base_model, jev_engine_status
 
 
+_NON_CHAT_MODEL_MARKERS = (
+    "-tts",
+    "_tts",
+    "customvoice",
+    "kokoro",
+    "piper",
+    "whisper",
+    "parakeet",
+    "sensevoice",
+    "embed",
+    "bge-",
+    "rerank",
+)
+
+_PROVIDER_LABELS: dict[str, str] = {
+    "ollama": "Ollama (Local)",
+    "ollama_local": "Ollama (Local)",
+    "omlx_local": "oMLX (Local)",
+    "local_gguf": "On-Device GGUF",
+    "local_mlx": "On-Device MLX",
+    "ollama_cloud": "Ollama Cloud",
+    "gemini": "Google Gemini",
+    "anthropic": "Anthropic",
+    "openai": "OpenAI",
+    "openrouter": "OpenRouter",
+    "xai": "xAI",
+    "deepseek": "DeepSeek",
+}
+
+
+def is_chat_capable_model_id(model_id: str) -> bool:
+    """Return False for TTS, STT/Whisper, embedding, and reranker models that cannot run chat turns."""
+    low = str(model_id or "").strip().lower()
+    if not low:
+        return False
+    return not any(tok in low for tok in _NON_CHAT_MODEL_MARKERS)
+
+
 def ollama_client(rt: Any) -> OllamaModel:
     base = base_model(rt)
     if isinstance(base, OllamaModel):
@@ -119,12 +157,17 @@ def models_info(rt: Any) -> dict[str, Any]:
         size_b = entry.get("size") if isinstance(entry.get("size"), int) else None
         prov = str(entry.get("provider") or "")
         pricing = estimate_model_pricing(mid, provider=prov, size_bytes=size_b).to_dict()
+        norm_provider = str(pricing["provider"] or prov or "ollama")
+        is_cloud = pricing["data_residency"] != "local_on_device"
         models.append(
             {
                 **dict(entry),
                 "id": mid,
-                "provider": pricing["provider"],
-                "is_cloud": pricing["data_residency"] != "local_on_device",
+                "provider": norm_provider,
+                "provider_label": _PROVIDER_LABELS.get(norm_provider, norm_provider),
+                "is_cloud": is_cloud,
+                "residency": "cloud" if is_cloud else "local",
+                "chat_capable": is_chat_capable_model_id(mid),
                 "size_gb": round(size_b / (1024**3), 2) if (size_b and size_b > 50_000) else None,
                 "pricing": pricing,
             }
@@ -177,11 +220,15 @@ def models_info(rt: Any) -> dict[str, Any]:
 
 def select_model(rt: Any, model_id: str) -> dict[str, Any]:
     cur = rt.routing.load()
-    if cur.routing_mode == "jev" and is_cloud_model_id(model_id):
-        cfg = rt.routing.update(primary=model_id, jev_cloud_model=model_id)
-        rt.model = rt._build_active_model()
+    coding_update = model_id if (cur.coding_model and cur.coding_model == cur.primary) else None
+    if cur.routing_mode == "jev":
+        if is_cloud_model_id(model_id):
+            cfg = rt.routing.update(primary=model_id, jev_cloud_model=model_id, coding_model=coding_update)
+        else:
+            cfg = rt.routing.update(primary=model_id, jev_local_model=model_id, coding_model=coding_update)
+        rt.model = rt._build_active_model(explicit_model_id=model_id)
     else:
-        cfg = rt.routing.update(primary=model_id)
+        cfg = rt.routing.update(primary=model_id, coding_model=coding_update)
         rt.model = rt._build_active_model(explicit_model_id=model_id)
     base = base_model(rt)
     return {"active": getattr(base, "model_id", base.name), "routing": cfg.to_dict()}

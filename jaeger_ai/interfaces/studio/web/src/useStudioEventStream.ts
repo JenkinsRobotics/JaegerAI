@@ -315,11 +315,19 @@ export function useStudioEventStream({
       bootWs();
 
       // Populate active model metadata from canonical Gateway `/v1/models` (zero legacy `/api/*` traffic).
-      void api<{ primary?: string; active_model?: string; provider?: string }>("/v1/models")
+      void api<{
+        active?: string;
+        active_model?: string;
+        primary?: string;
+        provider?: string;
+        routing?: { primary?: string };
+        models?: Array<{ id?: string; provider?: string }>;
+      }>("/v1/models")
         .then((m) => {
           if (!active || !m) return;
-          const mod = String(m.active_model || m.primary || "").trim();
-          const prov = String(m.provider || "").trim();
+          const mod = String(m.active || m.active_model || m.primary || m.routing?.primary || "").trim();
+          const matchedRow = (m.models || []).find((row) => row.id === mod);
+          const prov = String(matchedRow?.provider || m.provider || "").trim();
           if (mod || prov) {
             setState((prev) => ({ ...prev, model: mod || prev.model, provider: prov || prev.provider }));
           }

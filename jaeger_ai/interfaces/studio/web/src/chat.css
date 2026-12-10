@@ -60,7 +60,15 @@
 .chat-toggle small { display: block; }
 .operator-page .chat-toggle input { width: 16px; height: 16px; flex: none; accent-color: var(--accent); }
 .chat-field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.chat-options { display: grid; max-height: 190px; overflow: auto; gap: 4px; }
+.chat-options { display: grid; max-height: 220px; overflow: auto; gap: 4px; }
+.chat-options.chat-model-groups { max-height: 280px; gap: 10px; padding-right: 4px; }
+.chat-model-scope { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.operator-page .chat-model-scope button { padding: 5px 8px; font-size: 11px; border-radius: 8px; justify-content: center; }
+.operator-page .chat-model-scope button[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--ink); font-weight: 600; }
+.chat-model-section { display: grid; gap: 8px; }
+.chat-model-section-head { display: flex; align-items: center; justify-content: space-between; font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); padding: 2px 2px 4px; border-bottom: 1px solid var(--line); }
+.chat-model-provider-group { display: grid; gap: 4px; }
+.chat-model-provider-head { font-size: 11px; font-weight: 600; color: var(--dim); padding: 2px 2px 0; }
 .operator-page .chat-options button { display: flex; gap: 8px; align-items: center; justify-content: space-between; text-align: left; white-space: normal; }
 .chat-options button span { min-width: 0; overflow-wrap: anywhere; }
 .chat-options button small { flex-shrink: 0; }

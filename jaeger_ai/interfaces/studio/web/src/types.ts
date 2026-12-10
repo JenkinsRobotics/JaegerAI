@@ -164,5 +164,16 @@ export type Device = {
     outputs: number;
   }[];
 };
-export type Model = { id: string; path?: string; source: string };
+export type Model = {
+  id: string;
+  path?: string;
+  source: string;
+  label?: string;
+  provider?: string;
+  provider_label?: string;
+  is_cloud?: boolean;
+  residency?: "local" | "cloud";
+  chat_capable?: boolean;
+  size_gb?: number | null;
+};
 export type CatalogTool = { name: string; description: string; schema: unknown };
