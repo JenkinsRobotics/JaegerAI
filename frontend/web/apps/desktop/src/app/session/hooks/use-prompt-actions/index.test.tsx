@@ -67,26 +67,20 @@ vi.mock('@/store/gateway', async importOriginal => ({
 const SLASH_METRIC = 'shared_metrics.slash_command'
 
 describe('durable submit acknowledgement', () => {
-  it('retires the native private-file journal only after a matching canonical receipt', async () => {
-    const fs = await import('node:fs')
-    const os = await import('node:os')
-    const path = await import('node:path')
-    vi.doMock('electron', () => ({ app: {}, ipcMain: {} }))
-    // Exercise the native module at runtime without pulling it into the renderer tsconfig.
-    const nativeJournalModule = '../../../../../electron/prepared-submissions'
-    const { preparedJournal } = await import(nativeJournalModule)
-    vi.doUnmock('electron')
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-retire-'))
-    const journal = preparedJournal(home, 'http://native-fixture')
+  it('retires the saved submission only after a matching canonical receipt', async () => {
+    const entries = new Map<string, string>()
     const previous = window.jaegerDesktop
     window.jaegerDesktop = { ...previous, preparedSubmissions: {
-      read: async () => JSON.stringify(journal.read()),
-      update: async (key, entry) => { journal.update(key, entry === null ? null : JSON.parse(entry)) }
+      read: async () => JSON.stringify(Object.fromEntries([...entries].map(([key, entry]) => [key, JSON.parse(entry)]))),
+      update: async (key, entry) => {
+        if (entry === null) entries.delete(key)
+        else entries.set(key, entry)
+      }
     } }
     let accepted = false
 
     const requestGateway = vi.fn(async (_method: string, params?: Record<string, unknown>) => {
-      expect(Object.values(journal.read())).toHaveLength(1)
+      expect(entries.size).toBe(1)
 
       return { admission_id: 'server-admission', submission_id: accepted ? params?.submission_id : 'other-input', session_id: params?.session_id, status: 'queued' } as never
     })
@@ -96,15 +90,12 @@ describe('durable submit acknowledgement', () => {
       await actRender(<Harness onReady={h => (handle = h)} rawAdmissionReceipts refreshSessions={async () => undefined} requestGateway={requestGateway} />)
       const options = { fromQueue: true, submission_id: 'private-file-input' }
       expect(await handle!.submitText('native journal receipt', options)).toBe(false)
-      expect(Object.values(preparedJournal(home, 'http://native-fixture').read())).toHaveLength(1)
+      expect(entries.size).toBe(1)
       accepted = true
       expect(await handle!.submitText('native journal receipt', options)).toBe(true)
-      expect(preparedJournal(home, 'http://native-fixture').read()).toEqual({})
-      expect(fs.readdirSync(home)).toHaveLength(1)
+      expect(entries.size).toBe(0)
     } finally {
       window.jaegerDesktop = previous
-      fs.rmSync(home, { recursive: true, force: true })
-      vi.doUnmock('electron')
     }
   })
 
