@@ -8,7 +8,6 @@ from pathlib import Path
 from typing import Any
 
 from jaeger_avatar import AvatarLink, AvatarStore
-from jaeger_business import BusinessStore
 from jaeger_channels import ChannelConfigStore, ChannelHub, ChannelIngressSupervisor
 from jaeger_cognition import CharacterStore
 from jaeger_contracts import DroidPowerTier
@@ -22,7 +21,6 @@ from jaeger_droid import (
     SimulatedAudioDuplex,
     WakeOnChangeGate,
 )
-from jaeger_embodiment_minecraft import MinecraftEmbodiment, MinecraftSkillLibrary
 from jaeger_hardware import JP01Embodiment, PowerManager, StationFilePowerDriver
 from jaeger_protocols import HiveMeshNode, ROS2ZenohBridge
 from jaeger_realtime import RealtimeVoiceSession
@@ -34,7 +32,7 @@ from ..multimodal_turn import PanTiltLandmarkMap
 from .channel_bridge_service import register_configured_channels
 from .droid_embodiment_bridge import on_droid_reflex_event
 from .people_watch_service import on_media_playback_segment
-from .runtime_config_helpers import _env_truthy
+from .runtime_config_helpers import _env_truthy, legacy_addon_available
 from .vision_camera_service import (
     describe_shared_live_vision,
     publish_vision_event,
@@ -72,7 +70,6 @@ def init_embodiment_and_vision(rt: Any, *, portable_core: bool) -> None:
     )
     rt.avatars = AvatarStore(rt.state_dir)
     rt.avatar_link = AvatarLink(state_dir=rt.state_dir)
-    rt.business = BusinessStore(rt.state_dir)
     rt.youtube = YouTubeStudioStore(rt.state_dir)
     rt.youtube_refs = YouTubeReferenceLibrary(rt.state_dir)
     rt.feed = FeedStore(rt.state_dir)
@@ -86,8 +83,13 @@ def init_embodiment_and_vision(rt: Any, *, portable_core: bool) -> None:
         _env_truthy("JAEGER_DISABLE_ALL_OPTIONAL_WORKERS", False) or _env_truthy("JAEGER_DISABLE_INTEGRATIONS", False)
     ):
         register_configured_channels(rt)
-    rt.minecraft = MinecraftEmbodiment(rt.state_dir)
-    rt.minecraft_skills = MinecraftSkillLibrary(rt.state_dir)
+    rt.minecraft = None
+    rt.minecraft_skills = None
+    if legacy_addon_available(rt, "jaeger_embodiment_minecraft"):
+        from jaeger_embodiment_minecraft import MinecraftEmbodiment, MinecraftSkillLibrary
+
+        rt.minecraft = MinecraftEmbodiment(rt.state_dir)
+        rt.minecraft_skills = MinecraftSkillLibrary(rt.state_dir)
     rt._skills_discovery_cache = None
     rt.jp01 = JP01Embodiment(dry_run=True, estop_latch=rt.estop_latch)
     rt.voice_presence = RealtimeVoiceSession()

@@ -175,7 +175,8 @@ def self_health(
         visible_names = {str(t.get("name") or "") for t in visible_tools}
         hidden_count = max(0, len(all_tools) - len(visible_tools))
 
-        head_commit = probe_git_commit(rt.workspace)
+        source_root = getattr(rt, "_runtime_source_root", None)
+        head_commit = probe_git_commit(source_root) if source_root else None
         boot_commit = rt._boot_git_commit
         code_stale = bool(boot_commit and head_commit and boot_commit != head_commit)
 

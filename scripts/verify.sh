@@ -16,7 +16,6 @@ run_evals() {
   echo "=== [EVALS & FITNESS] Behavioral Consistency (60 cases) + Architecture Fitness + Stage 0 Gates + Layering + Hygiene ==="
   "${VENV_PY}" -B "${REPO_ROOT}/scripts/check_health.py"
   "${VENV_PY}" -B "${REPO_ROOT}/scripts/gen_gateway_contracts.py" --check
-  "${VENV_PY}" -B "${REPO_ROOT}/scripts/gen_gateway_contracts.py" --check --out "${REPO_ROOT}/frontend/web/apps/desktop/src/lib/jaeger-gateway-contract.generated.ts"
   "${VENV_PY}" -B "${REPO_ROOT}/scripts/prompt_surface.py" check
   "${VENV_PY}" -B -m pytest -q --no-header -p no:cacheprovider \
     packages/jaeger-evals/tests \

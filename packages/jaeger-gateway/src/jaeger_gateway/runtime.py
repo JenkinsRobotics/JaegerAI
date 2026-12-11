@@ -158,6 +158,13 @@ class ModularGatewayRuntime:
         if name == "_scheduler_stop":
             self.__dict__[name] = threading.Event()
             return self.__dict__[name]
+        if name == "business":
+            from .runtime_modules.business_support import create_business_store
+
+            with self.__dict__.setdefault("_business_lock", threading.Lock()):
+                if name not in self.__dict__:
+                    self.__dict__[name] = create_business_store(self)
+                return self.__dict__[name]
         if name == "_autonomy_mode":
             val = _exec_mode.load_autonomy_mode(self)
             self.__dict__[name] = val

@@ -168,7 +168,7 @@ def awareness_brief(rt: Any, *, stable_prefix: bool = False) -> str:
     return rt.world.build_awareness_brief(
         governor=rt.governor.snapshot(),
         droid=rt.droid.observe(),
-        minecraft=rt.minecraft.observe(),
+        minecraft=rt.minecraft.observe() if getattr(rt, "minecraft", None) is not None else {},
         goals=[g.to_dict() for g in rt.learning.list_goals(status="active")[:4]],
         recent_actions=rt.initiative.list_actions(limit=3),
         stable_ram=stable_prefix,

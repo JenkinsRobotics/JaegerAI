@@ -1,4 +1,4 @@
-"""Modular aiohttp route registrations for Feed, YouTube Studio, Workflows, and Business initiatives."""
+"""Modular aiohttp route registrations for Feed, YouTube Studio, and Workflows."""
 
 from __future__ import annotations
 
@@ -17,47 +17,8 @@ def register_feed_youtube_routes(
     models_provider: Callable[[], dict[str, Any]] | None = None,
     workflows_engine: Any = None,
     dry_run_simulator: Any = None,
-    business_store: Any = None,
 ) -> None:
-    """Register `/v1/feed*`, `/v1/youtube*`, `/v1/workflows*`, and `/v1/business*` routes."""
-
-    async def get_business_team(_request: web.Request) -> web.Response:
-        if business_store is None:
-            return web.json_response({"ok": True, "team": [], "budgets": {}})
-        return web.json_response({
-            "ok": True,
-            "team": business_store.list_team(),
-            "budgets": business_store.budget_summary(),
-            "projects": [p.to_dict() for p in business_store.list_projects()],
-        })
-
-    async def create_business_project(request: web.Request) -> web.Response:
-        if business_store is None:
-            return web.json_response({"ok": False, "error": "business store unavailable"}, status=501)
-        body = await request.json()
-        proj = business_store.create_project(
-            name=str(body.get("name") or "New Initiative"),
-            kind=str(body.get("kind") or "youtube_channel"),
-            stage=str(body.get("stage") or "planning"),
-            owner_role=str(body.get("owner_role") or "producer"),
-            budget_usd=float(body.get("budget_usd", 50.0)),
-            approval_required=bool(body.get("approval_required", True)),
-            metadata=dict(body.get("metadata") or {}),
-        )
-        return web.json_response({"ok": True, "project": proj.to_dict()}, status=201)
-
-    async def record_business_spend(request: web.Request) -> web.Response:
-        if business_store is None:
-            return web.json_response({"ok": False, "error": "business store unavailable"}, status=501)
-        body = await request.json()
-        ok, reason = business_store.record_spend(
-            project_id=str(body.get("project_id") or ""),
-            role_id=str(body.get("role_id") or "ops"),
-            amount_usd=float(body.get("amount_usd", 0.0)),
-            description=str(body.get("description") or ""),
-            approved_by=str(body.get("approved_by") or ""),
-        )
-        return web.json_response({"ok": ok, "reason": reason, "budgets": business_store.budget_summary()}, status=200 if ok else 403)
+    """Register `/v1/feed*`, `/v1/youtube*`, and `/v1/workflows*` routes."""
 
     async def youtube_tools(_request: web.Request) -> web.Response:
         models_info = await asyncio.to_thread(models_provider) if models_provider is not None else {}
@@ -234,9 +195,6 @@ def register_feed_youtube_routes(
         )
         return web.json_response({"ok": True, "dry_run": report.to_dict()})
 
-    app.router.add_get("/v1/business/team", get_business_team)
-    app.router.add_post("/v1/business/projects", create_business_project)
-    app.router.add_post("/v1/business/spend", record_business_spend)
     app.router.add_get("/v1/youtube/tools", youtube_tools)
     app.router.add_get("/v1/youtube/episodes", youtube_list_episodes)
     app.router.add_post("/v1/youtube/episodes", youtube_create_episode)

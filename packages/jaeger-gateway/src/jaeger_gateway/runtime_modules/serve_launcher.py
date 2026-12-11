@@ -184,7 +184,7 @@ def build_runtime_app(
         identity_store=rt.identity,
         owner_forecast_provider=lambda: owner_plan_forecast(rt),
         avatar_store=rt.avatars,
-        business_store=rt.business,
+        business_store_provider=lambda: rt.business,
         office_provider=lambda: office_state(rt),
         office_asset_resolver=lambda fn: resolve_office_asset(rt, fn),
         global_bus=rt.global_bus,

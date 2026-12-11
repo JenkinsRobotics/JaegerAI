@@ -20,10 +20,12 @@ import asyncio
 import base64
 import json
 from pathlib import Path
+import sys
 import threading
 from types import SimpleNamespace
 from typing import Any
 
+from aiohttp import ClientSession
 from aiohttp.test_utils import TestClient, TestServer
 import pytest
 
@@ -434,6 +436,93 @@ async def test_canonical_ws_real_restart_recovery_across_epochs(tmp_path: Path) 
                 assert delta2["params"]["payload"]["delta"] == "boot2:after"
     finally:
         coord2.close()
+
+
+@pytest.mark.asyncio
+async def test_canonical_ws_process_crash_preserves_interrupted_turn_without_reexecuting(tmp_path):
+    child = """
+import asyncio
+import sys
+import threading
+from pathlib import Path
+from aiohttp import web
+from jaeger_gateway import GatewayStore, RunCoordinator, SessionEventHub, create_gateway_app
+
+root = Path(sys.argv[1])
+store = GatewayStore(root / 'gateway.sqlite3')
+hub = SessionEventHub()
+
+def execute(session_id, prompt, generation, hub):
+    with (root / 'executions').open('a', encoding='utf-8') as log:
+        log.write(prompt + '\\n')
+    hub.publish(session_id, 'text.delta', {'delta': 'started: ' + prompt}, generation=generation)
+    if prompt == 'interrupted turn':
+        threading.Event().wait(60)
+    return {'ok': True, 'content': 'done: ' + prompt}
+
+async def serve():
+    coordinator = RunCoordinator(store=store, hub=hub, executor=execute)
+    runner = web.AppRunner(create_gateway_app(store=store, coordinator=coordinator, hub=hub))
+    await runner.setup()
+    await web.TCPSite(runner, '127.0.0.1', 0).start()
+    print(runner.addresses[0][1], flush=True)
+    await asyncio.Event().wait()
+
+asyncio.run(serve())
+"""
+
+    async def boot() -> tuple[asyncio.subprocess.Process, str]:
+        process = await asyncio.create_subprocess_exec(
+            sys.executable, "-B", "-c", child, str(tmp_path), stdout=asyncio.subprocess.PIPE,
+        )
+        assert process.stdout is not None
+        try:
+            port = int(await asyncio.wait_for(process.stdout.readline(), 8))
+        except (TimeoutError, ValueError):
+            if process.returncode is None:
+                process.kill()
+            await process.wait()
+            raise
+        return process, f"http://127.0.0.1:{port}{CANONICAL_WS_PATH}"
+
+    first, url = await boot()
+    async with ClientSession() as client:
+        try:
+            async with client.ws_connect(url) as socket:
+                ready = await _wait_for_event(socket, "gateway.ready")
+                old_epoch = ready["params"]["authority_epoch"]
+                created = await _rpc(socket, "create", "session.create", {"title": "Crash fixture"})
+                sid = created["result"]["handle"]["session_id"]
+                original = {"session_id": sid, "input_id": "crash-turn", "prompt": "interrupted turn"}
+                assert (await _rpc(socket, "submit", "prompt.submit", original))["result"]["admitted"]
+                delta = await _wait_for_event(socket, "message.delta")
+                assert delta["params"]["payload"]["delta"] == "started: interrupted turn"
+                first.kill()
+                assert await asyncio.wait_for(first.wait(), 5) != 0
+        finally:
+            if first.returncode is None:
+                first.kill()
+                await first.wait()
+
+        second, url = await boot()
+        try:
+            async with client.ws_connect(url) as socket:
+                ready = await _wait_for_event(socket, "gateway.ready")
+                assert ready["params"]["authority_epoch"] != old_epoch
+                resumed = await _rpc(socket, "resume", "session.resume", {"session_id": sid})
+                history = [message["content"] for message in resumed["result"]["messages"]]
+                assert any("Gateway restarted during this run" in content for content in history)
+                assert (await _rpc(socket, "replay", "prompt.submit", original))["result"]["replayed"]
+                next_turn = {**original, "input_id": "new-turn", "prompt": "new turn"}
+                await _rpc(socket, "new", "prompt.submit", next_turn)
+                complete = await _wait_for_event(socket, "message.complete")
+                assert complete["params"]["payload"]["content"] == "done: new turn"
+        finally:
+            if second.returncode is None:
+                second.terminate()
+                await second.wait()
+
+    assert (tmp_path / "executions").read_text(encoding="utf-8").splitlines() == ["interrupted turn", "new turn"]
 
 
 @pytest.mark.asyncio

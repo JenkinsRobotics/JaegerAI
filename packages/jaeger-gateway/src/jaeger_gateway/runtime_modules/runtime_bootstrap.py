@@ -40,13 +40,7 @@ from jaeger_models import (
     ModelUsageLedger,
     ProviderConfigStore,
     SharedProviderRestRegistry,
-    list_resident_local_models,
-    list_resident_ollama_models,
-    list_resident_omlx_models,
     load_secrets_into_env,
-    unload_resident_local_model,
-    unload_resident_ollama_models_verified,
-    unload_resident_omlx_models,
 )
 from jaeger_orchestration import (
     AssignmentRuntime,
@@ -98,13 +92,13 @@ from .board_worker_coordinator import (
 from .droid_embodiment_bridge import (
     autonomous_minecraft_step,
     poll_minecraft_chat_tick,
-    unload_resident_ollama_models,
 )
 from .execution_mode_service import load_autonomy_mode
 from .grokbot_team_service import routines_and_follow_ups_tick
 from .memory_wiki_service import evolve_auto_skill, read_auto_skill, save_auto_skill, sync_memory_md
 from .predictive_synthesis import discover_work_plans, predictive_synthesis_tick
-from .runtime_config_helpers import _env_truthy, probe_app_version, probe_git_commit
+from .model_residency import register_default_residency_backends
+from .runtime_config_helpers import _env_truthy, installed_app_version, probe_app_version, probe_git_commit, runtime_source_root
 from .runtime_embodiment_bootstrap import init_embodiment_and_vision
 from .subsystem_supervisor import build_runtime_subsystem_supervisor
 from .system_soak_service import on_system_pressure, on_system_sample, record_soak_sample
@@ -143,8 +137,9 @@ def _init_core_stores(rt: Any, *, state_dir: Path | None, workspace: Path | None
 
     rt.tool_workspace = ToolWorkspace(rt.workspace)
     rt._started_at = time.time()
-    rt._boot_git_commit = probe_git_commit(rt.workspace)
-    rt._boot_app_version = probe_app_version(rt.workspace)
+    rt._runtime_source_root = runtime_source_root()
+    rt._boot_git_commit = probe_git_commit(rt._runtime_source_root) if rt._runtime_source_root else None
+    rt._boot_app_version = probe_app_version(rt._runtime_source_root) if rt._runtime_source_root else installed_app_version()
     rt.events = EventBus()
     rt.global_bus = GlobalEventBus()
     _bridged_loop_events = frozenset({
@@ -216,14 +211,15 @@ def _init_core_stores(rt: Any, *, state_dir: Path | None, workspace: Path | None
 
 
 def _init_autonomy_and_orchestration(rt: Any, *, portable_core: bool) -> None:
-    rt.governor.register_idle_preempt_hook(lambda reason: rt.minecraft.pause(reason=reason))
     rt.cognition = CognitiveLifeLoop(
         world=rt.world,
         governor=rt.governor,
         tick_interval_s=15.0,
         on_state_change=lambda st: on_cognition_state_change(rt, st),
     )
-    rt.cognition.register_idle_life_handler("minecraft", lambda _snap: rt.minecraft.act("idle_tick"))
+    if rt.minecraft is not None:
+        rt.governor.register_idle_preempt_hook(lambda reason: rt.minecraft.pause(reason=reason))
+        rt.cognition.register_idle_life_handler("minecraft", lambda _snap: rt.minecraft.act("idle_tick"))
     rt.store = GatewayStore(rt.state_dir / "modular_gateway.sqlite3")
     try:
         rt.store.prune_abandoned_sessions()
@@ -259,7 +255,7 @@ def _init_autonomy_and_orchestration(rt: Any, *, portable_core: bool) -> None:
         goal_provider=rt._list_autonomous_work_items,
         goal_executor=lambda pl: autonomous_goal_step(rt, pl),
         agenda_executor=lambda pl: autonomous_agenda_step(rt, pl),
-        minecraft_executor=lambda pl: autonomous_minecraft_step(rt, pl),
+        minecraft_executor=(lambda pl: autonomous_minecraft_step(rt, pl)) if rt.minecraft is not None else None,
         maintenance_executor=lambda pl: autonomous_maintenance_step(rt, pl),
         enabled=not portable_core,
         cooldown_s=60.0,
@@ -447,41 +443,6 @@ def _init_tools_models_and_coordinator(
     rt._scheduler_stop = threading.Event()
     rt._scheduler_thread = None
     rt.subsystem_supervisor = build_runtime_subsystem_supervisor(rt, portable_core=portable_core)
-
-
-def register_default_residency_backends(
-    governor: ResourceGovernor,
-    *,
-    include_network_engines: bool = True,
-    ollama_url: str | None = None,
-    omlx_url: str | None = None,
-    omlx_api_key: str | None = None,
-) -> None:
-    """Register verifiable cross-engine residency probes & unloaders on a ResourceGovernor."""
-    governor.register_residency_backend(
-        "local_engine",
-        list_resident=list_resident_local_models,
-        unload_all=lambda _keep, _reason: unload_resident_local_model(),
-    )
-    if include_network_engines:
-        governor.register_residency_backend(
-            "ollama",
-            list_resident=lambda: list_resident_ollama_models(base_url=ollama_url),
-            unload_all=lambda keep, _reason: unload_resident_ollama_models_verified(
-                keep_model_id=keep,
-                base_url=ollama_url,
-            ),
-        )
-        governor.register_residency_backend(
-            "omlx",
-            list_resident=lambda: list_resident_omlx_models(base_url=omlx_url, api_key=omlx_api_key),
-            unload_all=lambda keep, _reason: unload_resident_omlx_models(
-                keep_model_id=keep,
-                base_url=omlx_url,
-                api_key=omlx_api_key,
-            ),
-        )
-        governor.register_unload_hook("ollama", lambda _m, _r: unload_resident_ollama_models())
 
 
 def bootstrap_runtime(

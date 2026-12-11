@@ -6,6 +6,7 @@ from typing import Any
 
 from jaeger_authority import evaluate_cloud_egress
 
+from ..runtime_modules.business_support import business_available
 from . import ToolRegFn
 
 
@@ -68,18 +69,19 @@ def register_core_chat_tools(runtime: Any, reg: ToolRegFn) -> None:
         read_only=True,
         source="jaeger-authority",
     )
-    reg(
-        "business_team",
-        "Inspect the 8-role autonomous business team roster, daily spend budget, and active projects.",
-        {"type": "object", "properties": {}},
-        lambda _args: {
-            "team": runtime.business.list_team(),
-            "budgets": runtime.business.budget_summary(),
-            "projects": [p.to_dict() for p in runtime.business.list_projects()],
-        },
-        read_only=True,
-        source="jaeger-business",
-    )
+    if business_available(runtime):
+        reg(
+            "business_team",
+            "Inspect the 8-role autonomous business team roster, daily spend budget, and active projects.",
+            {"type": "object", "properties": {}},
+            lambda _args: {
+                "team": runtime.business.list_team(),
+                "budgets": runtime.business.budget_summary(),
+                "projects": [p.to_dict() for p in runtime.business.list_projects()],
+            },
+            read_only=True,
+            source="jaeger-business",
+        )
     reg(
         "decision_digest",
         "Return the batched 60-second Owner Decision Digest: autonomous work completed in the last 24h, pending approvals, Work Board cards needing an owner decision, AutoDream skill proposals, Trust Ladder standing-grant suggestions, active Standing Grants, and live Cloud Budget / RAM / JEV Time-Efficiency metrics.",

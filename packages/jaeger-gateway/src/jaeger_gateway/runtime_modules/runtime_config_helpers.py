@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+from importlib.metadata import PackageNotFoundError, version
+from importlib.util import find_spec
 import inspect
+import logging
 import os
 import subprocess
 import sys
@@ -14,12 +17,37 @@ from typing import Any, Callable
 
 from jaeger_models import clear_llamacpp_scorer_cache
 
+logger = logging.getLogger(__name__)
+
 
 def _env_truthy(name: str, default: bool = False) -> bool:
     raw = os.environ.get(name)
     if raw is None:
         return default
     return raw.strip().lower() in ("1", "true", "yes")
+
+
+def legacy_addon_available(runtime: Any, module: str) -> bool:
+    return (
+        not runtime.portable_core
+        and not _env_truthy("JAEGER_DISABLE_ALL_OPTIONAL_WORKERS", False)
+        and find_spec(module) is not None
+    )
+
+
+def runtime_source_root() -> Path | None:
+    """Find the checkout containing the loaded Gateway, including Git worktrees."""
+    for directory in Path(__file__).resolve().parents:
+        if (directory / "jaeger.toml").is_file() and (directory / "packages" / "jaeger-gateway").is_dir():
+            return directory
+    return None
+
+
+def installed_app_version() -> str | None:
+    try:
+        return version("jaeger-ai")
+    except PackageNotFoundError:
+        return None
 
 
 def probe_git_commit(workspace: Path) -> str | None:
@@ -154,4 +182,4 @@ def close_runtime(rt: Any, *, hook_timeout_s: float = 3.0) -> None:
     try:
         clear_llamacpp_scorer_cache()
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Gateway could not clear the local scorer cache during shutdown", exc_info=True)

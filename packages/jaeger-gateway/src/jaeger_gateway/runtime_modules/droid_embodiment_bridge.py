@@ -202,7 +202,7 @@ def handle_minecraft_chat_message(rt: Any, sender: str, text: str) -> dict[str, 
 
 def poll_minecraft_chat_tick(rt: Any, _ctx: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Lightweight 15s co-op bridge: reacts to inbound Minecraft player chat via reflexes or LLM."""
-    if rt.governor.snapshot().get("estop_active"):
+    if getattr(rt, "minecraft", None) is None or rt.governor.snapshot().get("estop_active"):
         return {"acted": False}
     mc_state = rt.minecraft.observe().get("state") or {}
     if not mc_state.get("connected"):
@@ -222,7 +222,7 @@ def poll_minecraft_chat_tick(rt: Any, _ctx: Mapping[str, Any] | None = None) -> 
 def autonomous_minecraft_step(rt: Any, _payload: dict[str, Any]) -> dict[str, Any]:
     """Step live Minecraft embodiment when server is reachable and Tier-3 idle life is allowed."""
     snap = rt.governor.snapshot()
-    if snap.get("estop_active") or not snap.get("idle_life_allowed_now", True):
+    if getattr(rt, "minecraft", None) is None or snap.get("estop_active") or not snap.get("idle_life_allowed_now", True):
         return {"acted": False}
     obs = rt.minecraft.observe()
     state = obs.get("state") or {}

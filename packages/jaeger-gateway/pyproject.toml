@@ -12,13 +12,11 @@ dependencies = [
     "pydantic>=2.0",
     "jaeger-authority",
     "jaeger-avatar",
-    "jaeger-business",
     "jaeger-channels",
     "jaeger-checkpoints",
     "jaeger-cognition",
     "jaeger-contracts",
     "jaeger-droid",
-    "jaeger-embodiment-minecraft",
     "jaeger-events",
     "jaeger-hardware",
     "jaeger-loop",
@@ -35,6 +33,10 @@ dependencies = [
     "jaeger-vision",
     "jaeger-youtube",
 ]
+
+[project.optional-dependencies]
+business = ["jaeger-business"]
+minecraft = ["jaeger-embodiment-minecraft"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

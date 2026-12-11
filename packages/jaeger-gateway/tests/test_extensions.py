@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
+import subprocess
+import sys
 import threading
 
 from aiohttp.test_utils import TestClient, TestServer
@@ -85,3 +88,55 @@ async def test_later_disable_wins_over_inflight_enable_and_board_stays_lazy(tmp_
             assert (await client.get("/v1/board")).status == 409
     finally:
         coordinator.close()
+
+
+@pytest.mark.asyncio
+async def test_gateway_serves_core_without_business_or_minecraft(tmp_path, monkeypatch):
+    from jaeger_gateway.runtime import ModularGatewayRuntime
+
+    monkeypatch.setitem(sys.modules, "jaeger_business", None)
+    monkeypatch.setitem(sys.modules, "jaeger_embodiment_minecraft", None)
+    rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path)
+    try:
+        async with TestClient(TestServer(rt.build_app())) as client:
+            assert "business" not in vars(rt)
+            tool_names = {tool["name"] for tool in rt.tools.list_tools()}
+            assert "business_team" not in tool_names
+            assert "minecraft_status" not in tool_names
+            assert rt.minecraft is None
+            assert (await client.get("/health")).status == 200
+            response = await client.get("/v1/business/team")
+            assert await response.json() == {"ok": True, "team": [], "budgets": {}}
+            response = await client.post("/v1/business/projects", json={"name": "Optional project"})
+            assert response.status == 501
+            async with client.ws_connect("/v1/rpc/ws") as ws:
+                assert (await ws.receive_json(timeout=1))["params"]["event"] == "gateway.ready"
+    finally:
+        rt.close()
+
+
+@pytest.mark.asyncio
+async def test_gateway_reports_its_loaded_source_with_a_separate_git_workspace(tmp_path):
+    from jaeger_gateway.runtime import ModularGatewayRuntime
+    from jaeger_gateway.runtime_modules.runtime_config_helpers import runtime_source_root
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=workspace, check=True)
+    subprocess.run([
+        "git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false",
+        "commit", "-q", "--allow-empty", "-m", "Independent workspace",
+    ], cwd=workspace, check=True)
+    (workspace / "jaeger.toml").write_text('[app]\nversion = "workspace-version"\n', encoding="utf-8")
+    source_root = runtime_source_root()
+    assert isinstance(source_root, Path)
+    source_commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source_root, text=True).strip()
+    rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=workspace)
+    try:
+        async with TestClient(TestServer(rt.build_app())) as client:
+            health = await (await client.get("/health")).json()
+            assert health["git_commit"] == source_commit
+            assert health["version"] != "workspace-version"
+            assert Path(health["workspace"]) == workspace.resolve()
+    finally:
+        rt.close()

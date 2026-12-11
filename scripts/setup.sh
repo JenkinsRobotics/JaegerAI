@@ -89,7 +89,7 @@ SELECTED=("${CORE_PKGS[@]}")
 case "${PROFILE}" in
   # The Gateway imports these lightweight adapters at startup. The portable
   # profile does not need the native MLX/Kokoro and Whisper engine packages.
-  core) SELECTED+=("${BUSINESS_PKGS[@]}" jaeger-realtime jaeger-vision jaeger-embodiment-minecraft "${DROID_PKGS[@]}") ;;
+  core) SELECTED+=(jaeger-youtube jaeger-channels jaeger-realtime jaeger-vision "${DROID_PKGS[@]}") ;;
   business)  SELECTED+=("${BUSINESS_PKGS[@]}") ;;
   companion) SELECTED+=("${COMPANION_PKGS[@]}") ;;
   droid)     SELECTED+=("${COMPANION_PKGS[@]}" "${DROID_PKGS[@]}") ;;

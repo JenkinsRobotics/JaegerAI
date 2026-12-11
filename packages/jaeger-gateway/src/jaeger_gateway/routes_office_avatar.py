@@ -36,7 +36,7 @@ def register_office_avatar_routes(
     office_agent_deleter: Callable[[str], dict[str, Any]] | None = None,
     office_provider: Callable[[], dict[str, Any]] | None = None,
     office_asset_resolver: Callable[[str], Path] | None = None,
-    business_store: Any = None,
+    business_store_provider: Callable[[], Any],
     governor: Any = None,
     initiative_engine: Any = None,
 ) -> None:
@@ -290,13 +290,17 @@ def register_office_avatar_routes(
     async def get_office_state(_request: web.Request) -> web.Response:
         preset_id = await asyncio.to_thread(store.active_office_preset_id)
         if office_provider is not None:
-            return web.json_response({"ok": True, **office_provider(), "activePresetId": preset_id})
+            return web.json_response({"ok": True, **await asyncio.to_thread(office_provider), "activePresetId": preset_id})
+        def budgets() -> dict[str, Any]:
+            business_store = business_store_provider()
+            return business_store.budget_summary() if business_store is not None else {}
+
         return web.json_response({
             "ok": True,
             "agents": [],
             "activityFeed": [],
             "activePresetId": preset_id,
-            "budgets": business_store.budget_summary() if business_store is not None else {},
+            "budgets": await asyncio.to_thread(budgets),
             "pendingApprovals": len(store.list_pending_approvals()),
             "activeSubagents": 0,
             "estopActive": bool(governor.snapshot().get("estop_active")) if governor is not None else False,

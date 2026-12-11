@@ -18,6 +18,7 @@ from .coordinator import RunCoordinator
 from .droid_voice import transcribe_clip
 from .modules import ModuleToggleRegistry
 from .extensions import ExtensionRegistry, ExtensionUnavailable, register_extension_routes
+from .routes_business import register_business_routes
 from .routes_autonomy_board import register_autonomy_board_routes
 from .routes_canonical_ws import register_canonical_ws_routes
 from .routes_channels_remote import register_channels_remote_routes
@@ -139,6 +140,7 @@ def create_gateway_app(
     owner_forecast_provider: Callable[[], dict[str, Any]] | None = None,
     avatar_store: Any = None,
     business_store: Any = None,
+    business_store_provider: Callable[[], Any] | None = None,
     office_provider: Callable[[], dict[str, Any]] | None = None,
     office_asset_resolver: Callable[[str], Path] | None = None,
     global_bus: Any = None,
@@ -279,6 +281,8 @@ def create_gateway_app(
         kanban_board_provider = lambda: kanban_board
     board_probe = (lambda: kanban_board_provider().summary()) if kanban_board_provider is not None else None
     extensions = extension_registry or ExtensionRegistry(store, probes={"kanban": board_probe} if board_probe else {})
+    if business_store_provider is None:
+        business_store_provider = lambda: business_store
     register_extension_routes(app, extensions)
     ext_guard = lambda req, sid: external_session_guard(store, req, sid)
     transcribe_fn = lambda *a, **kw: transcribe_clip(*a, **kw)
@@ -376,8 +380,9 @@ def create_gateway_app(
     )
     register_feed_youtube_routes(
         app, feed_store=feed_store, youtube_store=youtube_store, models_provider=models_provider,
-        workflows_engine=workflows_engine, dry_run_simulator=dry_run_simulator, business_store=business_store,
+        workflows_engine=workflows_engine, dry_run_simulator=dry_run_simulator,
     )
+    register_business_routes(app, extensions=extensions, store_provider=business_store_provider)
     active_modules = register_system_admin_routes(
         app, store=store, started_at=started_at, runtime_info=runtime_info, mode_getter=mode_getter,
         mode_setter=mode_setter, modules_registry=modules_registry, governor=governor, global_bus=global_bus,
@@ -402,7 +407,7 @@ def create_gateway_app(
         character_vrm_attacher=character_vrm_attacher, character_portrait_attacher=character_portrait_attacher,
         specialist_agents_getter=specialist_agents_getter, office_agent_upserter=office_agent_upserter,
         office_agent_deleter=office_agent_deleter, office_provider=office_provider,
-        office_asset_resolver=office_asset_resolver, business_store=business_store,
+        office_asset_resolver=office_asset_resolver, business_store_provider=business_store_provider,
         governor=governor, initiative_engine=initiative_engine,
     )
     register_autonomy_board_routes(

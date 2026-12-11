@@ -116,6 +116,7 @@ def search_unified_skills(rt: Any, *, query: str, limit: int = 5) -> dict[str, A
                 ws_hits.append({"name": s.name, "description": s.description, "path": s.path, "source": source_label})
         except Exception:  # noqa: BLE001
             continue
+    minecraft_skills = getattr(rt, "minecraft_skills", None)
     mc_hits = [
         {
             "name": s.name,
@@ -124,8 +125,8 @@ def search_unified_skills(rt: Any, *, query: str, limit: int = 5) -> dict[str, A
             "source": "minecraft",
             "verified_runs": s.verified_runs,
         }
-        for s in rt.minecraft_skills.retrieve(query, top_k=max(1, limit))
-    ]
+        for s in minecraft_skills.retrieve(query, top_k=max(1, limit))
+    ] if minecraft_skills is not None else []
     combined = (ws_hits + mc_hits)[: max(1, min(int(limit), 50))]
     return {"results": combined, "count": len(combined)}
 
@@ -148,7 +149,8 @@ def discover_skills(rt: Any) -> list[dict[str, Any]]:
             except OSError:
                 sig_parts.append((str(md), 0.0, 0))
             md_entries.append((source_label, md))
-    mc_list = list(rt.minecraft_skills.list_skills()[:50])
+    minecraft_skills = getattr(rt, "minecraft_skills", None)
+    mc_list = list(minecraft_skills.list_skills()[:50]) if minecraft_skills is not None else []
     cache_sig = (tuple(sig_parts), tuple(m.name for m in mc_list))
     cached = getattr(rt, "_discover_skills_cache", None)
     if cached is not None and cached[0] == cache_sig:

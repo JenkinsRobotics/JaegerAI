@@ -22,13 +22,13 @@ from jaeger_gateway.contracts import (
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 GEN_PATH = REPO_ROOT / "scripts" / "gen_gateway_contracts.py"
-TS_OUT = Path(__file__).resolve().parent / "gateway-contract.generated.ts"
 
 _SPEC = importlib.util.spec_from_file_location("jaeger_gen_gateway_contracts", GEN_PATH)
 assert _SPEC is not None and _SPEC.loader is not None
 gen_mod = importlib.util.module_from_spec(_SPEC)
 sys.modules[_SPEC.name] = gen_mod
 _SPEC.loader.exec_module(gen_mod)
+TS_OUT = gen_mod.DEFAULT_TS_OUT
 
 
 def test_generated_typescript_contract_matches_python_byte_for_byte() -> None:

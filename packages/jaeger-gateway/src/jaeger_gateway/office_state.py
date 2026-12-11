@@ -347,7 +347,8 @@ def build_office_state(self) -> dict[str, Any]:
         "publisher": ("research", "seat-res-3", "#fbbf24", 7),
     }
     episodes = [e.to_dict() for e in self.youtube.list_episodes()]
-    projects = [p.to_dict() for p in self.business.list_projects()]
+    business = self.business
+    projects = [p.to_dict() for p in business.list_projects()] if business is not None else []
     active_workflows = [
         w for w in (r.to_dict() for r in self.workflows.list_runs(limit=20))
         if str(w.get("status") or "") in ("running", "awaiting_approval", "pending")
@@ -445,7 +446,7 @@ def build_office_state(self) -> dict[str, Any]:
     }
     zone_used: dict[str, int] = {}
 
-    for role in self.business.list_team():
+    for role in business.list_team() if business is not None else ():
         rid = str(role.get("role_id") or "")
         if rid in role_layout:
             zone, seat_id, color, pal = role_layout[rid]
@@ -492,7 +493,7 @@ def build_office_state(self) -> dict[str, Any]:
         })
 
     # Embodiment Ops (Minecraft + Droid)
-    mc_obs = self.minecraft.observe()
+    mc_obs = self.minecraft.observe() if self.minecraft is not None else {}
     mc_state = mc_obs.get("state") or {}
     mc_connected = bool(mc_state.get("connected"))
     mc_pos = mc_state.get("position") or {"x": 0, "y": 64, "z": 0}
@@ -546,7 +547,7 @@ def build_office_state(self) -> dict[str, Any]:
         "rosterDesks": roster_desks,
         "officePresence": self.store.office_message_presence({desk["id"] for desk in roster_desks}, now),
         "activityFeed": feed[:12],
-        "budgets": self.business.budget_summary(),
+        "budgets": business.budget_summary() if business is not None else {},
         "pendingApprovals": pending_count,
         "activeSubagents": active_subagents,
         "estopActive": estop_active,

@@ -9,6 +9,8 @@ from typing import Any, Mapping
 from jaeger_contracts import ToolResult
 from jaeger_tools import ToolSpec
 
+from ..runtime_modules.runtime_config_helpers import legacy_addon_available
+
 ToolRegFn = Callable[..., None]
 
 
@@ -28,6 +30,8 @@ def make_tool_registrar(runtime: Any) -> ToolRegFn:
         source: str = "platform",
     ) -> None:
         if runtime.portable_core and name.startswith(("pty_", "droid_", "jp01_", "nexus_", "apple_")):
+            return
+        if source == "jaeger-embodiment-minecraft" and not legacy_addon_available(runtime, "jaeger_embodiment_minecraft"):
             return
 
         def _wrapped(args: Mapping[str, Any]) -> ToolResult:

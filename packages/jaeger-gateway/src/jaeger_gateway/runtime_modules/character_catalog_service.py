@@ -20,6 +20,7 @@ from jaeger_cognition import (
 )
 
 from ..coordinator import ACTIVE_RUN_CONTEXT
+from ..extensions import ExtensionUnavailable
 from ..office_presets import inspect_office_asset, parse_preset
 from ..office_state import build_office_state
 
@@ -61,6 +62,7 @@ def resolve_run_character_and_agent(
 def list_characters_info(rt: Any) -> dict[str, Any]:
     ident = rt.identity.get()
     cards = [c.to_dict() for c in rt.characters.list_cards()]
+    business = rt.business
     return {
         "ok": True,
         "active_character_id": ident.active_character_id,
@@ -73,7 +75,7 @@ def list_characters_info(rt: Any) -> dict[str, Any]:
         },
         "characters": cards,
         "specialist_agents": [a.to_dict() for a in BUILTIN_SPECIALIST_AGENTS],
-        "office_team": rt.business.list_team(include_disabled=True),
+        "office_team": business.list_team(include_disabled=True) if business is not None else [],
         "moves": list(AVATAR_MOVES),
         "gestures": list(AVATAR_GESTURES),
         "emotions": list(AVATAR_EMOTIONS),
@@ -152,10 +154,11 @@ def activate_character_card(rt: Any, character_id: str | None) -> dict[str, Any]
 
 
 def list_specialist_agents(rt: Any) -> dict[str, Any]:
+    business = rt.business
     return {
         "ok": True,
         "agents": [a.to_dict() for a in BUILTIN_SPECIALIST_AGENTS],
-        "office_team": rt.business.list_team(include_disabled=True),
+        "office_team": business.list_team(include_disabled=True) if business is not None else [],
     }
 
 
@@ -171,7 +174,10 @@ def draft_office_preset(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def upsert_office_agent(rt: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
-    role = rt.business.upsert_role(dict(payload))
+    business = rt.business
+    if business is None:
+        raise ExtensionUnavailable("The Business add-on is unavailable.")
+    role = business.upsert_role(dict(payload))
     try:
         rt.global_bus.publish("office.team_updated", {"role_id": role.role_id, "action": "upsert"})
     except Exception:
@@ -179,12 +185,15 @@ def upsert_office_agent(rt: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "ok": True,
         "role": role.to_dict(),
-        "office_team": rt.business.list_team(include_disabled=True),
+        "office_team": business.list_team(include_disabled=True),
     }
 
 
 def delete_office_agent(rt: Any, role_id: str) -> dict[str, Any]:
-    deleted = rt.business.delete_role(role_id)
+    business = rt.business
+    if business is None:
+        raise ExtensionUnavailable("The Business add-on is unavailable.")
+    deleted = business.delete_role(role_id)
     try:
         rt.global_bus.publish("office.team_updated", {"role_id": role_id, "action": "delete"})
     except Exception:
@@ -193,7 +202,7 @@ def delete_office_agent(rt: Any, role_id: str) -> dict[str, Any]:
         "ok": True,
         "deleted": deleted,
         "role_id": role_id,
-        "office_team": rt.business.list_team(include_disabled=True),
+        "office_team": business.list_team(include_disabled=True),
     }
 
 

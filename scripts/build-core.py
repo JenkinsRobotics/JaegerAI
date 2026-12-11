@@ -53,8 +53,9 @@ def build(output: Path) -> Path:
         # The portable distribution includes the pure-Python Gateway modules,
         # not the native Kokoro/Whisper engines or the macOS application.
         projects = [stage]
+        optional_projects = {"jaeger-business", "jaeger-embodiment-minecraft"}
         for src in sorted((stage / "packages").glob("*/src")):
-            if (src.parent / "pyproject.toml").is_file():
+            if src.parent.name not in optional_projects and (src.parent / "pyproject.toml").is_file():
                 projects.append(src.parent)
         wheels = scratch / "wheelhouse"
         subprocess.run([
