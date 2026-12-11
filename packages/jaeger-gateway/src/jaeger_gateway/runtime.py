@@ -230,8 +230,8 @@ class ModularGatewayRuntime:
     def _turn_budget_profile(self) -> dict[str, int]:
         return _turns.turn_budget_profile(self)
 
-    def _build_active_model(self, *, explicit_model_id: str | None = None) -> Any:
-        return _turn_router.build_active_model(self, explicit_model_id=explicit_model_id)
+    def _build_active_model(self, *, explicit_model_id: str | None = None, allow_fallback: bool = True) -> Any:
+        return _turn_router.build_active_model(self, explicit_model_id=explicit_model_id, allow_fallback=allow_fallback)
 
     def _background_model(self, *, is_autonomous: bool = False) -> Any:
         return _turn_router.background_model(self, is_autonomous=is_autonomous)

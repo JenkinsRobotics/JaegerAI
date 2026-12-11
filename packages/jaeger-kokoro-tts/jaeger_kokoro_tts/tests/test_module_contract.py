@@ -1,34 +1,13 @@
-"""Module-contract smoke for ``jaeger_kokoro_tts`` — 0.8 M1.
-
-Not part of ``dev/tests`` (``pyproject.toml``'s ``testpaths`` doesn't
-include this package — same pattern as the old ``jaeger_os/plugins/
-kokoro_tts/tests/smoke_test.py`` it replaces). Run directly:
-
-    pytest jaeger_os/jaeger_kokoro_tts/tests
-    python -m jaeger_kokoro_tts.tests.test_module_contract
-
-Three things a module must get right, proven here without touching
-audio hardware or the Kokoro model weights:
-
-  1. ``module.yaml`` parses and carries the fields the (future) module
-     loader will require.
-  2. The chassis-contract factory (``make_tts_node``) builds a live,
-     correctly-wired node on an injected bus.
-  3. The node's actual bus contract (speech in -> ack out) works, via
-     a fake ``Synthesizer`` so no real engine is invoked.
-"""
+"""Verify Kokoro's standalone manifest, factory, and injected bus contract."""
 
 from __future__ import annotations
 
 import pathlib
-import threading
-import time
 
 import yaml
 
 from jaeger_kokoro_tts import TTSNode, make_tts_node
-from jaeger_os.nodes.base import NodeState
-from jaeger_os.transport import InProcBus, topics
+from jaeger_kokoro_tts._bus_compat import InProcBus, topics
 
 _MODULE_DIR = pathlib.Path(__file__).resolve().parent.parent
 
@@ -84,7 +63,6 @@ def test_factory_builds_a_live_node_on_an_inproc_bus() -> None:
         assert node._max_text_chars == 321
     finally:
         node.synthesizer.shutdown()
-        bus.close()
 
 
 def test_speak_round_trip_with_a_fake_synth() -> None:
@@ -107,35 +85,27 @@ def test_speak_round_trip_with_a_fake_synth() -> None:
     node = TTSNode(bus=bus, synthesizer=synth,
                    warm_on_start=False,
                    install_signal_handlers=False)
-    thread = threading.Thread(target=node.run, daemon=True)
-    thread.start()
+    receipts = []
+    chunks = []
+    bus.subscribe(topics.ACT_SPEECH_SPOKEN, receipts.append)
+    bus.subscribe(topics.ACT_SPEECH_CHUNK, chunks.append)
+    node.setup()
     try:
-        deadline = time.monotonic() + 2.0
-        while time.monotonic() < deadline and node.state != NodeState.RUNNING:
-            time.sleep(0.01)
-        assert node.state == NodeState.RUNNING
-
-        ack = bus.request(
-            topics.SpeechCommand(
-                text="module contract smoke",
-                voice="bm_george",
-                rate=1.2,
-            ),
-            ack_topic=topics.ACT_SPEECH_SPOKEN,
-            timeout_s=2.0,
-        )
-        assert ack is not None
+        command = topics.SpeechCommand(text="module contract smoke", voice="bm_george", rate=1.2, correlation_id="smoke")
+        bus.publish(command)
+        node.tick()
+        ack, = receipts
         assert ack.ok is True
+        assert ack.correlation_id == command.correlation_id
         assert synth.calls[0][1]["voice"] == "bm_george"
         assert synth.calls[0][1]["rate"] == 1.2
         assert synth.calls[0][1]["correlation_id"] == ack.correlation_id
         health = node.health()
         assert health["requests"] == 1
         assert health["completed"] == 1
+        assert chunks[-1].is_final and chunks[-1].amplitude == 0.0
     finally:
-        node.stop()
-        thread.join(timeout=2.0)
-        bus.close()
+        node.teardown()
 
 
 def test_invalid_requests_fail_immediately_without_loading_kokoro() -> None:
@@ -153,29 +123,21 @@ def test_invalid_requests_fail_immediately_without_loading_kokoro() -> None:
         max_text_chars=5,
         warm_on_start=False,
     )
-    thread = threading.Thread(target=node.run, daemon=True)
-    thread.start()
+    receipts = []
+    bus.subscribe(topics.ACT_SPEECH_SPOKEN, receipts.append)
+    node.setup()
     try:
-        deadline = time.monotonic() + 2.0
-        while time.monotonic() < deadline and node.state != NodeState.RUNNING:
-            time.sleep(0.01)
-        assert node.state == NodeState.RUNNING
         for request in (
             topics.SpeechCommand(text="   "),
             topics.SpeechCommand(text="too long"),
             topics.SpeechCommand(text="hello", rate=4.0),
         ):
-            ack = bus.request(
-                request,
-                ack_topic=topics.ACT_SPEECH_SPOKEN,
-                timeout_s=1.0,
-            )
-            assert ack is not None and ack.ok is False
+            bus.publish(request)
+        assert len(receipts) == 3
+        assert all(not ack.ok for ack in receipts)
         assert node.health()["rejected"] == 3
     finally:
-        node.stop()
-        thread.join(timeout=2.0)
-        bus.close()
+        node.teardown()
 
 
 if __name__ == "__main__":

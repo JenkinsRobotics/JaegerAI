@@ -1,8 +1,9 @@
 from contextvars import copy_context
+from urllib.error import HTTPError
 
 import pytest
 
-from jaeger_models.providers import PartialModelStreamError, _emit_delta, bind_stream_sink
+from jaeger_models.providers import PartialModelStreamError, _emit_delta, bind_stream_sink, build_default_model
 from jaeger_models.route_readiness import check_model_route
 from jaeger_models.decide import DecisionRouter
 from jaeger_models.router import CallableModel, JevRoutedModel, StickyFallbackModel
@@ -56,6 +57,27 @@ def test_route_readiness_distinguishes_setup_from_wire_evidence(monkeypatch):
     assert check_model_route("openai:requested", live_probe=lambda _: {"served_model": "requested", "content": "OK"})[
         "verified"
     ] is True
+
+
+@pytest.mark.parametrize("prefix", ["", "ollama:", "ollama_cloud:"])
+def test_readiness_checks_dated_cloud_tags_without_the_gateway_prefix(prefix):
+    wire_id = "example:0731-cloud"
+    model_id = prefix + wire_id
+    assert build_default_model(model=model_id).model_id == wire_id
+    result = check_model_route(model_id, live_probe=lambda _: {"served_model": wire_id, "content": "OK"})
+    assert result["provider"] == "ollama_cloud"
+    assert result["verified"] is True
+    assert check_model_route(model_id, live_probe=lambda _: {"served_model": "example:0731", "content": "OK"})["verified"]
+    assert check_model_route(model_id, live_probe=lambda _: {"served_model": "example", "content": "OK"})[
+        "status"
+    ] == "served_model_mismatch"
+
+    def retired(_):
+        raise HTTPError("http://localhost:11434/api/chat", 410, "Retired", None, None)
+
+    result = check_model_route(model_id, live_probe=retired)
+    assert result["reason"] == "model_retired"
+    assert result["verified"] is False
 
 
 @pytest.mark.parametrize("controls", [{"force_local": True}, {"sensitive": True, "force_cloud": True}])

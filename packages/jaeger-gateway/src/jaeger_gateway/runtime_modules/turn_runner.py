@@ -245,7 +245,7 @@ def execute_turn(
     turn_model, task_route = resolve_turn_model(rt, prompt)
     bot_override = str(getattr(direct_bot, "model_override", "") or "").strip() if direct_bot is not None else ""
     if client_controls.model:
-        turn_model = rt._build_active_model(explicit_model_id=client_controls.model)
+        turn_model = rt._build_active_model(explicit_model_id=client_controls.model, allow_fallback=False)
         task_route = "client"
     elif bot_override:
         turn_model = build_default_model(model=bot_override)

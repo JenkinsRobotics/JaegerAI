@@ -1,44 +1,15 @@
-"""Module-contract smoke for ``jaeger_whisper_stt`` — 0.8 M2b.
-
-Not part of ``dev/tests`` (``pyproject.toml``'s ``testpaths`` doesn't
-include this package — same pattern as
-``jaeger_os/nodes/kokoro_tts/tests/test_module_contract.py``). Run
-directly:
-
-    pytest jaeger_os/jaeger_whisper_stt/tests
-    python -m jaeger_whisper_stt.tests.test_module_contract
-
-Three things a module must get right, proven here without touching
-microphone hardware or loading the Whisper model weights:
-
-  1. ``module.yaml`` parses and carries the fields the (future) module
-     loader will require.
-  2. ``AudioSessionNode`` builds correctly-wired on an injected bus —
-     via direct construction with a fake :class:`STTAdapter`, NOT the
-     manifest's ``make_audio_session_node`` factory. Unlike kokoro_tts's
-     ``KokoroTTS`` (lazy — no model load until ``warm()``/``speak()``),
-     whisper_stt's real engine (``WhisperSTTTwoPass``/``WhisperSTTContinuous``)
-     loads live pywhispercpp models synchronously in its ``__init__``, so
-     driving the smoke through the real factory would pull in heavy
-     model weights + the ``pywhispercpp`` dependency. The fake adapter
-     keeps this test hermetic.
-  3. The node's actual bus contract (adapter phrase -> transcript out)
-     works, via the fake adapter so no real engine is invoked.
-"""
+"""Verify Whisper's manifest and bus contract with an injected speech adapter."""
 
 from __future__ import annotations
 
 import pathlib
 import subprocess
 import sys
-import threading
-import time
 
 import yaml
 
-from jaeger_whisper_stt import AudioSessionNode
-from jaeger_os.nodes.base import NodeState
-from jaeger_os.transport import InProcBus, topics
+from jaeger_whisper_stt import AudioSessionNode, make_audio_session_node
+from jaeger_whisper_stt._bus_compat import InProcBus, topics
 
 _MODULE_DIR = pathlib.Path(__file__).resolve().parent.parent
 
@@ -50,6 +21,7 @@ class _FakeAdapter:
         self._phrases: list[str] = []
         self.started = False
         self.stopped = False
+        self.on_speech_detected = None
 
     def start(self) -> None:
         self.started = True
@@ -58,18 +30,13 @@ class _FakeAdapter:
         self.stopped = True
 
     def next_phrase(self, timeout: float | None = 1.0) -> str | None:
-        deadline = time.monotonic() + (timeout or 0.0)
-        while time.monotonic() < deadline:
-            if self._phrases:
-                return self._phrases.pop(0)
-            time.sleep(0.01)
-        return None
+        return self._phrases.pop(0) if self._phrases else None
 
     def set_paused(self, paused: bool) -> None:
         pass
 
     def set_on_speech_detected(self, callback) -> None:
-        pass
+        self.on_speech_detected = callback
 
     def open_followup(self) -> None:
         pass
@@ -136,57 +103,44 @@ assert callable(make_audio_session_node)
 
 
 def test_node_builds_on_an_inproc_bus_with_a_fake_adapter() -> None:
-    """Direct ``AudioSessionNode`` construction — no model load, no
-    audio device, no network. See module docstring for why this
-    bypasses ``make_audio_session_node``."""
+    """The manifest factory binds the host's adapter without loading weights."""
     bus = InProcBus()
-    node = AudioSessionNode(
-        bus=bus, adapter=_FakeAdapter(), install_signal_handlers=False,
-    )
-    try:
-        assert isinstance(node, AudioSessionNode)
-        assert node.bus is bus
-        assert node.session is not None
-    finally:
-        bus.close()
+    adapter = _FakeAdapter()
+    node = make_audio_session_node(bus, {"adapter": adapter})
+    assert isinstance(node, AudioSessionNode)
+    assert node.bus is bus
+    assert node.session.adapter is adapter
 
 
 def test_transcript_round_trip_with_a_fake_adapter() -> None:
-    """The node's bus contract, independent of ``make_audio_session_node``'s
-    real engine: an adapter-committed phrase becomes a
-    ``/sense/stt/transcript`` publish."""
+    """Speech-start and the committed phrase reach independent subscribers."""
     bus = InProcBus()
     adapter = _FakeAdapter()
     node = AudioSessionNode(
         bus=bus, adapter=adapter, poll_timeout_s=0.1,
         install_signal_handlers=False,
     )
-    thread = threading.Thread(target=node.run, daemon=True)
-    thread.start()
+    received = []
+    speech_starts = []
+    bus.subscribe(topics.SENSE_STT_TRANSCRIPT, received.append)
+    bus.subscribe(topics.SENSE_STT_SPEECH_START, speech_starts.append)
+    node.setup()
     try:
-        deadline = time.monotonic() + 2.0
-        while time.monotonic() < deadline and node.state != NodeState.RUNNING:
-            time.sleep(0.01)
-        assert node.state == NodeState.RUNNING
-
-        received: list[topics.Transcript] = []
-        event = threading.Event()
-
-        def _on_transcript(msg: topics.TopicMessage) -> None:
-            received.append(msg)
-            event.set()
-
-        bus.subscribe(topics.SENSE_STT_TRANSCRIPT, _on_transcript)
+        assert adapter.on_speech_detected is not None
+        adapter.on_speech_detected()
+        assert len(speech_starts) == 1
+        assert not received
         adapter.feed_phrase("module contract smoke")
-        assert event.wait(timeout=2.0), "no /sense/stt/transcript published"
-        assert received[0].text == "module contract smoke"
+        node.tick()
+        transcript, = received
+        assert transcript.text == "module contract smoke"
+        assert transcript.is_final
         health = node.health()
         assert health["final_transcripts"] == 1
         assert health["engine"]["running"] is True
     finally:
-        node.stop()
-        thread.join(timeout=2.0)
-        bus.close()
+        node.teardown()
+    assert adapter.stopped and adapter.on_speech_detected is None
 
 
 if __name__ == "__main__":

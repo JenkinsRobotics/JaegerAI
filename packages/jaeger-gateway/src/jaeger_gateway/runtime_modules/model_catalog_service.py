@@ -272,11 +272,10 @@ def check_routing(rt: Any, *, live: bool) -> dict[str, Any]:
         slots.update(jev_local=cfg.jev_local_model, jev_cloud=cfg.jev_cloud_model)
 
     def probe(model_id: str) -> Mapping[str, Any]:
-        model = guard_local_model_port(
-            build_default_model(model=model_id, timeout_s=10.0),
-            governor=rt.governor, owner_tag="model-readiness",
-        )
-        return model.complete([{"role": "user", "content": "Reply with OK."}], tools=[], max_tokens=32)
+        selected = build_default_model(model=model_id, timeout_s=10.0)
+        options = {"think": False} if isinstance(selected, OllamaModel) else {}
+        model = guard_local_model_port(selected, governor=rt.governor, owner_tag="model-readiness")
+        return model.complete([{"role": "user", "content": "Reply with OK."}], tools=[], max_tokens=32, **options)
 
     checks: dict[str, dict[str, Any]] = {}
     for slot, model_id in slots.items():

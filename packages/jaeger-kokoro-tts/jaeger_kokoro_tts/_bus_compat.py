@@ -16,10 +16,12 @@ class _Topics:
     ACT_SPEAKER_PCM = "/act/speaker/pcm"
     ACT_SPEAKER_STATE = "/act/speaker/state"
     ACT_SPEAKER_STOP = "/act/speaker/stop"
-    ACT_SPEECH_SPEAK = "/act/speech/speak"
-    ACT_SPEECH_ACK = "/act/speech/ack"
-    SPEAK_COMMAND = "/act/speech/speak"
-    SPOKEN_ACK = "/act/speech/ack"
+    ACT_SPEECH_SAY = "/act/speech/say"
+    ACT_SPEECH_STOP = "/act/speech/stop"
+    ACT_SPEECH_SPOKEN = "/act/speech/spoken"
+    ACT_SPEECH_CHUNK = "/act/speech/chunk"
+    ACT_SPEECH_SPEAK = SPEAK_COMMAND = ACT_SPEECH_SAY
+    ACT_SPEECH_ACK = SPOKEN_ACK = ACT_SPEECH_SPOKEN
 
     @dataclass
     class AudioOutFrame:
@@ -35,21 +37,37 @@ class _Topics:
         topic: str = "/act/speaker/stop"
 
     @dataclass
-    class SpeakCommand:
+    class SpeechCommand:
         text: str
         voice: str | None = None
         rate: float = 1.0
         correlation_id: str | None = None
-        topic: str = "/act/speech/speak"
+        node_id: str = ""
+        topic: str = "/act/speech/say"
+
+    SpeakCommand = SpeechCommand
+
+    @dataclass
+    class SpeechStop:
+        correlation_id: str | None = None
+        topic: str = "/act/speech/stop"
 
     @dataclass
     class SpokenAck:
-        ok: bool = True
-        spoken: bool = True
+        ok: bool = False
         correlation_id: str | None = None
-        reason: str = ""
-        elapsed_s: float = 0.0
-        topic: str = "/act/speech/ack"
+        reason: str | None = None
+        duration_s: float = 0.0
+        node_id: str = ""
+        topic: str = "/act/speech/spoken"
+
+    @dataclass
+    class TtsChunk:
+        amplitude: float = 0.0
+        is_final: bool = False
+        correlation_id: str | None = None
+        node_id: str = ""
+        topic: str = "/act/speech/chunk"
 
 
 topics = _Topics()
@@ -100,6 +118,21 @@ class Node:
 
     def stop(self) -> None:
         self._running = False
+
+    def subscribe(self, topic: str, handler: Callable[[Any], None]) -> None:
+        self.bus.subscribe(topic, handler)
+
+    def unsubscribe(self, topic: str, handler: Callable[[Any], None]) -> None:
+        self.bus.unsubscribe(topic, handler)
+
+    def publish(self, message: Any) -> None:
+        self.bus.publish(message)
+
+    def _log(self, message: str) -> None:
+        log(self.name, message)
+
+    def health(self) -> dict[str, Any]:
+        return {"name": self.name, "running": self._running}
 
 
 class AudioIONode(Node):

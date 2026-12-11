@@ -230,7 +230,7 @@ def test_jev_route(rt: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def build_active_model(rt: Any, *, explicit_model_id: str | None = None) -> Any:
+def build_active_model(rt: Any, *, explicit_model_id: str | None = None, allow_fallback: bool = True) -> Any:
     cfg = rt.routing.load()
     if cfg.routing_mode == "jev" and not explicit_model_id:
         local_id = (
@@ -272,6 +272,8 @@ def build_active_model(rt: Any, *, explicit_model_id: str | None = None) -> Any:
     primary = build_default_model(model=primary_id)
     if isinstance(primary, OllamaModel):
         primary.reasoning_effort = cfg.reasoning_effort
+    if not allow_fallback:
+        return primary
     fallback_id = (cfg.fallback or "").strip()
     primary_resolved = getattr(primary, "model_id", primary.name)
     if fallback_id and fallback_id != primary_resolved:

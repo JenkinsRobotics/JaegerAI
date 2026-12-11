@@ -18,10 +18,10 @@ def check_model_route(
     prefix, separator, suffix = model_id.partition(":")
     specs = {spec.id: spec for spec in PROVIDER_SPECS}
     provider = prefix if separator and prefix in {*specs, "mlx", "gguf"} else "ollama"
-    if provider == "ollama" and model_id.endswith((":cloud", "-cloud")):
+    requested = suffix if provider == prefix and separator else model_id
+    if provider == "ollama" and requested.casefold().endswith((":cloud", "-cloud")):
         provider = "ollama_cloud"
     spec = specs.get(provider)
-    requested = suffix if provider == prefix and separator else model_id
     result = {"model_id": model_id, "provider": provider, "status": "configured", "verified": False}
     profile = BUILTIN_PROFILES.get(model_id) or BUILTIN_PROFILES.get(requested)
     if profile is not None:
@@ -59,12 +59,19 @@ def check_model_route(
         response = live_probe(model_id)
     except (OSError, RuntimeError, ValueError) as exc:
         code = getattr(exc, "code", None) or getattr(exc.__cause__, "code", None)
+        if code == 410:
+            return {**result, "status": "probe_failed", "reason": "model_retired"}
         reason = classify_provider_error(str(exc), status_code=code if isinstance(code, int) else None)
         return {**result, "status": "probe_failed", "reason": reason.value if reason != FallbackReason.NO_FALLBACK else "provider_error"}
     served = response.get("served_model")
     if not isinstance(served, str) or not served.strip():
         return {**result, "status": "served_model_unreported"}
-    if served.casefold() != requested.casefold():
+    requested_name = requested.casefold()
+    valid_names = {requested_name}
+    if provider == "ollama_cloud":
+        # Ollama may omit its routing suffix, while the model's version remains significant.
+        valid_names.add(requested_name.removesuffix(":cloud").removesuffix("-cloud"))
+    if served.casefold() not in valid_names:
         return {**result, "status": "served_model_mismatch"}
     if not str(response.get("content") or "").strip():
         return {**result, "status": "empty_response"}

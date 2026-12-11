@@ -36,6 +36,9 @@ class _Topics:
     ACT_SPEAKER_STOP = "/act/speaker/stop"
     ACT_SPEECH_SPEAK = "/act/speech/speak"
     ACT_SPEECH_ACK = "/act/speech/ack"
+    HEALTH_OK = "OK"
+    HEALTH_WARN = "WARN"
+    HEALTH_ERROR = "ERROR"
 
     @dataclass
     class Transcript:
@@ -44,6 +47,10 @@ class _Topics:
         confidence: float = 1.0
         language: str = "en"
         correlation_id: str | None = None
+        node_id: str = ""
+        speech_end_pc: float = 0.0
+        stt_done_pc: float = 0.0
+        topic: str = "/sense/stt/transcript"
 
     @dataclass
     class SpeechStart:
@@ -51,10 +58,17 @@ class _Topics:
         source: str = "vad"
 
     @dataclass
+    class UserSpeechStart:
+        node_id: str = ""
+        topic: str = "/sense/stt/speech_start"
+
+    @dataclass
     class GateDecision:
         accepted: bool = True
         reason: str = ""
         text: str = ""
+        node_id: str = ""
+        topic: str = "/sys/gate/decision"
 
 
 topics = _Topics()
@@ -106,10 +120,24 @@ class Node:
     def stop(self) -> None:
         self._running = False
 
+    def publish(self, message: Any) -> None:
+        self.bus.publish(message)
+
+    def _log(self, message: str) -> None:
+        log(self.name, message)
+
+    def health(self) -> dict[str, Any]:
+        return {"name": self.name, "running": self._running}
+
+    def health_level(self) -> str:
+        return topics.HEALTH_OK
+
 
 class STTAdapter(Protocol):
     def start(self) -> None: ...
     def stop(self) -> None: ...
+    def next_phrase(self, timeout: float | None = 1.0) -> str | None: ...
+    def set_on_speech_detected(self, callback: Callable[[], None] | None) -> None: ...
 
 
 class AudioSession:
@@ -125,6 +153,12 @@ class AudioSession:
     def stop(self) -> None:
         if hasattr(self.adapter, "stop"):
             self.adapter.stop()
+
+    def next_phrase(self, timeout: float | None = 1.0) -> str | None:
+        return self.adapter.next_phrase(timeout=timeout)
+
+    def set_on_speech_detected(self, callback: Callable[[], None] | None) -> None:
+        self.adapter.set_on_speech_detected(callback)
 
 
 class AudioIONode(Node):

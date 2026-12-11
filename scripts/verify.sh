@@ -68,6 +68,14 @@ run_backend() {
     packages/jaeger-evals/tests \
     packages/jaeger-protocols/tests \
     dev/tests
+  run_voice_contracts
+}
+
+run_voice_contracts() {
+  local voice_src="${REPO_ROOT}/packages/jaeger-kokoro-tts:${REPO_ROOT}/packages/jaeger-whisper-stt"
+  PYTHONPATH="${voice_src}:${PYTHONPATH}" "${VENV_PY}" -B -m pytest -q --no-header -p no:cacheprovider --import-mode=importlib \
+    packages/jaeger-kokoro-tts/jaeger_kokoro_tts/tests/test_module_contract.py \
+    packages/jaeger-whisper-stt/jaeger_whisper_stt/tests/test_module_contract.py
 }
 
 run_devtools() {
@@ -87,12 +95,20 @@ run_devtools() {
 case "${TARGET}" in
   evals)    run_evals ;;
   backend)  run_backend ;;
+  voice)    run_voice_contracts ;;
   frontend)
     (cd "${REPO_ROOT}/frontend/web"; bun run typecheck && bun run test)
     "${VENV_PY}" -B "${REPO_ROOT}/scripts/build-webui.py"
     ;;
   devtools) run_devtools ;;
-  all)      run_evals && run_backend ;;
-  full)     run_evals && run_backend && run_devtools ;;
-  *)        echo "Usage: $0 [all|evals|backend|frontend|devtools|full|--evals|--full]"; exit 2 ;;
+  all)
+    run_evals
+    run_backend
+    ;;
+  full)
+    run_evals
+    run_backend
+    run_devtools
+    ;;
+  *)        echo "Usage: $0 [all|evals|backend|voice|frontend|devtools|full|--evals|--full]"; exit 2 ;;
 esac

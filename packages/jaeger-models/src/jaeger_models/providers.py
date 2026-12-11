@@ -114,8 +114,7 @@ def _post_json(
             raw = resp.read().decode("utf-8", errors="replace")
             return json.loads(raw) if raw.strip() else {}
     except urllib.error.HTTPError as exc:
-        body = exc.read().decode("utf-8", errors="replace")[:500]
-        raise RuntimeError(f"HTTP {exc.code} from {url}: {body}") from exc
+        raise _provider_http_error(exc, url, payload) from exc
 
 
 def _post_stream_lines(
@@ -133,8 +132,16 @@ def _post_stream_lines(
             for raw_line in resp:
                 yield raw_line.decode("utf-8", errors="replace").rstrip("\r\n")
     except urllib.error.HTTPError as exc:
-        body = exc.read().decode("utf-8", errors="replace")[:500]
-        raise RuntimeError(f"HTTP {exc.code} from {url}: {body}") from exc
+        raise _provider_http_error(exc, url, payload) from exc
+
+
+def _provider_http_error(exc: urllib.error.HTTPError, url: str, payload: Mapping[str, Any]) -> RuntimeError:
+    with exc:
+        body = exc.read(500).decode("utf-8", errors="replace")
+    model = payload.get("model")
+    if exc.code == 410 and isinstance(model, str) and model:
+        return RuntimeError(f"{model} is no longer available. Choose another model and try again.")
+    return RuntimeError(f"HTTP {exc.code} from {url}: {body}")
 
 
 def _get_json(
@@ -1046,7 +1053,7 @@ def is_cloud_model_id(model_id: str, *, size_bytes: int | None = None) -> bool:
         return False
     if low.startswith(("omlx:", "mlx:", "gguf:")):
         return False
-    if low.startswith(("anthropic:", "openai:", "openrouter:", "gemini:", "google:")):
+    if low.startswith(("anthropic:", "openai:", "openrouter:", "gemini:", "google:", "ollama_cloud:")):
         return True
     if low.endswith((":cloud", "-cloud")) or ":cloud" in low or "-cloud" in low:
         return True
@@ -1110,7 +1117,7 @@ def build_default_model(
             base_url=os.environ.get("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai"),
             **http_timeout,
         )
-    if chosen.startswith("ollama:"):
+    if chosen.startswith(("ollama:", "ollama_cloud:")):
         chosen = chosen.split(":", 1)[1]
     return OllamaModel(
         model=chosen,

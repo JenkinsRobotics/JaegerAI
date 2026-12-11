@@ -104,14 +104,16 @@ def extract_retry_after_seconds(exc: BaseException) -> float | None:
 
 def classify_provider_error(exc: BaseException) -> ClassifiedError:
     """Classify a provider exception into transient (retryable) vs deterministic."""
-    status = getattr(exc, "status_code", None) or getattr(exc, "status", None)
+    status = getattr(exc, "status_code", None) or getattr(exc, "status", None) or getattr(exc, "code", None)
+    if status is None and exc.__cause__ is not None:
+        status = getattr(exc.__cause__, "code", None)
     if status is None:
         resp = getattr(exc, "response", None)
         status = getattr(resp, "status_code", None) or getattr(resp, "status", None) if resp is not None else None
 
     retry_after = extract_retry_after_seconds(exc)
     if isinstance(status, int):
-        if status in (400, 401, 403, 404, 422):
+        if status in (400, 401, 403, 404, 410, 422):
             return ClassifiedError(transient=False, reason=f"http_{status}")
         if status in (429, 500, 502, 503, 504, 529):
             return ClassifiedError(transient=True, reason=f"http_{status}", retry_after_s=retry_after)

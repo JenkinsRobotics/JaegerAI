@@ -120,4 +120,6 @@ def make_audio_session_node(bus: Any, config: dict[str, Any]) -> AudioSessionNod
     from .node import AudioSessionNode
 
     adapter = config.get("adapter") if isinstance(config, dict) else None
+    if adapter is None:
+        raise ValueError("Whisper STT requires an adapter supplied by the audio host.")
     return AudioSessionNode(bus=bus, session=AudioSession(adapter=adapter))

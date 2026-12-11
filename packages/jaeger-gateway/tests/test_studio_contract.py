@@ -128,7 +128,21 @@ def test_per_run_model_override_does_not_change_primary_model(tmp_path):
         result = rt._execute_turn(sid, 'Say hello', generation, rt.hub)
         assert result['content'] == 'temporary'
         assert rt.model is primary and not primary.calls
-        rt._build_active_model.assert_called_once_with(explicit_model_id='local/temporary')
+        rt._build_active_model.assert_called_once_with(explicit_model_id='local/temporary', allow_fallback=False)
     finally:
         ACTIVE_RUN_CONTEXT.reset(token)
         rt.close()
+
+
+def test_explicit_model_route_does_not_build_the_default_fallback(monkeypatch):
+    from types import SimpleNamespace
+
+    from jaeger_gateway.runtime_modules.turn_model_router import build_active_model
+
+    config = SimpleNamespace(routing_mode="static", primary="cloud-default", fallback="local-fallback")
+    runtime = SimpleNamespace(routing=SimpleNamespace(load=lambda: config))
+    primary = ReplayModel([{"content": "model response"}])
+    build = Mock(return_value=primary)
+    monkeypatch.setattr("jaeger_gateway.runtime_modules.turn_model_router.build_default_model", build)
+    assert build_active_model(runtime, explicit_model_id="cloud:dated", allow_fallback=False) is primary
+    build.assert_called_once_with(model="cloud:dated")
