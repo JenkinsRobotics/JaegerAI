@@ -22,7 +22,7 @@ from jaeger_gateway.contracts import (
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 GEN_PATH = REPO_ROOT / "scripts" / "gen_gateway_contracts.py"
-TS_OUT = REPO_ROOT / "packages" / "jaeger-ui-protocol" / "src" / "gateway-contract.generated.ts"
+TS_OUT = Path(__file__).resolve().parent / "gateway-contract.generated.ts"
 
 _SPEC = importlib.util.spec_from_file_location("jaeger_gen_gateway_contracts", GEN_PATH)
 assert _SPEC is not None and _SPEC.loader is not None

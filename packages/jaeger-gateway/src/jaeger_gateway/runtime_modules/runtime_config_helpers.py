@@ -70,11 +70,6 @@ def probe_app_version(workspace: Path) -> str | None:
     return None
 
 
-def default_ui_dir() -> Path | None:
-    cand = Path.home() / ".cache" / "jaeger" / "ui-rebuild-mainscreen" / "dist"
-    return cand if cand.is_dir() else None
-
-
 def refresh_device_registry(rt: Any) -> dict[str, Any]:
     raw = rt.droid.refresh_devices() if hasattr(rt.droid, "refresh_devices") else {}
     enumerated = {

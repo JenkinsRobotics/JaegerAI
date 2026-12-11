@@ -99,9 +99,6 @@
       "JH001": 4,
       "JH008": 1
     },
-    "jaeger_ai/interfaces/ui/scripts/build-external.py": {
-      "JH004": 3
-    },
     "packages/jaeger-acp/src/jaeger_acp/bridge.py": {
       "JH001": 1,
       "JH003": 1

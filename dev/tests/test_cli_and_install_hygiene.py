@@ -47,7 +47,7 @@ def test_cli_help_and_entrypoint_work() -> None:
     assert "./jaeger restart" in proc.stdout
     assert "./jaeger reset" in proc.stdout
     assert "./jaeger health" in proc.stdout
-    assert "./jaeger app" in proc.stdout
+    assert "./jaeger ask" in proc.stdout
 
     stack_help = subprocess.run(
         [sys.executable, "-B", "-m", "jaeger_ai", "stack", "--help"],
@@ -140,8 +140,8 @@ def test_stack_status_json_schema_and_companion_presence(
     assert gw["managed"] is True
     assert gw["configured"] is True
     assert gw["port"] == 33418
-    assert gw["webui_port"] == 8790
-    assert gw["webui_ready"] is True
+    assert gw["webui_port"] is None
+    assert gw["webui_ready"] is None
     assert gw["git_commit"] == "abcdef1234567890"
     assert gw["head_commit"] == "abcdef1234567890"
     assert gw["stale"] is False
@@ -277,10 +277,8 @@ def test_stack_up_down_restart_and_app_dispatch(
     assert down_reply["services"][0]["ready"] is False
     assert "bootout" in ops
 
-    # 4. `./jaeger app` returns exit 1 cleanly if app path is missing
-    monkeypatch.setenv("JAEGER_APP_PATH", str(tmp_path / "MissingJaegerAI.app"))
-    assert cli.main(["app"]) == 1
-    assert "not found" in capsys.readouterr().err
+    assert cli.main(["app"]) == 2
+    assert "UI-Playground" in capsys.readouterr().err
 
 
 def test_setup_dry_run_and_pyproject_workspace_sync() -> None:
@@ -296,23 +294,9 @@ def test_setup_dry_run_and_pyproject_workspace_sync() -> None:
     assert "jaeger-droid" in proc.stdout
 
     pyproj = (REPO / "pyproject.toml").read_text(encoding="utf-8")
-    assert '"packages/jaeger-ui-avatar"' in pyproj
+    assert '"packages/jaeger-ui-avatar"' not in pyproj
     assert "jaeger-droid = { workspace = true }" in pyproj
     assert "jaeger-cognition = { workspace = true }" in pyproj
-
-
-def test_macos_builds_keep_one_name_and_stable_permission_identity() -> None:
-    launcher_build = (REPO / "scripts/build-jaeger-mac-app.py").read_text(encoding="utf-8")
-    shell_build = (REPO / "jaeger_ai/interfaces/macos-shell/Scripts/build-shell.sh").read_text(encoding="utf-8")
-    standalone_build = (REPO / "scripts/build-standalone-macos.py").read_text(encoding="utf-8")
-
-    requirement = '=designated => identifier "com.jenkinsrobotics.JaegerAI"'
-    assert requirement in launcher_build
-    assert requirement in shell_build
-    assert requirement in standalone_build
-    assert 'INSTALL_TARGET="/Applications/Jaeger AI.app"' in shell_build
-    assert 'INSTALL_TARGET="/Applications/JaegerAI.app"' not in shell_build
-    assert '"CFBundleShortVersionString": version' in launcher_build
 
 
 def test_portable_core_starts_without_process_tools_or_full_profile_state(tmp_path, monkeypatch) -> None:

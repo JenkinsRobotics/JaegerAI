@@ -102,7 +102,7 @@ from .execution_mode_service import load_autonomy_mode
 from .grokbot_team_service import routines_and_follow_ups_tick
 from .memory_wiki_service import evolve_auto_skill, read_auto_skill, save_auto_skill, sync_memory_md
 from .predictive_synthesis import discover_work_plans, predictive_synthesis_tick
-from .runtime_config_helpers import _env_truthy, default_ui_dir, probe_app_version, probe_git_commit
+from .runtime_config_helpers import _env_truthy, probe_app_version, probe_git_commit
 from .runtime_embodiment_bootstrap import init_embodiment_and_vision
 from .subsystem_supervisor import build_runtime_subsystem_supervisor
 from .system_soak_service import on_system_pressure, on_system_sample, record_soak_sample
@@ -417,10 +417,7 @@ def _init_tools_models_and_coordinator(
         schema_cache_path=rt.state_dir / "mcp_schema_cache.json",
     )
     rt.model = rt._build_active_model(explicit_model_id=model_id)
-    if portable_core and static_ui_dir is None:
-        core_ui = rt.state_dir / "ui/dist"
-        static_ui_dir = core_ui if (core_ui / "index.html").is_file() else None
-    rt.static_ui_dir = static_ui_dir if portable_core else static_ui_dir or default_ui_dir()
+    rt.static_ui_dir = static_ui_dir
     if auth is not None:
         rt.auth = auth
     else:
@@ -491,8 +488,9 @@ def bootstrap_runtime(
     portable_core: bool = False,
 ) -> None:
     _init_core_stores(rt, state_dir=state_dir, workspace=workspace, portable_core=portable_core)
+    rt.static_ui_dir = static_ui_dir
     init_embodiment_and_vision(rt, portable_core=portable_core)
     _init_autonomy_and_orchestration(rt, portable_core=portable_core)
     _init_tools_models_and_coordinator(
-        rt, model_id=model_id, static_ui_dir=static_ui_dir, auth=auth, portable_core=portable_core
+        rt, model_id=model_id, static_ui_dir=rt.static_ui_dir, auth=auth, portable_core=portable_core
     )

@@ -400,11 +400,8 @@ def inspect_service(
     gw_payload: dict[str, Any] | None = None
 
     if service.id == "gateway" and port is not None:
-        webui_port = _webui_port()
         gw_ok, gw_payload = _probe_http(f"http://{host}:{port}/health", accept_4xx=False)
-        webui_ok, _ = _probe_http(f"http://{host}:{webui_port}/health", accept_4xx=False)
-        webui_ready = webui_ok
-        http_ready = gw_ok and webui_ok
+        http_ready = gw_ok
         if isinstance((gw_payload or {}).get("git_commit"), str) and gw_payload["git_commit"].strip():
             git_commit = gw_payload["git_commit"].strip()
         if not is_running and gw_ok:

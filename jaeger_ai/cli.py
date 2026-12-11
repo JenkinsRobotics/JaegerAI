@@ -1,4 +1,4 @@
-"""JaegerAI Operator CLI & Interactive Streaming Terminal Chat (TUI).
+"""JaegerAI backend operator commands.
 
 Talks directly to the standalone modular Gateway (`http://127.0.0.1:33418`) over
 HTTP + SSE with zero external daemon dependencies and <100ms startup.
@@ -11,10 +11,7 @@ import json
 import os
 import subprocess
 import sys
-import time
-import urllib.error
 import urllib.request
-import webbrowser
 from pathlib import Path
 from typing import Any
 
@@ -35,61 +32,6 @@ def _gateway_url() -> str:
     host = os.environ.get("JAEGER_GATEWAY_HOST") or "127.0.0.1"
     port = os.environ.get("JAEGER_GATEWAY_PORT") or "33418"
     return f"http://{host}:{port}"
-
-
-def _webui_url() -> str:
-    if _has_studio():
-        return f"http://127.0.0.1:{int(os.environ.get('JAEGER_NEXUS_PORT') or 8798)}"
-    host = os.environ.get("JAEGER_GATEWAY_HOST") or "127.0.0.1"
-    port = os.environ.get("JAEGER_WEBUI_PORT") or "8790"
-    return f"http://{host}:{port}"
-
-
-def _open_webui() -> int:
-    url = _webui_url()
-    if _has_studio():
-        def ready() -> bool:
-            try:
-                with urllib.request.urlopen(url + "/ui/config", timeout=1) as response:
-                    return json.load(response).get("product") == "jaeger-ai"
-            except (OSError, ValueError, AttributeError):
-                return False
-
-        if not ready():
-            log = Path.home() / ".cache/jaeger/nexus-ui/launcher.log"
-            log.parent.mkdir(parents=True, exist_ok=True)
-            with log.open("ab") as output:
-                proc = subprocess.Popen(
-                    [sys.executable, "-B", "-c",
-                     "import sys; from jaeger_ai.interfaces.studio.launcher import launch; raise SystemExit(launch(sys.argv[1:]))",
-                     "--gateway", _gateway_url(), "--port", url.rsplit(":", 1)[1],
-                     *([] if sys.platform == 'darwin' else ['--browser'])],
-                    cwd=REPO_ROOT, stdin=subprocess.DEVNULL, stdout=output, stderr=output,
-                    start_new_session=True,
-                )
-            for _ in range(600):
-                if ready():
-                    break
-                if proc.poll() is not None:
-                    print(f"Nexus could not start. See {log}", file=sys.stderr)
-                    return 1
-                time.sleep(.5)
-            else:
-                print(f"Nexus is still starting. See {log}", file=sys.stderr)
-                return 1
-            if sys.platform != "darwin":
-                webbrowser.open(url)
-            print(f"Started Jaeger AI ({url})")
-            return 0
-    webbrowser.open(url)
-    print(f"Opened {url}")
-    return 0
-
-
-def _has_studio() -> bool:
-    package = Path(__file__).resolve().parent
-    return ((package / 'interfaces/studio/web/package.json').is_file()
-            or (package / 'assets/studio-ui/dist/index.html').is_file())
 
 
 def _api_json(method: str, path: str, body: dict[str, Any] | None = None, *, timeout: float = 10.0) -> dict[str, Any]:
@@ -123,7 +65,6 @@ def _print_status() -> int:
     print(f"  Mind Loop:  mode={cog.get('mode', 'observing')} emotion={cog.get('emotion', 'calm')} ticks={cog.get('tick_count', 0)}")
     print(f"  Droid Mode: Gimbal={gimbal} · Mics={len(droid.get('microphones') or [])} · Speakers={len(droid.get('speakers') or [])}")
     print(f"  Minecraft:  paused={mc.get('paused', True)} · goal={mc.get('active_goal', '')}")
-    print(f"  Studio UI:  {_webui_url()}")
     return 0
 
 
@@ -199,122 +140,6 @@ def _stream_turn(session_id: str, prompt: str) -> int:
     except KeyboardInterrupt:
         print(f"\n{_DIM}[interrupted]{_RESET}")
         return 130
-    return 0
-
-
-def _interactive_chat() -> int:
-    try:
-        health = _api_json("GET", "/health")
-        ident = _api_json("GET", "/v1/identity").get("identity") or {}
-    except Exception:  # noqa: BLE001
-        print(f"{_RED}Jaeger Gateway is not running on {_gateway_url()}.{_RESET}")
-        print(f"Start it first with: {_BOLD}./jaeger start{_RESET}")
-        return 1
-
-    ai_name = ident.get("ai_name") or "Jaeger"
-    sess = _api_json("POST", "/v1/sessions", {"title": "Terminal Chat"})["session"]
-    sid = sess["session_id"]
-
-    print(f"{_BOLD}{_CYAN}━━━ {ai_name} Terminal Chat ━━━{_RESET}")
-    print(f"{_DIM}Model: {health.get('model')} · Session: {sid} · Studio UI: {_webui_url()}{_RESET}")
-    print(f"{_DIM}Commands: /status  /model  /briefing  /context  /tools  /skills  /cron  /search  /droid  /goals  /clear  /help  /quit{_RESET}\n")
-
-    while True:
-        try:
-            user_text = input(f"{_BOLD}you>{_RESET} ").strip()
-        except (EOFError, KeyboardInterrupt):
-            print()
-            return 0
-        if not user_text:
-            continue
-        if user_text in ("/quit", "/exit", "exit", "quit"):
-            return 0
-        if user_text == "/help":
-            print(
-                "Slash commands: /status, /model [id|routing ...], /briefing, /context, /tools [q], /skills, "
-                "/cron, /search <q>, /droid, /identity, /goals, /clear, /open, /quit"
-            )
-            continue
-        if user_text == "/status":
-            _print_status()
-            continue
-        if user_text == "/briefing":
-            _cmd_briefing()
-            continue
-        if user_text == "/model" or user_text.startswith("/model "):
-            target = user_text[6:].strip()
-            _cmd_model(target.split() if target else [])
-            continue
-        if user_text == "/context":
-            _print_context()
-            continue
-        if user_text == "/tools" or user_text.startswith("/tools "):
-            q = user_text[6:].strip()
-            _cmd_tools([q] if q else [])
-            continue
-        if user_text == "/skills":
-            _cmd_skills([])
-            continue
-        if user_text == "/cron":
-            _cmd_cron(["list"])
-            continue
-        if user_text.startswith("/search "):
-            q = user_text[8:].strip()
-            if q:
-                import urllib.parse
-                hits = _api_json("GET", f"/v1/chat/search?{urllib.parse.urlencode({'q': q, 'limit': 8})}").get("results") or []
-                if not hits:
-                    print(f"{_DIM}No matching past messages.{_RESET}")
-                for h in hits:
-                    print(f"  [{h['session_title']} #{h['id']}] ({h['role']}) {h['excerpt']}")
-            continue
-        if user_text == "/droid":
-            d = _api_json("GET", "/v1/droid/devices?refresh=1").get("devices") or {}
-            print(json.dumps({"gimbal": d.get("gimbal_camera"), "mics": [m["name"] for m in d.get("microphones") or []], "speakers": [s["name"] for s in d.get("speakers") or []]}, indent=2))
-            continue
-        if user_text == "/identity":
-            print(json.dumps(_api_json("GET", "/v1/identity").get("identity") or {}, indent=2))
-            continue
-        if user_text == "/goals":
-            goals = _api_json("GET", "/v1/memory/goals").get("goals") or []
-            if not goals:
-                print(f"{_DIM}No persistent goals yet.{_RESET}")
-            for g in goals:
-                print(f"  [{g['domain']}] P{g['priority']} {g['title']} ({g['status']})")
-            continue
-        if user_text == "/open":
-            _open_webui()
-            continue
-        if user_text == "/clear":
-            sess = _api_json("POST", "/v1/sessions", {"title": "Terminal Chat"})["session"]
-            sid = sess["session_id"]
-            print(f"{_DIM}Started fresh session: {sid}{_RESET}")
-            continue
-        if user_text in ("/reset", "/reset chat"):
-            res = _api_json("POST", f"/v1/sessions/{sid}/reset", {"reason": "tui_reset"})
-            print(f"{_GREEN}Chat context reset{_RESET} ({res.get('archived_messages_preserved', 0)} messages preserved, memory intact)")
-            continue
-        if user_text in ("/health", "/health repair"):
-            _cmd_health(["--repair"] if user_text == "/health repair" else [])
-            continue
-
-        print(f"{_CYAN}{ai_name}>{_RESET} ", end="", flush=True)
-        _stream_turn(sid, user_text)
-        print()
-
-
-def _print_context() -> int:
-    health = _api_json("GET", "/health")
-    res = _api_json("GET", "/v1/system/resources").get("resources") or {}
-    facts = _api_json("GET", "/v1/memory/facts").get("facts") or []
-    skills = _api_json("GET", "/v1/skills").get("skills") or []
-    print(f"{_BOLD}{_CYAN}Jaeger Context & Budget{_RESET}")
-    print(f"  Model:        {health.get('model')}")
-    print(f"  Active tools: {health.get('tools_count')}")
-    print(f"  Saved facts:  {len(facts)}")
-    print(f"  Skills found: {len(skills)}")
-    print(f"  Host memory:  {res.get('host_available_gb', '?')}/{res.get('host_total_gb', 32)} GB free")
-    print(f"  Browser:      {(health.get('browser') or {}).get('mode', 'unknown')}")
     return 0
 
 
@@ -821,36 +646,14 @@ def _cmd_reset(args: list[str]) -> int:
     return 0 if out["ok"] else 1
 
 
-def _open_desktop_app() -> int:
-    configured = os.environ.get("JAEGER_APP_PATH")
-    candidates = ([Path(configured).expanduser()] if configured else [
-        Path.home() / "Applications/Jaeger AI.app",
-        Path("/Applications/Jaeger AI.app"),
-        Path("/Applications/JaegerAI.app"),
-    ])
-    app_path = next((path for path in candidates if path.exists()), candidates[0])
-    if not app_path.exists():
-        print(f"{_RED}JaegerAI app not found at {app_path}{_RESET}", file=sys.stderr)
-        return 1
-    if sys.platform == "darwin":
-        rc = subprocess.call(["open", str(app_path)])
-    else:
-        rc = 0 if webbrowser.open(app_path.as_uri()) else 1
-    if rc == 0:
-        print(f"Opened {app_path}")
-    return rc
-
-
 def _print_help() -> None:
     print(
         f"""{_BOLD}JaegerAI Operator CLI{_RESET}
 
 Usage:
-  ./jaeger                          Interactive streaming terminal chat (TUI)
-  ./jaeger chat                     Interactive streaming terminal chat (TUI)
   ./jaeger ask "<prompt>"           Run a single prompt against the live Gateway
-  ./jaeger start                    Start standalone Gateway (:33418) + 5-Tab Studio WebUI (:8790)
-  jaeger core                       Start browser-first Jaeger Core on this computer
+  ./jaeger start                    Start the standalone Gateway API
+  jaeger core                       Start the portable Jaeger Core API
   ./jaeger stop [svc...] [--json]   Stop Gateway (or specified stack services) cleanly
   ./jaeger restart [svc...] [--json] Restart Gateway (or specified stack services) cleanly
   ./jaeger reset [--chat|--gateway|--all] Reset chat context (memory preserved) and/or restart Gateway
@@ -871,11 +674,9 @@ Usage:
   ./jaeger autonomy [status|on|off|step|log] Control & audit Jaeger's persistent self-actions
   ./jaeger droid [status|doctor|estop|arm|sim] Manage Droid OS safety, devices, power & simulation
   ./jaeger minecraft [status|connect|...]    Inspect or connect Jaeger's live Mineflayer Minecraft body
-  ./jaeger doctor [--json]          Verify all modular packages, binaries, WebUI & Gateway
+  ./jaeger doctor [--json]          Verify all modular packages, binaries & Gateway
   ./jaeger setup [flags]            Run one-command reproducible setup (scripts/setup.sh)
-  ./jaeger verify [all|evals|backend|frontend|full] Run verification, consistency evals & jaeger-devtools gates
-  ./jaeger open                     Open the Jaeger WebUI in the default browser ({_webui_url()})
-  ./jaeger app                      Open the installed Jaeger AI macOS desktop & menubar app
+  ./jaeger verify [all|evals|backend|full] Run verification, consistency evals & jaeger-devtools gates
 """
     )
 
@@ -1022,14 +823,15 @@ def _cmd_soak(rest: list[str]) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
-    cmd = args[0] if args else "chat"
+    cmd = args[0] if args else "help"
     rest = args[1:]
 
     if cmd in ("-h", "--help", "help"):
         _print_help()
         return 0
-    if cmd == "chat":
-        return _interactive_chat()
+    if cmd in {"chat", "open", "app"}:
+        print("Frontend clients are archived in JenkinsRobotics/UI-Playground (archived-jaegerai-frontend).", file=sys.stderr)
+        return 2
     if cmd == "ask":
         prompt = " ".join(rest).strip()
         if not prompt:
@@ -1040,11 +842,8 @@ def main(argv: list[str] | None = None) -> int:
     if cmd in ("start", "core"):
         from jaeger_gateway import serve_modular_gateway
 
-        bundled_ui = Path(__file__).resolve().parent / "assets" / "shared-ui"
-        has_bundle = (bundled_ui / "index.html").is_file()
         asyncio.run(serve_modular_gateway(
             portable_core=cmd == "core" or sys.platform == "win32",
-            static_ui_dir=bundled_ui if has_bundle else None,
         ))
         return 0
     if cmd == "stack":
@@ -1065,8 +864,6 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_health(rest)
     if cmd == "soak":
         return _cmd_soak(rest)
-    if cmd == "app":
-        return _open_desktop_app()
     if cmd == "status":
         return _print_status()
     if cmd == "config":
@@ -1101,8 +898,6 @@ def main(argv: list[str] | None = None) -> int:
         return subprocess.call(["bash", str(REPO_ROOT / "scripts/setup.sh"), *rest])
     if cmd == "verify":
         return subprocess.call(["bash", str(REPO_ROOT / "scripts/verify.sh"), *(rest or ["all"])])
-    if cmd == "open":
-        return _open_webui()
 
     print(f"Unknown command: {cmd!r}", file=sys.stderr)
     _print_help()

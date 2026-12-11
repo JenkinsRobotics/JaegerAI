@@ -2,77 +2,15 @@
 
 from __future__ import annotations
 
-import os
-import subprocess
-import sys
 import time
-from pathlib import Path
+
 from typing import Any
 
 from .nexus_deck_service import audio_output_snapshot, autonomy_and_approvals_snapshot
 
 
 def schedule_app_restart(*, reason: str = "estop") -> dict[str, Any]:
-    if os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("JAEGER_DISABLE_APP_RESTART") == "1":
-        return {"scheduled": False, "reason": "test_environment"}
-    app_bundle = next((p for p in (Path.home() / "Applications/Jaeger AI.app", Path("/Applications/Jaeger AI.app")) if p.is_dir()), None)
-    app_str = str(app_bundle) if app_bundle is not None else ""
-    repo_root = str(Path(__file__).resolve().parents[4])
-    helper_code = (
-        "import os, signal, socket, subprocess, sys, time\n"
-        f"app = {app_str!r}\n"
-        f"repo = {repo_root!r}\n"
-        "my_pid = os.getpid()\n"
-        "time.sleep(0.35)\n"
-        "def port_open(p):\n"
-        "    try:\n"
-        "        with socket.create_connection(('127.0.0.1', p), timeout=0.25):\n"
-        "            return True\n"
-        "    except OSError:\n"
-        "        return False\n"
-        "def find_pids():\n"
-        "    out = subprocess.run(['ps', '-ax', '-o', 'pid=,command='], capture_output=True, text=True).stdout\n"
-        "    needles = ('Jaeger AI.app/Contents/MacOS/Jaeger AI', 'jaeger_ai.interfaces.studio', 'jaeger_ai.interfaces.nexus', 'jaeger_ai.core.gateway.server', 'jaeger_ai/interfaces/nexus/voice_worker.py')\n"
-        "    pids = []\n"
-        "    for line in out.splitlines():\n"
-        "        parts = line.strip().split(None, 1)\n"
-        "        if len(parts) != 2:\n"
-        "            continue\n"
-        "        try:\n"
-        "            pid = int(parts[0])\n"
-        "        except ValueError:\n"
-        "            continue\n"
-        "        if pid == my_pid:\n"
-        "            continue\n"
-        "        if any(n in parts[1] for n in needles):\n"
-        "            pids.append(pid)\n"
-        "    return pids\n"
-        "if app:\n"
-        "    subprocess.run(['/usr/bin/osascript', '-e', 'tell application \"Jaeger AI\" to quit'], capture_output=True, timeout=3)\n"
-        "for pid in find_pids():\n"
-        "    try: os.kill(pid, signal.SIGTERM)\n"
-        "    except OSError: pass\n"
-        "deadline = time.monotonic() + 5.0\n"
-        "while time.monotonic() < deadline:\n"
-        "    if not any(port_open(p) for p in (33418, 8798, 8799)) and not find_pids(): break\n"
-        "    time.sleep(0.2)\n"
-        "for pid in find_pids():\n"
-        "    try: os.kill(pid, signal.SIGKILL)\n"
-        "    except OSError: pass\n"
-        "time.sleep(0.6)\n"
-        "if app and os.path.isdir(app):\n"
-        "    subprocess.Popen(['/usr/bin/open', '-n', '-a', app], start_new_session=True, close_fds=True)\n"
-        "else:\n"
-        "    subprocess.Popen([sys.executable, '-B', '-m', 'jaeger_ai.interfaces.nexus'], cwd=repo, start_new_session=True, close_fds=True)\n"
-    )
-    try:
-        subprocess.Popen(
-            [sys.executable, "-B", "-c", helper_code], start_new_session=True, close_fds=True,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
-        )
-        return {"scheduled": True, "reason": reason, "target": app_str or "module"}
-    except OSError as exc:
-        return {"scheduled": False, "reason": reason, "error": str(exc)}
+    return {"scheduled": False, "reason": reason, "error": "The desktop client is managed separately."}
 
 
 def _wake_ritual(screen: Any, act: str, params: dict[str, Any]) -> dict[str, Any]:

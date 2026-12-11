@@ -1,4 +1,4 @@
-"""Build the browser-first portable release without modifying a checkout."""
+"""Build the portable JaegerAI backend without modifying a checkout."""
 
 from __future__ import annotations
 
@@ -50,34 +50,6 @@ def build(output: Path) -> Path:
         scratch = Path(temp)
         stage = scratch / "source"
         stage_tracked_sources(REPO, stage)
-        foundation = stage / "jaeger_ai/interfaces/studio/web"
-        inventory = json.loads((foundation / "upstream.json").read_text())["files"]
-        missing = [name for name in inventory if not (foundation / name).is_file()]
-        if missing:
-            raise RuntimeError(f"Incomplete Agent foundation source: {missing}")
-        subprocess.run([
-            sys.executable, "-B", str(stage / "jaeger_ai/interfaces/ui/scripts/build-external.py"),
-            "--output-root", str(scratch / "ui"),
-        ], check=True)
-        ui_dist = scratch / "ui/dist"
-        if not (ui_dist / "index.html").is_file() or not any((ui_dist / "assets").glob("*.js")):
-            raise ValueError("A built WebUI with index.html and JavaScript assets is required.")
-
-        shutil.copytree(ui_dist, stage / "jaeger_ai/assets/shared-ui")
-
-        # Ship the complete new shell and both Gateway feature documents, not
-        # just the previous browser UI. Builds remain in this temporary stage.
-        studio_build = scratch / "studio"
-        subprocess.run([
-            sys.executable, "-B", "-c",
-            "from jaeger_ai.interfaces.studio.build import build; build()",
-        ], cwd=stage, env={**os.environ, "PYTHONPATH": str(stage),
-                          "JAEGER_STUDIO_CACHE": str(studio_build)}, check=True)
-        for name in ("dist", "features", "live"):
-            if not (studio_build / name / "index.html").is_file():
-                raise RuntimeError(f"Missing Studio document: {name}")
-        shutil.copytree(studio_build, stage / "jaeger_ai/assets/studio-ui")
-
         # The portable distribution includes the pure-Python Gateway modules,
         # not the native Kokoro/Whisper engines or the macOS application.
         projects = [stage]
@@ -95,15 +67,9 @@ def build(output: Path) -> Path:
         if len(artifacts) != len(projects) or any(not p.name.endswith("-none-any.whl") for p in artifacts):
             raise RuntimeError("Expected one platform-independent wheel per Core project.")
         with ZipFile(root_wheel) as wheel:
-            paths = wheel.namelist()
-            prefix = "jaeger_ai/assets/shared-ui/"
-            if prefix + "index.html" not in paths or not any(
-                f.startswith(prefix + "assets/") and f.endswith(".js") for f in paths
-            ):
-                raise RuntimeError("Core wheel is missing its WebUI.")
-            for name in ("dist", "features", "live"):
-                if f"jaeger_ai/assets/studio-ui/{name}/index.html" not in paths:
-                    raise RuntimeError(f"Release wheel is missing Studio {name}")
+            if any(path.startswith(("jaeger_ai/interfaces/", "jaeger_ai/assets/shared-ui/",
+                                    "jaeger_ai/assets/jaeger-ui/")) for path in wheel.namelist()):
+                raise RuntimeError("The backend wheel must not include a frontend.")
 
         version = re.fullmatch(r"jaeger_ai-(.+)-py3-none-any\.whl", root_wheel.name)
         if version is None:

@@ -3,7 +3,7 @@
 
 Creates the external virtual environment outside the repo (~/.jaeger/venv or
 ~/.jaeger/core-venv), installs selected standalone packages in editable mode,
-seeds starter skills, optionally builds the external WebUI bundle, and runs
+seeds starter skills and runs
 `scripts/doctor.py`.
 
 Usage:
@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import shutil
 import subprocess
 import sys
 import venv
@@ -102,11 +101,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.profile == "core":
         venv_dir = args.venv or (Path(env_venv) if env_venv else Path.home() / ".jaeger" / "core-venv")
         state_dir = Path(env_state) if env_state else Path.home() / ".jaeger" / "core"
-        ui_output = state_dir / "ui"
     else:
         venv_dir = args.venv or (Path(env_venv) if env_venv else Path.home() / ".jaeger" / "venv")
         state_dir = Path(env_state) if env_state else Path.home() / ".jaeger"
-        ui_output = Path.home() / ".cache" / "jaeger" / "ui-rebuild-mainscreen"
 
     venv_dir = venv_dir.expanduser().resolve()
     state_dir = state_dir.expanduser().resolve()
@@ -164,28 +161,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     subprocess.run([str(py_bin), "-B", "-c", seed_code], check=True, env=env)
 
-    ui_src = REPO_ROOT / "jaeger_ai" / "interfaces" / "ui"
-    if not args.skip_ui and ui_src.is_dir():
-        npm_bin = shutil.which("npm")
-        if npm_bin:
-            print("[jaeger-setup] Building Studio React 19 UI externally...")
-            if not (ui_src / "node_modules").is_dir():
-                subprocess.run([npm_bin, "ci"], cwd=str(ui_src), check=True, env=env)
-            ui_env = {**env, "JAEGER_UI_DEPENDENCIES": str(ui_src)}
-            subprocess.run(
-                [str(py_bin), "-B", str(ui_src / "scripts" / "build-external.py"), "--output-root", str(ui_output)],
-                check=True,
-                env=ui_env,
-            )
-        else:
-            print("[jaeger-setup] npm not found on PATH; skipping UI build (pass --skip-ui to silence).")
-
     print("[jaeger-setup] Running jaeger doctor...")
-    doc_env = {**env, "JAEGER_UI_DIR": str(ui_output / "dist")}
-    subprocess.run([str(py_bin), "-B", str(REPO_ROOT / "scripts" / "doctor.py")], check=False, env=doc_env)
+    subprocess.run([str(py_bin), "-B", str(REPO_ROOT / "scripts" / "doctor.py")], check=False, env=env)
 
     launcher = ".\\jaeger.cmd" if sys.platform == "win32" else "./jaeger"
-    print(f"[jaeger-setup] Done! Run: {launcher} doctor  |  {launcher} start  |  {launcher} open")
+    print(f"[jaeger-setup] Done! Run: {launcher} doctor  |  {launcher} start")
     return 0
 
 

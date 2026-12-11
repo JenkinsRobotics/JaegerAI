@@ -6,7 +6,6 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PROFILE="full"
-SKIP_UI=0
 DRY_RUN=0
 VENV_DIR="${JAEGER_VENV:-}"
 
@@ -21,7 +20,6 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     --skip-ui)
-      SKIP_UI=1
       shift
       ;;
     --dry-run)
@@ -103,11 +101,9 @@ esac
 if [[ "${PROFILE}" == "core" ]]; then
   VENV_DIR="${VENV_DIR:-${HOME}/.jaeger/core-venv}"
   STATE_DIR="${JAEGER_STATE_DIR:-${HOME}/.jaeger/core}"
-  UI_OUTPUT="${STATE_DIR}/ui"
 else
   VENV_DIR="${VENV_DIR:-${HOME}/.jaeger/venv}"
   STATE_DIR="${JAEGER_STATE_DIR:-${HOME}/.jaeger}"
-  UI_OUTPUT="${HOME}/.cache/jaeger/ui-rebuild-mainscreen"
 fi
 
 echo "[jaeger-setup] Repo:    ${REPO_ROOT}"
@@ -260,27 +256,14 @@ if [[ "${PROFILE}" == "droid" || "${PROFILE}" == "full" ]]; then
   provision_droid_ptz || echo "[jaeger-setup] droid-ptz provisioning skipped (best-effort, non-fatal)."
 fi
 
-if [[ "${SKIP_UI}" -eq 0 && -d "${REPO_ROOT}/jaeger_ai/interfaces/ui" ]]; then
-  echo "[jaeger-setup] Building 5-Tab Studio React 19 UI..."
-  (
-    cd "${REPO_ROOT}/jaeger_ai/interfaces/ui"
-    if [[ ! -d node_modules ]]; then
-      npm ci
-    fi
-  )
-  JAEGER_UI_DEPENDENCIES="${REPO_ROOT}/jaeger_ai/interfaces/ui" \
-    "${PY}" -B "${REPO_ROOT}/jaeger_ai/interfaces/ui/scripts/build-external.py" --output-root "${UI_OUTPUT}"
-fi
-
 echo "[jaeger-setup] Running jaeger doctor..."
-JAEGER_UI_DIR="${UI_OUTPUT}/dist" "${PY}" -B "${REPO_ROOT}/scripts/doctor.py"
+"${PY}" -B "${REPO_ROOT}/scripts/doctor.py"
 echo "[jaeger-setup] Done! First-run commands:"
 if [[ "${PROFILE}" == "core" ]]; then
-  echo "  ./jaeger core                  # Boot browser-first Core on http://127.0.0.1:8790"
+  echo "  ./jaeger core                  # Boot portable Core Gateway"
 else
-  echo "  ./jaeger start                 # Boot Gateway (:33418) + Studio WebUI (:8790)"
+  echo "  ./jaeger start                 # Boot Gateway (:33418)"
 fi
 echo "  ./jaeger onboard               # 30-second Day-1 setup (name, hybrid models & first goal)"
-echo "  ./jaeger open                  # Open Studio WebUI in your browser"
 echo "  ./jaeger model routing         # Configure cloud + local hybrid model tiers"
 echo "  ./jaeger channels setup        # Optional: connect Telegram, Discord, Slack, or iMessage"

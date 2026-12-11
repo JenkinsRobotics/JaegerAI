@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import socket
 import subprocess
 import sys
@@ -82,16 +81,8 @@ def check(bundle: Path, python: Path | None = None) -> None:
             )
             python = work / "venv" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
         subprocess.run([str(python), "-I", "-B", "-c", """
-from jaeger_ai.interfaces.studio.build import build, OUTPUT, BUNDLED
-from jaeger_ai.cli import _has_studio
-build()
-assert OUTPUT == BUNDLED, 'An installed release must use its bundled UI'
-assert _has_studio(), 'The new shell is not discoverable from the installed CLI'
-assert all((OUTPUT / part / 'index.html').is_file() for part in ('dist', 'features', 'live'))
-from pathlib import Path
-from jaeger_ai.interfaces import studio
-assert (Path(studio.__file__).parent / 'requirements.txt').is_file()
-assert (Path(studio.__file__).parent / 'avatars/pill_bot/avatar.yaml').is_file()
+from importlib.util import find_spec
+assert find_spec('jaeger_ai.interfaces') is None, 'The backend wheel includes a frontend'
 """], cwd=work, check=True)
         workspace = work / "workspace"
         workspace.mkdir()
@@ -105,7 +96,6 @@ assert (Path(studio.__file__).parent / 'avatars/pill_bot/avatar.yaml').is_file()
                 "JAEGER_STATE_DIR": str(work / "state"),
                 "JAEGER_WORKSPACE": str(workspace),
                 "JAEGER_GATEWAY_HOST": "127.0.0.1",
-                "JAEGER_WEBUI_HOST": "127.0.0.1",
                 "JAEGER_GATEWAY_OLLAMA_MODEL": "portable-test",
                 "OLLAMA_HOST": f"http://127.0.0.1:{fixture.server_port}",
                 "JAEGER_ELEVATED": "1",  # Core must not inherit the full profile's authority.
@@ -115,12 +105,9 @@ assert (Path(studio.__file__).parent / 'avatars/pill_bot/avatar.yaml').is_file()
 
             @contextmanager
             def boot():
-                api_port, ui_port = free_port(), free_port()
-                while ui_port == api_port:
-                    ui_port = free_port()
-                url = f"http://127.0.0.1:{ui_port}"
+                api_port = free_port()
+                url = f"http://127.0.0.1:{api_port}"
                 env["JAEGER_GATEWAY_PORT"] = str(api_port)
-                env["JAEGER_WEBUI_PORT"] = str(ui_port)
                 log_path = work / "gateway.log"
                 with log_path.open("w", encoding="utf-8") as log:
                     proc = subprocess.Popen(
@@ -160,9 +147,6 @@ assert (Path(studio.__file__).parent / 'avatars/pill_bot/avatar.yaml').is_file()
 
             try:
                 with boot() as url:
-                    index = request(url + "/").decode()
-                    script = re.search(r'src="(/assets/[^"]+\.js)"', index)
-                    assert script and len(request(url + script[1])) > 1024
                     profile = json.loads(request(url + "/v1/identity"))["identity"]
                     assert profile["owner_name"] == "Owner"
                     assert profile["channels"] == profile["objectives"] == []
@@ -180,7 +164,7 @@ assert (Path(studio.__file__).parent / 'avatars/pill_bot/avatar.yaml').is_file()
             finally:
                 fixture.shutdown()
                 thread.join(timeout=2)
-    print("Core installed and served its WebUI, ran a workspace tool, and replayed chat after restart.")
+    print("Core installed and served its Gateway API, ran a workspace tool, and replayed chat after restart.")
 
 
 if __name__ == "__main__":

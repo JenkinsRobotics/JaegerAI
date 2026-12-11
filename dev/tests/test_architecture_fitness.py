@@ -43,7 +43,6 @@ ENFORCED_MODULAR_FILES = (
     "packages/jaeger-gateway/src/jaeger_gateway/server.py",
     "packages/jaeger-gateway/src/jaeger_gateway/store.py",
     "packages/jaeger-gateway/src/jaeger_gateway/platform_tools.py",
-    "jaeger_ai/interfaces/nexus/serve.py",
     # M4.1 Store & Tool modules
     "packages/jaeger-gateway/src/jaeger_gateway/store_db.py",
     "packages/jaeger-gateway/src/jaeger_gateway/session_repo.py",

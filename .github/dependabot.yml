@@ -28,39 +28,6 @@ updates:
           - "minor"
           - "patch"
 
-  # Frontend dependencies (UI)
-  - package-ecosystem: "npm"
-    directory: "/jaeger_ai/interfaces/ui"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 5
-    ignore:
-      - dependency-name: "*"
-        update-types:
-          - "version-update:semver-major"
-    groups:
-      dev-dependencies:
-        dependency-type: "development"
-        update-types:
-          - "minor"
-          - "patch"
-      production-dependencies:
-        dependency-type: "production"
-        update-types:
-          - "minor"
-          - "patch"
-
-  # IDE Extension dependencies
-  - package-ecosystem: "npm"
-    directory: "/jaeger_ai/interfaces/ide"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 5
-    ignore:
-      - dependency-name: "*"
-        update-types:
-          - "version-update:semver-major"
-
   # GitHub Actions
   - package-ecosystem: "github-actions"
     directory: "/"

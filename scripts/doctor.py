@@ -100,8 +100,6 @@ def run_doctor(*, json_output: bool = False) -> int:
     gateway_live = bool(gw["ok"] or res["ok"])
     live_state_dir = str((diag.get("data") or {}).get("state_dir") or "") if diag["ok"] else ""
     temp_state_warning = bool(live_state_dir and ("/var/folders/" in live_state_dir or live_state_dir.startswith(("/tmp", "/private/tmp"))))
-    default_ui = Path.home() / ".cache" / "jaeger" / "ui-rebuild-mainscreen" / "dist"
-    ui_dist = Path(os.environ.get("JAEGER_UI_DIR") or default_ui).expanduser() / "index.html"
 
     report = {
         "ok": len(missing_core) == 0,
@@ -109,7 +107,6 @@ def run_doctor(*, json_output: bool = False) -> int:
         "missing_core_packages": missing_core,
         "optional_packages_installed": installed_optional,
         "tools": tools,
-        "ui_bundle_built": ui_dist.is_file(),
         "gateway_live": gateway_live,
         "gateway_state_dir": live_state_dir,
         "gateway_temp_state_warning": temp_state_warning,
@@ -127,7 +124,6 @@ def run_doctor(*, json_output: bool = False) -> int:
             f"Binaries: node={tools['node']} ffmpeg={tools['ffmpeg']} yt-dlp={tools['yt_dlp']} "
             f"whisper={tools['whisper_cli']} ollama={tools['ollama_cli']}"
         )
-        print(f"WebUI:    {'Built' if report['ui_bundle_built'] else 'Not built yet'}")
         if gateway_live:
             r = report["resources"]
             ram_str = (

@@ -998,8 +998,9 @@ def test_runtime_droid_act_wake_sleep_camera_off_estop_and_env_auth(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("external_ui", [False, True])
 async def test_serve_modular_gateway_splits_webui_host_and_private_policy(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, external_ui: bool
 ) -> None:
     import asyncio
 
@@ -1037,15 +1038,26 @@ async def test_serve_modular_gateway_splits_webui_host_and_private_policy(
     monkeypatch.setattr(gw_runtime.ModularGatewayRuntime, "build_app", _spy_build_app)
     monkeypatch.setattr(gw_runtime.asyncio, "Event", _ImmediateEvent)
 
+    ui_dir = tmp_path / "external-ui" if external_ui else None
+    if ui_dir is not None:
+        ui_dir.mkdir()
+        (ui_dir / "index.html").write_text("<title>External client</title>", encoding="utf-8")
+
     await gw_runtime.serve_modular_gateway(
         port=43418,
         webui_port=48790,
         state_dir=tmp_path / "state",
         workspace=tmp_path,
+        static_ui_dir=ui_dir,
     )
 
-    assert started_sites == [("127.0.0.1", 43418, True), ("0.0.0.0", 48790, True)]
-    assert captured_auths == [(False, False), (True, True)]
+    expected_sites = [("127.0.0.1", 43418, True)]
+    expected_auths = [(False, False)]
+    if external_ui:
+        expected_sites.append(("0.0.0.0", 48790, True))
+        expected_auths.append((True, True))
+    assert started_sites == expected_sites
+    assert captured_auths == expected_auths
 
 
 @pytest.mark.asyncio

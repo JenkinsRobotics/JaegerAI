@@ -91,9 +91,13 @@ def main():
         end = original.index('    client.on("Page.screencastFrame"', start)
         screencast.write_text(original[:start] + original[end:])
         run("npm", "run", "build", "--workspace", "api", cwd=steel, env=env)
-        ui = repo / "jaeger_ai/interfaces/ui"
-        # The canonical UI lockfile pins Playwright and its Chromium revision.
-        playwright = ui / "node_modules/playwright-core"
+        tooling = stage / "browser-tooling"
+        tooling.mkdir()
+        for manifest_name in ("package.json", "package-lock.json"):
+            shutil.copy2(Path(__file__).with_name(manifest_name), tooling / manifest_name)
+        run("npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund", cwd=tooling, env=env)
+        # The browser package pins Playwright and its Chromium revision.
+        playwright = tooling / "node_modules/playwright-core"
         browser_spec = next(x for x in json.loads((playwright / "browsers.json").read_text())["browsers"] if x["name"] == "chromium")
         cache = stage / "chromium-cache"
         run(str(bundle / "node/bin/node"), str(playwright / "cli.js"), "install", "chromium", "--no-shell", env={**env, "PLAYWRIGHT_BROWSERS_PATH": str(cache)})

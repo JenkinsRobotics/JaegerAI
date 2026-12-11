@@ -196,20 +196,6 @@ def test_room_people_scan_summary_for_multiple_people():
     assert "unrecognized person #2 on the right" in summary
 
 
-def test_voice_worker_catalog_and_voice_resolution():
-    from jaeger_ai.interfaces.nexus.voice_worker import ENGINE_CATALOG, _MultiEngineTTS
-
-    assert set(ENGINE_CATALOG.keys()) == {"chatterbox_turbo", "qwen3_tts", "dia", "kokoro"}
-    assert ENGINE_CATALOG["chatterbox_turbo"]["recommended"] is True
-    # Test cross-engine voice resolution without loading model weights
-    dummy = object.__new__(_MultiEngineTTS)
-    assert dummy._resolve_voice("qwen3_tts", "male") == "ryan"
-    assert dummy._resolve_voice("qwen3_tts", "female") == "serena"
-    assert dummy._resolve_voice("kokoro", "male") == "am_michael"
-    assert dummy._resolve_voice("kokoro", "af_heart") == "af_heart"
-    assert dummy._resolve_voice("chatterbox_turbo", "nonexistent") == "default"
-
-
 def test_person_overlay_object_detector_and_snapshot():
     np = pytest.importorskip("numpy")
     cv2 = pytest.importorskip("cv2")

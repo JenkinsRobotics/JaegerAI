@@ -4,7 +4,7 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export PYTHONDONTWRITEBYTECODE=1
 export PYTHONPYCACHEPREFIX="${HOME}/.cache/jaeger/pycache"
-STANDALONE_SRC_PATHS="${REPO_ROOT}/packages/jaeger-contracts/src:${REPO_ROOT}/packages/jaeger-models/src:${REPO_ROOT}/packages/jaeger-tools/src:${REPO_ROOT}/packages/jaeger-loop/src:${REPO_ROOT}/packages/jaeger-memory/src:${REPO_ROOT}/packages/jaeger-authority/src:${REPO_ROOT}/packages/jaeger-orchestration/src:${REPO_ROOT}/packages/jaeger-reliability/src:${REPO_ROOT}/packages/jaeger-events/src:${REPO_ROOT}/packages/jaeger-gateway/src:${REPO_ROOT}/packages/jaeger-mcp/src:${REPO_ROOT}/packages/jaeger-macos/src:${REPO_ROOT}/packages/jaeger-lsp/src:${REPO_ROOT}/packages/jaeger-checkpoints/src:${REPO_ROOT}/packages/jaeger-skills/src:${REPO_ROOT}/packages/jaeger-cognition/src:${REPO_ROOT}/packages/jaeger-avatar/src:${REPO_ROOT}/packages/jaeger-business/src:${REPO_ROOT}/packages/jaeger-youtube/src:${REPO_ROOT}/packages/jaeger-channels/src:${REPO_ROOT}/packages/jaeger-embodiment-minecraft/src:${REPO_ROOT}/packages/jaeger-hardware/src:${REPO_ROOT}/packages/jaeger-droid/src:${REPO_ROOT}/packages/jaeger-wake/src:${REPO_ROOT}/packages/jaeger-choreography/src:${REPO_ROOT}/packages/jaeger-satellite/src:${REPO_ROOT}/packages/jaeger-realtime/src:${REPO_ROOT}/packages/jaeger-vision/src:${REPO_ROOT}/packages/jaeger-evals/src:${REPO_ROOT}/packages/jaeger-protocols/src"
+STANDALONE_SRC_PATHS="${REPO_ROOT}/packages/jaeger-contracts/src:${REPO_ROOT}/packages/jaeger-models/src:${REPO_ROOT}/packages/jaeger-tools/src:${REPO_ROOT}/packages/jaeger-loop/src:${REPO_ROOT}/packages/jaeger-memory/src:${REPO_ROOT}/packages/jaeger-authority/src:${REPO_ROOT}/packages/jaeger-orchestration/src:${REPO_ROOT}/packages/jaeger-reliability/src:${REPO_ROOT}/packages/jaeger-events/src:${REPO_ROOT}/packages/jaeger-gateway/src:${REPO_ROOT}/packages/jaeger-acp/src:${REPO_ROOT}/packages/jaeger-rooms/src:${REPO_ROOT}/packages/jaeger-mcp/src:${REPO_ROOT}/packages/jaeger-macos/src:${REPO_ROOT}/packages/jaeger-lsp/src:${REPO_ROOT}/packages/jaeger-checkpoints/src:${REPO_ROOT}/packages/jaeger-skills/src:${REPO_ROOT}/packages/jaeger-cognition/src:${REPO_ROOT}/packages/jaeger-avatar/src:${REPO_ROOT}/packages/jaeger-business/src:${REPO_ROOT}/packages/jaeger-youtube/src:${REPO_ROOT}/packages/jaeger-channels/src:${REPO_ROOT}/packages/jaeger-embodiment-minecraft/src:${REPO_ROOT}/packages/jaeger-hardware/src:${REPO_ROOT}/packages/jaeger-droid/src:${REPO_ROOT}/packages/jaeger-wake/src:${REPO_ROOT}/packages/jaeger-choreography/src:${REPO_ROOT}/packages/jaeger-satellite/src:${REPO_ROOT}/packages/jaeger-realtime/src:${REPO_ROOT}/packages/jaeger-vision/src:${REPO_ROOT}/packages/jaeger-evals/src:${REPO_ROOT}/packages/jaeger-protocols/src"
 export PYTHONPATH="${STANDALONE_SRC_PATHS}:${REPO_ROOT}${PYTHONPATH:+:${PYTHONPATH}}"
 
 VENV_PY="${JAEGER_VENV:-${HOME}/.jaeger/venv}/bin/python"
@@ -44,6 +44,8 @@ run_backend() {
     packages/jaeger-reliability/tests \
     packages/jaeger-events/tests \
     packages/jaeger-gateway/tests \
+    packages/jaeger-acp/tests \
+    packages/jaeger-rooms/tests \
     packages/jaeger-mcp/tests \
     packages/jaeger-macos/tests \
     packages/jaeger-lsp/tests \
@@ -67,16 +69,6 @@ run_backend() {
     dev/tests
 }
 
-run_frontend() {
-  echo "=== [FRONTEND] Unified Studio SPA + Standalone @jaeger/ui-* Packages + Nexus Compat ==="
-  (cd "${REPO_ROOT}/jaeger_ai/interfaces/ui" && npm run typecheck && npm run check:theme && npm test)
-  JAEGER_UI_DEPENDENCIES="${REPO_ROOT}/jaeger_ai/interfaces/ui" \
-    "${VENV_PY}" -B "${REPO_ROOT}/jaeger_ai/interfaces/ui/scripts/build-external.py"
-  (cd "${REPO_ROOT}/jaeger_ai/interfaces/studio/web" && npm run typecheck && npm test && npm run build)
-  "${VENV_PY}" -B -c "from jaeger_ai.interfaces.studio.build import build; build()"
-  (cd "${REPO_ROOT}/jaeger_ai/interfaces/nexus/web" && ./node_modules/.bin/tsc --noEmit && npm test)
-}
-
 run_devtools() {
   echo "=== [DEVTOOLS] External jaeger-devtools Contract & Production QA Gates ==="
   if [[ ! -d "${DEVTOOLS_DIR}/scripts" ]]; then
@@ -94,9 +86,9 @@ run_devtools() {
 case "${TARGET}" in
   evals)    run_evals ;;
   backend)  run_backend ;;
-  frontend) run_frontend ;;
+  frontend) echo "Frontend verification moved to JenkinsRobotics/UI-Playground."; exit 2 ;;
   devtools) run_devtools ;;
-  all)      run_evals && run_backend && run_frontend ;;
-  full)     run_evals && run_backend && run_frontend && run_devtools ;;
+  all)      run_evals && run_backend ;;
+  full)     run_evals && run_backend && run_devtools ;;
   *)        echo "Usage: $0 [all|evals|backend|frontend|devtools|full|--evals|--full]"; exit 2 ;;
 esac

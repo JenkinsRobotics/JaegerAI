@@ -4,12 +4,6 @@
 members = ["packages/*"]
 exclude = [
     "packages/jaeger-browser",
-    "packages/jaeger-ui-protocol",
-    "packages/jaeger-ui-sdk",
-    "packages/jaeger-ui-kit",
-    "packages/jaeger-ui-avatar",
-    "packages/jaeger-ui-office",
-    "packages/jaeger-ui-features",
 ]
 
 [tool.uv.sources]
@@ -52,7 +46,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "jaeger-ai"
-description = "JaegerAI: Persistent, local-first modular AI platform (30 standalone backend + 6 React 19 UI packages)"
+description = "JaegerAI: Persistent, local-first modular AI backend"
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
 dynamic = ["version"]
@@ -70,11 +64,6 @@ jaeger = "jaeger_ai.cli:main"
 
 [tool.setuptools]
 include-package-data = false
-
-[tool.setuptools.package-data]
-jaeger_ai = ["assets/shared-ui/*", "assets/shared-ui/**/*", "assets/studio-ui/**/*",
-    "interfaces/studio/requirements.txt", "interfaces/studio/avatars/**/*",
-    "interfaces/studio/web/upstream.json", "interfaces/nexus/avatars/**/*", "interfaces/nexus/look.json"]
 
 [tool.setuptools.dynamic]
 version = { attr = "jaeger_ai.__version__" }

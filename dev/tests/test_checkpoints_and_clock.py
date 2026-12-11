@@ -2,7 +2,6 @@
 from __future__ import annotations
 from pathlib import Path
 
-from jaeger_ai.interfaces.nexus import gateway as nexus_gw
 from jaeger_gateway.checkpoints import build_heuristic_checkpoints, merge_ai_checkpoints
 from jaeger_gateway.store import GatewayStore
 
@@ -69,22 +68,6 @@ def test_store_checkpoints_persist_and_toggle_pin(tmp_path):
     )
     saved_ids = {c["message_id"] for c in saved["checkpoints"]}
     assert m1 in saved_ids and m2 in saved_ids
-
-
-def test_nexus_gateway_translates_avatar_hud_and_auto_pulses_clock_on_time_query():
-    evs = nexus_gw.translate("avatar.hud", {
-        "kind": "clock", "title": "LOCAL TIME", "value": "12:08", "unit": "AM", "detail": "Mon, Nov 30 · PST", "duration_ms": 5200
-    })
-    assert len(evs) == 1
-    assert evs[0]["event"] == "avatar_hud"
-    assert evs[0]["kind"] == "clock"
-    assert evs[0]["value"] == "12:08"
-
-    started = nexus_gw.translate("run.started", {"prompt": "What time is it?"})
-    hud_evs = [e for e in started if e.get("event") == "avatar_hud"]
-    assert len(hud_evs) == 1
-    assert hud_evs[0]["kind"] == "clock"
-    assert hud_evs[0]["value"]
 
 
 def test_kv_prefix_cache_stable_and_volatile_clock_at_tail(tmp_path: Path) -> None:

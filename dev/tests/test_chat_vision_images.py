@@ -152,12 +152,6 @@ async def test_submit_run_persists_images_to_disk_and_exposes_paths_for_retry(tm
                 assert len(meta_imgs) == 1
                 assert meta_imgs[0]["path"] == str(saved_path)
 
-                # Verify Nexus history formatter turns metadata.images into renderable /agent/upload/... thumbnails
-                from jaeger_ai.interfaces.nexus.gateway import Bridge
-
-                formatted = Bridge._format_rows(user_rows)
-                assert formatted[0]["pics"] == [f"/agent/upload/sess_persist/{saved_path.name}"]
-
                 # Now send a follow-up turn ("try again") with NO new images and verify the chat model sees the saved path!
                 resp2 = await client.post(
                     "/v1/sessions/sess_persist/runs",

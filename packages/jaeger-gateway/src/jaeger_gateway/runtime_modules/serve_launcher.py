@@ -330,7 +330,7 @@ async def run_serve_modular_gateway(
     static_ui_dir: Path | None = None,
     portable_core: bool = False,
 ) -> None:
-    """Boot the standalone modular Gateway API + WebApp listeners."""
+    """Boot the Gateway API. An explicitly supplied external UI is optional."""
     import jaeger_gateway.runtime as gw_runtime
 
     ModularGatewayRuntime = gw_runtime.ModularGatewayRuntime
@@ -341,8 +341,11 @@ async def run_serve_modular_gateway(
     gw_port = int(port or os.environ.get("JAEGER_GATEWAY_PORT") or "33418")
     ui_host = webui_host or os.environ.get("JAEGER_WEBUI_HOST") or gw_host
     ui_port = int(webui_port or os.environ.get("JAEGER_WEBUI_PORT") or "8790")
-    if portable_core and not all(GatewayAuthPolicy._is_loopback(h) for h in (gw_host, ui_host)):
-        raise ValueError("Jaeger Core must listen on loopback. Use a local browser.")
+    serve_external_ui = static_ui_dir is not None
+    if portable_core and (not GatewayAuthPolicy._is_loopback(gw_host) or (
+        serve_external_ui and not GatewayAuthPolicy._is_loopback(ui_host)
+    )):
+        raise ValueError("Jaeger Core must listen on loopback.")
     allow_lan_env = not portable_core and _env_truthy("JAEGER_ALLOW_LAN_ACCESS", False)
 
     effective_state_dir = resolve_effective_state_dir(state_dir, portable_core=portable_core)
@@ -397,24 +400,23 @@ async def run_serve_modular_gateway(
         if startup_watchdog is not None:
             startup_watchdog.report_progress("bind_listeners")
         api_app = runtime.build_app(serve_ui=False, auth=api_auth)
-        ui_app = runtime.build_app(serve_ui=True, auth=ui_auth)
-
         api_runner = rt_web.AppRunner(api_app)
-        ui_runner = rt_web.AppRunner(ui_app)
         await api_runner.setup()
-        await ui_runner.setup()
-
         api_site = rt_web.TCPSite(api_runner, gw_host, gw_port)
-        ui_site = rt_web.TCPSite(ui_runner, ui_host, ui_port)
         await api_site.start()
-        await ui_site.start()
+        if serve_external_ui:
+            ui_app = runtime.build_app(serve_ui=True, auth=ui_auth)
+            ui_runner = rt_web.AppRunner(ui_app)
+            await ui_runner.setup()
+            await rt_web.TCPSite(ui_runner, ui_host, ui_port).start()
         if startup_watchdog is not None:
             startup_watchdog.disarm(reason="listeners_bound")
 
         gw_host_fmt = f"[{gw_host}]" if ":" in gw_host and not gw_host.startswith("[") else gw_host
         ui_host_fmt = f"[{ui_host}]" if ":" in ui_host and not ui_host.startswith("[") else ui_host
         print(f"[jaeger-gateway] Modular API listening on http://{gw_host_fmt}:{gw_port}", flush=True)
-        print(f"[jaeger-gateway] Modular WebUI listening on http://{ui_host_fmt}:{ui_port}", flush=True)
+        if serve_external_ui:
+            print(f"[jaeger-gateway] External UI listening on http://{ui_host_fmt}:{ui_port}", flush=True)
 
         stop_event = rt_asyncio.Event()
         loop = rt_asyncio.get_running_loop()

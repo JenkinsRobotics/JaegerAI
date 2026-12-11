@@ -48,7 +48,6 @@ def init_embodiment_and_vision(rt: Any, *, portable_core: bool) -> None:
     pack_dirs: list[Path] = [
         rt.state_dir / "avatars" / "packs",
         rt.state_dir / "avatars",
-        rt.workspace / "jaeger_ai" / "interfaces" / "nexus" / "avatars",
     ]
     env_pack_dirs = (os.environ.get("JAEGER_AVATAR_PACK_DIRS") or "").strip()
     if env_pack_dirs:
@@ -61,10 +60,16 @@ def init_embodiment_and_vision(rt: Any, *, portable_core: bool) -> None:
             pack_dirs.append(sibling_ja)
     except OSError:
         pass
+    asset_candidates: list[Path] = []
+    for cand in (
+        getattr(rt, "static_ui_dir", None),
+    ):
+        if isinstance(cand, Path) and cand not in asset_candidates:
+            asset_candidates.append(cand)
     rt.characters = CharacterStore(
         rt.state_dir,
         pack_dirs=pack_dirs,
-        asset_dirs=(rt.workspace / "jaeger_ai" / "interfaces" / "ui" / "public",),
+        asset_dirs=tuple(asset_candidates),
     )
     rt.avatars = AvatarStore(rt.state_dir)
     rt.avatar_link = AvatarLink(state_dir=rt.state_dir)

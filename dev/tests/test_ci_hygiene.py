@@ -25,7 +25,8 @@ def test_repo_root_has_zero_runtime_junk() -> None:
 
 
 def test_no_in_repo_ui_dist() -> None:
-    assert not (REPO_ROOT / "jaeger_ai/interfaces/ui/dist").exists()
+    assert not list((REPO_ROOT / "packages").glob("jaeger-ui*"))
+    assert not (REPO_ROOT / "jaeger_ai/interfaces").exists()
 
 
 def test_saved_character_cards_stay_out_of_git() -> None:
