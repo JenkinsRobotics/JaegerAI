@@ -1,0 +1,202 @@
+"""Durable human questions scoped to one Gateway execution generation."""
+
+from __future__ import annotations
+
+import json
+import logging
+import threading
+import time
+import uuid
+from typing import Any, Mapping
+
+from pydantic import ValidationError
+from jaeger_contracts import ToolResult
+from jaeger_tools import ToolSpec
+
+from .contracts.base import ContractValidationError
+from .contracts.canonical import RequestRespondParams
+from .contracts.server_requests import ClarifyRequestParams, ClarifyRequestResult
+from .store_db import StoreDatabase
+
+
+logger = logging.getLogger(__name__)
+
+
+class Clarifications:
+    def __init__(self, db: StoreDatabase) -> None:
+        self._db = db
+        self._changed = threading.Condition()
+        with self._db.connect() as conn:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS clarifications (
+                    prompt_id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+                    generation INTEGER NOT NULL, question_json TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+                    answer_json TEXT, created_at REAL NOT NULL, expires_at REAL NOT NULL
+                )
+            """)
+            conn.execute("CREATE INDEX IF NOT EXISTS clarifications_open ON clarifications(session_id, status)")
+
+    def open(self, session_id: str, generation: int, args: Mapping[str, Any], *, timeout_s: int = 120) -> dict[str, Any]:
+        values = {key: args[key] for key in ("question", "options", "multi_select", "allow_freeform") if key in args}
+        prompt = ClarifyRequestParams.model_validate({
+            **values, "prompt_id": f"clarify_{uuid.uuid4().hex}", "session_id": session_id,
+            "execution_generation": generation, "timeout_s": timeout_s,
+        })
+        ids = [option.id for option in prompt.options]
+        if (generation < 1 or not prompt.question.strip() or len(prompt.question) > 2000
+                or len(ids) > 12 or len(set(ids)) != len(ids) or (not ids and not prompt.allow_freeform)
+                or any(not option.id.strip() or len(option.id) > 64 or not option.label.strip()
+                       or len(option.label) > 200 or len(option.description) > 400 for option in prompt.options)):
+            raise ValueError("Clarification requires a question and distinct, nonempty choices or free text.")
+        now = time.time()
+        data = prompt.model_dump(mode="json")
+        with self._db.connect() as conn:
+            conn.execute(
+                "INSERT INTO clarifications(prompt_id,session_id,generation,question_json,created_at,expires_at) VALUES(?,?,?,?,?,?)",
+                (prompt.prompt_id, session_id, generation, json.dumps(data), now, now + timeout_s),
+            )
+        return self._entry(data, now)
+
+    @staticmethod
+    def _entry(prompt: dict[str, Any], created_at: float) -> dict[str, Any]:
+        return {"kind": "clarify", "prompt_id": prompt["prompt_id"], "session_id": prompt["session_id"],
+                "execution_generation": prompt["execution_generation"], "created_at": created_at,
+                "approval": None, "clarify": prompt}
+
+    def pending(self, session_id: str) -> list[dict[str, Any]]:
+        with self._db.connect() as conn:
+            rows = conn.execute("SELECT question_json, created_at FROM clarifications WHERE session_id = ? "
+                                "AND status = 'pending' AND expires_at > ? ORDER BY created_at", (session_id, time.time())).fetchall()
+        return [self._entry(json.loads(row["question_json"]), row["created_at"]) for row in rows]
+
+    def get(self, prompt_id: str) -> dict[str, Any] | None:
+        with self._db.connect() as conn:
+            row = conn.execute("SELECT * FROM clarifications WHERE prompt_id = ?", (prompt_id,)).fetchone()
+        return dict(row) if row else None
+
+    @staticmethod
+    def _answer(question: dict[str, Any], payload: Mapping[str, Any]) -> dict[str, Any]:
+        answer = ClarifyRequestResult.model_validate(payload)
+        ids, text = answer.selected_ids, answer.freeform_text.strip()
+        allowed = {item["id"] for item in question["options"]}
+        if (not ids and not text) or not set(ids) <= allowed or len(ids) != len(set(ids)):
+            raise ValueError("Choose a listed answer or enter a response.")
+        if len(ids) > 1 and not question["multi_select"]:
+            raise ValueError("This question accepts one choice.")
+        if text and (not question["allow_freeform"] or len(text) > 4000):
+            raise ValueError("This question does not accept that free-text response.")
+        return {"selected_ids": sorted(ids), "freeform_text": text}
+
+    def respond(self, prompt_id: str, payload: Mapping[str, Any]) -> str:
+        with self._db.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT * FROM clarifications WHERE prompt_id = ?", (prompt_id,)).fetchone()
+            if row is None:
+                return "not_found"
+            if row["status"] not in ("pending", "answered"):
+                return row["status"]
+            if row["status"] == "pending" and row["expires_at"] <= time.time():
+                return "expired"
+            answer = self._answer(json.loads(row["question_json"]), payload)
+            if row["status"] == "answered":
+                return "answered" if json.loads(row["answer_json"]) == answer else "already_answered"
+            conn.execute("UPDATE clarifications SET status = 'answered', answer_json = ? WHERE prompt_id = ?",
+                         (json.dumps(answer), prompt_id))
+        with self._changed:
+            self._changed.notify_all()
+        return "answered"
+
+    def cancel(self, prompt_id: str, reason: str) -> None:
+        with self._db.connect() as conn:
+            conn.execute("UPDATE clarifications SET status = ? WHERE prompt_id = ? AND status = 'pending'", (reason, prompt_id))
+
+    def recover(self) -> None:
+        with self._db.connect() as conn:
+            conn.execute("UPDATE clarifications SET status = 'interrupted' WHERE status = 'pending'")
+
+    def wait(self, prompt_id: str, mailbox: Any) -> dict[str, Any]:
+        with self._changed:
+            while True:
+                row = self.get(prompt_id)
+                if row is None:
+                    return {"ok": False, "error": "Clarification was removed."}
+                if mailbox.has_abort():
+                    self.cancel(prompt_id, "cancelled")
+                    return {"ok": False, "error": "Clarification cancelled."}
+                if row["status"] == "answered":
+                    answer = json.loads(row["answer_json"])
+                    labels = {option["id"]: option["label"] for option in json.loads(row["question_json"])["options"]}
+                    return {"ok": True, **answer, "selected_labels": [labels[value] for value in answer["selected_ids"]]}
+                remaining = row["expires_at"] - time.time()
+                if remaining <= 0 or row["status"] != "pending":
+                    self.cancel(prompt_id, "expired")
+                    return {"ok": False, "error": "Clarification is no longer pending."}
+                self._changed.wait(min(remaining, 0.25))
+
+
+def ask_user(runtime: Any, args: Mapping[str, Any]) -> dict[str, Any]:
+    from .coordinator import ACTIVE_RUN_CONTEXT
+    from .stream import StaleWriterError
+
+    ctx = ACTIVE_RUN_CONTEXT.get() or {}
+    session_id = str(ctx.get("session_id") or "")
+    generation = int(ctx.get("generation") or 0)
+    mailbox = runtime.coordinator.get_active_mailbox(session_id)
+    if not ctx.get("owner_local") or not session_id or not generation or mailbox is None:
+        return {"ok": False, "error": "Clarification requires an active local owner turn."}
+    try:
+        entry = runtime.store.clarifications.open(session_id, generation, args)
+    except (ValidationError, ValueError):
+        return {"ok": False, "error": "Provide a question with distinct options or allow free text."}
+    prompt_id = entry["prompt_id"]
+    try:
+        runtime.hub.publish(session_id, "clarification.requested", {"prompt": entry}, generation=generation)
+        return runtime.store.clarifications.wait(prompt_id, mailbox)
+    except StaleWriterError:
+        return {"ok": False, "error": "This turn was superseded."}
+    finally:
+        runtime.store.clarifications.cancel(prompt_id, "cancelled")
+        try:
+            runtime.hub.publish(session_id, "clarification.closed", {"prompt_id": prompt_id}, generation=generation)
+        except StaleWriterError:
+            logger.debug("Clarification %s closed after the turn was superseded", prompt_id)
+
+
+def respond_to_clarification(store: Any, coordinator: Any, params: RequestRespondParams, *, owner_local: bool) -> dict[str, Any]:
+    row = store.clarifications.get(params.prompt_id) if owner_local else None
+    status = "not_found"
+    if row is not None:
+        if row["session_id"] != params.session_id:
+            status = "session_mismatch"
+        elif row["generation"] != params.execution_generation:
+            status = "stale_generation"
+        elif row["status"] == "pending" and coordinator.active_generation(params.session_id) != params.execution_generation:
+            status = "stale_generation"
+        else:
+            try:
+                status = store.clarifications.respond(params.prompt_id, params.payload)
+            except ValueError as exc:
+                raise ContractValidationError(4001, "Invalid clarification response.", field_path="payload") from exc
+    return {"ok": status == "answered", "prompt_id": params.prompt_id, "status": status}
+
+
+
+def register_clarification_tool(runtime: Any) -> None:
+    def handle(args: Mapping[str, Any]) -> ToolResult:
+        answer = ask_user(runtime, args)
+        if not answer["ok"]:
+            return ToolResult("ask_user", False, error=answer["error"])
+        return ToolResult("ask_user", True, output=json.dumps(answer, ensure_ascii=False))
+
+    runtime.tools.register(ToolSpec(
+        name="ask_user",
+        description="Ask the local user for a decision needed to continue. Offer concise choices where useful. Never ask for secrets or tool approval.",
+        schema={"type": "object", "properties": {
+            "question": {"type": "string"},
+            "options": {"type": "array", "items": {"type": "object", "properties": {
+                "id": {"type": "string"}, "label": {"type": "string"}, "description": {"type": "string"},
+            }, "required": ["id", "label"]}},
+            "multi_select": {"type": "boolean"}, "allow_freeform": {"type": "boolean"},
+        }, "required": ["question"]},
+        handler=handle, read_only=True, tier="read_only", source="jaeger-gateway",
+    ))

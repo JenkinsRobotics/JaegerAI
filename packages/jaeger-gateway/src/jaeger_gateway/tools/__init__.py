@@ -63,11 +63,13 @@ def register_all_platform_tools(runtime: Any) -> None:
     from .tools_memory_goals import register_memory_goals_tools
     from .tools_orchestration_schedule import register_orchestration_schedule_tools
     from .tools_remote_nodes import register_remote_nodes_tools
+    from ..clarifications import register_clarification_tool
 
     reg = make_tool_registrar(runtime)
     register_droid_vision_tools(runtime, reg)
     register_media_browser_tools(runtime, reg)
     register_core_chat_tools(runtime, reg)
+    register_clarification_tool(runtime)
     register_coding_workspace_tools(runtime, reg)
     register_home_control_tools(runtime, reg)
     register_apple_pim_tools(runtime, reg)

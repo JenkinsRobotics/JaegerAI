@@ -9,6 +9,7 @@ from typing import Any, Mapping
 
 from .channel_agent_repo import ChannelAgentRepository
 from .checkpoint_repo import CheckpointRepository
+from .clarifications import Clarifications
 from .event_journal_repo import EventJournalRepository
 from .schedule_office_repo import ScheduleOfficeRepository
 from .schedule_repo import ScheduleExecutionRepository, insert_pending_job
@@ -38,6 +39,7 @@ class GatewayStore:
         self._workspace_index = WorkspaceIndexRepository(self._db)
         self._checkpoints = CheckpointRepository(self._db)
         self._events = EventJournalRepository(self._db)
+        self.clarifications = Clarifications(self._db)
         self._channels = ChannelAgentRepository(self._db)
         self._schedules = ScheduleExecutionRepository(self._db, owner=self)
         self._schedule_office = ScheduleOfficeRepository(self._db, self._events.create_approval)
@@ -339,6 +341,7 @@ class GatewayStore:
 
     def recover_interrupted_runs(self) -> None:
         self._events.recover_interrupted_runs()
+        self.clarifications.recover()
 
     def reconcile_stale_requests(self, *, max_age_s: float = 600.0) -> list[str]:
         return self._events.reconcile_stale_requests(max_age_s=max_age_s)
@@ -401,8 +404,10 @@ class GatewayStore:
 
     def ingest_channel_message(
         self, channel: str, external_thread_id: str, external_message_id: str, sender: str, body: str,
+        *, auto_reply_requested: bool = False,
     ) -> dict[str, Any]:
-        return self._channels.ingest_channel_message(channel, external_thread_id, external_message_id, sender, body)
+        return self._channels.ingest_channel_message(channel, external_thread_id, external_message_id, sender, body,
+                                                     auto_reply_requested=auto_reply_requested)
 
     def send_agent_message(
         self, *, from_agent: str, to_agent: str, body: str, kind: str = "notice",

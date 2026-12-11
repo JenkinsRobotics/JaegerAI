@@ -22,6 +22,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -61,9 +62,12 @@ class ToolOutputOffloader:
         preview_chars: int = 400,
         extra_dirs: Sequence[Path] = (),
         grep_timeout_s: float = 2.0,
+        session_id: str | None = None,
     ) -> None:
-        self._dir = state_dir.expanduser().resolve() / "offload"
-        self._dir.mkdir(parents=True, exist_ok=True)
+        self._state_dir = state_dir.expanduser().resolve()
+        self._dir = self._state_dir / "offload"
+        if session_id is not None:
+            self._dir = self._dir / hashlib.sha256(session_id.encode()).hexdigest()
         allowed: list[Path] = [self._dir]
         for extra in extra_dirs:
             resolved_extra = Path(extra).expanduser().resolve()
@@ -74,13 +78,40 @@ class ToolOutputOffloader:
         self._preview = max(64, int(preview_chars))
         self._grep_timeout_s = max(0.2, float(grep_timeout_s))
 
+    def for_session(self, session_id: str) -> ToolOutputOffloader:
+        return ToolOutputOffloader(self._state_dir, max_inline_chars=self._max_inline, preview_chars=self._preview,
+                                   grep_timeout_s=self._grep_timeout_s, session_id=session_id)
+
+    def retain(self, tool_name: str, text: str) -> Path:
+        """Commit a complete, immutable artifact before its prompt copy is compacted."""
+        res_id = deterministic_resource_id(tool_name, text)
+        label = re.sub(r"[^a-zA-Z0-9_-]", "_", tool_name)[:60] or "result"
+        path = self._dir / f"{label}_{res_id}.txt"
+        if path.is_file():
+            return path
+        self._dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd, temporary = tempfile.mkstemp(dir=self._dir, prefix=".offload-")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="") as stream:
+                stream.write(text)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, path)
+            if os.name != "nt":
+                dir_fd = os.open(self._dir, os.O_RDONLY)
+                try:
+                    os.fsync(dir_fd)
+                finally:
+                    os.close(dir_fd)
+        finally:
+            Path(temporary).unlink(missing_ok=True)
+        return path
+
     def maybe_offload(self, tool_name: str, text: str) -> tuple[str, str | None]:
         if len(text) <= self._max_inline:
             return text, None
         res_id = deterministic_resource_id(tool_name, text)
-        path = self._dir / f"{tool_name}_{res_id}.txt"
-        if not path.exists():
-            path.write_text(text, encoding="utf-8")
+        path = self.retain(tool_name, text)
         head = text[: self._preview]
         tail = text[-min(200, self._preview // 2) :]
         envelope = (
@@ -148,6 +179,23 @@ class ToolOutputOffloader:
         if proc.returncode != 0:
             raise re.error(proc.stderr.strip() or "regex evaluation failed")
         return list(json.loads(proc.stdout or "[]"))
+
+    def read_slice(self, name: str, *, offset: int, length: int) -> dict[str, Any]:
+        path = self._resolve_artifact(name)
+        if path is None:
+            raise FileNotFoundError("Offload artifact not found in this session.")
+        offset = max(0, offset)
+        length = max(1, min(8000, length))
+        with path.open(encoding="utf-8", newline="") as stream:
+            remaining = offset
+            while remaining:
+                chunk = stream.read(min(16_384, remaining))
+                if not chunk:
+                    return {"text": "", "offset": offset, "next_offset": None}
+                remaining -= len(chunk)
+            text = stream.read(length + 1)
+        return {"text": text[:length], "offset": offset,
+                "next_offset": offset + length if len(text) > length else None}
 
     def grep(
         self,

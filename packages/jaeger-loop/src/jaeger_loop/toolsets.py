@@ -193,6 +193,7 @@ DEFAULT_DOMAIN_TOOLSETS: tuple[DomainToolset, ...] = (
         name="core_chat",
         description="Lightweight always-available core memory, web search, self-health & overflow tool_search",
         exact_tools=(
+            "ask_user",
             "self_health",
             "memory_recall",
             "memory_remember",

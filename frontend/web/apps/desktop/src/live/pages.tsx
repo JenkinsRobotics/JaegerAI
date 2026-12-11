@@ -65,9 +65,40 @@ export function Agents() {
 }
 
 export function Connections() {
+  type Delivery = { message_id: string; channel: string; recipient: string; body: string; status: string; receipt: { retryable?: boolean } }
+  const messaging = useGateway<{ channels: { configured_adapters?: string[] }; outbox: Delivery[] }>('/v1/channels/status')
+  const update = useMutation({
+    mutationFn: ({ id, delivered, retry }: { id: string; delivered?: boolean; retry?: boolean }) =>
+      api(`/v1/channels/messages/${encodeURIComponent(id)}/${delivered === undefined ? 'approve' : 'reconcile'}`, {
+        method: 'POST', body: delivered === undefined ? { retry: Boolean(retry) } : { delivered }
+      }),
+    onSuccess: () => messaging.refetch()
+  })
+  const adapters = messaging.data?.channels?.configured_adapters ?? []
   return <>
     <GatewayList title="MCP servers" path="/v1/mcp/servers" field="servers" labelFields={['name']} detailFields={['transport', 'status']} />
-    <GatewayList title="Messaging channels" path="/v1/channels/status" field="channels" labelFields={['label', 'name']} detailFields={['status']} />
+    <section className="live-card">
+      <h2>Messaging</h2>
+      {messaging.isPending && <p role="status">Loading channels…</p>}
+      {(messaging.error || update.error) && <p role="alert">{errorMessage(messaging.error || update.error)}</p>}
+      {messaging.isSuccess && <p>{adapters.length ? adapters.join(', ') : 'No messaging adapters configured.'}</p>}
+      {messaging.data?.outbox.map(message => <section className="live-card" key={message.message_id}>
+        <strong>{message.channel} · {message.recipient}</strong>
+        <p>{message.body}</p>
+        {message.status === 'delivery_unknown' ? <>
+          <p>Delivery unknown. Check the destination before recording what happened.</p>
+          <button disabled={update.isPending} onClick={() => update.mutate({ id: message.message_id, delivered: true })}>Record as delivered</button>{' '}
+          <button disabled={update.isPending} onClick={() => update.mutate({ id: message.message_id, delivered: false })}>Record as undelivered</button>
+        </> : <>
+          <p>{({ queued_for_approval: 'Awaiting approval', sending: 'Sending', sent: 'Delivered', reviewed_not_sent: 'Confirmed undelivered',
+            not_sent: 'Delivery did not start', dry_run: 'Dry run' } as Record<string, string>)[message.status] || message.status}</p>
+          {message.status === 'queued_for_approval' && adapters.includes(message.channel) &&
+            <button disabled={update.isPending} onClick={() => update.mutate({ id: message.message_id })}>Approve and send</button>}
+          {message.status === 'not_sent' && message.receipt.retryable && adapters.includes(message.channel) &&
+            <button disabled={update.isPending} onClick={() => update.mutate({ id: message.message_id, retry: true })}>Retry delivery</button>}
+        </>}
+      </section>)}
+    </section>
   </>
 }
 

@@ -36,8 +36,9 @@ from jaeger_memory.compactor import (
     estimate_compactor_tokens,
     should_compact,
 )
-from jaeger_memory.context_guard import ContextBudget, ContextGuard
+from jaeger_memory.context_guard import ContextBudget, ContextGuard, ContextOverflow
 from jaeger_models.providers import invoke_model_attempt
+from jaeger_tools.builtins import bind_tool_session
 
 from .auto_recovery import (
     RecoveryInterruptedError,
@@ -472,6 +473,7 @@ class TaskConvergenceController:
 
 
 _CORE_DIRECT_TOOLS = frozenset({
+    "ask_user",
     "shell",
     "read_file",
     "write_file",
@@ -609,8 +611,14 @@ class AgentLoop:
         self._context_guard = ContextGuard(
             ContextBudget(ctx_window=self._window),
             summarizer=self._summarize_for_compaction,
+            offloader=self._session_offloader(memory, session_id),
         )
         self._init_progressive_tools()
+
+    @staticmethod
+    def _session_offloader(memory: Any, session_id: str) -> Any:
+        offloader = getattr(memory, "offloader", None)
+        return offloader.for_session(session_id) if hasattr(offloader, "for_session") else None
 
     def _summarize_for_compaction(self, snippet_text: str) -> str:
         """Bounded LLM-backed compaction summary with deterministic fallback on stall/error."""
@@ -754,6 +762,7 @@ class AgentLoop:
         *,
         keep_recent: int = 4,
         max_old_chars: int = 1600,
+        offloader: Any = None,
     ) -> list[dict[str, Any]]:
         """Compact verbose outputs from earlier tool iterations while keeping recent results verbatim.
 
@@ -778,9 +787,10 @@ class AgentLoop:
                 continue
             if out is None:
                 out = list(messages)
+            reference = f" [Full output: {offloader.retain(str(msg.get('name') or 'tool'), content).name}]" if offloader else ""
             out[idx] = {
                 **msg,
-                "content": f"{head}\n... [earlier tool output compacted: {omitted} chars omitted] ...\n{tail}",
+                "content": f"{head}\n... [earlier tool output compacted: {omitted} chars omitted] ...{reference}\n{tail}",
             }
         return out if out is not None else messages
 
@@ -794,7 +804,7 @@ class AgentLoop:
         used = estimate_compactor_tokens(messages)
         # Only prune stale tool outputs when genuinely approaching context pressure (>=65% of window)
         if used >= int(window * 0.65):
-            messages = self._prune_stale_tool_outputs(messages)
+            messages = self._prune_stale_tool_outputs(messages, offloader=self._context_guard.offloader)
             used = estimate_compactor_tokens(messages)
         if should_compact(
             messages,
@@ -814,7 +824,8 @@ class AgentLoop:
                     tools=self._model_tool_schemas(),
                 )
                 messages = [*sys_msgs, *[dict(m) for m in trim.messages]]
-            except Exception:  # noqa: BLE001
+            except ContextOverflow:
+                reference = self._context_guard.archive_history(non_sys)
                 messages = compact_messages(
                     messages,
                     ctx_window=window,
@@ -822,6 +833,8 @@ class AgentLoop:
                     threshold=self._compact_threshold,
                     system_prompt=self._system_prompt,
                 )
+                if reference:
+                    messages = [{"role": "system", "content": f"Earlier conversation: {reference} (search_offloaded_output)."}, *messages]
             self._emit("context.compacted", {
                 "used_tokens": used,
                 "ctx_window": window,
@@ -930,10 +943,13 @@ class AgentLoop:
         for mw in reversed(self._middlewares):
             prev = chain
             chain = lambda n, a, m=mw, nxt=prev: m.on_tool_call(ctx, n, a, nxt)
-        return chain(tool_name, args)
+        with bind_tool_session(ctx.session_id):
+            return chain(tool_name, args)
 
     def _is_read_only(self, tool_name: str) -> bool:
         resolved = self._resolve_tool_name(tool_name)
+        if resolved == "ask_user":
+            return False  # Keep the active turn context and wait before dispatching sibling tools.
         spec = getattr(self._tools, "get_spec", lambda _n: None)(resolved)
         return bool(spec and getattr(spec, "read_only", False))
 
@@ -1353,7 +1369,7 @@ class AgentLoop:
                     self._emit("tool.result", {"step": step, "tool": t_name, "ok": res.ok})
                     raw_tool_text = res.output if res.ok else f"ERROR: {res.error}"
                     if len(raw_tool_text) > 12_000:
-                        offloader = getattr(self._memory, "offloader", None) if self._memory is not None else None
+                        offloader = self._context_guard.offloader
                         if offloader is not None and hasattr(offloader, "maybe_offload"):
                             try:
                                 raw_tool_text, _ = offloader.maybe_offload(t_name, raw_tool_text)

@@ -185,7 +185,9 @@ def translate_hub_event(rec: Mapping[str, Any]) -> tuple[str, dict[str, Any], in
     if raw_event == "approval.requested":
         prompt = approval_row_to_pending_prompt({**payload, "session_id": sid, "execution_generation": max(1, gen)})
         return ("request.open", {"prompt": prompt}, max(1, gen))
-    if raw_event == "approval.resolved":
+    if raw_event == "clarification.requested":
+        return ("request.open", {"prompt": payload["prompt"]}, gen)
+    if raw_event in ("approval.resolved", "clarification.closed"):
         return (
             "request.cancel",
             {

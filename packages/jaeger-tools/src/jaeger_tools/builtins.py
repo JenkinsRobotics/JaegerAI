@@ -13,6 +13,8 @@ All tools respect PolicyPort + SandboxPort gating and zero upward dependencies:
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager
+from contextvars import ContextVar
 from difflib import unified_diff
 import os
 import platform
@@ -34,6 +36,16 @@ from .web_search import web_search as run_web_search
 
 
 _WIN_DRIVE_PATH_RE = re.compile(r"^[A-Za-z]:[\\/]")
+_tool_session: ContextVar[str | None] = ContextVar("jaeger_builtin_tool_session", default=None)
+
+
+@contextmanager
+def bind_tool_session(session_id: str):
+    token = _tool_session.set(session_id)
+    try:
+        yield
+    finally:
+        _tool_session.reset(token)
 
 
 def _safe_resolve(
@@ -665,8 +677,6 @@ def register_builtin_tools(
             raw_pattern = str(args.get("pattern") or args.get("query") or args.get("regex") or "").strip()
             if not raw_fname:
                 return ToolResult("search_offloaded_output", False, error="filename (or path) is required")
-            if not raw_pattern:
-                return ToolResult("search_offloaded_output", False, error="pattern (or query) is required")
             # Normalize full offload paths (e.g. /Users/.../.jaeger/offload/foo.txt -> foo.txt)
             fname = Path(raw_fname).name if ("/" in raw_fname or "\\" in raw_fname) else raw_fname
             raw_max = args.get("max_matches") or args.get("max_results") or args.get("limit") or 25
@@ -674,7 +684,17 @@ def register_builtin_tools(
                 max_matches = max(1, min(int(raw_max), 200))
             except (TypeError, ValueError):
                 max_matches = 25
-            matches = memory.offloader.grep(
+            session_id = _tool_session.get()
+            offloader = memory.offloader.for_session(session_id) if session_id else memory.offloader
+            if not raw_pattern:
+                try:
+                    offset = int(args.get("offset", 0))
+                    length = int(args.get("length", 4000))
+                except (ValueError, TypeError):
+                    return ToolResult("search_offloaded_output", False, error="offset and length must be integers")
+                page = offloader.read_slice(fname, offset=offset, length=length)
+                return ToolResult("search_offloaded_output", True, output=json.dumps(page, ensure_ascii=False))
+            matches = offloader.grep(
                 fname,
                 raw_pattern,
                 max_matches=max_matches,
@@ -683,15 +703,17 @@ def register_builtin_tools(
 
         _add(ToolSpec(
             name="search_offloaded_output",
-            description="Regex search inside an offloaded tool output artifact (ReDoS-safe).",
+            description="Search an offloaded artifact by regex, or omit the pattern to read exact text with offset and length.",
             schema={
                 "type": "object",
                 "properties": {
                     "filename": {"type": "string"},
                     "pattern": {"type": "string"},
                     "max_matches": {"type": "integer"},
+                    "offset": {"type": "integer"},
+                    "length": {"type": "integer"},
                 },
-                "required": ["filename", "pattern"],
+                "required": ["filename"],
             },
             handler=_search_offload,
             tier="read_only",

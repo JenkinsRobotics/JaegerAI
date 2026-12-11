@@ -49,6 +49,8 @@ class ChannelAgentRepository:
         external_message_id: str,
         sender: str,
         body: str,
+        *,
+        auto_reply_requested: bool = False,
     ) -> dict[str, Any]:
         """Attribute one inbound external-channel message to a dedicated Gateway session."""
         channel = self.bounded_channel_string(channel, "channel", _CHANNEL_ID_MAX)
@@ -83,8 +85,10 @@ class ChannelAgentRepository:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 existing = conn.execute(
-                    """SELECT session_id, message_row_id, sender, content_digest FROM external_channel_messages
-                       WHERE channel = ? AND external_thread_id = ? AND external_message_id = ?""",
+                    """SELECT receipt.session_id, receipt.message_row_id, receipt.sender, receipt.content_digest,
+                              json_extract(message.metadata_json, '$.auto_reply_requested') AS auto_reply_requested
+                       FROM external_channel_messages AS receipt LEFT JOIN messages AS message ON message.id = receipt.message_row_id
+                       WHERE receipt.channel = ? AND receipt.external_thread_id = ? AND receipt.external_message_id = ?""",
                     (channel, external_thread_id, external_message_id),
                 ).fetchone()
                 if existing is not None:
@@ -103,6 +107,7 @@ class ChannelAgentRepository:
                         "message_id": external_message_id,
                         "message_row_id": int(existing["message_row_id"]),
                         "replayed": True,
+                        **({"auto_reply_requested": bool(existing["auto_reply_requested"])} if auto_reply_requested else {}),
                     }
 
                 thread = conn.execute(
@@ -150,6 +155,7 @@ class ChannelAgentRepository:
                         "sender": sender,
                         "untrusted": True,
                         "trust": "untrusted",
+                        **({"auto_reply_requested": True} if auto_reply_requested else {}),
                     }
                 )
                 cur = conn.execute(

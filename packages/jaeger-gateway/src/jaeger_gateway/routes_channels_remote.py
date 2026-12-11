@@ -3,14 +3,36 @@
 from __future__ import annotations
 
 import asyncio
+from functools import partial
 from typing import Any, Callable
 
 from aiohttp import web
+
+from jaeger_channels.relay import DeliveryConflict
 
 from .routes_helpers import owner_local_only, strict_json_object
 from .store import RequestConflictError
 
 SUPPORTED_EXTERNAL_CHANNELS = frozenset({"telegram", "discord", "slack", "imessage", "webhook"})
+
+
+async def channels_reconcile(request: web.Request, *, channel_hub: Any) -> web.Response:
+    if not owner_local_only(request):
+        return web.json_response({"ok": False, "error": "Delivery reconciliation is owner-local only."}, status=403)
+    if channel_hub is None:
+        return web.json_response({"ok": False, "error": "channel hub unavailable"}, status=501)
+    body = await strict_json_object(request)
+    if isinstance(body, web.Response):
+        return body
+    if set(body) != {"delivered"} or type(body["delivered"]) is not bool:
+        return web.json_response({"ok": False, "error": "delivered must be a boolean"}, status=400)
+    try:
+        msg = await asyncio.to_thread(channel_hub.reconcile_delivery, request.match_info["message_id"], delivered=body["delivered"])
+    except KeyError:
+        return web.json_response({"ok": False, "error": "message not found"}, status=404)
+    except DeliveryConflict as exc:
+        return web.json_response({"ok": False, "error": str(exc)}, status=409)
+    return web.json_response({"ok": True, "message": msg.to_dict()})
 
 
 def register_channels_remote_routes(
@@ -69,13 +91,16 @@ def register_channels_remote_routes(
             return body
         channel = str(body.get("channel") or "local_log")
         approved = bool(body.get("approved", False)) and channel == "local_log"
-        msg = channel_hub.enqueue(
-            channel=channel,
-            recipient=str(body.get("recipient") or "owner"),
-            body=str(body.get("body") or ""),
-            approved=approved,
-            dry_run=bool(body.get("dry_run", False)),
-        )
+        try:
+            msg = await asyncio.to_thread(
+                channel_hub.enqueue, channel=channel, recipient=str(body.get("recipient") or "owner"),
+                body=str(body.get("body") or ""), approved=approved, dry_run=bool(body.get("dry_run", False)),
+                delivery_key=request.headers.get("Idempotency-Key"),
+            )
+        except DeliveryConflict as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=409)
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
         return web.json_response({"ok": True, "message": msg.to_dict()}, status=201)
 
     async def channels_approve(request: web.Request) -> web.Response:
@@ -143,7 +168,15 @@ def register_channels_remote_routes(
         channel, recipient = destination
         if channel not in SUPPORTED_EXTERNAL_CHANNELS or channel not in channel_hub.status()["configured_adapters"]:
             return web.json_response({"ok": False, "error": "External channel adapter unavailable."}, status=503)
-        message = await asyncio.to_thread(channel_hub.enqueue, channel=channel, recipient=recipient, body=content)
+        try:
+            message = await asyncio.to_thread(
+                channel_hub.enqueue, channel=channel, recipient=recipient, body=content,
+                delivery_key=request.headers.get("Idempotency-Key"),
+            )
+        except DeliveryConflict as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=409)
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
         return web.json_response({"ok": True, "message": message.to_dict()}, status=201)
 
     async def list_remote_hosts(request: web.Request) -> web.Response:
@@ -242,6 +275,7 @@ def register_channels_remote_routes(
     app.router.add_put("/v1/channels/email/preferences", email_preferences)
     app.router.add_post("/v1/channels/send", channels_send)
     app.router.add_post("/v1/channels/messages/{message_id}/approve", channels_approve)
+    app.router.add_post("/v1/channels/messages/{message_id}/reconcile", partial(channels_reconcile, channel_hub=channel_hub))
     app.router.add_post("/v1/channels/inbound", channels_inbound)
     app.router.add_post("/v1/sessions/{session_id}/channel-reply", channels_reply)
     app.router.add_get("/v1/remote/hosts", list_remote_hosts)

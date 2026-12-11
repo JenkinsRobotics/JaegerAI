@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import os
 import sys
 import time
 from typing import Any, Mapping
 
+from jaeger_authority import redact_text
 from jaeger_channels import (
     DiscordChannelPoller,
     SlackChannelPoller,
@@ -40,26 +43,31 @@ async def handle_channel_inbound(
         external_message_id,
         sender,
         body,
+        auto_reply_requested=auto_reply_owner,
     )
-    if res.get("replayed") or not auto_reply_owner:
+    if not auto_reply_owner or (res["replayed"] and not res.get("auto_reply_requested")):
         return
     if rt.governor.snapshot().get("estop_active"):
         return
     sid = str(res["session_id"])
+    source = json.dumps([sid, channel, external_thread_id, external_message_id], ensure_ascii=False)
+    request_id = "channel_reply_" + hashlib.sha256(source.encode()).hexdigest()
     _, fut = rt.coordinator.submit(
         sid,
-        f"[Inbound {channel} message from {sender}]: {body}",
+        redact_text(f"[Inbound {channel} message from {sender}]: {body}"),
+        request_id=request_id,
         owner_schedule_proposal_allowed=False,
     )
     outcome = await asyncio.to_thread(fut.result, 120.0)
     reply_text = str(outcome.get("content") or "").strip()
-    if reply_text:
+    if reply_text and outcome.get("ok") and outcome.get("verdict") in (None, "complete"):
         await asyncio.to_thread(
             rt.channels.enqueue,
             channel=channel,
             recipient=external_thread_id,
             body=reply_text,
             approved=False,
+            delivery_key=f"inbound:{request_id}",
         )
 
 

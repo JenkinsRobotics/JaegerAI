@@ -18,8 +18,10 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 from pathlib import Path
 import threading
+from types import SimpleNamespace
 from typing import Any
 
 from aiohttp.test_utils import TestClient, TestServer
@@ -27,7 +29,11 @@ import pytest
 
 from jaeger_gateway import GatewayStore, RunCoordinator, SessionEventHub, create_gateway_app
 from jaeger_gateway.auth import GatewayAuthPolicy
+from jaeger_gateway.clarifications import register_clarification_tool
 from jaeger_gateway.contracts import CANONICAL_WS_PATH
+from jaeger_loop import AgentLoop
+from jaeger_models.router import CallableModel
+from jaeger_tools import ToolRegistry
 from jaeger_gateway.coordinator import ACTIVE_RUN_CONTEXT
 
 
@@ -46,6 +52,58 @@ async def _wait_for_event(ws: Any, event_name: str, *, timeout: float = 5.0) -> 
         msg = await ws.receive_json(timeout=remaining)
         if msg.get("method") == "event" and msg.get("params", {}).get("event") == event_name:
             return msg
+
+
+@pytest.mark.asyncio
+async def test_clarification_survives_reconnect_and_is_owner_generation_fenced(tmp_path: Path) -> None:
+    store, hub = GatewayStore(tmp_path / "gateway.sqlite3"), SessionEventHub()
+    runtime = SimpleNamespace(store=store, hub=hub, tools=ToolRegistry(workspace=tmp_path))
+    register_clarification_tool(runtime)
+
+    def provider(messages, _kwargs):
+        if messages[-1]["role"] == "tool":
+            answer = json.loads(messages[-1]["content"])
+            return {"content": ", ".join(answer["selected_labels"])}
+        return {"tool_calls": [{"id": "choice", "name": "ask_user", "arguments": {
+            "question": "Which fixture?", "allow_freeform": False,
+            "options": [{"id": "first", "label": "First"}, {"id": "second", "label": "Second"}],
+        }}]}
+
+    def execute(sid, prompt, _gen, _hub):
+        loop = AgentLoop(model=CallableModel("fixture", provider), tools=runtime.tools, session_id=sid)
+        answer = loop.run_turn(prompt)
+        return {**answer, "ok": answer["verdict"] == "complete"}
+
+    coordinator = runtime.coordinator = RunCoordinator(store=store, hub=hub, executor=execute)
+    app = create_gateway_app(store=store, coordinator=coordinator, hub=hub,
+                             auth=GatewayAuthPolicy(tokens={"observer": "guest:fixture"}, allow_loopback_unauthenticated=True))
+    try:
+        async with TestClient(TestServer(app)) as client:
+            async with client.ws_connect(CANONICAL_WS_PATH) as ws:
+                sid = (await _rpc(ws, "create", "session.create", {"title": "Fixture"}))["result"]["handle"]["session_id"]
+                await _rpc(ws, "send", "prompt.submit", {"session_id": sid, "input_id": "ask", "prompt": "Ask me"})
+                opened = (await _wait_for_event(ws, "request.open"))["params"]["payload"]["prompt"]
+            async with client.ws_connect(f"{CANONICAL_WS_PATH}?token=observer") as guest:
+                snapshot = (await _rpc(guest, "resume", "session.resume", {"session_id": sid}))["result"]
+                assert snapshot["open_requests"] == []
+                replay = (await _rpc(guest, "replay", "session.events.since", {"session_id": sid, "after_seq": 0}))["result"]
+                assert not any(event["event"] == "request.open" for event in replay["events"])
+            async with client.ws_connect(CANONICAL_WS_PATH) as ws:
+                resumed = (await _rpc(ws, "resume", "session.resume", {"session_id": sid}))["result"]
+                assert resumed["open_requests"] == [opened]
+                params = {"prompt_id": opened["prompt_id"], "session_id": sid,
+                          "execution_generation": opened["execution_generation"], "payload": {"selected_ids": ["second"]}}
+                stale = await _rpc(ws, "stale", "request.respond", {**params, "execution_generation": opened["execution_generation"] + 1})
+                assert stale["result"]["status"] == "stale_generation"
+                invalid = await _rpc(ws, "bad", "request.respond", {**params, "payload": {"selected_ids": ["invalid"]}})
+                assert invalid["error"]["code"] == 4001
+                assert (await _rpc(ws, "answer", "request.respond", params))["result"]["ok"]
+                complete = await _wait_for_event(ws, "message.complete")
+                assert complete["params"]["payload"]["content"] == "Second"
+                assert (await _rpc(ws, "retry", "request.respond", params))["result"]["ok"]
+                assert (await _rpc(ws, "final", "session.resume", {"session_id": sid}))["result"]["open_requests"] == []
+    finally:
+        coordinator.close()
 
 
 @pytest.mark.asyncio

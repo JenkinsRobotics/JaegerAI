@@ -93,10 +93,24 @@ class ContextGuard:
         self,
         budget: ContextBudget,
         summarizer: Any = None,
+        offloader: Any = None,
     ) -> None:
         self.budget = budget
         self._ratio: float = budget.chars_per_token or 3.0
         self.summarizer = summarizer
+        self.offloader = offloader
+
+    def archive_history(self, messages: list[Message]) -> str:
+        if self.offloader is None or not messages:
+            return ""
+        body = "\n".join(json.dumps(message, ensure_ascii=False, default=str) for message in messages)
+        return self.offloader.retain("conversation", body).name
+
+    def _pruned_result(self, name: str, content: str) -> str:
+        if self.offloader is None:
+            return _result_stub(name, content)
+        artifact = self.offloader.retain(name, content).name
+        return f"{_result_stub(name, content)} [Full output: {artifact}]"
 
     def estimate_text_tokens(self, text: str) -> int:
         if not text:
@@ -296,16 +310,22 @@ class ContextGuard:
 
         digested = False
         digest_cap = min(_DIGEST_MAX_CHARS, int(digest_reserve * self._ratio))
+        if self.offloader is not None and (dropped_msgs or prior_digest) and (not digest_affordable or digest_cap < 80):
+            raise ContextOverflow(estimated=estimate, budget=budget, system_prompt_tokens=system_tokens,
+                                  tools_tokens=tools_tokens, latest_user_tokens=latest_user_tokens)
         if (dropped_msgs or prior_digest) and digest_affordable and digest_cap >= 80:
-            digest = _build_digest(dropped_msgs, prior_digest)[:digest_cap]
-            llm_digest = self._try_llm_digest(
-                dropped_msgs,
-                prior_digest,
-                digest_cap,
-            )
+            archived_messages = ([{"role": "user", "content": prior_digest}] if prior_digest else []) + dropped_msgs
+            archive = self.archive_history(archived_messages)
+            reference = f"\nArchived conversation: {archive} (search_offloaded_output)." if archive else ""
+            if len(reference) + len(DIGEST_PREFIX) + 1 > digest_cap:
+                raise ContextOverflow(estimated=estimate, budget=budget, system_prompt_tokens=system_tokens,
+                                      tools_tokens=tools_tokens, latest_user_tokens=latest_user_tokens)
+            summary_cap = digest_cap - len(reference)
+            digest = _build_digest(dropped_msgs, prior_digest)[:summary_cap]
+            llm_digest = self._try_llm_digest(dropped_msgs, prior_digest, summary_cap)
             if llm_digest:
                 digest = llm_digest
-            kept = [{"role": "user", "content": digest}, *kept]
+            kept = [{"role": "user", "content": digest + reference}, *kept]
             digested = True
             estimate = system_tokens + tools_tokens + sum(
                 self._estimate_message(m) for m in kept
@@ -381,7 +401,7 @@ class ContextGuard:
             if not isinstance(body, str) or len(body) <= _PRUNE_RESULT_OVER_CHARS:
                 out.append(msg)
                 continue
-            stub = _result_stub(msg.get("name") or "tool", body)
+            stub = self._pruned_result(msg.get("name") or "tool", body)
             out.append({**msg, "content": stub})
             pruned += 1
         return out, pruned
@@ -416,7 +436,7 @@ class ContextGuard:
             original = out[i]
             stub = {
                 **original,
-                "content": _result_stub(
+                "content": self._pruned_result(
                     original.get("name") or "tool",
                     original["content"],
                 ),

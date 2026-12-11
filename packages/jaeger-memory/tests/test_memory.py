@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 from pathlib import Path
+import json
+import re
+
+import pytest
 
 from jaeger_contracts import StateMemoryPort
 from jaeger_memory import (
@@ -10,6 +14,33 @@ from jaeger_memory import (
     SqliteStateMemory,
     close_dangling_tool_calls,
 )
+from jaeger_memory.context_guard import ContextBudget, ContextGuard
+
+
+def test_budget_compaction_retains_exact_text_and_scopes_artifacts_to_the_session(tmp_path: Path) -> None:
+    offloader = SqliteStateMemory(tmp_path).offloader.for_session("one")
+    guard = ContextGuard(ContextBudget(ctx_window=2200), offloader=offloader)
+    output = "header\n" + "line\n" * 500 + "full result survived\n" + "line\n" * 500
+    original = "An earlier exact request " + ("x" * 4000) + "\nwith newlines"
+    messages = [{"role": "user", "content": original}, {"role": "tool", "name": "shell", "content": output},
+                {"role": "user", "content": "keep this verbatim"}]
+    trimmed = guard.trim_to_fit(messages, system_prompt="", tools=[])
+    assert trimmed.messages[-1] == messages[-1]
+    filename = re.search(r"conversation_res_[a-f0-9]+\.txt", trimmed.messages[0]["content"])[0]
+    reopened = SqliteStateMemory(tmp_path).offloader.for_session("one")
+    first = reopened.read_slice(filename, offset=0, length=3000)
+    rest = reopened.read_slice(filename, offset=first["next_offset"], length=8000)
+    found = (first["text"] + rest["text"]).splitlines()[0]
+    assert json.loads(found)["content"] == original
+    assert offloader.grep(offloader.retain("shell", output).name, "full result survived")
+    other = SqliteStateMemory(tmp_path).offloader.for_session("two")
+    with pytest.raises(FileNotFoundError):
+        other.grep(filename, "An earlier exact request")
+    later = [*trimmed.messages, {"role": "assistant", "content": "y" * 3500}, {"role": "user", "content": "Keep going"}]
+    trimmed_again = guard.trim_to_fit(later, system_prompt="", tools=[])
+    next_archive = re.findall(r"Archived conversation: (conversation_res_[a-f0-9]+\.txt)", trimmed_again.messages[0]["content"])[-1]
+    assert next_archive != filename
+    assert filename in reopened.read_slice(next_archive, offset=0, length=8000)["text"]
 
 
 def test_sqlite_state_memory_checkpoints_facts_and_tiered_compaction(tmp_path: Path) -> None:

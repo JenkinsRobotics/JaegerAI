@@ -24,6 +24,7 @@ from .canonical_ws_helpers import (
     translate_hub_event,
     validate_canonical_submission,
 )
+from .clarifications import respond_to_clarification
 from .contracts import (
     CANONICAL_METHODS,
     CANONICAL_WS_PATH,
@@ -122,18 +123,23 @@ class CanonicalRpcAuthority:
             return False
         return True
 
-    def _visible_approvals(self, caller: CallerContext, *, session_id: str) -> list[dict[str, Any]]:
+    def _visible_requests(self, caller: CallerContext, *, session_id: str) -> list[dict[str, Any]]:
         rows = self._store.list_pending_approvals(session_id=session_id)
         if not caller.is_owner_local:
             rows = [row for row in rows if row.get("tool_name") != "schedule-proposal"]
-        return [approval_row_to_pending_prompt(row) for row in rows]
+        entries = [approval_row_to_pending_prompt(row) for row in rows]
+        if caller.is_owner_local:
+            active_gen = self._coordinator.active_generation(session_id)
+            entries.extend(entry for entry in self._store.clarifications.pending(session_id)
+                           if entry["execution_generation"] == active_gen)
+        return entries
 
     def _session_handle(self, row: Mapping[str, Any], *, caller: CallerContext) -> dict[str, Any]:
         sid = str(row["session_id"])
         active_gen = self._coordinator.active_generation(sid)
         hub_gen = self._hub.current_generation(sid)
         gen = max(active_gen, hub_gen)
-        pending_approvals = self._visible_approvals(caller, session_id=sid)
+        pending_approvals = self._visible_requests(caller, session_id=sid)
         if pending_approvals:
             exec_state = ExecutionState.WAITING_APPROVAL.value
         elif active_gen > 0:
@@ -199,7 +205,7 @@ class CanonicalRpcAuthority:
             "latest_seq": self._hub.latest_seq(sid) if latest_seq is None else max(0, int(latest_seq)),
             "messages": self._stored_messages(sid, limit=message_limit) if include_messages else [],
             "queued": queued,
-            "open_requests": self._visible_approvals(caller, session_id=sid),
+            "open_requests": self._visible_requests(caller, session_id=sid),
         }
 
     def _replay_window(
@@ -225,6 +231,8 @@ class CanonicalRpcAuthority:
 
         translated: list[dict[str, Any]] = []
         for rec in raw_items:
+            if str(rec.get("event") or "").startswith("clarification.") and not caller.is_owner_local:
+                continue
             mapped = translate_hub_event(rec)
             if mapped is None:
                 continue
@@ -270,7 +278,7 @@ class CanonicalRpcAuthority:
             replays.append(window)
             if window["error"] is None:
                 subscribe(sid, int(window["latest_seq"]))
-                for entry in self._visible_approvals(caller, session_id=sid):
+                for entry in self._visible_requests(caller, session_id=sid):
                     pid = entry["prompt_id"]
                     if pid and pid not in seen_prompt_ids:
                         seen_prompt_ids.add(pid)
@@ -548,6 +556,8 @@ class CanonicalRpcAuthority:
         self, params: RequestRespondParams, caller: CallerContext, _subscribe: Any
     ) -> dict[str, Any]:
         self._require_owner(caller, "request.respond")
+        if params.prompt_id.startswith("clarify_"):
+            return respond_to_clarification(self._store, self._coordinator, params, owner_local=caller.is_owner_local)
         existing = self._store.get_approval(params.prompt_id)
         if existing is None or str(existing.get("status") or "") != "pending":
             return {"ok": False, "prompt_id": params.prompt_id, "status": "not_found"}
@@ -663,6 +673,8 @@ def register_canonical_ws_routes(
                     for rec in events:
                         seq = int(rec["seq"])
                         pump_cursors[session_id] = max(pump_cursors.get(session_id, 0), seq)
+                        if str(rec.get("event") or "").startswith("clarification.") and not caller.is_owner_local:
+                            continue
                         mapped = translate_hub_event(rec)
                         if mapped is None:
                             continue

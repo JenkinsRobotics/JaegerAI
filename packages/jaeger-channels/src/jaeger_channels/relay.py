@@ -11,12 +11,13 @@ Promoted from JaegerAI's archived `features/channels/relay/` architecture:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import threading
 import time
 import uuid
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any, Callable
 
@@ -39,6 +40,10 @@ _OUTBOX_COLS = (
 
 class DeliveryNotStarted(RuntimeError):
     """Trusted adapter signal that it failed before attempting the message send."""
+
+
+class DeliveryConflict(ValueError):
+    """An idempotency key or reconciliation conflicts with the saved delivery."""
 
 
 @dataclass(slots=True)
@@ -73,7 +78,7 @@ class ChannelHub:
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self._db), timeout=10.0)
         conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA synchronous=NORMAL")
+        conn.execute("PRAGMA synchronous=FULL")
         return conn
 
     def _init_db(self) -> None:
@@ -119,14 +124,14 @@ class ChannelHub:
             ).fetchone()
         return self._row_to_message(row) if row else None
 
-    def _persist(self, conn: sqlite3.Connection, msg: OutboxMessage) -> None:
-        conn.execute(
+    def _persist(self, conn: sqlite3.Connection, msg: OutboxMessage, *, expected: str) -> bool:
+        return conn.execute(
             """
             UPDATE outbox SET status = ?, approved = ?, receipt_json = ?
-            WHERE message_id = ?
+            WHERE message_id = ? AND status = ?
             """,
-            (msg.status, 1 if msg.approved else 0, json.dumps(msg.receipt), msg.message_id),
-        )
+            (msg.status, 1 if msg.approved else 0, json.dumps(msg.receipt), msg.message_id, expected),
+        ).rowcount == 1
 
     @staticmethod
     def _confirmed_delivery(receipt: Any) -> bool:
@@ -184,7 +189,7 @@ class ChannelHub:
                 receipt={"attempts": attempts + 1},
                 created_at=current.created_at,
             )
-            self._persist(conn, claimed)
+            self._persist(conn, claimed, expected=expected)
             conn.commit()
         try:
             receipt = adapter(msg.recipient, msg.body)
@@ -234,9 +239,11 @@ class ChannelHub:
                 receipt={"error": "adapter raised an exception"},
                 created_at=msg.created_at,
             )
+        final.receipt["attempts"] = attempts + 1
         with self._lock, self._connect() as conn:
-            self._persist(conn, final)
-        return final
+            if self._persist(conn, final, expected="sending"):
+                return final
+        return self.get_message(msg.message_id) or final
 
     def approve_delivery(self, message_id: str, *, retry: bool = False) -> OutboxMessage:
         """Trusted Gateway owner callback: deliver a queued_for_approval row.
@@ -255,26 +262,41 @@ class ChannelHub:
 
     def status(self) -> dict[str, Any]:
         with self._lock, self._connect() as conn:
-            pending = int(
-                conn.execute("SELECT COUNT(*) FROM outbox WHERE status = 'queued_for_approval'").fetchone()[0]
-            )
-            sent = int(conn.execute("SELECT COUNT(*) FROM outbox WHERE status = 'sent'").fetchone()[0])
+            counts = dict(conn.execute("SELECT status, COUNT(*) FROM outbox GROUP BY status"))
         return {
             "supported_channels": list(SUPPORTED_CHANNELS),
             "configured_adapters": sorted(self._adapters.keys()),
-            "pending_approval": pending,
-            "sent_count": sent,
+            "pending_approval": counts.get("queued_for_approval", 0),
+            "sent_count": counts.get("sent", 0),
+            "delivery_unknown": counts.get("delivery_unknown", 0),
         }
 
     def recover_interrupted_deliveries(self) -> int:
         """Settle every interrupted send at Gateway startup without replay."""
-        receipt = json.dumps({"reason": "interrupted_at_startup"})
         with self._lock, self._connect() as conn:
             result = conn.execute(
-                "UPDATE outbox SET status = 'delivery_unknown', receipt_json = ? WHERE status = 'sending'",
-                (receipt,),
+                "UPDATE outbox SET status = 'delivery_unknown', "
+                "receipt_json = json_set(receipt_json, '$.reason', 'interrupted_at_startup') WHERE status = 'sending'",
             )
             return result.rowcount
+
+    def reconcile_delivery(self, message_id: str, *, delivered: bool) -> OutboxMessage:
+        """Record the owner's verification of an ambiguous send without dispatching it."""
+        with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(f"SELECT {_OUTBOX_COLS} FROM outbox WHERE message_id = ?", (message_id,)).fetchone()
+            if row is None:
+                raise KeyError(message_id)
+            msg = self._row_to_message(row)
+            previous_review = msg.receipt.get("owner_confirmed_delivery")
+            if previous_review is delivered:
+                return msg
+            if msg.status != "delivery_unknown":
+                raise DeliveryConflict("Only an unknown delivery can be reconciled.")
+            final = replace(msg, status="sent" if delivered else "reviewed_not_sent",
+                            receipt={**msg.receipt, "owner_confirmed_delivery": delivered})
+            self._persist(conn, final, expected="delivery_unknown")
+            return final
 
     def enqueue(
         self,
@@ -284,10 +306,13 @@ class ChannelHub:
         body: str,
         approved: bool = False,
         dry_run: bool = False,
+        delivery_key: str | None = None,
     ) -> OutboxMessage:
         ch = channel if channel in SUPPORTED_CHANNELS else "local_log"
         safe_body = redact_text(body or "")
-        mid = f"msg_{uuid.uuid4().hex[:10]}"
+        if delivery_key is not None and (not delivery_key.strip() or len(delivery_key) > 512):
+            raise ValueError("Invalid delivery key.")
+        mid = "delivery_" + hashlib.sha256(delivery_key.encode()).hexdigest() if delivery_key else f"msg_{uuid.uuid4().hex[:10]}"
         now = time.time()
         receipt: dict[str, Any] = {}
 
@@ -313,11 +338,12 @@ class ChannelHub:
             created_at=now,
         )
         with self._lock, self._connect() as conn:
-            conn.execute(
+            inserted = conn.execute(
                 """
                 INSERT INTO outbox (
                     message_id, channel, recipient, body, status, dry_run, approved, receipt_json, created_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(message_id) DO NOTHING
                 """,
                 (
                     msg.message_id,
@@ -330,7 +356,13 @@ class ChannelHub:
                     json.dumps(msg.receipt),
                     msg.created_at,
                 ),
-            )
+            ).rowcount
+            if not inserted:
+                row = conn.execute(f"SELECT {_OUTBOX_COLS} FROM outbox WHERE message_id = ?", (mid,)).fetchone()
+                saved = self._row_to_message(row)
+                if (saved.channel, saved.recipient, saved.body, saved.dry_run) != (ch, recipient, safe_body, dry_run):
+                    raise DeliveryConflict("Delivery key is already bound to a different message.")
+                return saved
         if not dry_run and status == "queued_for_approval" and (ch == "local_log" or approved):
             # Approved direct enqueue and local_log go through the same
             # persist-before-delivery path (claim -> adapter -> terminal status).
@@ -338,8 +370,6 @@ class ChannelHub:
         return msg
 
     def stage_notification(self, event: str, recipient: str, label: str) -> None:
-        import hashlib
-
         message_id = "notification_" + hashlib.sha256(event.encode()).hexdigest()
         with self._connect() as conn:
             conn.execute(
@@ -360,4 +390,4 @@ class ChannelHub:
         return [self._row_to_message(r) for r in rows]
 
 
-__all__ = ["ChannelHub", "OutboxMessage", "SUPPORTED_CHANNELS"]
+__all__ = ["ChannelHub", "DeliveryConflict", "OutboxMessage", "SUPPORTED_CHANNELS"]

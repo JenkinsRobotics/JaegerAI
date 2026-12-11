@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 from pathlib import Path
+import subprocess
+import sys
+
+import pytest
 
 from jaeger_authority import redact_object, redact_text
 from jaeger_channels import ChannelHub
+from jaeger_channels.relay import DeliveryConflict
 
 
 def test_hermes_redaction_masks_tokens_and_urls() -> None:
@@ -41,6 +46,39 @@ def test_channel_hub_redacts_and_gates_external_delivery(tmp_path: Path) -> None
     assert m2.status == "sent"
     assert len(sent_log) == 1
     assert hub.status()["sent_count"] == 1
+
+
+def test_outbox_survives_process_exit_after_adapter_side_effect(tmp_path: Path) -> None:
+    proc = subprocess.run([sys.executable, "-B", "-c", """
+import os, sys
+from pathlib import Path
+from jaeger_channels import ChannelHub
+root = Path(sys.argv[1])
+hub = ChannelHub(root)
+def send(recipient, body):
+    (root / 'destination.txt').write_text(body)
+    os._exit(71)
+hub.register_adapter('telegram', send)
+hub.enqueue(channel='telegram', recipient='fixture', body='once', approved=True, delivery_key='submission')
+""", str(tmp_path)], timeout=15, capture_output=True)
+    assert proc.returncode == 71, proc.stderr.decode()
+    hub = ChannelHub(tmp_path)
+    message = hub.list_outbox()[0]
+    assert message.status == "sending"
+    hub.register_adapter("telegram", lambda *_: pytest.fail("Unknown delivery must not be sent again"))
+    assert hub.recover_interrupted_deliveries() == 1
+    assert hub.recover_interrupted_deliveries() == 0
+    same = hub.enqueue(channel="telegram", recipient="fixture", body="once", approved=True, delivery_key="submission")
+    assert same.message_id == message.message_id and same.status == "delivery_unknown"
+    assert same.receipt["attempts"] == 1
+    assert hub.approve_delivery(same.message_id, retry=True).status == "delivery_unknown"
+    assert (tmp_path / "destination.txt").read_text() == "once"
+    assert hub.reconcile_delivery(same.message_id, delivered=True).status == "sent"
+    assert hub.reconcile_delivery(same.message_id, delivered=True).status == "sent"
+    with pytest.raises(DeliveryConflict):
+        hub.reconcile_delivery(same.message_id, delivered=False)
+    with pytest.raises(DeliveryConflict):
+        hub.enqueue(channel="telegram", recipient="fixture", body="different", delivery_key="submission")
 
 
 def test_discord_ambient_room_buffer_and_bot_loop_guard() -> None:

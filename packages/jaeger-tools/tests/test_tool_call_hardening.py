@@ -7,7 +7,9 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from jaeger_contracts import ToolResult
+from jaeger_memory import SqliteStateMemory
 from jaeger_tools import ToolRegistry, ToolSpec, coerce_args, register_builtin_tools, register_progressive_tool_bridge
+from jaeger_tools.builtins import bind_tool_session
 
 
 def _make_registry(tmp_path: Path) -> ToolRegistry:
@@ -146,6 +148,22 @@ def test_search_offloaded_output_accepts_full_path_and_query_aliases(tmp_path: P
     )
     assert res.ok, res.error
     assert mem.offloader.calls == [("list_scheduled_jobs_res_abc.txt", "mail", 40)]
+
+
+def test_offloaded_output_pages_exact_text_only_in_the_active_session(tmp_path: Path) -> None:
+    memory = SqliteStateMemory(tmp_path)
+    reg = ToolRegistry(workspace=tmp_path)
+    register_builtin_tools(reg, workspace=tmp_path, memory=memory)
+    original = "first\r\nβeta"
+    artifact = memory.offloader.for_session("session-one").retain("shell", original)
+    with bind_tool_session("session-one"):
+        first = reg.execute("search_offloaded_output", {"filename": artifact.name, "length": 5})
+        page = json.loads(first.output)
+        second = reg.execute("search_offloaded_output", {"filename": artifact.name, "offset": page["next_offset"]})
+        assert page["text"] + json.loads(second.output)["text"] == original
+    with bind_tool_session("session-two"):
+        result = reg.execute("search_offloaded_output", {"filename": str(artifact)})
+        assert not result.ok
 
 
 def test_coerce_args_aliases_and_dict_to_string() -> None:

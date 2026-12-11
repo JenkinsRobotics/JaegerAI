@@ -86,6 +86,12 @@ h2 { font-size: 16px; margin-bottom: 7px; }
 .live-page .live-card + .live-card { margin-top: 12px; }
 .live-card p + button, .live-card label + button, .live-card button + label { margin-left: 7px; }
 .live-card pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.live-clarification fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 8px; }
+.live-clarification legend { font-weight: 600; padding: 0 0 8px; }
+.live-choice { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.live-choice small { display: block; color: var(--muted); }
+.live-response { display: grid; gap: 4px; }
+.live-clarification button { justify-self: start; min-height: 44px; }
 .live-list-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; border-top: 1px solid var(--line); padding: 9px 0; }
 .live-list-row span, .live-list-row small { color: var(--muted); }
 .live-extension button { flex-shrink: 0; }

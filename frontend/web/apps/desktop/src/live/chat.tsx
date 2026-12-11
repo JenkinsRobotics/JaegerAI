@@ -18,19 +18,43 @@ async function encodeFile(file: File): Promise<PromptAttachment> {
   return { name: file.name, mime_type: file.type || 'application/octet-stream', data_base64: data }
 }
 
-function PromptCard({ prompt, onAnswer }: { prompt: PendingPromptEntry; onAnswer: (decision: string) => Promise<void> }) {
+type PromptAnswer = { decision: string } | { selected_ids: string[]; freeform_text: string }
+
+function PromptCard({ prompt, onAnswer }: { prompt: PendingPromptEntry; onAnswer: (answer: PromptAnswer) => Promise<void> }) {
+  const [selected, setSelected] = useState<string[]>([])
+  const [text, setText] = useState('')
   const decide = useMutation({ mutationFn: onAnswer })
   const approval = prompt.approval
-  if (!approval) return <section className="live-card" aria-label="Clarification required">
-    {prompt.clarify?.question && <p>{prompt.clarify.question}</p>}
-    <p role="status">This Gateway does not yet accept clarification responses in the WebUI.</p>
-  </section>
+  const clarification = prompt.clarify
+  if (clarification) return <form className="live-card live-clarification" onSubmit={event => {
+    event.preventDefault()
+    decide.mutate({ selected_ids: selected, freeform_text: text.trim() })
+  }} aria-label="Clarification required">
+    <fieldset disabled={decide.isPending || decide.isSuccess}>
+      <legend>{clarification.question}</legend>
+      {clarification.options?.map(option => <label key={option.id} className="live-choice">
+        <input type={clarification.multi_select ? 'checkbox' : 'radio'} name={prompt.prompt_id} checked={selected.includes(option.id)}
+          onChange={event => setSelected(current => clarification.multi_select
+            ? (event.target.checked ? [...current, option.id] : current.filter(id => id !== option.id))
+            : [option.id])} />
+        <span>{option.label}{option.description && <small>{option.description}</small>}</span>
+      </label>)}
+      {clarification.allow_freeform && <label className="live-response">Your response
+        <textarea value={text} onChange={event => setText(event.target.value)} rows={2} maxLength={4000} />
+      </label>}
+      <button type="submit" disabled={(!selected.length && !text.trim()) || decide.isPending || decide.isSuccess}>
+        {decide.isPending ? 'Sending…' : decide.isSuccess ? 'Answer sent' : 'Send answer'}
+      </button>
+    </fieldset>
+    {decide.error && <p role="alert">{errorMessage(decide.error)}</p>}
+  </form>
+  if (!approval) return null
   return <section className="live-card" aria-label="Approval required">
     <strong>{approval.tool_name}</strong>
     <p>{approval.summary}</p>
     {approval.command && <pre>{approval.command}</pre>}
     {approval.choices?.map(choice => <button key={choice} disabled={decide.isPending}
-      onClick={() => decide.mutate(choice)}>
+      onClick={() => decide.mutate({ decision: choice })}>
       {{ approve: 'Approve once', allow_always: 'Always allow', deny: 'Deny' }[choice]}
     </button>)}
     {decide.error && <p role="alert">{errorMessage(decide.error)}</p>}
@@ -125,10 +149,10 @@ export function Chat({ id }: { id: string }) {
   const savedReply = turn && displayed.some(message => message.role === 'assistant' && message.request_id === turn.request)
   const turnText = turn && !savedReply ? turn.text : ''
 
-  async function answerPrompt(prompt: PendingPromptEntry, decision: string) {
+  async function answerPrompt(prompt: PendingPromptEntry, payload: PromptAnswer) {
     const result = await gateway.request('request.respond', {
       prompt_id: prompt.prompt_id, session_id: id, execution_generation: prompt.execution_generation,
-      payload: { decision }
+      payload
     })
     if (!result.ok) throw new Error(result.status)
     await query.invalidateQueries({ queryKey: sessionKey })
