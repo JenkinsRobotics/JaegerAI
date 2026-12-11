@@ -34,6 +34,9 @@ from jaeger_models import (
     recommend_models,
 )
 
+from jaeger_models.route_readiness import check_model_route
+
+from .subagent_loop_builder import guard_local_model_port
 from .turn_model_router import base_model, jev_engine_status
 
 
@@ -260,6 +263,29 @@ def get_routing(rt: Any) -> dict[str, Any]:
         "last_jev_decision": last_jev,
         "last_governance": last_gov,
     }
+
+
+def check_routing(rt: Any, *, live: bool) -> dict[str, Any]:
+    cfg = rt.routing.load()
+    slots = {"primary": cfg.primary or _canonical_active_model_id(rt, cfg), "fallback": cfg.fallback}
+    if cfg.routing_mode == "jev":
+        slots.update(jev_local=cfg.jev_local_model, jev_cloud=cfg.jev_cloud_model)
+
+    def probe(model_id: str) -> Mapping[str, Any]:
+        model = guard_local_model_port(
+            build_default_model(model=model_id, timeout_s=10.0),
+            governor=rt.governor, owner_tag="model-readiness",
+        )
+        return model.complete([{"role": "user", "content": "Reply with OK."}], tools=[], max_tokens=32)
+
+    checks: dict[str, dict[str, Any]] = {}
+    for slot, model_id in slots.items():
+        if not model_id:
+            continue
+        if model_id not in checks:
+            checks[model_id] = {**check_model_route(model_id, live_probe=probe if live else None), "slots": []}
+        checks[model_id]["slots"].append(slot)
+    return {"ok": True, "mode": "live" if live else "static", "routes": list(checks.values())}
 
 
 def update_routing(rt: Any, payload: Mapping[str, Any]) -> dict[str, Any]:

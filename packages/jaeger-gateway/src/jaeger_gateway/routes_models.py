@@ -8,7 +8,7 @@ from typing import Any, Callable
 
 from aiohttp import web
 
-from .routes_helpers import is_owner_actor, strict_json_object
+from .routes_helpers import is_owner_actor, owner_local_only, strict_json_object
 
 
 def register_models_routes(
@@ -30,6 +30,7 @@ def register_models_routes(
     model_jev_upstream: Callable[[], dict[str, Any]] | None = None,
     routing_provider: Callable[[], dict[str, Any]] | None = None,
     routing_updater: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    routing_checker: Callable[..., dict[str, Any]] | None = None,
 ) -> None:
     """Register `/v1/models*` routes cleanly on the Gateway app."""
     models_cache: dict[str, Any] = {"ts": 0.0, "info": None}
@@ -252,6 +253,29 @@ def register_models_routes(
     app.router.add_get("/v1/models/jev/upstream", get_model_jev_upstream)
     app.router.add_get("/v1/models/routing", get_model_routing)
     app.router.add_put("/v1/models/routing", put_model_routing)
+    register_model_readiness_route(app, routing_checker)
+
+
+def register_model_readiness_route(app: web.Application, checker: Callable[..., dict[str, Any]] | None) -> None:
+    readiness_lock = asyncio.Lock()
+
+    async def check(request: web.Request) -> web.Response:
+        if not owner_local_only(request):
+            return web.json_response({"ok": False, "error": "The model route check requires the local owner."}, status=403)
+        if checker is None:
+            return web.json_response({"ok": False, "error": "Model route check unavailable."}, status=501)
+        body = await strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        live = body.get("live", False)
+        if not isinstance(live, bool):
+            return web.json_response({"ok": False, "error": "live must be a boolean."}, status=400)
+        if readiness_lock.locked():
+            return web.json_response({"ok": False, "error": "A model route check is already running."}, status=409)
+        async with readiness_lock:
+            return web.json_response(await asyncio.to_thread(checker, live=live))
+
+    app.router.add_post("/v1/models/routing/check", check)
 
 
 __all__ = ["register_models_routes"]

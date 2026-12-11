@@ -122,11 +122,14 @@ class EventJournalRepository:
                 "SELECT request_id, session_id, result_json FROM requests WHERE status = 'running'"
             ).fetchall()
             for row in rows:
-                receipts = json.loads(row["result_json"]).get("tool_receipts", [])
+                result = json.loads(row["result_json"])
+                receipts = result.get("tool_receipts", [])
                 names = ", ".join(f"{item.get('tool', 'tool')} ({item['status']})" for item in receipts[-8:])
                 content = "The Gateway restarted during this run. Check the workspace before continuing any interrupted action."
                 if names:
                     content += f" Last saved tool results: {names}."
+                if result.get("acp_continuation"):
+                    content += " Review the ACP continuation receipt before sending another turn to that agent."
                 parts = [
                     {"type": "tool", "callId": item.get("call_id", str(index)),
                      "toolName": item.get("tool", "tool"), "status": item["status"],
@@ -141,7 +144,7 @@ class EventJournalRepository:
                 )
                 conn.execute(
                     "UPDATE requests SET status = 'failed', result_json = ?, updated_at = ? WHERE request_id = ?",
-                    (json.dumps({"ok": False, "error": content, "tool_receipts": receipts}), now, row["request_id"]),
+                    (json.dumps({**result, "ok": False, "error": content}), now, row["request_id"]),
                 )
                 conn.execute("UPDATE sessions SET status = 'idle' WHERE session_id = ?", (row["session_id"],))
             queued_rows = conn.execute(
@@ -172,7 +175,7 @@ class EventJournalRepository:
         reconciled: list[str] = []
         with self._db._lock, self._db.connect() as conn:
             rows = conn.execute(
-                "SELECT request_id, status FROM requests WHERE status IN ('running', 'queued') AND updated_at < ?",
+                "SELECT request_id, status, result_json FROM requests WHERE status IN ('running', 'queued') AND updated_at < ?",
                 (cutoff,),
             ).fetchall()
             for r in rows:
@@ -182,6 +185,7 @@ class EventJournalRepository:
                     "UPDATE requests SET status = 'interrupted', result_json = ?, updated_at = ? WHERE request_id = ?",
                     (
                         json.dumps({
+                            **json.loads(r["result_json"]),
                             "ok": False,
                             "verdict": "interrupted",
                             "error": f"Reconciled stale {prev_status} request",
@@ -208,11 +212,62 @@ class EventJournalRepository:
                 (json.dumps(result, default=str), time.time(), request_id),
             )
 
+    def record_acp_dispatch(self, request_id: str, receipt: Mapping[str, Any]) -> None:
+        with self._db._lock, self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT result_json FROM requests WHERE request_id = ? AND status = 'running'", (request_id,),
+            ).fetchone()
+            if row is None:
+                raise RuntimeError("ACP prompt has no active Gateway request to journal its dispatch.")
+            result = json.loads(row["result_json"])
+            result["acp_continuation"] = {**receipt, "phase": "dispatched"}
+            conn.execute(
+                "UPDATE requests SET result_json = ?, updated_at = ? WHERE request_id = ?",
+                (json.dumps(result), time.time(), request_id),
+            )
+
+    @staticmethod
+    def _latest_acp_row(conn: Any, session_id: str, agent_id: str) -> Any:
+        return conn.execute(
+            "SELECT request_id, status, result_json FROM requests WHERE session_id = ? "
+            "AND json_extract(result_json, '$.acp_continuation.agent_id') = ? "
+            "ORDER BY created_at DESC, rowid DESC LIMIT 1", (session_id, agent_id),
+        ).fetchone()
+
+    def acp_continuation(self, session_id: str, agent_id: str) -> dict[str, Any] | None:
+        with self._db.connect() as conn:
+            row = self._latest_acp_row(conn, session_id, agent_id)
+        if row is None:
+            return None
+        return {**json.loads(row["result_json"])["acp_continuation"], "request_id": row["request_id"], "request_status": row["status"]}
+
+    def review_acp_dispatch(self, session_id: str, agent_id: str, request_id: str) -> bool:
+        with self._db._lock, self._db.connect() as conn:
+            row = self._latest_acp_row(conn, session_id, agent_id)
+            if row is None or row["request_id"] != request_id or row["status"] in ("running", "queued"):
+                return False
+            result = json.loads(row["result_json"])
+            receipt = result["acp_continuation"]
+            if receipt["phase"] == "reviewed":
+                return True
+            if receipt["phase"] != "dispatched":
+                return False
+            receipt["phase"] = "reviewed"
+            conn.execute("UPDATE requests SET result_json = ? WHERE request_id = ?", (json.dumps(result), request_id))
+            return True
+
     def settle_request(self, request_id: str, status: str, result: Mapping[str, Any]) -> None:
         with self._db._lock, self._db.connect() as conn:
+            row = conn.execute("SELECT result_json FROM requests WHERE request_id = ?", (request_id,)).fetchone()
+            settled = dict(result)
+            receipt = json.loads(row["result_json"]).get("acp_continuation") if row is not None else None
+            if receipt:
+                if result.get("ok") and result.get("verdict") == "complete":
+                    receipt["phase"] = "settled"
+                settled["acp_continuation"] = receipt
             conn.execute(
                 "UPDATE requests SET status = ?, result_json = ?, updated_at = ? WHERE request_id = ?",
-                (status, json.dumps(dict(result), default=str), time.time(), request_id),
+                (status, json.dumps(settled, default=str), time.time(), request_id),
             )
 
     def health_check(self, *, deep_integrity: bool = True) -> dict[str, Any]:

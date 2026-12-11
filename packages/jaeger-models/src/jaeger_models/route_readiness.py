@@ -1,0 +1,71 @@
+"""Readiness evidence for a configured model route."""
+
+from __future__ import annotations
+
+import os
+from importlib.util import find_spec
+from typing import Any, Callable, Mapping
+from urllib.parse import urlsplit
+
+from .catalog import BUILTIN_PROFILES
+from .fallback_chain import FallbackReason, classify_provider_error
+from .provider_config import PROVIDER_SPECS
+
+
+def check_model_route(
+    model_id: str, *, live_probe: Callable[[str], Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    prefix, separator, suffix = model_id.partition(":")
+    specs = {spec.id: spec for spec in PROVIDER_SPECS}
+    provider = prefix if separator and prefix in {*specs, "mlx", "gguf"} else "ollama"
+    if provider == "ollama" and model_id.endswith((":cloud", "-cloud")):
+        provider = "ollama_cloud"
+    spec = specs.get(provider)
+    requested = suffix if provider == prefix and separator else model_id
+    result = {"model_id": model_id, "provider": provider, "status": "configured", "verified": False}
+    profile = BUILTIN_PROFILES.get(model_id) or BUILTIN_PROFILES.get(requested)
+    if profile is not None:
+        result["catalog_context_tokens"] = profile.context_window
+    if not requested.strip():
+        return {**result, "status": "missing_model_id"}
+    if provider in ("mlx", "gguf"):
+        dependency = "mlx_lm" if provider == "mlx" else "llama_cpp"
+        if find_spec(dependency) is None:
+            return {**result, "status": "transport_unavailable"}
+    else:
+        endpoint_spec = specs["ollama"] if provider == "ollama_cloud" else spec
+        assert endpoint_spec is not None
+        raw_url = os.environ.get(endpoint_spec.base_url_env)
+        if provider == "omlx" and not raw_url:
+            raw_url = os.environ.get("OMLX_HOST")
+        raw_url = raw_url or endpoint_spec.default_base_url
+        try:
+            url = urlsplit(raw_url)
+            valid = url.scheme in ("https", "http") and url.hostname and not url.username and not url.password
+        except ValueError:
+            valid = False
+        if not valid:
+            return {**result, "status": "invalid_endpoint"}
+        if provider not in ("ollama", "ollama_cloud", "omlx") and spec is not None:
+            key = os.environ.get(spec.api_key_env) or (os.environ.get("GOOGLE_API_KEY") if provider == "gemini" else "")
+            local_compat = provider == "openai" and url.hostname in ("localhost", "127.0.0.1", "::1")
+            if not key and not local_compat:
+                return {**result, "status": "missing_credentials"}
+    if live_probe is None:
+        return result
+    if provider in ("mlx", "gguf"):
+        return {**result, "status": "live_probe_unavailable"}
+    try:
+        response = live_probe(model_id)
+    except (OSError, RuntimeError, ValueError) as exc:
+        code = getattr(exc, "code", None) or getattr(exc.__cause__, "code", None)
+        reason = classify_provider_error(str(exc), status_code=code if isinstance(code, int) else None)
+        return {**result, "status": "probe_failed", "reason": reason.value if reason != FallbackReason.NO_FALLBACK else "provider_error"}
+    served = response.get("served_model")
+    if not isinstance(served, str) or not served.strip():
+        return {**result, "status": "served_model_unreported"}
+    if served.casefold() != requested.casefold():
+        return {**result, "status": "served_model_mismatch"}
+    if not str(response.get("content") or "").strip():
+        return {**result, "status": "empty_response"}
+    return {**result, "status": "verified", "verified": True}

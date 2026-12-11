@@ -81,6 +81,34 @@ def test_agent_loop_parallel_reads_arg_repair_policy_and_checkpoints(tmp_path: P
     assert "turn.complete" in seen_events
 
 
+def test_agent_loop_normalizes_transcript_and_blocks_duplicate_side_effects(tmp_path: Path) -> None:
+    executed = []
+    tools = ToolRegistry(workspace=tmp_path)
+
+    def record(args):
+        executed.append(args["value"])
+        return ToolResult("record", True, "saved")
+
+    tools.register(ToolSpec(name="record", description="Record a fixture value", schema={"required": ["value"]}, handler=record))
+    original = {"id": "write-1", "name": "record", "arguments": {"value": 1}}
+    model = ReplayModel([
+        {"tool_calls": [original, original, {"name": "record", "arguments": "{garbled"},
+                        {"name": "record", "arguments": '{"value": 2}'}]},
+        {"tool_calls": [original, {"id": "conflict", "name": "record", "arguments": {"value": 3}},
+                        {"id": "conflict", "name": "record", "arguments": {"value": 4}}]},
+        {"content": "Done."},
+    ])
+    result = AgentLoop(model=model, tools=tools).run_turn("Record the fixture values")
+    assert executed == [1, 2]
+    requests = [call["id"] for message in result["messages"] for call in message.get("tool_calls", [])]
+    replies = [message for message in result["messages"] if message["role"] == "tool"]
+    assert [row["tool_call_id"] for row in replies] == requests
+    assert len(requests) == len(set(requests)) == 5
+    assert "valid JSON object" in replies[1]["content"]
+    assert "replayed" in replies[3]["content"]
+    assert "conflicting" in replies[4]["content"]
+
+
 def test_agent_loop_halts_on_stuck_repetition(tmp_path: Path) -> None:
     tools = ToolRegistry(workspace=tmp_path, policy=PolicyEngine(), sandbox=UnconfinedSandbox())
     tools.register_shell_tool()

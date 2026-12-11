@@ -37,6 +37,7 @@ from jaeger_memory.compactor import (
     should_compact,
 )
 from jaeger_memory.context_guard import ContextBudget, ContextGuard
+from jaeger_models.providers import invoke_model_attempt
 
 from .auto_recovery import (
     RecoveryInterruptedError,
@@ -45,6 +46,7 @@ from .auto_recovery import (
 )
 from .backstop import MAX_TOOL_CALLS
 from .liveness import TurnLivenessWatchdog, resolve_turn_liveness_settings
+from .tool_calls import normalize_tool_calls
 
 logger = logging.getLogger(__name__)
 DEFAULT_COMPACTION_SUMMARY_TIMEOUT_S = 25.0
@@ -890,7 +892,7 @@ class AgentLoop:
             if self._auto_recovery_schedule is not None:
                 kwargs["schedule"] = self._auto_recovery_schedule
                 kwargs["jitter_ratio"] = 0.0
-            return invoke_with_auto_recovery(lambda: _single_provider_call(c), **kwargs)
+            return invoke_with_auto_recovery(lambda: invoke_model_attempt(lambda: _single_provider_call(c)), **kwargs)
 
         chain = base
         for mw in reversed(self._middlewares):
@@ -941,6 +943,7 @@ class AgentLoop:
         tool_calls: Sequence[Mapping[str, Any]],
         *,
         cancel_scope: Any = None,
+        call_errors: Mapping[str, str] | None = None,
     ) -> list[tuple[Mapping[str, Any], ToolResult]]:
         """RW-lock-partitioned execution with cooperative CancelScope checks between tools."""
         def _is_cancelled() -> bool:
@@ -952,9 +955,16 @@ class AgentLoop:
             return bool(getattr(cancel_scope, "is_cancelled", False))
 
         results: list[tuple[Mapping[str, Any], ToolResult]] = []
+        errors = call_errors or {}
         i = 0
         n = len(tool_calls)
         while i < n:
+            error = errors.get(str(tool_calls[i].get("id") or ""))
+            if error:
+                tc = tool_calls[i]
+                results.append((tc, ToolResult(tool_name=str(tc.get("name") or ""), ok=False, error=error)))
+                i += 1
+                continue
             if _is_cancelled():
                 tc = tool_calls[i]
                 results.append((
@@ -969,7 +979,11 @@ class AgentLoop:
                 continue
             if self._is_read_only(str(tool_calls[i].get("name") or "")):
                 batch: list[Mapping[str, Any]] = []
-                while i < n and self._is_read_only(str(tool_calls[i].get("name") or "")):
+                while (
+                    i < n
+                    and str(tool_calls[i].get("id") or "") not in errors
+                    and self._is_read_only(str(tool_calls[i].get("name") or ""))
+                ):
                     batch.append(tool_calls[i])
                     i += 1
                 if len(batch) > 1:
@@ -1087,6 +1101,13 @@ class AgentLoop:
                 {"role": "user", "content": user_content},
             ]
             ctx = TurnContext(session_id=self._session_id, messages=messages)
+            used_call_ids = {str(row["tool_call_id"]) for row in messages if row.get("tool_call_id")}
+            for row in messages:
+                used_call_ids.update(
+                    str(call["id"]) for call in row.get("tool_calls") or ()
+                    if isinstance(call, Mapping) and call.get("id")
+                )
+            issued_call_ids: set[str] = set()
             liveness_wd = _start_liveness_watchdog(ctx, mailbox=mailbox, cancel_scope=cancel_scope)
             verify_guard = (
                 PostEditVerificationGuard(max_nudges=1, workspace=self._workspace)
@@ -1219,7 +1240,10 @@ class AgentLoop:
                     if incoming and step < total_steps:
                         continue
                 content = str(resp.get("content") or "")
-                tool_calls = list(resp.get("tool_calls") or [])
+                tool_calls, call_errors = normalize_tool_calls(
+                    resp.get("tool_calls"), step=step, used_ids=used_call_ids, issued_ids=issued_call_ids,
+                    allow_repair=self._reliability is not None,
+                )
                 remaining_tool_calls = max(0, tool_call_limit - tool_calls_made)
                 tool_calls_truncated = len(tool_calls) > remaining_tool_calls
                 if tool_calls_truncated:
@@ -1296,7 +1320,7 @@ class AgentLoop:
                         "usage": dict(usage_totals),
                     }
 
-                batch_results = self._execute_tool_batch(ctx, tool_calls, cancel_scope=cancel_scope)
+                batch_results = self._execute_tool_batch(ctx, tool_calls, cancel_scope=cancel_scope, call_errors=call_errors)
                 tool_calls_made += len(batch_results)
                 strategy_hint: str | None = None
                 for tc, res in batch_results:

@@ -125,6 +125,8 @@ class AcpAgentBridge:
         cancel_event: threading.Event | None = None,
         model: str | None = None,
         extra_env: Mapping[str, str] | None = None,
+        resume_session_id: str = "",
+        on_dispatch: Callable[[str], None] | None = None,
     ) -> dict[str, Any]:
         cmd, _pkey, spec, is_override = self._command_and_spec_for(agent_id)
         allowlist = spec.env_allowlist if spec is not None else ()
@@ -147,13 +149,15 @@ class AcpAgentBridge:
         try:
             session.initialize(cancel_event=cancel_event)
             key = f"{agent_id}::{thread_id}" if thread_id else ""
-            prior_sid = self._thread_sessions.get(key) if key else None
+            prior_sid = resume_session_id or (self._thread_sessions.get(key) if key else None)
             if prior_sid:
                 try:
                     session.load_session(prior_sid, cwd=cwd, cancel_event=cancel_event)
                 except AcpClientError as exc:
                     if exc.code == "cancelled":
                         raise
+                    if resume_session_id:
+                        raise AcpClientError("Agent could not load the saved ACP session.", code="continuation_unavailable") from exc
                     session.new_session(cwd=cwd, cancel_event=cancel_event)
             else:
                 session.new_session(cwd=cwd, cancel_event=cancel_event)
@@ -161,6 +165,8 @@ class AcpAgentBridge:
                 self._thread_sessions[key] = session.session_id
             if model:
                 session.select_model(model)
+            if on_dispatch is not None:
+                on_dispatch(session.session_id)
             res = session.prompt(
                 prompt,
                 timeout_s=timeout_s,
@@ -211,16 +217,30 @@ class AcpAgentBridge:
         cancel_event: threading.Event | None = None,
         model: str | None = None,
         extra_env: Mapping[str, str] | None = None,
+        continuation: Mapping[str, Any] | None = None,
+        on_dispatch: Callable[[str, Path, bool], None] | None = None,
     ) -> dict[str, Any]:
         base_cwd = Path(cwd).expanduser().resolve() if cwd else self._workspace
         run_cwd = base_cwd
         isolated = False
         effective_thread_id = str(thread_id or "").strip()
+        saved_session = str(continuation.get("provider_session_id") or "") if continuation is not None else ""
+        saved_path = Path(str(continuation.get("path") or "")).resolve() if continuation is not None else None
+        if continuation is not None and (
+            not saved_session or not continuation.get("path") or saved_path is None or not saved_path.is_dir()
+            or str(base_cwd) != continuation.get("workspace") or use_worktree != continuation.get("isolated")
+            or tuple(agent_ids or ()) != (continuation.get("agent_id"),)
+        ):
+            return {"ok": False, "code": "continuation_unavailable", "error": "The saved ACP workspace or agent is unavailable."}
 
         if use_worktree:
             wt_thread = effective_thread_id or f"acp_{uuid.uuid4().hex[:10]}"
             try:
-                run_cwd, isolated = self._worktrees.acquire(base_cwd, wt_thread, require_isolation=True)
+                if saved_path is not None:
+                    run_cwd = self._worktrees.resume(base_cwd, wt_thread, saved_path)
+                    isolated = True
+                else:
+                    run_cwd, isolated = self._worktrees.acquire(base_cwd, wt_thread, require_isolation=True)
             except AcpWorktreeError as exc:
                 # Fail closed: NEVER silently run an isolated coding turn in the original checkout.
                 return {
@@ -231,6 +251,9 @@ class AcpAgentBridge:
                     "worktree_isolated": False,
                     "worktree": {"isolated": False, "preserved": False, "error": str(exc)},
                 }
+
+        if saved_path is not None and run_cwd.resolve() != saved_path:
+            return {"ok": False, "code": "continuation_unavailable", "error": "The ACP working directory changed."}
 
         targets = [str(a).strip().lower() for a in (agent_ids or ()) if str(a).strip()]
         if not targets:
@@ -276,6 +299,8 @@ class AcpAgentBridge:
                     cancel_event=cancel_event,
                     model=model,
                     extra_env=extra_env,
+                    resume_session_id=saved_session,
+                    on_dispatch=(lambda sid: on_dispatch(sid, run_cwd, isolated)) if on_dispatch is not None else None,
                 )
             except AcpClientError as exc:
                 last_err = str(exc)

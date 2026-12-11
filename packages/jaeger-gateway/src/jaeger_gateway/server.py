@@ -120,6 +120,7 @@ def create_gateway_app(
     nexus_provider: Callable[[Mapping[str, Any]], dict[str, Any]] | None = None,
     routing_provider: Callable[[], dict[str, Any]] | None = None,
     routing_updater: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    routing_checker: Callable[..., dict[str, Any]] | None = None,
     onboarding_provider: Callable[[], dict[str, Any]] | None = None,
     onboarding_completer: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     briefing_provider: Callable[[], dict[str, Any]] | None = None,
@@ -324,7 +325,7 @@ def create_gateway_app(
     )
     register_jobs_routines_routes(app, store=store)
     register_grokbot_routes(app, grokbot_team=grokbot_team, global_bus=global_bus)
-    register_rooms_acp_routes(app, grokbot_team=grokbot_team, global_bus=global_bus)
+    register_rooms_acp_routes(app, grokbot_team=grokbot_team, global_bus=global_bus, store=store)
     register_mcp_and_bot_routes(
         app, is_owner_actor=is_owner_actor, bots_status_getter=bots_status_getter,
         bot_upserter=bot_upserter, bot_deleter=bot_deleter, bot_messages_getter=bot_messages_getter,
@@ -359,7 +360,7 @@ def create_gateway_app(
         model_providers_getter=model_providers_getter, model_provider_updater=model_provider_updater,
         model_puller=model_puller, model_jev_tester=model_jev_tester, model_jev_status=model_jev_status,
         model_jev_installer=model_jev_installer, model_jev_upstream=model_jev_upstream,
-        routing_provider=routing_provider, routing_updater=routing_updater,
+        routing_provider=routing_provider, routing_updater=routing_updater, routing_checker=routing_checker,
     )
     register_memory_research_routes(
         app, store=store, global_bus=global_bus, memory_store=memory_store, learning_store=learning_store,

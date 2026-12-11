@@ -9,7 +9,7 @@ from aiohttp import web
 
 from jaeger_rooms import RoomError
 
-from .routes_helpers import emit_global, is_owner_actor, optional_json_body, strict_json_object
+from .routes_helpers import emit_global, is_owner_actor, optional_json_body, owner_local_only, strict_json_object
 
 
 def _err_resp(exc: Exception) -> web.Response:
@@ -23,6 +23,7 @@ def register_rooms_acp_routes(
     *,
     grokbot_team: Mapping[str, Any] | None = None,
     global_bus: Any = None,
+    store: Any = None,
 ) -> None:
     """Register `/v1/rooms*`, `/v1/team-packs/*`, and `/v1/acp/*`."""
     ctx = dict(grokbot_team or {})
@@ -211,6 +212,25 @@ def register_rooms_acp_routes(
         except Exception as exc:  # noqa: BLE001
             return _err_resp(exc)
 
+    async def acp_continuation_route(request: web.Request) -> web.Response:
+        if not owner_local_only(request):
+            return web.json_response({"ok": False, "error": "ACP continuation requires the local owner."}, status=403)
+        if store is None:
+            return web.json_response({"ok": False, "error": "ACP continuation unavailable."}, status=503)
+        session_id, agent_id = request.match_info["session_id"], request.match_info["agent_id"]
+        if request.method == "POST":
+            body = await strict_json_object(request)
+            if isinstance(body, web.Response):
+                return body
+            request_id = body.get("request_id")
+            if not isinstance(request_id, str) or not request_id:
+                return web.json_response({"ok": False, "error": "The reviewed request_id is required."}, status=400)
+            reviewed = await asyncio.to_thread(store.review_acp_dispatch, session_id, agent_id, request_id)
+            if not reviewed:
+                return web.json_response({"ok": False, "error": "That receipt is no longer current or is still running."}, status=409)
+        receipt = await asyncio.to_thread(store.acp_continuation, session_id, agent_id)
+        return web.json_response({"ok": True, "receipt": receipt})
+
     app.router.add_get("/v1/rooms", list_rooms_route)
     app.router.add_post("/v1/rooms", create_room_route)
     app.router.add_get("/v1/rooms/{room_id}", get_room_route)
@@ -223,6 +243,9 @@ def register_rooms_acp_routes(
     app.router.add_get("/v1/acp/agents", list_acp_agents_route)
     app.router.add_post("/v1/acp/discover", discover_acp_agents_route)
     app.router.add_post("/v1/acp/run", run_acp_route)
+    continuation_path = "/v1/sessions/{session_id}/acp-continuation/{agent_id}"
+    app.router.add_get(continuation_path, acp_continuation_route)
+    app.router.add_post(continuation_path, acp_continuation_route)
 
 
 __all__ = ["register_rooms_acp_routes"]

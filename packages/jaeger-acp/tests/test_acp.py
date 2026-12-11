@@ -60,6 +60,8 @@ while True:
         send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": sid}})
     elif method == "session/load":
         sid = msg["params"]["sessionId"]
+        if mode == "record_load":
+            Path(marker_path).write_text(json.dumps(msg["params"]), encoding="utf-8")
         send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": sid}})
     elif method == "session/prompt":
         txt = msg["params"]["prompt"][0]["text"]
@@ -351,6 +353,33 @@ def test_cancel_event_sends_session_cancel_to_exact_child_turn(tmp_path: Path) -
         assert out["verdict"] == "cancelled"
         assert out["stop_reason"] == "cancelled"
     assert marker.read_text(encoding="utf-8") == "CANCELLED:sess_fake_001"
+
+
+def test_new_acp_bridge_loads_saved_session_in_original_worktree(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    _init_git_repo(repo)
+    script = tmp_path / "peer.py"
+    marker = tmp_path / "load.json"
+    script.write_text(_FAKE_ACP_SERVER, encoding="utf-8")
+    settings = {"workspace": repo, "worktree_dir": tmp_path / "wt",
+                "command_overrides": {"gemini": [sys.executable, str(script), "record_load", str(marker)]}}
+    receipts = []
+    turn = {"agent_ids": ["gemini"], "thread_id": "thread", "use_worktree": True}
+    first = AcpAgentBridge(**settings).run_prompt(
+        **turn, prompt="First", on_dispatch=lambda sid, path, isolated: receipts.append({
+            "agent_id": "gemini", "provider_session_id": sid, "path": str(path), "workspace": str(repo), "isolated": isolated,
+        }),
+    )
+    assert first["ok"] and not marker.exists()
+    continuation = receipts[0]
+    draft = Path(continuation["path"]) / "draft.txt"
+    draft.write_text("preserved", encoding="utf-8")
+    second = AcpAgentBridge(**settings).run_prompt(**turn, prompt="Continue", continuation=continuation)
+    assert second["ok"]
+    assert json.loads(marker.read_text(encoding="utf-8")) == {
+        "sessionId": continuation["provider_session_id"], "cwd": continuation["path"], "mcpServers": [],
+    }
+    assert draft.read_text(encoding="utf-8") == "preserved"
 
 
 def test_acp_worktree_fail_closed_and_dirty_preservation(tmp_path: Path) -> None:

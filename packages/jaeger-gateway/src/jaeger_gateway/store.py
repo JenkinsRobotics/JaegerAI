@@ -349,6 +349,15 @@ class GatewayStore:
     def settle_request(self, request_id: str, status: str, result: Mapping[str, Any]) -> None:
         self._events.settle_request(request_id, status, result)
 
+    def record_acp_dispatch(self, request_id: str, receipt: Mapping[str, Any]) -> None:
+        self._events.record_acp_dispatch(request_id, receipt)
+
+    def acp_continuation(self, session_id: str, agent_id: str) -> dict[str, Any] | None:
+        return self._events.acp_continuation(session_id, agent_id)
+
+    def review_acp_dispatch(self, session_id: str, agent_id: str, request_id: str) -> bool:
+        return self._events.review_acp_dispatch(session_id, agent_id, request_id)
+
     def health_check(self, *, deep_integrity: bool = True) -> dict[str, Any]:
         return self._events.health_check(deep_integrity=deep_integrity)
 

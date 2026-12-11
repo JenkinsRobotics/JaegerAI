@@ -113,6 +113,19 @@ class AcpWorktreeManager:
     def _safe_id(self, thread_id: str) -> str:
         return _SAFE_ID_RE.sub("_", str(thread_id or "default")).strip("._-")[:64] or "default"
 
+    def resume(self, repo_root: Path, thread_id: str, saved_path: Path) -> Path:
+        expected = self._root / self._safe_id(thread_id)
+        try:
+            if expected.is_symlink() or expected != saved_path or self.resolve_repo_root(expected) != expected:
+                raise AcpWorktreeError("The saved ACP worktree no longer exists at its original location.")
+            common = [self._run_git(["rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=path, timeout_s=5.0)
+                      for path in (repo_root, expected)]
+            if any(probe.returncode != 0 for probe in common) or common[0].stdout.strip() != common[1].stdout.strip():
+                raise AcpWorktreeError("The saved ACP worktree belongs to another repository.")
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise AcpWorktreeError("Could not verify the saved ACP worktree.") from exc
+        return expected
+
     def acquire(
         self,
         repo_root: Path | str,

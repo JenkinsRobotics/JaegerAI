@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 import urllib.request
+from urllib.parse import quote
 from pathlib import Path
 from typing import Any
 
@@ -163,6 +164,14 @@ def _cmd_config() -> int:
 def _cmd_model(args: list[str]) -> int:
     if args and args[0] == "routing":
         rest = args[1:]
+        if rest and rest[0] == "check":
+            if set(rest[1:]) - {"--live"}:
+                print("Usage: ./jaeger model routing check [--live]")
+                return 2
+            live = "--live" in rest[1:]
+            data = _api_json("POST", "/v1/models/routing/check", {"live": live}, timeout=90.0 if live else 10.0)
+            print(json.dumps(data, indent=2))
+            return 0
         if not rest:
             data = _api_json("GET", "/v1/models/routing")
             r = data.get("routing") or {}
@@ -664,6 +673,8 @@ Usage:
   ./jaeger status                   Show live Gateway, 32 GB RAM, Mind Loop, Droid & Minecraft status
   ./jaeger config                   Inspect active paths, identity, model, channels & remote hosts
   ./jaeger model [id | routing ...] List models, switch active model, or configure hybrid routing tiers
+  ./jaeger model routing check [--live] Inspect configured routes and optionally probe provider replies
+  ./jaeger acp continuation <session> <agent> [--reviewed <request>] Inspect or acknowledge an interrupted ACP run
   ./jaeger onboard                  Run the 30-second Day-1 setup wizard (identity, routing & first goal)
   ./jaeger briefing                 Show Jaeger's "While You Were Out" status & self-action briefing
   ./jaeger avatar [--face vita]     Launch or check the optional sibling JaegerAvatar living stage (:8791)
@@ -896,6 +907,14 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_config()
     if cmd == "model":
         return _cmd_model(rest)
+    if cmd == "acp":
+        if len(rest) not in (3, 5) or rest[0] != "continuation" or (len(rest) == 5 and rest[3] != "--reviewed"):
+            print("Usage: ./jaeger acp continuation <session> <agent> [--reviewed <request>]")
+            return 2
+        path = f"/v1/sessions/{quote(rest[1], safe='')}/acp-continuation/{quote(rest[2], safe='')}"
+        result = _api_json("POST", path, {"request_id": rest[4]}) if len(rest) == 5 else _api_json("GET", path)
+        print(json.dumps(result, indent=2))
+        return 0
     if cmd == "onboard":
         return _cmd_onboard()
     if cmd == "briefing":

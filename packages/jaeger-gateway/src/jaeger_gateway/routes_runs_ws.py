@@ -220,6 +220,7 @@ def register_runs_ws_routes(
         row = store.get_request(request.match_info["request_id"])
         if row is None or row["session_id"] != sid:
             return web.json_response({"error": "Run not found"}, status=404)
+        row["result"].pop("acp_continuation", None)
         return web.json_response({"ok": True, **row})
 
     async def get_session_queue(request: web.Request) -> web.Response:

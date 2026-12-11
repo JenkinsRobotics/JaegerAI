@@ -6,6 +6,7 @@ import logging
 import os
 import threading
 import time
+from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from ..client_controls import ClientControls
@@ -234,7 +235,22 @@ def execute_acp_bot_turn(
     mailbox = rt.coordinator.get_active_mailbox(session_id)
     cancel_event = mailbox.abort_event if mailbox is not None else threading.Event()
     turn_workspace = workspace_for_session(rt, session_id)
+    request_id = str(run_ctx.get("request_id") or "")
+    continuation = rt.store.acp_continuation(session_id, acp_agent) if request_id else None
+    if continuation is not None and continuation["phase"] == "dispatched":
+        previous_id = continuation["request_id"]
+        message = f"ACP request {previous_id} has an unknown outcome. Review its workspace and acknowledge the receipt before continuing."
+        return {"ok": False, "verdict": "error", "code": "acp_review_required", "error": message, "content": message}
     step_counter = [0]
+
+    def _on_dispatch(provider_session_id: str, path: Path, isolated: bool) -> None:
+        rt.store.record_acp_dispatch(request_id, {
+            "agent_id": acp_agent,
+            "provider_session_id": provider_session_id,
+            "workspace": str(turn_workspace.resolve()),
+            "path": str(path.resolve()),
+            "isolated": isolated,
+        })
 
     def _on_delta(chunk: str, channel: str) -> None:
         if not chunk or cancel_event.is_set():
@@ -296,6 +312,8 @@ def execute_acp_bot_turn(
             on_permission_request=_on_permission,
             cancel_event=cancel_event,
             model=requested_model,
+            continuation=continuation,
+            on_dispatch=_on_dispatch if request_id else None,
         )
     finally:
         rt.governor.end_owner_work()

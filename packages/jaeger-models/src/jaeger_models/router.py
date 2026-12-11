@@ -20,6 +20,7 @@ from jaeger_contracts import ModelPort, ModelProfile
 from .catalog import ModelCatalog
 from .decide import DecisionRouter, RouteDecision
 from .fallback_chain import FallbackReason, SharedProviderRestRegistry, classify_provider_error
+from .providers import PartialModelStreamError, invoke_model_attempt
 
 
 def _provider_rest_key(model: ModelPort) -> str:
@@ -198,7 +199,7 @@ class StickyFallbackModel:
             if self.prepare_request is not None
             else (messages, dict(kwargs))
         )
-        return model.complete(req_msgs, **req_kw)
+        return invoke_model_attempt(lambda: model.complete(req_msgs, **req_kw), reject_partial_fallback=True)
 
     def complete(self, messages: Sequence[Mapping[str, Any]], **kwargs: Any) -> Mapping[str, Any]:
         self.last_attempts = []
@@ -235,7 +236,7 @@ class StickyFallbackModel:
                     reason = classify_provider_error(str(exc))
                     if reason != FallbackReason.NO_FALLBACK:
                         self.rests.mark_resting(pkey, reason)
-                if category == "fatal":
+                if category == "fatal" or isinstance(exc, PartialModelStreamError):
                     raise
                 msg = str(exc).lower()
                 if idx == 0 and self.overflow_fallbacks and any(
@@ -249,6 +250,8 @@ class StickyFallbackModel:
                                 self._pinned = ov
                             return res
                         except Exception as ov_exc:
+                            if isinstance(ov_exc, PartialModelStreamError):
+                                raise
                             last_exc = ov_exc
                             self.last_attempts.append(
                                 ModelRequestAttempt(model_name=ov.name, ok=False, error_type=type(ov_exc).__name__, error=str(ov_exc)[:240])
@@ -380,8 +383,9 @@ class JevRoutedModel:
     def complete(self, messages: Sequence[Mapping[str, Any]], **kwargs: Any) -> Mapping[str, Any]:
         task_kind = str(kwargs.pop("task_kind", "chat"))
         sensitive = bool(kwargs.pop("sensitive", False))
-        force_cloud = bool(kwargs.pop("force_cloud", False))
         force_local = bool(kwargs.pop("force_local", False))
+        force_cloud = bool(kwargs.pop("force_cloud", False)) and not force_local
+        local_required = force_local or (sensitive and self.router.local_only_when_sensitive)
         complexity = str(kwargs.pop("complexity", "auto"))
         is_autonomous = bool(kwargs.pop("is_autonomous", False))
         has_tools = bool(kwargs.get("tools"))
@@ -476,17 +480,17 @@ class JevRoutedModel:
                     "cloud_model_id": getattr(self.cloud_model, "model_id", self.cloud_model.name),
                     "local_model_id": getattr(self.local_model, "model_id", self.local_model.name),
                 })
-                if isinstance(gov, Mapping) and gov.get("target") in ("local", "cloud"):
+                if isinstance(gov, Mapping) and gov.get("target") in (("local",) if local_required else ("local", "cloud")):
                     self.last_governance = dict(gov)
                     effective_target = str(gov["target"])
             except Exception:  # noqa: BLE001 — governance callback must never break inference
                 pass
 
+        if local_required:
+            effective_target = "local"
         chosen = self.local_model if effective_target == "local" else self.cloud_model
         backup = self.cloud_model if chosen is self.local_model else self.local_model
-        allow_backup = backup is not chosen and not (
-            sensitive and self.router.local_only_when_sensitive and backup is self.cloud_model
-        )
+        allow_backup = backup is not chosen and not (local_required or force_cloud)
 
         candidates = [chosen, backup] if allow_backup else [chosen]
         if self.rests is not None and len(candidates) > 1:
@@ -537,7 +541,7 @@ class JevRoutedModel:
                     )
                 ):
                     call_kwargs["think"] = False
-                res = model.complete(messages, **call_kwargs)
+                res = invoke_model_attempt(lambda: model.complete(messages, **call_kwargs), reject_partial_fallback=True)
                 self.last_attempts.append(ModelRequestAttempt(model_name=model.name, ok=True))
                 if self.rests is not None:
                     self.rests.clear_rest(pkey)
@@ -556,5 +560,7 @@ class JevRoutedModel:
                         error=str(exc)[:240],
                     )
                 )
+                if isinstance(exc, PartialModelStreamError):
+                    raise
         assert last_exc is not None
         raise last_exc

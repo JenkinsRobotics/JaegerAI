@@ -66,6 +66,7 @@ from .mcp_registry_service import (
 )
 from .memory_wiki_service import discover_skills
 from .model_catalog_service import (
+    check_routing,
     configure_provider,
     cookbook_info,
     get_routing,
@@ -162,6 +163,7 @@ def build_runtime_app(
         system_pressure_reliever=lambda: relieve_system_pressure(rt),
         nexus_provider=None if rt.portable_core else (lambda args: nexus_telemetry_tool(rt, args)),
         routing_provider=lambda: get_routing(rt),
+        routing_checker=lambda *, live: check_routing(rt, live=live),
         routing_updater=lambda pl: update_routing(rt, pl),
         onboarding_provider=lambda: onboarding_status(rt),
         onboarding_completer=lambda pl: complete_onboarding(rt, pl),

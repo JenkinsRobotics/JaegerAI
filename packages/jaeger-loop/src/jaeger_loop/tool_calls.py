@@ -1,0 +1,72 @@
+"""Normalize model tool proposals before putting them into the transcript."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from jaeger_reliability.engine import repair_arguments
+
+
+def normalize_tool_calls(
+    raw: object, *, step: int, used_ids: set[str], issued_ids: set[str], allow_repair: bool,
+) -> tuple[list[dict[str, Any]], dict[str, str]]:
+    if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
+        return [], {}
+
+    calls: list[dict[str, Any]] = []
+    errors: dict[str, str] = {}
+    batch_ids: dict[str, dict[str, Any]] = {}
+    for index, item in enumerate(raw):
+        item = item if isinstance(item, Mapping) else {}
+        function = item.get("function")
+        fields = function if isinstance(function, Mapping) else item
+        name = fields.get("name")
+        provider_id = item.get("id")
+        provider_id = provider_id.strip() if isinstance(provider_id, str) else ""
+        args = fields.get("arguments", {})
+        if isinstance(args, Mapping) and set(args) == {"_raw"}:
+            args = args["_raw"]
+        if isinstance(args, str):
+            try:
+                args = repair_arguments(str(name or ""), args) if allow_repair else json.loads(args)
+            except ValueError:
+                args = None
+
+        error = ""
+        if not isinstance(name, str) or not name.strip():
+            name = "invalid_tool_call"
+            error = "Tool call omitted its name."
+        try:
+            if not isinstance(args, Mapping) or "_raw" in args:
+                raise ValueError("Invalid argument object")
+            args = dict(args)
+            json.dumps(args, allow_nan=False)
+        except (TypeError, ValueError):
+            args = {}
+            error = "Tool arguments must be a valid JSON object."
+        payload = {"name": name.strip(), "arguments": args}
+
+        previous = batch_ids.get(provider_id)
+        if previous is not None:
+            if error or any(previous[key] != value for key, value in payload.items()):
+                errors[previous["id"]] = "Provider reused one call ID for conflicting tool proposals."
+            continue
+        if provider_id in issued_ids:
+            error = "Provider replayed a tool call ID already received in this turn."
+
+        call_id = provider_id
+        if not call_id or call_id in used_ids:
+            call_id = f"call_{step}_{index}"
+            while call_id in used_ids:
+                call_id += "_"
+        used_ids.add(call_id)
+        call = {"id": call_id, **payload}
+        calls.append(call)
+        if provider_id:
+            issued_ids.add(provider_id)
+            batch_ids[provider_id] = call
+        if error:
+            errors[call_id] = error
+    return calls, errors

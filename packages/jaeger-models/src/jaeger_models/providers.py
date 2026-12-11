@@ -11,6 +11,7 @@ import contextlib
 import hashlib
 import json
 import os
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -33,6 +34,40 @@ def bind_stream_sink(sink: StreamSink | None) -> Iterator[None]:
         yield
     finally:
         _stream_sink_var.reset(token)
+
+
+class PartialModelStreamError(RuntimeError):
+    """The provider failed after publishing answer text for this attempt."""
+
+
+def invoke_model_attempt(invoke: Callable[[], Mapping[str, Any]], *, reject_partial_fallback: bool = False) -> Mapping[str, Any]:
+    """Close this attempt's writer before another attempt can start."""
+    sink = _stream_sink_var.get()
+    if sink is None:
+        return invoke()
+    lock = threading.Lock()
+    active = True
+    emitted_answer = False
+
+    def forward(kind: str, delta: str) -> None:
+        nonlocal emitted_answer
+        with lock:
+            if active:
+                sink(kind, delta)
+                emitted_answer |= kind == "text" and bool(delta)
+
+    try:
+        with bind_stream_sink(forward):
+            return invoke()
+    except Exception as exc:
+        with lock:
+            active = False
+            if reject_partial_fallback and emitted_answer and not isinstance(exc, PartialModelStreamError):
+                raise PartialModelStreamError("Provider failed after streaming part of its answer.") from exc
+        raise
+    finally:
+        with lock:
+            active = False
 
 
 def _emit_delta(kind: str, delta: str) -> None:
@@ -560,6 +595,7 @@ class OllamaModel:
                 "completion_tokens": completion_tokens,
             },
             "model": self._model,
+            "served_model": None if streaming else data.get("model"),
             "streamed": streaming,
         }
 
@@ -772,6 +808,7 @@ class OpenAICompatModel:
                 "cache_read_tokens": int((usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0),
             },
             "model": self._model,
+            "served_model": data.get("model"),
             "streamed": False,
         }
 
@@ -989,6 +1026,7 @@ class AnthropicModel:
                 "cache_creation_tokens": int(usage.get("cache_creation_input_tokens") or 0),
             },
             "model": self._model,
+            "served_model": data.get("model"),
             "streamed": False,
         }
 
@@ -1013,6 +1051,7 @@ def build_default_model(
     *,
     model: str | None = None,
     ollama_url: str | None = None,
+    timeout_s: float | None = None,
 ) -> Any:
     """Resolve the active model provider from env, ContextVar overlay, or explicit override."""
     from .overlay import resolve_overlaid_model
@@ -1022,10 +1061,11 @@ def build_default_model(
     if not isinstance(overlaid, str):
         return overlaid
     chosen = overlaid.strip() or chosen_raw
+    http_timeout = {} if timeout_s is None else {"timeout_s": timeout_s}
     if chosen.startswith("omlx:"):
         from .omlx import OmlxLocalModel
 
-        return OmlxLocalModel(chosen)
+        return OmlxLocalModel(chosen, **http_timeout)
     if chosen.startswith("mlx:"):
         from .local_engine import MlxLocalModel
 
@@ -1039,30 +1079,35 @@ def build_default_model(
             chosen.split(":", 1)[1],
             api_key=os.environ.get("ANTHROPIC_API_KEY", ""),
             base_url=os.environ.get("ANTHROPIC_BASE_URL", "https://api.anthropic.com"),
+            **http_timeout,
         )
     if chosen.startswith("openai:"):
         return OpenAICompatModel(
             chosen.split(":", 1)[1],
             api_key=os.environ.get("OPENAI_API_KEY", ""),
             base_url=os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1"),
+            **http_timeout,
         )
     if chosen.startswith("openrouter:"):
         return OpenAICompatModel(
             chosen.split(":", 1)[1],
             api_key=os.environ.get("OPENROUTER_API_KEY", ""),
             base_url=os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
+            **http_timeout,
         )
     if chosen.startswith("gemini:"):
         return OpenAICompatModel(
             chosen.split(":", 1)[1],
             api_key=os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY", ""),
             base_url=os.environ.get("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai"),
+            **http_timeout,
         )
     if chosen.startswith("ollama:"):
         chosen = chosen.split(":", 1)[1]
     return OllamaModel(
         model=chosen,
         base_url=ollama_url or os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434"),
+        timeout_s=timeout_s,
     )
 
 
