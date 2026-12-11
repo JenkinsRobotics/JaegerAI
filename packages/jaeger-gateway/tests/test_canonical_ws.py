@@ -209,6 +209,9 @@ async def test_canonical_ws_authorization_parity_and_approval_session_generation
             # 3. Local owner verifies session_id and execution_generation checks on request.respond
             async with client.ws_connect(CANONICAL_WS_PATH) as owner_ws:
                 await _wait_for_event(owner_ws, "gateway.ready")
+                hello = await _rpc(owner_ws, "a0", "client.hello", {"client_id": "owner", "watermarks": {sid_main: 0}})
+                open_requests = {request["prompt_id"]: request for request in hello["result"]["open_requests"]}
+                assert open_requests[sched_appr["approval_id"]]["approval"]["choices"] == ["approve", "deny"]
                 wrong_sess = await _rpc(
                     owner_ws,
                     "a1",

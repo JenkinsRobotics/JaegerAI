@@ -99,6 +99,19 @@ class SubsystemStatus(Result):
     detail: str = ""
 
 
+class ExtensionState(Result):
+    id: str
+    label: str
+    description: str
+    installed: bool
+    enabled: bool
+    default_enabled: Literal[False] = False
+    healthy: bool | None = None
+    routes: list[str] = Field(default_factory=list)
+    tools: list[str] = Field(default_factory=list)
+    detail: str = ""
+
+
 class RuntimeDescribeResult(Result):
     protocol: Literal["jaeger-gateway-v1"] = "jaeger-gateway-v1"
     instance_id: str
@@ -107,6 +120,7 @@ class RuntimeDescribeResult(Result):
     default_model: str = ""
     methods: list[str] = Field(default_factory=list)
     subsystems: list[SubsystemStatus] = Field(default_factory=list)
+    extensions: list[ExtensionState] = Field(default_factory=list)
 
 
 class SessionCreateParams(Params):

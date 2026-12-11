@@ -74,6 +74,19 @@ export interface EventRecord {
   payload?: Record<string, unknown>;
 }
 
+export interface ExtensionState {
+  id: string;
+  label: string;
+  description: string;
+  installed: boolean;
+  enabled: boolean;
+  default_enabled?: false;
+  healthy?: boolean | null;
+  routes?: Array<string>;
+  tools?: Array<string>;
+  detail?: string;
+}
+
 export interface GatewayReadyPayload {
   protocol?: "jaeger-gateway-v1";
   instance_id: string;
@@ -204,6 +217,7 @@ export interface RuntimeDescribeResult {
   default_model?: string;
   methods?: Array<string>;
   subsystems?: Array<SubsystemStatus>;
+  extensions?: Array<ExtensionState>;
 }
 
 export interface SessionCreateParams {

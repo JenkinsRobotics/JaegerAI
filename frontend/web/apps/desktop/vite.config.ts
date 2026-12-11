@@ -1,6 +1,6 @@
 import babel from '@rolldown/plugin-babel'
 import react, { reactCompilerPreset } from '@vitejs/plugin-react'
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 
 /** React Compiler preset scoped to modules that can actually contain
  *  components/hooks (JSX syntax or a react-ish import). The preset's default
@@ -135,9 +135,17 @@ const emojibaseAssets = () => ({
   }
 })
 
-export default defineConfig(({ command }) => ({
+function rendererAssets(command: string, mode: string) {
+  const preview = loadEnv(mode, __dirname).VITE_JAEGER_PREVIEW === '1'
+  return {
+    publicDir: preview ? 'public' : false as const,
+    plugins: [react(), cachedCompilerPass(command), tailwindcss(), ...(preview ? [emojibaseAssets()] : [])]
+  }
+}
+
+export default defineConfig(({ command, mode }) => ({
   base: './',
-  plugins: [react(), cachedCompilerPass(command), tailwindcss(), emojibaseAssets()],
+  ...rendererAssets(command, mode),
   css: {
     // Pin an explicit (empty) PostCSS config. Tailwind is handled entirely by
     // `@tailwindcss/vite`, so the renderer needs no PostCSS plugins — and

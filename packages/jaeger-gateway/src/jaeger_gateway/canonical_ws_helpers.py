@@ -59,7 +59,7 @@ def approval_row_to_pending_prompt(row: Mapping[str, Any]) -> dict[str, Any]:
             "summary": summary,
             "command": row.get("command"),
             "arguments": {},
-            "choices": ["approve", "allow_always", "deny"],
+            "choices": ["approve", "deny"] if tool_name == "schedule-proposal" else ["approve", "allow_always", "deny"],
             "timeout_s": 300,
         },
         "clarify": None,

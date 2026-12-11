@@ -58,6 +58,15 @@ def _probe_http(url: str, timeout: float = 4.0) -> dict[str, Any]:
 
 
 def run_doctor(*, json_output: bool = False) -> int:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from jaeger_ai.webui import installed_webui
+
+    try:
+        webui = installed_webui()
+        webui_error = ""
+    except (OSError, ValueError) as exc:
+        webui = None
+        webui_error = str(exc)
     missing_core = []
     for mod in REQUIRED_MODULES:
         try:
@@ -110,6 +119,8 @@ def run_doctor(*, json_output: bool = False) -> int:
         "gateway_live": gateway_live,
         "gateway_state_dir": live_state_dir,
         "gateway_temp_state_warning": temp_state_warning,
+        "webui_installed": webui is not None,
+        "webui_error": webui_error,
         "resources": res.get("data", {}).get("resources", {}) if res["ok"] else {},
     }
 
@@ -120,6 +131,7 @@ def run_doctor(*, json_output: bool = False) -> int:
         print(f"Python:   {tools['python']} ({tools['platform']})")
         print(f"Core:     {'OK' if report['core_packages_ok'] else 'MISSING: ' + ', '.join(missing_core)}")
         print(f"Optional: {len(installed_optional)}/{len(OPTIONAL_MODULES)} installed ({', '.join(installed_optional)})")
+        print(f"WebUI:    {webui if webui else webui_error or 'Backend-only profile'}")
         print(
             f"Binaries: node={tools['node']} ffmpeg={tools['ffmpeg']} yt-dlp={tools['yt_dlp']} "
             f"whisper={tools['whisper_cli']} ollama={tools['ollama_cli']}"

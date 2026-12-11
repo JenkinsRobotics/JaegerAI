@@ -17,6 +17,7 @@ from .contracts import CANONICAL_WS_PATH
 from .coordinator import RunCoordinator
 from .droid_voice import transcribe_clip
 from .modules import ModuleToggleRegistry
+from .extensions import ExtensionRegistry, register_extension_routes
 from .routes_autonomy_board import register_autonomy_board_routes
 from .routes_canonical_ws import register_canonical_ws_routes
 from .routes_channels_remote import register_channels_remote_routes
@@ -269,6 +270,8 @@ def create_gateway_app(
             raise
 
     app = web.Application(middlewares=[error_boundary_middleware, auth_middleware], client_max_size=40 * 1024 * 1024)
+    extensions = ExtensionRegistry(store, board_probe=kanban_board.summary if kanban_board is not None else None)
+    register_extension_routes(app, extensions)
     ext_guard = lambda req, sid: external_session_guard(store, req, sid)
     transcribe_fn = lambda *a, **kw: transcribe_clip(*a, **kw)
 
@@ -317,6 +320,7 @@ def create_gateway_app(
         runtime_info=runtime_info,
         on_approval_resolved=on_approval_resolved,
         subsystem_supervisor=active_supervisor,
+        extensions_provider=extensions.snapshot,
     )
     register_jobs_routines_routes(app, store=store)
     register_grokbot_routes(app, grokbot_team=grokbot_team, global_bus=global_bus)
@@ -402,6 +406,7 @@ def create_gateway_app(
         decision_digest_getter=decision_digest_getter, autonomy_grants_handler=autonomy_grants_handler,
         autonomy_subagents_handler=autonomy_subagents_handler, kanban_board=kanban_board,
         reminder_store=reminder_store, work_reminders_reader=work_reminders_reader, agent_bus_handler=agent_bus_handler,
+        board_enabled=lambda: extensions.is_enabled("kanban"),
     )
     register_embodiment_routes(
         app, store=store, hub=hub, global_bus=global_bus, governor=governor, droid_embodiment=droid_embodiment,
@@ -440,6 +445,8 @@ def create_gateway_app(
         no_cache = {"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0", "Pragma": "no-cache", "Expires": "0"}
 
         async def serve_spa(request: web.Request) -> web.StreamResponse:
+            if request.path.startswith(("/v1/", "/api/")):
+                return web.json_response({"error": "Endpoint not available."}, status=404)
             rel = request.match_info.get("tail", "").lstrip("/")
             if rel:
                 cand = (ui_root / rel).resolve()

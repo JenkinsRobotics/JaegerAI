@@ -652,7 +652,8 @@ def _print_help() -> None:
 
 Usage:
   ./jaeger ask "<prompt>"           Run a single prompt against the live Gateway
-  ./jaeger start                    Start the standalone Gateway API
+  ./jaeger start                    Start the Gateway and installed WebUI
+  ./jaeger open                     Open the installed WebUI
   jaeger core                       Start the portable Jaeger Core API
   ./jaeger stop [svc...] [--json]   Stop Gateway (or specified stack services) cleanly
   ./jaeger restart [svc...] [--json] Restart Gateway (or specified stack services) cleanly
@@ -676,7 +677,7 @@ Usage:
   ./jaeger minecraft [status|connect|...]    Inspect or connect Jaeger's live Mineflayer Minecraft body
   ./jaeger doctor [--json]          Verify all modular packages, binaries & Gateway
   ./jaeger setup [flags]            Run one-command reproducible setup (scripts/setup.sh)
-  ./jaeger verify [all|evals|backend|full] Run verification, consistency evals & jaeger-devtools gates
+  ./jaeger verify [all|evals|backend|frontend|full] Run verification and consistency checks
 """
     )
 
@@ -829,7 +830,21 @@ def main(argv: list[str] | None = None) -> int:
     if cmd in ("-h", "--help", "help"):
         _print_help()
         return 0
-    if cmd in {"chat", "open", "app"}:
+    if cmd == "open":
+        import webbrowser
+
+        from .webui import installed_webui
+
+        try:
+            ui_root = installed_webui()
+        except (OSError, ValueError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        if ui_root is None:
+            print("Build the Jaeger WebUI with python scripts/build-webui.py.", file=sys.stderr)
+            return 2
+        return 0 if webbrowser.open(_gateway_url()) else 1
+    if cmd in {"chat", "app"}:
         print("Frontend clients are archived in JenkinsRobotics/UI-Playground (archived-jaegerai-frontend).", file=sys.stderr)
         return 2
     if cmd == "ask":
@@ -842,8 +857,19 @@ def main(argv: list[str] | None = None) -> int:
     if cmd in ("start", "core"):
         from jaeger_gateway import serve_modular_gateway
 
+        from .webui import installed_webui
+
+        try:
+            ui_root = installed_webui() if cmd == "start" else None
+        except (OSError, ValueError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        if ui_root is not None:
+            os.environ.setdefault("JAEGER_DISABLE_EMBODIMENT", "1")
         asyncio.run(serve_modular_gateway(
             portable_core=cmd == "core" or sys.platform == "win32",
+            static_ui_dir=ui_root,
+            ui_on_gateway=ui_root is not None,
         ))
         return 0
     if cmd == "stack":

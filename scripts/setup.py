@@ -16,6 +16,7 @@ import argparse
 import os
 import subprocess
 import sys
+import tempfile
 import venv
 from pathlib import Path
 
@@ -33,6 +34,8 @@ CORE_PKGS = (
     "jaeger-checkpoints",
     "jaeger-loop",
     "jaeger-orchestration",
+    "jaeger-rooms",
+    "jaeger-acp",
     "jaeger-skills",
     "jaeger-mcp",
     "jaeger-macos",
@@ -60,14 +63,19 @@ COMPANION_PKGS = (
 DROID_PKGS = (
     "jaeger-droid",
     "jaeger-hardware",
+    "jaeger-wake",
+    "jaeger-choreography",
+    "jaeger-satellite",
 )
 
+PORTABLE_PACKAGES = CORE_PKGS + BUSINESS_PKGS + ("jaeger-realtime", "jaeger-vision", "jaeger-embodiment-minecraft") + DROID_PKGS
+
 PROFILE_PACKAGES: dict[str, tuple[str, ...]] = {
-    "core": CORE_PKGS + BUSINESS_PKGS + ("jaeger-realtime", "jaeger-vision", "jaeger-embodiment-minecraft") + DROID_PKGS,
+    "core": PORTABLE_PACKAGES,
     "business": CORE_PKGS + BUSINESS_PKGS,
     "companion": CORE_PKGS + COMPANION_PKGS,
     "droid": CORE_PKGS + COMPANION_PKGS + DROID_PKGS,
-    "full": CORE_PKGS + BUSINESS_PKGS + COMPANION_PKGS + DROID_PKGS,
+    "full": PORTABLE_PACKAGES,
 }
 
 
@@ -91,8 +99,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
 
-    if sys.version_info < (3, 11):
-        parser.error(f"JaegerAI requires Python 3.11+ (detected {sys.version.split()[0]}).")
+    if not (3, 11) <= sys.version_info[:2] < (3, 13):
+        parser.error(f"JaegerAI requires Python 3.11 or 3.12 (detected {sys.version.split()[0]}).")
 
     selected = select_packages(args.profile)
     env_venv = os.environ.get("JAEGER_VENV", "").strip()
@@ -129,28 +137,24 @@ def main(argv: list[str] | None = None) -> int:
     }
 
     print("[jaeger-setup] Ensuring base runtime dependencies...")
+    setuptools = "setuptools>=83" if args.profile in ("companion", "droid") else "setuptools>=68"
     subprocess.run(
-        [str(py_bin), "-m", "pip", "install", "-q", "aiohttp", "httpx", "pydantic", "pyyaml", "mcp"],
+        [str(py_bin), "-m", "pip", "install", "-q", setuptools, "wheel", "aiohttp", "httpx", "pydantic", "pyyaml", "mcp"],
         check=True,
         env=env,
     )
-    # Optional voice/ONNX acceleration (non-fatal if platform wheel unavailable)
-    subprocess.run(
-        [str(py_bin), "-m", "pip", "install", "-q", "onnxruntime"],
-        check=False,
-        env=env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-
-    pip_cmd = [str(py_bin), "-m", "pip", "install", "--no-deps", "--no-build-isolation", "-q"]
-    for pkg in selected:
-        pkg_dir = REPO_ROOT / "packages" / pkg
-        if pkg_dir.is_dir():
-            pip_cmd.extend(["-e", str(pkg_dir)])
-
     print(f"[jaeger-setup] Installing {len(selected)} standalone packages...")
-    subprocess.run(pip_cmd, check=True, env=env)
+    package_dirs = [str(REPO_ROOT / "packages" / pkg) for pkg in selected]
+    with tempfile.TemporaryDirectory(prefix="jaeger-setup-wheels-") as temp:
+        subprocess.run(
+            [str(py_bin), "-B", str(REPO_ROOT / "scripts" / "install-packages.py"), "--no-install",
+             "--no-build-isolation", "--wheel-dir", temp, *package_dirs],
+            check=True, env=env,
+        )
+        subprocess.run(
+            [str(py_bin), "-m", "pip", "install", "-q", *(str(wheel) for wheel in sorted(Path(temp).glob("*.whl")))],
+            check=True, env=env,
+        )
 
     state_dir.mkdir(parents=True, exist_ok=True)
     print(f"[jaeger-setup] Seeding verified Day-1 starter skills into {state_dir / 'skills'}...")
@@ -160,6 +164,9 @@ def main(argv: list[str] | None = None) -> int:
         "print(f\"[jaeger-setup] Starter skills: {len(r['installed'])} installed, {len(r['skipped'])} existing\")"
     )
     subprocess.run([str(py_bin), "-B", "-c", seed_code], check=True, env=env)
+
+    if args.profile == "full" and not args.skip_ui:
+        subprocess.run([str(py_bin), "-B", str(REPO_ROOT / "scripts" / "build-webui.py")], check=True, env=env)
 
     print("[jaeger-setup] Running jaeger doctor...")
     subprocess.run([str(py_bin), "-B", str(REPO_ROOT / "scripts" / "doctor.py")], check=False, env=env)

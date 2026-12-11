@@ -478,6 +478,7 @@ async def serve_modular_gateway(
     state_dir: Path | None = None,
     workspace: Path | None = None,
     static_ui_dir: Path | None = None,
+    ui_on_gateway: bool = False,
     portable_core: bool = False,
 ) -> None:
     """Boot the standalone modular Gateway API + WebApp listeners."""
@@ -489,6 +490,7 @@ async def serve_modular_gateway(
         state_dir=state_dir,
         workspace=workspace,
         static_ui_dir=static_ui_dir,
+        ui_on_gateway=ui_on_gateway,
         portable_core=portable_core,
     )
 

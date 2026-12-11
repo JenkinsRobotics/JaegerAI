@@ -66,6 +66,9 @@ async def test_jaeger_chat_openai_compat_board_reminders_and_python_client(tmp_p
             assert r_sse.status == 200
 
             # 5. Kanban board & one-shot reminders routes
+            assert (await client.get("/v1/board")).status == 409
+            toggle = await client.put("/v1/extensions/kanban", json={"enabled": True})
+            assert toggle.status == 200 and (await toggle.json())["extension"]["enabled"] is True
             r_card = await client.post("/v1/board/cards", json={"title": "Ship JaegerAI 1.0", "column": "todo"})
             assert r_card.status == 201
             card_id = (await r_card.json())["card"]["card_id"]
@@ -84,5 +87,7 @@ async def test_jaeger_chat_openai_compat_board_reminders_and_python_client(tmp_p
             assert ans == "Client SDK reply!"
             board_via_sdk = await asyncio.to_thread(sdk.board)
             assert board_via_sdk["counts"]["done"] == 1
+            assert (await client.put("/v1/extensions/kanban", json={"enabled": False})).status == 200
+            assert (await client.get("/v1/board")).status == 409
     finally:
         rt.close()

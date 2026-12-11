@@ -328,6 +328,7 @@ async def run_serve_modular_gateway(
     state_dir: Path | None = None,
     workspace: Path | None = None,
     static_ui_dir: Path | None = None,
+    ui_on_gateway: bool = False,
     portable_core: bool = False,
 ) -> None:
     """Boot the Gateway API. An explicitly supplied external UI is optional."""
@@ -341,7 +342,9 @@ async def run_serve_modular_gateway(
     gw_port = int(port or os.environ.get("JAEGER_GATEWAY_PORT") or "33418")
     ui_host = webui_host or os.environ.get("JAEGER_WEBUI_HOST") or gw_host
     ui_port = int(webui_port or os.environ.get("JAEGER_WEBUI_PORT") or "8790")
-    serve_external_ui = static_ui_dir is not None
+    serve_external_ui = static_ui_dir is not None and not ui_on_gateway
+    if ui_on_gateway and static_ui_dir is not None and not GatewayAuthPolicy._is_loopback(gw_host):
+        raise ValueError("The installed Jaeger WebUI requires a loopback Gateway listener.")
     if portable_core and (not GatewayAuthPolicy._is_loopback(gw_host) or (
         serve_external_ui and not GatewayAuthPolicy._is_loopback(ui_host)
     )):
@@ -399,7 +402,7 @@ async def run_serve_modular_gateway(
 
         if startup_watchdog is not None:
             startup_watchdog.report_progress("bind_listeners")
-        api_app = runtime.build_app(serve_ui=False, auth=api_auth)
+        api_app = runtime.build_app(serve_ui=ui_on_gateway and static_ui_dir is not None, auth=api_auth)
         api_runner = rt_web.AppRunner(api_app)
         await api_runner.setup()
         api_site = rt_web.TCPSite(api_runner, gw_host, gw_port)

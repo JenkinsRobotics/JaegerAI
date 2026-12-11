@@ -26,7 +26,8 @@ export class JaegerGatewayChat {
 
   constructor(
     private readonly WebSocketType: typeof WebSocket,
-    private readonly onEvent: (event: ChatGatewayEvent) => void
+    private readonly onEvent: (event: ChatGatewayEvent) => void,
+    private readonly onDisconnect?: () => void
   ) {}
 
   async request<Method extends keyof RpcMethods>(
@@ -45,6 +46,7 @@ export class JaegerGatewayChat {
 
     return new Promise((resolve, reject) => {
       const deadline = window.setTimeout(() => socket.close(), 10_000)
+      let connected = false
 
       socket.addEventListener('message', ({ data }) => {
         let frame: JsonRpcResponseFrame | { method: 'event'; params: ChatGatewayEvent }
@@ -77,6 +79,7 @@ export class JaegerGatewayChat {
             pending.reject(error)
           }
           this.pending.clear()
+          if (connected) this.onDisconnect?.()
         }
         reject(error)
       }, { once: true })
@@ -87,7 +90,10 @@ export class JaegerGatewayChat {
           client_id: this.clientId,
           source: 'web',
           supports_server_requests: false
-        }).then(() => resolve(socket), error => {
+        }).then(() => {
+          connected = true
+          resolve(socket)
+        }, error => {
           socket.close()
           reject(error)
         })

@@ -31,23 +31,32 @@ def register_autonomy_board_routes(
     autonomy_grants_handler: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
     autonomy_subagents_handler: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
     kanban_board: Any = None,
+    board_enabled: Callable[[], bool] | None = None,
     reminder_store: Any = None,
     work_reminders_reader: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     agent_bus_handler: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
 ) -> None:
     """Register `/v1/autonomy/*`, `/v1/board*`, `/v1/reminders*`, `/v1/work/*`, `/v1/agents/messages*`, and `/v1/cognition/*`."""
 
-    async def get_board(_request: web.Request) -> web.Response:
+    async def check_board() -> web.Response | None:
         if kanban_board is None:
-            return web.json_response({"ok": True, "columns": {}, "counts": {}, "total": 0})
-        return web.json_response(kanban_board.summary())
+            return web.json_response({"error": "Work Board is unavailable."}, status=501)
+        if board_enabled is not None and not await asyncio.to_thread(board_enabled):
+            return web.json_response({"error": "Enable Work Board in Extensions."}, status=409)
+        return None
+
+    async def get_board(_request: web.Request) -> web.Response:
+        if (blocked := await check_board()) is not None:
+            return blocked
+        return web.json_response(await asyncio.to_thread(kanban_board.summary))
 
     async def create_board_card(request: web.Request) -> web.Response:
-        if kanban_board is None:
-            return web.json_response({"ok": False, "error": "board unavailable"}, status=501)
+        if (blocked := await check_board()) is not None:
+            return blocked
         body = await request.json()
         try:
-            card = kanban_board.create_card(
+            card = await asyncio.to_thread(
+                kanban_board.create_card,
                 str(body.get("title") or ""), column=str(body.get("column") or "todo"),
                 priority=int(body.get("priority") or 2),
                 tags=body.get("tags") if isinstance(body.get("tags"), list) else (),
@@ -58,11 +67,12 @@ def register_autonomy_board_routes(
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
     async def move_board_card(request: web.Request) -> web.Response:
-        if kanban_board is None:
-            return web.json_response({"ok": False, "error": "board unavailable"}, status=501)
+        if (blocked := await check_board()) is not None:
+            return blocked
         body = await request.json()
         try:
-            card = kanban_board.move_card(
+            card = await asyncio.to_thread(
+                kanban_board.move_card,
                 request.match_info["card_id"], str(body.get("column") or "in_progress"),
                 notes=str(body["notes"]) if body.get("notes") is not None else None,
             )
@@ -73,10 +83,10 @@ def register_autonomy_board_routes(
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
     async def delete_board_card(request: web.Request) -> web.Response:
-        if kanban_board is None:
-            return web.json_response({"ok": False, "error": "board unavailable"}, status=501)
+        if (blocked := await check_board()) is not None:
+            return blocked
         cid = request.match_info["card_id"]
-        ok = kanban_board.delete_card(cid)
+        ok = await asyncio.to_thread(kanban_board.delete_card, cid)
         return web.json_response({"ok": ok, "deleted": cid}, status=200 if ok else 404)
 
     async def list_reminders_route(request: web.Request) -> web.Response:

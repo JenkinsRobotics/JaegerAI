@@ -7,6 +7,7 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PROFILE="full"
 DRY_RUN=0
+SKIP_UI=0
 VENV_DIR="${JAEGER_VENV:-}"
 
 while [[ $# -gt 0 ]]; do
@@ -20,6 +21,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     --skip-ui)
+      SKIP_UI=1
       shift
       ;;
     --dry-run)
@@ -91,7 +93,7 @@ case "${PROFILE}" in
   business)  SELECTED+=("${BUSINESS_PKGS[@]}") ;;
   companion) SELECTED+=("${COMPANION_PKGS[@]}") ;;
   droid)     SELECTED+=("${COMPANION_PKGS[@]}" "${DROID_PKGS[@]}") ;;
-  full)      SELECTED+=("${BUSINESS_PKGS[@]}" "${COMPANION_PKGS[@]}" "${DROID_PKGS[@]}") ;;
+  full)      SELECTED+=("${BUSINESS_PKGS[@]}" jaeger-realtime jaeger-vision jaeger-embodiment-minecraft "${DROID_PKGS[@]}") ;;
   *)
     echo "Unknown profile: ${PROFILE} (expected core|business|companion|droid|full)" >&2
     exit 2
@@ -116,34 +118,51 @@ if [[ "${DRY_RUN}" -eq 1 ]]; then
 fi
 
 if [[ ! -x "${VENV_DIR}/bin/python" ]]; then
+  BOOTSTRAP_PY=""
+  for candidate in "${JAEGER_BOOTSTRAP_PYTHON:-python3.12}" python3.11 python3; do
+    if command -v "${candidate}" >/dev/null 2>&1 &&
+      "${candidate}" -c 'import sys; raise SystemExit(not ((3, 11) <= sys.version_info[:2] < (3, 13)))'; then
+      BOOTSTRAP_PY="${candidate}"
+      break
+    fi
+  done
+  if [[ -z "${BOOTSTRAP_PY}" ]]; then
+    echo "JaegerAI needs Python 3.11 or 3.12. Set JAEGER_BOOTSTRAP_PYTHON to its executable." >&2
+    exit 1
+  fi
   echo "[jaeger-setup] Creating virtual environment at ${VENV_DIR}..."
-  python3 -m venv "${VENV_DIR}"
+  "${BOOTSTRAP_PY}" -m venv "${VENV_DIR}"
 fi
 
 PIP="${VENV_DIR}/bin/pip"
 PY="${VENV_DIR}/bin/python"
 
 echo "[jaeger-setup] Ensuring base runtime dependencies..."
-"${PIP}" install -q aiohttp httpx pydantic pyyaml mcp
-# Best-effort optional voice/speaker deps (non-fatal if platform wheel unavailable)
-"${PIP}" install -q onnxruntime 2>/dev/null || true
+SETUPTOOLS='setuptools>=68'
+if [[ "${PROFILE}" == "companion" || "${PROFILE}" == "droid" ]]; then
+  SETUPTOOLS='setuptools>=83'
+fi
+"${PIP}" install -q "${SETUPTOOLS}" wheel aiohttp httpx pydantic pyyaml mcp
 
-PIP_ARGS=(install --no-deps --no-build-isolation -q)
+PACKAGE_DIRS=()
 for pkg in "${SELECTED[@]}"; do
   pkg_dir="${REPO_ROOT}/packages/${pkg}"
   if [[ -d "${pkg_dir}" ]]; then
-    PIP_ARGS+=(-e "${pkg_dir}")
+    PACKAGE_DIRS+=("${pkg_dir}")
   fi
 done
 echo "[jaeger-setup] Installing ${#SELECTED[@]} standalone packages..."
-"${PIP}" "${PIP_ARGS[@]}"
+WHEEL_DIR="$(mktemp -d)"
+trap 'rm -rf "${WHEEL_DIR}"' EXIT
+"${PY}" -B "${REPO_ROOT}/scripts/install-packages.py" --no-install --no-build-isolation --wheel-dir "${WHEEL_DIR}" "${PACKAGE_DIRS[@]}"
+"${PIP}" install -q "${WHEEL_DIR}"/*.whl
 
 mkdir -p "${STATE_DIR}"
 
 echo "[jaeger-setup] Seeding verified Day-1 starter skills into ${STATE_DIR}/skills..."
 "${PY}" -B -c "from pathlib import Path; from jaeger_skills import ensure_starter_skills; r = ensure_starter_skills(Path('${STATE_DIR}') / 'skills'); print(f\"[jaeger-setup] Starter skills: {len(r['installed'])} installed, {len(r['skipped'])} existing\")"
 
-if [[ "${PROFILE}" == "companion" || "${PROFILE}" == "droid" || "${PROFILE}" == "full" ]]; then
+if [[ "${PROFILE}" == "companion" || "${PROFILE}" == "droid" ]]; then
   MF_SRC="${REPO_ROOT}/packages/jaeger-embodiment-minecraft/src/jaeger_embodiment_minecraft/mineflayer"
   MF_RUNTIME="${STATE_DIR}/runtimes/mineflayer"
   if [[ -d "${MF_SRC}" ]] && command -v npm >/dev/null 2>&1; then
@@ -252,8 +271,12 @@ SHIM
   return 0
 }
 
-if [[ "${PROFILE}" == "droid" || "${PROFILE}" == "full" ]]; then
+if [[ "${PROFILE}" == "droid" ]]; then
   provision_droid_ptz || echo "[jaeger-setup] droid-ptz provisioning skipped (best-effort, non-fatal)."
+fi
+
+if [[ "${PROFILE}" == "full" && "${SKIP_UI}" == "0" ]]; then
+  "${PY}" -B "${REPO_ROOT}/scripts/build-webui.py"
 fi
 
 echo "[jaeger-setup] Running jaeger doctor..."

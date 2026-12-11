@@ -90,6 +90,7 @@ class CanonicalRpcAuthority:
         runtime_info: Callable[[], Mapping[str, Any]] | None = None,
         on_approval_resolved: Callable[[str, str, str], None] | None = None,
         subsystem_supervisor: Any = None,
+        extensions_provider: Callable[[], list[dict]] | None = None,
         gateway_version: str = "0.0.8",
     ) -> None:
         self._store = store
@@ -98,6 +99,7 @@ class CanonicalRpcAuthority:
         self._runtime_info = runtime_info
         self._on_approval_resolved = on_approval_resolved
         self._subsystem_supervisor = subsystem_supervisor
+        self._extensions_provider = extensions_provider
         self._gateway_version = gateway_version
         self.instance_id = f"gw_{uuid.uuid4().hex[:12]}"
         self.authority_epoch = max(1, int(time.time() * 1000))
@@ -283,7 +285,7 @@ class CanonicalRpcAuthority:
         }
 
     def _handle_runtime_describe(
-        self, _params: RuntimeDescribeParams, _caller: CallerContext, _subscribe: Any
+        self, _params: RuntimeDescribeParams, caller: CallerContext, _subscribe: Any
     ) -> dict[str, Any]:
         info = self._runtime_info() if callable(self._runtime_info) else {}
         subsystems: list[dict[str, Any]] = [
@@ -300,6 +302,7 @@ class CanonicalRpcAuthority:
             "default_model": str(info.get("model") or info.get("default_model") or ""),
             "methods": sorted(CANONICAL_METHODS.keys()),
             "subsystems": subsystems,
+            "extensions": self._extensions_provider() if self._extensions_provider and caller.is_owner else [],
         }
 
     def _handle_session_create(
@@ -624,6 +627,7 @@ def register_canonical_ws_routes(
     runtime_info: Callable[[], Mapping[str, Any]] | None = None,
     on_approval_resolved: Callable[[str, str, str], None] | None = None,
     subsystem_supervisor: Any = None,
+    extensions_provider: Callable[[], list[dict]] | None = None,
 ) -> CanonicalRpcAuthority:
     """Mount `/v1/rpc/ws` canonical JSON-RPC WebSocket transport onto ``app``."""
     authority = CanonicalRpcAuthority(
@@ -633,6 +637,7 @@ def register_canonical_ws_routes(
         runtime_info=runtime_info,
         on_approval_resolved=on_approval_resolved,
         subsystem_supervisor=subsystem_supervisor,
+        extensions_provider=extensions_provider,
     )
 
     async def canonical_ws(request: web.Request) -> web.WebSocketResponse:

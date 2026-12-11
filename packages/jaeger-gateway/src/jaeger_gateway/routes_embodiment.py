@@ -9,7 +9,7 @@ from typing import Any, Callable, Mapping
 from aiohttp import web
 
 from .droid_voice import detect_voice_intent
-from .routes_helpers import emit_global, governor_estop_active, is_owner_actor, optional_json_body
+from .routes_helpers import emit_global, governor_estop_active, is_owner_actor, optional_json_body, owner_local_only
 
 
 def register_embodiment_routes(
@@ -320,6 +320,9 @@ def register_embodiment_routes(
     voice_lock = asyncio.Lock()
 
     async def droid_transcribe(request: web.Request) -> web.Response:
+        dictation = request.path == "/v1/voice/transcribe"
+        if dictation and not owner_local_only(request):
+            return web.json_response({"error": "Dictation requires local owner access."}, status=403)
         if voice_lock.locked():
             return web.json_response({"error": "A voice clip is already being transcribed."}, status=409)
         if transcribe_clip_fn is None:
@@ -333,12 +336,14 @@ def register_embodiment_routes(
             if not audio:
                 return web.json_response({"error": "No voice audio received."}, status=400)
             try:
-                speaker_gate = request.query.get("speaker_gate", "1") != "0"
+                speaker_gate = dictation or request.query.get("speaker_gate", "1") != "0"
                 result = await asyncio.to_thread(
-                    transcribe_clip_fn, bytes(audio), enroll=request.query.get("enroll") == "1", require_speaker_gate=speaker_gate,
+                    transcribe_clip_fn, bytes(audio), enroll=not dictation and request.query.get("enroll") == "1", require_speaker_gate=speaker_gate,
                 )
             except RuntimeError as exc:
                 return web.json_response({"error": str(exc)}, status=422)
+            if dictation:
+                return web.json_response(result)
             if isinstance(result, dict) and "intent" not in result:
                 intent = detect_voice_intent(str(result.get("transcript") or ""))
                 if intent:
@@ -413,6 +418,7 @@ def register_embodiment_routes(
     app.router.add_get("/v1/droid/devices", droid_devices)
     app.router.add_post("/v1/droid/capture", droid_capture)
     app.router.add_post("/v1/droid/transcribe", droid_transcribe)
+    app.router.add_post("/v1/voice/transcribe", droid_transcribe)
     app.router.add_get("/v1/droid/camera-stream", droid_camera_stream, allow_head=False)
     app.router.add_post("/v1/presence/voice/hear", presence_voice_hear)
 

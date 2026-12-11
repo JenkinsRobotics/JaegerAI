@@ -1,28 +1,21 @@
 # Jaeger WebUI
 
-The browser workbench runs with an in-browser preview service. It uses mock chat, account, and terminal data and builds independently of JaegerAI.
+The default build is the live browser client. It connects on the Gateway origin and uses `/v1/rpc/ws` and `/v1/*`. The Gateway owns sessions, model routing, authority, and extension state.
+
+Use `./install.sh --profile full` from the repository root to build into the external Jaeger cache. Then run `./jaeger start` and `./jaeger open`. `./install.sh --profile core` and `./jaeger core` provide a backend-only profile.
+
+For source verification:
 
 ```sh
-bun install --frozen-lockfile
 bun run typecheck
-bun run build
-bun run preview
+bun run test
+bun run build --outDir "$HOME/.cache/jaeger/web-check"
 ```
 
-The static build is in `apps/desktop/dist`. The frontend has its own build and dependencies. Jaeger Core installs and starts independently.
+Use `VITE_JAEGER_PREVIEW=1` to build the standalone preview. Live builds omit the preview entry and do not fall back to mock data when a Gateway endpoint fails.
 
-`apps/desktop/src/entry.ts` installs the preview transport before loading the UI. Account sign-in and billing show an unavailable dialog while the Jaeger services are disconnected.
-
-## Gateway chat integration
-
-Build with `VITE_JAEGER_GATEWAY_CHAT=1 bun run build` to connect chat to the canonical Jaeger Gateway WebSocket. Serve that build with a same-origin reverse proxy for `/v1/rpc/ws`, or use an isolated Gateway configured to serve the external static directory. The frontend does not select or start a Gateway automatically.
-
-Session creation, history, message submission, streaming, and Stop use the Gateway in this mode. The Gateway owns session and execution state. The other workspace views still use preview data. Attachments, interactive approvals, session mutations, and other controls need separate integration before deployment.
-
-Regenerate the frontend contract from the JaegerAI checkout after changing the Gateway protocol.
+From the repository root, regenerate the browser wire contract after changing the Gateway contract:
 
 ```sh
 python scripts/gen_gateway_contracts.py --out frontend/web/apps/desktop/src/lib/jaeger-gateway-contract.generated.ts
 ```
-
-Keep optional features behind the bundled plugin registration in `apps/desktop/src/contrib/plugins.ts`. The current baseline includes the main application routes and leaves Kanban and Radio disabled by default.

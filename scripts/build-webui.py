@@ -1,0 +1,60 @@
+"""Build Jaeger WebUI in an external cache and atomically select the result."""
+
+from __future__ import annotations
+
+import argparse
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import uuid
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from jaeger_ai.webui import webui_cache  # noqa: E402
+
+
+def build() -> Path:
+    cache = webui_cache().resolve()
+    if cache == ROOT or ROOT in cache.parents:
+        raise ValueError("Jaeger WebUI builds must use a cache outside the checkout.")
+    bun = shutil.which("bun")
+    if bun is None:
+        raise ValueError("The full install needs Bun. Use --profile core for the backend-only install.")
+    cache.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".build-", dir=cache) as temp:
+        stage = Path(temp)
+        source = stage / "source"
+        shutil.copytree(ROOT / "frontend" / "web", source, ignore=shutil.ignore_patterns(
+            "node_modules", "dist", ".git", "coverage", "test-results", "playwright-report",
+        ))
+        env = {**os.environ, "VITE_JAEGER_PREVIEW": "0", "BUN_INSTALL_CACHE_DIR": str(cache / "bun-cache")}
+        subprocess.run([bun, "install", "--frozen-lockfile", "--ignore-scripts"], cwd=source, env=env, check=True)
+        dist = stage / "dist"
+        subprocess.run([bun, "run", "build", "--outDir", str(dist)], cwd=source, env=env, check=True)
+        if not (dist / "index.html").is_file():
+            raise ValueError("The WebUI build did not produce an index.")
+        installed = cache / f"web-{uuid.uuid4().hex}"
+        installed.mkdir()
+        os.replace(dist, installed / "dist")
+        pointer = stage / "current"
+        pointer.write_text(installed.name + "\n", encoding="utf-8")
+        os.replace(pointer, cache / "current")
+    return installed / "dist"
+
+
+def main() -> int:
+    argparse.ArgumentParser(description=__doc__).parse_args()
+    try:
+        print(build())
+    except (ValueError, OSError, subprocess.CalledProcessError) as error:
+        print(f"Jaeger WebUI build failed: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

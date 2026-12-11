@@ -14,9 +14,9 @@
 
 ---
 
-## JaegerAI backend
+## JaegerAI Gateway and WebUI
 
-This repository contains the JaegerAI Gateway, runtime, storage, and tools. The Gateway exposes HTTP APIs and the versioned JSON-RPC WebSocket at `/v1/rpc/ws`. The operator CLI includes the single-turn `ask` command.
+This repository contains the JaegerAI Gateway, runtime, storage, tools, and the independently built [WebUI](frontend/web/README.md). The Gateway exposes HTTP APIs and the versioned JSON-RPC WebSocket at `/v1/rpc/ws`. The operator CLI includes the single-turn `ask` command.
 
 The existing browser, Mac, IDE, and interactive terminal clients are preserved in [UI Playground](https://github.com/JenkinsRobotics/UI-Playground/tree/main/archived-jaegerai-frontend).
 
@@ -45,7 +45,7 @@ Choose the track that fits you best:
 
 ### Option 2 — Source install (**Apple Silicon Source Checkout**)
 
-The full profile adds host integrations, voice, and Droid capabilities.
+The full profile installs the Gateway and builds the live WebUI into the external Jaeger cache. It requires Python 3.11 or 3.12 and Bun.
 
 ```bash
 git clone https://github.com/JenkinsRobotics/JaegerAI.git
@@ -57,8 +57,9 @@ cd JaegerAI
 # Verify packages, binaries, and the Gateway
 ./jaeger doctor
 
-# Start the local Gateway (:33418)
+# Start the local Gateway and WebUI (:33418)
 ./jaeger start
+./jaeger open
 
 # Send a single prompt
 ./jaeger ask "status?"
@@ -96,8 +97,10 @@ Under the hood, JaegerAI is engineered as a **100% modular, zero-daemon cognitiv
 ### Building & Verifying Locally
 
 ```bash
-# Run full backend + AST package layering + hygiene + frontend Vitest + TypeScript + Vite build verification
+# Run backend verification, architecture and codegen checks
 ./jaeger verify
+# Run the frontend checks and external-cache build
+./jaeger verify frontend
 
 # Build the portable Jaeger Core release ZIP from source
 python3 scripts/build-core.py --output dist-core

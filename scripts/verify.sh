@@ -16,6 +16,7 @@ run_evals() {
   echo "=== [EVALS & FITNESS] Behavioral Consistency (60 cases) + Architecture Fitness + Stage 0 Gates + Layering + Hygiene ==="
   "${VENV_PY}" -B "${REPO_ROOT}/scripts/check_health.py"
   "${VENV_PY}" -B "${REPO_ROOT}/scripts/gen_gateway_contracts.py" --check
+  "${VENV_PY}" -B "${REPO_ROOT}/scripts/gen_gateway_contracts.py" --check --out "${REPO_ROOT}/frontend/web/apps/desktop/src/lib/jaeger-gateway-contract.generated.ts"
   "${VENV_PY}" -B "${REPO_ROOT}/scripts/prompt_surface.py" check
   "${VENV_PY}" -B -m pytest -q --no-header -p no:cacheprovider \
     packages/jaeger-evals/tests \
@@ -86,7 +87,10 @@ run_devtools() {
 case "${TARGET}" in
   evals)    run_evals ;;
   backend)  run_backend ;;
-  frontend) echo "Frontend verification moved to JenkinsRobotics/UI-Playground."; exit 2 ;;
+  frontend)
+    (cd "${REPO_ROOT}/frontend/web"; bun run typecheck && bun run test)
+    "${VENV_PY}" -B "${REPO_ROOT}/scripts/build-webui.py"
+    ;;
   devtools) run_devtools ;;
   all)      run_evals && run_backend ;;
   full)     run_evals && run_backend && run_devtools ;;
