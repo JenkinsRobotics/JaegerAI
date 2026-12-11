@@ -118,9 +118,10 @@ const fail = (kind: FreeTierSignInFailure, message: null | string = null, retryA
  *  while a sign-in is already on screen must not restart it. */
 export function openFreeTierSignIn() {
   if ($freeTierSignIn.get().status === 'closed') {
-    if (isJaegerPreview()) {
+    const accountAvailable = (window as Window & { __JAEGER_ACCOUNT_AVAILABLE__?: boolean }).__JAEGER_ACCOUNT_AVAILABLE__
+    if (isJaegerPreview() || accountAvailable === false) {
       showUnavailableJaegerService(
-        'Jaeger account sign-in, plans, and payments aren’t connected in this preview. You can keep using the workspace.'
+        'Jaeger account sign-in, plans, and payments aren’t connected yet. You can keep using your local workspace.'
       )
       return
     }

@@ -18,7 +18,7 @@
 
 This repository contains the JaegerAI Gateway, runtime, storage, tools, and the independently built [WebUI](frontend/web/README.md). The Gateway exposes HTTP APIs and the versioned JSON-RPC WebSocket at `/v1/rpc/ws`. The operator CLI includes the single-turn `ask` command.
 
-The existing browser, Mac, IDE, and interactive terminal clients are preserved in [UI Playground](https://github.com/JenkinsRobotics/UI-Playground/tree/main/archived-jaegerai-frontend).
+Jaeger has one interface. Open it in a browser or use the macOS menu bar app, which loads the same Gateway page. Previous clients are preserved in [UI Playground](https://github.com/JenkinsRobotics/UI-Playground/tree/main/archived-jaegerai-frontend).
 
 ## Quick Start
 
@@ -61,11 +61,16 @@ cd JaegerAI
 ./jaeger start
 ./jaeger open
 
+# On macOS, start or reopen Jaeger through its menu bar icon
+./jaeger app
+
 # Send a single prompt
 ./jaeger ask "status?"
 ```
 
 Need more detail? See [docs/getting-started.md](docs/getting-started.md).
+
+`./jaeger app` starts the local Gateway if needed and builds the macOS host on first launch. The macOS host requires the Xcode command-line tools. Closing its window leaves the JaegerAI icon in the menu bar.
 
 ---
 

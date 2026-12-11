@@ -248,6 +248,7 @@ export interface SessionHandle {
   workspace?: string | null;
   archived?: boolean;
   updated_at?: number;
+  message_count?: number | null;
 }
 
 export interface SessionListParams {

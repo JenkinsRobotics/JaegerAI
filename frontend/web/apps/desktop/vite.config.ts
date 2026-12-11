@@ -135,17 +135,15 @@ const emojibaseAssets = () => ({
   }
 })
 
-function rendererAssets(command: string, mode: string) {
-  const preview = loadEnv(mode, __dirname).VITE_JAEGER_PREVIEW === '1'
+function rendererAssets(command: string) {
   return {
-    publicDir: preview ? 'public' : false as const,
-    plugins: [react(), cachedCompilerPass(command), tailwindcss(), ...(preview ? [emojibaseAssets()] : [])]
+    plugins: [react(), cachedCompilerPass(command), tailwindcss(), emojibaseAssets()]
   }
 }
 
 export default defineConfig(({ command, mode }) => ({
   base: './',
-  ...rendererAssets(command, mode),
+  ...rendererAssets(command),
   css: {
     // Pin an explicit (empty) PostCSS config. Tailwind is handled entirely by
     // `@tailwindcss/vite`, so the renderer needs no PostCSS plugins — and

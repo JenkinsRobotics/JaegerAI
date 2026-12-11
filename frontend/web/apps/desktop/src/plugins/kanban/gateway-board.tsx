@@ -1,6 +1,8 @@
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import { api, errorMessage, useGateway } from '../../live/api'
+import { gatewayApi } from '@/lib/workbench-backend'
+
+const api = gatewayApi(window.fetch.bind(window))
 
 interface Card {
   card_id: string
@@ -8,27 +10,31 @@ interface Card {
 }
 
 export default function WorkBoard() {
-  const board = useGateway<{ columns: Record<string, Card[]> }>('/v1/board')
+  const board = useQuery({
+    queryKey: ['/v1/board'],
+    queryFn: () => api<{ columns: Record<string, Card[]> }>('/v1/board')
+  })
   const [title, setTitle] = useState('')
   const create = useMutation({
-    mutationFn: (name: string) => api('/v1/board/cards', { method: 'POST', body: { title: name } }),
+    mutationFn: (name: string) => api('/v1/board/cards', 'POST', { title: name }),
     onSuccess: async () => { setTitle(''); await board.refetch() }
   })
   const move = useMutation({
     mutationFn: (move: { id: string; column: string }) =>
-      api(`/v1/board/cards/${encodeURIComponent(move.id)}/move`, { method: 'POST', body: { column: move.column } }),
+      api(`/v1/board/cards/${encodeURIComponent(move.id)}/move`, 'POST', { column: move.column }),
     onSuccess: () => board.refetch()
   })
   const columns = Object.entries(board.data?.columns ?? {})
-  return <section className="live-card">
-    <form className="live-controls" onSubmit={event => { event.preventDefault(); create.mutate(title.trim()) }}>
+  const error = board.error || create.error || move.error
+  return <section className="mx-auto flex max-w-4xl flex-col gap-4 p-6">
+    <form className="flex flex-wrap gap-3" onSubmit={event => { event.preventDefault(); create.mutate(title.trim()) }}>
       <input aria-label="Card title" value={title} onChange={event => setTitle(event.target.value)} />
       <button disabled={create.isPending || !title.trim()}>Add card</button>
     </form>
-    {(board.error || create.error || move.error) && <p role="alert">{errorMessage(board.error || create.error || move.error)}</p>}
+    {error && <p role="alert">{error.message}</p>}
     {columns.map(([column, cards]) => <section key={column}>
       <h2>{column.replaceAll('_', ' ')}</h2>
-      {cards.map(card => <div className="live-list-row" key={card.card_id}>
+      {cards.map(card => <div className="flex items-center justify-between gap-3 p-2" key={card.card_id}>
         <strong>{card.title}</strong>
         <select aria-label={`Move ${card.title}`} value={column} disabled={move.isPending}
           onChange={event => move.mutate({ id: card.card_id, column: event.target.value })}>

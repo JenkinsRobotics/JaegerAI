@@ -8,17 +8,9 @@ function reportStartupFailure(error: unknown) {
   document.getElementById('root')?.replaceChildren(message)
 }
 
-if (import.meta.env.VITE_JAEGER_PREVIEW === '1') {
-  void Promise.all([
-    import('./lib/jaeger-cleanroom-server'),
-    import('./lib/ui-preferences/boot')
-  ]).then(([preview, boot]) => {
-    preview.installJaegerCleanroomServer()
+void Promise.all([import('./lib/workbench-gateway'), import('./lib/ui-preferences/boot')])
+  .then(([gateway, boot]) => {
+    gateway.installWorkbenchGateway()
     return boot.bootRenderer(() => import('./main'))
-  }).catch(async error => {
-    const { showBootFailure } = await import('./lib/boot-failure')
-    showBootFailure(error)
-  }).catch(reportStartupFailure)
-} else {
-  void import('./live/root').then(({ mountLive }) => mountLive()).catch(reportStartupFailure)
-}
+  })
+  .catch(reportStartupFailure)

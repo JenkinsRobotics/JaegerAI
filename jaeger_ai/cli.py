@@ -663,6 +663,7 @@ Usage:
   ./jaeger ask "<prompt>"           Run a single prompt against the live Gateway
   ./jaeger start                    Start the Gateway and installed WebUI
   ./jaeger open                     Open the installed WebUI
+  ./jaeger app                      Open the same WebUI in the macOS menu bar app
   jaeger core                       Start the portable Jaeger Core API
   ./jaeger stop [svc...] [--json]   Stop Gateway (or specified stack services) cleanly
   ./jaeger restart [svc...] [--json] Restart Gateway (or specified stack services) cleanly
@@ -855,7 +856,11 @@ def main(argv: list[str] | None = None) -> int:
             print("Build the Jaeger WebUI with python scripts/build-webui.py.", file=sys.stderr)
             return 2
         return 0 if webbrowser.open(_gateway_url()) else 1
-    if cmd in {"chat", "app"}:
+    if cmd == "app":
+        from .macos_app import launch
+
+        return launch(_gateway_url())
+    if cmd == "chat":
         print("Frontend clients are archived in JenkinsRobotics/UI-Playground (archived-jaegerai-frontend).", file=sys.stderr)
         return 2
     if cmd == "ask":

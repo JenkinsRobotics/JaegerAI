@@ -158,6 +158,7 @@ class CanonicalRpcAuthority:
             "workspace": row.get("workspace") or None,
             "archived": str(row.get("status") or "") == "archived",
             "updated_at": float(row.get("updated_at") or row.get("created_at") or 0.0),
+            "message_count": row.get("message_count"),
         }
 
     def _stored_messages(self, session_id: str, *, limit: int) -> list[dict[str, Any]]:
@@ -359,7 +360,7 @@ class CanonicalRpcAuthority:
     def _handle_session_list(
         self, params: SessionListParams, caller: CallerContext, _subscribe: Any
     ) -> dict[str, Any]:
-        rows = self._store.list_sessions(limit=max(1, min(params.limit, 500)))
+        rows = self._store.list_sessions_with_counts(limit=params.limit)
         handles = [
             self._session_handle(row, caller=caller)
             for row in rows

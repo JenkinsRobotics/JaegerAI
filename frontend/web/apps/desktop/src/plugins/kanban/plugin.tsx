@@ -31,7 +31,7 @@ import {
 } from '@jaeger/plugin-sdk'
 
 import { $boardSlug, bindApi, boardKey, fetchBoard, useKanbanScope } from './api'
-import { KanbanBoardPage } from './board'
+import WorkBoard from './gateway-board'
 import { KANBAN_LOCALES } from './i18n'
 import { $newTaskLane, useKanban } from './ui'
 
@@ -109,7 +109,7 @@ const plugin: HermesPlugin = {
         id: 'page',
         area: ROUTES_AREA,
         data: { path: '/kanban' } satisfies RouteContribution,
-        render: () => <KanbanBoardPage />
+        render: () => <WorkBoard />
       },
       {
         id: 'count',

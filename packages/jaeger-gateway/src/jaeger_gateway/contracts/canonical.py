@@ -60,6 +60,7 @@ class SessionHandle(Result):
     workspace: str | None = None
     archived: bool = False
     updated_at: float = 0.0
+    message_count: int | None = None
 
 
 class SessionReplayWindow(Result):

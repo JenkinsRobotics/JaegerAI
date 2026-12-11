@@ -17,7 +17,6 @@ import {
 import { getGlobalModelOptions } from '@/hermes'
 import { type Translations, useI18n } from '@/i18n'
 import { CheckCircle2, Loader2 } from '@/lib/icons'
-import { isJaegerPreview } from '@/lib/is-jaeger-preview'
 import {
   $freeTierStatus,
   FREE_TIER_MODEL,
@@ -235,10 +234,10 @@ export function FreeTierSignInDialog({ onSelectModel }: FreeTierSignInDialogProp
 type FreeTierCopy = Translations['freeTier']
 
 function failureHeading(kind: FreeTierSignInFailure, copy: FreeTierCopy): string {
-  if (kind === 'unavailable' && isJaegerPreview()) {
-    return 'Service unavailable in this preview'
-  }
   switch (kind) {
+    case 'unavailable':
+      return 'Sign-in unavailable'
+
     case 'busy':
       return copy.busyHeading
 

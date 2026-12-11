@@ -20,6 +20,10 @@ if [[ "${1:-}" == "setup" ]]; then
   exec bash "${REPO_ROOT}/scripts/setup.sh" "$@"
 fi
 
+if [[ "${1:-}" == "app" && "$(uname -s)" == "Darwin" && ! -x "${VENV_PY}" ]]; then
+  bash "${REPO_ROOT}/install.sh" --profile full
+fi
+
 if [[ ! -x "${VENV_PY}" ]]; then
   echo "[jaeger] Environment not installed yet at ${JAEGER_VENV:-${DEFAULT_VENV}}." >&2
   if [[ "${1:-}" == "core" ]]; then

@@ -7,6 +7,7 @@ import { updateDebt } from '@jaeger/shared'
 import { atom } from 'nanostores'
 
 import { CANONICAL_GATEWAY_PROTOCOL } from '@/api/canonical-protocol'
+import { JAEGER_GATEWAY_PROTOCOL } from '@/lib/jaeger-gateway-contract.generated'
 import { $apiRequestScope, connectionScoped, profileScoped, type ResolvedOwner, resolveOwnerNow } from '@/api/client'
 import type {
   DesktopUpdateApplyOptions,
@@ -292,7 +293,8 @@ export function reportBackendContract(contract: number | undefined, protocol?: s
   // unknown explicit protocol must not fall back to a legacy version claim, so
   // it reads as an out-of-date backend.
   const reported =
-    protocol === undefined ? (contract ?? 0) : protocol === CANONICAL_GATEWAY_PROTOCOL ? REQUIRED_BACKEND_CONTRACT : 0
+    protocol === undefined ? (contract ?? 0)
+      : [CANONICAL_GATEWAY_PROTOCOL, JAEGER_GATEWAY_PROTOCOL].some(supported => supported === protocol) ? REQUIRED_BACKEND_CONTRACT : 0
 
   if (reported >= REQUIRED_BACKEND_CONTRACT) {
     dismissNotification(SKEW_TOAST_ID)

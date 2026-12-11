@@ -31,7 +31,7 @@ def build() -> Path:
         shutil.copytree(ROOT / "frontend" / "web", source, ignore=shutil.ignore_patterns(
             "node_modules", "dist", ".git", "coverage", "test-results", "playwright-report",
         ))
-        env = {**os.environ, "VITE_JAEGER_PREVIEW": "0", "BUN_INSTALL_CACHE_DIR": str(cache / "bun-cache")}
+        env = {**os.environ, "BUN_INSTALL_CACHE_DIR": str(cache / "bun-cache")}
         subprocess.run([bun, "install", "--frozen-lockfile", "--ignore-scripts"], cwd=source, env=env, check=True)
         dist = stage / "dist"
         subprocess.run([bun, "run", "build", "--outDir", str(dist)], cwd=source, env=env, check=True)
