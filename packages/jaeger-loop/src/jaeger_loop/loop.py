@@ -905,7 +905,13 @@ class AgentLoop:
             if self._auto_recovery_schedule is not None:
                 kwargs["schedule"] = self._auto_recovery_schedule
                 kwargs["jitter_ratio"] = 0.0
-            return invoke_with_auto_recovery(lambda: invoke_model_attempt(lambda: _single_provider_call(c)), **kwargs)
+            def attempt() -> Mapping[str, Any]:
+                return invoke_model_attempt(
+                    lambda: _single_provider_call(c),
+                    on_answer_published=lambda: c.metadata.__setitem__("_streamed_answer_on_call", True),
+                )
+
+            return invoke_with_auto_recovery(attempt, **kwargs)
 
         chain = base
         for mw in reversed(self._middlewares):

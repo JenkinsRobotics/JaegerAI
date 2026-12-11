@@ -40,7 +40,12 @@ class PartialModelStreamError(RuntimeError):
     """The provider failed after publishing answer text for this attempt."""
 
 
-def invoke_model_attempt(invoke: Callable[[], Mapping[str, Any]], *, reject_partial_fallback: bool = False) -> Mapping[str, Any]:
+def invoke_model_attempt(
+    invoke: Callable[[], Mapping[str, Any]],
+    *,
+    reject_partial_fallback: bool = False,
+    on_answer_published: Callable[[], None] | None = None,
+) -> Mapping[str, Any]:
     """Close this attempt's writer before another attempt can start."""
     sink = _stream_sink_var.get()
     if sink is None:
@@ -54,7 +59,10 @@ def invoke_model_attempt(invoke: Callable[[], Mapping[str, Any]], *, reject_part
         with lock:
             if active:
                 sink(kind, delta)
-                emitted_answer |= kind == "text" and bool(delta)
+                if not emitted_answer and kind == "text" and delta:
+                    emitted_answer = True
+                    if on_answer_published is not None:
+                        on_answer_published()
 
     try:
         with bind_stream_sink(forward):

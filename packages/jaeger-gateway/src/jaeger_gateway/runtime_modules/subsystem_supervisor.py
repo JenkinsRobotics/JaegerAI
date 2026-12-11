@@ -3,8 +3,10 @@
 Extracts optional boot loops out of Gateway's synchronous critical boot path into
 dedicated, bounded, toggleable isolation boundaries:
   1. `embodiment`: Droid / Hardware / Vision / Voice / SystemMonitor
-  2. `autonomy`: CognitiveLifeLoop / TaskBoardDispatcher / Scheduler / AutoDream
+  2. `autonomy`: CognitiveLifeLoop / TaskBoardDispatcher / AutoDream
   3. `integrations`: MCP servers / ChannelIngressSupervisor / Minecraft / Avatar
+
+The durable Routines scheduler uses the same isolation boundary and runs with Core.
 
 Guarantees:
   - `start_all_nonblocking()` returns immediately (<5 ms) so core `/health` and
@@ -316,7 +318,7 @@ def build_runtime_subsystem_supervisor(
     portable_core: bool = False,
     startup_timeout_s: float | None = None,
 ) -> SubsystemSupervisor:
-    """Build the 3 canonical Stage 3 optional worker groups for `ModularGatewayRuntime`."""
+    """Build the Core scheduler and optional runtime worker groups."""
     disable_all = _env_truthy("JAEGER_DISABLE_ALL_OPTIONAL_WORKERS", False)
     env_timeout = os.environ.get("JAEGER_SUBSYSTEM_STARTUP_TIMEOUT_S", "").strip()
     timeout = float(startup_timeout_s if startup_timeout_s is not None else (float(env_timeout) if env_timeout else 3.0))
@@ -347,23 +349,24 @@ def build_runtime_subsystem_supervisor(
         if getattr(rt, "sysmon", None) is not None:
             rt.sysmon.stop()
 
-    def _start_autonomy() -> None:
-        if getattr(rt, "_scheduler_stop", None) is not None:
-            rt._scheduler_stop.clear()
-        existing_sched = getattr(rt, "_scheduler_thread", None)
-        if existing_sched is None or not existing_sched.is_alive():
+    def _start_scheduler() -> None:
+        rt._scheduler_stop.clear()
+        if rt._scheduler_thread is None or not rt._scheduler_thread.is_alive():
             rt._scheduler_thread = threading.Thread(
                 target=lambda: scheduler_loop(rt), name="jaeger-scheduler", daemon=True
             )
             rt._scheduler_thread.start()
+
+    def _stop_scheduler() -> None:
+        rt._scheduler_stop.set()
+
+    def _start_autonomy() -> None:
         if getattr(rt, "cognition", None) is not None:
             rt.cognition.start()
         if getattr(rt, "board_dispatcher", None) is not None:
             rt.board_dispatcher.start()
 
     async def _stop_autonomy() -> None:
-        if getattr(rt, "_scheduler_stop", None) is not None:
-            rt._scheduler_stop.set()
         if getattr(rt, "cognition", None) is not None and hasattr(rt.cognition, "stop"):
             res = rt.cognition.stop()
             if inspect.isawaitable(res):
@@ -389,6 +392,7 @@ def build_runtime_subsystem_supervisor(
         if getattr(rt, "minecraft", None) is not None and hasattr(rt.minecraft, "close"):
             rt.minecraft.close()
 
+    sup.register(SubsystemSpec(name="scheduler", start_fn=_start_scheduler, stop_fn=_stop_scheduler))
     sup.register(
         SubsystemSpec(
             name="embodiment",

@@ -16,6 +16,7 @@ from aiohttp import web
 from jaeger_models import discover_jev_gguf, get_cached_llamacpp_scorer, llamacpp_available
 
 from ..auth import GatewayAuthPolicy
+from ..extensions import ExtensionRegistry
 from ..server import create_gateway_app
 from .approval_coordinator import note_ui_approval_poll, notify_approval_resolved
 from .artifacts_research_service import list_artifacts, list_reports, resolve_artifact_file, run_deep_research
@@ -114,6 +115,8 @@ def build_runtime_app(
     serve_ui: bool = False,
     auth: GatewayAuthPolicy | None = None,
 ) -> web.Application:
+    if not hasattr(rt, "extensions"):
+        rt.extensions = ExtensionRegistry(rt.store, probes={"kanban": lambda: rt.board.summary()})
     return create_gateway_app(
         store=rt.store,
         coordinator=rt.coordinator,
@@ -143,7 +146,8 @@ def build_runtime_app(
         modules_registry=rt.modules,
         evidence_store=rt.evidence,
         agent_importer=lambda args: import_external_agent_tool(rt, args),
-        kanban_board=rt.board,
+        kanban_board_provider=lambda: rt.board,
+        extension_registry=rt.extensions,
         reminder_store=rt.reminders,
         avatar_packs_provider=lambda: avatar_packs_info(rt),
         characters_getter=lambda: list_characters_info(rt),

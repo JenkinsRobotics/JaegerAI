@@ -17,7 +17,7 @@ from .contracts import CANONICAL_WS_PATH
 from .coordinator import RunCoordinator
 from .droid_voice import transcribe_clip
 from .modules import ModuleToggleRegistry
-from .extensions import ExtensionRegistry, register_extension_routes
+from .extensions import ExtensionRegistry, ExtensionUnavailable, register_extension_routes
 from .routes_autonomy_board import register_autonomy_board_routes
 from .routes_canonical_ws import register_canonical_ws_routes
 from .routes_channels_remote import register_channels_remote_routes
@@ -100,6 +100,8 @@ def create_gateway_app(
     evidence_store: Any = None,
     agent_importer: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     kanban_board: Any = None,
+    kanban_board_provider: Callable[[], Any] | None = None,
+    extension_registry: ExtensionRegistry | None = None,
     reminder_store: Any = None,
     avatar_packs_provider: Callable[[], dict[str, Any]] | None = None,
     characters_getter: Callable[[], dict[str, Any]] | None = None,
@@ -265,13 +267,18 @@ def create_gateway_app(
             return await handler(request)
         except json.JSONDecodeError:
             return web.json_response({"ok": False, "error": "Invalid JSON body."}, status=400)
+        except ExtensionUnavailable as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=503)
         except ValueError as exc:
             if "invalid literal for int()" in str(exc):
                 return web.json_response({"ok": False, "error": f"Invalid integer parameter: {exc}"}, status=400)
             raise
 
     app = web.Application(middlewares=[error_boundary_middleware, auth_middleware], client_max_size=40 * 1024 * 1024)
-    extensions = ExtensionRegistry(store, board_probe=kanban_board.summary if kanban_board is not None else None)
+    if kanban_board_provider is None and kanban_board is not None:
+        kanban_board_provider = lambda: kanban_board
+    board_probe = (lambda: kanban_board_provider().summary()) if kanban_board_provider is not None else None
+    extensions = extension_registry or ExtensionRegistry(store, probes={"kanban": board_probe} if board_probe else {})
     register_extension_routes(app, extensions)
     ext_guard = lambda req, sid: external_session_guard(store, req, sid)
     transcribe_fn = lambda *a, **kw: transcribe_clip(*a, **kw)
@@ -405,9 +412,9 @@ def create_gateway_app(
         cognition_predictions_getter=cognition_predictions_getter, autodream_handler=autodream_handler,
         elevated_toggler=elevated_toggler, execution_mode_setter=execution_mode_setter,
         decision_digest_getter=decision_digest_getter, autonomy_grants_handler=autonomy_grants_handler,
-        autonomy_subagents_handler=autonomy_subagents_handler, kanban_board=kanban_board,
+        autonomy_subagents_handler=autonomy_subagents_handler, kanban_board_provider=kanban_board_provider,
         reminder_store=reminder_store, work_reminders_reader=work_reminders_reader, agent_bus_handler=agent_bus_handler,
-        board_enabled=lambda: extensions.is_enabled("kanban"),
+        extensions=extensions,
     )
     register_embodiment_routes(
         app, store=store, hub=hub, global_bus=global_bus, governor=governor, droid_embodiment=droid_embodiment,

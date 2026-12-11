@@ -20,8 +20,9 @@ def register_jobs_routines_routes(app: web.Application, *, store: Any) -> None:
         if not owner_local_only(request):
             return web.json_response({"ok": False, "error": "Scheduled jobs are owner-local only."}, status=403)
         sid = request.match_info["session_id"]
-        if sid != MAIN_CHAT_SESSION_ID or store.get_session(sid) is None:
+        if sid != MAIN_CHAT_SESSION_ID:
             return web.json_response({"ok": False, "error": "session not found"}, status=404)
+        store.main_chat_session()
         status_filter = (request.query.get("status") or "").strip() or None
         jobs = store.list_scheduled_jobs(sid, status=status_filter)
         return web.json_response({"ok": True, "jobs": jobs, "count": len(jobs)})
@@ -30,7 +31,7 @@ def register_jobs_routines_routes(app: web.Application, *, store: Any) -> None:
         if not owner_local_only(request):
             return web.json_response({"ok": False, "error": "Scheduled jobs are owner-local only."}, status=403)
         sid = request.match_info["session_id"]
-        if sid != MAIN_CHAT_SESSION_ID or store.get_session(sid) is None:
+        if sid != MAIN_CHAT_SESSION_ID:
             return web.json_response({"ok": False, "error": "session not found"}, status=404)
         body = await strict_json_object(request)
         if isinstance(body, web.Response):
@@ -89,6 +90,7 @@ def register_jobs_routines_routes(app: web.Application, *, store: Any) -> None:
                 return web.json_response({"ok": False, "error": "depends_on cannot be combined with recurrence"}, status=400)
             depends_on = [pid.strip() for pid in depends_raw]
         try:
+            store.main_chat_session()
             job = store.create_scheduled_job(
                 session_id=sid, prompt=prompt, due_at=due_at, recurrence=recurrence, depends_on=depends_on,
                 metadata={field: body[field] for field in ("completion", "missed_runs") if field in body},

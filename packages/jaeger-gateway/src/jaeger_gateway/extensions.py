@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import Future
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Callable
+import logging
+from threading import Thread
+from typing import TYPE_CHECKING, Any, Callable, Mapping
 
 from aiohttp import web
 
@@ -13,6 +16,8 @@ from .routes_helpers import is_owner_actor, owner_local_only
 
 if TYPE_CHECKING:
     from .store import GatewayStore
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -31,14 +36,29 @@ CATALOG = (
     ExtensionSpec("creator", "Creator & Media Studio", "Content projects and media workflows."),
     ExtensionSpec("minecraft", "Minecraft Embodiment", "World and agent status."),
     ExtensionSpec("radio", "Radio", "Optional audio player."),
+    ExtensionSpec("hardware", "Hardware", "Physical device adapters."),
+    ExtensionSpec("choreography", "Choreography", "Stage cues and motion sequences."),
+    ExtensionSpec("youtube", "YouTube", "YouTube reference and studio tools."),
+    ExtensionSpec("business", "Business", "Business workflows and records."),
+    ExtensionSpec("channels", "Messaging Channels", "External messaging adapters."),
 )
+_SPECS = {spec.id: spec for spec in CATALOG}
+
+
+class ExtensionUnavailable(RuntimeError):
+    """An adapter cannot perform an operation now."""
 
 
 class ExtensionRegistry:
-    def __init__(self, store: GatewayStore, *, board_probe: Callable[[], object] | None) -> None:
+    """Own enablement and isolate each installed adapter's readiness work."""
+
+    def __init__(self, store: GatewayStore, *, probes: Mapping[str, Callable[[], object]]) -> None:
         self._store = store
-        self._probes = {"kanban": board_probe} if board_probe is not None else {}
-        self._healthy: dict[str, bool] = {}
+        self._probes = dict(probes)
+        self._jobs: dict[str, tuple[str, Future[Any]]] = {}
+        self._health: dict[str, tuple[bool, str]] = {}
+        self._disable_revisions: dict[str, int] = {}
+        self._configuration_lock = asyncio.Lock()
         with store._connect() as conn:
             conn.execute("CREATE TABLE IF NOT EXISTS gateway_extensions (id TEXT PRIMARY KEY, enabled INTEGER NOT NULL)")
 
@@ -51,15 +71,16 @@ class ExtensionRegistry:
 
     def _describe(self, spec: ExtensionSpec, enabled: bool) -> ExtensionState:
         installed = spec.id in self._probes
+        healthy, detail = self._health.get(spec.id, (None, "")) if enabled else (None, "")
         return ExtensionState(
             id=spec.id,
             label=spec.label,
             description=spec.description,
             installed=installed,
             enabled=enabled,
-            healthy=self._healthy.get(spec.id) if enabled else None,
+            healthy=healthy,
             routes=list(spec.routes) if enabled else [],
-            detail="" if installed else "This extension does not have an installed Gateway adapter.",
+            detail=detail if installed else "This extension does not have an installed Gateway adapter.",
         )
 
     def snapshot(self) -> list[dict]:
@@ -70,30 +91,92 @@ class ExtensionRegistry:
             for spec in CATALOG
         ]
 
-    def set_enabled(self, extension_id: str, enabled: bool) -> dict:
-        spec = next((item for item in CATALOG if item.id == extension_id), None)
-        if spec is None:
-            raise KeyError(extension_id)
-        if extension_id not in self._probes:
-            raise ValueError("This extension does not have an installed Gateway adapter.")
+    def _write_enabled(self, spec: ExtensionSpec, enabled: bool) -> dict:
         with self._store._connect() as conn:
             conn.execute(
                 "INSERT INTO gateway_extensions (id, enabled) VALUES (?, ?) "
                 "ON CONFLICT(id) DO UPDATE SET enabled = excluded.enabled",
-                (extension_id, enabled),
+                (spec.id, enabled),
             )
         return self._describe(spec, enabled).model_dump(mode="json")
 
-    async def probe(self, extension_id: str) -> None:
-        check = self._probes.get(extension_id)
-        if check is None:
-            return
+    async def set_enabled(self, extension_id: str, enabled: bool) -> dict:
+        spec = _SPECS[extension_id]
+        if extension_id not in self._probes:
+            raise ValueError("This extension does not have an installed Gateway adapter.")
+        revision = self._disable_revisions.get(extension_id, 0)
+        if enabled:
+            await self._probe(extension_id)
+        else:
+            self._disable_revisions[extension_id] = revision + 1
+        async with self._configuration_lock:
+            if enabled and revision != self._disable_revisions.get(extension_id, 0):
+                raise ValueError("The extension was disabled while its readiness check was running.")
+            return await asyncio.to_thread(self._write_enabled, spec, enabled)
+
+    async def health(self, extension_id: str) -> dict:
+        spec = _SPECS[extension_id]
+        if await asyncio.to_thread(self.is_enabled, extension_id):
+            try:
+                await self._probe(extension_id)
+            except ExtensionUnavailable:
+                logger.debug("Extension health check did not complete for %s", extension_id, exc_info=True)
+        enabled = await asyncio.to_thread(self.is_enabled, extension_id)
+        return self._describe(spec, enabled).model_dump(mode="json")
+
+    async def perform(self, extension_id: str, operation: Callable[[], Any], *, read_only: bool) -> Any:
+        _, running = self._jobs.get(extension_id, ("", None))
+        if running is not None and not running.done():
+            raise ExtensionUnavailable("The extension is busy. Try again shortly.")
+        job = self._start_job(extension_id, "operation", operation)
         try:
-            await asyncio.wait_for(asyncio.to_thread(check), timeout=2)
+            return await asyncio.wait_for(asyncio.wrap_future(job), timeout=2 if read_only else None)
+        except TimeoutError as exc:
+            message = "The extension did not respond in time."
+            self._health[extension_id] = (False, message)
+            raise ExtensionUnavailable(message) from exc
+
+    async def _probe(self, extension_id: str) -> None:
+        purpose, job = self._jobs.get(extension_id, ("", None))
+        if job is None or job.done():
+            job = self._start_job(extension_id, "health", self._probes[extension_id])
+        elif purpose != "health":
+            raise ExtensionUnavailable("The extension is busy. Try again shortly.")
+        try:
+            await asyncio.wait_for(asyncio.wrap_future(job), timeout=2)
+        except TimeoutError as exc:
+            message = "The extension readiness check timed out."
+            self._health[extension_id] = (False, message)
+            raise ExtensionUnavailable(message) from exc
         except Exception as exc:
-            self._healthy[extension_id] = False
-            raise RuntimeError("The extension failed its readiness check.") from exc
-        self._healthy[extension_id] = True
+            message = "The extension failed its readiness check."
+            self._health[extension_id] = (False, message)
+            raise ExtensionUnavailable(message) from exc
+        self._health[extension_id] = (True, "")
+
+    def _start_job(self, extension_id: str, purpose: str, operation: Callable[[], Any]) -> Future[Any]:
+        job: Future[Any] = Future()
+        job.set_running_or_notify_cancel()
+        self._jobs[extension_id] = (purpose, job)
+        # A stuck adapter cannot occupy the Core pool or delay Gateway shutdown.
+        Thread(
+            target=self._run_operation,
+            args=(job, operation),
+            name=f"jaeger-extension-{extension_id}",
+            daemon=True,
+        ).start()
+        return job
+
+    @staticmethod
+    def _run_operation(job: Future[Any], operation: Callable[[], Any]) -> None:
+        try:
+            job.set_result(operation())
+        except BaseException as exc:
+            if isinstance(exc, Exception):
+                job.set_exception(exc)
+            else:
+                logger.error("Extension worker exited during an operation", exc_info=True)
+                job.set_exception(ExtensionUnavailable("The extension worker exited."))
 
 
 def register_extension_routes(app: web.Application, registry: ExtensionRegistry) -> None:
@@ -111,16 +194,23 @@ def register_extension_routes(app: web.Application, registry: ExtensionRegistry)
         if not isinstance(body, dict) or type(body.get("enabled")) is not bool:
             return web.json_response({"error": "enabled must be a boolean."}, status=400)
         try:
-            if body["enabled"]:
-                await registry.probe(request.match_info["extension_id"])
-            result = await asyncio.to_thread(registry.set_enabled, request.match_info["extension_id"], body["enabled"])
+            result = await registry.set_enabled(request.match_info["extension_id"], body["enabled"])
         except KeyError:
             return web.json_response({"error": "Unknown extension."}, status=404)
         except ValueError as exc:
             return web.json_response({"error": str(exc)}, status=409)
-        except RuntimeError as exc:
+        except ExtensionUnavailable as exc:
             return web.json_response({"error": str(exc)}, status=503)
         return web.json_response({"extension": result})
 
+    async def extension_health(request: web.Request) -> web.Response:
+        if not is_owner_actor(request):
+            return web.json_response({"error": "Extension health requires owner access."}, status=403)
+        try:
+            return web.json_response({"extension": await registry.health(request.match_info["extension_id"])})
+        except KeyError:
+            return web.json_response({"error": "Unknown extension."}, status=404)
+
     app.router.add_get("/v1/extensions", list_extensions)
     app.router.add_put("/v1/extensions/{extension_id}", set_extension)
+    app.router.add_get("/v1/extensions/{extension_id}/health", extension_health)

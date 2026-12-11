@@ -36,6 +36,8 @@ from jaeger_mcp import LiveMCPManager, MCPOAuthFlowManager, MCPOAuthTokenStore, 
 from jaeger_memory import LocalWikiStore, PersistentLearningStore, SqliteStateMemory
 from jaeger_models import (
     ConversationCacheMarkStore,
+    HybridRoutingStore,
+    ModelUsageLedger,
     ProviderConfigStore,
     SharedProviderRestRegistry,
     list_resident_local_models,
@@ -54,7 +56,6 @@ from jaeger_orchestration import (
     DryRunSimulator,
     DurableMailbox,
     FollowUpStore,
-    KanbanBoard,
     OneShotReminderStore,
     ResourceGovernor,
     RoutineStore,
@@ -66,6 +67,7 @@ from jaeger_orchestration import (
 )
 from jaeger_reliability import ReliabilityEngine
 from jaeger_rooms import RoomStore, RoomTurnRouter
+from jaeger_skills import ensure_starter_skills
 from jaeger_tools import BrowserRunJudge, PtySessionManager, RemoteHostRegistry, RetainedEvidenceStore, SiteGotchasStore, SSHBackend, ToolRegistry, register_builtin_tools
 
 from ..auth import GatewayAuthPolicy
@@ -123,6 +125,12 @@ def _init_core_stores(rt: Any, *, state_dir: Path | None, workspace: Path | None
     load_secrets_into_env(rt.state_dir)
     rt.provider_config = ProviderConfigStore(rt.state_dir)
     rt.provider_rests = SharedProviderRestRegistry()
+    rt.routing = HybridRoutingStore(rt.state_dir)
+    rt.model_ledger = ModelUsageLedger(rt.state_dir / "model_telemetry.sqlite3")
+    try:
+        ensure_starter_skills(rt.state_dir / "skills")
+    except Exception:  # noqa: BLE001
+        pass
     rt.live_pages = LivePageStore(rt.state_dir)
     default_workspace = rt.state_dir / "workspace" if portable_core else Path.cwd()
     rt.workspace = (
@@ -170,7 +178,6 @@ def _init_core_stores(rt: Any, *, state_dir: Path | None, workspace: Path | None
     rt.evidence = RetainedEvidenceStore(rt.state_dir / "evidence")
     rt.site_gotchas = SiteGotchasStore(rt.state_dir / "browser_gotchas.json")
     rt.browser_judge = BrowserRunJudge(gotchas_store=rt.site_gotchas)
-    rt.board = KanbanBoard(rt.state_dir / "board.sqlite3")
     rt.reminders = OneShotReminderStore(rt.state_dir / "board.sqlite3")
     rt._agent_mode = AgentMode.BUILD
     rt.workflows = WorkflowEngine(rt.state_dir / "workflows.sqlite3")
@@ -244,7 +251,7 @@ def _init_autonomy_and_orchestration(rt: Any, *, portable_core: bool) -> None:
         cognition_graph=rt.cognition_graph,
         world_model=rt.world,
         skill_saver=lambda name, md: save_auto_skill(rt, name, md),
-        board_card_creator=rt.board.create_card,
+        board_card_creator=lambda *args, **kwargs: rt.board.create_card(*args, **kwargs),
     )
     rt._last_proactive_chat_at = 0.0
     rt.initiative = InitiativeEngine(

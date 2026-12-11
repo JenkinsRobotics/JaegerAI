@@ -10,7 +10,7 @@ from jaeger_contracts import ToolResult
 from jaeger_gateway.sse_middleware import _SseLoopMiddleware
 from jaeger_gateway.stream import SessionEventHub
 from jaeger_loop import AgentLoop, TurnVerdict
-from jaeger_models.providers import _emit_delta
+from jaeger_models.providers import _emit_delta, bind_stream_sink
 
 
 class _Transient503(RuntimeError):
@@ -102,3 +102,23 @@ def test_sse_middleware_blocks_recovery_once_answer_text_streamed() -> None:
     assert model.calls == 1
     replayed = hub.replay_after(sid, after_seq=0)
     assert all(ev["event"] != "turn.recovery_wait" for ev in replayed)
+
+
+def test_direct_loop_blocks_recovery_after_publishing_partial_answer() -> None:
+    def _fail_mid_answer() -> Mapping[str, Any]:
+        _emit_delta("text", "Partial answer")
+        raise _Transient503("503 dropped mid-answer")
+
+    model = _StreamingModel([_fail_mid_answer])
+    loop = AgentLoop(
+        model=model,
+        tools=_EmptyTools(),
+        auto_recovery_cycles=2,
+        auto_recovery_schedule=(0.01, 0.01),
+        liveness_timeout_s=0,
+    )
+    deltas: list[str] = []
+    with bind_stream_sink(lambda _kind, delta: deltas.append(delta)), pytest.raises(_Transient503):
+        loop.run_turn("hello")
+    assert model.calls == 1
+    assert deltas == ["Partial answer"]

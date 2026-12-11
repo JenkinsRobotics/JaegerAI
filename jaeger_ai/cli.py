@@ -877,6 +877,8 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         if ui_root is not None:
             os.environ.setdefault("JAEGER_DISABLE_EMBODIMENT", "1")
+        if ui_root is not None or cmd == "core":
+            os.environ.setdefault("JAEGER_DISABLE_ALL_OPTIONAL_WORKERS", "1")
         asyncio.run(serve_modular_gateway(
             portable_core=cmd == "core" or sys.platform == "win32",
             static_ui_dir=ui_root,

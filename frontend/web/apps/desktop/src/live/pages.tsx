@@ -110,15 +110,25 @@ export function Extensions({ extensions, refresh }: {extensions: ExtensionState[
       }),
     onSuccess: () => refresh()
   })
+  const health = useMutation({
+    mutationFn: (item: ExtensionState) => api<{ extension: ExtensionState }>(`/v1/extensions/${encodeURIComponent(item.id)}/health`),
+    onSuccess: () => refresh()
+  })
   return <section className="live-card">
     <h2>Installed and available extensions</h2>
     {toggle.error && <p role="alert">{errorMessage(toggle.error)}</p>}
+    {health.error && <p role="alert">{errorMessage(health.error)}</p>}
     {extensions.map(item => <div className="live-list-row live-extension" key={item.id}>
       <div><strong>{item.label}</strong><p>{item.description}</p>
+        {item.enabled && item.healthy !== null && <small>{item.healthy ? 'Ready' : 'Needs attention'}</small>}
         {item.detail && <small>{item.detail}</small>}
       </div>
-      <button disabled={!item.installed || toggle.isPending} aria-label={`${item.enabled ? 'Disable' : 'Enable'} ${item.label}`}
-        onClick={() => toggle.mutate(item)}>{item.installed ? (item.enabled ? 'Disable' : 'Enable') : 'Unavailable'}</button>
+      <div>
+        {item.enabled && <button disabled={health.isPending} aria-label={`Check ${item.label} health`}
+          onClick={() => health.mutate(item)}>Check health</button>}{' '}
+        <button disabled={!item.installed || toggle.isPending} aria-label={`${item.enabled ? 'Disable' : 'Enable'} ${item.label}`}
+          onClick={() => toggle.mutate(item)}>{item.installed ? (item.enabled ? 'Disable' : 'Enable') : 'Unavailable'}</button>
+      </div>
     </div>)}
   </section>
 }
@@ -139,7 +149,7 @@ export function Library() {
 
 export function Routines() {
   const path = '/v1/sessions/sess_jaeger_chat/jobs'
-  const jobs = useGateway<{ jobs: { job_id: string; prompt: string; status: string }[] }>(path)
+  const jobs = useGateway<{ jobs: { job_id: string; prompt: string; status: string }[] }>(path, 5000)
   const [prompt, setPrompt] = useState('')
   const [when, setWhen] = useState('')
   const create = useMutation({

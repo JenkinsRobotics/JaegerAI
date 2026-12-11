@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 import threading
 import time
@@ -201,11 +202,42 @@ def test_modular_runtime_isolates_all_optional_workers_when_disabled(
         rt.subsystem_supervisor.start_all_nonblocking()
         boot_s = time.monotonic() - t0
         assert boot_s < 5.0
+        rt.subsystem_supervisor.wait_settled(timeout_s=1.0)
         status = rt.subsystem_supervisor.detailed_status()
-        assert set(status.keys()) == set(OPTIONAL_SUBSYSTEMS)
+        assert set(status) == {*OPTIONAL_SUBSYSTEMS, "scheduler"}
+        assert status["scheduler"]["state"] == "running"
         for name in OPTIONAL_SUBSYSTEMS:
             assert status[name]["state"] == "disabled"
             assert status[name]["isolated"] is True
             assert status[name]["healthy"] is False
+    finally:
+        rt.close()
+
+
+@pytest.mark.asyncio
+async def test_new_install_can_run_a_routine_with_optional_workers_disabled(tmp_path, monkeypatch):
+    from jaeger_gateway.runtime import ModularGatewayRuntime
+    from jaeger_models import ReplayModel
+
+    monkeypatch.setenv("JAEGER_DISABLE_ALL_OPTIONAL_WORKERS", "1")
+    rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path)
+    rt.model = ReplayModel([{"content": "Routine completed."}], model_id="local/test")
+    path = "/v1/sessions/sess_jaeger_chat/jobs"
+    try:
+        async with TestClient(TestServer(rt.build_app())) as client:
+            response = await client.get(path)
+            assert response.status == 200
+            assert (await response.json())["jobs"] == []
+            response = await client.post(path, json={"prompt": "Return the routine result.", "due_at": time.time() + 0.1})
+            assert response.status == 201
+            job_id = (await response.json())["job"]["job_id"]
+            async with asyncio.timeout(5):
+                while True:
+                    response = await client.get(f"{path}/{job_id}")
+                    job = (await response.json())["job"]
+                    if job["status"] not in {"pending", "claimed", "running"}:
+                        break
+                    await asyncio.sleep(0.1)
+            assert job["status"] == "done"
     finally:
         rt.close()
