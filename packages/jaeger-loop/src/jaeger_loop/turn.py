@@ -212,6 +212,14 @@ class _TurnState:
                 t_args if isinstance(t_args, Mapping) else None,
                 ok=res.ok,
                 returncode=res.metadata.get("returncode") if isinstance(res.metadata, Mapping) else None,
+                missing_python=(
+                    t_name == res.tool_name == "shell" and not res.ok
+                    and isinstance(res.metadata, Mapping) and res.metadata.get("process_diagnostic") is True
+                    and bool(re.fullmatch(
+                        r"\[stderr\]\n/bin/sh: (?:\d+: |line \d+: )?python: (?:command )?not found",
+                        (res.output or "").strip(),
+                    ))
+                ),
                 read_only=loop._is_read_only(t_name),
                 has_edit_tool=self.has_edit_tool,
                 has_verify_tool=self.has_verify_tool,

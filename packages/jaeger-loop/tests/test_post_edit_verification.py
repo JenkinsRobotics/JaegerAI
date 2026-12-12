@@ -1,5 +1,7 @@
 """A successful shell invocation alone cannot prove an edited project passed tests."""
 
+import sys
+
 import pytest
 from jaeger_authority import PolicyEngine, UnconfinedSandbox
 from jaeger_contracts import ToolResult
@@ -90,6 +92,53 @@ def test_test_rerun_is_bound_to_the_working_directory(tmp_path):
     assert guard.needs_verification
     guard.record_tool_result("shell", {"command": "pytest", "cwd": "./first"}, ok=True, returncode=0)
     assert not guard.needs_verification
+
+
+@pytest.mark.parametrize(("code", "missing", "retry", "verified"), [
+    (127, True, "python3 -m unittest test_app", True),
+    (127, True, "python3 -m unittest test_other", False),
+    (127, False, "python3 -m unittest test_app", False),
+    (1, False, "python3 -m unittest test_app", False),
+])
+def test_missing_python_is_distinct_from_a_test_failure(tmp_path, code, missing, retry, verified):
+    guard = edited(tmp_path)
+    guard.record_tool_result(
+        "shell", {"command": "python -m unittest test_app"},
+        ok=False, returncode=code, missing_python=missing,
+    )
+    assert guard.needs_verification and not guard.force_synthesis_reason()
+    guard.record_tool_result("shell", {"command": retry}, ok=True, returncode=0)
+    assert guard.needs_verification is not verified
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Uses the POSIX shell's command lookup")
+def test_unavailable_python_can_be_retried_with_python3_using_real_diagnostics(tmp_path, monkeypatch):
+    (tmp_path / "app.py").write_text("version = 1\n")
+    (tmp_path / "test_app.py").write_text(
+        "import unittest, app\nclass T(unittest.TestCase):\n"
+        "    def test_version(self): self.assertEqual(app.version, 2)\n"
+    )
+    (tmp_path / "python3").symlink_to(sys.executable)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    tools = ToolRegistry(workspace=tmp_path, policy=PolicyEngine(), sandbox=UnconfinedSandbox())
+    tools.register_shell_tool()
+
+    def write(args):
+        (tmp_path / "app.py").write_text("version = 2\n")
+        return ToolResult("write_file", True, "written")
+
+    tools.register(ToolSpec(name="write_file", description="Write.", schema={}, handler=write, tier="write_local"))
+    model = ReplayModel([
+        {"tool_calls": [{"name": "write_file", "arguments": {"path": "app.py"}}]},
+        {"tool_calls": [{"name": "shell", "arguments": {"command": "python -m unittest test_app"}}]},
+        {"tool_calls": [{"name": "shell", "arguments": {"command": "python3 -m unittest test_app"}}]},
+        {"content": "Passed with python3."},
+    ])
+    result = AgentLoop(workspace=tmp_path, tools=tools, model=model, verify_after_edit=True).run_turn(
+        "Fix app.py and run tests."
+    )
+    assert [t["ok"] for t in result["tool_calls"]] == [True, False, True]
+    assert result["verdict"] == "complete" and len(model.calls) == 4
 
 
 def test_showing_a_diff_does_not_undo_a_passing_check(tmp_path):

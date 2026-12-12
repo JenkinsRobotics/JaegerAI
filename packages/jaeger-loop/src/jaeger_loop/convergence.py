@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -69,11 +70,12 @@ class PostEditVerificationGuard:
         self.needs_verification: bool = False
         self.last_test_failure: int | None = None
         self._failed_checks: dict[tuple[str, ...], int | None] = {}
+        self._unstarted_python: set[tuple[str, ...]] = set()
         self.nudges_used: int = 0
 
     @property
     def has_unresolved_check(self) -> bool:
-        return bool(self._failed_checks)
+        return bool(self._failed_checks or self._unstarted_python)
 
     def record_tool_result(
         self,
@@ -82,6 +84,7 @@ class PostEditVerificationGuard:
         *,
         ok: bool = True,
         returncode: int | None = None,
+        missing_python: bool = False,
     ) -> None:
         name = (tool_name or "").strip().lower()
         if self.mutated_files and (name in _VERIFY_TOOLS or name == "remote_exec"):
@@ -92,12 +95,19 @@ class PostEditVerificationGuard:
             key = test_command_key(name, args, self._workspace)
             status = returncode if type(returncode) is int else None
             if key:
+                directory, runner, *parameters = key
                 if ok and status == 0:
                     self._failed_checks.pop(key, None)
+                    if runner in {"python", "python3"}:
+                        self._unstarted_python.discard((directory, *parameters))
+                elif not ok and status == 127 and runner == "python" and missing_python:
+                    # Shell lookup failed before the suite ran. The same suite may
+                    # start under python3, but a real test failure remains binding.
+                    self._unstarted_python.add((directory, *parameters))
                 else:
                     self._failed_checks[key] = status or None
                 self.last_test_failure = next(reversed(self._failed_checks.values()), None)
-            self.needs_verification = not key or bool(self._failed_checks)
+            self.needs_verification = not key or self.has_unresolved_check
             return
         if not ok or name not in _CODE_EDIT_TOOLS:
             return
@@ -122,6 +132,8 @@ class PostEditVerificationGuard:
         files = ", ".join(self.mutated_files[-5:]) or "code files"
         failure = (f"The previous test returned exit code {self.last_test_failure}. "
                    if self.last_test_failure is not None else "")
+        if self._unstarted_python:
+            failure += "The python executable was missing. If permitted, retry that same suite with python3. "
         inspect = "inspect `git diff` and " if _has_git_repo(self._workspace) else ""
         return (
             f"{failure}Changes to {files} lack a confirmed passing check. "
@@ -222,9 +234,12 @@ class TaskConvergenceController:
         has_edit_tool: bool = True,
         has_verify_tool: bool = True,
         verify_edits: bool = False,
+        missing_python: bool = False,
     ) -> str | None:
         """Record one tool execution and return a strategy-shift hint if a stall alarm trips."""
-        self._verify_guard.record_tool_result(tool_name, arguments, ok=ok, returncode=returncode)
+        self._verify_guard.record_tool_result(
+            tool_name, arguments, ok=ok, returncode=returncode, missing_python=missing_python,
+        )
         name = (tool_name or "").strip().lower()
         group_checks = (
             verify_edits and self._check_requested and self.needs_verification
@@ -287,10 +302,15 @@ class TaskConvergenceController:
                     "Check field types before any conversion in a caller. Verify outputs against the input. "
                     if self._data_input else ""
                 )
+                runner = (
+                    "On macOS prefer python3 for Python unless the project specifies another runner. "
+                    if sys.platform == "darwin" and any(f.endswith(".py") for f in self.mutated_files) else ""
+                )
                 return (
                     "After the requested edits, group normal and edge cases into one test run. "
                     "Use existing project tests or, if allowed, add a focused test file with assertions. "
-                    f"{data_check}Run the direct test command once. Avoid separate calls to print each input. "
+                    "Check behavior against project or standard library conventions as well as your own examples. "
+                    f"{data_check}{runner}Run the direct test command once. Avoid separate calls to print each input. "
                     "Respect file limits and denied actions."
                 )
             return None
