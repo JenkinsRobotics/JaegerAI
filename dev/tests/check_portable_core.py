@@ -11,21 +11,49 @@ import sys
 import tempfile
 import threading
 import time
-import urllib.request
 import uuid
 from contextlib import contextmanager
+from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit
 from zipfile import ZipFile
 
 
 def request(url: str, payload: dict | None = None) -> bytes:
-    req = urllib.request.Request(
-        url, data=json.dumps(payload).encode() if payload is not None else None,
-        headers={"Content-Type": "application/json"},
-    )
-    with urllib.request.urlopen(req, timeout=12) as response:
+    # Never use the host's proxies or follow redirects from a test process.
+    target = urlsplit(url)
+    if target.scheme != "http" or target.hostname != "127.0.0.1" or not target.port:
+        raise ValueError("Core checks require a loopback address and port")
+    connection = HTTPConnection("127.0.0.1", target.port, timeout=12)
+    try:
+        data = json.dumps(payload).encode() if payload is not None else None
+        connection.request("GET" if data is None else "POST", target.path, data,
+                           headers={"Content-Type": "application/json"})
+        response = connection.getresponse()
+        if not 200 <= response.status < 300:
+            raise OSError(f"Core returned HTTP {response.status} for {target.path}")
         return response.read()
+    finally:
+        connection.close()
+
+
+def runtime_environment(work: Path, port: int) -> dict[str, str]:
+    """Limit both discovery and inference to the same private fixture."""
+    host = f"http://127.0.0.1:{port}"
+    return {
+        **{k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT") if k in os.environ},
+        **{k: str(work) for k in ("HOME", "USERPROFILE", "TMP", "TEMP", "TMPDIR")},
+        "JAEGER_STATE_DIR": str(work / "state"),
+        "JAEGER_WORKSPACE": str(work / "workspace"),
+        "JAEGER_GATEWAY_HOST": "127.0.0.1",
+        "JAEGER_GATEWAY_OLLAMA_MODEL": "portable-test",
+        "OLLAMA_HOST": host,
+        "OMLX_BASE_URL": host,
+        "JAEGER_ELEVATED": "1",  # Core must ignore the full profile's authority.
+        "JAEGER_NO_ATTACH": "1",
+        "JAEGER_TEST_HEADLESS": "1",
+    }
 
 
 def free_port() -> int:
@@ -114,18 +142,7 @@ assert find_spec('jaeger_ai.interfaces') is None, 'The backend wheel includes a 
         with ThreadingHTTPServer(("127.0.0.1", 0), ModelFixture) as fixture:
             thread = threading.Thread(target=fixture.serve_forever, daemon=True)
             thread.start()
-            env = {**os.environ}
-            env.pop("JAEGER_GATEWAY_TOKEN", None)
-            env.update({
-                "JAEGER_STATE_DIR": str(work / "state"),
-                "JAEGER_WORKSPACE": str(workspace),
-                "JAEGER_GATEWAY_HOST": "127.0.0.1",
-                "JAEGER_GATEWAY_OLLAMA_MODEL": "portable-test",
-                "OLLAMA_HOST": f"http://127.0.0.1:{fixture.server_port}",
-                "JAEGER_ELEVATED": "1",  # Core must not inherit the full profile's authority.
-                "JAEGER_NO_ATTACH": "1",
-                "JAEGER_TEST_HEADLESS": "1",
-            })
+            env = runtime_environment(work, fixture.server_port)
 
             @contextmanager
             def boot():
@@ -191,12 +208,17 @@ assert find_spec('jaeger_ai.interfaces') is None, 'The backend wheel includes a 
     print("Core installed and served its Gateway API, ran a workspace tool, and replayed chat after restart.")
 
 
-if __name__ == "__main__":
+def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("bundle", type=Path)
     ap.add_argument("--python", type=Path, help="Use an already installed disposable interpreter.")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     bundle = args.bundle
     if bundle.is_dir():
         bundle, = bundle.glob("jaeger-core-*.zip")
-    check(bundle.resolve(), args.python.resolve() if args.python else None)
+    # Resolving a venv symlink would launch the base interpreter.
+    check(bundle.resolve(), args.python.absolute() if args.python else None)
+
+
+if __name__ == "__main__":
+    main()
