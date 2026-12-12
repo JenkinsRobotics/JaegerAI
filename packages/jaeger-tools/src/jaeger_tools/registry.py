@@ -10,6 +10,7 @@ Harvested from:
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import shutil
@@ -79,13 +80,27 @@ def workspace_shell_env(workspace: Path) -> dict[str, str]:
     }
 
 
+def _command_text(
+    process: subprocess.CompletedProcess[bytes], receipt: dict[str, Any] | None,
+) -> subprocess.CompletedProcess[str]:
+    """Fingerprint only successful stdout before applying subprocess text-mode conversions."""
+    if receipt is not None and process.returncode == 0 and process.stdout:
+        receipt.update(stdout_sha256=hashlib.sha256(process.stdout).hexdigest(), stdout_size=len(process.stdout))
+
+    def decode(stream: bytes) -> str:
+        return stream.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+
+    return subprocess.CompletedProcess(process.args, process.returncode, decode(process.stdout), decode(process.stderr))
+
+
 def run_workspace_command(
     argv: Sequence[str], *, cwd: Path, timeout: float, env: Mapping[str, str],
+    receipt: dict[str, Any] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Keep one-shot private commands and their background jobs in a dedicated group."""
     with subprocess.Popen(
         argv, cwd=cwd, env=env, start_new_session=True, stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     ) as proc:
         try:
             stdout, stderr = proc.communicate(timeout=timeout)
@@ -93,7 +108,7 @@ def run_workspace_command(
             # A redirected background job can still be alive after its parent exits.
             with suppress(ProcessLookupError):
                 os.killpg(proc.pid, signal.SIGKILL)
-        return subprocess.CompletedProcess(argv, proc.returncode, stdout, stderr)
+        return _command_text(subprocess.CompletedProcess(argv, proc.returncode, stdout, stderr), receipt)
 
 
 class ToolRegistry:
@@ -332,18 +347,20 @@ class ToolRegistry:
                     effective_timeout = max(1.0, min(float(raw_timeout), 300.0))
                 except (TypeError, ValueError):
                     effective_timeout = timeout_s
+            receipt: dict[str, Any] = {}
             if restricted:
-                proc = run_workspace_command(argv, cwd=run_cwd, timeout=effective_timeout, env=env)
+                proc = run_workspace_command(argv, cwd=run_cwd, timeout=effective_timeout, env=env, receipt=receipt)
             else:
-                proc = subprocess.run(
-                    argv,
-                    cwd=str(run_cwd),
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=effective_timeout,
-                    env=env,
+                proc = _command_text(
+                    subprocess.run(
+                        argv,
+                        cwd=str(run_cwd),
+                        capture_output=True,
+                        check=False,
+                        timeout=effective_timeout,
+                        env=env,
+                    ),
+                    receipt,
                 )
             if proc.returncode:
                 return failed_process(
@@ -354,7 +371,7 @@ class ToolRegistry:
                 tool_name="shell",
                 ok=True,
                 output=out.strip(),
-                metadata={"returncode": proc.returncode, "unsandboxed": unsandboxed},
+                metadata={"returncode": proc.returncode, "unsandboxed": unsandboxed, **receipt},
             )
 
         self.register(ToolSpec(
