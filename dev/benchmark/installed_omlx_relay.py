@@ -6,9 +6,11 @@ import http.client
 import json
 import re
 import secrets
+import select
+import socket
 import threading
 from collections import Counter
-from contextlib import closing
+from contextlib import ExitStack, closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HOST = "127.0.0.1"
@@ -171,6 +173,42 @@ class OmlxRelay(ThreadingHTTPServer):
             return len(self._attempts)
 
 
+@contextmanager
+def _watch_client(
+    client: socket.socket, upstream: socket.socket, disconnected: threading.Event
+):
+    """Interrupt a silent model when the Gateway drops its one-request connection."""
+    done = threading.Event()
+
+    def client_closed():
+        try:
+            readable, _, _ = select.select([client], [], [], 0)
+            return bool(readable) and not client.recv(1, socket.MSG_PEEK)
+        except ConnectionError:
+            # A reset has the same meaning as EOF after the complete request.
+            return True
+
+    def watch():
+        while not done.wait(0.05):
+            if not client_closed():
+                continue
+            disconnected.set()
+            try:
+                upstream.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                # Response cleanup can finish concurrently with the disconnect.
+                return
+            return
+
+    thread = threading.Thread(target=watch, daemon=True, name="benchmark-client-stop")
+    thread.start()
+    try:
+        yield
+    finally:
+        done.set()
+        thread.join()
+
+
 class _Handler(BaseHTTPRequestHandler):
     server: OmlxRelay
 
@@ -222,10 +260,18 @@ class _Handler(BaseHTTPRequestHandler):
         attempt = self.server.begin(payload) if payload else None
         body = json.dumps(payload).encode() if payload else None
         started = False
-        with closing(http.client.HTTPConnection(HOST, port, timeout=180)) as conn:
+        disconnected = threading.Event()
+        with (
+            closing(http.client.HTTPConnection(HOST, port, timeout=180)) as conn,
+            ExitStack() as scope,
+        ):
             try:
                 conn.request(self.command, self.path, body=body, headers=headers)
-                response = conn.getresponse()
+                if payload and isinstance(self.connection, socket.socket):
+                    scope.enter_context(
+                        _watch_client(self.connection, conn.sock, disconnected)
+                    )
+                response = scope.enter_context(closing(conn.getresponse()))
                 if response.status != 200:
                     self.server.finish(attempt, "http_error")
                     # Do not forward redirects, error bodies or authentication headers.
@@ -252,8 +298,13 @@ class _Handler(BaseHTTPRequestHandler):
                         self.server.model,
                         streaming=bool(payload.get("stream")),
                     )
-                    self.server.finish(attempt, status)
+                    self.server.finish(
+                        attempt, "disconnected" if disconnected.is_set() else status
+                    )
             except (OSError, http.client.HTTPException):
+                if disconnected.is_set():
+                    self.server.finish(attempt, "disconnected")
+                    return
                 self.server.finish(attempt, "transport_error")
                 if not started:
                     self.send_error(502)
