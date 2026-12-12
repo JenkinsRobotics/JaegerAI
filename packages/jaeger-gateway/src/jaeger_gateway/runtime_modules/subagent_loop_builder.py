@@ -270,16 +270,26 @@ def _worker_identity(
 
 
 def _worker_model(
-    rt: Any, bot: SpecialistBot | None, inherited_route: Any, *, admitted: bool, is_autonomous: bool,
+    rt: Any, child_id: str, bot: SpecialistBot | None, inherited_route: Any, *, admitted: bool, is_autonomous: bool,
 ) -> Any:
     """An admitted delegate must never fall through to a newly selected route."""
     if bot is not None and (override := bot.model_override.strip()):
-        return build_default_model(model=override)
-    if inherited_route is not None:
-        return inherited_route.launch(rt)
-    if admitted:
+        model = build_default_model(model=override)
+    elif inherited_route is not None:
+        model = inherited_route.launch(rt)
+    elif admitted:
         raise ValueError("Missing admitted worker route. Dispatch again.")
-    return rt._background_model(is_autonomous=is_autonomous)
+    else:
+        model = rt._background_model(is_autonomous=is_autonomous)
+    primary_model = getattr(model, "active_model", getattr(model, "primary", model))
+    resolved_mid = str(getattr(primary_model, "model_id", getattr(primary_model, "name", "")))
+    if child_id in rt._subagent_meta:
+        rt._subagent_meta[child_id]["model_id"] = resolved_mid
+    if getattr(rt, "governor", None) is None:
+        return model
+    return guard_local_model_port(
+        model, governor=rt.governor, owner_tag=child_id, is_autonomous=is_autonomous,
+    )
 
 
 def build_subagent_loop(
@@ -478,19 +488,8 @@ def build_subagent_loop(
         else f"You are a focused {role} worker subagent ({child_id}) working for Jaeger."
     )
     model = _worker_model(
-        rt, bot, inherited_route, admitted="specialist_binding" in meta, is_autonomous=is_autonomous,
+        rt, child_id, bot, inherited_route, admitted="specialist_binding" in meta, is_autonomous=is_autonomous,
     )
-    primary_model = getattr(model, "active_model", getattr(model, "primary", model))
-    resolved_mid = str(getattr(primary_model, "model_id", getattr(primary_model, "name", "")))
-    if child_id in rt._subagent_meta:
-        rt._subagent_meta[child_id]["model_id"] = resolved_mid
-    if getattr(rt, "governor", None) is not None:
-        model = guard_local_model_port(
-            model,
-            governor=rt.governor,
-            owner_tag=child_id,
-            is_autonomous=is_autonomous,
-        )
     remote_keywords: tuple[str, ...] = ()
     try:
         hosts_fn = getattr(getattr(rt, "remote_hosts", None), "list_public", None)
@@ -508,7 +507,7 @@ def build_subagent_loop(
         role,
         extra_domain_keywords={"remote_nodes": remote_keywords} if remote_keywords else None,
     )
-    return AgentLoop(
+    loop = AgentLoop(
         model=model,
         tools=child_tools,
         memory=rt.memory,
@@ -530,3 +529,9 @@ def build_subagent_loop(
             "and return a concise, evidence-backed result with zero filler."
         ),
     )
+    # The roster or permissions may change while tools and the model are prepared.
+    if inherited_route is not None:
+        inherited_route.validate(rt)
+    if not meta.get("implicit_role") and worker_specialist(rt, role, admission=meta) != bot:
+        raise ValueError("Specialist settings changed during setup. Dispatch again.")
+    return loop

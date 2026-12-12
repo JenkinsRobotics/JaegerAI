@@ -5,7 +5,9 @@ from __future__ import annotations
 import pytest
 from jaeger_gateway import ModularGatewayRuntime
 from jaeger_gateway.runtime_modules import assignment_coordinator as assignments
+from jaeger_gateway.runtime_modules import board_worker_coordinator as board
 from jaeger_gateway.runtime_modules import grokbot_rooms_service as rooms
+from jaeger_gateway.runtime_modules import subagent_loop_builder as workers
 from jaeger_models import ReplayModel
 
 
@@ -46,6 +48,68 @@ def enqueue(rt, origin="person"):
         brief="Review the outline",
         origin=origin,
     )["assignment"]["assignment_id"]
+
+
+def _dispatch(rt, origin):
+    if origin == "board":
+        item, = rt.task_board.add_batch([{"title": "Review outline", "for_bot": "editor"}])
+        assert board.run_board_item_worker(rt, item, "editor")
+        record, = rt.assignments.list_assignments(board_item_id=item.item_id)
+        return record.assignment_id, record.agent_id
+    aid = enqueue(rt, origin)
+    result = assignments.run_assignment_worker(rt, aid)
+    assert result["ok"]
+    return aid, result["agent_id"]
+
+
+@pytest.mark.parametrize("origin", ["person", "check_back", "board"])
+@pytest.mark.parametrize("change", ["override", "background", "recreated"])
+def test_assignment_cannot_change_specialist_or_provider_during_launch(
+    desktop, monkeypatch, origin, change
+):
+    rt, model = desktop
+    editor(rt)
+    other = ReplayModel([{"content": "Wrong route."}])
+    monkeypatch.setattr(workers, "build_default_model", lambda **_: other)
+    original = rt.subagents._loop_factory
+
+    def launch(*args):
+        if change == "background":
+            rt.routing.update(background="openai:alternate")
+            monkeypatch.setattr(rt, "_background_model", lambda **_: other)
+        elif change == "recreated":
+            assert rt.bot_roster.remove("editor")
+            editor(rt)
+        else:
+            rt.bot_roster.upsert(
+                bot_id="editor", name="Editor", specialty="Review", model_override="openai:alternate"
+            )
+        return original(*args)
+
+    monkeypatch.setattr(rt.subagents, "_loop_factory", launch)
+    aid, agent_id = _dispatch(rt, origin)
+    with pytest.raises(ValueError, match="changed"):
+        rt.subagents.await_result(agent_id, timeout=5)
+    assert not other.calls and not model.calls
+    assert rt.assignments.get(aid).status == "failed"
+    assert "inherited_route" not in rt._subagent_meta[agent_id]
+
+
+@pytest.mark.parametrize("origin", ["person", "check_back", "board"])
+def test_unchanged_assignment_uses_expected_routing_policy(desktop, monkeypatch, origin):
+    rt, model = desktop
+    editor(rt)
+    policies = []
+
+    def inherited(*, is_autonomous, **_):
+        policies.append(is_autonomous)
+        return model
+
+    monkeypatch.setattr(rt, "_background_model", inherited)
+    _, agent_id = _dispatch(rt, origin)
+    assert rt.subagents.await_result(agent_id, timeout=5)["verdict"] == "complete"
+    assert policies == [origin != "person"] and len(model.calls) == 1
+    assert "inherited_route" not in rt._subagent_meta[agent_id]
 
 
 @pytest.mark.parametrize("change", ["disabled", "deleted", "reused_name"])

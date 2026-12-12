@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import time
 from collections.abc import Mapping
@@ -18,7 +19,7 @@ from .bot_dm_service import (
     ensure_bot_dm_session,
     launch_dispatch_ready,
 )
-from .subagent_delegator import message_subagent
+from .subagent_delegator import capture_worker_route, message_subagent, specialist_binding
 from .turn_model_router import record_turn_telemetry
 
 
@@ -161,6 +162,23 @@ def on_assignment_parent_wake(rt: Any, parent: Any, inbox_items: list[dict[str, 
     )
 
 
+def publish_assignment_start(rt: Any, started: Any, sid: str) -> None:
+    """Send a running status only after the assignment owns its execution lease."""
+    payload = {
+        "bot_id": started.assignee,
+        "session_id": sid,
+        "role": "status",
+        "status": "running",
+        "assignment_id": started.assignment_id,
+        "title": started.title,
+    }
+    rt.global_bus.publish("bot.dm", payload)
+    try:
+        rt.hub.publish(sid, "bot.dm", payload)
+    except Exception:  # A stale progress stream cannot revoke an acquired lease.
+        logging.getLogger(__name__).debug("Assignment progress unavailable", exc_info=True)
+
+
 def run_assignment_worker(rt: Any, assignment_id: str) -> dict[str, Any]:
     """Launch a specialist worker for a standalone `coordinate_bots` or `check_back` assignment."""
     rec = rt.assignments.get(assignment_id)
@@ -178,8 +196,11 @@ def run_assignment_worker(rt: Any, assignment_id: str) -> dict[str, Any]:
                 rt.assignments.change_pause(assignment_id, pause=True, note=detail)
         return {"ok": False, "assignment_id": assignment_id, "error": detail}
 
-    if enabled_specialist(rt, rec.assignee) is None:
+    bot = enabled_specialist(rt, rec.assignee)
+    if bot is None:
         return unavailable()
+    is_auto_origin = rec.origin in ("board", "routine", "check_back")
+    route = capture_worker_route(rt, bot, is_autonomous=is_auto_origin)
     read_only = rec.mode == "consult"
     child_profile = SandboxProfile(
         workspace=rt.workspace,
@@ -235,13 +256,14 @@ def run_assignment_worker(rt: Any, assignment_id: str) -> dict[str, Any]:
         "If you genuinely cannot proceed without owner input, start a line with `NEEDS INPUT: <exact question>`."
     )
     t0 = time.monotonic()
-    is_auto_origin = rec.origin in ("board", "routine", "check_back")
 
     def _on_complete(result: Mapping[str, Any]) -> None:
         try:
             res = dict(result or {})
             elapsed_ms = int((time.monotonic() - t0) * 1000)
-            bg_model_id = (rt._subagent_meta.get(str(res.get("agent_id") or "")) or {}).get("model_id", rec.assignee)
+            meta = rt._subagent_meta.get(str(res.get("agent_id") or "")) or {}
+            meta.pop("inherited_route", None)
+            bg_model_id = meta.get("model_id", rec.assignee)
             record_turn_telemetry(rt, model_id=str(bg_model_id), prompt=prompt[:400], result=res, elapsed_ms=elapsed_ms)
             ev = extract_turn_evidence(res, model_id=str(bg_model_id))
             full_content = str(res.get("content") or "").strip()
@@ -288,12 +310,13 @@ def run_assignment_worker(rt: Any, assignment_id: str) -> dict[str, Any]:
 
     def register_worker(agent_id: str) -> None:
         with rt._dispatch_chat_lock:
-            if enabled_specialist(rt, rec.assignee) is None:
+            if specialist_binding(enabled_specialist(rt, rec.assignee)) != route["specialist_binding"]:
                 raise _SpecialistUnavailable(rec.assignee)
             started = rt.assignments.start_execution(assignment_id, agent_id=agent_id)
         if not started or started.status != "running" or started.agent_id != agent_id:
             raise RuntimeError("Assignment lease is no longer available.")
         rt._subagent_meta[agent_id] = {
+            **route,
             "agent_id": agent_id,
             "role": rec.assignee,
             "goal_id": rec.goal_id or rec.assignment_id,
@@ -304,19 +327,7 @@ def run_assignment_worker(rt: Any, assignment_id: str) -> dict[str, Any]:
         }
         if started.requester == "chief" or started.requester.startswith("sess_bot_"):
             sid = ensure_bot_dm_session(rt, rec.assignee)
-            status_payload = {
-                "bot_id": rec.assignee,
-                "session_id": sid,
-                "role": "status",
-                "status": "running",
-                "assignment_id": assignment_id,
-                "title": rec.title,
-            }
-            rt.global_bus.publish("bot.dm", status_payload)
-            try:
-                rt.hub.publish(sid, "bot.dm", status_payload)
-            except Exception:  # noqa: BLE001
-                pass
+            publish_assignment_start(rt, started, sid)
 
     try:
         agent_id = rt.subagents.spawn(

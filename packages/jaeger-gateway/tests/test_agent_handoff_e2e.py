@@ -36,7 +36,7 @@ def test_direct_bot_dm_records_assignment_and_publishes_hub_sse(tmp_path: Path) 
     runtime = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=ws, portable_core=True)
     try:
         sub_model = ReplayModel([{"content": "Build checked and all green."}])
-        runtime._background_model = lambda *, is_autonomous=False: sub_model  # type: ignore[method-assign]
+        runtime._background_model = lambda *, is_autonomous=False, routing_snapshot=None: sub_model  # type: ignore[method-assign]
 
         sid = runtime._ensure_bot_dm_session("coder")
         before_events = runtime.hub._stream.read_since(sid, after_seq=0)
@@ -82,7 +82,7 @@ def test_background_delegate_task_mirrors_to_bot_dm_and_hands_off_to_main_chat(t
     try:
         runtime.store.main_chat_session()
         sub_model = ReplayModel([{"content": "Fixed the SSE handoff cleanly."}])
-        runtime._background_model = lambda *, is_autonomous=False: sub_model  # type: ignore[method-assign]
+        runtime._background_model = lambda *, is_autonomous=False, routing_snapshot=None: sub_model  # type: ignore[method-assign]
 
         spawned = runtime._delegate_task(
             task="Verify SSE handoff",

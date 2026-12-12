@@ -13,7 +13,7 @@ def test_subagent_loop_caps_active_tool_schemas_and_keeps_role_tools(tmp_path: P
     rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path)
     try:
         replay = ReplayModel([{"content": "done", "tool_calls": []}])
-        rt._background_model = lambda *, is_autonomous=False: replay  # type: ignore[method-assign]
+        rt._background_model = lambda *, is_autonomous=False, routing_snapshot=None: replay  # type: ignore[method-assign]
         loop = rt._build_subagent_loop("sub_ops_1", "ops", None, is_autonomous=True)
         res = loop.run_turn("Check disk space on unas over SSH and clean /tmp caches.")
         assert res["content"] == "done"

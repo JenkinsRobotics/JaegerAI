@@ -47,7 +47,7 @@ def test_delegate_task_read_write_subagent_executes_real_tools_and_logs_completi
                 "content": "Verified proof.txt written and read via shell.",
             },
         ])
-        runtime._background_model = lambda *, is_autonomous=False: sub_model  # type: ignore[method-assign]
+        runtime._background_model = lambda *, is_autonomous=False, routing_snapshot=None: sub_model  # type: ignore[method-assign]
 
         res = runtime.tools.execute(
             "delegate_task",
@@ -111,7 +111,7 @@ def test_delegate_task_read_only_subagent_hides_write_tools_from_discovery_and_b
             },
             {"content": "Read-only check finished."},
         ])
-        runtime._background_model = lambda *, is_autonomous=False: sub_model  # type: ignore[method-assign]
+        runtime._background_model = lambda *, is_autonomous=False, routing_snapshot=None: sub_model  # type: ignore[method-assign]
 
         res = runtime.tools.execute(
             "delegate_task",

@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +16,7 @@ from ..sse_middleware import _TRUSTED_SUPERVISED_SESSION
 from ..store import AGENT_SESSION_ID, MAIN_CHAT_SESSION_ID
 from .bot_dm_service import append_agent_session, append_bot_dm_message
 from .tool_dispatcher import workspace_for_session
-from .turn_model_router import record_turn_telemetry
+from .turn_model_router import BackgroundRoute, record_turn_telemetry
 from .worker_decisions import owner_origin, workers_in_chat
 
 
@@ -48,27 +47,17 @@ def specialist_binding(bot: SpecialistBot | None) -> tuple[str, float, str] | No
     return (bot.bot_id, bot.created_at, bot.model_override) if bot else None
 
 
-@dataclass(frozen=True, repr=False)
-class _InheritedRoute:
-    """Private, single-use handoff of the admitted provider or routing policy."""
-
-    background: str
-    model: Any
-    inherits_lead: bool
-
-    @classmethod
-    def capture(cls, rt: Any) -> _InheritedRoute:
-        background = rt.routing.load().background
-        lead = rt.model
-        model = rt._background_model(is_autonomous=False)
-        if lead is not rt.model:
-            raise ValueError("Inherited model selection changed during dispatch. Dispatch again.")
-        return cls(background, model, model is lead)
-
-    def launch(self, rt: Any) -> Any:
-        if self.background != rt.routing.load().background or (self.inherits_lead and self.model is not rt.model):
-            raise ValueError("Inherited model selection changed before launch. Dispatch again.")
-        return self.model
+def capture_worker_route(
+    rt: Any, bot: SpecialistBot | None, *, is_autonomous: bool = False,
+) -> dict[str, Any]:
+    """Capture once before spawn. Keep this binding private to the worker handoff."""
+    if bot is not None and not bot.enabled:
+        raise ValueError(f"Specialist {bot.bot_id} is disabled.")
+    pinned = bot is not None and bot.model_override.strip()
+    return {
+        "specialist_binding": specialist_binding(bot),
+        "inherited_route": None if pinned else BackgroundRoute.capture(rt, is_autonomous=is_autonomous),
+    }
 
 
 def _worker_result(result: Mapping[str, Any]) -> dict[str, Any]:
@@ -104,7 +93,8 @@ def delegate_task(
     requested = (role or "").strip().lower()
     bot = worker_specialist(rt, requested) if requested else None
     clean_role = bot.bot_id if bot else re.sub(r"[^a-z0-9_-]+", "_", requested or _default_role)[:32]
-    binding = specialist_binding(bot)
+    route = capture_worker_route(rt, bot)
+    binding = route["specialist_binding"]
 
     def _can_mirror() -> bool:
         if binding is None:
@@ -118,7 +108,6 @@ def delegate_task(
     allow_net = not bool(read_only)
     task_title = title or clean_task.splitlines()[0][:140]
     target_workspace = workspace_for_session(rt, supervised, require_bound=True) if supervised else rt.workspace
-    route = None if bot and bot.model_override.strip() else _InheritedRoute.capture(rt)
     project = target_workspace
     worktree_info: dict[str, Any] | None = None
     wt_manager: WorktreeManager | None = None
@@ -260,8 +249,7 @@ def delegate_task(
             "read_only": bool(read_only),
             "origin_session": origin_session,
             "owner_origin": origin,
-            "specialist_binding": binding,
-            "inherited_route": route,
+            **route,
             "implicit_role": not requested,
             "task": clean_task[:240],
             "started_at": time.time(),

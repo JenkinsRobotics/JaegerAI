@@ -240,8 +240,10 @@ class ModularGatewayRuntime:
     def _build_active_model(self, *, explicit_model_id: str | None = None, allow_fallback: bool = True) -> Any:
         return _turn_router.build_active_model(self, explicit_model_id=explicit_model_id, allow_fallback=allow_fallback)
 
-    def _background_model(self, *, is_autonomous: bool = False) -> Any:
-        return _turn_router.background_model(self, is_autonomous=is_autonomous)
+    def _background_model(
+        self, *, is_autonomous: bool = False, routing_snapshot: _turn_router.BackgroundRoute | None = None,
+    ) -> Any:
+        return _turn_router.background_model(self, is_autonomous=is_autonomous, routing_snapshot=routing_snapshot)
 
     def _resolve_turn_model(self, prompt: str) -> tuple[Any, str]:
         return _turn_router.resolve_turn_model(self, prompt)

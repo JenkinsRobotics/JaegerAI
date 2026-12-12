@@ -7,8 +7,10 @@ from threading import Event
 
 import pytest
 from jaeger_gateway import ModularGatewayRuntime
+from jaeger_gateway.runtime_modules import subagent_loop_builder
 from jaeger_gateway.runtime_modules.autonomy_http_service import autonomy_subagents_http
 from jaeger_gateway.runtime_modules.model_catalog_service import select_model
+from jaeger_gateway.runtime_modules.subagent_delegator import capture_worker_route
 from jaeger_models import ReplayModel, omlx, providers
 
 LOCAL = "mlx-community/Qwen4-35B-A3B-oQ3e-mtp"
@@ -291,6 +293,94 @@ def test_worker_uses_unchanged_explicit_route_when_lead_changes(
     assert result["verdict"] == "complete"
     assert [model for _, model in calls] == [CLOUD if pinned else LOCAL]
     assert "inherited_route" not in rt._subagent_meta[spawned["agent_id"]]
+
+
+@pytest.mark.parametrize("restore", [True, False])
+def test_background_resolution_cannot_use_a_transient_cloud_setting(
+    desktop, monkeypatch, restore
+):
+    rt, calls = desktop
+    resolver = rt._background_model
+    seen = []
+
+    def resolve(**kwargs):
+        seen.append(True)
+        rt.routing.update(background=f"openai:{CLOUD}")
+        try:
+            return resolver(**kwargs)
+        finally:
+            if restore:
+                rt.routing.update(background="")
+
+    monkeypatch.setattr(rt, "_background_model", resolve)
+    if not restore:
+        spawned = rt._delegate_task(task="Review this private note", read_only=True)
+        with pytest.raises(ValueError, match="changed"):
+            rt.subagents.await_result(spawned["agent_id"], timeout=5)
+        assert seen == [True] and not calls
+        return
+    result = rt._delegate_task(
+        task="Review this private note", read_only=True, wait=True
+    )
+    assert seen == [True]
+    assert result["verdict"] == "complete"
+    assert [model for _, model in calls] == [LOCAL]
+
+
+@pytest.mark.parametrize("change", ["disabled", "removed", "repinned", "permissions"])
+def test_specialist_revalidated_after_worker_setup(desktop, monkeypatch, change):
+    rt, calls = desktop
+    specialist(rt)
+    tools = subagent_loop_builder.tools_for_workspace
+
+    def setup(*args, **kwargs):
+        if change == "removed":
+            rt.bot_roster.remove("editor")
+        elif change == "permissions":
+            rt.bot_roster.upsert(
+                bot_id="editor",
+                name="Copy Editor",
+                specialty="Review",
+                model_override=f"openai:{CLOUD}",
+                disabled_tools=["write_file"],
+            )
+        else:
+            specialist(
+                rt,
+                enabled=change != "disabled",
+                model="different" if change == "repinned" else CLOUD,
+            )
+        return tools(*args, **kwargs)
+
+    monkeypatch.setattr(subagent_loop_builder, "tools_for_workspace", setup)
+    spawned = rt._delegate_task(task="Review this note", role="editor")
+    with pytest.raises(ValueError, match="disabled|changed"):
+        rt.subagents.await_result(spawned["agent_id"], timeout=10)
+    assert rt.subagents.get_agent(spawned["agent_id"])["status"] == "failed"
+    assert not calls
+
+
+def test_autonomous_worker_uses_admitted_route_for_resource_policy(
+    desktop, monkeypatch
+):
+    rt, calls = desktop
+    rt.routing.update(background=f"omlx:{LOCAL}", jev_local_model=f"omlx:{LOCAL}")
+    load = rt.routing.load
+    snapshots = []
+
+    def counted_load():
+        snapshots.append(load())
+        return snapshots[-1]
+
+    monkeypatch.setattr(rt.routing, "load", counted_load)
+    route = capture_worker_route(rt, None, is_autonomous=True)["inherited_route"]
+    model = route.launch(rt)
+    assert model.model_id == f"omlx:{LOCAL}"
+    assert len(snapshots) == 2  # admission and pre-launch validation
+    rt.routing.update(coding_model=f"openai:{CLOUD}")
+    with pytest.raises(ValueError, match="changed"):
+        route.launch(rt)
+    assert not calls
 
 
 def test_offline_cannot_dispatch_even_a_configured_specialist(desktop):

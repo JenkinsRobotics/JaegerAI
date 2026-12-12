@@ -10,8 +10,9 @@ from jaeger_contracts import SandboxProfile
 from jaeger_orchestration import BoardError, TaskBoardItem
 
 from ..store import AGENT_SESSION_ID, _is_complete_result
-from .assignment_coordinator import extract_turn_evidence
+from .assignment_coordinator import enabled_specialist, extract_turn_evidence, publish_assignment_start
 from .bot_dm_service import append_agent_session, append_bot_dm_message
+from .subagent_delegator import capture_worker_route
 from .turn_model_router import record_turn_telemetry
 
 
@@ -121,6 +122,10 @@ def launch_board_assignment(
     wake_note: str = "",
     continuation_note: str = "",
 ) -> bool:
+    bot = enabled_specialist(rt, bot_id)
+    if bot is None:
+        return False
+    route = capture_worker_route(rt, bot, is_autonomous=True)
     owner_autonomy = rt.authorized_grants.get_settings().owner_autonomy
     allow_writes = owner_autonomy and str(rt.initiative.get_config().get("auto_goal_mode") or "proactive").lower() in ("proactive", "balanced")
     child_profile = SandboxProfile(
@@ -169,7 +174,9 @@ def launch_board_assignment(
         try:
             res = dict(result or {})
             elapsed_ms = int((time.monotonic() - t0) * 1000)
-            bg_model_id = (rt._subagent_meta.get(str(res.get("agent_id") or "")) or {}).get("model_id", bot_id)
+            meta = rt._subagent_meta.get(str(res.get("agent_id") or "")) or {}
+            meta.pop("inherited_route", None)
+            bg_model_id = meta.get("model_id", bot_id)
             record_turn_telemetry(rt, model_id=str(bg_model_id), prompt=prompt[:400], result=res, elapsed_ms=elapsed_ms)
             ev = extract_turn_evidence(res, model_id=str(bg_model_id))
             full_content = str(res.get("content") or "").strip()
@@ -310,6 +317,7 @@ def launch_board_assignment(
             raise RuntimeError("Assignment lease is no longer available.")
         rt._active_board_items[item.item_id] = agent_id
         rt._subagent_meta[agent_id] = {
+            **route,
             "agent_id": agent_id,
             "role": bot_id,
             "goal_id": item.goal_id or item.item_id,
@@ -320,19 +328,7 @@ def launch_board_assignment(
             "started_at": time.time(),
         }
         if started.requester.startswith("sess_bot_"):
-            status_payload = {
-                "bot_id": started.assignee,
-                "session_id": started.requester,
-                "role": "status",
-                "status": "running",
-                "assignment_id": assignment_id,
-                "title": started.title,
-            }
-            rt.global_bus.publish("bot.dm", status_payload)
-            try:
-                rt.hub.publish(started.requester, "bot.dm", status_payload)
-            except Exception:  # noqa: BLE001
-                pass
+            publish_assignment_start(rt, started, started.requester)
 
     agent_id = rt.subagents.spawn(
         prompt,

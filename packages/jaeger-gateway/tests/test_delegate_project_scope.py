@@ -37,7 +37,7 @@ def projects(tmp_path, monkeypatch):
             {"content": "done"},
         ]
     )
-    rt._background_model = lambda *, is_autonomous=False: model
+    rt._background_model = lambda *, is_autonomous=False, routing_snapshot=None: model
     try:
         yield rt, project, model
     finally:
@@ -112,7 +112,7 @@ def test_unavailable_isolation_never_spawns_in_default_checkout(projects, missin
 def test_worker_claim_cannot_hide_missing_output_from_lead(projects, wait):
     rt, project, _ = projects
     claim = ReplayModel([{"content": "File saved."}] * 3)
-    rt._background_model = lambda *, is_autonomous=False: claim
+    rt._background_model = lambda *, is_autonomous=False, routing_snapshot=None: claim
     response = rt._delegate_task(task="Create proof.txt.", wait=wait)
     aid = response["agent_id"]
     result = rt.subagents.await_result(aid, timeout=5)

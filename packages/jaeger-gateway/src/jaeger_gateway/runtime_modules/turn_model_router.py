@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
 import json
 import os
@@ -16,6 +17,7 @@ from jaeger_models import (
     JEVOS_RELEASE_VERSION,
     JEVOS_VARIANTS,
     DecisionRouter,
+    HybridRoutingConfig,
     JevRoutedModel,
     OllamaModel,
     OllamaScorer,
@@ -37,9 +39,11 @@ def base_model(rt: Any) -> Any:
     return getattr(rt.model, "active_model", rt.model)
 
 
-def evaluate_resource_route(rt: Any, ctx: Mapping[str, Any]) -> dict[str, Any]:
+def evaluate_resource_route(
+    rt: Any, ctx: Mapping[str, Any], *, settings: HybridRoutingConfig | None = None,
+) -> dict[str, Any]:
     """Closed-loop Resource + Provider + Time Governor backing JEV local/cloud decisions."""
-    cfg = rt.routing.load()
+    cfg = settings if settings is not None else rt.routing.load()
     snap = (rt.sysmon.snapshot_payload(fresh=False) or {}).get("current") or {}
     ram_pct = float(snap.get("ram_used_pct") or 50.0)
     pressure = str(snap.get("pressure_level") or "nominal")
@@ -341,11 +345,44 @@ def resolve_turn_model(rt: Any, prompt: str) -> tuple[Any, str]:
     return cached, route_kind
 
 
-def background_model(rt: Any, *, is_autonomous: bool = False) -> Any:
-    base = base_model(rt)
+@dataclass(frozen=True, repr=False)
+class BackgroundRoute:
+    """Keep the admission settings and lead together through the worker handoff."""
+
+    settings: HybridRoutingConfig
+    lead: Any
+    is_autonomous: bool
+
+    @classmethod
+    def capture(cls, rt: Any, *, is_autonomous: bool) -> BackgroundRoute:
+        lead = rt.model
+        settings = rt.routing.load()
+        if lead is not rt.model:
+            raise ValueError("Inherited model selection changed during dispatch. Dispatch again.")
+        return cls(settings, lead, is_autonomous)
+
+    def validate(self, rt: Any) -> None:
+        current = rt.routing.load()
+        if (
+            current.background != self.settings.background
+            or (self.is_autonomous and current != self.settings)
+            or (not self.settings.background and self.lead is not rt.model)
+        ):
+            raise ValueError("Inherited model selection changed before launch. Dispatch again.")
+
+    def launch(self, rt: Any) -> Any:
+        self.validate(rt)
+        return rt._background_model(is_autonomous=self.is_autonomous, routing_snapshot=self)
+
+
+def background_model(
+    rt: Any, *, is_autonomous: bool = False, routing_snapshot: BackgroundRoute | None = None,
+) -> Any:
+    lead = routing_snapshot.lead if routing_snapshot is not None else rt.model
+    base = getattr(lead, "active_model", lead)
     if not hasattr(base, "model_id"):
-        return rt.model
-    cfg = rt.routing.load()
+        return lead
+    cfg = routing_snapshot.settings if routing_snapshot is not None else rt.routing.load()
     local_id = (
         cfg.jev_local_model
         or (cfg.fallback if cfg.fallback and not is_cloud_model_id(cfg.fallback) else "")
@@ -358,7 +395,7 @@ def background_model(rt: Any, *, is_autonomous: bool = False) -> Any:
             "has_tools": True,
             "cloud_model_id": cloud_bg_id,
             "local_model_id": local_id,
-        })
+        }, settings=cfg)
         if gov.get("circuit_tripped") and cloud_bg_id and is_cloud_model_id(cloud_bg_id) and not local_id:
             raise RuntimeError("Background cloud provider circuit is open and no local fallback is configured")
         if gov.get("target") == "local" and local_id:
@@ -384,7 +421,7 @@ def background_model(rt: Any, *, is_autonomous: bool = False) -> Any:
             return m
     bg_id = cfg.background
     if not bg_id:
-        return rt.model
+        return lead
     return build_default_model(model=bg_id)
 
 

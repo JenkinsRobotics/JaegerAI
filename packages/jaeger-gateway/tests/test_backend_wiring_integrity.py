@@ -27,7 +27,7 @@ def test_1_group_room_bot_invocation_calls_run_turn_not_missing_run(tmp_path: Pa
     rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path)
     try:
         replay = ReplayModel([{"content": "Room reply verified.", "tool_calls": []}])
-        rt._background_model = lambda *, is_autonomous=False: replay  # type: ignore[method-assign]
+        rt._background_model = lambda *, is_autonomous=False, routing_snapshot=None: replay  # type: ignore[method-assign]
         room = rt.rooms.upsert_room(name="Ops Desk", members=["ops"])
         reply = _invoke_bot_in_room(rt, room, "ops", "Check NAS status", 1)
         assert reply == "Room reply verified."
@@ -147,7 +147,7 @@ def test_7_local_subagent_model_acquires_and_releases_resource_governor(tmp_path
 
         local_replay = ReplayModel([{"content": "local ok", "tool_calls": []}], model_id="qwen3.5:9b")
         local_replay.model_id = "qwen3.5:9b"  # type: ignore[attr-defined]
-        rt._background_model = lambda *, is_autonomous=False: local_replay  # type: ignore[method-assign]
+        rt._background_model = lambda *, is_autonomous=False, routing_snapshot=None: local_replay  # type: ignore[method-assign]
 
         loop = rt._build_subagent_loop("sub_local_1", "ops", None, is_autonomous=True)
         res = loop.run_turn("Check local status")
