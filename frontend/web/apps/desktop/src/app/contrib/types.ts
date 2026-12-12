@@ -1,7 +1,7 @@
 import type { ComponentProps, ReactNode } from 'react'
 
 import type { ChatView } from '../chat'
-import type { ChatSidebar } from '../chat/sidebar'
+import type { ChatSidebarProps } from '../chat/sidebar/types'
 import type { CommandCenterSection } from '../command-center'
 import type { useGatewayRequest } from '../gateway/hooks/use-gateway-request'
 import type { ModelMenuPanel } from '../shell/model-menu-panel'
@@ -10,7 +10,7 @@ export type GatewayRequester = ReturnType<typeof useGatewayRequest>['requestGate
 
 /** The ChatSidebar handlers the controller owns — forwarded verbatim. */
 export type SidebarActions = Pick<
-  ComponentProps<typeof ChatSidebar>,
+  ChatSidebarProps,
   | 'onArchiveSession'
   | 'onBranchSession'
   | 'onDeleteSession'
@@ -82,5 +82,4 @@ export interface WiringApi {
   sidebar: ReactNode
   chatRoutes: ReactNode
   terminal: ReactNode
-  statusbar: ReactNode
 }

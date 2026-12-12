@@ -8,22 +8,20 @@
  */
 
 import { useStore } from '@nanostores/react'
-import { type ComponentProps, memo, type ReactNode, Suspense, useMemo, useState } from 'react'
+import { memo, type ReactNode, Suspense, useMemo, useState } from 'react'
 import { Navigate, Route, Routes, useLocation, useParams } from 'react-router'
 
 import { ContribBoundary, ContribRender } from '@/contrib/react/boundary'
 import { useContributions } from '@/contrib/react/use-contributions'
 import { $activeConnectionId } from '@/store/connections'
 import { $gateway } from '@/store/gateway'
-import { $chatOnboardingSolo } from '@/store/onboarding-intro'
 import { $activeGatewayProfile } from '@/store/profile'
 import { $freshDraftReady, $gatewayState } from '@/store/session'
 import { $focusedSessionIsTile } from '@/store/session-focus'
-import { $setupGuideOnboarding } from '@/store/shell-policy'
 import { usePortalShell } from '@/store/shell-variant'
 
 import { ChatView } from '../chat'
-import { ChatSidebar } from '../chat/sidebar'
+import type { ChatSidebarProps } from '../chat/sidebar/types'
 import { PortalSidebar } from '../chat/sidebar/portal/portal-sidebar'
 import { SplashCoveredRoutes } from '../discovery/splash-layer'
 import { type PageFrameKind, WorkspacePageFallback } from '../overlays/page-header-skeleton'
@@ -52,7 +50,7 @@ import { useStatusSnapshot } from '../shell/hooks/use-status-snapshot'
 import { useStatusbarItems } from '../shell/hooks/use-statusbar-items'
 import { ModelMenuPanel } from '../shell/model-menu-panel'
 import { ReasoningMenuPanel } from '../shell/reasoning-menu-panel'
-import { type SetStatusbarItemGroup, StatusbarControls } from '../shell/statusbar-controls'
+import type { SetStatusbarItemGroup } from '../shell/statusbar-controls'
 
 import { latestChatActions, latestSidebarActions } from './latest-actions'
 import { setStatusbarItemGroup, useStatusbarContributions } from './panes'
@@ -81,63 +79,35 @@ function CapabilitiesWorkspacePage({
   setStatusbarItemGroup?: SetStatusbarItemGroup
   surface?: 'all' | 'capabilities' | 'connections'
 }) {
-  const portal = usePortalShell()
   const { hash, search } = useLocation()
   const tab = new URLSearchParams(search).get('tab')
 
-  if (portal && (tab === 'connectors' || tab === 'messaging')) {
+  if (tab === 'connectors' || tab === 'messaging') {
     return <Navigate replace to={`${CONNECTIONS_ROUTE}${search}${hash}`} />
   }
   return <CapabilitiesView setStatusbarItemGroup={setStatusbarItemGroup} surface={surface} />
 }
 
-/** Classic shell keeps its single four-tab Capabilities page and separate Messaging route; if a
- *  user flips out of the redesign while on `/connections`, land them back on the classic equivalent. */
-function ConnectionsWorkspacePage({ setStatusbarItemGroup }: { setStatusbarItemGroup?: SetStatusbarItemGroup }) {
-  const portal = usePortalShell()
-  const { hash, search } = useLocation()
-
-  if (!portal) {
-    const params = new URLSearchParams(search)
-    const tab = params.get('tab')
-
-    if (tab === 'messaging') {
-      params.delete('tab')
-      const qs = params.toString()
-
-      return <Navigate replace to={`${MESSAGING_ROUTE}${qs ? `?${qs}` : ''}${hash}`} />
-    }
-
-    params.set('tab', 'connectors')
-
-    return <Navigate replace to={`${CAPABILITIES_ROUTE}?${params}${hash}`} />
-  }
-
-  return <ConnectionsView setStatusbarItemGroup={setStatusbarItemGroup} />
-}
 export const SidebarSurface = memo(function SidebarSurface({
   actions,
   currentView
 }: {
   actions: SidebarActions
-  currentView: ComponentProps<typeof ChatSidebar>['currentView']
+  currentView: ChatSidebarProps['currentView']
 }) {
   const latestActions = useMemo(() => latestSidebarActions(actions), [actions])
-
-  const portal = usePortalShell()
-  const Sidebar = portal ? PortalSidebar : ChatSidebar
   // Under a route overlay the redesign's sidebar is covered, and beside a page it is collapsed, but
   // never gone (route-cover.tsx, NavigationWithChatSidebar): it keeps the view it was showing, so moving
   // between pages and overlays never re-renders it.
   const focusedTile = useStore($focusedSessionIsTile)
-  const covered = portal && (isOverlayView(currentView) || (currentView !== 'chat' && !focusedTile))
+  const covered = isOverlayView(currentView) || (currentView !== 'chat' && !focusedTile)
   const [shownView, setShownView] = useState(currentView)
 
   if (!covered && shownView !== currentView) {
     setShownView(currentView)
   }
 
-  return <Sidebar currentView={covered ? shownView : currentView} {...latestActions} />
+  return <PortalSidebar currentView={covered ? shownView : currentView} {...latestActions} />
 })
 
 export const TerminalSurface = memo(function TerminalSurface() {
@@ -155,26 +125,19 @@ export const StatusbarSurface = memo(function StatusbarSurface({
   actions,
   agentsOpen,
   chatOpen,
-  chatStatus,
   commandCenterOpen,
   variant
 }: {
   actions: WiringActions
   agentsOpen: boolean
   chatOpen: boolean
-  /** The redesign's status bar chips, in place of the classic bar. */
-  chatStatus?: boolean
   commandCenterOpen: boolean
   /** The Settings ▸ System readout: the status items only, without the bar's chrome. */
   variant?: 'system'
 }) {
-  const portal = usePortalShell()
   const activeConnectionId = useStore($activeConnectionId)
   const activeGatewayProfile = useStore($activeGatewayProfile)
   const gatewayState = useStore($gatewayState)
-  const setupGuide = useStore($setupGuideOnboarding)
-  // The classic first run's demo layout hides the bar: behaviour, so it follows the preference.
-  const demoLayout = useStore($chatOnboardingSolo) && !setupGuide
   const freshDraftReady = useStore($freshDraftReady)
   const gatewayScope = `${activeConnectionId ?? ''}\0${activeGatewayProfile}`
 
@@ -201,22 +164,14 @@ export const StatusbarSurface = memo(function StatusbarSurface({
     toggleCommandCenter: actions.toggleCommandCenter
   })
 
-  if (demoLayout) {
-    return null
-  }
-
   const portalItems = [...leftStatusbarItems, ...statusbarItems]
   const contributed = new Set([...extraLeftItems, ...extraRightItems].map(item => item.id))
-
-  if (chatStatus) {
-    return <PortalStatusBarItems contributed={contributed} items={portalItems} />
-  }
 
   if (variant === 'system') {
     return <PortalSystemStatus contributed={contributed} items={portalItems} />
   }
 
-  return <StatusbarControls items={statusbarItems} leftItems={leftStatusbarItems} sidebar={portal} />
+  return <PortalStatusBarItems contributed={contributed} items={portalItems} />
 })
 
 /** The workspace pane: the real route table (chat + full-page views + plugin
@@ -310,7 +265,7 @@ export const ChatRoutesSurface = memo(function ChatRoutesSurface({
   const pageRoutes = (
     <>
       <Route
-        element={page(<ConnectionsWorkspacePage setStatusbarItemGroup={setStatusbarItemGroup} />, 'capabilities')}
+        element={page(<ConnectionsView setStatusbarItemGroup={setStatusbarItemGroup} />, 'capabilities')}
         path="connections"
       />
       <Route

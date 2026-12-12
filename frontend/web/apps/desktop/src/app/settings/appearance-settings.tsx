@@ -1,6 +1,6 @@
 import { useStore } from '@nanostores/react'
 import { useQuery } from '@tanstack/react-query'
-import { type ReactNode, useContext, useEffect, useMemo, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useState } from 'react'
 
 import { useDebounced } from '@/app/hooks/use-debounced'
 import { LanguageSwitcher } from '@/components/language-switcher'
@@ -20,7 +20,6 @@ import { cn } from '@/lib/utils'
 import { $backdrop, setBackdrop } from '@/store/backdrop'
 import { $chatTextScale, CHAT_TEXT_SCALE_PRESETS, setChatTextScale } from '@/store/chat-text-scale'
 import { $composerPopoutGesturesEnabled, setComposerPopoutGesturesEnabled } from '@/store/composer-popout'
-import { $desktopMetricsGate } from '@/store/desktop-metrics'
 import { $embedAllowed, $embedMode, clearEmbedAllowed, type EmbedMode, setEmbedMode } from '@/store/embed-consent'
 import { recordIaAction } from '@/store/ia-metrics'
 import { themeModePick } from '@/store/ia-metrics-contract'
@@ -87,11 +86,7 @@ import { APPEARANCE_SUBPAGES, type AppearanceSubpageId } from './appearance-subp
 import { ChatFontSetting } from './chat-font-setting'
 import { MODE_OPTIONS } from './constants'
 import { setNested } from './helpers'
-import {
-  InterfaceModeFeedbackContext,
-  InterfaceModeSettings,
-  RedesignedInterfaceToggle
-} from './interface-mode-settings'
+import { InterfaceModeSettings } from './interface-mode-settings'
 import { MinimizeToTraySetting } from './minimize-to-tray-setting'
 import { PetSettings } from './pet-settings'
 import { ListRow, RowFootnoteAction, SectionHeading, SettingsContent, ToggleRow } from './primitives'
@@ -103,7 +98,6 @@ import {
   type SettingsPageSearchState,
   useSettingsPageSearch
 } from './settings-page-search'
-import { SimplifiedAgentFeedback } from './simplified-agent-feedback'
 import { TerminalFontSetting } from './terminal-font-setting'
 import { useSettingDeepLink } from './use-setting-deep-link'
 
@@ -432,21 +426,16 @@ interface AppearanceSettingsProps {
 export function AppearanceSettings({ subpage }: AppearanceSettingsProps = {}) {
   const redesign = usePortalShell()
   const { locale, t } = useI18n()
-  const [showFeedback, setShowFeedback] = useState(false)
   // One query spans every sub-page: a hit names the page it lives on, and
   // clearing it drops the reader back on the page they were already viewing.
   const entries = useMemo(() => appearanceSearchEntries(t, locale, redesign), [locale, redesign, t])
   const search = useSettingsPageSearch(entries)
 
-  return (
-    <InterfaceModeFeedbackContext value={{ showFeedback: showFeedback && !redesign, setShowFeedback }}>
-      {redesign && (subpage === undefined || subpage === 'general') ? (
-        <AppearanceOverview advanced={<AppearanceAdvancedSettings />} search={search} />
-      ) : (
-        <AppearanceSettingsDetail search={search} subpage={subpage} />
-      )}
-    </InterfaceModeFeedbackContext>
-  )
+  return subpage === undefined || subpage === 'general'
+    ? <AppearanceOverview advanced={<AppearanceAdvancedSettings />} search={search} />
+    : <AppearanceSettingsDetail search={search} subpage={subpage} />
+
+
 }
 
 interface AppearanceThemeSettingsProps {
@@ -861,7 +850,7 @@ function WindowDeviceRows() {
 function AppearanceWindowLayoutSettings() {
   return (
     <>
-      <InterfaceModeSettings includeShellToggle={false} />
+      <InterfaceModeSettings />
       {usePortalShell() ? (
         <>
           <SpacingRow />
@@ -1430,8 +1419,6 @@ interface AppearanceSettingsDetailProps extends AppearanceSettingsProps {
 
 function AppearanceSettingsDetail({ search, subpage }: AppearanceSettingsDetailProps) {
   const { t, isSavingLocale } = useI18n()
-  const { showFeedback } = useContext(InterfaceModeFeedbackContext)!
-  const metricsGate = useStore($desktopMetricsGate)
   const redesign = usePortalShell()
   const a = t.settings.appearance
 
@@ -1448,13 +1435,6 @@ function AppearanceSettingsDetail({ search, subpage }: AppearanceSettingsDetailP
 
   const bodyRows = (
     <>
-      {show('general') && (
-        <>
-          <RedesignedInterfaceToggle />
-          {showFeedback && metricsGate === 'on' && <SimplifiedAgentFeedback />}
-        </>
-      )}
-
       {show('general') && (
         <ListRow
           action={<LanguageSwitcher />}

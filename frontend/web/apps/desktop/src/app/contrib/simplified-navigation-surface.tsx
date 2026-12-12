@@ -5,7 +5,6 @@ import { useLocation } from 'react-router'
 import { $hiddenStripTabs, $hiddenTreePanes, setTreePaneHidden } from '@/components/pane-shell/tree/store'
 import { setPaneRouteCollapsed } from '@/components/pane-shell/tree/store-route-collapse'
 import { $focusedSessionIsTile } from '@/store/session-focus'
-import { usePortalShell } from '@/store/shell-variant'
 import { $signInFailed } from '@/store/visitor-access'
 
 import { SimplifiedGlobalNav } from '../chat/sidebar/simplified-global-nav'
@@ -18,12 +17,6 @@ import { useTitlebarHeight } from '../shell/use-touch-titlebar'
 type Props = ComponentProps<typeof SimplifiedGlobalNav>
 
 export function SimplifiedNavigationSurface(props: Props) {
-  const enabled = usePortalShell()
-
-  return enabled ? <NavigationWithChatSidebar {...props} /> : null
-}
-
-function NavigationWithChatSidebar(props: Props) {
   const { pathname } = useLocation()
   const focusedChat = useStore($focusedSessionIsTile)
   const hiddenTabs = useStore($hiddenStripTabs)

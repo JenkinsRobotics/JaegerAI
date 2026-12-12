@@ -7,7 +7,7 @@ import { isBrowserHostedDesktop } from '@/lib/platform'
 import { NATIVE_NOTIFICATION_KINDS } from '@/store/native-notifications'
 import { canUseQuickEntry } from '@/store/quick-entry'
 import { $connection } from '@/store/session'
-import { $portalShell, PORTAL_SHELL_RELEASE_ENABLED } from '@/store/shell-variant'
+import { $portalShell } from '@/store/shell-variant'
 import { TRANSLUCENCY_SUPPORTED } from '@/store/translucency'
 
 import { appearanceAdvancedCopy, type AppearanceAdvancedCopy } from './appearance-advanced-copy'
@@ -175,12 +175,6 @@ export const SETTINGS_MANIFEST = {
       ['font', 'monospace', 'nerd font', 'glyphs', 'shell'],
       'terminalFont'
     ),
-    simplifiedAgents: {
-      subpage: 'general',
-      available: () => PORTAL_SHELL_RELEASE_ENABLED,
-      keywords: ['redesign', 'interface', 'classic', 'layout', 'agents', 'sidebar', 'bots'],
-      copy: t => ({ label: t.simplifiedAgents.title, description: t.simplifiedAgents.description })
-    },
     interfaceMode: {
       subpage: 'window-layout',
       keywords: [

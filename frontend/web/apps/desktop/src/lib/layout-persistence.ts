@@ -10,15 +10,8 @@ interface LayoutEntry {
   restore(): void
 }
 
-/** Which shell draws the window. The redesign merges developer tools into one side panel and
- *  marks them user-placed, so it keeps its own arrangement: turning it off must hand back the
- *  classic layout exactly as it was left. */
-export type LayoutShell = 'classic' | 'portal'
-
-/** One arrangement per interface mode × shell. */
 export interface LayoutScope {
   mode: InterfaceMode
-  shell: LayoutShell
 }
 
 export const LAYOUT_KEYS = {
@@ -35,52 +28,7 @@ export const LAYOUT_KEYS = {
   collapsed: 'hermes.desktop.collapsedTreeSides.v1'
 } as const
 
-// The classic shell keeps the keys it shipped with (bare = Advanced, `.simple`), so classic
-// users' layouts are untouched. The redesign never had a key of its own; it starts from the
-// declared default rather than inheriting a classic arrangement it would immediately rewrite.
-const SCOPE_SUFFIX: Record<LayoutShell, Record<InterfaceMode, string>> = {
-  classic: { advanced: '', simple: '.simple' },
-  portal: { advanced: '.portal', simple: '.portal.simple' }
-}
-
-const scopeId = (scope: LayoutScope) => SCOPE_SUFFIX[scope.shell][scope.mode]
-
-// Only classic Simple has a pre-scope legacy record to fall back to (see migrateLayoutScopes).
-const hasLegacyFallback = (scope: LayoutScope) => scope.shell === 'classic' && scope.mode === 'simple'
-
-function migrateLayoutScopes(initial: LayoutScope) {
-  const marker = 'hermes.desktop.layoutModeScopes.v1'
-  const legacy = new Map<string, string>()
-
-  if (readKey(marker) !== null) {
-    return legacy
-  }
-
-  let saved = true
-
-  if (initial.mode === 'simple') {
-    for (const key of Object.values(LAYOUT_KEYS)) {
-      const raw = readKey(key)
-
-      if (raw === null) {
-        continue
-      }
-
-      legacy.set(key, raw)
-
-      if (readKey(`${key}.simple`) === null) {
-        writeKey(`${key}.simple`, raw)
-        saved = readKey(`${key}.simple`) === raw && saved
-      }
-    }
-  }
-
-  if (saved) {
-    writeKey(marker, 'true')
-  }
-
-  return legacy
-}
+const scopeId = (scope: LayoutScope) => scope.mode === 'simple' ? '.portal.simple' : '.portal'
 
 /** Layout state switches as a unit: changing scope must not edit either tree while the other
  *  stores are still loading. Each scope reads and writes only its own keys. */
@@ -94,8 +42,6 @@ export function createLayoutPersistence(initial: LayoutScope, persistent: boolea
   let restoring = false
   let held = false
 
-  const legacy = persistent ? migrateLayoutScopes(initial) : new Map<string, string>()
-
   const keyFor = (key: string) => `${key}${scopeId(scope)}`
 
   function write(key: string, raw: null | string) {
@@ -104,8 +50,7 @@ export function createLayoutPersistence(initial: LayoutScope, persistent: boolea
       snapshots.add(keyFor(key))
 
       if (persistent && !held) {
-        // Explicit empties keep migration retries from reviving cleared state.
-        writeKey(keyFor(key), hasLegacyFallback(scope) ? (raw ?? 'null') : raw)
+        writeKey(keyFor(key), raw)
       }
     }
   }
@@ -123,9 +68,7 @@ export function createLayoutPersistence(initial: LayoutScope, persistent: boolea
         return memory.get(scopeId(scope))!
       }
 
-      const raw = persistent
-        ? (readKey(keyFor(key)) ?? (hasLegacyFallback(scope) ? (legacy.get(key) ?? null) : null))
-        : null
+      const raw = persistent ? readKey(keyFor(key)) : null
 
       if (raw !== null) {
         try {

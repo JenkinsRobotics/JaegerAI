@@ -3,7 +3,6 @@ import './portal-sidebar-indicators.css'
 
 import { useStore } from '@nanostores/react'
 import {
-  type ComponentProps,
   type Dispatch,
   type ReactNode,
   type SetStateAction,
@@ -54,7 +53,7 @@ import { $removedSessionIds } from '@/store/session-removal'
 import { $archivedSessions } from '@/store/sidebar-archive'
 import { $sidebarSnapshotRefreshing } from '@/store/sidebar-snapshot'
 
-import type { ChatSidebar } from '../index'
+import type { ChatSidebarProps } from '../types'
 import { ProjectDialog } from '../project-dialog'
 import { WorktreeDialog } from '../projects/worktree-dialog'
 import { $sessionListPinDragging } from '../reorderable-list'
@@ -423,7 +422,7 @@ function buildAgentChatLimits(params: {
   return { backendOwnersByAgent, dynamicLimits, resolvedProjectsByAgent }
 }
 
-export function PortalSidebar(props: ComponentProps<typeof ChatSidebar>) {
+export function PortalSidebar(props: ChatSidebarProps) {
   const gatewayState = useStore($gatewayState)
   const snapshotRefreshing = useStore($sidebarSnapshotRefreshing)
   const activeConnection = useStore($activeConnectionId)

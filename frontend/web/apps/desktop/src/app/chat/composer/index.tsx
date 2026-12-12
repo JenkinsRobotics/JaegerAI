@@ -32,11 +32,9 @@ import { browseBackward, browseForward, deriveUserHistory, isBrowsingHistory } f
 import { POPOUT_WIDTH_REM } from '@/store/composer-popout'
 import { parkQueuedPrompts } from '@/store/composer-queue'
 import { $hudMode } from '@/store/hud'
-import { $chatOnboardingSolo } from '@/store/onboarding-intro'
 import { useReplyPaused } from '@/store/paused-replies'
 import { sessionBlockingPrompt } from '@/store/prompts'
 import { $setupGuideOnboarding } from '@/store/shell-policy'
-import { usePortalShell } from '@/store/shell-variant'
 import { useForcedTextDirection } from '@/store/text-direction'
 import { $threadScrolledUpBySession } from '@/store/thread-scroll'
 import { $autoSpeakReplies } from '@/store/voice-prefs'
@@ -49,15 +47,12 @@ import { useCompactControlsSheet } from './compact-controls-sheet'
 import { ComposerTopSlot } from './composer-top-slot'
 import {
   acceptsTriggerCompletion,
-  composerInputWidthClass,
   implicitSlashAcceptIndex,
   liveComposerDraft,
   type QueueEditState,
   slashArgStage
 } from './composer-utils'
-import { ContextMenu } from './context-menu'
 import { COMPOSER_AREAS } from './contrib'
-import { ComposerControls } from './controls'
 import { ComposerDirectiveActions } from './directive-actions'
 import { COMPOSER_DROP_ACTIVE_CLASS, COMPOSER_DROP_FADE_CLASS } from './drop-affordance'
 import { escapeHaltsTurn } from './escape-halts-turn'
@@ -90,8 +85,7 @@ import { useSessionStatusPresence } from './hooks/use-status-presence'
 import { shouldConvertPasteToAttachment } from './large-paste'
 import { ActionBadges } from './micro-actions'
 import { chipTypedPathOnSpace, pathifyRefs } from './path-refs'
-import { enterLocked, pausedReplyControls } from './paused-reply'
-import { ClassicComposerBody } from './portal/classic-composer-body'
+import { enterLocked } from './paused-reply'
 import { usePortalAnnouncer } from './portal/portal-announcer'
 import { PortalComposerBelowCard, portalShellClass } from './portal/portal-composer-below-card'
 import { PortalComposerHost } from './portal/portal-composer-host'
@@ -122,46 +116,15 @@ import {
   resolveExactLinkPaste,
   selectionLinkLabel
 } from './url-refs'
-import { VoiceActivity, VoicePlaybackActivity } from './voice-activity'
+import { VoicePlaybackActivity } from './voice-activity'
 
 
 
-/** The Portal/Classic surface split (body, input a11y label, classic-only dictation banner), kept
- *  out of ChatBar's own branch count. `portal` is the simplified composer, not the HUD. */
-function composerSurfaceMode(
-  redesigned: boolean,
-  hudMode: boolean,
-  labels: { classic: string; hermes: string }
-): { label: string; portal: boolean; showClassicVoiceActivity: boolean } {
-  if (redesigned && !hudMode) {
-    return { label: labels.hermes, portal: true, showClassicVoiceActivity: false }
-  }
-
-  return { label: labels.classic, portal: false, showClassicVoiceActivity: true }
-}
-
-/** The composer's layout branch, kept out of ChatBar's own branch count. */
-function composerInputWidthClassFor(redesigned: boolean, stacked: boolean) {
-  return composerInputWidthClass(redesigned || stacked)
-}
-
-/** The shared scope key the two composer bodies use; one branch, outside ChatBar. */
+/** Use the chat or draft identity for queued prompts and composer announcements. */
 function portalScopeKey(activeQueueSessionKey: string | null | undefined, freshDraftKey: string | undefined) {
   return activeQueueSessionKey ?? freshDraftKey ?? 'new'
 }
 
-/** Grid areas for the menu / input / controls row: one row when roomy, input
- *  above menu + controls when stacked, and one area per row once two touch-size
- *  controls no longer fit side by side. */
-function controlRowGridClass(singleColumn: boolean, stacked: boolean): string {
-  if (singleColumn) {
-    return 'grid-cols-[minmax(0,1fr)] gap-(--composer-row-gap) [grid-template-areas:"input"_"menu"_"controls"]'
-  }
-
-  return stacked
-    ? 'grid-cols-[auto_1fr] gap-(--composer-row-gap) [grid-template-areas:"input_input"_"menu_controls"]'
-    : 'grid-cols-[auto_1fr_auto] items-center gap-(--composer-control-gap) [grid-template-areas:"menu_input_controls"]'
-}
 
 /** The "+" group. The redesign centres its children like the trailing group's,
  *  so "+" stays on the mic/Send axis even beside a taller contributed action;
@@ -233,9 +196,7 @@ function ComposerSurfaceBanners({
   exitQueuedEdit,
   queueEdit,
   sessionId,
-  showVoiceActivity,
-  syncDraftFromEditor,
-  voiceActivityState
+  syncDraftFromEditor
 }: {
   activeQueueSessionKey: string | null
   clearDraft: () => void
@@ -243,9 +204,7 @@ function ComposerSurfaceBanners({
   exitQueuedEdit: Parameters<typeof QueuedEditBanner>[0]['onExit']
   queueEdit: unknown
   sessionId: string | null | undefined
-  showVoiceActivity: boolean
   syncDraftFromEditor: () => string
-  voiceActivityState: Parameters<typeof VoiceActivity>[0]['state']
 }) {
   return (
     <>
@@ -255,9 +214,6 @@ function ComposerSurfaceBanners({
         onUndone={clearDraft}
         readLiveText={syncDraftFromEditor}
       />
-      {/* Portal draws dictation inside its own strip; read-aloud never has one, so its
-          playback bar stays here for BOTH bodies (HADESK-378 #16). */}
-      {showVoiceActivity && <VoiceActivity state={voiceActivityState} />}
       <VoicePlaybackActivity />
       {Boolean(queueEdit && editingQueuedPrompt) && <QueuedEditBanner onExit={exitQueuedEdit} />}
     </>
@@ -370,7 +326,6 @@ function useEditorBlurComposition({
   }
 }
 
-// health: allow CC -- HADESK-378: the classic and portal composer bodies are extracted into own modules; the remaining count is the one redesign switch
 // health: allow FUNC_LINES -- HADESK-378: bodies extracted; what stays is the shared state engine plus the two-body branch
 export function ChatBar({
   busy,
@@ -403,8 +358,7 @@ export function ChatBar({
   onTranscribeAudio
 }: ChatBarProps) {
   const hudMode = useStore($hudMode)
-  const redesigned = usePortalShell()
-  const compactSheet = useCompactControlsSheet(redesigned, hudMode)
+  const compactSheet = useCompactControlsSheet(true, hudMode)
   // Behaviour, not looks: the classic first run's composer rules follow the window-independent
   // preference, so a HUD (classic look) never runs them while the redesign is preferred.
   const setupGuide = useStore($setupGuideOnboarding)
@@ -453,8 +407,6 @@ export function ChatBar({
   // queue uses the stored-session fallback key (prompts can queue pre-resume).
   const statusSessionId = sessionId ?? null
 
-  const onboardingSolo = useStore($chatOnboardingSolo)
-  const chatOnboardingSolo = !setupGuide && onboardingSolo
 
   const composerTourMarker = useTourMarker('composer')
 
@@ -617,7 +569,7 @@ export function ChatBar({
     return onCancel()
   }, [activeQueueSessionKeyRef, announceComposer, onCancel, t.composer.stopAnnouncement])
 
-  const { compactPill, foldVoice, minimal, stacked, singleColumn } = useComposerMetrics({
+  useComposerMetrics({
     composerDockRef,
     composerRef,
     composerSurfaceRef,
@@ -629,7 +581,7 @@ export function ChatBar({
   const { cardWaiting } = useCardWaitingSubmit(sessionId ?? null, busy, hasComposerPayload)
   const replyPaused = useReplyPaused(activeQueueSessionKey, sessionId)
 
-  const { busyAction, canSteer, canSubmit } = deriveBusySubmitState({
+  const { canSteer, canSubmit } = deriveBusySubmitState({
     attachmentCount: attachments.length,
     blockingPrompt,
     busy,
@@ -1369,59 +1321,6 @@ export function ChatBar({
   // dispatchSubmitRef — no effect needed for a plain mirror.
   voiceStopRef.current = { active: voiceConversationActive, end: endConversation }
 
-  const contextMenu = (
-    <ContextMenu
-      onInsertText={insertText}
-      onOpenUrlDialog={openUrlDialog}
-      onPasteClipboardImage={onPasteClipboardImage}
-      onPickFiles={onPickFiles}
-      onPickFolders={onPickFolders}
-      onPickImages={onPickImages}
-      state={state}
-    />
-  )
-
-  const controls = (
-    <ComposerControls
-      autoSpeak={autoSpeak}
-      busy={busy}
-      {...pausedReplyControls(replyPaused, busyAction, canSteer ? () => steerDraft('steer') : undefined)}
-      canSubmit={canSubmit}
-      cardWaiting={cardWaiting}
-      compactModelPill={poppedOut || compactPill}
-      conversation={{
-        active: voiceConversationActive,
-        levelStore: conversation.levelStore,
-        muted: conversation.muted,
-        onEnd: endConversation,
-        onStart: startConversation,
-        onStopTurn: conversation.stopTurn,
-        onToggleMute: conversation.toggleMute,
-        status: conversation.status
-      }}
-      disabled={controlsDisabled(disabled, backendTransition)}
-      foldVoice={foldVoice}
-      hasComposerPayload={hasComposerPayload}
-      hideModelPill={guidedChat}
-      minimal={minimal || chatOnboardingSolo}
-      onDictate={dictate}
-      onQueue={() => {
-        // Queueing clears the draft too, so the list over it closes with it.
-        closeTrigger()
-        queueDraft()
-      }}
-      onToggleAutoSpeak={handleToggleAutoSpeak}
-      redesigned={redesigned}
-      state={state}
-      voiceStatus={voiceStatus}
-    />
-  )
-
-  const surfaceMode = composerSurfaceMode(redesigned, hudMode, {
-    classic: t.composer.message,
-    hermes: t.composer.messageHermes
-  })
-  const inputWidthClass = composerInputWidthClassFor(redesigned, stacked)
   const blurCompositionHandlers = useEditorBlurComposition({
     activeQueueSessionKey,
     clearComposing,
@@ -1434,18 +1333,17 @@ export function ChatBar({
   })
 
   const input = (
-    <div className={cn('relative', inputWidthClass)}>
+    <div className="relative w-full">
       <div
         aria-disabled={inputDisabled ? true : undefined}
-        aria-label={surfaceMode.label}
-        aria-placeholder={surfaceMode.label}
+        aria-label={t.composer.messageHermes}
+        aria-placeholder={t.composer.messageHermes}
         {...composerTextEntryProps(touchPointer)}
         {...tapFocus}
         className={cn(
           'min-h-[1.625rem] min-h-(--composer-input-min-height) max-h-(--composer-input-max-height) cursor-text overflow-y-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] bg-transparent pb-1 pr-1 pt-1 leading-normal text-foreground outline-none disabled:cursor-not-allowed',
           '**:data-ref-text:cursor-default',
-          stacked && !redesigned && 'pl-3',
-          inputWidthClass,
+          'w-full',
           // Inside the native Wayland HUD drag region: a drag region swallows
           // the page's mouse input whole, so the input must opt back out (the
           // styles.css carve-out covers the bar's other controls).
@@ -1493,9 +1391,8 @@ export function ChatBar({
             'group/composer-dock z-30 flex flex-col',
             poppedOut ? 'fixed max-w-[calc(100vw-1.5rem)]' : 'absolute bottom-0 left-1/2 max-w-full -translate-x-1/2'
           )}
-          data-compact-composer={compactSheet.enabled && !surfaceMode.portal ? '' : undefined}
           data-popped-out={poppedOut ? '' : undefined}
-          data-redesigned-composer={redesigned ? '' : undefined}
+          data-redesigned-composer=""
           data-slot="composer-dock"
           data-thread-scrolled-up={scrolledUp ? '' : undefined}
           // Measured for the thread's bottom clearance: the dock is the box
@@ -1560,7 +1457,7 @@ export function ChatBar({
             data-drag-active={dragActive ? '' : undefined}
             data-hud-grabbing={hudGrabbing ? '' : undefined}
             data-popped-out={poppedOut ? '' : undefined}
-            data-portal-composer={surfaceMode.portal ? '' : undefined}
+            data-portal-composer=""
             data-slot="composer-root"
             data-status-stack={statusStackVisible && !statusDrawerCollapsed ? '' : undefined}
             data-thread-scrolled-up={scrolledUp ? '' : undefined}
@@ -1629,7 +1526,7 @@ export function ChatBar({
               popoutAllowed={popoutAllowed}
               poppedOut={poppedOut}
             />
-            <div className={cn('relative w-full rounded-[inherit]', portalShellClass(surfaceMode.portal))}>
+            <div className={cn('relative w-full rounded-[inherit]', portalShellClass(true))}>
               {!hudMode && !guidedChat && (
                 <StatusDrawerToggle
                   collapsed={statusDrawerCollapsed}
@@ -1683,78 +1580,52 @@ export function ChatBar({
                     exitQueuedEdit={exitQueuedEdit}
                     queueEdit={queueEdit}
                     sessionId={sessionId}
-                    showVoiceActivity={surfaceMode.showClassicVoiceActivity}
                     syncDraftFromEditor={syncDraftFromEditor}
-                    voiceActivityState={voiceActivityState}
                   />
-                  {surfaceMode.portal ? (
-                    <PortalComposerHost
-                      announce={announceComposer}
-                      attachments={attachments}
-                      autoSpeak={autoSpeak}
-                      busy={busy}
-                      cancelDictation={cancelDictation}
-                      canSteer={canSteer}
-                      canSubmit={canSubmit}
-                      cardWaiting={cardWaiting}
-                      composing={composing}
-                      conversation={conversation}
-                      conversationActive={voiceConversationActive}
-                      dictate={dictate}
-                      disabled={controlsDisabled(disabled, backendTransition)}
-                      editorRef={editorRef}
-                      guidedChat={guidedChat}
-                      hasComposerPayload={hasComposerPayload}
-                      input={input}
-                      model={state.model}
-                      onEndConversation={endConversation}
-                      onInsertText={insertText}
-                      onOpenUrlDialog={openUrlDialog}
-                      onPickFiles={onPickFiles}
-                      onPickFilesOrPhotos={onPickFilesOrPhotos}
-                      onPickFolders={onPickFolders}
-                      onPickImages={onPickImages}
-                      onQueue={() => {
-                        closeTrigger()
-                        queueDraft()
-                      }}
-                      onRemoveAttachment={onRemoveAttachment}
-                      onStartConversation={startConversation}
-                      onSteer={() => steerDraft('steer')}
-                      onStop={haltRun}
-                      onToggleAutoSpeak={handleToggleAutoSpeak}
-                      profile={profile}
-                      queuedOverlapsDrawer={!statusDrawerCollapsed}
-                      queuedPrompts={queuedPrompts}
-                      region={composerLiveRegion}
-                      scopeKey={portalScopeKey(activeQueueSessionKey, freshDraftKey)}
-                      stopAndSend={stopAndSend}
-                      voiceActivityState={voiceActivityState}
-                      voiceStatus={voiceStatus}
-                    />
-                  ) : (
-                    <ClassicComposerBody
-                      attachments={attachments}
-                      busy={busy}
-                      clearDraft={clearDraft}
-                      compactDisabled={controlsDisabled(disabled, backendTransition)}
-                      compactSheet={compactSheet}
-                      contextMenu={contextMenu}
-                      controls={controls}
-                      cwd={cwd}
-                      disabled={disabled}
-                      draftRef={draftRef}
-                      guidedChat={guidedChat}
-                      input={input}
-                      inputRowClass={cn('composer-input-row grid w-full', controlRowGridClass(singleColumn, redesigned || stacked))}
-                      model={state.model}
-                      onChangeCwd={onChangeCwd}
-                      onRemoveAttachment={onRemoveAttachment}
-                      profile={profile}
-                      redesigned={surfaceMode.portal}
-                      sessionId={sessionId}
-                    />
-                  )}
+                  <PortalComposerHost
+                    announce={announceComposer}
+                    attachments={attachments}
+                    autoSpeak={autoSpeak}
+                    busy={busy}
+                    cancelDictation={cancelDictation}
+                    canSteer={canSteer}
+                    canSubmit={canSubmit}
+                    cardWaiting={cardWaiting}
+                    composing={composing}
+                    conversation={conversation}
+                    conversationActive={voiceConversationActive}
+                    dictate={dictate}
+                    disabled={controlsDisabled(disabled, backendTransition)}
+                    editorRef={editorRef}
+                    guidedChat={guidedChat}
+                    hasComposerPayload={hasComposerPayload}
+                    input={input}
+                    model={state.model}
+                    onEndConversation={endConversation}
+                    onInsertText={insertText}
+                    onOpenUrlDialog={openUrlDialog}
+                    onPickFiles={onPickFiles}
+                    onPickFilesOrPhotos={onPickFilesOrPhotos}
+                    onPickFolders={onPickFolders}
+                    onPickImages={onPickImages}
+                    onQueue={() => {
+                      closeTrigger()
+                      queueDraft()
+                    }}
+                    onRemoveAttachment={onRemoveAttachment}
+                    onStartConversation={startConversation}
+                    onSteer={() => steerDraft('steer')}
+                    onStop={haltRun}
+                    onToggleAutoSpeak={handleToggleAutoSpeak}
+                    profile={profile}
+                    queuedOverlapsDrawer={!statusDrawerCollapsed}
+                    queuedPrompts={queuedPrompts}
+                    region={composerLiveRegion}
+                    scopeKey={portalScopeKey(activeQueueSessionKey, freshDraftKey)}
+                    stopAndSend={stopAndSend}
+                    voiceActivityState={voiceActivityState}
+                    voiceStatus={voiceStatus}
+                  />
                 </div>
               </div>
               {/* The card is done: the voice glow is its SIBLING, so it is never clipped
@@ -1764,7 +1635,7 @@ export function ChatBar({
                 conversation={conversation}
                 conversationActive={voiceConversationActive}
                 guidedChat={guidedChat}
-                portal={surfaceMode.portal}
+                portal
               />
             </div>
           </ComposerPrimitive.Root>

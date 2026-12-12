@@ -18,7 +18,7 @@ import { MakeItYours } from '../discovery/make-it-yours'
 import { $artworkChoice, NO_ARTWORK, setArtworkShown } from '../redesign/artwork'
 
 import { appearanceOverviewCopy } from './appearance-overview-copy'
-import { InterfaceModeSettings, RedesignedInterfaceToggle } from './interface-mode-settings'
+import { InterfaceModeSettings } from './interface-mode-settings'
 import { ListRow, RowFootnoteAction, SettingsContent, ToggleRow } from './primitives'
 import { SettingsCard, SettingsDisclosure, SettingsGroup, SettingsPageDescription } from './settings-card'
 import { SETTING_IDS, settingElementId } from './settings-manifest'
@@ -99,8 +99,7 @@ export function AppearanceOverview({ advanced, search }: AppearanceOverviewProps
           <SettingsCard>
             {/* Simple | Advanced sits on the overview itself: switching modes must never require
                 opening Advanced or finding Window & layout. */}
-            <InterfaceModeSettings includeShellToggle={false} />
-            <RedesignedInterfaceToggle />
+            <InterfaceModeSettings />
             <ListRow
               action={
                 <SegmentedControl

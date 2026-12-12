@@ -214,59 +214,7 @@ interface VaultLayoutProps {
 /** The vault page: classic's headed lists, or the redesign's titled cards (895:20189) — saved
  *  credentials ending in "+ Add", then password managers. */
 export function VaultLayout(props: VaultLayoutProps) {
-  return usePortalShell() ? <RedesignVault {...props} /> : <ClassicVault {...props} />
-}
-
-function ClassicVault({ after, credentialRows, sourceRows, dialogs, itemCount, subpage, onAdd }: VaultLayoutProps) {
-  const { t } = useI18n()
-  const v = t.settings.vault
-
-  return (
-    <SettingsContent>
-      {/* The vault is per profile (its RPCs ride the (connection, profile) owner above), so the
-          page must SAY which profile it is showing — without the chip a non-default selection
-          looked like the default vault with entries missing (#121966). */}
-      <SettingsProfileScope className="mb-5" />
-      {(subpage === undefined || subpage === 'credentials') && (
-        <>
-          <SectionHeading
-            aside={
-              <Button className="gap-1.5" onClick={onAdd} size="sm" type="button" variant="outline">
-                <Plus className="size-3.5" />
-                {v.add}
-              </Button>
-            }
-            icon={ShieldLock}
-            meta={itemCount ? v.count(itemCount) : undefined}
-            page
-            title={v.title}
-          />
-          <p className="mb-2 text-[length:var(--conversation-caption-font-size)] leading-(--conversation-caption-line-height) text-(--ui-text-tertiary)">
-            {v.blurb}
-          </p>
-
-          {itemCount === 0 && <EmptyState description={v.emptyDesc} title={v.empty} />}
-
-          {credentialRows}
-        </>
-      )}
-
-      {(subpage === undefined || subpage === 'sources') && (
-        <>
-          <div className={subpage === undefined ? 'mt-6' : undefined}>
-            <SectionHeading icon={KeyRound} page title={v.sources.title} />
-          </div>
-          <p className="mb-2 text-[length:var(--conversation-caption-font-size)] leading-(--conversation-caption-line-height) text-(--ui-text-tertiary)">
-            {v.sources.blurb}
-          </p>
-          {sourceRows}
-        </>
-      )}
-
-      {after}
-      {dialogs}
-    </SettingsContent>
-  )
+  return <RedesignVault {...props} />
 }
 
 function RedesignVault({

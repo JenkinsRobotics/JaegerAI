@@ -18,7 +18,7 @@ import { writeKey } from '@/lib/storage'
 import { type InterfaceMode, modeLayout } from '@/store/interface-mode'
 import { notify } from '@/store/notifications'
 import { clearAllPaneSizeOverrides } from '@/store/panes'
-import { $portalShell, $shellChoice, rendersPortalShell } from '@/store/shell-variant'
+import { $portalShell } from '@/store/shell-variant'
 import { isBrowserWindow, isSecondaryWindow } from '@/store/windows'
 
 import { adoptMissingPanesFromSource, type AdoptPaneHint, resolveAdoptTarget } from './adopt-missing'
@@ -1275,12 +1275,11 @@ export function isNarrowViewport(): boolean {
 
 // Read from the stored choice (`$portalShell` derives from it), so loading this module needs only
 // plain atoms.
-const narrowNow = () => narrowViewportFor(rendersPortalShell($shellChoice.get()), $widthClass.get())
+const narrowNow = () => narrowViewportFor(true, $widthClass.get())
 
 export const $narrowViewport = atom(narrowNow())
 
 const syncNarrowViewport = () => $narrowViewport.set(narrowNow())
-$shellChoice.listen(syncNarrowViewport)
 $widthClass.listen(syncNarrowViewport)
 
 /** The titlebar flip toggle (⌘\): mirror the whole layout left↔right. */

@@ -4,14 +4,8 @@ import { useStore } from '@nanostores/react'
 import { type ComponentType, type ReactNode, useCallback, useEffect, useMemo, useRef } from 'react'
 import { Navigate, useLocation, useNavigate } from 'react-router'
 
-import { Button } from '@/components/ui/button'
 import { codiconIcon } from '@/components/ui/codicon'
-import { KbdCombo } from '@/components/ui/kbd'
-import { Tip } from '@/components/ui/tooltip'
 import { type Translations, useI18n } from '@/i18n'
-import { DOCS_URL } from '@/lib/docs'
-import { openExternalLink } from '@/lib/external-link'
-import { triggerHaptic } from '@/lib/haptics'
 import { servedByHermesCloud } from '@/lib/hermes-cloud-host'
 import {
   Activity,
@@ -20,7 +14,6 @@ import {
   Bell,
   CloudUpload,
   Cpu,
-  Download,
   ExternalLink,
   Gateway,
   Globe,
@@ -28,12 +21,9 @@ import {
   Keyboard,
   KeyRound,
   Network,
-  RefreshCw,
-  Search,
   Settings2,
   ShieldLock,
   SlidersHorizontal,
-  Upload,
   Wrench,
   Zap
 } from '@/lib/icons'
@@ -43,17 +33,15 @@ import { cn } from '@/lib/utils'
 import { $commandPaletteOpen, openCommandPalettePage } from '@/store/command-palette'
 import { $activeConnectionId } from '@/store/connections'
 import { recordFeatureUse, settingsArea } from '@/store/desktop-metrics'
-import { bindingsFor } from '@/store/keybinds'
 import { $localModelsEnabled } from '@/store/local-models-flag'
 import { $settingsScopeProfile } from '@/store/settings-scope'
 import { usePortalShell } from '@/store/shell-variant'
 
 import { useRouteEnumParam } from '../hooks/use-route-enum-param'
-import { OverlayIconButton } from '../overlays/overlay-chrome'
-import { OverlayMain, OverlayNav, type OverlayNavGroup, OverlaySplitLayout } from '../overlays/overlay-split-layout'
+import { OverlayMain, type OverlayNavGroup, OverlaySplitLayout } from '../overlays/overlay-split-layout'
 import { OverlayView } from '../overlays/overlay-view'
 import { PageHero, type PageHeroArt } from '../redesign/page-hero'
-import { COMMAND_CENTER_ROUTE, SETTINGS_ROUTE } from '../routes'
+import { SETTINGS_ROUTE } from '../routes'
 
 import { AboutSettings } from './about-settings'
 import { AppearanceSettings } from './appearance-settings'
@@ -221,63 +209,6 @@ function useSettingsTypeToSearch() {
   }, [])
 }
 
-function SettingsSearchPill() {
-  const { t } = useI18n()
-
-  // Fake search pill riding the card's top edge, dead-center and half off it.
-  // Clicking (or just typing) opens the ⌘K palette scoped to settings; while
-  // the palette is up the pill hands over to it — grows slightly and fades,
-  // then fades back when the palette closes. It sits outside the raised card,
-  // so it needs its own opaque glass surface to mask the content underneath.
-  const searchCombo = bindingsFor('nav.commandPalette')[0]
-  const paletteOpen = useStore($commandPaletteOpen)
-
-  return (
-    <button
-      className={cn(
-        'flex h-(--titlebar-control-height) items-center gap-1.5 rounded-full border border-(--ui-stroke-secondary) bg-(--ui-chat-surface-background) px-2.5 text-(--ui-text-tertiary) shadow-sm transition-all duration-200 ease-out hover:text-foreground motion-reduce:transition-none',
-        paletteOpen && 'pointer-events-none scale-110 opacity-0'
-      )}
-      data-glass-opaque=""
-      data-slot="settings-search-pill"
-      onClick={() => {
-        triggerHaptic('open')
-        openCommandPalettePage('settings')
-      }}
-      tabIndex={paletteOpen ? -1 : undefined}
-      type="button"
-    >
-      <Search className="size-3" />
-      <span className="text-xs">{t.settings.search.pill}</span>
-      {searchCombo && <KbdCombo combo={searchCombo} data-slot="settings-search-shortcut" size="sm" variant="ghost" />}
-    </button>
-  )
-}
-
-/** The redesign's settings search: a 30px button at the end of the column's title (16292:16369) in
- *  place of the band's pill; it opens the same palette, and typing or ⌘K still do from anywhere. */
-function SettingsSearchButton() {
-  const { t } = useI18n()
-
-  return (
-    <Tip label={t.settings.search.pill} placement="toolbar">
-      <Button
-        aria-label={t.settings.search.pill}
-        className="portal-chrome-button"
-        onClick={() => {
-          triggerHaptic('open')
-          openCommandPalettePage('settings')
-        }}
-        size="icon-titlebar"
-        type="button"
-        variant="ghost"
-      >
-        <Search />
-      </Button>
-    </Tip>
-  )
-}
-
 /** The Settings pages that carry a one-line description under their H1 (HADESK-387). */
 function settingsPageDescription(t: Translations, view: SettingsViewId, subpage: string | undefined) {
   if (view === 'providers') {
@@ -335,22 +266,6 @@ function redesignDestinationGroups(
       onSelect: () => setActiveView('system')
     }
   ]
-}
-
-/** Classic has no Usage/System Settings pages: those tabs are the Command Center's panels, so a
- *  hand-typed `?tab=usage|system` lands back on the panel instead of a Sessions fallback. */
-function ClassicCommandCenterTabRedirect({ simplified, view }: { simplified: boolean; view: SettingsViewId }) {
-  const navigate = useNavigate()
-
-  useEffect(() => {
-    if (simplified || (view !== 'usage' && view !== 'system')) {
-      return
-    }
-
-    void navigate(`${COMMAND_CENTER_ROUTE}?section=${view}`, { replace: true })
-  }, [navigate, simplified, view])
-
-  return null
 }
 
 export function SettingsView({ onClose, onConfigSaved, onMainModelChanged, statusItems }: SettingsPageProps) {
@@ -483,7 +398,7 @@ export function SettingsView({ onClose, onConfigSaved, onMainModelChanged, statu
 
   const importInputRef = useRef<HTMLInputElement | null>(null)
 
-  const { exportConfig, importConfig, resetConfig } = useConfigTransfer(importInputRef, onConfigSaved)
+  useConfigTransfer(importInputRef, onConfigSaved)
 
   const webAccessAvailable = useWebAccessAvailable()
 
@@ -736,7 +651,6 @@ export function SettingsView({ onClose, onConfigSaved, onMainModelChanged, statu
   )
 
   const {
-    groups: displayedGroups,
     headerGroup,
     headerChild,
     headerGroupNavigable
@@ -746,32 +660,6 @@ export function SettingsView({ onClose, onConfigSaved, onMainModelChanged, statu
     activeView,
     subpage,
     redesignSettingsLabels(t, redesignCopy)
-  )
-
-  // The redesign draws these as labelled rows on Advanced (config-transfer.tsx); classic keeps its icons.
-  const navFooter = simplified ? (
-    <Button onClick={() => openExternalLink(DOCS_URL)} size="sm" type="button" variant="ghost">
-      <ExternalLink />
-      {t.catalog.documentation}
-    </Button>
-  ) : (
-    <>
-      <Tip label={t.settings.exportConfig}>
-        <OverlayIconButton onClick={() => void exportConfig()}>
-          <Download />
-        </OverlayIconButton>
-      </Tip>
-      <Tip label={t.settings.importConfig}>
-        <OverlayIconButton onClick={importConfig}>
-          <Upload />
-        </OverlayIconButton>
-      </Tip>
-      <Tip label={t.settings.resetToDefaults}>
-        <OverlayIconButton className="hover:text-destructive" onClick={() => void resetConfig()}>
-          <RefreshCw />
-        </OverlayIconButton>
-      </Tip>
-    </>
   )
 
   const SubpageView = SUBPAGE_VIEWS[activeView]
@@ -824,21 +712,11 @@ export function SettingsView({ onClose, onConfigSaved, onMainModelChanged, statu
   return (
     <OverlayView
       closeLabel={t.settings.closeSettings}
-      edgeBadge={simplified ? undefined : <SettingsSearchPill />}
-      hideClose={simplified}
+      hideClose
       onClose={onClose}
     >
       <OverlaySplitLayout>
-        {!simplified && (
-          <OverlayNav
-            footer={navFooter}
-            groups={displayedGroups}
-            title={undefined}
-            titleAction={<SettingsSearchButton />}
-          />
-        )}
         <SettingsMain hero={settingsSurfaceHero(showsHome, simplified, activeView, billingView, canViewPlans)}>
-          <ClassicCommandCenterTabRedirect simplified={simplified} view={activeView} />
           <SettingsSurface home={showsHome}>
             <SettingsBreadcrumbContext.Provider value>
               <SystemStatusItemsContext.Provider value={statusItems}>

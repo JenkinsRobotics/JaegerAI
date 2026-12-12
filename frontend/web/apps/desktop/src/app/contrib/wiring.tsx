@@ -244,7 +244,7 @@ function PortalStatusBarSource(props: {
   const advanced = useStore($showsAdvancedChrome)
   const open = useStore($portalStatusBarOpen)
 
-  return <PortalStatusBar>{advanced && open && <StatusbarSurface {...props} chatStatus />}</PortalStatusBar>
+  return <PortalStatusBar>{advanced && open && <StatusbarSurface {...props} />}</PortalStatusBar>
 }
 
 function useStatusbarSurfaces(
@@ -255,14 +255,6 @@ function useStatusbarSurfaces(
 ) {
   return useMemo(
     () => ({
-      statusbarNode: (
-        <StatusbarSurface
-          actions={actions}
-          agentsOpen={agentsOpen}
-          chatOpen={chatOpen}
-          commandCenterOpen={commandCenterOpen}
-        />
-      ),
       systemStatusNode: (
         <StatusbarSurface
           actions={actions}
@@ -1261,7 +1253,7 @@ export function ContribWiring({ children }: { children: ReactNode }) {
 
   const terminalNode = useMemo(() => <TerminalSurface />, [])
 
-  const { statusbarNode, systemStatusNode, globalNavNode } = useStatusbarSurfaces(actions, agentsOpen, chatOpen, commandCenterOpen)
+  const { systemStatusNode, globalNavNode } = useStatusbarSurfaces(actions, agentsOpen, chatOpen, commandCenterOpen)
 
   // The voice cap changes only on config load; the gateway instance + all
   // chat reactivity are subscribed inside ChatRoutesSurface / ChatView.
@@ -1275,10 +1267,9 @@ export function ContribWiring({ children }: { children: ReactNode }) {
       globalNav: globalNavNode,
       chatRoutes: chatRoutesNode,
       sidebar: sidebarNode,
-      statusbar: statusbarNode,
       terminal: terminalNode
     }),
-    [globalNavNode, chatRoutesNode, sidebarNode, statusbarNode, terminalNode]
+    [globalNavNode, chatRoutesNode, sidebarNode, terminalNode]
   )
 
   // The REAL titlebar tool clusters (sidebar/flip toggles, haptics, keybinds,

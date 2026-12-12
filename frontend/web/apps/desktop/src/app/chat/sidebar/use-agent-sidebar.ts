@@ -1,5 +1,5 @@
 import { useStore } from '@nanostores/react'
-import { type ComponentProps, type SetStateAction, useCallback, useEffect, useMemo, useState } from 'react'
+import { type SetStateAction, useCallback, useEffect, useMemo, useState } from 'react'
 
 import { mutateSessionHttp } from '@/api/sessions'
 import { type SessionInfo } from '@/hermes'
@@ -59,7 +59,7 @@ import { agentKey, sessionAgentKey, type SimplifiedAgent, useSimplifiedAgents, u
 import { useSimplifiedPinWrites } from './use-simplified-pin-writes'
 import { useSimplifiedSessionSearch } from './use-simplified-session-search'
 
-import type { ChatSidebar } from './index'
+import type { ChatSidebarProps } from './types'
 
 // A loaded row owns the rich metadata, but must not make a session look older than its search hit.
 function withReportedActivity(row: SessionInfo, reportedActivity: ReadonlyMap<string, number>): SessionInfo {
@@ -71,7 +71,7 @@ function withReportedActivity(row: SessionInfo, reportedActivity: ReadonlyMap<st
 }
 
 /** Session ownership and writes for the normal agent sidebar. */
-export function useAgentSidebar(props: ComponentProps<typeof ChatSidebar>) {
+export function useAgentSidebar(props: ChatSidebarProps) {
   const { t } = useI18n()
   const owner = useSimplifiedOwner()
   // The twin guard and the merged search rows read the ambient owner at render; subscribing

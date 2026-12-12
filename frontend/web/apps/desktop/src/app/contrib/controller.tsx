@@ -12,7 +12,6 @@ import { atom, computed } from 'nanostores'
 import type { CSSProperties, ReactElement, PointerEvent as ReactPointerEvent } from 'react'
 
 import { SessionDraftTitle } from '@/app/chat/session-draft-title'
-import { SessionStatusDot } from '@/app/chat/session-status-dot'
 import { PALETTE_AREA, type PaletteContribution, paletteToggle } from '@/app/command-palette/contrib'
 import { closeFilesPane } from '@/app/contrib/close-files-pane'
 import { bindChatToolPanels, bindChatToolRouteCollapse } from '@/app/redesign/chat-tool-panel'
@@ -78,8 +77,6 @@ import { $showsAdvancedChrome, setModeContext } from '@/store/interface-mode'
 import {
   $fileBrowserOpen,
   $sidebarOpen,
-  FILE_BROWSER_DEFAULT_WIDTH,
-  FILE_BROWSER_MAX_WIDTH,
   FILE_BROWSER_MIN_WIDTH,
   setFileBrowserOpen,
   setSidebarOpen,
@@ -113,8 +110,6 @@ import {
 import { watchSessionPins } from '@/store/session-pin-sync'
 import { $botChatScopes } from '@/store/session-states'
 import { watchUnreadWriteGuard } from '@/store/session-unread-remote'
-import { $portalShell } from '@/store/shell-variant'
-import { $statusbarShown, $statusbarVisible } from '@/store/statusbar-prefs'
 import { isAuxiliaryWindow, isBrowserWindow, isHudWindow, isMainWindow } from '@/store/windows'
 
 import { BrowserPopoutShell } from '../chat/browser-popout-shell'
@@ -266,16 +261,12 @@ registry.registerMany([
   }
 ])
 
-// The developer tools (terminal, files, review). Their sizing depends on the shell: the redesign's
-// tool panel has one shared width (redesign/developer-tool-panel.ts), classic sizes each pane on its
-// own. A shell flip re-registers them in place; the render functions are shared constants, so the
-// panes keep their mounted bodies.
 const renderOverviewPane = () => idle(<OverviewPane />)
 const renderTerminalPane = () => <WiredPane part="terminal" />
 const renderFilesPane = () => idle(<FilesPane />)
 const renderReviewPane = () => idle(<ReviewPaneContent />)
 
-const toolPanes = (portal: boolean) => [
+registry.registerMany([
   {
     id: OVERVIEW_PANE_ID,
     area: 'panes',
@@ -287,10 +278,8 @@ const toolPanes = (portal: boolean) => [
       collapsible: true,
       uncloseable: true,
       dock: { pane: 'workspace', pos: 'right' },
-      ...(portal
-        ? developerToolSizing('17.5rem')
-        : { width: FILE_BROWSER_DEFAULT_WIDTH, minWidth: FILE_BROWSER_MIN_WIDTH, maxWidth: FILE_BROWSER_MAX_WIDTH }),
-      tabLead: portal ? () => <Codicon name="dashboard" size="0.8125rem" /> : undefined,
+      ...developerToolSizing('17.5rem'),
+      tabLead: () => <Codicon name="dashboard" size="0.8125rem" />,
       tabTitle: () => 'Overview',
       tabTitleText: () => 'Overview'
     },
@@ -303,13 +292,11 @@ const toolPanes = (portal: boolean) => [
     title: translateNow('sidebar.terminal'),
     data: {
       placement: 'bottom',
-      ...(portal
-        ? developerToolSizing('var(--terminal-panel-min-width, 0px)')
-        : { minWidth: 'var(--terminal-panel-min-width, 0px)' }),
+      ...developerToolSizing('var(--terminal-panel-min-width, 0px)'),
       height: '20vh',
       maxHeight: '80vh',
       lifecycleKeepAlive: true,
-      tabLead: portal ? () => <Codicon name="terminal" size="0.8125rem" /> : undefined,
+      tabLead: () => <Codicon name="terminal" size="0.8125rem" />,
       tabTitle: () => <LocalizedTabTitle select={t => t.sidebar.terminal} />,
       tabTitleText: () => translateNow('sidebar.terminal')
     },
@@ -325,10 +312,8 @@ const toolPanes = (portal: boolean) => [
       collapsible: true,
       dock: { pane: 'workspace', pos: 'right' },
       revealAliases: ['file-browser'],
-      ...(portal
-        ? developerToolSizing(FILE_BROWSER_MIN_WIDTH)
-        : { width: FILE_BROWSER_DEFAULT_WIDTH, minWidth: FILE_BROWSER_MIN_WIDTH, maxWidth: FILE_BROWSER_MAX_WIDTH }),
-      tabLead: portal ? () => <Codicon name="files" size="0.8125rem" /> : undefined,
+      ...developerToolSizing(FILE_BROWSER_MIN_WIDTH),
+      tabLead: () => <Codicon name="files" size="0.8125rem" />,
       tabTitle: () => <LocalizedTabTitle select={t => t.sidebar.files} />,
       tabTitleText: () => translateNow('sidebar.files')
     },
@@ -344,18 +329,14 @@ const toolPanes = (portal: boolean) => [
       placement: 'right',
       collapsible: true,
       revealAliases: [REVIEW_PANE_ID],
-      ...(portal
-        ? developerToolSizing(FILE_BROWSER_MIN_WIDTH)
-        : { width: FILE_BROWSER_DEFAULT_WIDTH, minWidth: FILE_BROWSER_MIN_WIDTH, maxWidth: FILE_BROWSER_MAX_WIDTH }),
-      tabLead: portal ? () => <Codicon name="git-compare" size="0.8125rem" /> : undefined,
+      ...developerToolSizing(FILE_BROWSER_MIN_WIDTH),
+      tabLead: () => <Codicon name="git-compare" size="0.8125rem" />,
       tabTitle: () => <LocalizedTabTitle select={t => t.sidebar.review} />,
       tabTitleText: () => translateNow('sidebar.review')
     },
     render: renderReviewPane
   }
-]
-registry.registerMany(toolPanes($portalShell.get()))
-$portalShell.listen(portal => registry.registerMany(toolPanes(portal)))
+])
 installDeveloperToolPanelWidth()
 
 // ---------------------------------------------------------------------------
@@ -439,12 +420,8 @@ registry.registerMany([
     action: 'view.toggleStatusbar',
     icon: PanelBottom,
     keywords: ['status bar', 'statusbar', 'bottom bar', 'hide', 'show', 'chrome'],
-    get: () =>
-      $portalShell.get() ? $showsAdvancedChrome.get() && $portalStatusBarOpen.get() : $statusbarVisible.get(),
-    set: enabled =>
-      $portalShell.get()
-        ? $showsAdvancedChrome.get() && setPortalStatusBarOpen(enabled)
-        : $statusbarVisible.set(enabled)
+    get: () => $showsAdvancedChrome.get() && $portalStatusBarOpen.get(),
+    set: enabled => $showsAdvancedChrome.get() && setPortalStatusBarOpen(enabled)
   }),
   paletteToggle({
     id: 'view.toggleProfileRail',
@@ -584,8 +561,7 @@ const syncWorkspaceTitle = () => {
       // Per Figma 00 · Global: Portal chat tabs carry no leading icon/dot; classic keeps the status dot.
       // A bot-mode agent chat's tab is the one exception: its face replaces
       // the floating identity pill so Advanced mode names the agent once.
-      tabLead: $portalShell.get()
-        ? botChatTab && selected
+      tabLead: botChatTab && selected
           ? () => (
               <BotChatTabLead
                 sessionId={selected}
@@ -596,8 +572,7 @@ const syncWorkspaceTitle = () => {
                 }
               />
             )
-          : undefined
-        : () => <SessionStatusDot session={stored} storedSessionId={selected} />,
+          : undefined,
       // A draft's name lives in its composer, not in any session row, so the
       tabTitle: stored ? undefined : () => <SessionDraftTitle scope={selected} />,
       // Pages aren't tab-able: the main zone's bar stands down while one shows.
@@ -628,9 +603,6 @@ $sessions.listen(syncWorkspaceTitle)
 $cronSessions.listen(syncWorkspaceTitle)
 $messagingSessions.listen(syncWorkspaceTitle)
 $botChatScopes.listen(syncWorkspaceTitle)
-// The tab lead is Portal-only chrome: Classic keeps the status dot, the redesign
-// puts the bot's face in the tab. A runtime shell flip must re-register now.
-$portalShell.listen(syncWorkspaceTitle)
 $workspaceOwnerLabels.listen(syncWorkspaceTitle)
 $workspaceIsPage.listen(syncWorkspaceTitle)
 registry.subscribeArea(WORKSPACE_PAGE_HEADER_AREA, syncWorkspaceTitle)
@@ -689,7 +661,7 @@ bindPaneVisibility(
 // Overview is the pinned default view of the consolidated right side panel in Portal (hidden in classic).
 bindPaneVisibility(
   OVERVIEW_PANE_ID,
-  computed([$overviewOpen, $portalShell], (open, portal) => open && portal),
+  $overviewOpen,
   closeOverviewPane,
   openOverviewPane
 )
@@ -878,7 +850,6 @@ provideZoneHeader(usePortalZoneHeader)
 
 export function ContribController() {
   const sidebarOpen = useStore($sidebarOpen)
-  const statusbarVisible = useStore($statusbarShown)
 
   usePresenceRoute()
 
@@ -941,15 +912,10 @@ export function ContribController() {
           {/* "Close running tab?" — the busy/input-blocked tile close gate. */}
           <SessionTileCloseConfirm />
 
-          {/* The REAL statusbar (model pill, command center, agents, …) with
-              statusBar.left/right contributions merged in. Unmounted — not
-              just hidden — while toggled off, so its 15s status poll and the
-              per-turn readouts stop with it. */}
           {/* Notices registered through `registerButterbar` / `useButterbar`;
               renders nothing while none are registered. */}
           <Butterbar />
           <TermsButterbar />
-          {statusbarVisible && <WiredPane part="statusbar" />}
         </div>
       </ContribWiring>
     </SidebarProvider>

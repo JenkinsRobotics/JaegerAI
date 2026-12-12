@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 
 import { test } from 'vitest'
 
-import { CLASSIC_TITLEBAR_HEIGHT, PORTAL_TITLEBAR_HEIGHT, SHELL_CHOICE_KEY, windowButtonPosition } from './window-chrome'
+import { CLASSIC_TITLEBAR_HEIGHT, PORTAL_TITLEBAR_HEIGHT, windowButtonPosition } from './window-chrome'
 import { createWindowChromeBands } from './window-chrome-bands'
 
 function fakeWindow() {
@@ -19,7 +19,7 @@ function fakeWindow() {
   }
 }
 
-test('a shell flip moves every open shell window to its new band; the Browser stays classic', () => {
+test('saved preferences leave each window in its own titlebar band', () => {
   const relaid: unknown[] = []
   const bands = createWindowChromeBands({ isMac: true, portal: true, relayout: win => relaid.push(win) })
   const chat = fakeWindow()
@@ -31,18 +31,11 @@ test('a shell flip moves every open shell window to its new band; the Browser st
   assert.deepEqual(browser.positions, [windowButtonPosition(CLASSIC_TITLEBAR_HEIGHT)])
   assert.equal(bands.titlebarHeightFor(bands.kindOf(chat)), PORTAL_TITLEBAR_HEIGHT)
 
-  bands.applyPreferences({ [SHELL_CHOICE_KEY]: 'false' })
-  assert.equal(bands.titlebarHeightFor(bands.kindOf(chat)), CLASSIC_TITLEBAR_HEIGHT)
-  assert.deepEqual(chat.positions.at(-1), windowButtonPosition(CLASSIC_TITLEBAR_HEIGHT))
-  assert.deepEqual(relaid, [chat, browser])
+  bands.applyPreferences({ 'hermes.desktop.agentShell.v1': 'false' })
+  assert.equal(bands.titlebarHeightFor(bands.kindOf(chat)), PORTAL_TITLEBAR_HEIGHT)
+  assert.equal(bands.titlebarHeightFor(bands.kindOf(browser)), CLASSIC_TITLEBAR_HEIGHT)
+  assert.deepEqual(relaid, [])
 
-  // An unrelated preference write is not a flip.
-  bands.applyPreferences({ [SHELL_CHOICE_KEY]: 'false', other: '1' })
-  assert.equal(relaid.length, 2)
-
-  chat.close()
-  bands.applyPreferences({})
-  assert.deepEqual(relaid, [chat, browser, browser])
 })
 
 test('only macOS seats traffic lights', () => {

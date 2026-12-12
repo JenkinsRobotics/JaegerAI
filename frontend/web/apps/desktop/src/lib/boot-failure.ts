@@ -1,35 +1,4 @@
-import { PORTAL_SHELL_RELEASE_ENABLED } from '@jaeger/shared/portal-shell-flag'
-
 import { isTransparentWindow } from './transparent-windows'
-const SHELL_CHOICE_KEY = 'hermes.desktop.agentShell.v1'
-
-/** Remember classic through this machine's shared store before the reload: the preload's boot
- *  snapshot would otherwise restore the redesign (the thing that failed) on the next load. */
-function rememberClassic(): Promise<unknown> {
-  try {
-    localStorage.setItem(SHELL_CHOICE_KEY, 'false')
-  } catch {
-    // Blocked storage: the shared store and the forced query below still hold.
-  }
-
-  const written = window.jaegerDesktop?.uiPreferences?.write({ values: { [SHELL_CHOICE_KEY]: 'false' } })
-
-  return written?.catch(() => undefined) ?? Promise.resolve()
-}
-
-/** The same page forced into classic for one load: a store write that did not land cannot trap the
- *  user again. `location.replace` (not `history.replaceState`) because a native window is file://. */
-function classicUrl(): string {
-  try {
-    const url = new URL(window.location.href)
-    url.searchParams.set('shell', 'classic')
-
-    return url.toString()
-  } catch {
-    return window.location.href
-  }
-}
-
 type BootPalette = Record<'accent' | 'accentForeground' | 'background' | 'foreground', string>
 
 /** The theme's snapshot that themes/boot-palette.ts writes, or null. Kept here rather than
@@ -151,20 +120,6 @@ export function showBootFailure(
   })
   actions.append(button)
 
-  if (PORTAL_SHELL_RELEASE_ENABLED) {
-    // The escape hatch for a crash before React can show its own boundary: remember classic and
-    // reload into it. English is intentional here too — i18n lives in the graph that failed.
-    const classicButton = document.createElement('button')
-    classicButton.type = 'button'
-    classicButton.textContent = 'Start in classic'
-    Object.assign(classicButton.style, buttonChrome(false))
-    classicButton.addEventListener('click', () => {
-      // The IPC write is already queued to main; the forced query covers the reload itself.
-      void rememberClassic()
-      reload(classicUrl())
-    })
-    actions.append(classicButton)
-  }
   const alert = document.createElement('div')
   alert.setAttribute('role', 'alert')
   alert.append(heading, message)

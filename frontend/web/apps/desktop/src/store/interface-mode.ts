@@ -4,7 +4,6 @@ import { createLayoutPersistence, type LayoutScope } from '@/lib/layout-persiste
 import { type Codec, persistentAtom } from '@/lib/persisted'
 import { recordIaAction } from '@/store/ia-metrics'
 import type { SidebarRowMeta } from '@/store/layout'
-import { $shellChoice, rendersPortalShell } from '@/store/shell-variant'
 import type { ToolViewMode } from '@/store/tool-view'
 import { isBrowserWindow, isHudWindow, isSecondaryWindow } from '@/store/windows'
 
@@ -77,12 +76,10 @@ export function previewInterfaceMode(mode: InterfaceMode | null) {
 }
 
 const layoutScope = (): LayoutScope => ({
-  mode: $interfaceMode.get(),
-  shell: rendersPortalShell($shellChoice.get()) ? 'portal' : 'classic'
+  mode: $interfaceMode.get()
 })
 
-/** The arrangement is scoped by mode × shell, so neither the picker nor the redesign switch
- *  can rewrite the other scope's layout. */
+/** Each interface mode keeps its own arrangement. */
 export const modeLayout = createLayoutPersistence(
   layoutScope(),
   !isSecondaryWindow() && !isBrowserWindow() && !isHudWindow()
@@ -110,7 +107,6 @@ export function setInterfaceMode(mode: InterfaceMode) {
 // event sets the atom directly), and the mode also follows a preview. Follow every change here so
 // the scope never lags its inputs; a change already made through `setInterfaceMode` is a no-op by then.
 $interfaceMode.listen(() => modeLayout.change(layoutScope()))
-$shellChoice.listen(() => modeLayout.change(layoutScope()))
 
 /** The user's own shell-mode pick (the picker, the Settings segment, the shortcut). Records the
  *  change only; programmatic switches (the agent's layout choice, the onboarding demo) keep using

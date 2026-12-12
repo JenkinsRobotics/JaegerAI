@@ -7,14 +7,10 @@ import { $botsInAgentsPage } from '@/store/shell-policy'
 /** The Bots plugin's sidebar pane, as the registry namespaces it. */
 export const BOTS_PANE_ID = 'hermes-bots:pane'
 
-/** The redesign's layout never holds the Bots pane. A classic→redesign flip loads the redesign's
- *  layout while the pane may still be registered (adoption takes it in), and the pane unregisters
- *  a moment later; the order of the two is not ours to rely on, so both ends prune. Only the
- *  redesign's own scope is touched: the classic layout keeps its Bots tab for a rollback. */
 function pruneUnhostedBotsPane(): void {
   const tree = $layoutTree.get()
 
-  if ($botsInAgentsPage.get() && modeLayout.scope.shell === 'portal' && tree && findGroupOfPane(tree, BOTS_PANE_ID)) {
+  if ($botsInAgentsPage.get() && tree && findGroupOfPane(tree, BOTS_PANE_ID)) {
     removeTreePane(BOTS_PANE_ID)
   }
 }

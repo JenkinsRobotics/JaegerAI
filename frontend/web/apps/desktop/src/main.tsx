@@ -80,10 +80,6 @@ installShellAttribute()
 if (!isAuxiliaryWindow()) {
   installSidebarSnapshotBoot()
 }
-// The redesign's boot installers (accent, density, artwork, scale, sheets, browser chrome) follow
-// the RESOLVED shell: `?shell=classic` AND a stored classic rollback both skip them on every
-// launch, so a broken redesign installer can never crash a classic boot. A session switched back
-// to the redesign installs them then, at most once.
 installPortalBootAttributes()
 // Whether this visitor must sign up before anything runs: settled from the serving page, once.
 installVisitorAccess()

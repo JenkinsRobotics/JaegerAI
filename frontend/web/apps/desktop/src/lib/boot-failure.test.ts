@@ -7,8 +7,8 @@ import { bootRenderer } from './ui-preferences/boot'
 
 let root: HTMLDivElement
 
-/** The brand wing: the decorative block the notice opens with, just before its alert. */
-const wingOf = (alert: HTMLElement) => alert.previousElementSibling as HTMLElement
+/** The Jaeger emblem: the decorative block the notice opens with, just before its alert. */
+const emblemOf = (alert: HTMLElement) => alert.previousElementSibling as HTMLElement
 
 beforeEach(() => {
   localStorage.clear()
@@ -31,8 +31,8 @@ it('shows a rejected loader’s cause and reloads only when the user clicks Relo
 
   await bootRenderer(() => Promise.reject(error)).catch(error => showBootFailure(error, reload))
 
-  expect(console.error).toHaveBeenCalledWith('Hermes failed to load', error)
-  expect(within(root).getByRole('heading', { level: 1 }).textContent).toBe('Hermes couldn’t load')
+  expect(console.error).toHaveBeenCalledWith('Jaeger failed to load', error)
+  expect(within(root).getByRole('heading', { level: 1 }).textContent).toBe('Jaeger couldn’t load')
   expect(within(root).getByRole('alert').textContent).toContain(
     'Part of the app didn’t load; reloading usually fixes it.'
   )
@@ -40,41 +40,10 @@ it('shows a rejected loader’s cause and reloads only when the user clicks Relo
   expect(within(root).getByRole('main').contains(within(root).getByRole('alert'))).toBe(true)
 
   const button = within(root).getByRole<HTMLButtonElement>('button', { name: 'Reload' })
+  expect(within(root).getAllByRole('button')).toEqual([button])
   expect(reload).not.toHaveBeenCalled()
   button.click()
   expect(reload).toHaveBeenCalledTimes(1)
-})
-
-it('starts in classic through the shared store, the local cache and a forced reload query', () => {
-  const write = vi.fn(async () => ({ exists: true, revision: 1, values: {} }))
-  vi.stubGlobal('jaegerDesktop', { uiPreferences: { write } })
-  const reload = vi.fn()
-
-  showBootFailure(new Error('Chunk failed'), reload)
-  within(root).getByRole('button', { name: 'Start in classic' }).click()
-
-  expect(reload).toHaveBeenCalledTimes(1)
-  expect(localStorage.getItem('hermes.desktop.agentShell.v1')).toBe('false')
-  expect(write).toHaveBeenCalledWith({ values: { 'hermes.desktop.agentShell.v1': 'false' } })
-  expect(new URL(String(reload.mock.calls[0][0])).searchParams.get('shell')).toBe('classic')
-})
-
-it('still reloads into forced classic when the shared store cannot be written', () => {
-  vi.stubGlobal('jaegerDesktop', {
-    uiPreferences: {
-      write: async () => {
-        throw new Error('IPC unavailable')
-      }
-    }
-  })
-  const reload = vi.fn()
-
-  showBootFailure(new Error('Chunk failed'), reload)
-  within(root).getByRole('button', { name: 'Start in classic' }).click()
-
-  expect(reload).toHaveBeenCalledTimes(1)
-  expect(localStorage.getItem('hermes.desktop.agentShell.v1')).toBe('false')
-  expect(new URL(String(reload.mock.calls[0][0])).searchParams.get('shell')).toBe('classic')
 })
 
 it.each(['element', 'text'])('leaves mounted %s content untouched and still logs the cause', async kind => {
@@ -89,7 +58,7 @@ it.each(['element', 'text'])('leaves mounted %s content untouched and still logs
 
   expect([...root.childNodes]).toEqual([content])
   expect(root.textContent).toBe('Already mounted')
-  expect(console.error).toHaveBeenCalledWith('Hermes failed to load', error)
+  expect(console.error).toHaveBeenCalledWith('Jaeger failed to load', error)
   expect(reload).not.toHaveBeenCalled()
 })
 
@@ -111,7 +80,7 @@ it.each(['hud', 'overlay', 'quick', 'wake'])(
     showBootFailure(error, vi.fn())
 
     expect(root.childNodes).toHaveLength(0)
-    expect(console.error).toHaveBeenCalledWith('Hermes failed to load', error)
+    expect(console.error).toHaveBeenCalledWith('Jaeger failed to load', error)
   }
 )
 
@@ -121,24 +90,19 @@ it('shows the notice in an opaque secondary window', () => {
   expect(within(root).getByRole('button', { name: 'Reload' })).toBeTruthy()
 })
 
-it('shows a decorative wing above the accessible heading without app CSS', () => {
+it('shows a decorative emblem above the accessible heading without app CSS', () => {
   showBootFailure(new Error('CSS failed'), vi.fn())
 
-  const heading = within(root).getByRole('heading', { level: 1, name: 'Hermes couldn’t load' })
+  const heading = within(root).getByRole('heading', { level: 1, name: 'Jaeger couldn’t load' })
   const alert = within(root).getByRole('alert')
-  const wing = wingOf(alert)
-  expect(wing.getAttribute('aria-hidden')).toBe('true')
-  expect(wing.textContent).toBe('')
+  const emblem = emblemOf(alert)
+  expect(emblem.getAttribute('aria-hidden')).toBe('true')
+  expect(emblem.textContent).toBe('')
   expect(alert.contains(heading)).toBe(true)
   expect(within(root).getByRole('main').getAttribute('lang')).toBe('en')
-  // The wing in the brand blue, then its green and red fringes, on any theme.
-  expect(wing.style.color).toBe('rgb(0, 0, 242)')
-  expect(wing.style.marginBottom).toBe('24px')
-  expect([...wing.children].map(layer => (layer as HTMLElement).style.background)).toEqual([
-    'currentcolor',
-    'rgb(121, 242, 0)',
-    'rgb(242, 0, 0)'
-  ])
+  expect(emblem.style.backgroundColor).toBe('rgb(0, 83, 253)')
+  expect(emblem.style.marginBottom).toBe('24px')
+  expect(emblem.querySelector('svg path')).toBeTruthy()
   expect(heading.style.fontSize).toBe('1.125rem')
   expect(heading.style.fontWeight).toBe('600')
   const message = within(alert).getByText('Part of the app didn’t load; reloading usually fixes it.')
@@ -170,7 +134,7 @@ it('paints its own background and ink from the theme snapshot, whatever the page
   expect(notice.style.color).toBe(palette.foreground)
   expect(notice.style.position).toBe('fixed')
   expect(notice.style.inset).toBe('0px')
-  expect(wingOf(within(root).getByRole('alert')).style.color).toBe('rgb(0, 0, 242)')
+  expect(emblemOf(within(root).getByRole('alert')).style.backgroundColor).toBe('rgb(0, 83, 253)')
   const button = within(root).getByRole('button', { name: 'Reload' })
   expect(button.style.backgroundColor).toBe(palette.accent)
   expect(button.style.color).toBe(palette.accentForeground)
@@ -208,10 +172,10 @@ it.each([
   expect(button.style.borderTopColor).toBe('currentcolor')
 })
 
-it('draws its wing without another asset request', () => {
+it('draws the emblem inline without another asset request', () => {
   showBootFailure(new Error('Assets unavailable'), vi.fn())
+  const emblem = emblemOf(within(root).getByRole('alert'))
 
-  const mask = (wingOf(within(root).getByRole('alert')).firstElementChild as HTMLElement).style.mask
-
-  expect(mask.startsWith('url("data:image/svg+xml')).toBe(true)
+  expect(emblem.querySelector('svg path')).toBeTruthy()
+  expect(emblem.querySelector('img, use, image')).toBeNull()
 })

@@ -2,7 +2,6 @@ import { useStore } from '@nanostores/react'
 import { type RefObject, useCallback, useEffect, useId, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
-import { unifiedUI } from '@/lib/unified-ui'
 import { Codicon } from '@/components/ui/codicon'
 import { useI18n } from '@/i18n'
 import {
@@ -14,7 +13,6 @@ import {
   type FirstTimeSplashPlace,
   noteFirstTimeSplashRow
 } from '@/store/first-time-splash'
-import { PORTAL_SHELL_RELEASE_ENABLED, setPortalPreferred } from '@/store/shell-variant'
 import { $signUpRequired, startSignUp } from '@/store/visitor-access'
 
 import { requestComposerFocus } from '../chat/composer/focus'
@@ -168,18 +166,6 @@ function Places({ nextRef, onNext, subtitleId, titleId }: PlacesProps) {
         <Button className="discovery-welcome-action" onClick={onNext} ref={nextRef}>
           {copy.style.action}
         </Button>
-        {!unifiedUI && PORTAL_SHELL_RELEASE_ENABLED && (
-          <Button
-            className="discovery-welcome-action"
-            onClick={() => {
-              closeFirstTimeSplash('close')
-              setPortalPreferred(false)
-            }}
-            variant="ghost"
-          >
-            {t.simplifiedAgents.switchBackToClassic}
-          </Button>
-        )}
       </div>
       <WebAppNudge />
       {place && (
@@ -244,18 +230,6 @@ function Style({ onBack, reopened, subtitleId, titleId, titleRef }: StyleProps) 
         ) : (
           <Button className="discovery-welcome-action" onClick={() => leave('close', reopened)}>
             {copy.start}
-          </Button>
-        )}
-        {!unifiedUI && PORTAL_SHELL_RELEASE_ENABLED && (
-          <Button
-            className="discovery-welcome-action"
-            onClick={() => {
-              closeFirstTimeSplash('close')
-              setPortalPreferred(false)
-            }}
-            variant="ghost"
-          >
-            {t.simplifiedAgents.switchBackToClassic}
           </Button>
         )}
       </div>
