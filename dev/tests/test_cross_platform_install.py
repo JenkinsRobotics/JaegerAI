@@ -6,6 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -38,3 +40,16 @@ def test_windows_launcher_uses_external_venv_and_no_bytecode() -> None:
     ps1_text = (REPO_ROOT / "install.ps1").read_text(encoding="utf-8")
     assert "scripts\\setup.py" in ps1_text
     assert "--profile" in ps1_text
+
+
+@pytest.mark.skipif(not Path("/bin/sh").is_file(), reason="POSIX shell required")
+def test_generated_droid_ptz_shell_syntax() -> None:
+    # bash -n on the installer treats the generated shell script as literal text.
+    setup = (REPO_ROOT / "scripts/setup.sh").read_text(encoding="utf-8")
+    _, marker, rest = setup.partition('cat > "${droid_bin}/droid-ptz" <<\'SHIM\'')
+    assert marker
+    shim, end, _ = rest.partition("\n")[2].partition("\nSHIM\n")
+    assert end and shim.startswith("#!/bin/sh\n")
+    parsed = subprocess.run(["/bin/sh", "-n"], input=shim, text=True, capture_output=True, check=False)
+    assert parsed.returncode == 0, parsed.stderr
+    assert 'awk "BEGIN' not in shim

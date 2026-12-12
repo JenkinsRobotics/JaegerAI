@@ -186,13 +186,14 @@ provision_droid_ptz() {
 # droid-ptz abs <pan_arcsec> <tilt_arcsec> | droid-ptz zoom <100-400> | droid-ptz info
 BIN="$(dirname "$0")/linkcam-cli"
 cmd="${1:-}"; shift 2>/dev/null || true
+case "$cmd" in
   abs)
-    pan=$(awk "BEGIN{printf \"%.2f\", $1/3600}")
-    tilt=$(awk "BEGIN{printf \"%.2f\", $2/3600}")
+    pan=$(awk -v value="$1" 'BEGIN {printf "%.2f", value / 3600}')
+    tilt=$(awk -v value="$2" 'BEGIN {printf "%.2f", value / 3600}')
     "$BIN" pan "$pan" >/dev/null 2>&1 && "$BIN" tilt "$tilt" >/dev/null 2>&1
     ;;
   zoom)
-    z=$(awk "BEGIN{printf \"%.2f\", $1/100}")
+    z=$(awk -v value="$1" 'BEGIN {printf "%.2f", value / 100}')
     "$BIN" zoom "$z" >/dev/null 2>&1
     ;;
   info)
