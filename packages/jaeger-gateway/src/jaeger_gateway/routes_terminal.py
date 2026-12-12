@@ -317,10 +317,17 @@ def register_terminal_routes(
         finally:
             sockets.discard(ws)
             if snapshot:
-                with contextlib.suppress(PtySessionError):
-                    await asyncio.to_thread(
-                        manager.stop, snapshot["pty_id"], owner=owner
-                    )
+                # A peer disconnect can cancel this handler before a worker
+                # picks up stop(). Keep the queued teardown alive and join it.
+                stop = asyncio.create_task(
+                    asyncio.to_thread(manager.stop, snapshot["pty_id"], owner=owner)
+                )
+                try:
+                    with contextlib.suppress(PtySessionError):
+                        await asyncio.shield(stop)
+                except asyncio.CancelledError:
+                    await asyncio.gather(stop, return_exceptions=True)
+                    raise
         await ws.close(code=code, message=reason)
         return ws
 

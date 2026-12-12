@@ -196,9 +196,9 @@ async def test_terminal_denies_invalid_authority_and_project(tmp_path):
         await ticket(env, status=403, sid="unknown")
 
 
-@pytest.mark.parametrize("action", ["stop", "close", "revoke"])
+@pytest.mark.parametrize("action", ["stop", "close", "queued-close", "revoke"])
 async def test_closing_tab_or_revoking_permission_stops_running_process(
-    tmp_path, action
+    tmp_path, action, monkeypatch
 ):
     async with terminal(tmp_path) as env:
         socket = await connect(env, await ticket(env))
@@ -224,6 +224,17 @@ async def test_closing_tab_or_revoking_permission_stops_running_process(
             assert socket.close_code == 1000
             assert not env.manager._sessions
         else:
+            if action == "queued-close":
+                # Let aiohttp deliver the disconnect while teardown is still
+                # queued, as happens when the executor has no idle worker.
+                to_thread = asyncio.to_thread
+
+                async def queued(func, *args, **kwargs):
+                    if func == env.manager.stop:
+                        await asyncio.sleep(0)
+                    return await to_thread(func, *args, **kwargs)
+
+                monkeypatch.setattr(asyncio, "to_thread", queued)
             await socket.close()
         async with asyncio.timeout(6):
             while True:
@@ -232,6 +243,7 @@ async def test_closing_tab_or_revoking_permission_stops_running_process(
                 except ProcessLookupError:
                     break
                 await asyncio.sleep(0.05)
+        assert not env.manager._sessions
 
 
 async def test_ticket_rechecks_revocation_and_directory_identity_at_upgrade(tmp_path):
