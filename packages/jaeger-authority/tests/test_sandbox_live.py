@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import socketserver
 import subprocess
 import sys
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
+from threading import Thread
 
 import pytest
-
 from jaeger_authority import (
     ContainerSandbox,
     LinuxBwrapSandbox,
@@ -36,6 +38,80 @@ def test_all_sandbox_backends_satisfy_sandbox_port(tmp_path: Path) -> None:
             assert spec.protects_secret_stores is True
 
 
+def test_workspace_loopback_only_allows_one_platform_ssl_config(tmp_path: Path) -> None:
+    config = "/private/etc/ssl/openssl.cnf"
+    profile = SandboxProfile(workspace=tmp_path, allow_network=False)
+    command = ["/usr/bin/curl", "http://127.0.0.1/"]
+    local = MacOsSeatbeltSandbox(workspace_only=True).prepare(command, profile)
+    offline = MacOsSeatbeltSandbox(workspace_only=True, allow_loopback=False).prepare(command, profile)
+    linux = LinuxBwrapSandbox(workspace_only=True).prepare(command, profile)
+    assert [rule for rule in local.profile_text.splitlines() if "/etc/ssl" in rule] == [
+        f'(allow file-read-data (literal "{config}"))'
+    ]
+    assert '(allow network-outbound (remote ip "localhost:*"))' in local.profile_text
+    assert "(allow network*)" not in local.profile_text
+    assert config not in offline.profile_text and "(allow network" not in offline.profile_text
+    for denied in (Path(config), Path(config).parent):
+        excluded = SandboxProfile(workspace=tmp_path, denied_read_paths=(denied,))
+        restricted = MacOsSeatbeltSandbox(workspace_only=True).prepare(command, excluded)
+        assert f'(allow file-read-data (literal "{config}"))' not in restricted.profile_text
+    assert config not in linux.argv and "--unshare-net" in linux.argv
+    assert local.argv[-len(command):] == tuple(command)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS system curl and Seatbelt")
+def test_workspace_system_curl_reads_only_loopback_fixture(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    sandbox = MacOsSeatbeltSandbox(workspace_only=True)
+    config = Path("/private/etc/ssl/openssl.cnf")
+
+    def invoke(*command: str, denied: tuple[Path, ...] = ()) -> subprocess.CompletedProcess:
+        profile = SandboxProfile(
+            workspace=workspace, allow_network=False, allow_tmp_writes=False, denied_read_paths=denied
+        )
+        return subprocess.run(
+            sandbox.prepare(command, profile).argv,
+            cwd=workspace,
+            env={"HOME": str(workspace), "PATH": "/bin:/usr/bin"},
+            capture_output=True, check=False, timeout=8,
+        )
+
+    probe = invoke("/usr/bin/true")
+    if probe.returncode and b"sandbox_apply" in probe.stderr:
+        pytest.skip("Host harness cannot nest a Seatbelt profile")
+    assert probe.returncode == 0, probe.stderr
+    requests = []
+
+    class Handler(BaseHTTPRequestHandler):
+        timeout = 4
+
+        def do_GET(self) -> None:
+            requests.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"loopback fixture\n")
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    with socketserver.TCPServer(("127.0.0.1", 0), Handler) as server:
+        worker = Thread(target=server.serve_forever, args=(0.05,), daemon=True)
+        worker.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_address[1]}/fixture"
+            result = invoke("/usr/bin/curl", "-q", "--noproxy", "*", "-fsS", "--max-time", "4", url)
+            assert result.returncode == 0, result.stderr
+            assert result.stdout == b"loopback fixture\n"
+            assert requests == ["/fixture"]
+        finally:
+            server.shutdown()
+            worker.join(timeout=2)
+    assert invoke("/bin/cat", str(config), denied=(config,)).returncode != 0
+    assert invoke("/bin/cat", str(config), denied=(config.parent,)).returncode != 0
+    assert invoke("/bin/cat", str(config.with_name("cert.pem"))).returncode != 0
+
+
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS Seatbelt live test")
 def test_macos_seatbelt_live_execution_and_confinement(tmp_path: Path) -> None:
     """Runs REAL commands under /usr/bin/sandbox-exec if not already nested in Seatbelt."""
@@ -62,6 +138,7 @@ def test_macos_seatbelt_live_execution_and_confinement(tmp_path: Path) -> None:
     # Probe if nested sandbox-exec is permitted in this test harness
     probe = subprocess.run(
         sb.prepare(["/usr/bin/true"], profile).argv,
+        check=False,
         capture_output=True,
         text=True,
         timeout=10,
@@ -115,7 +192,7 @@ except Exception:
     print('EXTERNAL_NET:BLOCKED')
 """
     spec = sb.prepare([sys.executable, "-B", "-c", script], profile)
-    res = subprocess.run(spec.argv, capture_output=True, text=True, timeout=15)
+    res = subprocess.run(spec.argv, capture_output=True, text=True, timeout=15, check=False)
     assert res.returncode == 0, f"Python failed inside Seatbelt: {res.stderr}"
     assert res.stdout.splitlines() == [
         "WS_WRITE:INSIDE_OK",

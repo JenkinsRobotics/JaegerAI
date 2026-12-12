@@ -11,8 +11,8 @@ from __future__ import annotations
 import json
 import shutil
 import sys
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Sequence
 
 from jaeger_contracts import SandboxProfile, SandboxSpec
 
@@ -92,6 +92,11 @@ class MacOsSeatbeltSandbox:
             for path in [*roots, *map(str, _all_path_forms(profile.workspace))]:
                 lines.append(f"(allow file-read* (subpath {json.dumps(path, ensure_ascii=True)}))")
             lines.append('(allow file-read* (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random"))')
+            # Apple's curl initializes LibreSSL even for plain HTTP on loopback.
+            # A file-read-data grant can outrank a broader file-read* denial.
+            config = Path("/private/etc/ssl/openssl.cnf")
+            if self.allow_loopback and not any(config.is_relative_to(path) for path in denied_reads):
+                lines.append(f'(allow file-read-data (literal "{config}"))')
         else:
             lines.append("(allow file-read*)")
         for p in denied_reads:
