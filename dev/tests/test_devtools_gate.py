@@ -1,7 +1,9 @@
 """Verify gate selection without invoking a user's external tools or local services."""
 
 import os
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -20,9 +22,9 @@ def checks(tmp_path):
     )
     python.chmod(0o700)
 
-    def invoke(target="devtools", **extra):
+    def invoke(target="devtools", *, script=VERIFY, **extra):
         return subprocess.run(
-            ["bash", str(VERIFY), target],
+            ["bash", str(script), target],
             check=False,
             capture_output=True,
             text=True,
@@ -133,3 +135,46 @@ def test_backend_and_ci_include_benchmark_self_tests(checks):
         "-m pytest" in line and {"dev/tests", "dev/benchmark"} <= set(line.split())
         for line in commands
     )
+
+
+@pytest.mark.parametrize(
+    ("target", "missing"),
+    [
+        ("all", ["pytest", "pytest-asyncio"]),
+        ("--backend", ["pytest", "pytest-asyncio"]),
+        ("evals", ["pytest"]),
+        ("voice", ["pytest"]),
+        ("full", ["pytest", "pytest-asyncio", "playwright"]),
+        ("devtools", ["pytest", "pytest-asyncio", "playwright"]),
+        ("workbench-ui", ["playwright"]),
+    ],
+)
+def test_missing_developer_packages_stop_before_any_gates(checks, tmp_path, target, missing):
+    _, invoke = checks
+    python = tmp_path / "env/bin/python"
+    python.write_text(
+        '#!/bin/sh\nif [ "$2" = -c ]; then exec "$TEST_PYTHON" -S "$@"; fi\n'
+        'echo "unexpected gate" >&2; exit 96\n'
+    )
+    result = invoke(
+        target, TEST_PYTHON=sys.executable, PYTHONPATH="",
+        JAEGER_VERIFY_UI_CACHE=str(tmp_path / "ui"),
+    )
+    assert result.returncode != 0 and "unexpected gate" not in result.stderr
+    assert "README.md" in result.stderr and "Development" in result.stderr
+    assert all(package in result.stderr for package in missing)
+    if target == "workbench-ui":
+        assert "pytest" not in result.stderr
+    if target == "all":
+        assert "playwright" not in result.stderr
+
+
+@pytest.mark.parametrize("target", ["all", "backend", "evals", "devtools", "full", "workbench-ui"])
+def test_source_archive_points_to_git_clone_before_checking_packages(checks, tmp_path, target):
+    _, invoke = checks
+    script = tmp_path / "archive/scripts/verify.sh"
+    script.parent.mkdir(parents=True)
+    shutil.copyfile(VERIFY, script)
+    result = invoke(target, script=script, JAEGER_VERIFY_UI_CACHE=str(tmp_path / "ui"))
+    assert result.returncode != 0 and not result.stdout
+    assert "dev/" in result.stderr and "git clone" in result.stderr

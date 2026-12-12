@@ -15,6 +15,34 @@ DEVTOOLS_DIR="${JAEGER_DEVTOOLS_DIR:-${REPO_ROOT}/../jaeger-devtools}"
 RAW_TARGET="${1:-all}"
 TARGET="${RAW_TARGET#--}"
 
+case "$TARGET" in
+  all|backend|evals|full|devtools|workbench-ui)
+    if [[ ! -d "$REPO_ROOT/dev" ]]; then
+      echo "[verify] This check requires dev/. Source archives omit it. Use git clone and follow Development in README.md." >&2
+      exit 2
+    fi
+    ;;
+esac
+
+check_developer_packages() {
+  "${VENV_PY}" -B -c '
+import sys
+from importlib.util import find_spec
+missing = [name for name in sys.argv[1:] if find_spec(name.replace("-", "_")) is None]
+if missing:
+    print(f"[verify] Missing developer packages in {sys.executable}: " + ", ".join(missing), file=sys.stderr)
+    print("[verify] Follow Development in README.md to prepare a separate JAEGER_VENV.", file=sys.stderr)
+    sys.exit(2)
+' "$@"
+}
+
+case "$TARGET" in
+  evals|voice)         check_developer_packages pytest ;;
+  all|backend)         check_developer_packages pytest pytest-asyncio ;;
+  full|devtools)       check_developer_packages pytest pytest-asyncio playwright ;;
+  workbench-ui)        check_developer_packages playwright ;;
+esac
+
 run_evals() {
   cd "$REPO_ROOT"
   echo "=== [EVALS & FITNESS] Behavioral Consistency (60 cases) + Architecture Fitness + Stage 0 Gates + Layering + Hygiene ==="

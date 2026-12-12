@@ -11,7 +11,7 @@ JaegerAI is a local-first agent with a browser workbench and a macOS menu bar ap
 Run these commands from the root of the checkout you intend to use. Have Python 3.11 or 3.12, Bun (the [workspace](frontend/web/package.json) pins 1.3.14) and Node.js available. Install the Xcode command line tools for the native host. Set `JAEGER_WORKSPACE` to the project you want the agent to work in. Without an override, a full foreground launch defaults to its working directory.
 
 ```sh
-git rev-parse --short HEAD
+if [ -e .git ]; then git rev-parse --short HEAD; fi
 ./install.sh --profile full
 ./jaeger doctor
 ```
@@ -69,9 +69,31 @@ For the source Core profile, run `./install.sh --profile core` and then `./jaege
 
 The [CLI](jaeger_ai/cli.py) starts the [Gateway](packages/jaeger-gateway/) and serves the installed UI. The browser uses same-origin HTTP and the versioned JSON-RPC WebSocket at `/v1/rpc/ws`. Standalone [packages](packages/) provide the agent loop, models, memory, authority and tools. The [merge review](docs/architecture/MAC_CHECKOUT_REVIEW.md) covers client changes, retired pages and acceptance checks.
 
+Use a Git clone for the Python verification suite. Downloaded source archives omit `dev/` and `.github/`. A normal full install supplies runtime dependencies. From the clone root, prepare an independent test environment. Replace `python3.12` with `python3.11` if needed.
+
 ```sh
-./jaeger verify
-./jaeger verify frontend
+(
+  set -e
+  export JAEGER_VENV="$HOME/.jaeger/verify-venv"
+  export JAEGER_NO_ATTACH=1 JAEGER_TEST_HEADLESS=1
+  python3.12 -m venv "$JAEGER_VENV"
+  "$JAEGER_VENV/bin/python" -m pip install "aiohttp>=3.10" "httpx>=0.27" "mcp>=1.0" \
+    "pydantic>=2.7" "pyyaml>=6.0" numpy pytest pytest-asyncio hypothesis ruff
+  ./jaeger verify
+  JAEGER_UI_CACHE="$HOME/.cache/jaeger/verify-web" ./jaeger verify frontend
+)
+```
+
+The frontend check uses Bun and Node.js to run typechecking, tests and a production build in a separate cache. To also check Gateway events and reconnection, reuse the test environment in a new subshell.
+
+```sh
+(
+  set -e
+  export JAEGER_VENV="$HOME/.jaeger/verify-venv"
+  "$JAEGER_VENV/bin/python" -m pip install playwright==1.64.1
+  "$JAEGER_VENV/bin/python" -m playwright install chromium --only-shell
+  ./jaeger verify devtools
+)
 ```
 
 These checks cover source and builds. Verify the installed app, a real model reply and session recovery separately before release.
