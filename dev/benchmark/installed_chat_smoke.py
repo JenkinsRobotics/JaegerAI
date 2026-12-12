@@ -221,7 +221,8 @@ def exercise(page, port, env, evidence, omlx: OmlxRelay | None = None):
     before = verify_persistence(database, code, ordinary)
     page.reload(wait_until="domcontentloaded")
     answer.first.wait_for(timeout=15000)
-    check_layout(page, code, evidence)
+    prompts = (ordinary[0], challenge) if ordinary else (challenge,)
+    check_layout(page, code, evidence, prompts=prompts)
     current = json.loads(smoke.get(port, "/v1/awake"))
     if (
         errors

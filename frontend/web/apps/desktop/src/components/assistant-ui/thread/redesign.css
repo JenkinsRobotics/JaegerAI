@@ -700,6 +700,22 @@
   background: none;
 }
 
+/* A narrow chat column has no gutter beside long prompts. Keep the mouse
+   timestamp and actions in flow below the bubble, even while faded out, so
+   hover and keyboard focus don't shift the transcript. Touch uses a div
+   with its own 44px action row. */
+@container chat-stage (max-width: 40rem) {
+  :root[data-shell='portal'] button.composer-human-message ~ [data-slot='aui_user-bubble-tail']:not(:empty) {
+    position: static;
+    height: auto;
+    min-height: 1.5rem;
+    justify-content: flex-end;
+    /* The pin's 44px target starts 6px below the top of a 44px bubble. */
+    padding-block-start: 0.375rem;
+    padding-inline-end: 0.375rem;
+  }
+}
+
 /* The prompt's pin (mouse) sits in the bubble's own end corner, since a narrow column has no room
    beside a full-width bubble; the bubble keeps that corner clear of text. */
 :root[data-shell='portal'] .composer-human-message:has(~ [data-slot='aui_user-prompt-pin']) {

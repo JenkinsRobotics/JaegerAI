@@ -79,7 +79,71 @@ class TestProvider(BaseHTTPRequestHandler):
     do_GET = do_POST = respond
 
 
-def check_layout(page, nonce, evidence, *, with_team=False):
+def check_compact_prompts(page, prompts, evidence):
+    """Pinned prompts intentionally preview one line. Verify the complete text opens."""
+    from playwright.sync_api import expect
+
+    rows = page.locator('[data-slot="aui_user-message-root"]')
+    text = '[data-slot="aui_user-message-text"]'
+    expect(rows.locator(text)).to_have_text(list(prompts))
+    toggles = []
+    for index in range(len(prompts)):
+        row = rows.nth(index)
+        # Mouse clicks the local read-only bubble. Touch uses the adjacent chevron.
+        toggle = row.locator('button.composer-human-message, [data-slot="aui_user-touch-expand"]')
+        expect(toggle).to_have_attribute("aria-expanded", "false")
+        toggle.click(timeout=5000)
+        expect(toggle).to_have_attribute("aria-expanded", "true")
+        # Text assertions alone pass even if CSS still clips the entire second line.
+        if not row.locator(text).evaluate("""text => {
+            for (let box = text; box; box = box.parentElement) {
+                if (!box.clientHeight || box.scrollHeight > box.clientHeight + 1 ||
+                    box.scrollWidth > box.clientWidth + 1) return false
+                if (box.matches('.composer-human-message')) return true
+            }
+            return false
+        }"""):
+            raise RuntimeError(f"Expanded prompt {index + 1} is clipped at 390px")
+        toggles.append(toggle)
+    if evidence:
+        page.mouse.move(0, 0)
+        page.screenshot(path=str(evidence / "chat-390-expanded.png"))
+    for toggle in reversed(toggles):
+        toggle.click(timeout=5000)
+        expect(toggle).to_have_attribute("aria-expanded", "false")
+
+
+def check_prompt_time(page, width):
+    """A prompt's hover timestamp must fit inside the transcript, clear of its controls."""
+    from playwright.sync_api import expect
+
+    row = page.locator('[data-slot="aui_user-message-root"]').first
+    bubble = row.locator(".composer-human-message")
+    if bubble.evaluate("el => el.matches('[data-selectable-text=true]')"):
+        # Touch uses a dedicated row of controls without hover metadata.
+        expect(row.locator('[data-slot="aui_user-bubble-tail"] time')).to_have_count(0)
+        return
+    bubble.hover(timeout=5000)
+    tail = row.locator('[data-slot="aui_user-bubble-tail"]')
+    expect(tail).to_have_css("opacity", "1")
+    stamp = tail.locator("time[datetime]")
+    expect(stamp).to_be_visible()
+    if not stamp.evaluate("""time => {
+        const bounds = time.closest('[data-slot="aui_thread-viewport"]').getBoundingClientRect()
+        const rect = time.getBoundingClientRect()
+        const row = time.closest('[data-slot="aui_user-message-root"]')
+        if (rect.left < bounds.left || rect.right > bounds.right) return false
+        return [...row.querySelectorAll('button')].every(button => {
+            const other = button.getBoundingClientRect()
+            return rect.bottom <= other.top || rect.top >= other.bottom ||
+                rect.right <= other.left || rect.left >= other.right
+        })
+    }"""):
+        raise RuntimeError(f"Prompt timestamp is clipped or covers a control at {width}px")
+    page.mouse.move(0, 0)
+
+
+def check_layout(page, nonce, evidence, *, with_team=False, prompts=()):
     # Wait for the actual hit target. Text is already in the DOM during the connection overlay.
     chip = page.get_by_test_id("chat-agent-chip")
     # The Hermes renderer only shows a switcher when a choice exists.
@@ -94,6 +158,10 @@ def check_layout(page, nonce, evidence, *, with_team=False):
         page.get_by_text(nonce, exact=True).first.wait_for(timeout=5000)
         if evidence:
             page.screenshot(path=str(evidence / f"chat-{width}.png"))
+        if width == 390 and prompts:
+            check_compact_prompts(page, prompts, evidence)
+        if prompts:
+            check_prompt_time(page, width)
         if not with_team and chip.count():
             raise RuntimeError("Unexpected agent switcher in a one-agent chat")
         a, b = target.bounding_box(), bubble.bounding_box()
@@ -199,9 +267,8 @@ def exercise(page, port, provider, evidence, *, usage_home: Path | None = None):
         raise RuntimeError("A personal check invented a journal entry")
     page.get_by_role("button", name="Close Awake").click()
     editor = page.locator("[role=textbox][contenteditable=true]:visible").first
-    editor.fill(
-        "Confirm this project is ready for the review meeting. Reply with the confirmation code only."
-    )
+    prompt = "Confirm this project is ready for the review meeting. Reply with the confirmation code only."
+    editor.fill(prompt)
     editor.press("Enter")
     page.get_by_text(provider.nonce, exact=True).first.wait_for(timeout=15000)
     page.reload(wait_until="domcontentloaded")
@@ -216,7 +283,7 @@ def exercise(page, port, provider, evidence, *, usage_home: Path | None = None):
         or current["lifetime_s"] < awake["lifetime_s"]
     ):
         raise RuntimeError("First wake or lifetime did not survive reload")
-    check_layout(page, provider.nonce, evidence)
+    check_layout(page, provider.nonce, evidence, prompts=(prompt,))
     if len(provider.requests) < 2 or set(provider.requests) != {MODEL} or errors:
         raise RuntimeError(
             f"Unexpected model requests or browser errors: {provider.requests}, {errors}"
