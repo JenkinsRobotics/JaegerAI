@@ -19,7 +19,6 @@ import { $activeGatewayProfile } from '@/store/profile'
 import { $connection } from '@/store/session'
 import { $settingsScopeOverride } from '@/store/settings-scope'
 import type { SharedMetricsConsent } from '@/store/shared-metrics'
-import { pageStorage } from '@/test/page-storage'
 
 const requestGatewayForAgent = vi.fn()
 
@@ -76,7 +75,7 @@ const sourceConnection: HermesConnection = {
 
 beforeEach(() => {
   immediateMetricsLocks()
-  pageStorage().clear()
+  window.localStorage.clear()
   resetDesktopMetricsForTests()
   $connection.set(sourceConnection)
   $activeGatewayProfile.set('default')

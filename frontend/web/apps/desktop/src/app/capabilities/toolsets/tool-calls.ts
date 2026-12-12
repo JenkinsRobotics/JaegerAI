@@ -1,3 +1,4 @@
+import { localToolCounts } from '@/lib/workbench-diagnostics'
 import { useStore } from '@nanostores/react'
 import { atom } from 'nanostores'
 import { useEffect, useState } from 'react'
@@ -33,10 +34,9 @@ async function loadToolCalls(
     return cached
   }
 
-  const analytics = await getUsageAnalytics(365, scopeProfile)
-
-  const value = Object.fromEntries((analytics.tools ?? []).map(e => [e.tool, e.count]))
-
+  const value = await (localToolCounts(365, scopeProfile) ?? getUsageAnalytics(365, scopeProfile).then(analytics =>
+    Object.fromEntries((analytics.tools ?? []).map(entry => [entry.tool, entry.count]))
+  ))
   toolCallsCache.set(scopeKey, { at: Date.now(), value })
 
   return value

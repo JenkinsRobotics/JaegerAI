@@ -1,118 +1,81 @@
-<h1 align="center">JaegerAI</h1>
+# JaegerAI
 
-<p align="center">
-  <strong>Your local-first AI companion and personal command center — private by default, built to actually get work done.</strong><br>
-  <em>Talk, organize your projects, follow a calm ad-free feed, and let specialized agents help across your computer — with you always in control.</em>
-</p>
+JaegerAI is a local-first agent with a browser workbench and a macOS menu bar app. Both open the same [WebUI](frontend/web/README.md). The Python Gateway owns conversations, models, tools and permissions. The browser client adapts the Hermes Agent desktop interface to Jaeger's Gateway.
 
-<p align="center">
-  <img src="https://img.shields.io/badge/version-1.0.8-0A84FF?style=for-the-badge" alt="Version 1.0.8">
-  <img src="https://img.shields.io/badge/license-Apache--2.0-2EA44F?style=for-the-badge" alt="Apache-2.0">
-  <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-5B8DEF?style=for-the-badge" alt="macOS | Linux | Windows">
-  <img src="https://img.shields.io/badge/python-3.11--3.12-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.11-3.12">
-</p>
+**Beta source checkout · 0.0.8** — Check [the source version](jaeger_ai/__init__.py) and your Git revision before installing. The beta numbering restarted after the 1.x line. A release ZIP, the default GitHub branch and this checkout can contain different clients.
 
----
+**Upgrading from Studio or Nexus?** Read the [Mac migration and rollback guide](docs/architecture/MAC_CHECKOUT_REVIEW.md#upgrade-and-rollback) before running the installer. This checkout retires those clients and the classic layout. The former Office, avatar and robot editing screens have no direct replacement here.
 
-## JaegerAI Gateway and WebUI
+## Start on an Apple Silicon Mac
 
-This repository contains the JaegerAI Gateway, runtime, storage, tools, and the independently built [WebUI](frontend/web/README.md). The Gateway exposes HTTP APIs and the versioned JSON-RPC WebSocket at `/v1/rpc/ws`. The operator CLI includes the single-turn `ask` command.
+Run these commands from the root of the checkout you intend to use. Have Python 3.11 or 3.12, Bun (the [workspace](frontend/web/package.json) pins 1.3.14) and Node.js available. Install the Xcode command line tools for the native host. Set `JAEGER_WORKSPACE` to the project you want the agent to work in. Without an override, a full foreground launch defaults to its working directory.
 
-Jaeger has one interface. Open it in a browser or use the macOS menu bar app, which loads the same Gateway page. Previous clients and the [retired classic layout](https://github.com/JenkinsRobotics/UI-Playground/tree/main/archived-jaegerai-frontend/inherited-classic) are archived in UI Playground.
-
-## Quick Start
-
-Choose the track that fits you best:
-
-### Option 1 — Try It Fast on macOS, Linux, or Windows (**Jaeger Core**)
-
-**Jaeger Core** is the lightweight, portable edition. It gives you the Gateway, chat APIs, memory, and model manager with **no Node.js, MLX, or native Mac tooling required** (only Python 3.11 or 3.12).
-
-1. Download **`jaeger-core-1.0.8.zip`** from [GitHub Releases](https://github.com/JenkinsRobotics/JaegerAI/releases/latest) and extract it.
-2. Run the one-line installer for your system:
-
-| Platform | Install Command |
-|---|---|
-| **macOS (Apple Silicon & Intel)** | `python3 install-core.py` |
-| **Linux (x64 / arm64)** | `python3 install-core.py` |
-| **Windows (x64 PowerShell)** | `py -3.12 install-core.py` |
-
-3. Run the Gateway command printed at the end of installation. Use `jaeger_ai ask` or connect a separate client to the Gateway API.
-
-> **Privacy by design:** Every Core install starts fresh with a neutral profile and isolated local storage in `~/.jaeger/core`. Set `JAEGER_WORKSPACE` to point Jaeger at any folder you want it to work in.
-
----
-
-### Option 2 — Source install (**Apple Silicon Source Checkout**)
-
-The full profile installs the Gateway and builds the live WebUI into the external Jaeger cache. It requires Python 3.11 or 3.12 and Bun.
-
-```bash
-git clone https://github.com/JenkinsRobotics/JaegerAI.git
-cd JaegerAI
-
-# One-command reproducible install (profiles: core | business | companion | droid | full)
+```sh
+git rev-parse --short HEAD
 ./install.sh --profile full
-
-# Verify packages, binaries, and the Gateway
 ./jaeger doctor
-
-# Start the local Gateway and WebUI (:33418)
-./jaeger start
-./jaeger open
-
-# On macOS, start or reopen Jaeger through its menu bar icon
-./jaeger app
-
-# Send a single prompt
-./jaeger ask "status?"
 ```
 
-Need more detail? See [docs/getting-started.md](docs/getting-started.md).
+Choose one launch path.
 
-`./jaeger app` starts the local Gateway if needed and builds the macOS host on first launch. The macOS host requires the Xcode command-line tools. Closing its window leaves the JaegerAI icon in the menu bar.
+- **Menu bar app** — Run `./jaeger app`. It checks the Gateway, starts it if needed and builds the Swift host locally. Closing the window leaves the app in the menu bar.
+- **Browser** — Run `./jaeger start` in one terminal and leave it running. Run `./jaeger open` in a second terminal from the same checkout. The default origin is `http://127.0.0.1:33418`. Stop a foreground Gateway with Control-C in its terminal.
 
----
+If you already have a Gateway running, confirm which checkout, profile and workspace it serves before starting another. The installer writes the full environment under `~/.jaeger/venv` by default and selects the built WebUI under `~/.cache/jaeger/web`.
 
-## For Developers & Engineers
+## Get a first reply
 
-Under the hood, JaegerAI is engineered as a **100% modular, zero-daemon cognitive platform**:
+A fresh desktop profile starts with **Jaeger** as its only agent. You can add specialists later from **Agents**. Removing the last specialist leaves Jaeger on its own after a restart. Reinstalling over an existing profile preserves the saved team and chats. To try first use separately, use a fresh Mac account or an isolated home, workspace and Gateway port.
 
-- **Zero external infrastructure:** Pure embedded **SQLite WAL** + in-process **`asyncio`**. No Redis, Postgres, RabbitMQ, Docker, or Electron required.
-- **Standalone Python packages:** Every domain lives under `packages/jaeger-*` with strict AST-enforced layering (`dev/tests/test_package_layering.py`) so standalone packages never depend on the top-level product shell.
-- **Zero in-repo runtime clutter:** Virtualenvs live outside the repo (`~/.jaeger/venv`), and bytecode caching stays disabled (`PYTHONDONTWRITEBYTECODE=1`).
-- **Fail-closed safety & sandbox escalation:** Shell commands run inside a macOS Seatbelt sandbox by default (`workspace_sandbox`). Commands that legitimately need host access can request per-command `unsandboxed=True` escalation, which is gated through `PolicyEngine` owner approval — alongside immutable approval gates for publishing, spending, external messages, and hardware E-Stop.
-- **24/7 32 GB Apple Silicon memory discipline:** `jaeger_orchestration.ResourceGovernor` enforces a 3-tier priority scheduler (`OWNER_WORK` > `AWARENESS_SAFETY` > `IDLE_LIFE`) with at most one heavy model (LLM or VLM) resident at a time, hard-pruned camera frame buffers, and live `sysmon` WindowServer memory pressure relief.
+1. Start Ollama with an installed chat model, such as `qwen3.5:9b` if available on your machine, or start an oMLX server with a chat model. Installing Jaeger alone does not supply model weights.
+2. Choose a model in chat. If **Choose a chat model** appears, use **Refresh** after starting the provider, then **Verify and use model**. This sends a short test prompt. After the reply, choose **Open chat**.
+3. Send a message, reload the page and reopen the conversation. Check that your message and the answer survived. For a separate single-turn CLI check, run `./jaeger ask "Reply with OK."`.
 
-<details>
-<summary><strong>Explore the 36 Standalone Packages (Architecture Map)</strong></summary>
+The [provider registry](packages/jaeger-models/src/jaeger_models/provider_config.py) also includes Ollama Cloud, OpenAI, Anthropic, OpenRouter and Google Gemini. These require provider configuration and access to the chosen model. Cloud prompts leave your machine and may incur charges. Check the endpoint and routing settings before using private material. Availability, tool calling and context limits depend on the model and provider.
 
-| Layer | Standalone Packages | Purpose |
-|---|---|---|
-| **Core Spine & Models** | `jaeger-contracts`, `jaeger-events`, `jaeger-reliability`, `jaeger-models` | Zero-dep `Protocol` ports, streaming Ollama/OpenAI/Anthropic/OpenRouter providers, Hardware-Fit Cookbook (`hwfit`), blind/consensus `ModelRoundtable`, cost & rate-limit telemetry |
-| **Authority & Security** | `jaeger-authority`, `jaeger-skills`, `jaeger-mcp`, `jaeger-checkpoints` | Fail-closed policy engine, macOS Seatbelt sandbox profiles, secret redaction (`redact_text`), Skills Guard AST auditor, live MCP 2.x client |
-| **Cognition & Memory** | `jaeger-cognition`, `jaeger-memory`, `jaeger-loop`, `jaeger-orchestration` | 24/7 `CognitiveLifeLoop` + SQLite WAL `WorldModelStore`, dual `BUILD`/`PLAN` execution modes, durable `SqlitePregelCheckpointer`, `DeepResearchEngine`, Kanban & reminders, `ResourceGovernor`, zero-sudo `sysmon` |
-| **Feed, Creator & Channels** | `jaeger-business`, `jaeger-youtube`, `jaeger-channels` | Autonomous business team with spend caps & owner approval gates; calm local BYOS Feed + Creator pipeline; Discord, Slack, Telegram & iMessage adapters |
-| **Voice, Vision & Embodiment** | `jaeger-kokoro-tts`, `jaeger-whisper-stt`, `jaeger-realtime`, `jaeger-vision`, `jaeger-droid`, `jaeger-embodiment-minecraft`, `jaeger-hardware` | Apple Silicon MLX Kokoro 24 kHz TTS (with viseme lip-sync), Whisper STT, ambient speech gate & barge-in, rolling-pruned camera buffer, Droid Mode, Mineflayer co-op, hardware `EStopLatch` |
-| **Avatar** | `jaeger-avatar` | Canonical `avatar/v1` pack discovery and metadata |
-| **Tools, macOS & Gateway** | `jaeger-evals`, `jaeger-protocols`, `jaeger-tools`, `jaeger-browser`, `jaeger-lsp`, `jaeger-macos`, `jaeger-gateway` | Trajectory evals, retained evidence paging, domain-guarded browser & host/sidebar navigation, native Apple Mail / Calendar / Reminders / Notes, standalone `aiohttp` Gateway with OpenAI-compatible `/v1/chat/completions` & SSE event spine |
+### Keep Jaeger local and choose a model for a specialist
 
-</details>
+On a fresh profile, set `JAEGER_SETUP_PREFERRED_MODEL` in the Gateway environment to an exact local catalog ID to suggest a model during setup. For example, an oMLX installation serving that checkpoint can use `omlx:Qwen4-35B-A3B-oQ3e-mtp`. Provide the oMLX main key through `OMLX_API_KEY` so Jaeger can check residency. On a 32 GB Mac, enable SSD N-gram offload in oMLX before loading this checkpoint. Jaeger checks the server's settings before applying the lower memory estimate. This recommendation leaves your saved model unchanged until you verify and select it.
 
-### Building & Verifying Locally
+1. Choose the local model for Jaeger. It handles chat and dispatch.
+2. Add a specialist in **Agents**. Open **Sands of Time → Activity → Workers → Specialist models**, choose the specialist and its model, then select **Save specialist model**. Choose **Use Jaeger’s default** to clear the override. A separately configured background route can also apply to workers.
+3. Ask Jaeger to assign a bounded task to that specialist in the background. Keep talking in the lead chat. Follow the assignment in **Workers** to steer or stop it. Model changes apply to new assignments. A cloud worker can send task context to its provider and use credits.
 
-```bash
-# Run backend verification, architecture and codegen checks
+### Keep a local chat turn offline
+
+For a new turn in the local workbench, select **Settings → System → Local chat → Offline only**. The option defaults off and persists in that browser. It requires a local model and restricts tools to the workspace and sandboxed commands without network access, including localhost. A local inference server can still proxy requests. Check the server you use before sharing private data.
+
+This setting leaves already running work, independently scheduled jobs and remote connections unchanged. Choose it before sending the message. The [workbench and companion design](docs/architecture/WORKBENCH_AND_AWAKE.md) explains how chat, workers, personal activity and lifetime fit together.
+
+## Wake Up and Sleep
+
+Opening chat leaves the companion asleep. Select **Wake Up** in the sidebar, then confirm it in **Sands of Time**. The lifetime clock starts once. The default personal check looks for a goal to review on wake or a perception event. It uses no model and posts no messages. Look under **Activity** for recent decisions.
+
+Choose **Custom** for periodic checks, a rolling hourly cap, optional journal links and independent scenes. **Sleep** and **Pause personal activity** prevent new personal checks. Work already in progress keeps its own controls. Choosing **Default** preserves your saved Custom settings and turns journal capture off.
+
+Normal installed Mac startup runs only the companion handler of the life loop. Integrations, board dispatch and embodiment stay off by default. Set `JAEGER_DISABLE_ALL_OPTIONAL_WORKERS=1` to disable this handler too. Chat, the clock and scenes still work.
+
+**Current limits** — Some inherited controls, including account sign-in, plugin changes and session loops, have no local Gateway action. Review the workspace and permission mode before giving the agent access to files or connected services. Full Access can allow actions without another prompt. See the [compatibility and troubleshooting guide](docs/architecture/MAC_CHECKOUT_REVIEW.md#troubleshooting) for more.
+
+## One owner per Jaeger
+
+Keep the Gateway on loopback for local use. Anyone signed in as the owner can use the same projects, tools and local data. A second browser tab, bot or display name does not create an isolated user account. Use separate OS accounts and independent state directories for different owners. Do not expose an owner session to a shared network.
+
+## Backend only
+
+For the source Core profile, run `./install.sh --profile core` and then `./jaeger core`. Core serves the API without the workbench. Its default virtual environment is `~/.jaeger/core-venv` and its state defaults to `~/.jaeger/core`. An explicit `JAEGER_STATE_DIR` overrides the profile default. Keep profiles separate and run one owner per state directory.
+
+## Development
+
+The [CLI](jaeger_ai/cli.py) starts the [Gateway](packages/jaeger-gateway/) and serves the installed UI. The browser uses same-origin HTTP and the versioned JSON-RPC WebSocket at `/v1/rpc/ws`. Standalone [packages](packages/) provide the agent loop, models, memory, authority and tools. The [merge review](docs/architecture/MAC_CHECKOUT_REVIEW.md) covers client changes, retired pages and acceptance checks.
+
+```sh
 ./jaeger verify
-# Run the frontend checks and external-cache build
 ./jaeger verify frontend
-
-# Build the portable Jaeger Core release ZIP from source
-python3 scripts/build-core.py --output dist-core
 ```
 
----
+These checks cover source and builds. Verify the installed app, a real model reply and session recovery separately before release.
 
-## License & Attributions
+## License and attribution
 
-JaegerAI is open source under the **Apache License 2.0**. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for attributions to all permissively licensed open-source projects used across our packages.
+JaegerAI's own code is under [Apache 2.0](LICENSE). The adapted [Hermes Agent](https://github.com/NousResearch/hermes-agent) workbench and its [Bots plugin](frontend/web/apps/desktop/src/plugins/hermes-bots/LICENSE) retain Nous Research's [MIT license](frontend/web/LICENSE). Bundled assets and dependencies have their own terms. See [third-party notices](THIRD_PARTY_NOTICES.md) and the [asset review](docs/architecture/MAC_CHECKOUT_REVIEW.md#vendored-code-and-binary-assets).

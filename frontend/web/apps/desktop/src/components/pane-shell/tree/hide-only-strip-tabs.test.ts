@@ -19,10 +19,6 @@ import {
 vi.mock('@/store/notifications', () => ({ notify: vi.fn() }))
 
 import { notify } from '@/store/notifications'
-import { $shellChoice } from '@/store/shell-variant'
-
-// These contracts pin the classic shell's layout keys; the redesign keeps its own (`.portal`).
-$shellChoice.set(false)
 
 const disposers: (() => void)[] = []
 
@@ -98,7 +94,7 @@ describe('hide-only strip tabs', () => {
     sessionsBotsTree()
     setStripTabHidden('hermes-bots:pane', true)
 
-    const persisted = JSON.parse(window.localStorage.getItem('hermes.desktop.hiddenStripTabs.v1') ?? '[]')
+    const persisted = JSON.parse(window.localStorage.getItem('hermes.desktop.hiddenStripTabs.v1.portal') ?? '[]')
 
     expect(persisted).toContain('hermes-bots:pane')
 
@@ -107,7 +103,7 @@ describe('hide-only strip tabs', () => {
     // next launch while visibly on screen now.
     revealTreePane('hermes-bots:pane')
     expect($hiddenTreePanes.get()).not.toContain('hermes-bots:pane')
-    expect(window.localStorage.getItem('hermes.desktop.hiddenStripTabs.v1')).toBeNull()
+    expect(window.localStorage.getItem('hermes.desktop.hiddenStripTabs.v1.portal')).toBeNull()
   })
 
   it('lists the zone hide-only tabs with live hidden state for the menu', () => {

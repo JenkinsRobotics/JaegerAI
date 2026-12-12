@@ -8,6 +8,7 @@ import type {
 } from '@/global'
 import { translateNow } from '@/i18n'
 import { hostHas } from '@/lib/host-capabilities'
+import { pickWorkbenchDirectories } from '@/lib/mac-project'
 import {
   $remoteFsRenameByKey,
   isRemoteFsRenameSupported,
@@ -15,11 +16,12 @@ import {
   markRemoteFsRenameSupport,
   watchRemoteFsRenameSupport
 } from '@/lib/remote-fs-rename'
+import { gatewayApi, usesLocalWorkbench } from '@/lib/workbench-backend'
 import { $connection } from '@/store/session'
 import { $workspaceChangeTick } from '@/store/workspace-events'
 
 export interface DesktopFsRemotePicker {
-  selectPaths: (options?: HermesSelectPathsOptions) => Promise<string[]>
+  selectPaths: (options?: HermesSelectPathsOptions & { readOnlyRoot?: string }) => Promise<string[]>
 }
 
 let remotePicker: DesktopFsRemotePicker | null = null
@@ -447,6 +449,24 @@ export async function desktopFileDiff(repoRoot: string, filePath: string): Promi
 }
 
 export async function selectDesktopPaths(options?: HermesSelectPathsOptions): Promise<string[]> {
+  const connection = $connection.get()
+  if (options?.directories && connection?.mode !== 'remote' && usesLocalWorkbench(connection?.connectionId)) {
+    const owner = desktopFsCacheKey(connection)
+    try {
+      const api = gatewayApi(window.fetch.bind(window))
+      const selected = await pickWorkbenchDirectories(api, !!options.multiple, async () => {
+        const { cwd } = await api<{ cwd: string }>('/v1/workspace/fs/default-cwd')
+        if (!remotePicker || !cwd || owner !== desktopFsCacheKey()) return []
+        return remotePicker.selectPaths({ ...options, readOnlyRoot: cwd, multiple: false })
+      })
+      return owner === desktopFsCacheKey() ? selected : []
+    } catch (error) {
+      const { notify } = await import('@/store/notifications')
+      notify({ kind: 'error', message: error instanceof Error ? error.message : 'The selected folder is unavailable.' })
+      return []
+    }
+  }
+
   const desktop = bridge()
   const profile = desktopFsProfile()
   const localOptions = profile ? { ...options, profile } : options

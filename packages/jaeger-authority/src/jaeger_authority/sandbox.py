@@ -49,6 +49,10 @@ def _default_ro_subpaths(profile: SandboxProfile) -> tuple[Path, ...]:
 class MacOsSeatbeltSandbox:
     """Read-only-by-default macOS Seatbelt workspace sandbox."""
 
+    def __init__(self, *, workspace_only: bool = False, allow_loopback: bool = True):
+        self.workspace_only = workspace_only
+        self.allow_loopback = allow_loopback
+
     @property
     def name(self) -> str:
         return "macos_seatbelt"
@@ -60,7 +64,7 @@ class MacOsSeatbeltSandbox:
         writable: list[Path] = []
         for root in (profile.workspace, *profile.writable_roots):
             writable.extend(_all_path_forms(root))
-        if profile.allow_tmp_writes:
+        if profile.allow_tmp_writes and not self.workspace_only:
             writable.extend([Path("/tmp"), Path("/private/tmp")])
         writable = list(dict.fromkeys(writable))
 
@@ -71,12 +75,25 @@ class MacOsSeatbeltSandbox:
             denied_writes.extend(_all_path_forms(p))
         denied_writes = list(dict.fromkeys(denied_writes))
 
-        lines = [
-            _SEATBELT_BASE.rstrip(),
-            "",
-            "; Read filesystem by default EXCEPT explicit secret/authority stores",
-            "(allow file-read*)",
-        ]
+        lines = [_SEATBELT_BASE.rstrip()]
+        if self.workspace_only:
+            # Restrict data reads as well as writes for an explicit private task.
+            lines.extend([
+                '(allow file-read* (literal "/") (subpath "/private/var/select") (literal "/private/var/db/xcode_select_link"))',
+                '(allow file-read-metadata (literal "/Applications") (literal "/private") (literal "/private/var") (literal "/private/var/db"))',
+            ])
+            # Node resolves its entry point by statting each path component.
+            # Permit only those exact ancestors, without listing or reading their contents.
+            for parent in profile.workspace.expanduser().resolve().parents:
+                lines.append(f"(allow file-read-metadata (literal {json.dumps(str(parent), ensure_ascii=True)}))")
+            roots = ["/System", "/bin", "/sbin", "/usr", "/opt/homebrew", "/Library/Apple",
+                     "/Library/Frameworks", "/Library/Developer", "/Applications/Xcode.app",
+                     "/private/var/db/timezone", "/private/etc/localtime"]
+            for path in [*roots, *map(str, _all_path_forms(profile.workspace))]:
+                lines.append(f"(allow file-read* (subpath {json.dumps(path, ensure_ascii=True)}))")
+            lines.append('(allow file-read* (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random"))')
+        else:
+            lines.append("(allow file-read*)")
         for p in denied_reads:
             lit = json.dumps(str(p), ensure_ascii=True)
             lines.append(f"(deny file-read* file-write* (subpath {lit}))")
@@ -88,8 +105,9 @@ class MacOsSeatbeltSandbox:
 
         # Preserve read-only execution of Jaeger's canonical venv (`~/.jaeger/venv`)
         # while keeping ~/.jaeger/secrets.env, instances, grants, and SQLite stores denied!
-        for venv_path in _all_path_forms(Path.home() / ".jaeger" / "venv"):
-            lines.append(f"(allow file-read* (subpath {json.dumps(str(venv_path), ensure_ascii=True)}))")
+        if not self.workspace_only:
+            for venv_path in _all_path_forms(Path.home() / ".jaeger" / "venv"):
+                lines.append(f"(allow file-read* (subpath {json.dumps(str(venv_path), ensure_ascii=True)}))")
 
         lines.extend([
             "",
@@ -103,17 +121,20 @@ class MacOsSeatbeltSandbox:
         for p in denied_writes:
             lines.append(f"(deny file-write* (subpath {json.dumps(str(p), ensure_ascii=True)}))")
 
-        if profile.allow_network:
+        if profile.allow_network and not self.workspace_only:
             lines.append("(allow network*)")
-        else:
+        elif self.allow_loopback:
             lines.extend([
                 "(deny network*)",
                 "; Permit loopback-only sockets & local IPC for local tests (e.g. aiohttp TestServer)",
                 '(allow network-bind (local ip "localhost:*"))',
                 '(allow network-inbound (local ip "localhost:*"))',
                 '(allow network-outbound (remote ip "localhost:*"))',
-                "(allow network* (local unix))",
             ])
+            if not self.workspace_only:
+                lines.append("(allow network* (local unix))")
+        else:
+            lines.append("(deny network*)")
 
         sbpl = "\n".join(dict.fromkeys(lines))
         argv = (str(_SEATBELT_BIN), "-p", sbpl, *command)
@@ -139,6 +160,9 @@ def _safe_exists(path: Path) -> bool:
 class LinuxBwrapSandbox:
     """Read-only-by-default Linux Bubblewrap workspace sandbox."""
 
+    def __init__(self, *, workspace_only: bool = False):
+        self.workspace_only = workspace_only
+
     @property
     def name(self) -> str:
         return "linux_bwrap"
@@ -154,13 +178,17 @@ class LinuxBwrapSandbox:
             "--die-with-parent",
             "--new-session",
             "--unshare-ipc",
-            "--ro-bind", "/", "/",
-            "--dev", "/dev",
-            "--proc", "/proc",
         ]
-        if not profile.allow_network:
+        if self.workspace_only:
+            argv.append("--unshare-pid")
+            for root in ("/bin", "/sbin", "/lib", "/lib64", "/usr", "/etc/ld.so.cache"):
+                argv.extend(["--ro-bind-try", root, root])
+        else:
+            argv.extend(["--ro-bind", "/", "/"])
+        argv.extend(["--dev", "/dev", "--proc", "/proc"])
+        if not profile.allow_network or self.workspace_only:
             argv.append("--unshare-net")
-        if profile.allow_tmp_writes:
+        if profile.allow_tmp_writes and not self.workspace_only:
             argv.extend(["--tmpfs", "/tmp"])
 
         for root in dict.fromkeys([ws, *(p.expanduser().resolve(strict=False) for p in profile.writable_roots)]):
@@ -257,12 +285,12 @@ class UnconfinedSandbox:
         )
 
 
-def default_os_sandbox() -> MacOsSeatbeltSandbox | LinuxBwrapSandbox:
+def default_os_sandbox(*, workspace_only: bool = False, allow_loopback: bool = True) -> MacOsSeatbeltSandbox | LinuxBwrapSandbox:
     """Select the native OS sandbox for the current host (fail-closed if unsupported)."""
     if sys.platform == "darwin":
         if not _SEATBELT_BIN.is_file():
             raise PermissionError("macOS sandbox-exec not found; refusing unconfined execution.")
-        return MacOsSeatbeltSandbox()
+        return MacOsSeatbeltSandbox(workspace_only=workspace_only, allow_loopback=allow_loopback)
     if sys.platform == "linux":
-        return LinuxBwrapSandbox()
+        return LinuxBwrapSandbox(workspace_only=workspace_only)
     raise PermissionError(f"Unsupported OS {sys.platform!r} for native sandbox; refusing unconfined execution.")

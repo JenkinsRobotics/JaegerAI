@@ -14,6 +14,7 @@ from typing import Any, Callable
 from aiohttp import web
 
 from .routes_helpers import (
+    ApprovalAudience,
     external_session_guard,
     is_owner_actor,
     optional_json_body,
@@ -55,7 +56,7 @@ def register_session_routes(
         if limit < 1:
             return web.json_response({"ok": False, "error": "'limit' must be >= 1."}, status=400)
         limit = min(limit, 5000)
-        sessions = store.list_sessions(limit=limit)
+        sessions = store.list_sessions(limit=limit, visibility=ApprovalAudience.from_request(request).sessions)
         if not owner_local_only(request):
             sessions = [
                 s for s in sessions
@@ -109,9 +110,7 @@ def register_session_routes(
         guard = external_session_guard(store, request, sid)
         if guard is not None:
             return guard
-        with store._lock, store._connect() as conn:  # noqa: SLF001
-            cur = conn.execute("DELETE FROM sessions WHERE session_id = ?", (sid,))
-        if cur.rowcount == 0:
+        if not store.delete_session(sid):
             return web.json_response({"ok": False, "error": "session not found"}, status=404)
         return web.json_response({"ok": True, "deleted": sid})
 
@@ -137,7 +136,10 @@ def register_session_routes(
         query = request.query.get("q", "").strip()
         if len(query) > 200:
             return web.json_response({"ok": False, "error": "Search must be 200 characters or fewer."}, status=400)
-        return web.json_response({"ok": True, "topics": store.list_chat_topics(query, include_external=owner_local_only(request))})
+        topics = store.list_chat_topics(
+            query, include_external=owner_local_only(request), visibility=ApprovalAudience.from_request(request).sessions,
+        )
+        return web.json_response({"ok": True, "topics": topics})
 
     async def chat_search(request: web.Request) -> web.Response:
         query = request.query.get("q", "").strip()
@@ -145,7 +147,10 @@ def register_session_routes(
             return web.json_response({"ok": False, "error": "Query must be 1-200 characters."}, status=400)
         sid = request.query.get("session_id") or None
         limit = int(request.query.get("limit") or "15")
-        hits = store.search_messages(query, session_id=sid, limit=limit, include_external=owner_local_only(request))
+        hits = store.search_messages(
+            query, session_id=sid, limit=limit, include_external=owner_local_only(request),
+            visibility=ApprovalAudience.from_request(request).sessions,
+        )
         return web.json_response({"ok": True, "results": hits, "count": len(hits)})
 
     async def main_chat_session(_request: web.Request) -> web.Response:
@@ -158,8 +163,9 @@ def register_session_routes(
             return guard
         if store.get_session(sid) is None:
             return web.json_response({"ok": False, "error": "session not found"}, status=404)
+        visibility = ApprovalAudience.from_request(request).sessions
         if request.query.get("page") != "latest":
-            return web.json_response({"ok": True, "messages": store.list_messages(sid)})
+            return web.json_response({"ok": True, "messages": store.list_messages(sid, visibility=visibility)})
         try:
             before = int(request.query["before_id"]) if "before_id" in request.query else None
             after = int(request.query["after_id"]) if "after_id" in request.query else None
@@ -172,16 +178,21 @@ def register_session_routes(
         if after is not None:
             rows = store.list_messages(
                 scope, limit=60, after_id=after, include_presentation=True, exclude_internal=exclude_internal,
+                visibility=visibility,
             )
             return web.json_response({"ok": True, "messages": rows, "has_older": False, "after_seq": 0})
         cursor = hub.history_cursor(sid)
         rows = store.list_messages(
             scope, limit=61, latest=True, before_id=before, include_presentation=True, exclude_internal=exclude_internal,
+            visibility=visibility,
         )
         return web.json_response({"ok": True, "messages": rows[-60:], "has_older": len(rows) > 60, "after_seq": cursor})
 
     async def record_session_message(request: web.Request) -> web.Response:
         sid = str(request.match_info["session_id"]).strip()
+        guard = external_session_guard(store, request, sid)
+        if guard is not None:
+            return guard
         body = await optional_json_body(request)
         role = str(body.get("role") or "assistant").strip().lower()
         if role not in ("assistant", "system", "user"):
@@ -219,7 +230,7 @@ def register_session_routes(
         existing_data = store.get_session_checkpoints(sid)
         existing_cps = list(existing_data.get("checkpoints") or [])
         prev_project = str(existing_data.get("active_project") or "")
-        all_msgs = store.list_messages(sid)
+        all_msgs = store.list_messages(sid, visibility=ApprovalAudience.from_request(request).sessions)
         heuristic = build_heuristic_checkpoints(all_msgs, existing=existing_cps)
         result = heuristic
         mode = "heuristic"

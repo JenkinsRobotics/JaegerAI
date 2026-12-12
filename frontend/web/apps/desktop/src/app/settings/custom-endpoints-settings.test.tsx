@@ -13,7 +13,8 @@ const notify = vi.fn()
 const notifyError = vi.fn()
 const triggerHaptic = vi.fn()
 
-vi.mock('@/store/profile', () => ({
+vi.mock('@/store/profile', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/store/profile')>()),
   $activeGatewayProfile: atom('default'),
   $profiles: atom([]),
   refreshProfiles: async () => {},
@@ -74,11 +75,19 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  vi.unstubAllGlobals()
   vi.clearAllMocks()
   $settingsScopeOverride.set(null)
 })
 
 describe('CustomEndpointsSettings', () => {
+  it('keeps unsupported endpoint editing out of local provider setup', async () => {
+    vi.stubGlobal('__JAEGER_WORKBENCH__', true)
+    render(<CustomEndpointsSettings />)
+    expect(await screen.findByText(/does not support editing custom endpoints/)).toBeTruthy()
+    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(getCustomEndpoints).not.toHaveBeenCalled()
+  })
   it('localizes endpoint editing on language changes without changing transport or draft identifiers', async () => {
     getCustomEndpoints.mockResolvedValue(emptyResponse)
     saveCustomEndpoint.mockResolvedValue(savedResponse)

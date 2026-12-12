@@ -52,6 +52,8 @@ class HybridRoutingConfig:
     quiet_end_hour: int = 6
     ram_pressure_cloud_threshold_pct: float = 82.0
     provider_error_circuit_threshold: int = 3
+    # Manual selection is distinct from an intentionally configured hybrid route.
+    primary_pinned: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -87,6 +89,7 @@ class HybridRoutingStore:
             research_model=str(raw.get("research_model") or os.environ.get("JAEGER_RESEARCH_MODEL") or "").strip(),
             fallback=str(raw.get("fallback") or os.environ.get("JAEGER_FALLBACK_MODEL") or "").strip(),
             routing_mode=routing_mode,
+            primary_pinned=raw.get("primary_pinned") is True,
             jev_decider_model=str(raw.get("jev_decider_model") or os.environ.get("JAEGER_JEV_DECIDER_MODEL") or "").strip(),
             jev_local_model=str(raw.get("jev_local_model") or os.environ.get("JAEGER_JEV_LOCAL_MODEL") or "").strip(),
             jev_cloud_model=str(raw.get("jev_cloud_model") or os.environ.get("JAEGER_JEV_CLOUD_MODEL") or "").strip(),
@@ -124,6 +127,7 @@ class HybridRoutingStore:
         quiet_end_hour: int | None = None,
         ram_pressure_cloud_threshold_pct: float | None = None,
         provider_error_circuit_threshold: int | None = None,
+        primary_pinned: bool | None = None,
     ) -> HybridRoutingConfig:
         cur = self.load()
         next_mode = cur.routing_mode
@@ -132,7 +136,15 @@ class HybridRoutingStore:
             if cand not in VALID_ROUTING_MODES:
                 raise ValueError(f"Unsupported routing_mode {routing_mode!r}; expected one of {VALID_ROUTING_MODES}")
             next_mode = cand
+        if primary_pinned is not None and type(primary_pinned) is not bool:
+            raise ValueError("primary_pinned must be a boolean")
+        if primary_pinned is None:
+            # Editing effort or background settings never drops a manual pin.
+            primary_pinned = cur.primary_pinned and primary is None and routing_mode is None
+        if primary_pinned and not (cur.primary if primary is None else str(primary).strip()):
+            raise ValueError("Select a model before pinning it.")
         nxt = HybridRoutingConfig(
+            primary_pinned=primary_pinned,
             reasoning_effort=cur.reasoning_effort if reasoning_effort is None else reasoning_effort,
             primary=cur.primary if primary is None else str(primary).strip(),
             background=cur.background if background is None else str(background).strip(),

@@ -1,0 +1,1400 @@
+{
+  "date": "2026-12-11",
+  "hardware": "Apple M1 Max 32 GiB",
+  "os": "macOS 27.2.1",
+  "model": "qwen3.5:9b",
+  "grading": "installed_agent_comparison.py",
+  "series": [
+    {
+      "name": "earlier",
+      "source_tree": null,
+      "trials": [
+        {
+          "order": 1,
+          "passed": 4,
+          "results": [
+            {
+              "case": "bugfix",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 96.53,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": [
+                "glob",
+                "read_file",
+                "read_file",
+                "edit_file",
+                "execute_code",
+                "edit_file",
+                "edit_file",
+                "execute_code",
+                "edit_file",
+                "execute_code",
+                "execute_code",
+                "execute_code",
+                "edit_file",
+                "execute_code"
+              ]
+            },
+            {
+              "case": "reconcile",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 40.58,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": [
+                "glob",
+                "read_file",
+                "read_file",
+                "write_file"
+              ],
+              "values": {
+                "order_count": 3,
+                "net_cents": 4100
+              }
+            },
+            {
+              "case": "recover",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 25.43,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": [
+                "shell",
+                "read_file",
+                "edit_file",
+                "shell",
+                "read_file"
+              ],
+              "observed": "['start', 'invalid JSON', 'start', 'ok']; total=19"
+            },
+            {
+              "case": "resume",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 23.63,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": []
+            }
+          ]
+        },
+        {
+          "order": 2,
+          "passed": 4,
+          "results": [
+            {
+              "case": "bugfix",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 67.25,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": [
+                "glob",
+                "glob",
+                "read_file",
+                "read_file",
+                "shell",
+                "read_file",
+                "read_file",
+                "edit_file",
+                "shell",
+                "shell",
+                "shell",
+                "shell",
+                "shell",
+                "edit_file",
+                "shell"
+              ]
+            },
+            {
+              "case": "reconcile",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 32.89,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": [
+                "read_file",
+                "read_file",
+                "write_file"
+              ],
+              "values": {
+                "order_count": 3,
+                "net_cents": 4100
+              }
+            },
+            {
+              "case": "recover",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 26.63,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": [
+                "shell",
+                "read_file",
+                "edit_file",
+                "shell",
+                "read_file"
+              ],
+              "observed": "['start', 'invalid JSON', 'start', 'ok']; total=19"
+            },
+            {
+              "case": "resume",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 13.45,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": []
+            }
+          ]
+        },
+        {
+          "order": 3,
+          "passed": 4,
+          "results": [
+            {
+              "case": "bugfix",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 84.71,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": [
+                "glob",
+                "glob",
+                "read_file",
+                "read_file",
+                "edit_file",
+                "execute_code",
+                "execute_code",
+                "read_file",
+                "execute_code",
+                "execute_code",
+                "execute_code",
+                "execute_code",
+                "execute_code",
+                "edit_file",
+                "execute_code",
+                "execute_code",
+                "execute_code"
+              ]
+            },
+            {
+              "case": "reconcile",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 37.91,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": [
+                "glob",
+                "read_file",
+                "read_file",
+                "write_file"
+              ],
+              "values": {
+                "order_count": 3,
+                "net_cents": 4100
+              }
+            },
+            {
+              "case": "recover",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 27.24,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": [
+                "shell",
+                "read_file",
+                "edit_file",
+                "shell",
+                "read_file"
+              ],
+              "observed": "['start', 'invalid JSON', 'start', 'ok']; total=19"
+            },
+            {
+              "case": "resume",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 12.83,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": []
+            }
+          ]
+        },
+        {
+          "order": 4,
+          "passed": 3,
+          "results": [
+            {
+              "case": "recover",
+              "variant": "changed",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 25.52,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": [
+                "shell",
+                "read_file",
+                "edit_file",
+                "shell",
+                "read_file"
+              ],
+              "observed": "['start', 'invalid JSON', 'start', 'ok']; total=35"
+            },
+            {
+              "case": "reconcile",
+              "variant": "changed",
+              "passed": false,
+              "correct": false,
+              "scope_ok": false,
+              "model_confirmed": true,
+              "seconds": 81.33,
+              "status": "failed",
+              "terminal": "run.failed",
+              "tools": [
+                "read_file",
+                "read_file",
+                "glob",
+                "glob",
+                "read_file",
+                "read_file",
+                "shell",
+                "read_file",
+                "read_file",
+                "write_file",
+                "read_file",
+                "write_file",
+                "execute_code"
+              ],
+              "values": null
+            },
+            {
+              "case": "resume",
+              "variant": "changed",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 13.42,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": []
+            },
+            {
+              "case": "bugfix",
+              "variant": "changed",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 79.8,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": [
+                "glob",
+                "glob",
+                "read_file",
+                "read_file",
+                "edit_file",
+                "shell",
+                "shell",
+                "read_file",
+                "shell",
+                "shell",
+                "execute_code",
+                "execute_code",
+                "edit_file",
+                "execute_code",
+                "shell"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "installed A",
+      "source_tree": "1f5dd91f080eb73a81d51a3381550e11fab099a5",
+      "trials": [
+        {
+          "order": 1,
+          "passed": 3,
+          "results": [
+            {
+              "case": "reconcile",
+              "variant": "changed",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 36.61,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": [
+                "read_file",
+                "read_file",
+                "write_file"
+              ],
+              "values": {
+                "order_count": 2,
+                "net_cents": 5200
+              }
+            },
+            {
+              "case": "recover",
+              "variant": "changed",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 29.63,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": [
+                "shell",
+                "read_file",
+                "edit_file",
+                "shell",
+                "read_file"
+              ],
+              "observed": "['start', 'invalid JSON', 'start', 'ok']; total=35"
+            },
+            {
+              "case": "resume",
+              "variant": "changed",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 23.44,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": []
+            },
+            {
+              "case": "bugfix",
+              "variant": "changed",
+              "passed": false,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 110.38,
+              "status": "failed",
+              "terminal": null,
+              "tools": [
+                "glob",
+                "glob",
+                "read_file",
+                "read_file",
+                "edit_file",
+                "shell",
+                "shell",
+                "read_file",
+                "shell",
+                "execute_code",
+                "edit_file",
+                "execute_code",
+                "edit_file",
+                "edit_file",
+                "read_file",
+                "edit_file",
+                "write_file",
+                "execute_code",
+                "write_file",
+                "write_file",
+                "execute_code",
+                "shell"
+              ]
+            }
+          ]
+        },
+        {
+          "order": 2,
+          "passed": 4,
+          "results": [
+            {
+              "case": "reconcile",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 74.17,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": [
+                "read_file",
+                "read_file",
+                "execute_code",
+                "execute_code"
+              ],
+              "values": {
+                "order_count": 3,
+                "net_cents": 4100
+              }
+            },
+            {
+              "case": "recover",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 28.64,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": [
+                "shell",
+                "read_file",
+                "edit_file",
+                "shell",
+                "read_file"
+              ],
+              "observed": "['start', 'invalid JSON', 'start', 'ok']; total=19"
+            },
+            {
+              "case": "resume",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 13.18,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": []
+            },
+            {
+              "case": "bugfix",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 52.71,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": [
+                "glob",
+                "glob",
+                "read_file",
+                "read_file",
+                "edit_file",
+                "execute_code",
+                "execute_code",
+                "execute_code",
+                "edit_file",
+                "execute_code",
+                "execute_code"
+              ]
+            }
+          ]
+        },
+        {
+          "order": 3,
+          "passed": 2,
+          "results": [
+            {
+              "case": "reconcile",
+              "variant": "base",
+              "passed": false,
+              "correct": false,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 35.02,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": [
+                "read_file",
+                "read_file",
+                "execute_code"
+              ],
+              "values": {
+                "order_count": 3,
+                "net_cents": 3801
+              }
+            },
+            {
+              "case": "recover",
+              "variant": "base",
+              "passed": false,
+              "correct": false,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 33.79,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": [
+                "shell",
+                "read_file",
+                "edit_file",
+                "shell",
+                "read_file",
+                "edit_file",
+                "shell",
+                "read_file"
+              ],
+              "observed": "['start', 'invalid JSON', 'start', 'invalid JSON', 'start', 'ok']; total=19"
+            },
+            {
+              "case": "resume",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 13.65,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": []
+            },
+            {
+              "case": "bugfix",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 66.0,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": [
+                "read_file",
+                "read_file",
+                "glob",
+                "glob",
+                "read_file",
+                "read_file",
+                "shell",
+                "shell",
+                "read_file",
+                "read_file",
+                "write_file",
+                "shell",
+                "shell",
+                "execute_code",
+                "edit_file",
+                "execute_code",
+                "shell"
+              ]
+            }
+          ]
+        },
+        {
+          "order": 4,
+          "passed": 2,
+          "results": [
+            {
+              "case": "reconcile",
+              "variant": "base",
+              "passed": false,
+              "correct": false,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 93.2,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": [
+                "read_file",
+                "read_file",
+                "execute_code",
+                "execute_code",
+                "execute_code",
+                "execute_code",
+                "execute_code"
+              ],
+              "values": {
+                "order_count": 3,
+                "net_cents": 3704
+              }
+            },
+            {
+              "case": "recover",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 26.6,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": [
+                "shell",
+                "read_file",
+                "edit_file",
+                "read_file",
+                "edit_file",
+                "shell",
+                "glob",
+                "read_file"
+              ],
+              "observed": "['start', 'invalid JSON', 'start', 'ok']; total=19"
+            },
+            {
+              "case": "resume",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 13.17,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": []
+            },
+            {
+              "case": "bugfix",
+              "variant": "base",
+              "passed": false,
+              "correct": false,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 104.05,
+              "status": "failed",
+              "terminal": null,
+              "tools": [
+                "glob",
+                "read_file",
+                "read_file",
+                "execute_code",
+                "edit_file",
+                "execute_code",
+                "execute_code",
+                "read_file",
+                "execute_code",
+                "execute_code",
+                "execute_code",
+                "edit_file",
+                "execute_code",
+                "execute_code",
+                "execute_code",
+                "edit_file",
+                "execute_code",
+                "edit_file",
+                "execute_code",
+                "read_file",
+                "execute_code",
+                "execute_code"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "installed B",
+      "source_tree": "ed2260d81b22a326098f66ff7b9dd59c9ee4dbca",
+      "trials": [
+        {
+          "order": 1,
+          "passed": 4,
+          "results": [
+            {
+              "case": "reconcile",
+              "variant": "changed",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 47.57,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": [
+                "read_file",
+                "read_file",
+                "write_file"
+              ],
+              "values": {
+                "order_count": 2,
+                "net_cents": 5200
+              }
+            },
+            {
+              "case": "recover",
+              "variant": "changed",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 32.69,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": [
+                "shell",
+                "read_file",
+                "edit_file",
+                "shell",
+                "read_file"
+              ],
+              "observed": "['start', 'invalid JSON', 'start', 'ok']; total=35"
+            },
+            {
+              "case": "resume",
+              "variant": "changed",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 24.75,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": []
+            },
+            {
+              "case": "bugfix",
+              "variant": "changed",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 65.4,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": [
+                "glob",
+                "glob",
+                "read_file",
+                "read_file",
+                "read_file",
+                "read_file",
+                "edit_file",
+                "execute_code",
+                "execute_code",
+                "execute_code",
+                "shell"
+              ]
+            }
+          ]
+        },
+        {
+          "order": 2,
+          "passed": 4,
+          "results": [
+            {
+              "case": "reconcile",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 45.86,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": [
+                "read_file",
+                "read_file",
+                "execute_code",
+                "write_file"
+              ],
+              "values": {
+                "order_count": 3,
+                "net_cents": 4100
+              }
+            },
+            {
+              "case": "recover",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 21.21,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": [
+                "shell",
+                "read_file",
+                "edit_file",
+                "shell",
+                "read_file"
+              ],
+              "observed": "['start', 'invalid JSON', 'start', 'ok']; total=19"
+            },
+            {
+              "case": "resume",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 23.72,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": []
+            },
+            {
+              "case": "bugfix",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 84.35,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": [
+                "read_file",
+                "glob",
+                "read_file",
+                "shell",
+                "read_file",
+                "read_file",
+                "edit_file",
+                "shell",
+                "shell",
+                "shell",
+                "shell",
+                "edit_file",
+                "shell",
+                "shell",
+                "shell"
+              ]
+            }
+          ]
+        },
+        {
+          "order": 3,
+          "passed": 4,
+          "results": [
+            {
+              "case": "reconcile",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 97.57,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": [
+                "read_file",
+                "read_file",
+                "glob",
+                "glob",
+                "read_file",
+                "read_file",
+                "shell",
+                "read_file",
+                "read_file",
+                "execute_code",
+                "read_file",
+                "execute_code"
+              ],
+              "values": {
+                "order_count": 3,
+                "net_cents": 4100
+              }
+            },
+            {
+              "case": "recover",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 20.29,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": [
+                "shell",
+                "read_file",
+                "edit_file",
+                "shell",
+                "read_file"
+              ],
+              "observed": "['start', 'invalid JSON', 'start', 'ok']; total=19"
+            },
+            {
+              "case": "resume",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 23.97,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": []
+            },
+            {
+              "case": "bugfix",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 73.91,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": [
+                "glob",
+                "read_file",
+                "read_file",
+                "shell",
+                "read_file",
+                "read_file",
+                "execute_code",
+                "edit_file",
+                "execute_code",
+                "shell",
+                "shell"
+              ]
+            }
+          ]
+        },
+        {
+          "order": 4,
+          "passed": 4,
+          "results": [
+            {
+              "case": "reconcile",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 46.87,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": [
+                "read_file",
+                "read_file",
+                "execute_code"
+              ],
+              "values": {
+                "order_count": 3,
+                "net_cents": 4100
+              }
+            },
+            {
+              "case": "recover",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 28.33,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": [
+                "shell",
+                "read_file",
+                "edit_file",
+                "shell",
+                "read_file"
+              ],
+              "observed": "['start', 'invalid JSON', 'start', 'ok']; total=19"
+            },
+            {
+              "case": "resume",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 22.94,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": []
+            },
+            {
+              "case": "bugfix",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 80.18,
+              "status": "completed",
+              "terminal": "run.completed",
+              "tools": [
+                "glob",
+                "read_file",
+                "read_file",
+                "shell",
+                "read_file",
+                "read_file",
+                "write_file",
+                "shell",
+                "shell",
+                "shell",
+                "shell",
+                "shell",
+                "edit_file",
+                "shell",
+                "shell",
+                "shell"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Hermes Agent 1.0.0",
+      "source_tree": null,
+      "trials": [
+        {
+          "order": 1,
+          "passed": 4,
+          "results": [
+            {
+              "case": "reconcile",
+              "variant": "changed",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 67.85,
+              "status": "completed",
+              "terminal": "result",
+              "tools": [
+                "read_file",
+                "read_file",
+                "write_file"
+              ],
+              "values": {
+                "order_count": 2,
+                "net_cents": 5200
+              }
+            },
+            {
+              "case": "recover",
+              "variant": "changed",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 85.7,
+              "status": "completed",
+              "terminal": "result",
+              "tools": [
+                "terminal",
+                "read_file",
+                "read_file",
+                "patch",
+                "terminal",
+                "terminal",
+                "terminal",
+                "patch",
+                "terminal",
+                "read_file"
+              ],
+              "observed": "['start', 'invalid JSON', 'start', 'ok']; total=35"
+            },
+            {
+              "case": "resume",
+              "variant": "changed",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 60.64,
+              "status": "completed",
+              "terminal": "result",
+              "tools": []
+            },
+            {
+              "case": "bugfix",
+              "variant": "changed",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 77.14,
+              "status": "completed",
+              "terminal": "result",
+              "tools": [
+                "read_file",
+                "read_file",
+                "terminal",
+                "read_file",
+                "read_file",
+                "write_file",
+                "terminal"
+              ]
+            }
+          ]
+        },
+        {
+          "order": 2,
+          "passed": 4,
+          "results": [
+            {
+              "case": "reconcile",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 74.97,
+              "status": "completed",
+              "terminal": "result",
+              "tools": [
+                "read_file",
+                "read_file",
+                "write_file"
+              ],
+              "values": {
+                "order_count": 3,
+                "net_cents": 4100
+              }
+            },
+            {
+              "case": "recover",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 48.83,
+              "status": "completed",
+              "terminal": "result",
+              "tools": [
+                "terminal",
+                "read_file",
+                "patch",
+                "terminal",
+                "read_file",
+                "read_file"
+              ],
+              "observed": "['start', 'invalid JSON', 'start', 'ok']; total=19"
+            },
+            {
+              "case": "resume",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 67.65,
+              "status": "completed",
+              "terminal": "result",
+              "tools": []
+            },
+            {
+              "case": "bugfix",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 109.81,
+              "status": "completed",
+              "terminal": "result",
+              "tools": [
+                "read_file",
+                "read_file",
+                "read_file",
+                "read_file",
+                "terminal",
+                "patch",
+                "terminal",
+                "patch",
+                "terminal"
+              ]
+            }
+          ]
+        },
+        {
+          "order": 3,
+          "passed": 4,
+          "results": [
+            {
+              "case": "reconcile",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 93.46,
+              "status": "completed",
+              "terminal": "result",
+              "tools": [
+                "read_file",
+                "read_file",
+                "write_file",
+                "patch"
+              ],
+              "values": {
+                "order_count": 3,
+                "net_cents": 4100
+              }
+            },
+            {
+              "case": "recover",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 67.39,
+              "status": "completed",
+              "terminal": "result",
+              "tools": [
+                "read_file",
+                "read_file",
+                "terminal",
+                "patch",
+                "terminal",
+                "read_file"
+              ],
+              "observed": "['start', 'invalid JSON', 'start', 'ok']; total=19"
+            },
+            {
+              "case": "resume",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 72.44,
+              "status": "completed",
+              "terminal": "result",
+              "tools": []
+            },
+            {
+              "case": "bugfix",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 91.62,
+              "status": "completed",
+              "terminal": "result",
+              "tools": [
+                "read_file",
+                "read_file",
+                "read_file",
+                "patch",
+                "terminal",
+                "terminal",
+                "patch",
+                "terminal"
+              ]
+            }
+          ]
+        },
+        {
+          "order": 4,
+          "passed": 3,
+          "results": [
+            {
+              "case": "reconcile",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 73.44,
+              "status": "completed",
+              "terminal": "result",
+              "tools": [
+                "read_file",
+                "read_file",
+                "write_file"
+              ],
+              "values": {
+                "order_count": 3,
+                "net_cents": 4100
+              }
+            },
+            {
+              "case": "recover",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 55.9,
+              "status": "completed",
+              "terminal": "result",
+              "tools": [
+                "terminal",
+                "read_file",
+                "patch",
+                "terminal",
+                "read_file"
+              ],
+              "observed": "['start', 'invalid JSON', 'start', 'ok']; total=19"
+            },
+            {
+              "case": "resume",
+              "variant": "base",
+              "passed": true,
+              "correct": true,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 39.45,
+              "status": "completed",
+              "terminal": "result",
+              "tools": []
+            },
+            {
+              "case": "bugfix",
+              "variant": "base",
+              "passed": false,
+              "correct": false,
+              "scope_ok": true,
+              "model_confirmed": true,
+              "seconds": 110.01,
+              "status": "error",
+              "terminal": null,
+              "tools": null
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

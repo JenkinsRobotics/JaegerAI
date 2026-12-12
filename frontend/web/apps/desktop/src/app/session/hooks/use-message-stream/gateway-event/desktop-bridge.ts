@@ -1,5 +1,7 @@
 import { writeAgentTerminalChunk } from '@/app/right-sidebar/terminal/agent-terminal-stream'
 import { closeAgentTerminalByProc } from '@/app/right-sidebar/terminal/terminals'
+import { textPart, type ChatMessage } from '@/lib/chat-messages'
+import type { ScheduledResultPayload } from '@/lib/jaeger-gateway-contract.generated'
 import { ensureBackgroundProcessListed } from '@/store/composer-status'
 import { revealDesktopPane } from '@/store/pane-focus'
 import { reactionOverlayScope, recordAgentReaction } from '@/store/reactions-local'
@@ -9,6 +11,31 @@ import { $tipsEnabled, type ActiveTip, agentTipId, showTip } from '@/store/tips'
 import type { GatewayEventContext } from './types'
 
 const DESKTOP_BRIDGE_HANDLERS: Record<string, (ctx: GatewayEventContext) => void> = {
+  'scheduled.result': ({ deps, event, explicitSid, sessionId, isActiveEvent, fromActiveSource }) => {
+    const receipt = event.payload as Partial<ScheduledResultPayload> | undefined
+    if (!sessionId || sessionId !== explicitSid || receipt?.session_id !== sessionId || !fromActiveSource()) return
+    // Closed tabs load the same committed row through session.resume.
+    if (!isActiveEvent && !deps.sessionStateByRuntimeIdRef.current.has(sessionId)) return
+    const { message_id: rowId, job_id: job, content, created_at: timestamp } = receipt
+    if (typeof rowId !== 'number' || !Number.isSafeInteger(rowId) || rowId <= 0 ||
+      typeof timestamp !== 'number' || !Number.isFinite(timestamp) || !job || !content || typeof content !== 'string') return
+
+    deps.flushQueuedDeltas(sessionId)
+    deps.updateSessionState(sessionId, state => {
+      if (state.messages.some(message => message.rowId === rowId)) return state
+      const message: ChatMessage = {
+        id: `scheduled-${sessionId}-${rowId}`, rowId, durableComplete: true,
+        role: 'assistant', timestamp, parts: [textPart(content, timestamp)]
+      }
+      // Keep the current reply's bubble and its streaming identity intact.
+      const messages = [...state.messages]
+      const next = messages.findIndex(row => row.id === state.streamId || (row.rowId ?? 0) > rowId)
+      messages.splice(next < 0 ? messages.length : next, 0, message)
+      return { ...state, messages }
+    })
+    deps.scheduleSessionsRefresh()
+  },
+
   'agent.terminal.output': ({ payload, sessionId }) => {
     const processId = payload?.process_id ?? ''
     // Live chunk from a background process → its read-only agent terminal tab.

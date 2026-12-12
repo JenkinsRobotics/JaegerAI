@@ -30,9 +30,19 @@ from jaeger_cognition import (
 )
 from jaeger_contracts import AutonomyMode
 from jaeger_events import EventBus
-from jaeger_hardware import ChassisProfile, DeviceRegistry, EStopLatch, SafetySupervisorDaemon
+from jaeger_hardware import (
+    ChassisProfile,
+    DeviceRegistry,
+    EStopLatch,
+    SafetySupervisorDaemon,
+)
 from jaeger_loop import AgentMode, LearningNudgeTracker, TurnMailbox
-from jaeger_mcp import LiveMCPManager, MCPOAuthFlowManager, MCPOAuthTokenStore, load_mcp_server_configs
+from jaeger_mcp import (
+    LiveMCPManager,
+    MCPOAuthFlowManager,
+    MCPOAuthTokenStore,
+    load_mcp_server_configs,
+)
 from jaeger_memory import LocalWikiStore, PersistentLearningStore, SqliteStateMemory
 from jaeger_models import (
     ConversationCacheMarkStore,
@@ -62,7 +72,16 @@ from jaeger_orchestration import (
 from jaeger_reliability import ReliabilityEngine
 from jaeger_rooms import RoomStore, RoomTurnRouter
 from jaeger_skills import ensure_starter_skills
-from jaeger_tools import BrowserRunJudge, PtySessionManager, RemoteHostRegistry, RetainedEvidenceStore, SiteGotchasStore, SSHBackend, ToolRegistry, register_builtin_tools
+from jaeger_tools import (
+    BrowserRunJudge,
+    PtySessionManager,
+    RemoteHostRegistry,
+    RetainedEvidenceStore,
+    SiteGotchasStore,
+    SSHBackend,
+    ToolRegistry,
+    register_builtin_tools,
+)
 
 from ..auth import GatewayAuthPolicy
 from ..authorized_tasks import AuthorizedGrantStore, AuthorizedTaskEngine
@@ -76,10 +95,12 @@ from ..soak import SoakMonitor
 from ..store import GatewayStore
 from ..stream import SessionEventHub
 from ..tool_workspace import ToolWorkspace
-from .assignment_coordinator import check_back_and_assignments_tick, on_assignment_parent_wake
-from .approval_policy import UndoReceiptStore
+from .approval_policy import GatewayApprovalInspector, UndoReceiptStore
+from .assignment_coordinator import (
+    check_back_and_assignments_tick,
+    on_assignment_parent_wake,
+)
 from .autodream_coordinator import autonomous_goal_step, autonomous_maintenance_step
-from .proactive_agenda import autonomous_agenda_step
 from .avatar_expression_bridge import on_cognition_state_change
 from .awareness_onboarding_service import cognition_heartbeat
 from .board_worker_coordinator import (
@@ -89,19 +110,35 @@ from .board_worker_coordinator import (
     reconcile_board_results,
     run_board_item_worker,
 )
+from .companion_activity import companion_tick, idle_game_tick
 from .droid_embodiment_bridge import (
     autonomous_minecraft_step,
     poll_minecraft_chat_tick,
 )
 from .execution_mode_service import load_autonomy_mode
 from .grokbot_team_service import routines_and_follow_ups_tick
-from .memory_wiki_service import evolve_auto_skill, read_auto_skill, save_auto_skill, sync_memory_md
-from .predictive_synthesis import discover_work_plans, predictive_synthesis_tick
+from .memory_wiki_service import (
+    evolve_auto_skill,
+    read_auto_skill,
+    save_auto_skill,
+    sync_memory_md,
+)
 from .model_residency import register_default_residency_backends
-from .runtime_config_helpers import _env_truthy, installed_app_version, probe_app_version, probe_git_commit, runtime_source_root
+from .proactive_agenda import autonomous_agenda_step
+from .runtime_config_helpers import (
+    _env_truthy,
+    installed_app_version,
+    probe_app_version,
+    probe_git_commit,
+    runtime_source_root,
+)
 from .runtime_embodiment_bootstrap import init_embodiment_and_vision
 from .subsystem_supervisor import build_runtime_subsystem_supervisor
-from .system_soak_service import on_system_pressure, on_system_sample, record_soak_sample
+from .system_soak_service import (
+    on_system_pressure,
+    on_system_sample,
+    record_soak_sample,
+)
 
 
 def _init_core_stores(rt: Any, *, state_dir: Path | None, workspace: Path | None, portable_core: bool) -> None:
@@ -151,6 +188,8 @@ def _init_core_stores(rt: Any, *, state_dir: Path | None, workspace: Path | None
         "turn.budget_exhausted",
         "subagent.spawned",
         "subagent.completed",
+        "subagent.failed",
+        "subagent.cancelled",
         "subagent.message",
     })
 
@@ -219,8 +258,9 @@ def _init_autonomy_and_orchestration(rt: Any, *, portable_core: bool) -> None:
     )
     if rt.minecraft is not None:
         rt.governor.register_idle_preempt_hook(lambda reason: rt.minecraft.pause(reason=reason))
-        rt.cognition.register_idle_life_handler("minecraft", lambda _snap: rt.minecraft.act("idle_tick"))
+        rt.cognition.register_idle_life_handler("minecraft", lambda ctx: idle_game_tick(rt, ctx))
     rt.store = GatewayStore(rt.state_dir / "modular_gateway.sqlite3")
+    rt.store.awake.on_change = rt.cognition.signal_wake
     try:
         rt.store.prune_abandoned_sessions()
     except Exception:  # noqa: BLE001
@@ -267,9 +307,7 @@ def _init_autonomy_and_orchestration(rt: Any, *, portable_core: bool) -> None:
     )
     rt.cognition.register_proactive_handler("scheduler_heartbeat", lambda ctx: cognition_heartbeat(rt, ctx))
     rt.cognition.register_proactive_handler("minecraft_chat_bridge", lambda ctx: poll_minecraft_chat_tick(rt, ctx))
-    rt.cognition.register_proactive_handler("work_plan_discovery", lambda ctx: discover_work_plans(rt, ctx))
-    rt.cognition.register_proactive_handler("predictive_synthesis", lambda ctx: predictive_synthesis_tick(rt, ctx))
-    rt.cognition.register_proactive_handler("autonomous_initiative", rt.initiative.evaluate_tick)
+    rt.cognition.register_proactive_handler("companion", lambda ctx: companion_tick(rt, ctx))
     rt.hub = SessionEventHub(save_tool_receipt=rt.store.save_tool_receipt)
     rt.reliability = ReliabilityEngine(
         repeat_threshold=4,
@@ -291,7 +329,9 @@ def _init_autonomy_and_orchestration(rt: Any, *, portable_core: bool) -> None:
     rt.nudges = LearningNudgeTracker()
     rt.dossiers = GoalDossierStore(rt.state_dir)
     rt.mailbox = DurableMailbox(rt.state_dir)
-    rt.bot_roster = BotRoster(rt.state_dir)
+    # The desktop already presents Jaeger through the owner's identity. Only
+    # add specialists by choice. Headless deployments retain their starter team.
+    rt.bot_roster = BotRoster(rt.state_dir, seed_specialists=rt.static_ui_dir is None)
     rt.routines = RoutineStore(rt.state_dir)
     rt.follow_ups = FollowUpStore(rt.state_dir)
     rt.bot_exchanges = BotExchangeStore(rt.state_dir)
@@ -357,9 +397,11 @@ def _init_tools_models_and_coordinator(
         rt.state_dir / "permission_rules_glob.json",
         rt.workspace / ".jaeger" / "permissions.json",
     )
+    rt.permission_rules = OwnerPermissionAllowlist(rt.state_dir)
     rt.policy = PolicyEngine(
         read_allowed_roots=safe_read_roots,
         rules=glob_rules,
+        extra_inspectors=(GatewayApprovalInspector(rt.permission_rules, glob_rules),),
         global_stop_fn=lambda: bool(rt.governor.snapshot().get("estop_active")),
         embodiment_enabled=True,
     )
@@ -382,7 +424,6 @@ def _init_tools_models_and_coordinator(
     rt._approval_waiters = {}
     rt._approval_proposals = {}
     rt._last_ui_approval_poll_at = 0.0
-    rt.permission_rules = OwnerPermissionAllowlist(rt.state_dir)
     rt.tools = ToolRegistry(
         workspace=rt.workspace,
         policy=rt.policy,
@@ -436,6 +477,7 @@ def _init_tools_models_and_coordinator(
         store=rt.store,
         hub=rt.hub,
         executor=rt._execute_turn,
+        worker_count=rt.subagents.active_count,
     )
     rt.soak = SoakMonitor(rt.state_dir)
     rt.store.reconcile_claimed_jobs(completion_checker=rt._verify_workspace_completion)

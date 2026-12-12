@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 
 from jaeger_memory import export_memory_markdown, sync_memory_markdown
 from jaeger_skills import WorkspaceSkillStore, scan_skill_cached
+from jaeger_skills.workspace import SkillStoreError, legacy_auto_capture
 
 
 def list_memory_facts(rt: Any, *, subject: str | None = None, query: str = "", limit: int = 50) -> dict[str, Any]:
@@ -95,19 +97,21 @@ def evolve_auto_skill(rt: Any, name: str, markdown: str) -> Any:
     return WorkspaceSkillStore(rt.state_dir).evolve(name=name, markdown=markdown)
 
 
-def load_unified_skill(rt: Any, *, name: str) -> str:
-    for root in (rt.state_dir, rt.workspace):
+def load_unified_skill(rt: Any, *, name: str, workspace: Path | None = None) -> str:
+    for root in (rt.state_dir, workspace or rt.workspace):
         try:
-            return WorkspaceSkillStore(root).load(name=name)
+            text = WorkspaceSkillStore(root).load(name=name)
+            if not legacy_auto_capture(text):
+                return text
         except Exception:  # noqa: BLE001
             continue
     raise FileNotFoundError(f"Skill not found in state or workspace stores: {name}")
 
 
-def search_unified_skills(rt: Any, *, query: str, limit: int = 5) -> dict[str, Any]:
+def search_unified_skills(rt: Any, *, query: str, limit: int = 5, workspace: Path | None = None) -> dict[str, Any]:
     seen: set[str] = set()
     ws_hits: list[dict[str, Any]] = []
-    for source_label, root in (("state", rt.state_dir), ("workspace", rt.workspace)):
+    for source_label, root in (("state", rt.state_dir), ("workspace", workspace or rt.workspace)):
         try:
             for s in WorkspaceSkillStore(root).search(query=query, limit=limit):
                 if s.name in seen:
@@ -143,6 +147,14 @@ def discover_skills(rt: Any) -> list[dict[str, Any]]:
         if not root.is_dir():
             continue
         for md in sorted(root.rglob("SKILL.md"))[:100]:
+            if md.parent.name.startswith("auto-"):
+                try:
+                    text = WorkspaceSkillStore(root.parent).load(name=md.parent.name)
+                except (ValueError, OSError, SkillStoreError) as exc:
+                    logging.getLogger(__name__).debug("Omitting unreadable generated skill (%s)", type(exc).__name__)
+                    continue
+                if legacy_auto_capture(text):
+                    continue
             try:
                 st = md.stat()
                 sig_parts.append((str(md), st.st_mtime, st.st_size))

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Mapping
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -184,4 +185,59 @@ def _coerce_boolean(value: str) -> Any:
     return value
 
 
-__all__ = ["COMMON_PARAM_ALIASES", "coerce_args"]
+_META_WRAPPER_KEYS = frozenset({"name", "tool", "tool_name", "function", "arguments", "args", "params", "parameters", "input"})
+
+
+def extract_tool_call(raw: Mapping[str, Any]) -> tuple[str, dict[str, Any], str | None]:
+    """Normalize flat, aliased, or double-wrapped `tool_call` payloads."""
+    cur: Mapping[str, Any] = raw
+    # Unwrap double-nested `{"arguments": {"name": "...", "arguments": {...}}}` (common model drift)
+    for _ in range(2):
+        has_name = bool(str(cur.get("name") or cur.get("tool") or cur.get("tool_name") or cur.get("function") or "").strip())
+        if has_name:
+            break
+        nested = None
+        for k in ("arguments", "args", "params", "parameters", "input"):
+            if k in cur and cur[k] is not None:
+                nested = cur[k]
+                break
+        if isinstance(nested, str):
+            try:
+                nested = json.loads(nested)
+            except ValueError:
+                break
+        if isinstance(nested, Mapping):
+            cur = nested
+        else:
+            break
+
+    target_name = str(
+        cur.get("name") or cur.get("tool") or cur.get("tool_name") or cur.get("function") or ""
+    ).strip()
+    if not target_name:
+        return (
+            "",
+            {},
+            'Missing required "name". Expected: {"name": "<exact_tool_name>", "arguments": {...}}. Use tool_search to find exact names.',
+        )
+
+    inner_args: Any = None
+    for k in ("arguments", "args", "params", "parameters", "input"):
+        if k in cur and cur[k] is not None:
+            inner_args = cur[k]
+            break
+    if isinstance(inner_args, str):
+        try:
+            inner_args = json.loads(inner_args)
+        except ValueError as exc:
+            return target_name, {}, f"Invalid JSON arguments for {target_name}: {exc}"
+    if inner_args is None:
+        # Forward flat extra keys passed alongside `name` as the target's arguments
+        extra = {k: v for k, v in cur.items() if k not in _META_WRAPPER_KEYS}
+        inner_args = extra
+    if not isinstance(inner_args, Mapping):
+        return target_name, {}, f"arguments for {target_name} must be a JSON object"
+    return target_name, dict(inner_args), None
+
+
+__all__ = ["COMMON_PARAM_ALIASES", "coerce_args", "extract_tool_call"]

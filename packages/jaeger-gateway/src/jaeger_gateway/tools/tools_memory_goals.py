@@ -84,7 +84,7 @@ def register_memory_goals_tools(runtime: Any, reg: ToolRegFn) -> None:
     )
     reg(
         "session_search",
-        "Full-text search (FTS5) across past chat transcripts.",
+        "Search earlier messages in the active chat. The owner can browse other chats in history.",
         {
             "type": "object",
             "properties": {
@@ -175,7 +175,7 @@ def register_memory_goals_tools(runtime: Any, reg: ToolRegFn) -> None:
         {
             "type": "object",
             "properties": {
-                "session_id": {"type": "string", "description": "Session ID to reset (defaults to main Jaeger Chat)"},
+                "session_id": {"type": "string", "description": "Optional current chat ID"},
                 "reason": {"type": "string", "default": "owner_requested"},
             },
         },

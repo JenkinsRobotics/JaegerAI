@@ -1,34 +1,19 @@
+import { approvalConfig } from './workbench-approvals'
+import { savePreferences } from './workbench-preferences'
 import { type Fields, type GatewayApi, jsonResponse, stringField, unsupported, WorkbenchRequestError } from './workbench-backend'
 import type { WorkbenchChat } from './workbench-chat'
+import { workspaceRequest } from './workbench-workspace'
+import { routineRequest, routineRpc } from './workbench-routines'
 import type { ExtensionState } from './jaeger-gateway-contract.generated'
-import { modelOptions, modelProvider } from './workbench-models'
-import { defaultProfile, messageRows, sessionRow } from './workbench-sessions'
+import { guardLeadModel, modelOptions, modelProvider } from './workbench-models'
+import { recentActivity } from './workbench-diagnostics'
+import { workbenchSetup } from './workbench-setup'
+import { historyRequest } from './workbench-history'
+import { defaultProfile } from './workbench-sessions'
 
 type Health = { ok: boolean; version?: string; workspace?: string; pid?: number; model?: string }
 type Identity = { ai_name?: string; personality?: string; mission?: string }
 type Bot = { bot_id: string; name: string; model_override?: string; enabled?: boolean }
-type Routine = { job_id: string; prompt: string; status: string; due_at: number }
-const jobsPath = '/v1/sessions/sess_jaeger_chat/jobs'
-const settingsKey = 'jaeger.workbench.ui-preferences'
-
-const pathId = (part: string) => encodeURIComponent(decodeURIComponent(part))
-
-function savePreferences(method: string, body: Fields) {
-  const current = JSON.parse(localStorage.getItem(settingsKey) || '{"revision":0,"values":{}}') as {
-    revision: number; values: Record<string, string | null>
-  }
-  if (method !== 'GET') {
-    const values = (body.values ?? body.patch ?? {}) as Fields
-    for (const [key, value] of Object.entries(values)) {
-      if (key.length <= 160 && !['__proto__', 'prototype', 'constructor'].includes(key) && (typeof value === 'string' || value === null)) {
-        current.values[key] = value
-      }
-    }
-    current.revision += 1
-    localStorage.setItem(settingsKey, JSON.stringify(current))
-  }
-  return { exists: true, ...current, generation: 'jaeger-browser' }
-}
 
 export class WorkbenchHttp {
   constructor(private readonly api: GatewayApi, private readonly chat: WorkbenchChat) {}
@@ -43,12 +28,13 @@ export class WorkbenchHttp {
     const profiles = [{
       name: defaultProfile, display_name: identity.identity.ai_name || 'Jaeger', is_default: true,
       model: health.model || '', path: health.workspace || '', provider: modelProvider(health.model || ''),
-      has_env: true, skill_count: 0, approval_mode: 'smart', reasoning_effort: '',
+      has_env: true, skill_count: 0, reasoning_effort: '',
       soul: [identity.identity.personality, identity.identity.mission].filter(Boolean).join('\n\n')
     }]
     for (const bot of bots.bots ?? []) {
       profiles.push({ ...profiles[0], name: bot.bot_id, display_name: bot.name, is_default: false,
-        model: bot.model_override || profiles[0].model, soul: '' })
+        model: bot.model_override || profiles[0].model,
+        provider: bot.model_override ? modelProvider(bot.model_override) : profiles[0].provider, soul: '' })
     }
     return profiles
   }
@@ -63,35 +49,19 @@ export class WorkbenchHttp {
     }))
   }
 
-  private async jobs(method: string, body: Fields) {
-    if (method === 'POST') {
-      const prompt = stringField(body.prompt ?? body.message)
-      const dueAt = body.due_at ?? body.next_run_at ?? body.run_at
-      const due = typeof dueAt === 'string' ? Date.parse(dueAt) / 1000 : dueAt
-      if (!prompt || typeof due !== 'number' || !Number.isFinite(due)) {
-        throw new WorkbenchRequestError('Choose a prompt and a scheduled run time.', 400)
-      }
-      return this.api(jobsPath, 'POST', { prompt, due_at: due })
-    }
-    if (method !== 'GET') return unsupported('Editing this routine')
-    const { jobs } = await this.api<{ jobs: Routine[] }>(jobsPath)
-    return { jobs: jobs.map(job => ({ ...job, id: job.job_id, name: job.prompt, enabled: job.status === 'pending',
-      next_run_at: new Date(job.due_at * 1000).toISOString() })) }
-  }
-
   async rpc(method: string, params: Fields): Promise<unknown> {
     switch (method) {
       case 'config.get': {
+        if (params.key === 'approvals.mode') return approvalConfig(this.api, params)
         const routing = await this.api<{ routing: { primary?: string; reasoning_effort?: string } }>('/v1/models/routing')
         return { key: params.key, value: params.key === 'model' ? routing.routing.primary : params.key === 'reasoning' ? routing.routing.reasoning_effort : null }
       }
       case 'setup.status':
-      case 'setup.runtime_check': {
-        const health = await this.health()
-        return { ok: health.ok, ready: health.ok, provider_configured: Boolean(health.model), model: health.model,
-          inference_provider: modelProvider(health.model || ''), other_providers: true }
-      }
-      case 'onboarding.state': return { needed: false, completed: true, status: 'done' }
+      case 'setup.runtime_check':
+      case 'setup.models':
+      case 'setup.verify_model':
+      case 'onboarding.set_run':
+      case 'onboarding.state': return workbenchSetup(this.api, method, params)
       case 'billing.state':
       case 'subscription.state': return { logged_in: false, available: false }
       case 'free_tier.status': return { available: false, enabled: false, notice_pending: false }
@@ -101,7 +71,7 @@ export class WorkbenchHttp {
       case 'connectors.catalog':
       case 'connectors.list': return { connectors: [], available: false }
       case 'connectors.accounts': return { accounts: [] }
-      case 'cron.manage': return this.jobs(params.action === 'list' ? 'GET' : params.action === 'create' ? 'POST' : 'PATCH', params)
+      case 'cron.manage': return routineRpc(this.api, params)
       case 'plugins.catalog.lookup': return { plugins: await this.catalog() }
       case 'plugins.manage': {
         if (params.action !== 'list') return unsupported('Installing or changing agent plug-ins')
@@ -126,6 +96,18 @@ export class WorkbenchHttp {
     const path = url.pathname
     const method = request.method
     const read = method === 'GET'
+    if (method === 'POST' && (path === '/api/chat/file-upload' || path === '/api/chat/image-upload')) {
+      try {
+        return jsonResponse(await this.chat.uploads.upload(request, path === '/api/chat/image-upload'))
+      } catch (error) {
+        if (!(error instanceof WorkbenchRequestError)) throw error
+        return jsonResponse({ error: error.message, detail: error.message }, error.status)
+      }
+    }
+    if (read && path === '/api/fs/read-data-url') {
+      const preview = this.chat.uploads.preview(url.searchParams.get('path') || '')
+      if (preview) return jsonResponse(preview)
+    }
     const body = read || !request.body ? {} : await request.json().catch(() => ({})) as Fields
     const payload = await this.route(path, url.searchParams, method, body)
     return jsonResponse(payload)
@@ -137,15 +119,37 @@ export class WorkbenchHttp {
     if (['/api/webapp/socket-ticket', '/api/webapp/window-ticket'].includes(path) && method === 'POST') {
       return { ticket: 'same-origin-gateway' }
     }
+    if (path === '/api/logs' && read) return recentActivity(this.api, query)
     if (path === '/api/health' && read) return this.health()
     if (path === '/api/status' && read) {
-      const health = await this.health()
+      const [health, { bots }] = await Promise.all([this.health(), this.api<{ bots: Bot[] }>('/v1/bots')])
       return { ...health, gateway_pid: health.pid, gateway_running: health.ok, gateway_state: health.ok ? 'running' : 'stopped',
-        gateway_health_url: `${location.origin}/health`, fs_rename: false, real_browser_profile: false, gateway_shared_with: [defaultProfile] }
+        gateway_health_url: `${location.origin}/health`, fs_rename: false, real_browser_profile: false,
+        gateway_shared_with: (bots ?? []).filter(bot => bot.enabled !== false).map(bot => bot.bot_id) }
     }
     if (path === '/api/auth/me' && read) {
       await this.api('/v1/identity')
       return { authenticated: true }
+    }
+    if (path === '/api/desktop-plugins/root' && read) return { root: null }
+    if (path === '/api/tools/terminal/backends' && read) return this.api('/v1/workspace/terminal/backends')
+    if (path === '/api/tools/toolsets' && read) {
+      if ((query.get('profile') || defaultProfile) !== defaultProfile) return []
+      const { tools } = await this.api<{ tools: { name: string; source?: string }[] }>('/v1/tools')
+      const groups = new Map<string, string[]>()
+      for (const tool of tools) {
+        const source = tool.source || 'jaeger'
+        const names = groups.get(source) || []
+        names.push(tool.name)
+        groups.set(source, names)
+      }
+      return Array.from(groups, ([name, tools]) => ({
+        name, label: name, tools, description: 'Available through the Gateway', configured: true, enabled: true
+      }))
+    }
+    if (path === '/api/gateway-connections/last-used' && method === 'POST') {
+      if (body.id !== 'local') return unsupported('Switching remote gateways')
+      return { registry: await this.route('/api/gateway-connections', query, 'GET', {}) }
     }
     if (path === '/api/gateway-connections' && read) return {
       primary: 'local', lastUsed: 'local', launchMode: 'local',
@@ -163,21 +167,10 @@ export class WorkbenchHttp {
         return { ok: true, name: botId }
       }
     }
-    if (path === '/api/profiles/active' && read) return { active: defaultProfile, profile: defaultProfile }
-    if (path === '/api/profiles/sessions/sidebar' && read) {
-      const profile = query.get('recents_profile')
-      const sessions = !profile || ['all', defaultProfile].includes(profile) ? await this.chat.list() : []
-      const excluded = new Set(query.get('recents_exclude')?.split(','))
-      const recents = sessions.filter(item => !excluded.has(item.source))
-      const limit = Math.min(300, Math.max(1, Number(query.get('recents_limit')) || 100))
-      return { recents: { sessions: recents.slice(0, limit), total: recents.length, limit, offset: 0,
-        profile_totals: { default: recents.length } },
-        cron: { sessions: [], total: 0 }, messaging: { sessions: [], total: 0 } }
-    }
-    if (['/api/profiles/sessions', '/api/sessions'].includes(path) && read) {
-      const profile = query.get('profile')
-      const sessions = !profile || ['all', defaultProfile].includes(profile) ? await this.chat.list(query.get('include_archived') === 'true') : []
-      return { sessions, total: sessions.length, limit: 300, offset: 0, profile_totals: { default: sessions.length } }
+    if (path === '/api/profiles/active' && read) return { active: defaultProfile, current: defaultProfile, profile: defaultProfile }
+    if (path.startsWith('/api/sessions') || path.startsWith('/api/profiles/sessions')) {
+      const history = await historyRequest(this.chat, path, query, method, body)
+      if (history !== undefined) return history
     }
     if (path === '/api/profiles/sessions/pull-requests' && read) return { pull_requests: {} }
     if (path === '/api/sessions/owner-backfill' && method === 'POST') return { ok: true, stamped: 0 }
@@ -187,20 +180,15 @@ export class WorkbenchHttp {
       if (!profile) throw new WorkbenchRequestError('Agent not found.', 404)
       return profileRoute[2] ? { content: profile.soul, soul: profile.soul } : { ...profile, profile }
     }
-    const session = path.match(/^\/api\/sessions\/([^/]+)(\/messages)?$/)
-    if (session && read) {
-      const snapshot = await this.chat.snapshot(decodeURIComponent(session[1]))
-      const messages = messageRows(snapshot.messages)
-      return session[2] ? { session_id: snapshot.handle.session_id, messages, total: messages.length, has_more: false }
-        : sessionRow(snapshot.handle, snapshot)
+    if ((path === '/api/model/options' || path === '/api/model/info') && read) {
+      const options = await modelOptions(this.api, null, query.get('profile'))
+      return path === '/api/model/options' ? options : { model: options.model, provider: options.provider }
     }
-    if (session && method === 'DELETE' && !session[2]) return this.api(`/v1/sessions/${pathId(session[1])}`, 'DELETE')
-    if (path === '/api/model/options' && read) return modelOptions(this.api)
-    if (path === '/api/model/info' && read) {
-      const { model, provider } = await modelOptions(this.api)
-      return { model, provider }
+    if (path === '/api/model/set' && method === 'POST') {
+      guardLeadModel(query.get('profile'), body.profile, body.agent_id)
+      if (body.scope && body.scope !== 'main') return unsupported('Changing this model assignment')
+      return this.api('/v1/models/select', 'POST', { model: body.model })
     }
-    if (path === '/api/model/set' && method === 'POST') return this.api('/v1/models/select', 'POST', { model: body.model })
     if (path === '/api/config' && read) {
       const { routing } = await this.api<{ routing: Fields }>('/v1/models/routing')
       return { model: { default: routing.primary, provider: modelProvider(stringField(routing.primary) || '') },
@@ -210,16 +198,12 @@ export class WorkbenchHttp {
     if (path === '/api/config/schema' && read) return { category_order: [], fields: {} }
     if (path === '/api/config/issues' && read) return { issues: [] }
     if (path === '/api/env' && read) return {}
-    if (path === '/api/fs/default-cwd' && read) return { cwd: (await this.health()).workspace || '' }
     if (path === '/api/mcp/servers' && read) return this.api('/v1/mcp/servers')
     if (path === '/api/mcp/servers' && method === 'POST') return this.api('/v1/mcp/servers', 'POST', body)
     if (path === '/api/skills' && read) return this.api('/v1/skills')
     if (path === '/api/catalog/plugins.json' && read) return this.catalog()
     if (path === '/api/catalog/skills.json' && read) return []
-    if (path === '/api/cron/jobs') {
-      const result = await this.jobs(method, body)
-      return read ? (result as { jobs: unknown[] }).jobs : result
-    }
+    if (path.startsWith('/api/cron/')) return routineRequest(this.api, this.chat, path, query, method, body)
     if (path === '/api/messaging/platforms' && read) {
       const data = await this.api<{ channels?: { configured_adapters?: string[] } }>('/v1/channels/status')
       const platforms = (data.channels?.configured_adapters ?? []).filter(id => id !== 'local_log')
@@ -229,10 +213,9 @@ export class WorkbenchHttp {
     if (path === '/api/providers/oauth' && read) return { providers: [] }
     if (path.startsWith('/api/providers/oauth/')) return unsupported('Jaeger account sign-in and payments')
     if (path === '/api/audio/voice-live/status' && read) return { active: false, available: false }
-    if (path === '/api/git/status' && read) return null
-    if (path === '/api/git/github-pr' && read) return { pr: null }
-    if (['/api/git/branches', '/api/git/base-branches'].includes(path) && read) return { branches: [] }
-    if (path === '/api/git/worktrees' && read) return { worktrees: [] }
-    return unsupported(path.startsWith('/api/git/') ? 'Git review' : path.startsWith('/api/fs/') ? 'Workspace browsing' : path)
+    if (path === '/api/chat/workspaces' || path.startsWith('/api/git/') || path.startsWith('/api/fs/')) {
+      return workspaceRequest(this.api, path, query, method)
+    }
+    return unsupported(path)
   }
 }

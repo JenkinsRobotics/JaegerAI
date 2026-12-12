@@ -56,6 +56,7 @@ import { COMPOSER_AREAS } from './contrib'
 import { ComposerDirectiveActions } from './directive-actions'
 import { COMPOSER_DROP_ACTIVE_CLASS, COMPOSER_DROP_FADE_CLASS } from './drop-affordance'
 import { escapeHaltsTurn } from './escape-halts-turn'
+import { forgetDraftCaret, resumeDraftCaret, saveDraftCaret } from './draft-caret'
 import { markActiveComposer } from './focus'
 import { HelpHint } from './help-hint'
 import { useAtCompletions } from './hooks/use-at-completions'
@@ -1332,12 +1333,12 @@ export function ChatBar({
     voiceConversationActive
   })
 
-  const input = (
+  const input = (messageLabel: string) => (
     <div className="relative w-full">
       <div
         aria-disabled={inputDisabled ? true : undefined}
-        aria-label={t.composer.messageHermes}
-        aria-placeholder={t.composer.messageHermes}
+        aria-label={messageLabel}
+        aria-placeholder={messageLabel}
         {...composerTextEntryProps(touchPointer)}
         {...tapFocus}
         className={cn(
@@ -1355,15 +1356,20 @@ export function ChatBar({
         dir={textDirection}
         onBeforeInput={handleEditorBeforeInput}
         {...blurCompositionHandlers}
+        onBlurCapture={event => saveDraftCaret(event.currentTarget, activeQueueSessionKey)}
         onCut={handleCut}
         onDragOver={handleInputDragOver}
         onDrop={handleInputDrop}
-        onFocus={() => markActiveComposer(scope.target)}
+        onFocus={event => {
+          markActiveComposer(scope.target)
+          resumeDraftCaret(event.currentTarget, activeQueueSessionKey)
+        }}
         onInput={handleEditorInput}
         onKeyDown={handleEditorKeyDown}
         onKeyUp={handleEditorKeyUp}
         onMouseUp={refreshTrigger}
         onPaste={handlePaste}
+        onPointerDownCapture={event => forgetDraftCaret(event.currentTarget)}
         ref={editorRef}
         role="textbox"
         suppressContentEditableWarning

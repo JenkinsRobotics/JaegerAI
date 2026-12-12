@@ -10,11 +10,15 @@ enforcing:
 
 from __future__ import annotations
 
+import codecs
+import contextlib
 import errno
+import logging
 import os
 import select
 import signal
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -31,6 +35,8 @@ except ImportError:  # pty is Unix-only; importing the portable Gateway must sti
 
 __all__ = ["PtySessionError", "PtySessionManager"]
 
+_log = logging.getLogger(__name__)
+
 
 class PtySessionError(RuntimeError):
     """Raised on invalid PTY operations, capacity exhaustion, or unknown session IDs."""
@@ -43,6 +49,7 @@ class _PtyRecord:
     cwd: Path
     proc: subprocess.Popen[bytes]
     master_fd: int
+    owner: object | None = None
     created_at: float = field(default_factory=time.time)
     last_activity: float = field(default_factory=time.time)
     buffer: str = ""
@@ -71,12 +78,17 @@ class PtySessionManager:
         self._max_buffer_chars = max(4096, int(max_buffer_chars))
         self._lock = threading.RLock()
         self._sessions: dict[str, _PtyRecord] = {}
+        self._closed = False
 
     def _resolve_cwd(self, cwd: str | None) -> Path:
         if not cwd or not str(cwd).strip():
             return self._workspace
         raw = Path(str(cwd)).expanduser()
         target = raw.resolve() if raw.is_absolute() else (self._workspace / raw).resolve()
+        if getattr(self._sandbox, "workspace_only", False):
+            if not target.is_relative_to(self._workspace) or not target.is_dir():
+                raise PtySessionError("Choose a folder in this workspace.")
+            return target
         home_jaeger = (Path.home() / ".jaeger").resolve()
         safe_roots = (
             self._workspace,
@@ -103,7 +115,8 @@ class PtySessionManager:
 
     def _drain_loop(self, rec: _PtyRecord) -> None:
         fd = rec.master_fd
-        while True:
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        while not rec.closed:
             try:
                 rlist, _, _ = select.select([fd], [], [], 0.15)
             except (OSError, ValueError):
@@ -126,7 +139,7 @@ class PtySessionManager:
                 break
             if not chunk:
                 break
-            text = chunk.decode("utf-8", errors="replace")
+            text = decoder.decode(chunk)
             with rec.lock:
                 rec.buffer += text
                 if len(rec.buffer) > self._max_buffer_chars:
@@ -142,33 +155,35 @@ class PtySessionManager:
             try:
                 os.killpg(rec.proc.pid, signal.SIGTERM)
             except OSError:
-                try:
+                with contextlib.suppress(ProcessLookupError):
                     rec.proc.terminate()
-                except OSError:
-                    pass
             try:
                 rec.proc.wait(timeout=1.5)
             except subprocess.TimeoutExpired:
                 try:
                     os.killpg(rec.proc.pid, signal.SIGKILL)
                 except OSError:
-                    try:
+                    with contextlib.suppress(ProcessLookupError):
                         rec.proc.kill()
-                    except OSError:
-                        pass
                 try:
                     rec.proc.wait(timeout=1.0)
                 except subprocess.TimeoutExpired:
-                    pass
-        try:
-            os.close(rec.master_fd)
-        except OSError:
-            pass
+                    _log.warning("Timed out waiting for terminal process teardown", exc_info=True)
+        if rec.owner is not None:
+            # An interactive shell may have exited with jobs still in its own group.
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(rec.proc.pid, signal.SIGKILL)
         if rec.reader_thread is not None and rec.reader_thread.is_alive():
             rec.reader_thread.join(timeout=1.0)
+        with contextlib.suppress(OSError):
+            os.close(rec.master_fd)
 
     def _snapshot(self, rec: _PtyRecord, *, unread_only: bool = True, tail_chars: int = 8000) -> dict[str, Any]:
         rc = rec.proc.poll()
+        if rec.owner is not None:
+            tail_chars = self._max_buffer_chars
+            if rc is not None and rec.reader_thread:
+                rec.reader_thread.join(timeout=0.25)
         with rec.lock:
             if unread_only:
                 out = rec.buffer[rec.read_cursor :]
@@ -190,6 +205,8 @@ class PtySessionManager:
         cwd: str | None = None,
         initial_wait_s: float = 0.25,
         allow_network: bool = False,
+        owner: object | None = None,
+        cwd_fd: int | None = None,
     ) -> dict[str, Any]:
         if pty is None:
             raise PtySessionError("Interactive terminals are not supported on this host.")
@@ -198,31 +215,64 @@ class PtySessionManager:
             raise PtySessionError("command is required")
         work_dir = self._resolve_cwd(cwd)
         with self._lock:
+            if self._closed:
+                raise PtySessionError("This terminal has closed.")
             self._reap_idle_locked()
             active = [r for r in self._sessions.values() if r.proc.poll() is None]
             if len(active) >= self._max_sessions:
                 raise PtySessionError(
                     f"Maximum active PTY sessions ({self._max_sessions}) reached; stop an existing session first."
                 )
+            rec = self._spawn(cmd, work_dir, allow_network, owner, cwd_fd)
+            self._sessions[rec.pty_id] = rec
 
+        wait_s = max(0.0, min(float(initial_wait_s), 5.0))
+        if wait_s > 0:
+            time.sleep(wait_s)
+        return self._snapshot(rec, unread_only=True)
+
+    def _spawn(
+        self, cmd: str, work_dir: Path, allow_network: bool, owner: object | None, cwd_fd: int | None,
+    ) -> _PtyRecord:
         argv: list[str] = ["/bin/sh", "-c", cmd]
+        env = {k: v for k, v in os.environ.items() if k not in ("PYTHONHOME", "__PYVENV_LAUNCHER__")}
+        private = getattr(self._sandbox, "workspace_only", False)
+        if private:
+            from .registry import workspace_shell_env
+
+            env = workspace_shell_env(self._workspace)
+        pass_fds: tuple[int, ...] = ()
+        if owner is not None:
+            if cwd_fd is None or not work_dir.is_relative_to(self._workspace) or not os.path.samefile(work_dir, cwd_fd):
+                raise PtySessionError("Choose a folder in the configured workspace.")
+            # Change into the pinned descriptor after exec, without preexec_fn in
+            # the threaded Gateway. Never source profile files or export server credentials.
+            launcher = Path(__file__).with_name("_pty_shell.py")
+            argv = [sys.executable, "-I", "-S", str(launcher), str(cwd_fd)]
+            pass_fds = (cwd_fd,)
+            env = {
+                "PATH": os.defpath + ":/opt/homebrew/bin:/usr/local/bin",
+                "HOME": "/var/empty",
+                "HISTFILE": os.devnull,
+                "TERM": "xterm-256color",
+                "PS1": "$ ",
+                "LC_CTYPE": "en_US.UTF-8",
+            }
         if self._sandbox is not None:
             profile = SandboxProfile(workspace=self._workspace, allow_network=bool(allow_network))
             spec = self._sandbox.prepare(argv, profile)
             argv = list(spec.argv)
 
         master_fd, slave_fd = pty.openpty()
-        env = {
-            k: v
-            for k, v in os.environ.items()
-            if k not in ("PYTHONHOME", "__PYVENV_LAUNCHER__")
-        }
         env.setdefault("TERM", "xterm-256color")
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         try:
+            if owner is not None or private:
+                os.set_blocking(master_fd, False)
             proc = subprocess.Popen(
                 argv,
-                cwd=str(work_dir),
+                cwd=os.sep if owner is not None else str(work_dir),
+                pass_fds=pass_fds,
                 stdin=slave_fd,
                 stdout=slave_fd,
                 stderr=slave_fd,
@@ -232,26 +282,33 @@ class PtySessionManager:
             )
         except Exception:
             os.close(master_fd)
-            os.close(slave_fd)
             raise
         finally:
-            try:
-                os.close(slave_fd)
-            except OSError:
-                pass
+            os.close(slave_fd)
 
         pty_id = f"pty_{uuid.uuid4().hex[:8]}"
-        rec = _PtyRecord(pty_id=pty_id, command=cmd[:240], cwd=work_dir, proc=proc, master_fd=master_fd)
+        rec = _PtyRecord(pty_id=pty_id, command=cmd[:240], cwd=work_dir, proc=proc, master_fd=master_fd, owner=owner)
         t = threading.Thread(target=self._drain_loop, args=(rec,), name=f"jaeger-{pty_id}", daemon=True)
         rec.reader_thread = t
         t.start()
-        with self._lock:
-            self._sessions[pty_id] = rec
+        return rec
 
-        wait_s = max(0.0, min(float(initial_wait_s), 5.0))
-        if wait_s > 0:
-            time.sleep(wait_s)
-        return self._snapshot(rec, unread_only=True)
+    def _record(self, pty_id: str, owner: object | None) -> _PtyRecord:
+        with self._lock:
+            rec = self._sessions.get(pty_id)
+            if rec is None or rec.owner is not owner:
+                raise PtySessionError(f"Unknown PTY session: {pty_id!r}")
+            return rec
+
+    def resize(self, pty_id: str, cols: int, rows: int, *, owner: object | None = None) -> None:
+        """Resize the kernel PTY, retaining the same capability as input and output."""
+        import termios
+
+        if not (2 <= cols <= 500 and 2 <= rows <= 500):
+            raise PtySessionError("Terminal dimensions must be between 2 and 500.")
+        with self._lock:
+            rec = self._record(pty_id, owner)
+            termios.tcsetwinsize(rec.master_fd, (rows, cols))
 
     def send(
         self,
@@ -260,18 +317,29 @@ class PtySessionManager:
         *,
         enter: bool = True,
         wait_s: float = 0.25,
+        owner: object | None = None,
     ) -> dict[str, Any]:
-        with self._lock:
-            rec = self._sessions.get(pty_id)
-        if rec is None:
-            raise PtySessionError(f"Unknown PTY session: {pty_id!r}")
+        rec = self._record(pty_id, owner)
         if rec.proc.poll() is not None:
             return self._snapshot(rec, unread_only=True)
         payload = str(data or "")
         if enter and not payload.endswith(("\n", "\r")):
             payload += "\n"
         try:
-            os.write(rec.master_fd, payload.encode("utf-8"))
+            data = payload.encode("utf-8")
+            if owner is None and not getattr(self._sandbox, "workspace_only", False):
+                os.write(rec.master_fd, data)
+            else:
+                # A full terminal input queue must never stall owner revocation.
+                deadline = time.monotonic() + 0.5
+                while data:
+                    left = deadline - time.monotonic()
+                    if left <= 0 or not select.select([], [rec.master_fd], [], left)[1]:
+                        raise PtySessionError("Terminal input queue is full.")
+                    with self._lock:
+                        if self._sessions.get(pty_id) is not rec:
+                            raise PtySessionError("Terminal closed.")
+                        data = data[os.write(rec.master_fd, data):]
         except OSError as exc:
             raise PtySessionError(f"Failed writing to PTY {pty_id!r}: {exc}") from exc
         rec.last_activity = time.time()
@@ -287,11 +355,9 @@ class PtySessionManager:
         wait_s: float = 0.1,
         tail_chars: int = 8000,
         full_tail: bool = False,
+        owner: object | None = None,
     ) -> dict[str, Any]:
-        with self._lock:
-            rec = self._sessions.get(pty_id)
-        if rec is None:
-            raise PtySessionError(f"Unknown PTY session: {pty_id!r}")
+        rec = self._record(pty_id, owner)
         delay = max(0.0, min(float(wait_s), 5.0))
         if delay > 0 and rec.proc.poll() is None:
             time.sleep(delay)
@@ -303,6 +369,8 @@ class PtySessionManager:
             self._reap_idle_locked()
             items: list[dict[str, Any]] = []
             for rec in self._sessions.values():
+                if rec.owner is not None:
+                    continue
                 rc = rec.proc.poll()
                 items.append({
                     "pty_id": rec.pty_id,
@@ -314,13 +382,18 @@ class PtySessionManager:
                 })
             return items
 
-    def stop(self, pty_id: str) -> dict[str, Any]:
+    def stop(self, pty_id: str, *, owner: object | None = None) -> dict[str, Any]:
         with self._lock:
-            rec = self._sessions.pop(pty_id, None)
-        if rec is None:
-            raise PtySessionError(f"Unknown PTY session: {pty_id!r}")
+            rec = self._record(pty_id, owner)
+            del self._sessions[pty_id]
         self._terminate_record(rec)
         return self._snapshot(rec, unread_only=False)
+
+    def shutdown(self) -> None:
+        """Revoke starts before draining children when a private turn ends."""
+        with self._lock:
+            self._closed = True
+        self.close_all()
 
     def close_all(self) -> None:
         with self._lock:

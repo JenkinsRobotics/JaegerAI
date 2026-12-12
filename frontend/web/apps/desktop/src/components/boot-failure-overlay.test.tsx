@@ -100,7 +100,7 @@ describe('BootFailureOverlay', () => {
       </>
     )
 
-    const recoverySurface = screen.getByRole('dialog', { name: /Hermes couldn't start/i })
+    const recoverySurface = screen.getByRole('dialog', { name: /Jaeger couldn't start/i })
     const retry = screen.getByRole('button', { name: /retry/i })
     const backgroundAction = screen.getByText(/background action/i)
 
@@ -139,7 +139,7 @@ describe('BootFailureOverlay', () => {
 
     $desktopBoot.set({ ...$desktopBoot.get(), error: 'A different startup failure' })
     rerender(<BootFailureOverlay />)
-    expect(screen.getByRole('dialog', { name: /Hermes couldn't start/i })).toBeTruthy()
+    expect(screen.getByRole('dialog', { name: /Jaeger couldn't start/i })).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: /^close$/i }))
     expect(screen.queryByRole('dialog')).toBeNull()
@@ -149,14 +149,14 @@ describe('BootFailureOverlay', () => {
     $desktopBoot.set({ ...$desktopBoot.get(), error, running: false })
     rerender(<BootFailureOverlay />)
 
-    expect(screen.getByRole('dialog', { name: /Hermes couldn't start/i })).toBeTruthy()
+    expect(screen.getByRole('dialog', { name: /Jaeger couldn't start/i })).toBeTruthy()
   })
 
   it('dismisses on Escape and keeps the boot error latched', () => {
     render(<BootFailureOverlay />)
     const error = $desktopBoot.get().error
 
-    fireEvent.keyDown(screen.getByRole('dialog', { name: /Hermes couldn't start/i }), { key: 'Escape' })
+    fireEvent.keyDown(screen.getByRole('dialog', { name: /Jaeger couldn't start/i }), { key: 'Escape' })
 
     expect(screen.queryByRole('dialog')).toBeNull()
     expect($desktopBoot.get().error).toBe(error)
@@ -184,7 +184,7 @@ describe('BootFailureOverlay', () => {
     act(() => $desktopBoot.set({ ...$desktopBoot.get(), running: true }))
     act(() => $desktopBoot.set({ ...$desktopBoot.get(), error, running: false }))
 
-    expect(screen.getByRole('dialog', { name: /Hermes couldn't start/i })).toBeTruthy()
+    expect(screen.getByRole('dialog', { name: /Jaeger couldn't start/i })).toBeTruthy()
   })
 
   it('drops local-only Repair and Use-local-gateway on a local failure', () => {
@@ -449,8 +449,9 @@ describe('BootFailureOverlay', () => {
     }
   })
 
-  it('shows the Nous Cloud down recovery when the backend flags isCloudBackendDown', async () => {
-    const restore = stubDesktop(remoteToken)
+  it('shows remote recovery and an accurate setup link when the backend flags isCloudBackendDown', async () => {
+    const openExternal = vi.fn().mockResolvedValue(undefined)
+    const restore = stubDesktop(remoteToken, { openExternal })
     $desktopBoot.set({
       error: 'Nous Cloud agent ares-3009.agents.nousresearch.com is down (HTTP 503: server-side fault).',
       fakeMode: false,
@@ -468,11 +469,11 @@ describe('BootFailureOverlay', () => {
       render(<BootFailureOverlay />)
       // Cloud-specific title + actionable recovery instead of the generic
       // remote-failure copy.
-      expect(await screen.findByText(/Nous Cloud agent is down/i)).toBeTruthy()
-      // Portal and Discord are dedicated action buttons (localized labels
-      // can't drift the URLs, which live in code).
-      expect(screen.getByRole('button', { name: /check portal status/i })).toBeTruthy()
-      expect(screen.getByRole('button', { name: /get help on discord/i })).toBeTruthy()
+      expect(await screen.findByText(/Remote agent unavailable/i)).toBeTruthy()
+      // The setup link must accurately describe its destination.
+      fireEvent.click(screen.getByRole('button', { name: /open setup guide/i }))
+      await waitFor(() => expect(openExternal).toHaveBeenCalledWith('https://github.com/JenkinsRobotics/JaegerAI#readme'))
+      expect(screen.queryByRole('button', { name: /portal status|discord/i })).toBeNull()
       // Cloud-down is a remote failure: local-only Repair is dropped; the
       // actionable paths are Gateway settings + Use local gateway.
       expect(screen.queryByRole('button', { name: /repair/i })).toBeNull()
@@ -519,7 +520,7 @@ describe('BootFailureOverlay', () => {
 
       fireEvent.click(screen.getByRole('button', { name: /reinstall the app/i }))
       await waitFor(() =>
-        expect(openExternal).toHaveBeenCalledWith('https://hermes-agent.nousresearch.com/docs/user-guide/desktop')
+        expect(openExternal).toHaveBeenCalledWith('https://github.com/JenkinsRobotics/JaegerAI#readme')
       )
     } finally {
       restore()
@@ -660,7 +661,7 @@ describe('BootFailureOverlay', () => {
 
     try {
       render(<BootFailureOverlay />)
-      expect(await screen.findByRole('heading', { name: /Nous Cloud agent is down/i })).toBeTruthy()
+      expect(await screen.findByRole('heading', { name: /Remote agent unavailable/i })).toBeTruthy()
       expect(screen.getByRole('button', { name: /retry/i })).toBeTruthy()
       expect(screen.queryByRole('button', { name: /gateway settings/i })).toBeNull()
       expect(screen.queryByRole('button', { name: /use local gateway/i })).toBeNull()

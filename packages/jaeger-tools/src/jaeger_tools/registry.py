@@ -13,8 +13,13 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
+import threading
+from contextlib import suppress
+from contextvars import ContextVar
+from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
@@ -31,6 +36,7 @@ from jaeger_contracts import (
 )
 
 from .arg_coercion import coerce_args
+from .process_feedback import failed_process
 
 ToolHandler = Callable[[Mapping[str, Any]], ToolResult]
 ApprovalHandler = Callable[[ActionProposal, PolicyVerdict], bool]
@@ -60,6 +66,36 @@ class ToolSpec:
         return self._available_cache
 
 
+def workspace_shell_env(workspace: Path) -> dict[str, str]:
+    """Minimal environment for private project processes. Never copy provider secrets."""
+    return {
+        "PATH": (
+            "/opt/homebrew/bin:/usr/local/bin:/Applications/Xcode.app/Contents/Developer/usr/bin:"
+            "/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+            if sys.platform == "darwin" else "/usr/local/bin:/usr/bin:/bin"
+        ),
+        "HOME": str(workspace), "TMPDIR": str(workspace),
+        "LANG": "en_US.UTF-8", "PYTHONNOUSERSITE": "1", "PYTHONDONTWRITEBYTECODE": "1",
+    }
+
+
+def run_workspace_command(
+    argv: Sequence[str], *, cwd: Path, timeout: float, env: Mapping[str, str],
+) -> subprocess.CompletedProcess[str]:
+    """Keep one-shot private commands and their background jobs in a dedicated group."""
+    with subprocess.Popen(
+        argv, cwd=cwd, env=env, start_new_session=True, stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
+    ) as proc:
+        try:
+            stdout, stderr = proc.communicate(timeout=timeout)
+        finally:
+            # A redirected background job can still be alive after its parent exits.
+            with suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+        return subprocess.CompletedProcess(argv, proc.returncode, stdout, stderr)
+
+
 class ToolRegistry:
     """Composable ToolPort implementation with progressive search and authority gating."""
 
@@ -71,15 +107,21 @@ class ToolRegistry:
         sandbox: SandboxPort | None = None,
         autonomy_mode: AutonomyMode = AutonomyMode.WORKSPACE_SANDBOX,
         approval_handler: ApprovalHandler | None = None,
+        proposal_context: Mapping[str, Any] | None = None,
         name: str = "jaeger_tools",
+        allowed_tools: frozenset[str] | None = None,
     ) -> None:
         self._name = name
+        self._allowed_tools = allowed_tools
         self._workspace = workspace.expanduser().resolve()
         self._policy = policy
         self._sandbox = sandbox
         self._autonomy_mode = autonomy_mode
         self._approval_handler = approval_handler
+        self._proposal_context = dict(proposal_context or {})
         self._tools: dict[str, ToolSpec] = {}
+        self._catalog_lock = threading.Lock()
+        self._caller: ContextVar[tuple[str, str] | None] = ContextVar("registry_caller", default=None)
 
     def set_approval_handler(self, handler: ApprovalHandler | None) -> None:
         """Install an interactive blocking approval handler (hermes-agent approval_gateway_wait pattern)."""
@@ -90,7 +132,20 @@ class ToolRegistry:
         return self._name
 
     def register(self, spec: ToolSpec) -> None:
-        self._tools[spec.name] = spec
+        if self._allowed_tools is None or spec.name in self._allowed_tools:
+            # A live catalog refresh can race with session creation and discovery.
+            with self._catalog_lock:
+                self._tools = {**self._tools, spec.name: spec}
+
+    def unregister(self, spec: ToolSpec) -> bool:
+        """Withdraw this registration without deleting a replacement of the same name."""
+        with self._catalog_lock:
+            if self._tools.get(spec.name) is not spec:
+                return False
+            remaining = self._tools.copy()
+            del remaining[spec.name]
+            self._tools = remaining
+            return True
 
     def get_spec(self, tool_name: str) -> ToolSpec | None:
         return self._tools.get(tool_name)
@@ -139,7 +194,8 @@ class ToolRegistry:
         if spec is None or not spec.is_available():
             return ToolResult(tool_name=tool_name, ok=False, error=f"Unknown or unavailable tool: {tool_name!r}")
 
-        args = coerce_args(dict(arguments), dict(spec.schema) if isinstance(spec.schema, Mapping) else None)
+        # A caller may still hold nested lists while an owner reviews this proposal.
+        args = coerce_args(deepcopy(dict(arguments)), dict(spec.schema) if isinstance(spec.schema, Mapping) else None)
         schema = spec.schema if isinstance(spec.schema, Mapping) else {}
         required_keys = schema.get("required") if isinstance(schema.get("required"), Sequence) and not isinstance(schema.get("required"), (str, bytes)) else ()
         if required_keys and spec.name != "tool_call":
@@ -159,6 +215,8 @@ class ToolRegistry:
                 )
         wants_unsandboxed = spec.name == "shell" and bool(args.get("unsandboxed"))
         effective_sandboxed = self._sandbox is not None and not wants_unsandboxed
+        if wants_unsandboxed and getattr(self._sandbox, "workspace_only", False):
+            return ToolResult(tool_name, False, error="Offline shell requires the workspace sandbox.")
         if wants_unsandboxed and self._policy is None and self._autonomy_mode != AutonomyMode.FULL_ACCESS:
             return ToolResult(
                 tool_name=tool_name,
@@ -177,6 +235,7 @@ class ToolRegistry:
                 autonomy_mode=self._autonomy_mode,
                 tool_source=spec.source,
                 sandboxed=effective_sandboxed,
+                context=dict(self._proposal_context),
             )
             verdict = self._policy.evaluate(proposal)
             if verdict.decision == DecisionKind.REQUIRE_APPROVAL and self._approval_handler is not None:
@@ -207,35 +266,53 @@ class ToolRegistry:
             if verdict.decision == DecisionKind.MODIFY and verdict.authorized_arguments is not None:
                 args = dict(verdict.authorized_arguments)
 
+        token = self._caller.set((actor, session_id))
         try:
             return spec.handler(args)
         except Exception as exc:
             return ToolResult(tool_name=tool_name, ok=False, error=f"{type(exc).__name__}: {exc}")
+        finally:
+            self._caller.reset(token)
+
+    def execute_nested(self, name: str, arguments: Mapping[str, Any]) -> ToolResult:
+        """Dispatch deferred tools with the originating caller's authority and session grants."""
+        caller = self._caller.get()
+        if caller is None:
+            return ToolResult(name, False, error="Nested tool requires an active registry caller.")
+        actor, session_id = caller
+        return self.execute(name, arguments, actor=actor, session_id=session_id)
 
     def register_shell_tool(self, *, allow_network: bool = False, timeout_s: float = 30.0) -> None:
         """Register a Policy+Sandbox-gated shell tool."""
         def _run_shell(args: Mapping[str, Any]) -> ToolResult:
             cmd = str(args.get("command") or args.get("cmd") or "")
-            raw_cwd = str(args.get("cwd") or "").strip()
+            raw_cwd = args.get("cwd")
             unsandboxed = bool(args.get("unsandboxed"))
+            restricted = getattr(self._sandbox, "workspace_only", False)
+            if restricted and unsandboxed:
+                return ToolResult("shell", False, error="Offline shell requires the workspace sandbox.")
             run_cwd = self._workspace
-            if raw_cwd:
-                cand = Path(raw_cwd).expanduser()
-                cand = cand.resolve() if cand.is_absolute() else (self._workspace / cand).resolve()
-                if cand.is_dir() and (
-                    self._autonomy_mode == AutonomyMode.FULL_ACCESS
-                    or unsandboxed
-                    or cand == self._workspace
-                    or self._workspace in cand.parents
-                ):
-                    run_cwd = cand
+            if raw_cwd is not None and raw_cwd != "":
+                # A fallback or whitespace normalization can send a write to a different checkout.
+                if not isinstance(raw_cwd, str):
+                    return ToolResult("shell", False, error="Working directory must be a path. Command did not run.")
+                try:
+                    cand = (self._workspace / Path(raw_cwd).expanduser()).resolve()
+                except (OSError, RuntimeError, ValueError):
+                    return ToolResult("shell", False, error="Cannot resolve the working directory. Command did not run.")
+                allow_outside = not restricted and (self._autonomy_mode == AutonomyMode.FULL_ACCESS or unsandboxed)
+                if not allow_outside and not cand.is_relative_to(self._workspace):
+                    return ToolResult("shell", False, error="Working directory is outside the workspace. Command did not run.")
+                if not cand.is_dir():
+                    return ToolResult("shell", False, error="Working directory is missing or inaccessible. Command did not run.")
+                run_cwd = cand
             if sys.platform == "win32":
                 ps = shutil.which("pwsh") or shutil.which("powershell")
                 argv: list[str] = [ps, "-NoProfile", "-Command", cmd] if ps else ["cmd", "/c", cmd]
             else:
                 argv = ["/bin/sh", "-c", cmd]
             if self._sandbox is not None and not unsandboxed:
-                profile = SandboxProfile(workspace=run_cwd, allow_network=allow_network)
+                profile = SandboxProfile(workspace=self._workspace if restricted else run_cwd, allow_network=allow_network)
                 spec = self._sandbox.prepare(argv, profile)
                 argv = list(spec.argv)
             # Strip inherited PYTHONHOME / __PYVENV_LAUNCHER__ (e.g. from macOS .app launcher)
@@ -245,6 +322,8 @@ class ToolRegistry:
                 for k, v in os.environ.items()
                 if k not in ("PYTHONHOME", "__PYVENV_LAUNCHER__")
             }
+            if restricted:
+                env = workspace_shell_env(self._workspace)
             env["PYTHONDONTWRITEBYTECODE"] = "1"
             raw_timeout = args.get("timeout_s")
             effective_timeout = timeout_s
@@ -253,22 +332,28 @@ class ToolRegistry:
                     effective_timeout = max(1.0, min(float(raw_timeout), 300.0))
                 except (TypeError, ValueError):
                     effective_timeout = timeout_s
-            proc = subprocess.run(
-                argv,
-                cwd=str(run_cwd),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=effective_timeout,
-                env=env,
-            )
+            if restricted:
+                proc = run_workspace_command(argv, cwd=run_cwd, timeout=effective_timeout, env=env)
+            else:
+                proc = subprocess.run(
+                    argv,
+                    cwd=str(run_cwd),
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=effective_timeout,
+                    env=env,
+                )
+            if proc.returncode:
+                return failed_process(
+                    "shell", proc.returncode, proc.stdout or "", proc.stderr or "", unsandboxed=unsandboxed,
+                )
             out = (proc.stdout or "") + (("\n" + proc.stderr) if proc.stderr else "")
             return ToolResult(
                 tool_name="shell",
-                ok=proc.returncode == 0,
+                ok=True,
                 output=out.strip(),
-                error=None if proc.returncode == 0 else f"exit code {proc.returncode}",
                 metadata={"returncode": proc.returncode, "unsandboxed": unsandboxed},
             )
 

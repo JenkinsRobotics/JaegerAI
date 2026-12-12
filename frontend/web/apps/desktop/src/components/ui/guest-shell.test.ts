@@ -7,8 +7,7 @@ import { MessageChannel, MessagePort } from 'node:worker_threads'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-const source = readFileSync('../../hermes_cli/webapp_previews.py', 'utf8')
-const html = source.match(/PREVIEW_HTML = """([\s\S]*?)"""/)![1]
+const html = readFileSync('public/assets/webapp-guest.html', 'utf8')
 const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
 
 expect(scripts).toHaveLength(1)
@@ -43,7 +42,7 @@ function shell(direction: 'down' | 'up') {
   runInNewContext(scripts[0][1], {
     document: { createElement: () => frame },
     parent,
-    window: {},
+    window: { origin: 'null' },
     location: { href: 'https://hermes.test/assets/webapp-guest.html' },
     addEventListener: (_type: string, listener: typeof receive) => {
       receive = listener
@@ -219,4 +218,36 @@ it('closes the ports of a parent message that arrives before the guest frame exi
   expect(() => send({ early: true }, [port1])).not.toThrow()
   expect(close).toHaveBeenCalledOnce()
   port2.close()
+})
+
+
+it('does not register a relay when opened with owner privileges or as a top-level document', () => {
+  for (const origin of ['https://jaeger.test', 'null']) {
+    const window = { origin }
+    const addEventListener = vi.fn()
+    runInNewContext(scripts[0][1], { window, parent: origin === 'null' ? window : {}, addEventListener })
+    expect(addEventListener).not.toHaveBeenCalled()
+  }
+})
+
+it('accepts documents only from the host frame and keeps child origins opaque', () => {
+  const parent = {}
+  const frame = { setAttribute: vi.fn(), srcdoc: '' }
+  const append = vi.fn()
+  let receive!: (event: RelayEvent) => void
+  runInNewContext(scripts[0][1], {
+    window: { origin: 'null' }, parent, document: { createElement: () => frame, body: { append } },
+    location: { href: 'https://jaeger.test/assets/webapp-guest.html' }, URL,
+    addEventListener: (_type: string, listener: typeof receive) => { receive = listener }
+  })
+  const event = { source: parent, origin: 'https://jaeger.test', ports: [], data: {
+    type: 'hermes-preview-document', html: '<p>example</p>', sandbox: 'allow-scripts ALLOW-SAME-ORIGIN allow-popups'
+  } }
+  receive({ ...event, source: {} })
+  receive({ ...event, origin: 'https://outside.invalid' })
+  expect(append).not.toHaveBeenCalled()
+  receive(event)
+  expect(frame.setAttribute).toHaveBeenCalledWith('sandbox', 'allow-scripts')
+  expect(append).toHaveBeenCalledExactlyOnceWith(frame)
+  expect(frame.srcdoc).toBe(event.data.html)
 })

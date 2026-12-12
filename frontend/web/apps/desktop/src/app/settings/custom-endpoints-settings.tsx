@@ -30,6 +30,8 @@ import type {
 import { ComboboxInput } from './combobox-input'
 import { EmptyState, Pill, SectionHeading, SettingsContent, SettingsSkeleton } from './primitives'
 import { SettingsProfileScope, useSettingsRequestScope } from './profile-scope'
+import { usesLocalWorkbench } from '@/lib/workbench-backend'
+import { $activeConnectionId } from '@/store/connections'
 import { SettingsCard, SettingsGroup, SettingsOverview } from './settings-card'
 
 interface CustomEndpointsSettingsProps {
@@ -338,7 +340,25 @@ function RedesignCustomEndpoints({
   )
 }
 
-export function CustomEndpointsSettings({
+export function CustomEndpointsSettings(props: CustomEndpointsSettingsProps) {
+  const scope = useSettingsRequestScope(undefined)
+  const active = useStore($activeConnectionId)
+  const { t } = useI18n()
+  if (usesLocalWorkbench(scope?.connectionId ?? active)) {
+    return (
+      <SettingsContent>
+        {props.header}
+        <SectionHeading icon={Globe} page title={t.settings.customEndpoints.title} />
+        <p className="text-sm text-muted-foreground">
+          This Gateway does not support editing custom endpoints here. Choose a configured model in the chat composer.
+        </p>
+      </SettingsContent>
+    )
+  }
+  return <EndpointEditor {...props} />
+}
+
+function EndpointEditor({
   header,
   onConfigSaved,
   onMainModelChanged

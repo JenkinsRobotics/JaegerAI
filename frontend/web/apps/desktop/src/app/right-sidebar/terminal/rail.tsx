@@ -14,6 +14,7 @@ import { useI18n } from '@/i18n'
 import { formatCombo } from '@/lib/keybinds/combo'
 import { isMetaClose, middleClickHandlers } from '@/lib/middle-click'
 import { cn } from '@/lib/utils'
+import { usesLocalWorkbench } from '@/lib/workbench-backend'
 import { $connectionsRegistry } from '@/store/connections'
 import { $bindings } from '@/store/keybinds'
 import { usePortalShell } from '@/store/shell-variant'
@@ -45,6 +46,7 @@ export function TerminalRail() {
   const { t } = useI18n()
   const terminals = useStore($terminals)
   const activeId = useStore($activeTerminalId)
+  const active = terminals.find(tab => tab.id === activeId)
   const bindings = useStore($bindings)
   const toggleHint = bindings['view.showTerminal']?.[0]
 
@@ -84,6 +86,13 @@ export function TerminalRail() {
       </ul>
 
       <div className={cn('flex shrink-0 items-center', !redesigned && 'flex-col pb-1.5')}>
+        {active?.kind === 'user' && usesLocalWorkbench(active.connectionId) && (
+          <Tip label="Stop terminal and close tab" placement={redesigned ? 'toolbar' : 'right-rail'}>
+            <button aria-label="Stop terminal" className={RAIL_ACTION} onClick={() => closeTerminal(active.id)} type="button">
+              <Codicon name="debug-stop" size="0.875rem" />
+            </button>
+          </Tip>
+        )}
         <Tip label={t.rightSidebar.terminalHide} placement={redesigned ? 'toolbar' : 'right-rail'}>
           <button
             aria-label={t.rightSidebar.terminalHide}

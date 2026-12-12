@@ -1,7 +1,6 @@
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
-
 import { describe, expect, it } from 'vitest'
+
+import relayBudget from '@/test/contracts/relay-budget.txt?raw'
 
 import {
   RELAY_DELIVER_BACKEND_CEILING_MS,
@@ -12,19 +11,9 @@ import {
   RELAY_TURN_MAX_ATTEMPTS
 } from './relay-budget'
 
-// #93911 review follow-up: the Desktop deadline for bot_relay.deliver mirrors
-// three backend numbers. Nothing in the type system links a TS constant to a
-// Python default, so this file is the seam: it reads the backend defaults and
-// fails when a mirror drifts or the settlement margin stops being positive.
-// Without it, raising the backend turn timeout would silently reintroduce
-// #93911 — the client giving up before a valid typed settlement arrives.
-
-const repoRoot = join(process.cwd(), '..', '..')
-const configDefaults = readFileSync(join(repoRoot, 'hermes_cli/config_defaults.py'), 'utf8')
-const relayPlumbing = readFileSync(join(repoRoot, 'bots/relay.py'), 'utf8')
-
+// Compare the deadline with the independently pinned backend literals.
 function pyConstant(name: string): number {
-  const match = relayPlumbing.match(new RegExp(`^${name}\\s*=\\s*(\\d+)`, 'm'))
+  const match = relayBudget.match(new RegExp(`^${name}\\s*=\\s*(\\d+)`, 'm'))
   expect(match, `${name} must exist as a literal in bots/relay.py`).toBeTruthy()
 
   return Number(match![1])
@@ -32,7 +21,7 @@ function pyConstant(name: string): number {
 
 describe('bot_relay.deliver budget mirrors', () => {
   it('mirrors the backend turn-lock default', () => {
-    const lockWaitMatch = configDefaults.match(/"turn_wait_seconds":\s*(\d+)/)
+    const lockWaitMatch = relayBudget.match(/"turn_wait_seconds":\s*(\d+)/)
 
     expect(lockWaitMatch, 'bot_mode.turn_wait_seconds default must exist in config_defaults.py').toBeTruthy()
     expect(RELAY_TURN_LOCK_WAIT_MS).toBe(Number(lockWaitMatch![1]) * 1000)

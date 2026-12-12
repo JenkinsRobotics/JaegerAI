@@ -2,7 +2,7 @@
 """JaegerAI Cross-Platform Reproducible Installer (Windows, macOS, Linux).
 
 Creates the external virtual environment outside the repo (~/.jaeger/venv or
-~/.jaeger/core-venv), installs selected standalone packages in editable mode,
+~/.jaeger/core-venv), installs selected standalone packages from locally built wheels,
 seeds starter skills and runs
 `scripts/doctor.py`.
 
@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -46,21 +47,12 @@ CORE_PKGS = (
     "jaeger-gateway",
 )
 
-BUSINESS_PKGS = (
-    "jaeger-business",
+# The Gateway imports these adapters even when their features are disabled.
+PORTABLE_PACKAGES = CORE_PKGS + (
     "jaeger-youtube",
     "jaeger-channels",
-)
-
-COMPANION_PKGS = (
-    "jaeger-kokoro-tts",
-    "jaeger-whisper-stt",
     "jaeger-realtime",
     "jaeger-vision",
-    "jaeger-embodiment-minecraft",
-)
-
-DROID_PKGS = (
     "jaeger-droid",
     "jaeger-hardware",
     "jaeger-wake",
@@ -68,14 +60,18 @@ DROID_PKGS = (
     "jaeger-satellite",
 )
 
-PORTABLE_PACKAGES = CORE_PKGS + BUSINESS_PKGS + ("jaeger-realtime", "jaeger-vision", "jaeger-embodiment-minecraft") + DROID_PKGS
+COMPANION_PKGS = PORTABLE_PACKAGES + (
+    "jaeger-kokoro-tts",
+    "jaeger-whisper-stt",
+    "jaeger-embodiment-minecraft",
+)
 
 PROFILE_PACKAGES: dict[str, tuple[str, ...]] = {
     "core": PORTABLE_PACKAGES,
-    "business": CORE_PKGS + BUSINESS_PKGS,
-    "companion": CORE_PKGS + COMPANION_PKGS,
-    "droid": CORE_PKGS + COMPANION_PKGS + DROID_PKGS,
-    "full": PORTABLE_PACKAGES,
+    "business": PORTABLE_PACKAGES + ("jaeger-business",),
+    "companion": COMPANION_PKGS,
+    "droid": COMPANION_PKGS,
+    "full": PORTABLE_PACKAGES + ("jaeger-business", "jaeger-embodiment-minecraft"),
 }
 
 
@@ -97,7 +93,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--venv", type=Path, default=None)
     parser.add_argument("--skip-ui", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--list-packages", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
+    if args.list_packages:
+        print(*select_packages(args.profile))
+        return 0
 
     if not (3, 11) <= sys.version_info[:2] < (3, 13):
         parser.error(f"JaegerAI requires Python 3.11 or 3.12 (detected {sys.version.split()[0]}).")
@@ -125,7 +125,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[jaeger-setup] Would install: {' '.join(selected)}")
         return 0
 
-    py_bin, pip_bin = venv_binaries(venv_dir)
+    if args.profile == "full" and not args.skip_ui and not shutil.which("bun"):
+        parser.error("Install Bun (https://bun.sh), put bun on PATH and retry, or pass --skip-ui for the backend only.")
+
+    py_bin, _ = venv_binaries(venv_dir)
     if not py_bin.is_file():
         print(f"[jaeger-setup] Creating virtual environment at {venv_dir}...")
         venv.EnvBuilder(with_pip=True, symlinks=sys.platform != "win32").create(venv_dir)
@@ -135,6 +138,11 @@ def main(argv: list[str] | None = None) -> int:
         "PYTHONDONTWRITEBYTECODE": "1",
         "PYTHONPYCACHEPREFIX": str((Path.home() / ".cache" / "jaeger" / "pycache").resolve()),
     }
+
+    # An interrupted venv creation can leave a valid interpreter without pip.
+    if subprocess.run([str(py_bin), "-m", "pip", "--version"], check=False, capture_output=True, env=env).returncode:
+        print(f"[jaeger-setup] Restoring pip in {venv_dir}...")
+        subprocess.run([str(py_bin), "-m", "ensurepip", "--upgrade"], check=True, env=env)
 
     print("[jaeger-setup] Ensuring base runtime dependencies...")
     setuptools = "setuptools>=83" if args.profile in ("companion", "droid") else "setuptools>=68"
@@ -151,10 +159,11 @@ def main(argv: list[str] | None = None) -> int:
              "--no-build-isolation", "--wheel-dir", temp, *package_dirs],
             check=True, env=env,
         )
-        subprocess.run(
-            [str(py_bin), "-m", "pip", "install", "-q", *(str(wheel) for wheel in sorted(Path(temp).glob("*.whl")))],
-            check=True, env=env,
-        )
+        wheels = [str(wheel) for wheel in sorted(Path(temp).glob("*.whl"))]
+        install = [str(py_bin), "-m", "pip", "install", "-q"]
+        subprocess.run([*install, *wheels], check=True, env=env)
+        # Source updates can keep the same version. Refresh only our wheels.
+        subprocess.run([*install, "--force-reinstall", "--no-deps", *wheels], check=True, env=env)
 
     state_dir.mkdir(parents=True, exist_ok=True)
     print(f"[jaeger-setup] Seeding verified Day-1 starter skills into {state_dir / 'skills'}...")
@@ -169,7 +178,7 @@ def main(argv: list[str] | None = None) -> int:
         subprocess.run([str(py_bin), "-B", str(REPO_ROOT / "scripts" / "build-webui.py")], check=True, env=env)
 
     print("[jaeger-setup] Running jaeger doctor...")
-    subprocess.run([str(py_bin), "-B", str(REPO_ROOT / "scripts" / "doctor.py")], check=False, env=env)
+    subprocess.run([str(py_bin), "-B", str(REPO_ROOT / "scripts" / "doctor.py")], check=True, env=env)
 
     launcher = ".\\jaeger.cmd" if sys.platform == "win32" else "./jaeger"
     print(f"[jaeger-setup] Done! Run: {launcher} doctor  |  {launcher} start")
@@ -177,4 +186,11 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except KeyboardInterrupt:
+        print("[jaeger-setup] Setup interrupted. Please retry the same install command.", file=sys.stderr)
+        raise SystemExit(130) from None
+    except subprocess.CalledProcessError as exc:
+        print("[jaeger-setup] Setup incomplete. Fix the error above and retry the same install command.", file=sys.stderr)
+        raise SystemExit(exc.returncode) from None

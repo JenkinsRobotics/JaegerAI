@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
+import time
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any, Mapping
 
+from .awake import AwakeRepository
 from .channel_agent_repo import ChannelAgentRepository
 from .checkpoint_repo import CheckpointRepository
 from .clarifications import Clarifications
@@ -14,6 +17,7 @@ from .event_journal_repo import EventJournalRepository
 from .schedule_office_repo import ScheduleOfficeRepository
 from .schedule_repo import ScheduleExecutionRepository, insert_pending_job
 from .session_repo import SessionRepository
+from .session_visibility import FULL_JOURNAL, SessionVisibility
 from .store_db import (
     AGENT_SESSION_ID,
     MAIN_CHAT_SESSION_ID,
@@ -39,6 +43,7 @@ class GatewayStore:
         self._workspace_index = WorkspaceIndexRepository(self._db)
         self._checkpoints = CheckpointRepository(self._db)
         self._events = EventJournalRepository(self._db)
+        self.awake = AwakeRepository(self._db)
         self.clarifications = Clarifications(self._db)
         self._channels = ChannelAgentRepository(self._db)
         self._schedules = ScheduleExecutionRepository(self._db, owner=self)
@@ -97,6 +102,12 @@ class GatewayStore:
 
     def is_scheduled_start_allowed(self, job_id: str, run_id: str | None) -> bool:
         return self._schedule_office.is_scheduled_start_allowed(job_id, run_id)
+
+    def list_routines(self, session_id: str) -> list[dict[str, Any]]:
+        return self._schedule_office.list_routines(session_id)
+
+    def manage_routine(self, session_id: str, job_id: str, action: str, changes: dict[str, Any]) -> dict[str, Any]:
+        return self._schedule_office.manage_routine(session_id, job_id, action, changes)
 
     def cancel_pending_job(self, job_id: str, session_id: str) -> dict[str, Any]:
         return self._schedule_office.cancel_pending_job(job_id, session_id)
@@ -178,10 +189,12 @@ class GatewayStore:
         self, session_id: str, *, prompt: str, due_at: Any = None, interval_s: float | None = None,
         cron_expr: str | None = None, completion: Mapping[str, Any] | None = None,
         missed_runs: Mapping[str, Any] | None = None, script: Mapping[str, Any] | None = None,
+        scheduled_workspace: str = "",
     ) -> dict[str, Any]:
         return self._schedule_office.propose_scheduled_job(
             session_id, prompt=prompt, due_at=due_at, interval_s=interval_s,
             cron_expr=cron_expr, completion=completion, missed_runs=missed_runs, script=script,
+            scheduled_workspace=scheduled_workspace,
         )
 
     # ── Sessions & Transcript Messages ──────────────────────────────────────
@@ -204,14 +217,45 @@ class GatewayStore:
     def get_session(self, session_id: str) -> dict[str, Any] | None:
         return self._sessions.get_session(session_id)
 
+    def update_session_preferences(
+        self, session_id: str, *, model: str | None, workspace: str | None,
+        pinned: bool | None = None, unread: bool | None = None,
+        title: str | None = None, archived: bool | None = None, expected_revision: int | None = None,
+    ) -> bool:
+        """Commit one revision with all sidebar edits, preserving unrelated metadata and worker status."""
+        changes = {"model": model, "pinned": pinned, "unread": unread, "archived": archived}
+        patch = json.dumps({key: value for key, value in changes.items() if value is not None})
+        updated_at = time.time() if title is not None or archived is not None else None
+        with self._lock, self._db.connect() as conn:
+            cursor = conn.execute(
+                """UPDATE sessions SET workspace=coalesce(?, workspace), title=coalesce(?, title),
+                   updated_at=coalesce(?, updated_at),
+                   status=CASE WHEN ? = 1 THEN 'archived'
+                               WHEN ? = 0 AND status='archived' THEN 'idle' ELSE status END,
+                   metadata_json=json_set(json_patch(metadata_json, ?), '$.session_revision',
+                     coalesce(json_extract(metadata_json, '$.session_revision'), 1) + 1)
+                   WHERE session_id=? AND (? IS NULL OR coalesce(json_extract(metadata_json, '$.session_revision'), 1)=?)""",
+                (workspace, title, updated_at, archived, archived, patch, session_id, expected_revision, expected_revision),
+            )
+            return cursor.rowcount == 1
+
     def rename_session(self, session_id: str, title: str) -> dict[str, Any] | None:
         return self._sessions.rename_session(session_id, title)
 
-    def list_sessions(self, *, limit: int = 50) -> list[dict[str, Any]]:
-        return self._sessions.list_sessions(limit=limit)
+    def list_sessions(self, *, limit: int = 50, visibility: SessionVisibility = FULL_JOURNAL) -> list[dict[str, Any]]:
+        return self._sessions.list_sessions(limit=limit, visibility=visibility)
 
-    def list_sessions_with_counts(self, *, limit: int = 200) -> list[dict[str, Any]]:
-        return self._sessions.list_sessions_with_counts(limit=limit)
+    def list_sessions_with_counts(
+        self, *, limit: int = 200, offset: int = 0, search: str = "",
+        include_archived: bool = True, include_external: bool = True, visibility: SessionVisibility = FULL_JOURNAL,
+    ) -> list[dict[str, Any]]:
+        return self._sessions.list_sessions_with_counts(
+            limit=limit, offset=offset, search=search,
+            include_archived=include_archived, include_external=include_external, visibility=visibility,
+        )
+
+    def history_page(self, session_id: str, **options: Any) -> dict[str, Any]:
+        return self._sessions.history_page(session_id, **options)
 
     def delete_session(self, session_id: str) -> bool:
         return self._sessions.delete_session(session_id)
@@ -232,23 +276,29 @@ class GatewayStore:
         return self._sessions.append_message(session_id, role, content, metadata=metadata)
 
     def list_chat_topics(
-        self, query: str = "", *, limit: int = 100, include_external: bool = True,
+        self, query: str = "", *, limit: int = 100, include_external: bool = True, visibility: SessionVisibility = FULL_JOURNAL,
     ) -> list[dict[str, Any]]:
-        return self._sessions.list_chat_topics(query, limit=limit, include_external=include_external)
+        return self._sessions.list_chat_topics(
+            query, limit=limit, include_external=include_external, visibility=visibility,
+        )
 
     def search_messages(
         self, query: str, *, session_id: str | None = None, limit: int = 15, include_external: bool = False,
+        visibility: SessionVisibility = FULL_JOURNAL,
     ) -> list[dict[str, Any]]:
-        return self._sessions.search_messages(query, session_id=session_id, limit=limit, include_external=include_external)
+        return self._sessions.search_messages(
+            query, session_id=session_id, limit=limit, include_external=include_external, visibility=visibility,
+        )
 
     def list_messages(
         self, session_id: str | None, *, limit: int = 200, latest: bool = False,
         before_id: int | None = None, after_id: int | None = None,
         include_presentation: bool = False, exclude_internal: bool = False,
+        visibility: SessionVisibility = FULL_JOURNAL,
     ) -> list[dict[str, Any]]:
         return self._sessions.list_messages(
             session_id, limit=limit, latest=latest, before_id=before_id, after_id=after_id,
-            include_presentation=include_presentation, exclude_internal=exclude_internal,
+            include_presentation=include_presentation, exclude_internal=exclude_internal, visibility=visibility,
         )
 
     # ── Office Presets ──────────────────────────────────────────────────────
@@ -328,6 +378,9 @@ class GatewayStore:
     def list_chat_work(self, session_id: str, *, limit: int = 30) -> list[dict[str, Any]]:
         return self._events.list_chat_work(session_id, limit=limit)
 
+    def tool_usage(self, *, profile: str, since: float) -> list[dict[str, Any]]:
+        return self._events.tool_usage(profile=profile, since=since)
+
     def get_request(self, request_id: str) -> dict[str, Any] | None:
         return self._events.get_request(request_id)
 
@@ -336,8 +389,11 @@ class GatewayStore:
 
     def admit_request(
         self, session_id: str, prompt: str, *, request_id: str | None = None, extra: Mapping[str, Any] | None = None,
+        journal_eligible: bool = True,
     ) -> tuple[dict[str, Any], bool]:
-        return self._events.admit_request(session_id, prompt, request_id=request_id, extra=extra)
+        return self._events.admit_request(
+            session_id, prompt, request_id=request_id, extra=extra, journal_eligible=journal_eligible,
+        )
 
     def recover_interrupted_runs(self) -> None:
         self._events.recover_interrupted_runs()
@@ -349,8 +405,10 @@ class GatewayStore:
     def save_tool_receipt(self, request_id: str, receipt: Mapping[str, Any]) -> None:
         self._events.save_tool_receipt(request_id, receipt)
 
-    def settle_request(self, request_id: str, status: str, result: Mapping[str, Any]) -> None:
-        self._events.settle_request(request_id, status, result)
+    def settle_request(
+        self, request_id: str, status: str, result: Mapping[str, Any], *, journal_excluded: bool = False,
+    ) -> None:
+        self._events.settle_request(request_id, status, result, journal_excluded=journal_excluded)
 
     def record_acp_dispatch(self, request_id: str, receipt: Mapping[str, Any]) -> None:
         self._events.record_acp_dispatch(request_id, receipt)

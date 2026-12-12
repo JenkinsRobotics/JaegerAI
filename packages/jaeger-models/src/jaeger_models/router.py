@@ -20,6 +20,7 @@ from jaeger_contracts import ModelPort, ModelProfile
 from .catalog import ModelCatalog
 from .decide import DecisionRouter, RouteDecision
 from .fallback_chain import FallbackReason, SharedProviderRestRegistry, classify_provider_error
+from .invocation import complete_model
 from .providers import PartialModelStreamError, invoke_model_attempt
 
 
@@ -199,7 +200,7 @@ class StickyFallbackModel:
             if self.prepare_request is not None
             else (messages, dict(kwargs))
         )
-        return invoke_model_attempt(lambda: model.complete(req_msgs, **req_kw), reject_partial_fallback=True)
+        return invoke_model_attempt(lambda: complete_model(model, req_msgs, **req_kw), reject_partial_fallback=True)
 
     def complete(self, messages: Sequence[Mapping[str, Any]], **kwargs: Any) -> Mapping[str, Any]:
         self.last_attempts = []
@@ -299,7 +300,7 @@ class ModelRouter:
         task_kind = str(kwargs.pop("task_kind", "primary"))
         sensitive = bool(kwargs.pop("sensitive", False))
         target = self.select(task_kind=task_kind, sensitive=sensitive)
-        return target.complete(messages, **kwargs)
+        return complete_model(target, messages, **kwargs)
 
 
 class JevRoutedModel:
@@ -541,7 +542,7 @@ class JevRoutedModel:
                     )
                 ):
                     call_kwargs["think"] = False
-                res = invoke_model_attempt(lambda: model.complete(messages, **call_kwargs), reject_partial_fallback=True)
+                res = invoke_model_attempt(lambda: complete_model(model, messages, **call_kwargs), reject_partial_fallback=True)
                 self.last_attempts.append(ModelRequestAttempt(model_name=model.name, ok=True))
                 if self.rests is not None:
                     self.rests.clear_rest(pkey)

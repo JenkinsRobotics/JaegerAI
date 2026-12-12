@@ -77,18 +77,60 @@ run_voice_contracts() {
     packages/jaeger-whisper-stt/jaeger_whisper_stt/tests/test_module_contract.py
 }
 
+uses_retired_frontend() {
+  local script="$1" referenced
+  local retired='jaeger_ai/interfaces/(studio|nexus)/|https?://(127\.0\.0\.1|localhost):879[89]/'
+  if grep -Eq "$retired" "$script"; then return 0; fi
+  # Some versions of hard_prod_test.sh embed the legacy check indirectly.
+  for referenced in verify_event_contract.py tab_a11y_audit.mjs ui_ux_torture_swarm.mjs; do
+    if grep -Fq "$referenced" "$script" && [[ -f "${DEVTOOLS_DIR}/scripts/$referenced" ]] &&
+       grep -Eq "$retired" "${DEVTOOLS_DIR}/scripts/$referenced"; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+run_external_devtools() {
+  local selection="$1" script ran=0
+  for script in verify_event_contract.py hard_prod_test.sh; do
+    local path="${DEVTOOLS_DIR}/scripts/$script"
+    if [[ ! -f "$path" ]]; then continue; fi
+    if [[ "$script" == hard_prod_test.sh && "${JAEGER_VERIFY_SKIP_TORTURE:-0}" == 1 ]]; then
+      echo "[verify] Explicitly omitted hard_prod_test.sh (JAEGER_VERIFY_SKIP_TORTURE=1)."
+      continue
+    fi
+    if [[ "$selection" == compatible ]] && uses_retired_frontend "$path"; then
+      echo "[verify] Skipping $script targeting retired Studio/Nexus. Used the in-repo event proof. External QA remains unverified."
+      continue
+    fi
+    echo "[verify] Running external $script"
+    ran=1
+    if [[ "$script" == verify_event_contract.py ]]; then
+      "${VENV_PY}" -B "$path"
+    else
+      bash "$path"
+    fi
+  done
+  if [[ "$ran" == 0 ]]; then
+    echo "[verify] No external QA checks ran. Select the exact external checkout with JAEGER_DEVTOOLS_DIR."
+    if [[ "$selection" == explicit ]]; then return 1; fi
+  fi
+}
+
 run_devtools() {
-  echo "=== [DEVTOOLS] External jaeger-devtools Contract & Production QA Gates ==="
-  if [[ ! -d "${DEVTOOLS_DIR}/scripts" ]]; then
-    echo "[verify] External jaeger-devtools not found at ${DEVTOOLS_DIR}; skipping external torture suite."
-    return 0
-  fi
-  if [[ -f "${DEVTOOLS_DIR}/scripts/verify_event_contract.py" ]]; then
-    "${VENV_PY}" -B "${DEVTOOLS_DIR}/scripts/verify_event_contract.py"
-  fi
-  if [[ -x "${DEVTOOLS_DIR}/scripts/hard_prod_test.sh" && "${JAEGER_VERIFY_SKIP_TORTURE:-0}" != "1" ]]; then
-    bash "${DEVTOOLS_DIR}/scripts/hard_prod_test.sh"
-  fi
+  echo "=== [DEVTOOLS] Current workbench and canonical Gateway event contract ==="
+  "${VENV_PY}" -B "${REPO_ROOT}/scripts/gen_gateway_contracts.py" --check
+  (cd "${REPO_ROOT}"; "${VENV_PY}" -B -m pytest -q --no-header -p no:cacheprovider \
+    packages/jaeger-gateway/tests/test_canonical_ws.py packages/jaeger-gateway/tests/test_event_audience.py)
+  "${VENV_PY}" -B "${REPO_ROOT}/dev/scripts/check_workbench_events.py"
+  run_external_devtools compatible
+}
+
+run_installed_workbench() {
+  : "${JAEGER_VERIFY_UI_CACHE:?Set JAEGER_VERIFY_UI_CACHE to the isolated installed web cache}"
+  "${VENV_PY}" -B "${REPO_ROOT}/dev/scripts/check_workbench_chat.py" \
+    --root "${REPO_ROOT}" --venv "${JAEGER_VENV:-${HOME}/.jaeger/venv}" --cache "${JAEGER_VERIFY_UI_CACHE}"
 }
 
 case "${TARGET}" in
@@ -100,6 +142,8 @@ case "${TARGET}" in
     "${VENV_PY}" -B "${REPO_ROOT}/scripts/build-webui.py"
     ;;
   devtools) run_devtools ;;
+  external-devtools) run_external_devtools explicit ;;
+  workbench-ui) run_installed_workbench ;;
   all)
     run_evals
     run_backend
@@ -109,5 +153,5 @@ case "${TARGET}" in
     run_backend
     run_devtools
     ;;
-  *)        echo "Usage: $0 [all|evals|backend|voice|frontend|devtools|full|--evals|--full]"; exit 2 ;;
+  *)        echo "Usage: $0 [all|evals|backend|voice|frontend|devtools|external-devtools|workbench-ui|full|--evals|--full]"; exit 2 ;;
 esac

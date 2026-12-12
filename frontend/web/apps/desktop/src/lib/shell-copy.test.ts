@@ -94,12 +94,12 @@ describe('hardcoded copy per shell', () => {
       applyConfig: 'Machine reconfiguration is not available in the browser-hosted Desktop',
       attachTooLarge: 'pic.png is too large to upload to the remote machine (max 256 MB).',
       browserManage:
-        '/browser connect manages a Chromium-family browser on the machine running Hermes — only available when connected to the local machine.',
+        '/browser connect manages a Chromium-family browser on the machine running Jaeger — only available when connected to the local machine.',
       cronAction: 'Routines · pause',
       cronList: { detail: '- Routine\n- Digest', subtitle: '2 routines' },
       cronNone: { detail: 'No routines yet', subtitle: 'No routines yet' },
       jobFallback: 'Routine',
-      logEmpty: 'No recent Hermes service log lines',
+      logEmpty: 'No recent Jaeger service log lines',
       probe: 'Machine reconfiguration is unavailable in browser-hosted Desktop',
       remoteSignIn: 'Sign in to remote machine',
       unserved: 'This machine does not serve agent "solo", so this tab cannot open it.'

@@ -1,0 +1,573 @@
+"""Execute a single turn with per-turn budgets, evidence, and middleware."""
+
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from enum import Enum
+from typing import TYPE_CHECKING, Any
+
+from .auto_recovery import RecoveryInterruptedError
+from .backstop import MAX_TOOL_CALLS
+from .convergence import _CODE_EDIT_TOOLS, _VERIFY_TOOLS, TaskConvergenceController
+from .liveness import TurnLivenessWatchdog
+from .tool_calls import normalize_tool_calls
+
+if TYPE_CHECKING:
+    from .loop import AgentLoop
+
+
+logger = logging.getLogger(__name__)
+
+
+class TurnVerdict(str, Enum):
+    COMPLETE = "complete"
+    LOOP_HALTED = "loop_halted"
+    BUDGET_EXHAUSTED = "budget_exhausted"
+    ERROR = "error"
+
+
+@dataclass
+class TurnContext:
+    session_id: str
+    messages: list[dict[str, Any]]
+    step: int = 0
+    tool_history: list[dict[str, Any]] = field(default_factory=list)
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+def _start_liveness_watchdog(
+    loop: AgentLoop, ctx: TurnContext, *, mailbox: Any, cancel_scope: Any
+) -> TurnLivenessWatchdog | None:
+    if loop._liveness_timeout_s is None:
+        return None
+
+    def _on_liveness_timeout(snap: Any, reason: str) -> None:
+        loop._emit(
+            "turn.liveness_timeout",
+            {
+                "generation": snap.generation,
+                "awake_idle_s": round(snap.awake_idle_s, 2),
+                "reason": reason,
+            },
+        )
+        if mailbox is not None and hasattr(mailbox, "abort"):
+            mailbox.abort(reason)
+        if cancel_scope is not None and hasattr(cancel_scope, "cancel"):
+            try:
+                cancel_scope.cancel(reason)
+            except TypeError:
+                cancel_scope.cancel()
+
+    watchdog = TurnLivenessWatchdog(
+        session_id=loop._session_id,
+        timeout_s=loop._liveness_timeout_s,
+        poll_s=loop._liveness_poll_s,
+        on_timeout=_on_liveness_timeout,
+    ).start()
+    ctx.metadata["_liveness_touch"] = lambda label="": watchdog.touch(label=label)
+    return watchdog
+
+
+@dataclass
+class _TurnState:
+    """Accumulate evidence and usage for this run only."""
+
+    loop: AgentLoop
+    ctx: TurnContext
+    convergence: TaskConvergenceController
+    has_edit_tool: bool
+    has_verify_tool: bool
+    mailbox: Any = None
+    cancel_scope: Any = None
+    usage: dict[str, int] = field(default_factory=lambda: {
+        "prompt_tokens": 0, "completion_tokens": 0, "cache_read_tokens": 0, "model_calls": 0,
+    })
+
+    def finish(self, content: str, step: int, *, budget=False, checkpoint=False) -> dict[str, Any]:
+        loop, ctx = self.loop, self.ctx
+        outcome = self.convergence.evidence.assessment()
+        if not content.strip() and not outcome.get("error"):
+            error = "The model returned no usable final answer."
+            if ctx.tool_history:
+                succeeded = sum(row["ok"] is True for row in ctx.tool_history)
+                failed = len(ctx.tool_history) - succeeded
+                error += f" Of the tool calls, {succeeded} succeeded and {failed} failed. Review their results before retrying."
+            outcome.update(verdict="incomplete", ok=False, content=error, error=error)
+        if outcome:
+            content = outcome.get("content", content)
+            ctx.messages[-1]["content"] = content
+        verdict = outcome.get("verdict", TurnVerdict.BUDGET_EXHAUSTED.value if budget else TurnVerdict.COMPLETE.value)
+        if checkpoint:
+            outcome["checkpoint_id"] = (
+                loop._memory.save_checkpoint(loop._session_id, {"messages": ctx.messages, "step": step})
+                if loop._memory is not None else None
+            )
+        if not budget or outcome.get("error"):
+            loop._emit("turn.complete", {"step": step, "verdict": verdict})
+        return {
+            "verdict": verdict, "content": content, "steps": step,
+            "messages": ctx.messages, "tool_calls": list(ctx.tool_history),
+            "usage": dict(self.usage), **outcome,
+        }
+
+    def record_usage(self, resp_obj: Any) -> None:
+        loop, ctx, usage_totals = self.loop, self.ctx, self.usage
+        if not isinstance(resp_obj, Mapping):
+            return
+        usage_totals["model_calls"] += 1
+        u = resp_obj.get("usage")
+        if not isinstance(u, Mapping):
+            return
+        try:
+            pt = max(0, int(u.get("prompt_tokens") or u.get("input_tokens") or 0))
+            usage_totals["prompt_tokens"] += pt
+            usage_totals["completion_tokens"] += max(0, int(u.get("completion_tokens") or u.get("output_tokens") or 0))
+            usage_totals["cache_read_tokens"] += max(
+                0, int(u.get("cache_read_tokens") or u.get("cached_tokens") or u.get("cache_read_input_tokens") or 0)
+            )
+            cc = max(0, int(u.get("cache_creation_tokens") or u.get("cache_creation_input_tokens") or 0))
+            if cc > 0:
+                usage_totals["cache_creation_tokens"] = usage_totals.get("cache_creation_tokens", 0) + cc
+            if pt > 0:
+                loop._context_guard.observed_call(
+                    pt,
+                    ctx.messages,
+                    system_prompt=loop._effective_system_prompt(),
+                    tools=loop._model_tool_schemas(),
+                )
+        except (TypeError, ValueError):
+            logger.debug("Ignoring malformed model usage counters")
+
+    def summarize(self, instruction: str, *, recovery: bool = False) -> str | None:
+        """Only an actual blank reply qualifies for one retry. Errors and tool proposals do not."""
+        self.ctx.messages.append({"role": "user", "content": instruction})
+        try:
+            reply = self.loop._invoke_model(
+                self.ctx, allow_tools=False, allow_recovery=not recovery,
+                cancel_event=getattr(self.mailbox, "abort_event", None),
+                mailbox=self.mailbox, cancel_scope=self.cancel_scope,
+            )
+            self.record_usage(reply)
+            if not reply.get("tool_calls") and not self._interrupted():
+                return str(reply.get("content") or "").strip()
+        except (RuntimeError, ValueError, TypeError, OSError, KeyError, AttributeError) as exc:
+            self.loop._emit("turn.summary_failed", {"error_type": type(exc).__name__})
+        finally:
+            self.ctx.messages.pop()
+        return None
+
+    def _interrupted(self) -> bool:
+        return bool(getattr(self.cancel_scope, "is_cancelled", False) or self.mailbox)
+
+    def recover_empty(self, prompt: str) -> str:
+        ctx = self.ctx
+        if self._interrupted() or ctx.metadata.get("_streamed_answer_on_call"):
+            return ""
+        self.loop._emit("turn.empty_recovery", {"step": ctx.step})
+        # Finish from existing evidence only. Hold the candidate until its shape is validated.
+        ctx.metadata["_pending_verification"] = True
+        return self.summarize(
+            "Your previous response had no text. Answer the user's request directly and concisely "
+            f"using the information already gathered above. Do not call tools.\nUser request: {prompt[:300]}",
+            recovery=True,
+        ) or ""
+
+    def update_verification(self) -> None:
+        proof = self.convergence.evidence
+        self.ctx.metadata["_pending_verification"] = bool(
+            proof.assessment().get("error")
+            or (not proof.command and self.loop._verify_after_edit and self.has_verify_tool
+                and self.convergence.needs_verification)
+        )
+
+    def record_batch(self, batch_results) -> str | None:
+        loop, ctx, step = self.loop, self.ctx, self.ctx.step
+        strategy_hint: str | None = None
+        for tc, res in batch_results:
+            tc_id = str(tc.get("id") or f"call_{step}")
+            t_name = loop._resolve_tool_name(str(tc.get("name") or ""))
+            t_args = tc.get("arguments", {})
+            hint = self.convergence.record_tool_result(
+                t_name,
+                t_args if isinstance(t_args, Mapping) else None,
+                ok=res.ok,
+                returncode=res.metadata.get("returncode") if isinstance(res.metadata, Mapping) else None,
+                read_only=loop._is_read_only(t_name),
+                has_edit_tool=self.has_edit_tool,
+                has_verify_tool=self.has_verify_tool,
+            )
+            if hint:
+                strategy_hint = hint
+            if res.ok and t_name in ("tool_search", "tool_describe"):
+                matched = (res.metadata or {}).get("matched_tools") if isinstance(res.metadata, Mapping) else None
+                if isinstance(matched, Sequence) and not isinstance(matched, (str, bytes)):
+                    promoted = loop._promote_tools(matched)
+                    if promoted:
+                        loop._emit("tools.promoted", {"step": step, "tools": promoted})
+            ctx.tool_history.append({"tool": t_name, "arguments": t_args, "ok": res.ok})
+            loop._emit("tool.result", {"step": step, "tool": t_name, "ok": res.ok})
+            raw_tool_text = res.output if res.ok else f"ERROR: {res.error}"
+            # Only local process tools explicitly prepare bounded, scrubbed failure evidence.
+            # An arbitrary failed tool can carry sensitive payloads in its output.
+            if (
+                not res.ok and res.output and res.tool_name in {"shell", "execute_code"}
+                and (res.metadata or {}).get("process_diagnostic") is True
+            ):
+                raw_tool_text += "\n" + res.output
+            if len(raw_tool_text) > 12_000:
+                raw_tool_text = _bounded_output(loop, t_name, raw_tool_text)
+            ctx.messages.append({
+                "role": "tool",
+                "name": t_name,
+                "tool_call_id": tc_id,
+                "content": raw_tool_text,
+            })
+        return strategy_hint
+
+    def halted(self) -> dict[str, Any] | None:
+        loop, ctx, step = self.loop, self.ctx, self.ctx.step
+        if loop._reliability is not None and loop._reliability.check_loop(ctx.tool_history):
+            loop._emit("turn.loop_halted", {"step": step})
+            last_err = next(
+                (
+                    f"{m.get('name')}: {str(m.get('content') or '').splitlines()[0][:180]}"
+                    for m in reversed(ctx.messages)
+                    if m.get("role") == "tool" and str(m.get("content") or "").startswith("ERROR:")
+                ),
+                "",
+            )
+            halt_msg = (
+                f"Halted: repeated tool-call loop detected. Last error — {last_err}"
+                if last_err
+                else "Halted: repeated tool-call loop detected."
+            )
+            return {
+                "verdict": TurnVerdict.LOOP_HALTED.value,
+                "content": halt_msg,
+                "steps": step,
+                "messages": ctx.messages,
+                "tool_calls": list(ctx.tool_history),
+                "usage": dict(self.usage),
+            }
+        return None
+
+
+def _bounded_output(loop: AgentLoop, name: str, text: str) -> str:
+    offloader = loop._context_guard.offloader
+    if offloader is not None and hasattr(offloader, "maybe_offload"):
+        try:
+            return offloader.maybe_offload(name, text)[0]
+        except (ValueError, TypeError, OSError, RuntimeError) as exc:
+            loop._emit("tool.offload_failed", {"tool": name, "error_type": type(exc).__name__})
+    return text[:6000] + f"\n... [truncated {len(text) - 9000} chars] ...\n" + text[-3000:]
+
+
+def _repeated_failure_hint(ctx: TurnContext) -> str | None:
+    # Pre-halt loop breaker: if the last 2 consecutive calls were identical failures,
+    # inject an explicit recovery hint before the next identical retry triggers loop_halted.
+    if len(ctx.tool_history) >= 2:
+        h1, h2 = ctx.tool_history[-2], ctx.tool_history[-1]
+        if (
+            not h1.get("ok")
+            and not h2.get("ok")
+            and h1.get("tool") == h2.get("tool")
+            and json.dumps(h1.get("arguments", {}), sort_keys=True, default=str)
+            == json.dumps(h2.get("arguments", {}), sort_keys=True, default=str)
+        ):
+            return (
+                f"LOOP WARNING: Your last 2 identical calls to `{h2.get('tool')}` both failed. "
+                "Do NOT repeat the exact same call again or this turn will halt. "
+                "Read the error message carefully, fix the argument shape/names (or call `tool_describe`), "
+                "or change your approach."
+            )
+    return None
+
+
+def _bound_calls(loop, tool_calls, remaining_tool_calls, mutation_limit):
+    tool_calls_truncated = len(tool_calls) > remaining_tool_calls
+    if tool_calls_truncated:
+        tool_calls = tool_calls[:remaining_tool_calls]
+    mutation_count = 0
+    bounded_tool_calls = []
+    mutation_batch_truncated = False
+    for tool_call in tool_calls:
+        resolved_name = loop._resolve_tool_name(str(tool_call.get("name") or "")).strip().lower()
+        if resolved_name in _CODE_EDIT_TOOLS:
+            mutation_count += 1
+            if mutation_count > mutation_limit:
+                mutation_batch_truncated = True
+                continue
+        bounded_tool_calls.append(tool_call)
+    return bounded_tool_calls, tool_calls_truncated, mutation_batch_truncated
+
+
+def _initial_context(loop: AgentLoop, prompt: str, history) -> tuple[TurnContext, set[str]]:
+    volatile_tail = loop._volatile_system_suffix.strip()
+    user_content = (
+        f"<system-reminder>\n{volatile_tail}\n</system-reminder>\n\n{prompt}"
+        if volatile_tail
+        else prompt
+    )
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": loop._effective_system_prompt()},
+        *(dict(message) for message in history),
+        {"role": "user", "content": user_content},
+    ]
+    ctx = TurnContext(session_id=loop._session_id, messages=messages)
+    used_call_ids = {str(row["tool_call_id"]) for row in messages if row.get("tool_call_id")}
+    for row in messages:
+        used_call_ids.update(
+            str(call["id"]) for call in row.get("tool_calls") or ()
+            if isinstance(call, Mapping) and call.get("id")
+        )
+    return ctx, used_call_ids
+
+
+def execute_turn(
+    loop: AgentLoop,
+    prompt: str,
+    *,
+    user_request: str | None = None,
+    max_steps: int = 20,
+    extra_slices: int = 0,
+    max_tool_calls: int = MAX_TOOL_CALLS,
+    max_read_stall: int = 8,
+    max_mutating_calls_per_step: int = 4,
+    pre_slice_guard: Any = None,
+    history: Sequence[Mapping[str, Any]] = (),
+    mailbox: Any = None,
+    cancel_scope: Any = None,
+) -> Mapping[str, Any]:
+    from .primitives import MailPriority, instantiate_middlewares_for_run
+
+    saved_middlewares = loop._middlewares
+    loop._middlewares = instantiate_middlewares_for_run(saved_middlewares, loop._session_id)
+    liveness_wd: TurnLivenessWatchdog | None = None
+    try:
+        loop._apply_turn_toolset_routing(prompt)
+        ctx, used_call_ids = _initial_context(loop, prompt, history)
+        issued_call_ids: set[str] = set()
+        liveness_wd = _start_liveness_watchdog(loop, ctx, mailbox=mailbox, cancel_scope=cancel_scope)
+        convergence = TaskConvergenceController(
+            prompt if user_request is None else user_request,
+            max_read_stall=max_read_stall, workspace=loop._workspace,
+        )
+        proof = convergence.evidence
+        tool_call_limit = max(4, min(int(max_tool_calls), 64))
+        tool_warning_at = max(1, int(tool_call_limit * 0.85))
+        available_tool_names = {
+            str(t.get("name") or "").strip().lower()
+            for t in (loop._tools.list_tools() or ())
+            if isinstance(t, Mapping)
+        }
+        has_edit_tool = bool(available_tool_names & _CODE_EDIT_TOOLS)
+        has_verify_tool = bool(available_tool_names & _VERIFY_TOOLS)
+        has_shell = "shell" in available_tool_names
+        if proof.root and (proof.names or proof.command or proof.reads):
+            ctx.metadata["_pending_verification"] = True
+            loop._middlewares.append(proof)
+            if hint := proof.read_hint(available="read_file" in available_tool_names):
+                loop._promote_tools(["read_file"], max_total=24)
+                ctx.messages[-1]["content"] += "\n\n" + hint
+            if proof.names:
+                ctx.messages[-1]["content"] += "\n\n" + proof.path_hint()
+            if proof.awaiting_run and has_shell:
+                loop._promote_tools(["shell"], max_total=24)
+                ctx.messages[-1]["content"] += "\n\n" + proof.repair_hint(loop._workspace, False, True)
+        tool_calls_made = 0
+        tool_budget_warned = False
+        state = _TurnState(loop, ctx, convergence, has_edit_tool, has_verify_tool, mailbox, cancel_scope)
+        mutation_limit = max(1, min(int(max_mutating_calls_per_step), 16))
+
+        loop._emit("turn.start", {
+            "prompt": prompt,
+            "max_steps": max_steps,
+            "max_tool_calls": tool_call_limit,
+            "max_read_stall": max_read_stall,
+        })
+
+        slice_steps = max(1, max_steps)
+        total_steps = slice_steps * (1 + min(2, max(0, extra_slices)))
+        for step in range(1, total_steps + 1):
+            if cancel_scope is not None and getattr(cancel_scope, "is_cancelled", False):
+                loop._emit("turn.cancelled", {"step": step})
+                return {
+                    "verdict": TurnVerdict.LOOP_HALTED.value,
+                    "content": "Cancelled by CancelScope.",
+                    "steps": step - 1,
+                    "messages": ctx.messages,
+                    "usage": dict(state.usage),
+                }
+            if mailbox is not None:
+                incoming = mailbox.drain()
+                for m in incoming:
+                    if m.priority == MailPriority.ABORT:
+                        loop._emit("turn.aborted", {"step": step, "reason": m.content})
+                        return {
+                            "verdict": TurnVerdict.LOOP_HALTED.value,
+                            "content": f"Aborted: {m.content}",
+                            "steps": step - 1,
+                            "messages": ctx.messages,
+                            "usage": dict(state.usage),
+                        }
+                    ctx.messages.append({"role": "user", "content": f"[STEER] {m.content}"})
+                    m.acknowledge()
+
+            ctx.step = step
+            ctx.messages = loop._compact(ctx.messages)
+
+            if step > slice_steps and (step - 1) % slice_steps == 0:
+                if pre_slice_guard is not None and pre_slice_guard():
+                    loop._emit("turn.estop_halted", {"step": step})
+                    return {
+                        "verdict": TurnVerdict.LOOP_HALTED.value,
+                        "content": "Halted by E-Stop before continuation slice.",
+                        "steps": step - 1,
+                        "messages": ctx.messages,
+                        "usage": dict(state.usage),
+                    }
+                loop._emit("turn.continued", {"step": step, "slice_steps": slice_steps})
+            loop._emit("step.model_start", {"step": step})
+            if liveness_wd is not None:
+                liveness_wd.touch(label=f"step_{step}_model")
+            try:
+                resp = loop._invoke_model(
+                    ctx,
+                    allowed_tool_names=(
+                        frozenset({"shell"}) if proof.awaiting_run and has_shell
+                        else _VERIFY_TOOLS if convergence.must_verify_now else None
+                    ),
+                    cancel_event=getattr(mailbox, "abort_event", None),
+                    mailbox=mailbox,
+                    cancel_scope=cancel_scope,
+                )
+            except RecoveryInterruptedError:
+                resp = {}
+            if liveness_wd is not None:
+                liveness_wd.touch(label=f"step_{step}_model_done")
+            state.record_usage(resp)
+            # A stop or steer can arrive while the provider is producing this reply.
+            # Check before accepting its final answer or dispatching its proposed tools.
+            if mailbox is not None:
+                incoming = mailbox.drain()
+                for message in incoming:
+                    if message.priority == MailPriority.ABORT:
+                        loop._emit("turn.aborted", {"step": step, "reason": message.content})
+                        return {"verdict": TurnVerdict.LOOP_HALTED.value, "content": f"Aborted: {message.content}",
+                                "steps": step, "messages": ctx.messages, "usage": dict(state.usage)}
+                    ctx.messages.append({"role": "user", "content": f"[STEER] {message.content}"})
+                    if step < total_steps:
+                        message.acknowledge()
+                if incoming:
+                    if step < total_steps:
+                        continue
+                    # The pending reply predates the correction. It cannot authorize any tool calls.
+                    loop._emit("turn.steer_expired", {"step": step})
+                    text = "The correction arrived at the step limit. The previous action was discarded. Please resume with your correction."
+                    return {"verdict": "incomplete", "content": text, "steps": step,
+                            "messages": ctx.messages, "tool_calls": list(ctx.tool_history), "usage": dict(state.usage)}
+            content = str(resp.get("content") or "")
+            tool_calls, call_errors = normalize_tool_calls(
+                resp.get("tool_calls"), step=step, used_ids=used_call_ids, issued_ids=issued_call_ids,
+                allow_repair=loop._reliability is not None,
+            )
+            tool_calls, tool_calls_truncated, mutation_batch_truncated = _bound_calls(
+                loop, tool_calls, tool_call_limit - tool_calls_made, mutation_limit,
+            )
+
+            assistant_msg: dict[str, Any] = {"role": "assistant", "content": content}
+            if tool_calls:
+                assistant_msg["tool_calls"] = tool_calls
+            ctx.messages.append(assistant_msg)
+
+            if not tool_calls:
+                if not content.strip():
+                    ctx.messages.pop()
+                    content = state.recover_empty(prompt)
+                    ctx.messages.append({"role": "assistant", "content": content})
+                    return state.finish(content, step, checkpoint=True)
+                if step < total_steps:
+                    nudge = convergence.maybe_finish_nudge(
+                        workspace=loop._workspace, has_edit_tool=has_edit_tool, has_verify_tool=has_verify_tool,
+                        verify_edits=loop._verify_after_edit,
+                    )
+                    if nudge:
+                        ctx.messages.append({"role": "user", "content": nudge})
+                        loop._emit("turn.verify_nudge", {"step": step, "files": list(convergence.mutated_files)})
+                        continue
+                return state.finish(content, step, checkpoint=True)
+
+            batch_results = loop._execute_tool_batch(ctx, tool_calls, cancel_scope=cancel_scope, call_errors=call_errors)
+            tool_calls_made += len(batch_results)
+            strategy_hint = state.record_batch(batch_results)
+            if proof.awaiting_run and proof.rejected >= 3:
+                ctx.messages.append({"role": "assistant", "content": ""})
+                return state.finish("", step)
+            state.update_verification()
+
+            if mutation_batch_truncated:
+                loop._emit("turn.mutation_batch_limited", {"step": step, "limit": mutation_limit})
+                strategy_hint = (
+                    f"PER-STEP WRITE LIMIT: executed {mutation_limit} file mutations and deferred the rest. "
+                    "Inspect those results; run the narrowest targeted verification before making more edits."
+                )
+
+            force_reason = (
+                convergence.force_synthesis_reason(loop._workspace)
+                if tool_calls_made < tool_call_limit and not tool_calls_truncated
+                else None
+            )
+            if force_reason:
+                loop._emit("turn.convergence_forced", {"step": step, "reason": force_reason})
+                content = state.summarize(
+                    f"Convergence guard: {force_reason}. Stop using tools and answer the current request now "
+                    "from the evidence already gathered. If a requested side effect was not completed, say so "
+                    "plainly; do not claim success."
+                )
+                content = state.recover_empty(prompt) if content == "" else content or ""
+                ctx.messages.append({"role": "assistant", "content": content})
+                return state.finish(content, step)
+
+            if not tool_budget_warned and tool_calls_made >= tool_warning_at:
+                tool_budget_warned = True
+                strategy_hint = (
+                    f"TOOL BUDGET: {tool_call_limit - tool_calls_made} calls remain this turn. "
+                    "Use the results already gathered and finish now unless one essential action remains."
+                )
+
+            if tool_calls_made >= tool_call_limit or tool_calls_truncated:
+                loop._emit("turn.budget_exhausted", {"steps": step, "tool_calls": tool_calls_made})
+                content = state.summarize(
+                    f"The {tool_call_limit}-call turn budget is exhausted. Give a concise progress report for "
+                    f"the current request ({prompt[:300]}) using existing results only. State what was verified "
+                    "and anything incomplete; do not call tools or claim an unverified success."
+                ) or f"Stopped after the {tool_call_limit}-call turn budget was exhausted."
+                ctx.messages.append({"role": "assistant", "content": content})
+                return state.finish(content, step, budget=True)
+
+            if stopped := state.halted():
+                return stopped
+            strategy_hint = strategy_hint or _repeated_failure_hint(ctx)
+
+            if strategy_hint and step < total_steps:
+                loop._emit("turn.strategy_shift", {"step": step, "hint": strategy_hint})
+                ctx.messages.append({"role": "user", "content": strategy_hint})
+
+        loop._emit("turn.budget_exhausted", {"steps": total_steps})
+        content = f"Reached the {total_steps}-step tool limit. The tool results above show what ran."
+        if cancel_scope is None or not getattr(cancel_scope, "is_cancelled", False):
+            ctx.step = total_steps + 1
+            content = state.summarize(
+                "The tool-step limit for this turn has been reached. Give a concise answer or progress update "
+                f"specifically for the current user request ({prompt[:300]}) using the tool results already available. "
+                "State what was verified, anything incomplete or blocked, and the next step. Do not ask for or call tools."
+            ) or content
+        ctx.messages.append({"role": "assistant", "content": content})
+        return state.finish(content, total_steps, budget=True)
+    finally:
+        if liveness_wd is not None:
+            liveness_wd.stop()
+        loop._middlewares = saved_middlewares

@@ -8,7 +8,6 @@ import type { ReactElement, ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
-import { SessionStatusDot } from '@/app/chat/session-status-dot'
 import { BotChatTabLead } from '@/components/chat-agent-tab'
 import { I18nProvider, setRuntimeI18nLocale } from '@/i18n'
 import { $selectedStoredSessionId } from '@/store/session'
@@ -70,7 +69,7 @@ describe('the Sessions pane tab label', () => {
 })
 
 describe('the workspace tab lead', () => {
-  it('follows the runtime shell and the bot scope', () => {
+  it('uses the bot scope with either saved layout preference', () => {
     const leadType = () => {
       const data = registry.getArea('panes').find(candidate => candidate.id === 'workspace')!.data as {
         tabLead?: () => ReactNode
@@ -87,7 +86,7 @@ describe('the workspace tab lead', () => {
     $selectedStoredSessionId.set('bot-chat')
 
     try {
-      expect(leadType()).toBe(SessionStatusDot)
+      expect(leadType()).toBe(BotChatTabLead)
 
       setPortalPreferred(true)
       expect(leadType()).toBe(BotChatTabLead)

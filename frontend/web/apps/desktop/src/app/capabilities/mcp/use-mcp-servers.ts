@@ -32,7 +32,7 @@ import { type ServerStatus, statusOf } from './mcp-status'
 import { type McpDraft, useMcpDraft } from './use-mcp-draft'
 import { type McpProbes, useMcpProbes } from './use-mcp-probes'
 
-type PublishedProbes = Pick<McpProbes, 'costFor' | 'probes' | 'runProbe' | 'toolCounts' | 'usageByServer'>
+type PublishedProbes = Pick<McpProbes, 'costFor' | 'probes' | 'runProbe' | 'toolCounts' | 'usageByServer' | 'recordedCalls'>
 
 export interface McpServersController extends McpDraft, PublishedProbes {
   addServerEntry: (name: string, entry: McpServerEntry) => Promise<boolean>
@@ -432,6 +432,7 @@ export function useMcpServers({ gateway, pluginServers, profile }: UseMcpServers
     statuses,
     toggleTool,
     toolCounts: fleet.toolCounts,
+    recordedCalls: fleet.recordedCalls,
     usageByServer: fleet.usageByServer
   }
 }

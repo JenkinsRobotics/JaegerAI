@@ -14,17 +14,30 @@ from __future__ import annotations
 
 import inspect
 import json
+import logging
 import sqlite3
 import threading
 import time
+import traceback
 import uuid
+from collections.abc import Callable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any
 
 from jaeger_contracts import EventBusPort, ExecutionLoopPort, SandboxProfile
+
+
+def _sanitized_trace(exc: Exception):
+    """Preserve call sites while excluding exception values, arguments and causes."""
+    sites = [
+        f"{Path(frame.f_code.co_filename).name}:{line} in {frame.f_code.co_name}"
+        for frame, line in traceback.walk_tb(exc.__traceback__)
+    ]
+    # A raw traceback includes source lines and full local paths, even with a sanitized exception.
+    return RuntimeError, RuntimeError(f"{type(exc).__name__} at {' -> '.join(sites[-10:])}"), None
 
 
 def intersect_sandbox_profiles(parent: SandboxProfile, requested: SandboxProfile | None) -> SandboxProfile:
@@ -89,12 +102,18 @@ class DurableMailbox:
             )
             return int(cur.lastrowid or 0)
 
-    def drain(self, recipient: str) -> list[dict[str, Any]]:
+    def drain(self, recipient: str, *, senders: frozenset[str] | None = None) -> list[dict[str, Any]]:
+        """Claim matching unread messages once without consuming other conversations' mail."""
+        if senders is not None and not senders:
+            return []
         with closing(sqlite3.connect(str(self._db))) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
             rows = conn.execute(
                 "SELECT id, sender, payload_json, created_at FROM mail WHERE recipient = ? AND delivered = 0 ORDER BY id ASC",
                 (recipient,),
             ).fetchall()
+            if senders is not None:
+                rows = [row for row in rows if row[1] in senders]
             if rows:
                 ids = [(r[0],) for r in rows]
                 conn.executemany("UPDATE mail SET delivered = 1 WHERE id = ?", ids)
@@ -190,6 +209,7 @@ class SubagentOrchestrator:
         goal_id: str = "",
         title: str = "",
         is_autonomous: bool = False,
+        user_request: str | None = None,
         on_start: Callable[[str], None] | None = None,
         on_complete: Callable[[Mapping[str, Any]], None] | None = None,
     ) -> str:
@@ -229,6 +249,36 @@ class SubagentOrchestrator:
             if live_mb is not None:
                 self._live_mailboxes[child_id] = live_mb
 
+        def _deliver(result: dict[str, Any]) -> None:
+            """Record each failed channel without rewriting or retrying settled work."""
+            result.pop("delivery_failures", None)
+            status = result["status"]
+            record = self.get_agent(child_id) or {}
+            deliveries: list[tuple[str, Callable[[], Any]]] = []
+            if self._mailbox is not None:
+                kind = "background_result" if status == "completed" else "background_error"
+                deliveries.append(("mailbox", lambda: self._mailbox.send(
+                    child_id, parent_id, {"kind": kind, "result": result},
+                )))
+            if self._events is not None:
+                event = {key: record.get(key) for key in ("agent_id", "role", "goal_id", "verdict", "steps", "title", "summary")}
+                event["ts"] = record["finished_at"]
+                deliveries.append(("events", lambda: self._events.publish(
+                    f"subagent.{status}", event, session_id=parent_id,
+                )))
+            if on_complete is not None:
+                deliveries.append(("callback", lambda: on_complete(dict(result))))
+            for channel, deliver in deliveries:
+                try:
+                    deliver()
+                except Exception as exc:
+                    result.setdefault("delivery_failures", []).append(channel)
+                    with self._lock:
+                        self._agents[child_id]["delivery_failures"] = list(result["delivery_failures"])
+                    logging.getLogger(__name__).warning(
+                        "Worker result delivery failed on %s", channel, exc_info=_sanitized_trace(exc)
+                    )
+
         def _run() -> Mapping[str, Any]:
             try:
                 factory_sig = inspect.signature(self._loop_factory)
@@ -238,6 +288,8 @@ class SubagentOrchestrator:
                     loop = self._loop_factory(child_id, role, effective)
                 run_sig = inspect.signature(loop.run_turn)
                 run_kwargs: dict[str, Any] = {}
+                if "user_request" in run_sig.parameters and user_request is not None:
+                    run_kwargs["user_request"] = user_request
                 if "max_steps" in run_sig.parameters:
                     run_kwargs["max_steps"] = max(1, int(max_steps))
                 if "mailbox" in run_sig.parameters and live_mb is not None:
@@ -246,28 +298,25 @@ class SubagentOrchestrator:
                 result["agent_id"] = child_id
                 result["role"] = role
                 result["goal_id"] = goal_id
+                verdict = str(result.get("verdict") or "").lower()
+                failed = result.get("ok") is False or verdict in {
+                    "incomplete", "error", "failed", "budget_exhausted", "loop_halted", "interrupted",
+                }
+                status = "failed" if failed else "completed"
                 with self._lock:
-                    rec = self._agents.get(child_id)
-                    if rec is not None:
-                        if rec["status"] != "cancelled":
-                            rec["status"] = "completed"
-                        rec["finished_at"] = time.time()
-                        rec["steps"] = int(result.get("steps") or 0)
-                        rec["verdict"] = str(result.get("verdict") or "")
-                        rec["summary"] = str(result.get("content") or "")[:600]
-                if self._mailbox is not None:
-                    self._mailbox.send(child_id, parent_id, {"kind": "background_result", "result": result})
-                if self._events is not None:
-                    self._events.publish(
-                        "subagent.completed",
-                        {"agent_id": child_id, "role": role, "goal_id": goal_id, "verdict": result.get("verdict")},
-                        session_id=parent_id,
-                    )
-                if on_complete is not None:
-                    try:
-                        on_complete(result)
-                    except Exception:
-                        pass
+                    rec = self._agents[child_id]
+                    if rec["status"] == "cancelled" or verdict == "cancelled":
+                        status = "cancelled"
+                        result.update(ok=False, verdict="cancelled")
+                    result["status"] = rec["status"] = status
+                    rec["finished_at"] = time.time()
+                    rec["steps"] = int(result.get("steps") or 0)
+                    rec["verdict"] = str(result.get("verdict") or "")
+                    rec["summary"] = str(result.get("content") or "")[:600]
+                    rec["error"] = str(result.get("error") or "")[:240]
+                    if result.get("verification"):
+                        rec["verification"] = result["verification"]
+                _deliver(result)
                 return result
             except Exception as exc:
                 err_res = {
@@ -275,6 +324,7 @@ class SubagentOrchestrator:
                     "role": role,
                     "goal_id": goal_id,
                     "verdict": "error",
+                    "status": "failed",
                     "error": f"{type(exc).__name__}: {exc}",
                     "content": "",
                 }
@@ -285,16 +335,7 @@ class SubagentOrchestrator:
                         rec["finished_at"] = time.time()
                         rec["verdict"] = "error"
                         rec["error"] = err_res["error"][:240]
-                if self._mailbox is not None:
-                    try:
-                        self._mailbox.send(child_id, parent_id, {"kind": "background_error", "result": err_res})
-                    except Exception:
-                        pass
-                if on_complete is not None:
-                    try:
-                        on_complete(err_res)
-                    except Exception:
-                        pass
+                _deliver(err_res)
                 raise
             finally:
                 with self._lock:
@@ -378,19 +419,54 @@ class SubagentOrchestrator:
             mailbox.steer(message, sender="owner", on_applied=on_applied)
             return True
 
-    def drain_messages(self, recipient: str) -> list[dict[str, Any]]:
+    def control_live(
+        self, recipient: str, *, started_at: float, control_revision: int, kind: str, message: str
+    ) -> dict[str, Any]:
+        """Compare the displayed run and revision before delivering to its live mailbox."""
+        conflict = {"ok": False, "error": "This worker changed. Review the latest activity."}
+        next_revision = control_revision + 1
+
+        def applied() -> None:
+            with self._lock:
+                if (self._agents.get(recipient) is worker and worker["status"] == "running"
+                        and worker.get("control_revision") == next_revision):
+                    worker["control_state"] = "applied"
+
+        with self._lock:
+            worker = self._agents.get(recipient)
+            mailbox = self._live_mailboxes.get(recipient)
+            if (not worker or worker["status"] != "running" or worker["started_at"] != started_at
+                    or worker.get("control_revision", 0) != control_revision or mailbox is None):
+                return conflict
+            if kind == "abort" and hasattr(mailbox, "abort"):
+                mailbox.abort("Stopped by owner")
+                worker["status"] = "cancelled"
+                state = "stop_requested"
+            elif (kind == "steer" and message.strip() and hasattr(mailbox, "steer")
+                  and worker.get("control_state") != "pending"):
+                mailbox.steer(message, sender="owner", on_applied=applied)
+                state = "pending"
+            else:
+                return conflict
+            worker.update(control_revision=next_revision, control_state=state)
+            return {"ok": True, "state": state, "control_revision": next_revision}
+
+    def drain_messages(
+        self, recipient: str, *, senders: frozenset[str] | None = None,
+    ) -> list[dict[str, Any]]:
         if self._mailbox is None:
             return []
-        return self._mailbox.drain(recipient)
+        if senders is None:
+            return self._mailbox.drain(recipient)
+        return self._mailbox.drain(recipient, senders=senders)
 
     def cancel(self, agent_id: str, *, reason: str = "Cancelled by coordinator") -> bool:
         with self._lock:
             rec = self._agents.get(agent_id)
             live_mb = self._live_mailboxes.get(agent_id)
-            if rec is None:
+            if rec is None or rec["status"] != "running":
                 return False
-            if rec["status"] == "running":
-                rec["status"] = "cancelled"
+            rec["status"] = "cancelled"
         if live_mb is not None:
             if hasattr(live_mb, "abort"):
                 live_mb.abort(reason)
@@ -404,6 +480,11 @@ class SubagentOrchestrator:
         with self._lock:
             rec = self._agents.get(agent_id)
             return dict(rec) if rec is not None else None
+
+    def active_count(self) -> int:
+        """Include stopping workers until their loop actually exits."""
+        with self._lock:
+            return sum(record["finished_at"] is None for record in self._agents.values())
 
     def list_agents(self, *, include_completed: bool = True, limit: int = 20) -> list[dict[str, Any]]:
         with self._lock:
@@ -454,6 +535,7 @@ class CronScheduler:
                     job.fn()
                     job.runs += 1
                     fired.append(job.job_id)
-                except Exception:
+                except Exception as exc:
                     job.errors += 1
+                    logging.getLogger(__name__).warning("Scheduled callback failed", exc_info=_sanitized_trace(exc))
         return fired

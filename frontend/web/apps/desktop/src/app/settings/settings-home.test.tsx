@@ -12,7 +12,6 @@ import { $commandPaletteOpen, $commandPalettePage, $commandPaletteSeed } from '@
 import { previewInterfaceMode } from '@/store/interface-mode'
 import { $activeGatewayProfile } from '@/store/profile'
 import { $connection } from '@/store/session'
-import { $shellChoice } from '@/store/shell-variant'
 
 import { redesignSettingsLabels } from './redesign-navigation'
 import { redesignNavigationCopy } from './redesign-navigation-copy'
@@ -61,7 +60,6 @@ function home() {
 const originalDesktop = window.jaegerDesktop
 
 beforeEach(() => {
-  $shellChoice.set(true)
   previewInterfaceMode(null)
   $activeGatewayProfile.set('default')
   $connection.set(null)
@@ -79,7 +77,6 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   window.jaegerDesktop = originalDesktop
-  $shellChoice.set(null)
   previewInterfaceMode(null)
   $activeGatewayProfile.set('default')
   $connection.set(null)
@@ -179,9 +176,10 @@ describe('the full-page Settings home (HADESK-440)', () => {
 
   it('opens Documentation externally', () => {
     renderSettings('/settings')
-    fireEvent.click(within(home()).getByRole('button', { name: /^Documentation/ }))
-
-    expect(openExternalLink).toHaveBeenCalledWith(DOCS_URL)
+    const link = within(home()).getByRole('link', { name: /^Documentation/ })
+    expect(link.getAttribute('href')).toBe(DOCS_URL)
+    expect(link.getAttribute('target')).toBe('_blank')
+    expect(link.getAttribute('rel')).toContain('noopener')
   })
 
   it('opens the settings palette from the header search', () => {

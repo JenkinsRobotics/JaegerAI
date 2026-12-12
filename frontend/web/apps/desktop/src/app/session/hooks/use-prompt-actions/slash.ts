@@ -26,6 +26,8 @@ import {
 import { isMissingRpcMethod } from '@/lib/gateway-rpc'
 import { type GuardedModelSwitchResult, surfaceModelSwitchConfirm } from '@/lib/guarded-model-switch'
 import { applyReasoningSlashResult, reasoningSlashParams } from '@/lib/reasoning-slash'
+import { usesLocalWorkbench } from '@/lib/workbench-backend'
+import { LOCAL_HISTORY_NOTICE, localRewriteCommand } from '@/lib/workbench-transcript'
 import { setSessionYolo } from '@/lib/yolo-session'
 import { openCommandPalettePage } from '@/store/command-palette'
 import { markCompressDeferred } from '@/store/compaction'
@@ -258,6 +260,11 @@ export function useSlashCommand(deps: SlashCommandDeps) {
         options?.destination ?? captureSubmissionDestination(initialStoredId ?? initialRuntimeId, ambientRequestGateway)
 
       const requestGateway = destination.requestGateway
+
+      if (usesLocalWorkbench(destination.source.connectionId) && localRewriteCommand(rawCommand)) {
+        notify({ kind: 'warning', message: LOCAL_HISTORY_NOTICE })
+        return false
+      }
 
       const retryOptions = { ...options, retryText: rawCommand }
 

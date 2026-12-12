@@ -10,23 +10,28 @@ import subprocess
 import sys
 from typing import Any, Mapping
 
-from jaeger_contracts import ToolResult
 from jaeger_skills import discover_external_agents, import_external_agent
-from jaeger_tools import PtySessionManager, ToolRegistry, ToolSpec, register_builtin_tools
+from jaeger_tools import PtySessionManager, ToolRegistry, register_builtin_tools
 
 from ..platform_tools import register_platform_tools
 from .avatar_expression_bridge import avatar_hud_tool
 from .predictive_synthesis import predictive_synthesis_context
 
 
-def workspace_for_session(rt: Any, session_id: str) -> Path:
+def workspace_for_session(rt: Any, session_id: str, *, require_bound: bool = False) -> Path:
     """Resolve the IDE/client-selected workspace for this session, falling back safely."""
     session = rt.store.get_session(session_id)
+    if require_bound and not session:
+        raise RuntimeError("Session workspace no longer available")
     raw = str((session or {}).get("workspace") or "").strip()
     if not raw:
         return rt.workspace
     candidate = Path(raw).expanduser().resolve()
-    return candidate if candidate.is_dir() else rt.workspace
+    if candidate.is_dir():
+        return candidate
+    if require_bound:
+        raise RuntimeError("Session workspace is no longer a directory")
+    return rt.workspace
 
 
 def tools_for_workspace(rt: Any, workspace: Path) -> ToolRegistry:
@@ -57,6 +62,16 @@ def tools_for_workspace(rt: Any, workspace: Path) -> ToolRegistry:
             allow_network=rt._elevated_mode,
             shell_timeout_s=120.0 if rt._elevated_mode else 45.0,
         )
+        from ..tools import make_tool_registrar
+        from ..tools.tools_coding_workspace import register_workspace_skills
+
+        register = make_tool_registrar(rt, registry=scoped)
+
+        def register_available(name: str, *args: Any, **kwargs: Any) -> None:
+            if rt.tools.get_spec(name) is not None:
+                register(name, *args, **kwargs)
+
+        register_workspace_skills(rt, register_available, resolved)
         for name, spec in rt.tools._tools.items():  # noqa: SLF001
             if name not in scoped._tools and not name.startswith("pty_"):  # noqa: SLF001
                 scoped.register(spec)
@@ -64,52 +79,9 @@ def tools_for_workspace(rt: Any, workspace: Path) -> ToolRegistry:
             pty = PtySessionManager(resolved, sandbox=rt.sandbox)
             rt._session_pty_managers[resolved] = pty
 
-            def _pty_spec(
-                name: str,
-                description: str,
-                schema: Mapping[str, Any],
-                handler: Any,
-                *,
-                read_only: bool = False,
-            ) -> None:
-                def _wrapped(args: Mapping[str, Any]) -> ToolResult:
-                    try:
-                        return ToolResult(name, True, output=json.dumps(handler(args), ensure_ascii=False, indent=2))
-                    except Exception as exc:  # noqa: BLE001
-                        return ToolResult(name, False, error=str(exc))
+            from .worker_terminal import register_project_terminal
 
-                scoped.register(ToolSpec(
-                    name=name, description=description, schema=schema, handler=_wrapped,
-                    read_only=read_only, tier="read_only" if read_only else "write_local", source="jaeger-tools",
-                ))
-
-            _pty_spec(
-                "pty_start", "Start an interactive PTY command or local background server inside the workspace.",
-                {"type": "object", "properties": {"command": {"type": "string"}, "cwd": {"type": "string"},
-                 "initial_wait_s": {"type": "number", "default": 0.25}}, "required": ["command"]},
-                lambda args: pty.start(str(args["command"]), cwd=args.get("cwd"),
-                                       initial_wait_s=float(args.get("initial_wait_s") or 0.25)),
-            )
-            _pty_spec(
-                "pty_send", "Send stdin input to a live interactive PTY session and read new output.",
-                {"type": "object", "properties": {"pty_id": {"type": "string"}, "data": {"type": "string"},
-                 "enter": {"type": "boolean", "default": True}, "wait_s": {"type": "number", "default": 0.25}},
-                 "required": ["pty_id", "data"]},
-                lambda args: pty.send(str(args["pty_id"]), str(args["data"]),
-                                      enter=bool(args.get("enter", True)), wait_s=float(args.get("wait_s") or 0.25)),
-            )
-            _pty_spec(
-                "pty_read", "Read unread output and status from a live PTY session. Read-only.",
-                {"type": "object", "properties": {"pty_id": {"type": "string"},
-                 "wait_s": {"type": "number", "default": 0.1}}, "required": ["pty_id"]},
-                lambda args: pty.read(str(args["pty_id"]), wait_s=float(args.get("wait_s") or 0.1)),
-                read_only=True,
-            )
-            _pty_spec(
-                "pty_stop", "Stop a PTY session cleanly and return final output and exit code.",
-                {"type": "object", "properties": {"pty_id": {"type": "string"}}, "required": ["pty_id"]},
-                lambda args: pty.stop(str(args["pty_id"])),
-            )
+            register_project_terminal(scoped, pty)
         rt._session_tool_registries[resolved] = scoped
         return scoped
 

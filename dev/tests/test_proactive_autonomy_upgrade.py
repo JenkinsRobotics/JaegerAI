@@ -274,8 +274,8 @@ def test_heartbeat_and_prediction_agenda_actually_executes_when_goals_empty(tmp_
 def test_decision_digest_surfaces_autodream_pending_proposals_and_backlog(tmp_path: Path) -> None:
     rt = ModularGatewayRuntime(workspace=tmp_path / "ws", state_dir=tmp_path / "state")
     try:
-        rt.learning.record(kind="failure_reflection", summary="Avoid looping on shell timeout.", tags=["shell"], confidence=0.9)
-        rt.learning.record(kind="failure_reflection", summary="Use background mode on shell timeout.", tags=["shell"], confidence=0.9)
+        rt.learning.record(kind="failure_reflection", generalized=True, summary="Avoid looping on shell timeout.", tags=["shell"], confidence=0.9)
+        rt.learning.record(kind="failure_reflection", generalized=True, summary="Use background mode on shell timeout.", tags=["shell"], confidence=0.9)
         rt.autodream.run_cycle()
         rt.learning.upsert_goal(goal_id="g_paused_1", domain="ops", title="Paused NAS work", status="paused", priority=1)
         rt.task_board.suggest_plan(

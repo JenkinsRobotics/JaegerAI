@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it } from 'vitest'
 
-import { $portalPreferred, installShellAttribute } from './shell-variant'
+// Import the shipped module explicitly, outside Vitest’s policy fixture.
+import { $portalPreferred, installShellAttribute } from './shell-variant.ts'
 
 afterEach(() => {
   localStorage.clear()

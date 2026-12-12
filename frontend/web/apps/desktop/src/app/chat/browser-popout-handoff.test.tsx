@@ -1,4 +1,4 @@
-import { act, cleanup, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // The consent dialog has its own test file and needs a QueryClientProvider;
@@ -67,9 +67,10 @@ async function expectGuestWithUrl(rendered: ReturnType<typeof render>, url: stri
     { timeout: 30000 }
   )
 
-  // Identity: the pop-out bar offers pop-in for this tab (icon-only glyph with
-  // an accessible name, so assert the aria-label, not text content).
-  expect(rendered.container.querySelector('[aria-label="Pop in"]')).not.toBeNull()
+  // The current browser bar places Pop in inside its action menu.
+  const more = rendered.getByRole('button', { name: 'More actions' })
+  fireEvent.keyDown(more, { key: 'Enter' })
+  expect(await rendered.findByRole('menuitem', { name: 'Pop in' })).toBeTruthy()
 
   // Address bar tracks the handed-off URL.
   expect((rendered.container.querySelector('input') as HTMLInputElement | null)?.value).toContain('127.0.0.1')

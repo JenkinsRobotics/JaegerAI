@@ -15,9 +15,10 @@ from typing import Any, Callable, Mapping
 from jaeger_authority import redact_text
 from jaeger_loop.primitives import MailPriority, TurnMailbox
 
+from .event_journal_repo import unknown_tool_outcome
 from .store import GatewayStore
-from .visuals import extract_reply_visuals
 from .stream import SessionEventHub, StaleWriterError
+from .visuals import extract_reply_visuals, merge_reply_media
 
 RunExecutor = Callable[[str, str, int, SessionEventHub, list[str]], Mapping[str, Any]]
 OWNER_SCHEDULE_PROPOSAL_ALLOWED: ContextVar[bool] = ContextVar("owner_schedule_proposal_allowed", default=False)
@@ -65,10 +66,12 @@ class RunCoordinator:
         store: GatewayStore,
         hub: SessionEventHub,
         executor: RunExecutor,
+        worker_count: Callable[[], int] | None = None,
     ) -> None:
         self._store = store
         self._hub = hub
         self._executor = executor
+        self._worker_count = worker_count
         # Image-aware executors accept the run's images as a 5th positional arg; older ones take 4.
         try:
             self._executor_takes_images = len(inspect.signature(executor).parameters) >= 5
@@ -80,12 +83,23 @@ class RunCoordinator:
         self._live_requests: dict[str, Future[Mapping[str, Any]]] = {}
         self._active_sessions: set[str] = set()
         self._active_requests: dict[str, str] = {}
+        self._stop_requests: set[str] = set()
         self._active_generations: dict[str, int] = {}
         self._mailboxes: dict[str, TurnMailbox] = {}
         self._closed = False
         self._store.recover_interrupted_runs()
         self._fiber = threading.Thread(target=self._loop, name="jaeger-run-coordinator", daemon=True)
         self._fiber.start()
+
+    def activity_counts(self) -> dict[str, int]:
+        """Public counts only. Never take the worker lock under the coordinator lock."""
+        workers = self._worker_count() if self._worker_count else 0
+        with self._doorbell:
+            return {
+                "running": len(self._active_sessions) + workers,
+                "running_workers": workers,
+                "queued": sum(map(len, self._queues.values())),
+            }
 
     def active_generation(self, session_id: str) -> int:
         """Return the active execution generation for ``session_id`` (0 when idle)."""
@@ -175,7 +189,7 @@ class RunCoordinator:
         except Exception:  # noqa: BLE001
             pass
 
-    def steer(self, session_id: str, prompt: str, *, existing_only: bool = False) -> dict[str, Any]:
+    def steer(self, session_id: str, prompt: str, *, existing_only: bool = False, expected_generation: int | None = None) -> dict[str, Any]:
         """Inject a live STEER message into the running turn's TurnMailbox.
 
         If no run is currently active for ``session_id``, seamlessly submits a
@@ -188,6 +202,8 @@ class RunCoordinator:
             mailbox = self._mailboxes.get(session_id)
             active_rid = self._active_requests.get(session_id)
             active_gen = self._active_generations.get(session_id, 0)
+            if expected_generation is not None and (active_gen != expected_generation or mailbox is None):
+                return {"ok": False, "steered": False, "mode": "stale_generation", "session_id": session_id}
             is_active = session_id in self._active_sessions and mailbox is not None
         if not is_active or mailbox is None:
             if existing_only:
@@ -273,6 +289,8 @@ class RunCoordinator:
         with self._doorbell:
             pending = self._queues.get(session_id)
             if pending:
+                if any(item.request_id == request_id and item.client_controls.get("offline_only") for item in pending):
+                    return {"ok": False, "error": "An offline request must run as its own turn.", "conflict": True}
                 kept: deque[_QueuedRun] = deque()
                 while pending:
                     item = pending.popleft()
@@ -293,15 +311,17 @@ class RunCoordinator:
         self._publish_queue_state(session_id)
         return self.steer(session_id, removed.prompt)
 
-    def cancel_active(self, session_id: str, *, reason: str = "Stopped by owner") -> dict[str, Any]:
+    def cancel_active(self, session_id: str, *, reason: str = "Stopped by owner", expected_generation: int | None = None) -> dict[str, Any]:
         """Request graceful abort of the currently running turn via TurnMailbox ABORT."""
         with self._doorbell:
             mailbox = self._mailboxes.get(session_id)
+            if expected_generation is not None and self._active_generations.get(session_id) != expected_generation:
+                return {"ok": False, "cancelled": False, "message": "stale_generation", "session_id": session_id}
             active_rid = self._active_requests.get(session_id)
-            is_active = session_id in self._active_sessions and mailbox is not None
-        if not is_active or mailbox is None:
-            return {"ok": True, "cancelled": False, "session_id": session_id, "message": "No active run."}
-        mailbox.abort(reason)
+            if not active_rid or mailbox is None or session_id not in self._active_sessions:
+                return {"ok": True, "cancelled": False, "session_id": session_id, "message": "No active run."}
+            self._stop_requests.add(active_rid)
+            mailbox.abort(reason)
         return {
             "ok": True,
             "cancelled": True,
@@ -341,6 +361,9 @@ class RunCoordinator:
         dropped_items: list[_QueuedRun] = []
         active_mb_to_abort: TurnMailbox | None = None
         admit_prompt = prompt if fingerprint_prompt is None else fingerprint_prompt
+        # Preserve existing fingerprints, but never replay a less restricted request as offline.
+        if client_controls and client_controls.get("offline_only") is True:
+            fingerprint_extra = {**(fingerprint_extra or {}), "offline_only": True}
         with self._doorbell:
             if self._closed:
                 raise RuntimeError("Run coordinator is closed")
@@ -355,6 +378,7 @@ class RunCoordinator:
                 admit_prompt,
                 request_id=request_id,
                 extra=fingerprint_extra,
+                journal_eligible=not agent_id and character_id in (None, "", "default"),
             )
             rid = req["request_id"]
             if is_replay:
@@ -478,6 +502,38 @@ class RunCoordinator:
                 return q.popleft()
         return None
 
+    def _record_turn_start(self, item: _QueuedRun, gen: int, remaining_q: list[dict[str, Any]]) -> int:
+        """Persist the owner message before publishing its authoritative ID."""
+        self._store.settle_request(item.request_id, "running", {})
+        self._store.set_session_status(item.session_id, "running")
+        user_metadata: dict[str, Any] = {"request_id": item.request_id}
+        if item.voice_mode:
+            user_metadata["channel"] = "voice"
+            user_metadata["voice_mode"] = True
+        if item.image_attachments:
+            user_metadata["images"] = [dict(img) for img in item.image_attachments]
+        message_id = self._store.append_message(
+            item.session_id, "user", item.prompt, metadata=user_metadata,
+        )
+        self._hub.publish(
+            item.session_id,
+            "run.started",
+            {"request_id": item.request_id, "generation": gen, "prompt": item.prompt,
+             "created_at": time.time(), "message_id": message_id, "queue": remaining_q,
+             "voice_mode": bool(item.voice_mode),
+             "images": [dict(img) for img in item.image_attachments]},
+            generation=gen,
+        )
+        return message_id
+
+    def _release_run(self, item: _QueuedRun) -> None:
+        with self._doorbell:
+            self._active_sessions.discard(item.session_id)
+            self._active_requests.pop(item.session_id, None)
+            self._mailboxes.pop(item.session_id, None)
+            self._stop_requests.discard(item.request_id)
+            self._doorbell.notify_all()
+
     def _run_item(self, item: _QueuedRun) -> None:
         gen = self._hub.open_generation(item.session_id, request_id=item.request_id)
         mailbox = TurnMailbox()
@@ -486,31 +542,23 @@ class RunCoordinator:
             self._active_generations[item.session_id] = gen
             self._mailboxes[item.session_id] = mailbox
             remaining_q = self._queue_snapshot_locked(item.session_id)
+        run_ctx_data: dict[str, Any] = {}
+
+        def pending_review() -> dict[str, Any] | None:
+            record = self._store.get_request(item.request_id)
+            return unknown_tool_outcome(record["result"]) if record else None
+
+        def settle(status: str, result: Mapping[str, Any]) -> None:
+            self._store.settle_request(
+                item.request_id, status, result, journal_excluded=bool(run_ctx_data.get("journal_excluded")),
+            )
+
         try:
-            self._store.settle_request(item.request_id, "running", {})
-            self._store.set_session_status(item.session_id, "running")
-            user_metadata: dict[str, Any] = {"request_id": item.request_id}
-            if item.voice_mode:
-                user_metadata["channel"] = "voice"
-                user_metadata["voice_mode"] = True
-            if item.image_attachments:
-                user_metadata["images"] = [dict(img) for img in item.image_attachments]
-            message_id = self._store.append_message(
-                item.session_id, "user", item.prompt, metadata=user_metadata,
-            )
-            self._hub.publish(
-                item.session_id,
-                "run.started",
-                {"request_id": item.request_id, "generation": gen, "prompt": item.prompt,
-                 "created_at": time.time(), "message_id": message_id, "queue": remaining_q,
-                 "voice_mode": bool(item.voice_mode),
-                 "images": [dict(img) for img in item.image_attachments]},
-                generation=gen,
-            )
+            message_id = self._record_turn_start(item, gen, remaining_q)
             # Start guard is evaluated immediately before execution: if it
             # returns False the run settles as a normal non-complete result
             # without invoking the model or any tools.
-            run_ctx_data: dict[str, Any] = {
+            run_ctx_data = {
                 "session_id": item.session_id,
                 "request_id": item.request_id,
                 "message_id": message_id,
@@ -537,22 +585,31 @@ class RunCoordinator:
                         result = dict(self._executor(item.session_id, item.prompt, gen, self._hub, item.images))
                     else:
                         result = dict(self._executor(item.session_id, item.prompt, gen, self._hub))
+                except StaleWriterError:
+                    raise
+                except Exception:
+                    with self._doorbell:
+                        if item.request_id not in self._stop_requests:
+                            self._mailboxes.pop(item.session_id, None)
+                            raise
+                    result = {}
                 finally:
                     ACTIVE_RUN_CONTEXT.reset(ctx_token)
                     OWNER_SCHEDULE_PROPOSAL_ALLOWED.reset(token)
-            outbound_media: list[dict[str, Any]] = []
-            seen_media_urls: set[str] = set()
-            for candidate in (
-                *(run_ctx_data.get("outbound_media") or ()),
-                *(result.get("media") or () if isinstance(result.get("media"), list) else ()),
-            ):
-                if not isinstance(candidate, Mapping):
-                    continue
-                m_url = str(candidate.get("url") or "").strip()
-                if not m_url or m_url in seen_media_urls:
-                    continue
-                seen_media_urls.add(m_url)
-                outbound_media.append(dict(candidate))
+            # Seal input under the same lock as Stop before accepting a provider result.
+            with self._doorbell:
+                self._mailboxes.pop(item.session_id, None)
+                stopped = item.request_id in self._stop_requests
+            review = pending_review()
+            if review:
+                stopped, result = False, review
+            elif stopped:
+                saved = (self._store.get_request(item.request_id) or {}).get("result") or {}
+                result = {k: result[k] for k in ("usage", "tool_calls", "worktree", "agent_id", "model_id") if k in result}
+                result.update(ok=False, verdict="interrupted", content="Aborted: Stopped by owner",
+                              tool_receipts=saved.get("tool_receipts", []))
+                run_ctx_data["outbound_media"] = []
+            outbound_media = merge_reply_media(run_ctx_data.get("outbound_media"), result.get("media"))
             if outbound_media:
                 result["media"] = outbound_media
             content = str(result.get("content") or "")
@@ -564,19 +621,14 @@ class RunCoordinator:
                 )
             )
             if was_superseded:
-                self._store.settle_request(
-                    item.request_id,
+                settle(
                     "interrupted",
                     {"ok": False, "verdict": "interrupted", "content": ""},
                 )
                 with self._doorbell:
                     next_q = self._queue_snapshot_locked(item.session_id)
                 self._store.set_session_status(item.session_id, "queued" if next_q else "idle")
-                with self._doorbell:
-                    self._active_sessions.discard(item.session_id)
-                    self._active_requests.pop(item.session_id, None)
-                    self._mailboxes.pop(item.session_id, None)
-                    self._doorbell.notify_all()
+                self._release_run(item)
                 if not item.future.done():
                     item.future.set_result({"ok": False, "verdict": "interrupted", "content": ""})
                 return
@@ -587,11 +639,24 @@ class RunCoordinator:
             )
             if reply_visuals:
                 result["visuals"] = reply_visuals
+            incomplete = result.get("verdict") in ("outcome_unknown", "incomplete", "loop_halted", "budget_exhausted", "error", "failed")
+            if incomplete:
+                result["ok"] = False
+                result["error"] = result.get("error") or content or "The task stopped before completion."
+            presentation = self._hub.transcript_parts(item.session_id, item.request_id, content)
+            if review:
+                presentation = [{"type": "text", "text": content}]
+            if stopped or result.get("verification"):
+                # Intermediate candidate answers may have claimed success before a repair.
+                presentation = [part for part in presentation if part["type"] != "text"]
+                presentation.append({"type": "text", "text": content})
             asst_metadata: dict[str, Any] = {
                 "request_id": item.request_id,
                 "verdict": result.get("verdict"),
-                "presentation": self._hub.transcript_parts(item.session_id, item.request_id, content),
+                "presentation": presentation,
             }
+            if result.get("verification"):
+                asst_metadata["verification"] = result["verification"]
             if outbound_media:
                 asst_metadata["media"] = outbound_media
             if reply_visuals:
@@ -608,7 +673,7 @@ class RunCoordinator:
                 content,
                 metadata=asst_metadata,
             )
-            self._store.settle_request(item.request_id, "completed", result)
+            settle("interrupted" if stopped else "failed" if incomplete else "completed", result)
             with self._doorbell:
                 next_q = self._queue_snapshot_locked(item.session_id)
             self._store.set_session_status(item.session_id, "queued" if next_q else "idle")
@@ -620,6 +685,10 @@ class RunCoordinator:
                 "queue_remaining": len(next_q),
                 "queue": next_q,
             }
+            if incomplete:
+                completed_payload["error"] = result.get("error") or content
+            if result.get("verification"):
+                completed_payload["verification"] = result["verification"]
             if outbound_media:
                 completed_payload["media"] = outbound_media
             if reply_visuals:
@@ -627,48 +696,51 @@ class RunCoordinator:
             try:
                 self._hub.publish(
                     item.session_id,
-                    "run.completed",
+                    "run.cancelled" if stopped else "run.failed" if incomplete else "run.completed",
                     completed_payload,
                     generation=gen,
                 )
             except StaleWriterError:
                 pass
-            with self._doorbell:
-                self._active_sessions.discard(item.session_id)
-                self._active_requests.pop(item.session_id, None)
-                self._mailboxes.pop(item.session_id, None)
-                self._doorbell.notify_all()
+            self._release_run(item)
             item.future.set_result(result)
         except StaleWriterError:
-            # Cleanly fenced out by a newer barge-in/interrupt turn — never pollute chat history
-            self._store.settle_request(
-                item.request_id,
-                "interrupted",
-                {"ok": False, "verdict": "interrupted", "content": ""},
-            )
+            # Do not emit stale content into the new stream. A missing receipt
+            # still needs a visible warning attached to the original request.
+            record = self._store.get_request(item.request_id)
+            review = unknown_tool_outcome(record["result"]) if record else None
+            interruption = review or {"ok": False, "verdict": "interrupted", "content": ""}
+            if review and record and record["status"] == "running":
+                self._store.append_message(
+                    item.session_id, "assistant", review["content"],
+                    metadata={"request_id": item.request_id, "verdict": review["verdict"]},
+                )
+            settle("interrupted", interruption)
             with self._doorbell:
                 next_q = self._queue_snapshot_locked(item.session_id)
             self._store.set_session_status(item.session_id, "queued" if next_q else "idle")
-            with self._doorbell:
-                self._active_sessions.discard(item.session_id)
-                self._active_requests.pop(item.session_id, None)
-                self._mailboxes.pop(item.session_id, None)
-                self._doorbell.notify_all()
+            self._release_run(item)
             if not item.future.done():
-                item.future.set_result({"ok": False, "verdict": "interrupted", "content": ""})
+                item.future.set_result(interruption)
         except Exception as exc:  # noqa: BLE001
             error = redact_text(f"{type(exc).__name__}: {exc}")[:1_000]
+            review = pending_review()
+            if review:
+                error = review["error"]
             content = f"Run interrupted. {error}"
-            parts = self._hub.transcript_parts(item.session_id, item.request_id, content)
+            parts = (
+                [{"type": "text", "text": content}] if review
+                else self._hub.transcript_parts(item.session_id, item.request_id, content)
+            )
             for part in parts:
                 if part["type"] == "tool" and part["status"] == "running":
                     part.update(status="failed", error="Interrupted before a result was confirmed.")
             self._store.append_message(
                 item.session_id, "assistant", content,
-                metadata={"request_id": item.request_id, "verdict": "failed", "presentation": parts},
+                metadata={"request_id": item.request_id, "verdict": "outcome_unknown" if review else "failed", "presentation": parts},
             )
             err_payload = {"ok": False, "error": error, "presentation": parts}
-            self._store.settle_request(item.request_id, "failed", err_payload)
+            settle("failed", err_payload)
             with self._doorbell:
                 next_q = self._queue_snapshot_locked(item.session_id)
             self._store.set_session_status(item.session_id, "queued" if next_q else "idle")
@@ -680,6 +752,7 @@ class RunCoordinator:
                         "request_id": item.request_id,
                         "error": error,
                         "content": content,
+                        **({"verdict": review["verdict"]} if review else {}),
                         "queue_remaining": len(next_q),
                         "queue": next_q,
                     },
@@ -687,12 +760,11 @@ class RunCoordinator:
                 )
             except Exception:  # noqa: BLE001
                 pass
-            with self._doorbell:
-                self._active_sessions.discard(item.session_id)
-                self._active_requests.pop(item.session_id, None)
-                self._mailboxes.pop(item.session_id, None)
-                self._doorbell.notify_all()
-            item.future.set_exception(exc)
+            self._release_run(item)
+            if review:
+                item.future.set_result(review)
+            else:
+                item.future.set_exception(exc)
 
     def _loop(self) -> None:
         while True:

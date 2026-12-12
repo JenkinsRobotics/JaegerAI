@@ -9,12 +9,13 @@ from typing import Any, Mapping
 from jaeger_contracts import ToolResult
 from jaeger_tools import ToolSpec
 
+from ..permissions import is_external_effect_tool
 from ..runtime_modules.runtime_config_helpers import legacy_addon_available
 
 ToolRegFn = Callable[..., None]
 
 
-def make_tool_registrar(runtime: Any) -> ToolRegFn:
+def make_tool_registrar(runtime: Any, *, registry: Any = None) -> ToolRegFn:
     """Create the shared tool registration helper preserving portable_core filtering and ToolSpec metadata."""
 
     def _ok(tool_name: str, obj: Any) -> ToolResult:
@@ -40,14 +41,16 @@ def make_tool_registrar(runtime: Any) -> ToolRegFn:
             except Exception as exc:  # noqa: BLE001
                 return ToolResult(tool_name=name, ok=False, error=str(exc))
 
-        runtime.tools.register(
+        target = runtime.tools if registry is None else registry
+        external = is_external_effect_tool(name, source=source)
+        target.register(
             ToolSpec(
                 name=name,
                 description=description,
                 schema=schema,
                 handler=_wrapped,
-                read_only=read_only,
-                tier="read_only" if read_only else "write_local",
+                read_only=read_only and not external,
+                tier="external_effect" if external else "read_only" if read_only else "write_local",
                 source=source,
             )
         )

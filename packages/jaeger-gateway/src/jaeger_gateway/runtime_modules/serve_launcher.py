@@ -18,7 +18,7 @@ from jaeger_models import discover_jev_gguf, get_cached_llamacpp_scorer, llamacp
 from ..auth import GatewayAuthPolicy
 from ..extensions import ExtensionRegistry
 from ..server import create_gateway_app
-from .approval_coordinator import note_ui_approval_poll, notify_approval_resolved
+from .approval_coordinator import approval_problem, note_ui_approval_poll, notify_approval_resolved
 from .artifacts_research_service import list_artifacts, list_reports, resolve_artifact_file, run_deep_research
 from .assignment_coordinator import on_goal_status_changed
 from .autodream_coordinator import autodream_http
@@ -167,7 +167,7 @@ def build_runtime_app(
         system_pressure_reliever=lambda: relieve_system_pressure(rt),
         nexus_provider=None if rt.portable_core else (lambda args: nexus_telemetry_tool(rt, args)),
         routing_provider=lambda: get_routing(rt),
-        routing_checker=lambda *, live: check_routing(rt, live=live),
+        routing_checker=lambda *, live, candidate=None: check_routing(rt, live=live, candidate=candidate),
         routing_updater=lambda pl: update_routing(rt, pl),
         onboarding_provider=lambda: onboarding_status(rt),
         onboarding_completer=lambda pl: complete_onboarding(rt, pl),
@@ -178,6 +178,7 @@ def build_runtime_app(
         cognition_loop=rt.cognition,
         initiative_engine=rt.initiative,
         elevated_toggler=lambda en: set_elevated_mode(rt, en),
+        terminal_manager=rt.pty,
         execution_mode_getter=lambda: get_execution_mode(rt),
         execution_mode_setter=lambda *a, **kw: set_execution_mode(rt, *a, **kw),
         world_model=rt.world,
@@ -274,10 +275,12 @@ def build_runtime_app(
         autonomy_grants_handler=lambda act, body=None: autonomy_grants_http(rt, act, body),
         autonomy_subagents_handler=lambda act, body=None: autonomy_subagents_http(rt, act, body),
         board_dispatcher=rt.board_dispatcher,
+        approval_guard=lambda row, decision: approval_problem(rt, row, decision),
         on_approval_resolved=lambda aid, dec, sid="": notify_approval_resolved(rt, aid, dec, sid),
         on_approvals_polled=lambda: note_ui_approval_poll(rt),
         permission_rules_getter=rt.permission_rules.list_rules,
         permission_rule_deleter=rt.permission_rules.remove_rule,
+        agent_available=lambda bot_id: bool(getattr(rt.bot_roster.get(bot_id), "enabled", False)),
         bots_status_getter=lambda **kw: list_bots_status(rt, **kw),
         bot_upserter=lambda pl: upsert_bot_profile(rt, pl),
         bot_deleter=lambda bid: delete_bot_profile(rt, bid),

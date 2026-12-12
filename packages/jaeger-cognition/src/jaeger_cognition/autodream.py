@@ -268,10 +268,10 @@ class AutoDreamEngine:
 
     def _draft_friction_proposals(self) -> int:
         """Scan repeated failure/correction learnings and draft dry-run-verified SKILL.md proposals."""
-        if self._learning is None or not hasattr(self._learning, "list_entries"):
+        if self._learning is None or not hasattr(self._learning, "generalized_entries"):
             return 0
-        entries = list(self._learning.list_entries(scope="decision_log", limit=60))
-        entries.extend(self._learning.list_entries(scope="user_profile", limit=40))
+        entries = list(self._learning.generalized_entries(scope="decision_log", limit=60))
+        entries.extend(self._learning.generalized_entries(scope="user_profile", limit=40))
         if len(entries) < 2:
             return 0
 
@@ -347,9 +347,9 @@ class AutoDreamEngine:
 
     def _draft_workflow_proposals(self) -> int:
         """Crystallize repeated successful multi-tool workflow wins into reusable SKILL.md playbooks."""
-        if self._learning is None or not hasattr(self._learning, "list_entries"):
+        if self._learning is None or not hasattr(self._learning, "generalized_entries"):
             return 0
-        entries = list(self._learning.list_entries(scope="learned_knowledge", limit=80))
+        entries = list(self._learning.generalized_entries(scope="learned_knowledge", limit=80))
         if len(entries) < 2:
             return 0
         generic = {"reflection", "owner_turn", "workflow_reflection", "learned_knowledge", "recovered", "auto"}

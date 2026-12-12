@@ -2,8 +2,6 @@ import { cleanup, render } from '@testing-library/react'
 import { createElement } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { Wing as InstallerWing } from '../../../../bootstrap-installer/src/components/wing'
-
 import { Wing } from './wing'
 
 afterEach(() => {
@@ -11,11 +9,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-// The installer's wing is a port of the desktop's and has no test runner of its own.
-it.each([
-  ['desktop', Wing],
-  ['installer', InstallerWing]
-])('the %s wing follows the motion preference and releases its pointer work', (_app, Component) => {
+it('the desktop wing follows the motion preference and releases its pointer work', () => {
   const media = Object.assign(new EventTarget(), { matches: false })
   const frames = new Map<number, FrameRequestCallback>()
   let id = 0
@@ -29,8 +23,8 @@ it.each([
   vi.stubGlobal('cancelAnimationFrame', (frame: number) => frames.delete(frame))
 
   const move = () => window.dispatchEvent(new MouseEvent('pointermove', { clientX: 800 }))
-  const { getByRole, unmount } = render(createElement(Component))
-  const wing = getByRole('img', { name: 'Hermes Agent' })
+  const { getByRole, unmount } = render(createElement(Wing))
+  const wing = getByRole('img', { name: 'Jaeger' })
 
   // Two moves before a frame coalesce into one.
   move()

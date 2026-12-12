@@ -25,6 +25,10 @@ from ..office_presets import inspect_office_asset, parse_preset
 from ..office_state import build_office_state
 
 
+class CharacterUnavailable(LookupError):
+    """A selected character is missing. None is reserved for the base identity."""
+
+
 def resolve_run_character_and_agent(
     rt: Any,
     *,
@@ -51,6 +55,9 @@ def resolve_run_character_and_agent(
                 "style": legacy.get("style") or "",
                 "voice_id": legacy.get("voice_id") or ident.voice_id,
             })
+
+        if char_card is None:
+            raise CharacterUnavailable
 
     spec_agent: SpecialistAgent | None = None
     if agent_id:

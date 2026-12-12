@@ -3,6 +3,7 @@ import { JsonRpcGatewayError } from '@jaeger/shared'
 import { beforeEach, expect, test, vi } from 'vitest'
 
 import { en } from '@/i18n/en'
+import { enRedesign } from '@/i18n/redesign/en'
 
 import { $notifications, clearNotifications, isDiskFullErrorMessage, notifyError } from './notifications'
 import { $backendRestartRequest, $routeRequest } from './recovery-requests'
@@ -18,7 +19,7 @@ function lastMessage(): string {
 // Regression for #39365: a gateway auth 401 (bad API_SERVER_KEY) must not be
 // summarized as a provider (OpenAI/OpenRouter) API key problem. The toast says
 // "sign in again" in plain words and opens Gateways — no env-var names.
-test('gateway_auth_failed error is summarized as sign-in, with an Open Gateways action', () => {
+test('gateway_auth_failed error is summarized as sign-in, with an Open Machines action', () => {
   notifyError(
     new Error(
       '401 {"error": {"message": "Invalid gateway API key (API_SERVER_KEY)", "type": "gateway_auth_error", "code": "gateway_auth_failed"}}'
@@ -29,7 +30,7 @@ test('gateway_auth_failed error is summarized as sign-in, with an Open Gateways 
   expect(lastMessage()).not.toMatch(/API_SERVER_KEY|OpenAI|authentication failed/i)
 
   const action = $notifications.get()[0]?.action
-  expect(action?.label).toBe(en.notifications.actions.openGateways)
+  expect(action?.label).toBe(enRedesign.notifications!.actions!.openGateways)
   action?.onClick()
   expect($routeRequest.get()?.path).toBe('/settings?tab=gateway')
 })
@@ -234,14 +235,14 @@ test('a launch-credentials refusal says the key changed and offers a new chat', 
   )
 
   const toast = $notifications.get()[0]
-  expect(toast?.message).toBe(en.assistant.thread.errorCodes.launch_credentials_unavailable.body)
+  expect(toast?.message).toBe(enRedesign.assistant!.thread!.errorCodes!.launch_credentials_unavailable!.body)
   expect(toast?.message).not.toContain('launch_credentials_unavailable')
-  expect(toast?.action?.label).toBe(en.assistant.thread.errorStartNewSession)
+  expect(toast?.action?.label).toBe(enRedesign.assistant!.thread!.errorStartNewSession)
 
   // A deferred pick's refusal event carries only the bare code.
   clearNotifications()
   notifyError(new Error('launch_credentials_unavailable'), en.desktop.modelSwitchFailed)
-  expect(lastMessage()).toBe(en.assistant.thread.errorCodes.launch_credentials_unavailable.body)
+  expect(lastMessage()).toBe(enRedesign.assistant!.thread!.errorCodes!.launch_credentials_unavailable!.body)
 })
 
 // A route that raises with a dict detail ({message, kind}: Saved connections Test and Connect on an SSH

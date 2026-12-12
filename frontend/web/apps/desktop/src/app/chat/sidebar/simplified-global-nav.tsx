@@ -55,6 +55,7 @@ import { useConnectionsCopy } from '../../capabilities/connectors/redesign/conne
 import { $pageHasSidebar, togglePageSidebar } from '../../overlays/page-sidebar'
 import { preloadRailPage } from '../../page-views'
 import { $widthClass } from '../../redesign/breakpoints'
+import { AwakeRail } from '../../awake/awake'
 import { PortalSettingsMenu } from '../../redesign/portal-settings-menu'
 import { PortalUpdateRow } from '../../redesign/portal-update-row'
 import {
@@ -1059,6 +1060,7 @@ export function SimplifiedGlobalNav({ onNavigate, footer }: SimplifiedGlobalNavP
         </>
       )}
       <div className="portal-rail-group portal-rail-foot">
+        <AwakeRail />
         {footer}
         <PortalUpdateRow />
         <PortalSettingsMenu active={view === 'settings'} />

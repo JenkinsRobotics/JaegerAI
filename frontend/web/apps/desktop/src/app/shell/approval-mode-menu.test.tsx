@@ -6,7 +6,9 @@ import { StatusbarControls } from '@/app/shell/statusbar-controls'
 import { group, split } from '@/components/pane-shell/tree/model'
 import { $activeTreeGroup, $hiddenTreePanes, $layoutTree } from '@/components/pane-shell/tree/store'
 import { registry } from '@/contrib/registry'
-import { $approvalModes } from '@/store/approval-mode'
+import { setOfflineOnly } from '@/lib/workbench-preferences'
+import { $approvalModes, $localApprovals } from '@/store/approval-mode'
+import { $confirmRequest, settleConfirm } from '@/store/confirm'
 import { $focusedTreePaneId } from '@/store/session-focus'
 import { stubMenuDomApis, stubResizeObserver } from '@/test/jsdom'
 
@@ -19,6 +21,9 @@ beforeAll(() => {
 
 afterEach(() => {
   cleanup()
+  vi.unstubAllGlobals()
+  settleConfirm(false)
+  $localApprovals.set({ disabled: [] })
   $approvalModes.set({})
 })
 
@@ -41,6 +46,48 @@ function Harness({
 }
 
 describe('approval mode statusbar item', () => {
+  it('shows the stricter next-turn preference without changing Gateway permissions', async () => {
+    vi.stubGlobal('__JAEGER_WORKBENCH__', true)
+    const request = vi.fn(async () => ({ scope: 'gateway', value: 'off', disabled: [] }))
+    try {
+      render(<Harness requestGateway={request} />)
+      expect(await screen.findByRole('button', { name: 'Full access' })).toBeTruthy()
+      act(() => setOfflineOnly(true))
+      const offline = screen.getByRole('button', { name: 'Offline only' })
+      fireEvent.pointerDown(offline, { button: 0 })
+      expect(await screen.findByText(/New local chat turns stay offline/)).toBeTruthy()
+      expect(screen.getByRole('menuitemradio', { name: /Full access/i }).getAttribute('aria-checked')).toBe('true')
+      expect(request).toHaveBeenCalledTimes(1)
+    } finally {
+      act(() => setOfflineOnly(false))
+    }
+  })
+
+  it('confirms Gateway-wide permissions from a specialist view and honors cancellation', async () => {
+    vi.stubGlobal('__JAEGER_WORKBENCH__', true)
+    const request = vi.fn(async (_method, params) => ({
+      scope: 'gateway', value: params?.value ?? 'edits', disabled: []
+    }))
+    render(<Harness profile="specialist" requestGateway={request} />)
+    const open = async () => {
+      fireEvent.pointerDown(await screen.findByRole('button', { name: 'Allow edits' }), { button: 0 })
+      expect(await screen.findByText(/Applies to this Gateway across chats/)).toBeTruthy()
+      expect(screen.getAllByRole('menuitemradio')).toHaveLength(4)
+      fireEvent.click(screen.getByRole('menuitemradio', { name: /Full access/i }))
+      await waitFor(() => expect($confirmRequest.get()?.confirmLabel).toBe('Enable full access'))
+      expect(request).toHaveBeenCalledTimes(1)
+    }
+    await open()
+    await act(async () => settleConfirm(false))
+    await open()
+    await act(async () => settleConfirm(true))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Full access' })).toBeTruthy())
+    expect(request).toHaveBeenLastCalledWith('config.set', {
+      key: 'approvals.mode', value: 'off', scope: 'gateway', confirmed: true
+    })
+    expect($approvalModes.get().specialist).toBeUndefined()
+  })
+
   it('scopes the hint to workspaces that declare per-profile approvals without extra mode reads', async () => {
     const previousTree = $layoutTree.get()
     const previousGroup = $activeTreeGroup.get()

@@ -6,16 +6,16 @@ beforeEach(() => {
   vi.resetModules()
 })
 
-// Boots in the classic shell with the real tree store, registry and shell switch; the Bots pane
+// Exercises the classic policy with the real tree store, registry and a test-only switch; the Bots pane
 // follows `$botsPaneHosted` exactly as the plugin's register() does.
 async function bootClassicWithBots() {
-  window.localStorage.setItem('hermes.desktop.agentShell.v1', 'false')
+  const { $shellChoice } = await import('@/store/shell-variant')
+  $shellChoice.set(false)
   const { BOTS_PANE_ID, bindBotsPaneToShell } = await import('./bots-pane-shell')
   const { findGroupOfPane, group, split } = await import('@/components/pane-shell/tree/model')
   const tree = await import('@/components/pane-shell/tree/store')
   const { registry } = await import('@/contrib/registry')
   const { $botsPaneHosted } = await import('@/plugins/hermes-bots/bots-pane-host')
-  const { $shellChoice } = await import('@/store/shell-variant')
 
   registry.registerMany([
     { area: 'panes', data: { placement: 'main' }, id: 'workspace', render: () => null, title: 'Chat' },

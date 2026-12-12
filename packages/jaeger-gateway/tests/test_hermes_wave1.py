@@ -65,6 +65,7 @@ def test_self_evolving_workspace_skills_save_search_load_update(tmp_path: Path) 
 
 
 def test_parallel_subagent_delegation_and_estop_gate(tmp_path: Path) -> None:
+    (tmp_path / "ws").mkdir()
     runtime = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path / "ws")
     try:
         runtime.model = ReplayModel([

@@ -2,7 +2,7 @@
 import { afterEach, expect, it } from 'vitest'
 
 import { $widthClass } from '@/app/redesign/breakpoints'
-import { $narrowViewport } from '@/components/pane-shell/tree/store'
+import { $narrowViewport, narrowViewportFor } from '@/components/pane-shell/tree/store'
 import { $shellChoice } from '@/store/shell-variant'
 
 import { host } from './index'
@@ -22,8 +22,9 @@ it.each([
 
   $widthClass.set('medium')
   expect(host.state.viewport.get().narrow).toBe(false)
-  // The pane tree's own posture still differs by shell.
-  expect($narrowViewport.get()).toBe(portal)
+  // Jaeger uses a single workbench. Legacy preferences cannot shrink the plugin viewport.
+  expect(narrowViewportFor(portal, 'medium')).toBe(portal)
+  expect($narrowViewport.get()).toBe(true)
 
   $widthClass.set('compact')
   expect(host.state.viewport.get().narrow).toBe(true)

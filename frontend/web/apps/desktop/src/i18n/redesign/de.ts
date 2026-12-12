@@ -68,8 +68,6 @@ export const deRedesign: RedesignOverlay = {
         `Meldet Sie von der gespeicherten Remote-Browser-Session ab und öffnet dann ${signInLabel}. Verwenden Sie den lokalen Rechner, um stattdessen zum integrierten Backend zu wechseln.`,
       remoteFailureHint:
         'Überprüfen Sie die Rechner-URL und die Anmeldung in den Rechnereinstellungen, oder wechseln Sie zum lokalen Rechner.',
-      cloudDownDescription:
-        'Der von Jaeger verwaltete Cloud-Agent, mit dem sich diese App verbindet, meldet einen Serverfehler. Er kann von hier aus nicht neu gestartet werden – prüfen Sie seinen Status, wechseln Sie zum lokalen Rechner oder wenden Sie sich an den Support.',
       signedInMessage: 'Wird mit dem Remote-Rechner neu verbunden…',
       signInToRemoteGateway: 'Am Remote-Rechner anmelden'
     }
@@ -553,8 +551,6 @@ export const deRedesign: RedesignOverlay = {
     exported: 'Agent exportiert',
     failedImport: 'Agent konnte nicht importiert werden',
     failedExport: 'Agent konnte nicht exportiert werden',
-    exportNeedsHost: name =>
-      `Dieses Profil kann auf dem Jaeger-Host exportiert werden, sobald der Export verfügbar ist: ${name}`,
     allProfiles: 'Alle Agenten',
     showAllProfiles: 'Alle Agenten anzeigen',
     manageProfiles: 'Agenten verwalten…',

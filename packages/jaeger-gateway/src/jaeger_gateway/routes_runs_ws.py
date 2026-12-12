@@ -9,11 +9,13 @@ import re
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 from aiohttp import web
 
+from .client_controls import ClientControls
 from .routes_helpers import (
+    ApprovalAudience,
     external_session_guard,
     is_owner_actor,
     optional_json_body,
@@ -146,6 +148,7 @@ def register_runs_ws_routes(
     evidence_store: Any = None,
     browser_grant: Callable[[str, str], dict[str, Any]] | None = None,
     browser_stop: Callable[[str], dict[str, Any]] | None = None,
+    approval_guard: Callable[[Mapping[str, Any], str], str | None] | None = None,
     on_approval_resolved: Callable[[str, str, str], None] | None = None,
     on_approvals_polled: Callable[[], None] | None = None,
 ) -> None:
@@ -179,14 +182,15 @@ def register_runs_ws_routes(
                 header = f"[Attached file: {f['name']} ({kb} KB) — saved at {f['path']}]"
                 attachment_blocks.append(f"{header}\n```\n{f['excerpt']}\n```" if f["excerpt"] else header)
             prompt = f"{prompt}\n\n" + "\n\n".join(attachment_blocks)
-        from .client_controls import ClientControls
         try:
-            ClientControls.parse(body.get("client_controls"))
+            controls = ClientControls.parse(body.get("client_controls"))
         except ValueError as error:
             return web.json_response({"ok": False, "error": str(error)}, status=400)
         req_id = body.get("request_id")
         strategy = str(body.get("multitask_strategy") or "enqueue")
         if strategy.strip().lower() == "steer":
+            if controls.offline_only:
+                return web.json_response({"ok": False, "error": "An offline request must run as its own turn."}, status=409)
             return web.json_response(coordinator.steer(sid, prompt), status=202)
         character_id = str(body["character_id"]).strip() if "character_id" in body and body["character_id"] is not None else None
         agent_id = str(body["agent_id"]).strip() if "agent_id" in body and body["agent_id"] is not None else None
@@ -266,6 +270,12 @@ def register_runs_ws_routes(
         prompt = str(body.get("prompt") or "").strip()
         if not prompt:
             return web.json_response({"ok": False, "error": "prompt is required"}, status=400)
+        try:
+            controls = ClientControls.parse(body.get("client_controls"))
+        except ValueError as error:
+            return web.json_response({"ok": False, "error": str(error)}, status=400)
+        if controls.offline_only:
+            return web.json_response({"ok": False, "error": "An offline request must run as its own turn."}, status=409)
         return web.json_response(coordinator.steer(sid, prompt, existing_only=body.get("existing_only") is True), status=202)
 
     async def cancel_queued_run(request: web.Request) -> web.Response:
@@ -288,6 +298,8 @@ def register_runs_ws_routes(
         if guard is not None:
             return guard
         res = coordinator.promote_queued_to_steer(sid, request.match_info["request_id"])
+        if res.get("conflict"):
+            return web.json_response(res, status=409)
         return web.json_response(res, status=202 if res.get("ok") else 404)
 
     async def cancel_active_run(request: web.Request) -> web.Response:
@@ -340,6 +352,7 @@ def register_runs_ws_routes(
         return web.json_response({"ok": True, "stopped": result})
 
     async def stream_events(request: web.Request) -> web.StreamResponse:
+        audience = ApprovalAudience.from_request(request)
         sid = request.match_info["session_id"]
         guard = external_session_guard(store, request, sid)
         if guard is not None:
@@ -362,6 +375,8 @@ def register_runs_ws_routes(
         cursor = items[-1]["seq"] if items else after_seq
         if not live_tail:
             for ev in items:
+                if not audience.visible(ev):
+                    continue
                 await resp.write(format_sse(event=ev["event"], data=ev["payload"], seq=ev["seq"]).encode("utf-8"))
         if once:
             await resp.write_eof()
@@ -373,13 +388,15 @@ def register_runs_ws_routes(
                     await resp.write(b": keepalive\n\n")
                     continue
                 for ev in nxt:
-                    await resp.write(format_sse(event=ev["event"], data=ev["payload"], seq=ev["seq"]).encode("utf-8"))
                     cursor = max(cursor, int(ev["seq"]))
+                    if audience.visible(ev):
+                        await resp.write(format_sse(event=ev["event"], data=ev["payload"], seq=ev["seq"]).encode("utf-8"))
         except (ConnectionResetError, asyncio.CancelledError):
             pass
         return resp
 
     async def stream_global_events(request: web.Request) -> web.StreamResponse:
+        audience = ApprovalAudience.from_request(request)
         if global_bus is None:
             return web.json_response({"ok": False, "error": "global event bus unavailable"}, status=501)
         raw_after = request.headers.get("Last-Event-ID") or request.query.get("after_seq") or "0"
@@ -396,13 +413,15 @@ def register_runs_ws_routes(
         try:
             if after_seq > 0:
                 for ev in global_bus.recent(after_seq=after_seq, limit=40):
-                    await resp.write(format_sse(event=str(ev["event"]), data=ev["payload"], seq=int(ev["seq"])).encode("utf-8"))
+                    if audience.visible(ev):
+                        await resp.write(format_sse(event=str(ev["event"]), data=ev["payload"], seq=int(ev["seq"])).encode("utf-8"))
             else:
                 await resp.write(format_sse(event="global.connected", data={"seq": global_bus.latest_seq(), "timestamp": time.time()}, seq=global_bus.latest_seq()).encode("utf-8"))
             while True:
                 try:
                     ev = await asyncio.wait_for(q.get(), timeout=15.0)
-                    await resp.write(format_sse(event=str(ev["event"]), data=ev["payload"], seq=int(ev["seq"])).encode("utf-8"))
+                    if audience.visible(ev):
+                        await resp.write(format_sse(event=str(ev["event"]), data=ev["payload"], seq=int(ev["seq"])).encode("utf-8"))
                 except asyncio.TimeoutError:
                     await resp.write(b": keepalive\n\n")
         except (ConnectionResetError, asyncio.CancelledError, OSError):
@@ -412,6 +431,11 @@ def register_runs_ws_routes(
         return resp
 
     async def list_recent_global_events(request: web.Request) -> web.Response:
+        summary = request.query.get("summary") == "1"
+        if summary and (not owner_local_only(request) or request.headers.get("Sec-Fetch-Site") != "same-origin"):
+            return web.json_response({"error": "Local owner access required."}, status=403)
+        if summary and global_bus is None:
+            return web.json_response({"available": False}, headers={"Cache-Control": "no-store"})
         if global_bus is None:
             return web.json_response({"ok": True, "events": [], "latest_seq": 0})
         try:
@@ -419,36 +443,59 @@ def register_runs_ws_routes(
             limit = max(1, min(int(request.query.get("limit") or "40"), 120))
         except ValueError:
             after_seq, limit = 0, 40
-        return web.json_response({"ok": True, "latest_seq": global_bus.latest_seq(), "events": global_bus.recent(after_seq=after_seq, limit=limit)})
+        audience = ApprovalAudience.from_request(request)
+        events = [ev for ev in global_bus.recent(after_seq=after_seq, limit=limit) if audience.visible(ev)]
+        if summary:
+            headings = [{key: row[key] for key in ("seq", "timestamp", "event")} for row in events]
+            return web.json_response({"available": True, "events": headings}, headers={"Cache-Control": "no-store"})
+        return web.json_response({"ok": True, "latest_seq": global_bus.latest_seq(), "events": events})
 
     async def list_approvals(request: web.Request) -> web.Response:
+        audience = ApprovalAudience.from_request(request)
+        if not audience.allowed:
+            return web.json_response({"ok": False, "error": "Approval authority required."}, status=403)
         if on_approvals_polled is not None:
             try:
                 on_approvals_polled()
             except Exception:  # noqa: BLE001
                 pass
         approvals = store.list_pending_approvals(session_id=request.query.get("session_id"))
-        if not owner_local_only(request):
-            approvals = [row for row in approvals if row["tool_name"] != "schedule-proposal"]
+        approvals = [row for row in approvals if audience.accepts(row)
+                     and external_session_guard(store, request, str(row["session_id"])) is None]
         return web.json_response({"ok": True, "approvals": approvals})
 
     async def resolve_approval(request: web.Request) -> web.Response:
+        audience = ApprovalAudience.from_request(request)
+        if not audience.allowed:
+            return web.json_response({"ok": False, "error": "Approval authority required."}, status=403)
         aid = request.match_info["approval_id"]
         existing = store.get_approval(aid)
-        schedule_proposal = existing is not None and existing["tool_name"] == "schedule-proposal"
-        owner_local = owner_local_only(request)
+        if existing is None or existing["status"] != "pending" or not audience.accepts(existing) or external_session_guard(store, request, str(existing["session_id"])) is not None:
+            return web.json_response({"ok": False, "error": "approval not found or already resolved"}, status=404)
+        schedule_proposal = existing["tool_name"] == "schedule-proposal"
+        owner_local = audience.local
+        body = await strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
         if schedule_proposal:
-            if not owner_local:
-                return web.json_response({"ok": False, "error": "approval not found or already resolved"}, status=404)
-            body = await strict_json_object(request)
-            if isinstance(body, web.Response):
-                return body
             if body.get("decision") not in ("approve", "deny") or not set(body) <= {"decision", "note"}:
                 return web.json_response({"ok": False, "error": "decision must be approve or deny"}, status=400)
-        else:
-            body = await request.json()
+        elif (
+            ("session_id" in body and body["session_id"] != existing["session_id"])
+            or ("execution_generation" in body and (
+                type(body["execution_generation"]) is not int
+                or body["execution_generation"] != existing["execution_generation"]
+            ))
+        ):
+            return web.json_response({"ok": False, "error": "stale or unrelated approval"}, status=409)
+        if "always" in body and type(body["always"]) is not bool:
+            return web.json_response({"ok": False, "error": "always must be a boolean"}, status=400)
         raw_decision = str(body.get("decision") or "deny").strip().lower()
         always = bool(body.get("always", False)) or raw_decision in ("allow_always", "always")
+        if approval_guard is not None:
+            problem = approval_guard(existing, "allow_always" if always else raw_decision)
+            if problem:
+                return web.json_response({"ok": False, "error": problem}, status=409)
         note = str(body.get("note") or ("approved_always" if always else ""))
         row = store.resolve_approval(aid, decision=raw_decision, note=note, allow_schedule_approval=owner_local)
         if row is None:

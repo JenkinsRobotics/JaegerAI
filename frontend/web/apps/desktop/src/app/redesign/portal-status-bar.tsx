@@ -264,17 +264,17 @@ function SortableStatusChip({
   onPress: () => void
 }) {
   const { attributes, isDragging, listeners, setNodeRef, transform, transition } = useSortable({ id: item.id })
-  const {
-    role: _role,
-    tabIndex: _tabIndex,
-    'aria-roledescription': _ariaRoleDesc,
-    'aria-describedby': _ariaDescBy,
-    ...wrapperAttributes
-  } = attributes
 
   return (
     <div
-      {...wrapperAttributes}
+      role="group"
+      aria-label={item.toggleLabel ?? item.title}
+      aria-describedby={attributes['aria-describedby']}
+      aria-roledescription={attributes['aria-roledescription']}
+      tabIndex={attributes.tabIndex}
+      onKeyDown={event => {
+        if (event.target === event.currentTarget) listeners?.onKeyDown?.(event)
+      }}
       data-dragging={isDragging || undefined}
       data-slot="portal-status-bar-chip"
       data-status-item={item.id}

@@ -7,12 +7,14 @@ import { commandFocusedPreview } from '@/app/chat/right-rail/preview-nav'
 import { mainChatOccupied, openSession, type OpenSessionWorkspaceScope, promoteSessionToMain } from '@/app/open-session'
 import { commandFocusedTerminal, wordEraseFocusedTerminal } from '@/app/right-sidebar/terminal/terminal-context-menu'
 import { openConnectionDoneLink } from '@/components/assistant-ui/connector-tool'
+import { $newSessionTabAction } from '@/components/pane-shell/tree/store'
 import { $diskPluginsScanPending } from '@/contrib/runtime-loader'
 import { getSession } from '@/hermes'
 import { sessionWindowKey } from '@/lib/browser-window'
 import { resolveDeepLinkAction } from '@/lib/deeplink-routes'
 import { pathFromHermesDeepLink, resolveHermesOpenPath } from '@/lib/hermes-open-target'
 import { storedSessionIdForNotification } from '@/lib/session-ids'
+import { usesLocalWorkbench } from '@/lib/workbench-backend'
 import { announceNewSessionDraftKey } from '@/store/composer'
 import { recordAction } from '@/store/desktop-metrics'
 import { $fleetRoster } from '@/store/fleet-roster'
@@ -56,6 +58,7 @@ import { isSessionOwnerRoute, type SessionOwnerRoute } from '@/store/session-req
 import {
   $botChatScopes,
   $sessionTiles,
+  focusOpenSession,
   runtimeSessionOwner,
   type SessionTile,
   storedSessionIdForRuntimeId
@@ -75,6 +78,7 @@ import type { SessionInfo } from '@/types/hermes'
 import { requestComposerFocus, requestComposerInsert } from '../../chat/composer/focus'
 import { appViewForPath, isOverlayView, NEW_CHAT_ROUTE, routeSessionId, sessionRoute } from '../../routes'
 
+import { listenForMenuActions } from './mac-menu'
 import { resolveRememberedSessionId } from './remembered-session'
 
 // Trailing window that folds a burst of kept-route opens into one list refresh.
@@ -537,6 +541,25 @@ export function useDesktopIntegrations({
   runtimeIdByStoredSessionId,
   sessions
 }: DesktopIntegrationsParams): void {
+  useEffect(() => listenForMenuActions({
+    local: () => profileReady && usesLocalWorkbench($connection.get()?.connectionId ?? $primaryGatewayRoute.get().connectionId),
+    newChat: () => $newSessionTabAction.get(),
+    focusExisting: sessionId => {
+      const owner = sessionOwnerRouteFromRow(findStoredSessionRow(sessions, sessionId))
+      if (owner?.connectionId === 'local') {
+        focusOpenSession(sessionId, { ownerRoute: owner, workspaceMode: 'sessions' })
+        if ((owner.targetProfile || owner.profile) !== 'default') {
+          navigate(sessionRoute(sessionId, owner), { replace: true })
+        }
+      }
+    },
+    open: sessionId => {
+      const owner = sessionOwnerRouteFromRow(findStoredSessionRow(sessions, sessionId))
+      if (owner?.connectionId && owner.connectionId !== 'local') return
+      openSession(sessionId, navigate, 'stack', { ownerRoute: owner, workspaceMode: 'sessions' })
+    }
+  }), [navigate, profileReady, sessions])
+
   // Update polling — populates $desktopVersion/$updateStatus, which feed the
   // statusbar version pill and the update toasts. Also honors the main
   // process's "open updates" menu request.

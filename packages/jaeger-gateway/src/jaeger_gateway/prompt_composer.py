@@ -9,10 +9,9 @@ Replaces the 40-rule monolithic `static_rules` band-aid prompt in `runtime.py` w
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
 import re
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
-
 
 _CORE_PROMPT = (
     "<core_operating_rules>\n"
@@ -34,20 +33,20 @@ _CORE_PROMPT = (
 _DOMAIN_GUIDANCE: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
     "home_control": (
         (
-            "HomeKit & lighting: Control smart lights/scenes directly via your active HomeKit or `desk_light` tools. "
-            "Report verified state (room, brightness/power) after writing.",
+            ("HomeKit & lighting: Control smart lights/scenes directly via your active HomeKit or `desk_light` tools. "
+            "Report verified state (room, brightness/power) after writing."),
             ("desk_light", "home_control", "homekit_set", "homekit_list", "homekit_rooms"),
         ),
     ),
     "droid_vision": (
         (
-            "Vision & people: Call `droid_look` when asked what you see, `identify_room_people` to check who is present, "
-            "and `remember_person` immediately when someone introduces themselves (respond naturally without robotic meta-lines).",
+            ("Vision & people: Call `droid_look` when asked what you see, `identify_room_people` to check who is present, "
+            "and `remember_person` immediately when someone introduces themselves (respond naturally without robotic meta-lines)."),
             ("droid_look", "identify_room_people", "remember_person"),
         ),
         (
-            "Droid standby & motorized gimbal (Insta360 Link 2): Call `droid_act` for `camera_on`, `camera_off`, `track_person`, `look_around`, `look_at`, `gesture`, `center`, `sleep`, and `wake`. "
-            "Never claim you parked or went to sleep without invoking `droid_act`; never confuse privacy standby with Global E-Stop.",
+            ("Droid standby & motorized gimbal (Insta360 Link 2): Call `droid_act` for `camera_on`, `camera_off`, `track_person`, `look_around`, `look_at`, `gesture`, `center`, `sleep`, and `wake`. "
+            "Never claim you parked or went to sleep without invoking `droid_act`; never confuse privacy standby with Global E-Stop."),
             ("droid_act",),
         ),
         (
@@ -61,8 +60,8 @@ _DOMAIN_GUIDANCE: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             ("audio_output",),
         ),
         (
-            "Browser & YouTube: Use `open_in_browser` (default target='safari'). For songs or YouTube videos without a verified URL in chat, "
-            "run `web_search` first to grab a real youtube.com/watch URL—never guess a video ID.",
+            ("Browser & YouTube: Use `open_in_browser` (default target='safari'). For songs or YouTube videos without a verified URL in chat, "
+            "run `web_search` first to grab a real youtube.com/watch URL—never guess a video ID."),
             ("open_in_browser", "web_search"),
         ),
         (
@@ -76,17 +75,36 @@ _DOMAIN_GUIDANCE: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
     ),
     "apple_pim": (
         (
-            "Apple apps: Use your active `apple_*` tools directly for Mail, Calendar, Reminders, Notes, Messages, Contacts, Photos, Music, and Shortcuts "
-            "(never shell out to raw `osascript` inside Seatbelt).",
+            ("Apple apps: Use your active `apple_*` tools directly for Mail, Calendar, Reminders, Notes, Messages, Contacts, Photos, Music, and Shortcuts "
+            "(never shell out to raw `osascript` inside Seatbelt)."),
             (),
+        ),
+    ),
+    "delegation": (
+        (
+            ("Use `delegate_task` once per requested assignment with a clear scope and acceptance criteria. "
+            "If a specialist is named, set role to its exact roster ID. Omit role for generic work. "
+            "Use read_only=true for review. Dispatch runs in the background. Once you receive a worker ID, "
+            "acknowledge the handoff and stay available for chat. Let workers finish. Do not duplicate their work or poll in a loop. "
+            "Use the returned worker ID for `delegate_status` or `message_subagent` when needed. "
+            "A worker's report needs independent checks before you call the result verified."),
+            ("delegate_task",),
+        ),
+    ),
+    "interactive_process": (
+        (
+            ("For interactive programs and managed servers use `pty_start`. Keep its pty_id. "
+            "Read prompts with `pty_read` and respond one prompt at a time with `pty_send`. "
+            "Use `pty_stop` for cleanup and check the exit status. Respect the requested interaction method."),
+            ("pty_start",),
         ),
     ),
     "coding_workspace": (
         (
-            "Coding & workspace: Use `read_file`, `edit_file`, `write_file`, `search_files`, `glob`, and `execute_code`/`shell` with focused verification. "
+            ("Coding & workspace: Use `read_file`, `edit_file`, `write_file`, `search_files`, `glob`, and `execute_code`/`shell` with focused verification. "
             "Put personal scripts in `~/.jaeger/tools/` (never pollute the repo root) and reusable skills in `~/.jaeger/skills/`. "
             "For core Python/UI rebuilds, use `jaeger_build` (then `gateway_restart` last for backend changes). "
-            "Seatbelt blocks GUI launches and outbound shell network—pass `unsandboxed: true` with a short reason when host access is genuinely needed.",
+            "Seatbelt blocks GUI launches and outbound shell network—pass `unsandboxed: true` with a short reason when host access is genuinely needed."),
             ("read_file", "edit_file", "shell"),
         ),
         (
@@ -96,8 +114,8 @@ _DOMAIN_GUIDANCE: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
     ),
     "remote_nodes": (
         (
-            "Remote machines & Tailscale: Check `remote_hosts` / `remote_connect` / `remote_discover` / `tailscale_peers` first "
-            "(never guess SSH host aliases) before executing `remote_exec`.",
+            ("Remote machines & Tailscale: Check `remote_hosts` / `remote_connect` / `remote_discover` / `tailscale_peers` first "
+            "(never guess SSH host aliases) before executing `remote_exec`."),
             ("remote_hosts", "remote_connect", "remote_discover", "tailscale_peers", "remote_exec"),
         ),
     ),
@@ -107,9 +125,9 @@ _DOMAIN_GUIDANCE: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             ("persistent_goals", "propose_work_plan", "propose_scheduled_job"),
         ),
         (
-            "Sessions & Focus threads: Use `session_list`, `session_search`, and `session_delete` (never shell into SQLite). "
-            "Use `gateway_restart` only when explicitly restarting the Gateway.",
-            ("session_list", "session_search", "session_delete"),
+            ("Use `session_search` for earlier messages in this chat. Leave other chats to the owner. Never shell into SQLite. "
+            "Use `gateway_restart` only when explicitly restarting the Gateway."),
+            ("session_search",),
         ),
     ),
 }
@@ -125,10 +143,12 @@ def compose_core_prompt() -> str:
 def compose_domain_prompt(
     domains: Sequence[str],
     *,
-    active_tools: Iterable[str] = (),
+    active_tools: Iterable[str] | None = None,
 ) -> str:
     """Return Tier 2 concise domain guidance for the routed toolset(s), stripping any unexposed tool refs."""
-    active_set = {str(t).strip() for t in active_tools if str(t or "").strip()}
+    active_set = {str(t).strip() for t in active_tools or () if str(t or "").strip()}
+    if active_tools is not None and not active_set:
+        return ""
     lines: list[str] = []
     for dom in domains:
         rules = _DOMAIN_GUIDANCE.get(str(dom))

@@ -93,7 +93,8 @@ function mount(props: Mounted = {}) {
 }
 
 const heading = (label = 'Hermes host') => screen.getByRole('group', { name: label })
-const statusButton = (label = 'Hermes host') => screen.getByRole('button', { name: copy.deviceActions(label) })
+const statusButton = (label = 'Hermes host', status = copy.connected) =>
+  screen.getByRole('button', { name: `${status}, ${copy.deviceActions(label)}` })
 const toggleLabel = (label = 'Hermes host', open = true) =>
   open ? copy.collapseAgentsFor(label) : copy.expandAgentsFor(label)
 const popover = () => screen.queryByRole('dialog')
@@ -448,7 +449,7 @@ describe('an inactive device', () => {
 
   it('keeps its own actions and never shows active-device recovery or inference', () => {
     mount({ connectionId: 'lab', label: 'Lab box', selected: false })
-    fireEvent.click(statusButton('Lab box'))
+    fireEvent.click(statusButton('Lab box', copy.offline))
 
     expect(screen.getByRole('button', { name: copy.checkAgain })).toBeTruthy()
     expect(screen.getByRole('button', { name: copy.switchToMachine })).toBeTruthy()
@@ -460,7 +461,7 @@ describe('an inactive device', () => {
 
   it('opening the dropdown never switches machines silently', () => {
     mount({ connectionId: 'lab', label: 'Lab box', selected: false })
-    fireEvent.click(statusButton('Lab box'))
+    fireEvent.click(statusButton('Lab box', copy.offline))
 
     expect(popover()?.querySelector('[aria-current="true"]')).toBeNull()
     expect(screen.getByRole('button', { name: copy.switchToMachine })).toBeTruthy()

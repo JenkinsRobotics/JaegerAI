@@ -88,7 +88,7 @@ function renderOneStrip() {
 const tabEl = (paneId: string) => document.querySelector<HTMLElement>(`[data-tree-tab="${paneId}"]`)
 
 /** Does this tab advertise a ✕? */
-const hasCloseButton = (paneId: string) => Boolean(tabEl(paneId)?.querySelector('button[aria-label]'))
+const hasCloseButton = (paneId: string) => Boolean(tabEl(paneId)?.querySelector('[data-slot="pane-tab-close"] [title="Close"]'))
 
 /** Does the middle-click gesture actually close this tab? Observed through the
  *  tree, not through a spy — a pane that is gone stopped being a tab. */
@@ -109,6 +109,7 @@ describe('a tab advertises exactly the close gesture it honors', () => {
 
       const advertised = hasCloseButton(paneId)
 
+      expect(advertised).toBe(paneId === 'files' || paneId === 'session-tile:abc')
       expect(advertised).toBe(middleClickCloses(paneId))
     })
   }

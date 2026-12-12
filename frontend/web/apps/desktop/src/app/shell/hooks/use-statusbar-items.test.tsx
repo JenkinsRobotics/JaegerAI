@@ -461,7 +461,7 @@ describe('free-tier Sign in in every interface mode', () => {
     const chip = [...leftStatusbarItems, ...statusbarItems].find(item => item.id === 'free-tier')
 
     expect(signInChipVisible()).toBe(true)
-    expect(chip?.title).toBe('Nous')
+    expect(chip?.title).toBe('Jaeger')
   })
 
   it('holds the chip while onboarding is open and brings it back after', () => {

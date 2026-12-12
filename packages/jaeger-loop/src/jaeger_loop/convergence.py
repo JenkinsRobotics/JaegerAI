@@ -1,0 +1,336 @@
+"""Convergence controls for one agent turn."""
+
+from __future__ import annotations
+
+import logging
+import re
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+from .task_evidence import TaskEvidence
+from .verification_commands import direct_test_command
+
+logger = logging.getLogger(__name__)
+
+_CODE_EDIT_TOOLS = frozenset({
+    "write_file", "patch", "edit_file", "apply_patch", "notebook_edit", "append_file",
+})
+_VERIFY_TOOLS = frozenset({
+    "terminal", "execute_code", "run_shell", "run_python", "bash", "shell", "exec_command",
+})
+_SHELL_POLL_CMD_RE = re.compile(
+    r"^\s*(?:(?:ls|ps|pgrep|pidof|cat|tail|head|stat|test|sleep|df|du|uptime|wc|grep|rg|find)\b|"
+    r"ssh\s+\S+\s+['\"]?\s*(?:ls|ps|pgrep|pidof|cat|tail|head|stat|test|sleep|df|du|uptime|wc|grep)\b)",
+    re.IGNORECASE,
+)
+_CODE_EXTENSIONS = frozenset({
+    ".py", ".ts", ".tsx", ".js", ".jsx", ".rs", ".go", ".c", ".cpp", ".h", ".hpp", ".java", ".swift", ".rb",
+})
+
+
+def _has_git_repo(workspace: Path | None) -> bool:
+    if workspace is None:
+        return True  # preserve legacy default when workspace is unspecified
+    try:
+        cur = workspace.expanduser().resolve()
+    except (OSError, RuntimeError, ValueError) as exc:
+        logger.debug("Cannot inspect workspace (%s)", type(exc).__name__)
+        return False
+    for parent in (cur, *cur.parents):
+        if (parent / ".git").exists():
+            return True
+    return False
+
+
+class PostEditVerificationGuard:
+    """Track direct test receipts after edits and offer a bounded verification reminder."""
+
+    def __init__(self, *, max_nudges: int = 1, workspace: Path | None = None) -> None:
+        self._max_nudges = max(0, int(max_nudges))
+        self._workspace = workspace
+        self.reset()
+
+    def reset(self) -> None:
+        self.mutated_files: list[str] = []
+        self.needs_verification: bool = False
+        self.last_test_failure: int | None = None
+        self.nudges_used: int = 0
+
+    def record_tool_result(
+        self,
+        tool_name: str,
+        arguments: Mapping[str, Any] | None = None,
+        *,
+        ok: bool = True,
+        returncode: int | None = None,
+    ) -> None:
+        name = (tool_name or "").strip().lower()
+        if self.mutated_files and (name in _VERIFY_TOOLS or name == "remote_exec"):
+            direct = direct_test_command(name, arguments or {}, self._workspace)
+            status = returncode if type(returncode) is int else None
+            self.needs_verification = not (direct and ok and status == 0)
+            if direct and status is not None:
+                self.last_test_failure = status or None
+            return
+        if not ok or name not in _CODE_EDIT_TOOLS:
+            return
+        args = dict(arguments or {})
+        raw_path = str(args.get("path") or args.get("file_path") or args.get("target") or "").strip()
+        if name == "apply_patch" and not raw_path:
+            # Multi-file patch always qualifies as a code edit
+            self.needs_verification = True
+            if "<patch>" not in self.mutated_files:
+                self.mutated_files.append("<patch>")
+            return
+        lower = raw_path.lower()
+        if any(lower.endswith(ext) for ext in _CODE_EXTENSIONS):
+            self.needs_verification = True
+            if raw_path not in self.mutated_files:
+                self.mutated_files.append(raw_path)
+
+    def maybe_nudge(self, *, has_verify_tool: bool = True) -> str | None:
+        if not has_verify_tool or not self.needs_verification or self.nudges_used >= self._max_nudges:
+            return None
+        self.nudges_used += 1
+        files = ", ".join(self.mutated_files[-5:]) or "code files"
+        failure = (f"The previous test returned exit code {self.last_test_failure}. "
+                   if self.last_test_failure is not None else "")
+        inspect = "inspect `git diff` and " if _has_git_repo(self._workspace) else ""
+        return (
+            f"{failure}Changes to {files} lack a confirmed passing check. "
+            f"If permitted, {inspect}run targeted tests directly, without pipes or chained commands. "
+            "Respect the requested scope and any denied actions. Report what passed or remains unverified."
+        )
+
+
+_READ_TOOLS = frozenset({
+    "read_file", "read_many_files", "search_files", "list_skill_dir", "glob", "repo_map",
+    "search_offloaded_output", "list_tools", "describe_tool", "tool_search", "web_fetch",
+})
+
+
+class TaskConvergenceController:
+    """Stage-aware behavioral budget & artifact convergence guard (localize -> edit -> verify -> report).
+
+    Composes ``PostEditVerificationGuard`` with behavioral stall alarms:
+      1. Read/search stall without any workspace edit or hypothesis test.
+      2. Repeated edits (>=3) without running a targeted verification command.
+      3. Consecutive shell/test failures (>=3) requiring strategy shift.
+      4. Missing explicitly requested workspace output artifacts on candidate finish.
+    """
+
+    def __init__(
+        self,
+        prompt: str = "",
+        *,
+        max_read_stall: int = 8,
+        max_untested_edits: int = 3,
+        max_shell_failures: int = 3,
+        max_finish_nudges: int = 2,
+        workspace: Path | None = None,
+    ) -> None:
+        self._max_read_stall = max(3, int(max_read_stall))
+        self._max_untested_edits = max(2, int(max_untested_edits))
+        self._max_shell_failures = max(2, int(max_shell_failures))
+        self._max_finish_nudges = max(0, int(max_finish_nudges))
+        self._workspace = workspace
+        self._verify_guard = PostEditVerificationGuard(max_nudges=1, workspace=workspace)
+        self.reset(prompt)
+
+    def reset(self, prompt: str = "") -> None:
+        self._verify_guard.reset()
+        self.evidence = TaskEvidence(prompt, self._workspace)
+        self.expected_artifacts = self.evidence.names
+        self.stage: str = "localize"
+        self.read_calls_since_edit: int = 0
+        self.edits_since_verify: int = 0
+        self.shell_failures_in_row: int = 0
+        self.finish_nudges_used: int = 0
+        self._read_alarm_fired: bool = False
+        self._edit_alarm_fired: bool = False
+        self._shell_alarm_fired: bool = False
+        self.poll_calls_in_row: int = 0
+        self._poll_alarm_fired: bool = False
+        self.check_back_scheduled: bool = False
+        self.calls_after_check_back: int = 0
+        self.duplicate_check_back: bool = False
+
+    @property
+    def mutated_files(self) -> list[str]:
+        return self._verify_guard.mutated_files
+
+    @property
+    def needs_verification(self) -> bool:
+        return self._verify_guard.needs_verification
+
+    @property
+    def must_verify_now(self) -> bool:
+        """Whether repeated untested edits require a verification-only next step."""
+        return self._edit_alarm_fired and self.edits_since_verify >= self._max_untested_edits
+
+    def record_tool_result(
+        self,
+        tool_name: str,
+        arguments: Mapping[str, Any] | None = None,
+        *,
+        ok: bool = True,
+        returncode: int | None = None,
+        read_only: bool | None = None,
+        has_edit_tool: bool = True,
+        has_verify_tool: bool = True,
+    ) -> str | None:
+        """Record one tool execution and return a strategy-shift hint if a stall alarm trips."""
+        self._verify_guard.record_tool_result(tool_name, arguments, ok=ok, returncode=returncode)
+        name = (tool_name or "").strip().lower()
+
+        if self.check_back_scheduled:
+            self.calls_after_check_back += 1
+            if name == "check_back":
+                self.duplicate_check_back = True
+                return (
+                    "DUPLICATE CHECK-BACK: A check-back is already scheduled for this turn. "
+                    "Stop calling tools and answer the user now."
+                )
+
+        if name == "check_back" and ok:
+            self.check_back_scheduled = True
+            self.poll_calls_in_row = 0
+            return (
+                "CHECK-BACK SCHEDULED: Stop polling and do NOT call check_back again in this turn. "
+                "Summarize what is running and when you will check back, then reply to the user now."
+            )
+
+        if name in _CODE_EDIT_TOOLS and ok:
+            self.stage = "edit"
+            self.read_calls_since_edit = 0
+            self.poll_calls_in_row = 0
+            self._poll_alarm_fired = False
+            if self.needs_verification:
+                self.edits_since_verify += 1
+            self.shell_failures_in_row = 0
+            self._shell_alarm_fired = False
+            if (
+                has_verify_tool
+                and not self._edit_alarm_fired
+                and self.edits_since_verify >= self._max_untested_edits
+            ):
+                self._edit_alarm_fired = True
+                return (
+                    f"STRATEGY SHIFT (edit -> verify): You made {self.edits_since_verify} code edits "
+                    "without running a test/verification check. Pause editing, inspect `git diff`, "
+                    "and run the narrowest targeted test now."
+                )
+            return None
+
+        if name in _VERIFY_TOOLS or name == "remote_exec":
+            self.stage = "verify"
+            self.edits_since_verify = 0
+            self._edit_alarm_fired = False
+            if ok:
+                args = dict(arguments or {})
+                command = str(args.get("command") or args.get("code") or args.get("script") or "")
+                is_poll_cmd = not self.mutated_files and bool(_SHELL_POLL_CMD_RE.search(command))
+                self.shell_failures_in_row = 0
+                self._shell_alarm_fired = False
+                if is_poll_cmd:
+                    self.poll_calls_in_row += 1
+                    self.read_calls_since_edit += 1
+                    if not self._poll_alarm_fired and self.poll_calls_in_row >= 3:
+                        self._poll_alarm_fired = True
+                        return (
+                            f"STRATEGY SHIFT (polling loop): You ran {self.poll_calls_in_row} consecutive "
+                            "read/poll shell commands without taking action or answering. Stop polling — "
+                            "if a long job is running, call `check_back` once and answer the user now."
+                        )
+                else:
+                    self.poll_calls_in_row = 0
+                    self._poll_alarm_fired = False
+                    self.read_calls_since_edit = 0
+                    self._read_alarm_fired = False
+            else:
+                self.shell_failures_in_row += 1
+                if not self._shell_alarm_fired and self.shell_failures_in_row >= self._max_shell_failures:
+                    self._shell_alarm_fired = True
+                    return (
+                        f"STRATEGY SHIFT (repeated failures): {self.shell_failures_in_row} consecutive "
+                        "command failures. Re-read the exact traceback/error and inspect the failing "
+                        "file directly instead of retrying similar commands."
+                    )
+            return None
+
+        if read_only is True or (read_only is None and name in _READ_TOOLS):
+            self.read_calls_since_edit += 1
+            if (
+                not self._read_alarm_fired
+                and not self.mutated_files
+                and self.read_calls_since_edit >= self._max_read_stall
+            ):
+                self._read_alarm_fired = True
+                if has_edit_tool:
+                    return (
+                        f"STRATEGY SHIFT: You have made {self.read_calls_since_edit} read/search/fetch calls "
+                        "without acting or answering. Either apply your targeted edit now or synthesize "
+                        "what you already verified and answer the user directly."
+                    )
+                return (
+                    f"STRATEGY SHIFT: You have made {self.read_calls_since_edit} read/search/fetch calls "
+                    "in this turn. Stop exploring and synthesize a direct answer from the evidence already gathered."
+                )
+        elif ok:
+            # A successful action is progress even when it is not a source-code edit.
+            # Reset the exploration streak for personal-assistant and device tools.
+            self.read_calls_since_edit = 0
+            self._read_alarm_fired = False
+        return None
+
+    def force_synthesis_reason(self, workspace: Path | str | None = None) -> str | None:
+        """Stop after verified completion, scheduled check-back yield, or polling/exploration stall."""
+        if self.duplicate_check_back or (self.check_back_scheduled and self.calls_after_check_back >= 2):
+            return "a check_back is already scheduled for this turn; stop foreground polling and hand control back to the user"
+        if self.poll_calls_in_row >= 5:
+            return f"made {self.poll_calls_in_row} consecutive shell/remote polling calls without advancing or answering"
+        if (
+            self.mutated_files and not self.needs_verification
+            and not self.missing_artifacts(workspace)
+            and not (self.evidence.command and self.evidence.assessment().get("error"))
+        ):
+            return (
+                "a successful targeted test command followed the last code edit. "
+                "Report the specific check that passed and any remaining gaps"
+            )
+        hard_read_limit = self._max_read_stall * 2
+        if self._read_alarm_fired and self.read_calls_since_edit >= hard_read_limit:
+            return (
+                f"made {self.read_calls_since_edit} consecutive read-only calls without taking an action "
+                "or answering after the convergence warning"
+            )
+        return None
+
+    def missing_artifacts(self, workspace: Path | str | None) -> list[str]:
+        return self.evidence.missing(workspace)
+
+    def maybe_finish_nudge(
+        self,
+        *,
+        workspace: Path | str | None = None,
+        has_verify_tool: bool = True,
+        has_edit_tool: bool = True,
+        verify_edits: bool = True,
+    ) -> str | None:
+        """Check missing requested artifacts and unverified code edits before concluding."""
+        if self.finish_nudges_used >= self._max_finish_nudges:
+            return None
+        repair = self.evidence.repair_hint(workspace, has_edit_tool, has_verify_tool)
+        if repair:
+            self.finish_nudges_used += 1
+            return repair
+        # The user's exact check (which may be a custom script) has its own stricter receipt.
+        verify_nudge = self._verify_guard.maybe_nudge(
+            has_verify_tool=has_verify_tool and verify_edits and not self.evidence.command,
+        )
+        if verify_nudge:
+            self.finish_nudges_used += 1
+            return verify_nudge
+        self.stage = "report"
+        return None

@@ -58,8 +58,6 @@ export const esRedesign: RedesignOverlay = {
       remoteSignInHint: signInLabel =>
         `Cierra la sesión guardada del navegador remoto y abre ${signInLabel}. Usa la máquina local para cambiar al backend incluido.`,
       remoteFailureHint: 'Revisa la URL e inicia sesión en Configuración de la máquina, o cambia a la máquina local.',
-      cloudDownDescription:
-        'El agente en la nube administrado por Jaeger al que se conecta esta app devuelve un error de servidor. No se puede reiniciar desde aquí: revisa su estado, cambia a la máquina local o pide ayuda.',
       signedInMessage: 'Reconectando con la máquina remota…',
       signInToRemoteGateway: 'Iniciar sesión en la máquina remota'
     }
@@ -537,8 +535,6 @@ export const esRedesign: RedesignOverlay = {
     exported: 'Agente exportado',
     failedImport: 'No se pudo importar el agente',
     failedExport: 'No se pudo exportar el agente',
-    exportNeedsHost: name =>
-      `Exporta este perfil desde el servidor de Jaeger cuando esté disponible la exportación: ${name}`,
     allProfiles: 'Todos los agentes',
     showAllProfiles: 'Mostrar todos los agentes',
     manageProfiles: 'Gestionar agentes...',

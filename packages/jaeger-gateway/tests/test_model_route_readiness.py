@@ -42,3 +42,80 @@ async def test_readiness_uses_observed_model_and_only_probes_when_requested(tmp_
             assert all(request["max_tokens"] == 32 and not request["stream"] for request in requests)
     finally:
         coordinator.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("candidate_id, wire_id", [("openai:fixture", "fixture"), ("qwen:9b", "qwen:9b")])
+async def test_empty_profile_only_checks_chosen_catalog_model_before_saving(tmp_path, monkeypatch, candidate_id, wire_id):
+    from jaeger_gateway.runtime_modules import model_catalog_service as catalog
+    from jaeger_models import HybridRoutingStore
+
+    requests = []
+    served = "wrong"
+
+    async def complete(request):
+        body = await request.json()
+        requests.append(body["model"])
+        assert body["messages"][-1] == {"role": "user", "content": "Reply with OK."}
+        if request.path == "/api/chat":
+            return web.json_response({"model": served, "message": {"role": "assistant", "content": "OK"}})
+        return web.json_response({"model": served, "choices": [{"message": {"content": "OK"}}]})
+
+    provider = web.Application()
+    provider.router.add_post("/v1/chat/completions", complete)
+    provider.router.add_post("/api/chat", complete)
+    store, hub = GatewayStore(tmp_path / "gateway.sqlite"), SessionEventHub()
+    coordinator = RunCoordinator(store=store, hub=hub, executor=lambda *_: {})
+    routing = HybridRoutingStore(tmp_path)
+    assert not routing.load().primary
+    routing.update(fallback="openai:unrelated")
+    available = []
+    local = []
+    runtime = SimpleNamespace(
+        state_dir=tmp_path, routing=routing, governor=None,
+        model=SimpleNamespace(name="missing-default", model_id="missing-default"),
+        provider_config=SimpleNamespace(cloud_catalog=lambda **_: available),
+        _build_active_model=lambda explicit_model_id: SimpleNamespace(name=explicit_model_id, model_id=explicit_model_id),
+    )
+    monkeypatch.setattr(catalog, "ollama_client", lambda _: SimpleNamespace(list_models=lambda: local, list_running=list))
+    monkeypatch.setattr(catalog, "discover_local_models", lambda _: [])
+    for name in ("list_omlx_models", "list_resident_local_models", "list_resident_omlx_models"):
+        monkeypatch.setattr(catalog, name, list)
+    app = create_gateway_app(
+        store=store, coordinator=coordinator, hub=hub, models_provider=lambda: catalog.models_info(runtime),
+        model_selector=lambda mid: catalog.select_model(runtime, mid),
+        routing_checker=lambda **kw: check_routing(runtime, **kw),
+    )
+    try:
+        async with TestServer(provider) as endpoint, TestClient(TestServer(app)) as client:
+            monkeypatch.setenv("OPENAI_BASE_URL", str(endpoint.make_url("/v1")))
+            monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+            monkeypatch.delenv("JAEGER_GATEWAY_OLLAMA_MODEL", raising=False)
+            monkeypatch.setenv("OLLAMA_HOST", str(endpoint.make_url("/")))
+            initial = await (await client.get("/v1/models")).json()
+            assert initial["models"][0]["available"] is False
+            path = "/v1/models/routing/check"
+            candidate = {"candidate": candidate_id, "live": True}
+            assert (await client.post(path, json=candidate)).status == 400
+            assert not requests
+            if candidate_id.startswith("openai:"):
+                available.append({"id": candidate_id, "provider": "openai", "provider_configured": True})
+            else:
+                local.append({"id": candidate_id, "provider": "ollama"})
+            runtime.model.model_id = candidate_id
+            detected = await (await client.get("/v1/models?refresh=1")).json()
+            assert detected["active"] == candidate_id and not detected["default_configured"]
+            failed = await (await client.post(path, json=candidate)).json()
+            assert failed["routes"][0]["status"] == "served_model_mismatch"
+            assert "reply" not in failed
+            assert not routing.load().primary
+            served = wire_id
+            result = await (await client.post(path, json=candidate)).json()
+            assert result["reply"] == "OK" and result["routes"][0]["verified"] is True
+            assert requests == [wire_id, wire_id]
+            assert not routing.load().primary
+            selected = await (await client.post("/v1/models/select", json={"model": candidate_id})).json()
+            assert selected["active"] == HybridRoutingStore(tmp_path).load().primary == candidate_id
+            assert (await (await client.get("/v1/models")).json())["default_configured"]
+    finally:
+        coordinator.close()

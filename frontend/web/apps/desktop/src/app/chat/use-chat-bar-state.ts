@@ -6,6 +6,7 @@ import { useMemo } from 'react'
 import type { HermesGateway } from '@/hermes'
 import { quickModelOptions } from '@/lib/chat-runtime'
 import { currentModelCapabilities, modelOptionsQueryKey, requestModelOptions } from '@/lib/model-options'
+import { usesLocalWorkbench } from '@/lib/workbench-backend'
 
 import type { ChatBarState } from './composer/types'
 
@@ -56,12 +57,17 @@ export function useChatBarState({
     enabled: gatewayOpen
   })
 
+  // A local conversation may inherit the Gateway's active model. Paint the
+  // catalog result without turning it into a per-chat pin on the next send.
+  const inherited = usesLocalWorkbench(modelOptionsOwnerConnectionId) && !currentModel ? modelOptionsQuery.data : null
+  const model = inherited?.model || currentModel
+  const provider = inherited?.provider || currentProvider
   const quickModels = useMemo(
-    () => quickModelOptions(modelOptionsQuery.data, currentProvider, currentModel),
-    [currentModel, currentProvider, modelOptionsQuery.data]
+    () => quickModelOptions(modelOptionsQuery.data, provider, model),
+    [model, provider, modelOptionsQuery.data]
   )
 
-  const caps = currentModelCapabilities(modelOptionsQuery.data, currentProvider, currentModel)
+  const caps = currentModelCapabilities(modelOptionsQuery.data, provider, model)
   const supportsReasoning = caps?.reasoning
   const supportsFast = caps ? Boolean(caps.fast) : undefined
   const supportsUltrafast = caps ? Boolean(caps.ultrafast) : undefined
@@ -70,11 +76,11 @@ export function useChatBarState({
   return useMemo<ChatBarState>(
     () => ({
       model: {
-        model: currentModel,
-        provider: currentProvider,
+        model,
+        provider,
         canSwitch: gatewayOpen,
         contextWindow,
-        loading: !gatewayOpen || (!currentModel && !currentProvider),
+        loading: !gatewayOpen || (!model && !provider),
         modelMenuContent,
         quickModels,
         reasoningMenuContent,
@@ -95,8 +101,8 @@ export function useChatBarState({
     [
       contextSuggestions,
       contextWindow,
-      currentModel,
-      currentProvider,
+      model,
+      provider,
       gatewayOpen,
       modelMenuContent,
       quickModels,

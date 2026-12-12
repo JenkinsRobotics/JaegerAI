@@ -50,6 +50,7 @@ class QueuedSubmission(Result):
 
 class SessionHandle(Result):
     session_id: str
+    agent_id: str | None = None
     instance_id: str
     authority_epoch: int
     revision: int
@@ -59,6 +60,9 @@ class SessionHandle(Result):
     model: str | None = None
     workspace: str | None = None
     archived: bool = False
+    pinned: bool = False
+    unread: bool = False
+    created_at: float = 0.0
     updated_at: float = 0.0
     message_count: int | None = None
 
@@ -125,6 +129,7 @@ class RuntimeDescribeResult(Result):
 
 
 class SessionCreateParams(Params):
+    agent_id: str | None = Field(default=None, min_length=1, max_length=100)
     request_id: str | None = None
     source: ClientSource = ClientSource.WEB
     title: str | None = None
@@ -136,6 +141,7 @@ class SessionCreateParams(Params):
 class SessionResumeParams(Params):
     session_id: str
     after_seq: int = 0
+    subscribe: bool = True
     include_messages: bool = True
     message_limit: int = 200
 
@@ -151,10 +157,43 @@ class SessionSnapshotResult(Result):
 class SessionListParams(Params):
     include_archived: bool = False
     limit: int = 100
+    offset: int = Field(default=0, ge=0)
+    search: str = Field(default="", max_length=200)
 
 
 class SessionListResult(Result):
     sessions: list[SessionHandle] = Field(default_factory=list)
+    next_offset: int | None = None
+
+
+class SessionHistoryParams(Params):
+    session_id: str
+    order: Literal["latest", "oldest"] = "latest"
+    limit: int = Field(default=200, ge=1, le=500)
+    offset: int = Field(default=0, ge=0)
+    before_id: int | None = Field(default=None, ge=1)
+    around_id: int | None = Field(default=None, ge=1)
+
+
+class SessionHistoryResult(Result):
+    session_id: str
+    messages: list[StoredMessageRecord]
+    total: int
+    offset: int
+    has_older: bool
+    has_newer: bool
+
+
+class SessionDeleteParams(Params):
+    session_id: str
+    expected_revision: int
+    expected_generation: int | None = None
+    keep_pinned: bool = False
+
+
+class SessionDeleteResult(Result):
+    ok: bool
+    deleted: str
 
 
 class SessionMutateParams(Params):
@@ -164,6 +203,9 @@ class SessionMutateParams(Params):
     model: str | None = None
     workspace: str | None = None
     archived: bool | None = None
+    pinned: bool | None = None
+    unread: bool | None = None
+    expected_generation: int | None = None
 
 
 class SessionEventsSinceParams(Params):
@@ -187,6 +229,7 @@ class PromptSubmitParams(Params):
     attachments: list[PromptAttachment] = Field(default_factory=list)
     images: list[str] = Field(default_factory=list)
     model: str | None = None
+    offline_only: bool = Field(default=False, strict=True)
 
 
 class PromptAdmissionResult(Result):
@@ -242,6 +285,8 @@ canonical_method("client.hello", params=ClientHelloParams, result=ClientHelloRes
 canonical_method("runtime.describe", params=RuntimeDescribeParams, result=RuntimeDescribeResult, doc="Describe canonical gateway identity, methods, and subsystem health.")
 canonical_method("session.create", params=SessionCreateParams, result=SessionSnapshotResult, doc="Create a canonical session and return its authoritative snapshot.")
 canonical_method("session.resume", params=SessionResumeParams, result=SessionSnapshotResult, doc="Attach to an existing session and hydrate durable messages, queue, and open requests.")
+canonical_method("session.history", params=SessionHistoryParams, result=SessionHistoryResult, doc="Read a bounded display transcript page without subscribing.")
+canonical_method("session.delete", params=SessionDeleteParams, result=SessionDeleteResult, doc="Delete one idle session at the observed revision.")
 canonical_method("session.list", params=SessionListParams, result=SessionListResult, doc="List sessions known to the gateway authority.")
 canonical_method("session.mutate", params=SessionMutateParams, result=SessionHandle, doc="Update session metadata with optional optimistic revision fence.")
 canonical_method("session.events.since", params=SessionEventsSinceParams, result=SessionReplayWindow, doc="Fetch monotonic session events strictly after a client sequence cursor.")
@@ -272,6 +317,10 @@ __all__ = [
     "SessionCreateParams",
     "SessionEventsSinceParams",
     "SessionHandle",
+    "SessionDeleteParams",
+    "SessionDeleteResult",
+    "SessionHistoryParams",
+    "SessionHistoryResult",
     "SessionListParams",
     "SessionListResult",
     "SessionMutateParams",

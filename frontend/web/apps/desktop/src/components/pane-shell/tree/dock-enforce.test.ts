@@ -9,8 +9,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 // a previously burned heal token, not $userPlacedPanes. The invariant is
 // boot-scoped, so an intra-session drag sticks until the next launch.
 
-const TREE_KEY = 'hermes.desktop.layoutTree.v2'
-const USER_PLACED_KEY = 'hermes.desktop.userPlacedPanes.v1'
+const TREE_KEY = 'hermes.desktop.layoutTree.v2.portal'
+const USER_PLACED_KEY = 'hermes.desktop.userPlacedPanes.v1.portal'
 const LEGACY_HEAL_KEY = 'hermes.desktop.paneDockHeals.v1'
 
 // The shipped regression shape: sessions and bots as SIBLING groups in a
@@ -45,8 +45,6 @@ describe('enforced dock (stacked Bots pane → sessions-zone tab, every boot)', 
 
   beforeEach(() => {
     window.localStorage.clear()
-    // Pins the classic shell, whose layout keeps the keys asserted here.
-    window.localStorage.setItem('hermes.desktop.agentShell.v1', 'false')
     vi.resetModules()
   })
 

@@ -136,6 +136,10 @@ def autonomy_grants_http(rt: Any, action: str, body: Mapping[str, Any] | None = 
 
 def autonomy_subagents_http(rt: Any, action: str, body: Mapping[str, Any] | None = None) -> dict[str, Any]:
     payload = dict(body or {})
+    if action in ("workbench", "control"):
+        from .worker_activity import control_worker, worker_activity
+
+        return control_worker(rt, payload) if action == "control" else worker_activity(rt)
     if action == "list":
         agents = rt.subagents.list_agents(include_completed=True, limit=24)
         running_count = sum(1 for a in agents if a.get("status") == "running")
@@ -169,7 +173,7 @@ def autonomy_subagents_http(rt: Any, action: str, body: Mapping[str, Any] | None
             goal_id=str(payload.get("goal_id") or ""),
             card_id=str(payload.get("card_id") or ""),
             priority=int(payload.get("priority") or 1),
-            role=str(payload.get("role") or "autonomous_worker"),
+            role=str(payload.get("role") or ""),
         )
     if action == "message":
         return message_subagent(

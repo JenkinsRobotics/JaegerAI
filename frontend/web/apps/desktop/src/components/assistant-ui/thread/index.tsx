@@ -80,15 +80,17 @@ export const Thread = memo(function Thread({
 }: ThreadProps) {
   const { t } = useI18n()
   const copy = t.assistant.thread
-  const { isHistorical } = useTranscriptWindow()
+  const { isHistorical, canRewrite } = useTranscriptWindow()
   // A signed-out Webapp tab keeps no conversation on the page under its sign-in view; the
   // messages mount again from the session once the tab signs back in.
   const signedOut = useStore($webappSignedOut)
 
   if (isHistorical) {
-    onBranchInNewChat = undefined
     onCancel = undefined
     onDismissError = undefined
+  }
+  if (isHistorical || !canRewrite) {
+    onBranchInNewChat = undefined
     onRestoreToMessage = undefined
     onRetryFailedTurn = undefined
   }

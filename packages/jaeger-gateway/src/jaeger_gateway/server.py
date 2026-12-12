@@ -18,6 +18,7 @@ from .coordinator import RunCoordinator
 from .droid_voice import transcribe_clip
 from .modules import ModuleToggleRegistry
 from .extensions import ExtensionRegistry, ExtensionUnavailable, register_extension_routes
+from .routes_awake import register_awake_routes
 from .routes_business import register_business_routes
 from .routes_autonomy_board import register_autonomy_board_routes
 from .routes_canonical_ws import register_canonical_ws_routes
@@ -39,6 +40,7 @@ from .routes_runs_ws import register_runs_ws_routes
 from .routes_sessions import register_session_routes
 from .routes_sessions_ext import register_session_ext_routes
 from .routes_system_admin import register_system_admin_routes
+from .routes_terminal import TERMINAL_PATH, register_terminal_routes
 from .routes_tools_skills import register_tools_skills_routes
 from .store import GatewayStore
 from .stream import SessionEventHub
@@ -133,6 +135,7 @@ def create_gateway_app(
     cognition_loop: Any = None,
     initiative_engine: Any = None,
     elevated_toggler: Callable[[bool], dict[str, Any]] | None = None,
+    terminal_manager: Any = None,
     execution_mode_getter: Callable[[], dict[str, Any]] | None = None,
     execution_mode_setter: Callable[..., dict[str, Any]] | None = None,
     world_model: Any = None,
@@ -198,10 +201,12 @@ def create_gateway_app(
     autonomy_grants_handler: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
     autonomy_subagents_handler: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
     board_dispatcher: Any | None = None,
+    approval_guard: Callable[[Mapping[str, Any], str], str | None] | None = None,
     on_approval_resolved: Callable[[str, str, str], None] | None = None,
     on_approvals_polled: Callable[[], None] | None = None,
     permission_rules_getter: Callable[[], list[dict[str, Any]]] | None = None,
     permission_rule_deleter: Callable[[str], bool] | None = None,
+    agent_available: Callable[[str], bool] | None = None,
     bots_status_getter: Callable[..., dict[str, Any]] | None = None,
     bot_upserter: Callable[[Mapping[str, Any]], dict[str, Any]] | None = None,
     bot_deleter: Callable[[str], dict[str, Any]] | None = None,
@@ -249,7 +254,7 @@ def create_gateway_app(
                 return web.json_response({"ok": False, "error": "invalid Host header (DNS rebinding blocked)"}, status=403)
         if request.path == "/health" or not request.path.startswith("/v1/"):
             return await handler(request)
-        if request.path in ("/v1/ws", CANONICAL_WS_PATH) and "websocket" in (request.headers.get("Upgrade") or "").lower():
+        if request.path in ("/v1/ws", CANONICAL_WS_PATH, TERMINAL_PATH) and "websocket" in (request.headers.get("Upgrade") or "").lower():
             ws_headers = dict(request.headers)
             q_tok = (request.query.get("token") or "").strip()
             if q_tok and "authorization" not in {k.lower() for k in ws_headers}:
@@ -284,6 +289,7 @@ def create_gateway_app(
     if business_store_provider is None:
         business_store_provider = lambda: business_store
     register_extension_routes(app, extensions)
+    register_awake_routes(app, store.awake, coordinator, routing_provider, governor, cognition_loop)
     ext_guard = lambda req, sid: external_session_guard(store, req, sid)
     transcribe_fn = lambda *a, **kw: transcribe_clip(*a, **kw)
 
@@ -295,6 +301,7 @@ def create_gateway_app(
     register_runs_ws_routes(
         app, store=store, coordinator=coordinator, hub=hub, global_bus=global_bus, evidence_store=evidence_store,
         browser_grant=browser_grant, browser_stop=browser_stop,
+        approval_guard=approval_guard,
         on_approval_resolved=on_approval_resolved, on_approvals_polled=on_approvals_polled,
     )
     active_supervisor = subsystem_supervisor
@@ -330,11 +337,14 @@ def create_gateway_app(
         coordinator=coordinator,
         hub=hub,
         runtime_info=runtime_info,
+        approval_guard=approval_guard,
         on_approval_resolved=on_approval_resolved,
         subsystem_supervisor=active_supervisor,
         extensions_provider=extensions.snapshot,
+        agent_available=agent_available,
+        tool_workspace=tool_workspace,
     )
-    register_jobs_routines_routes(app, store=store)
+    register_jobs_routines_routes(app, store=store, workspace=str(tool_workspace.root) if tool_workspace else "")
     register_grokbot_routes(app, grokbot_team=grokbot_team, global_bus=global_bus)
     register_rooms_acp_routes(app, grokbot_team=grokbot_team, global_bus=global_bus, store=store)
     register_mcp_and_bot_routes(
@@ -353,6 +363,10 @@ def create_gateway_app(
     register_droid_os_routes(
         app, droid_os=droid_os, actor_key=ACTOR_KEY, scopes_key=SCOPES_KEY,
         is_owner_actor=is_owner_actor, governor=governor, droid_embodiment=droid_embodiment,
+    )
+    register_terminal_routes(
+        app, store=store, workspace=tool_workspace, manager=terminal_manager, governor=governor,
+        execution_mode_getter=execution_mode_getter, session_mode_getter=session_mode_getter,
     )
     register_tools_skills_routes(
         app, tools_provider=tools_provider, tool_workspace=tool_workspace, skills_provider=skills_provider,

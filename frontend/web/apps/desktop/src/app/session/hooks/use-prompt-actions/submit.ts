@@ -7,6 +7,7 @@ import { type ChatMessage, finalizeInterruptedMessages, textPart } from '@/lib/c
 import { optimisticAttachmentRef } from '@/lib/chat-runtime'
 import { sanitizeComposerInput } from '@/lib/composer-input-sanitize'
 import { setMutableRef } from '@/lib/mutable-ref'
+import { usesLocalWorkbench } from '@/lib/workbench-backend'
 import {
   isVoicePlaybackActive,
   markVoicePlaybackInterrupted,
@@ -1215,15 +1216,19 @@ export function useSubmitPrompt(deps: SubmitPromptDeps) {
           displayText: options?.displayText
         })
 
-        const imageAttachments = syncedAttachments
-          .filter(attachment => attachment.kind === 'image' && attachment.mime)
-          .map(attachment => ({ path: attachment.path!, mime: attachment.mime! }))
+        // The local adapter stages bytes in memory. Include exactly the
+        // submitted chips so an eager upload removed before Send stays out.
+        const sendFiles = usesLocalWorkbench(destination.source.connectionId)
+        const wireAttachments = syncedAttachments
+          .filter(attachment => (attachment.kind === 'image' && attachment.mime) ||
+            (sendFiles && attachment.kind === 'file' && attachment.path?.startsWith('workbench-attachment:')))
+          .map(attachment => ({ path: attachment.path!, mime: attachment.mime || 'application/octet-stream' }))
 
         const submitParams = (targetId: string) => ({
           session_id: targetId,
           text,
           submission_id: submissionId,
-          ...(imageAttachments.length && { attachments: imageAttachments }),
+          ...(wireAttachments.length && { attachments: wireAttachments }),
           ...(interrupted && { interrupted }),
           // Off-screen widget intent: the gateway types the persisted user
           // row display_kind=hidden so no client renders it as a bubble.

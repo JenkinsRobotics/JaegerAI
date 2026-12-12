@@ -186,10 +186,13 @@ class ScheduleExecutionRepository:
         catch_up_count = 0
         interval_s: float | None = None
         next_due: float
+        # A clock correction between claim and completion must not mint a
+        # second occurrence at (or before) a time the series already consumed.
+        anchor = max(float(completed_at), float(job_row["due_at"]))
         if cron_expr:
             try:
                 cron_expr = validate_cron(str(cron_expr))
-                next_due = next_cron_time(cron_expr, after=float(completed_at))
+                next_due = next_cron_time(cron_expr, after=anchor)
                 if policy.get("mode") == "catch_up":
                     previous = int(metadata.get("catch_up_count") or 0)
                     missed_due = next_cron_time(cron_expr, after=float(job_row["due_at"]))
@@ -204,7 +207,7 @@ class ScheduleExecutionRepository:
                 return None
             if not math.isfinite(interval_s) or interval_s <= 0:
                 return None
-            next_due = float(completed_at) + interval_s
+            next_due = anchor + interval_s
         control = conn.execute(
             """SELECT status FROM series_controls
                WHERE series_id = ? AND session_id = ?""",

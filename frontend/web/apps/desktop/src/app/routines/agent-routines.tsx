@@ -6,6 +6,7 @@ import { useNavigate } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { Codicon } from '@/components/ui/codicon'
 import type { CronJob } from '@/hermes'
+import { usesLocalWorkbench } from '@/lib/workbench-backend'
 import { useI18n } from '@/i18n'
 
 import type { AgentSettingsOwner } from '../agent-settings/data'
@@ -58,6 +59,7 @@ export function AgentRoutines({ owner }: { owner: AgentSettingsOwner }) {
   const { t } = useI18n()
   const copy = useRoutinesCopy()
   const links = useRoutinesPageLinks(owner)
+  const blocked = usesLocalWorkbench(owner.connectionId) && owner.profile !== 'default'
   const routines = useAgentRoutineList(owner)
   const schedule = useScheduleWords()
   const jobs = [...(routines.data ?? [])].sort(compareRoutines)
@@ -65,8 +67,8 @@ export function AgentRoutines({ owner }: { owner: AgentSettingsOwner }) {
   return (
     <div className="routines-agent-list">
       <div className="routines-agent-list-head">
-        <p className="routines-field-note">{copy.agentRoutinesHint}</p>
-        <Button onClick={links.create} variant="secondary">
+        <p className="routines-field-note">{blocked ? 'Only the default agent can own local routines.' : copy.agentRoutinesHint}</p>
+        <Button disabled={blocked} onClick={links.create} variant="secondary">
           <Codicon name="add" />
           {t.cron.newCron}
         </Button>

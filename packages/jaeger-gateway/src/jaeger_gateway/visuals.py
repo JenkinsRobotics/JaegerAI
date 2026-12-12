@@ -73,6 +73,23 @@ def _mermaid_fallback_text(source: str, max_chars: int = 280) -> str:
     return compact[:max_chars] + ("…" if len(compact) > max_chars else "")
 
 
+def merge_reply_media(published: Any, returned: Any) -> list[dict[str, Any]]:
+    """Keep one attachment per URL, preferring the first published by a tool."""
+    output: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for group in (published, returned):
+        if not isinstance(group, (list, tuple)):
+            continue
+        for candidate in group:
+            if not isinstance(candidate, Mapping):
+                continue
+            url = str(candidate.get("url") or "").strip()
+            if url and url not in seen:
+                seen.add(url)
+                output.append(dict(candidate))
+    return output
+
+
 def extract_reply_visuals(
     content: str,
     media: Sequence[Mapping[str, Any]] | None = None,

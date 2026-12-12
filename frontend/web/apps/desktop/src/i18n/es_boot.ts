@@ -66,12 +66,10 @@ export const esBoot = {
         `Cierra la sesión guardada del navegador remoto y abre ${signInLabel}. Usa el gateway local para cambiar al backend incluido.`,
       signOutAndSignIn: 'Cerrar sesión e iniciar sesión',
       remoteFailureHint: 'Revisa la URL e inicia sesión en Configuración del gateway, o cambia al gateway local.',
-      cloudDownTitle: 'El agente de Jaeger Cloud no está disponible',
-      cloudDownDescription:
-        'El agente en la nube administrado por Jaeger al que se conecta este gateway devuelve un error de servidor. No se puede reiniciar desde aquí: revisa su estado, cambia al gateway local o pide ayuda.',
-      cloudDownHint:
-        'Los botones de abajo abren el Jaeger Cloud (estado y controles de la instancia) y nuestro Discord para obtener ayuda.',
-      cloudDownCheckPortal: 'Ver el estado en el Portal',
+      cloudDownTitle: 'Agente remoto no disponible',
+      cloudDownDescription: 'La puerta de enlace ha informado de un error del servidor. Inténtalo de nuevo o revisa la conexión con tu proveedor.',
+      cloudDownHint: 'Consulta la guía de configuración de Jaeger para solucionar problemas de conexión.',
+      cloudDownCheckPortal: 'Abrir la guía de configuración',
       cloudDownDiscord: 'Pedir ayuda en Discord',
       hideRecentLogs: 'Ocultar registros recientes',
       showRecentLogs: 'Mostrar registros recientes',

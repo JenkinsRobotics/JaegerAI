@@ -321,16 +321,13 @@ describe('ErrorBoundary portal teardown recovery', () => {
   })
 })
 
-describe('RootErrorFallback classic recovery', () => {
+describe('RootErrorFallback single layout recovery', () => {
   const SHELL_KEY = 'hermes.desktop.agentShell.v1'
   let stopSync: (() => void) | undefined
-  let resetChoice: (() => void) | undefined
 
   afterEach(() => {
     stopSync?.()
     stopSync = undefined
-    resetChoice?.()
-    resetChoice = undefined
     cleanup()
     vi.restoreAllMocks()
     document.documentElement.removeAttribute('data-shell')
@@ -338,14 +335,9 @@ describe('RootErrorFallback classic recovery', () => {
     window.sessionStorage.clear()
   })
 
-  it('persists the classic choice through the outbox so the next boot cannot restore the redesign', async () => {
-    const { $shellChoice } = await import('@/store/shell-variant')
+  it('reloads without rewriting an old shell choice or syncing it to other windows', () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined)
-    window.localStorage.clear()
-    window.sessionStorage.clear()
-    resetChoice = () => $shellChoice.set(null)
-    // The running sync turns the explicit choice into an outbox entry; `hydrateFromSnapshot`
-    // honours that entry over the machine snapshot on the next native boot.
+    window.localStorage.setItem(SHELL_KEY, 'false')
     stopSync = startUiPreferencesSync({
       read: () => new Promise<never>(() => {}),
       write: async () => ({ exists: true, revision: 1, values: {} })
@@ -366,15 +358,15 @@ describe('RootErrorFallback classic recovery', () => {
         </RootErrorBoundary>
       )
 
-      fireEvent.click(screen.getByRole(SWITCH.role, { name: SWITCH.name }))
+      expect(screen.queryByRole(SWITCH.role, { name: SWITCH.name })).toBeNull()
+      fireEvent.click(screen.getByRole(RELOAD_WINDOW.role, { name: RELOAD_WINDOW.name }))
 
       expect(window.localStorage.getItem(SHELL_KEY)).toBe('false')
-      expect(readOutbox().values.get(SHELL_KEY)).toBe('false')
-      expect(document.documentElement.getAttribute('data-shell')).toBeNull()
+      expect(readOutbox().values.has(SHELL_KEY)).toBe(false)
+      expect(document.documentElement.getAttribute('data-shell')).toBe('portal')
       expect(reload).toHaveBeenCalledTimes(1)
 
-      // The next native boot still carries the redesign in its machine snapshot. The user's
-      // explicit classic choice must survive it rather than trap them in the crash loop.
+      // An older machine can still send the retired preference. Ignore that key.
       hydrateFromSnapshot({
         exists: true,
         generation: 'g1',
@@ -388,7 +380,7 @@ describe('RootErrorFallback classic recovery', () => {
     }
   })
 
-  it('offers switching back to classic only in the portal shell', () => {
+  it('offers retry with or without the shell attribute and preserves the active layout', () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined)
     const Bomb = makeBomb({ error: new Error('an unrelated application error') })
     const SWITCH = { name: 'Switch back to classic', role: 'button' } as const
@@ -399,6 +391,7 @@ describe('RootErrorFallback classic recovery', () => {
       </RootErrorBoundary>
     )
     expect(screen.queryByRole(SWITCH.role, { name: SWITCH.name })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy()
     classic.unmount()
 
     document.documentElement.setAttribute('data-shell', 'portal')
@@ -407,6 +400,8 @@ describe('RootErrorFallback classic recovery', () => {
         <Bomb />
       </RootErrorBoundary>
     )
-    expect(screen.getByRole(SWITCH.role, { name: SWITCH.name })).toBeTruthy()
+    expect(screen.queryByRole(SWITCH.role, { name: SWITCH.name })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy()
+    expect(document.documentElement.dataset.shell).toBe('portal')
   })
 })

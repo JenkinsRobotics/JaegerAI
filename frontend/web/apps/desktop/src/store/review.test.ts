@@ -634,6 +634,15 @@ describe('$reviewScope', () => {
 })
 
 describe('$reviewTurnBase', () => {
+  it('keeps the turn usable when a non-repository project rejects a baseline read', async () => {
+    const revParse = vi.fn().mockRejectedValue(new Error('Git unavailable'))
+    stubReview({ revParse })
+    $sessionStates.set({ rt_not_git: sessionState(true, '/no-git') })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(revParse).toHaveBeenCalledWith('/no-git', 'HEAD')
+    expect($reviewTurnBase.get()['/no-git']).toBeUndefined()
+  })
+
   it('maps each repo cwd to its last-turn HEAD baseline', () => {
     expect($reviewTurnBase.get()).toEqual({})
     $reviewTurnBase.set({ '/repo': 'abc123' })

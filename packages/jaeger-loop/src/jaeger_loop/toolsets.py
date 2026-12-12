@@ -1,6 +1,6 @@
 """Deterministic ACI Domain Toolset Router (<= 24 active schemas per turn).
 
-Replaces 145-tool flat catalog roulette with 8 orthogonal, typed Domain Toolsets
+Replaces 145-tool flat catalog roulette with focused, typed Domain Toolsets
 (Anthropic ACI + pydantic-ai FunctionToolset + jaeger-module-agent toolset scoping).
 
 Runs in <1 ms on every turn BEFORE Step 1 so the model immediately receives the exact full
@@ -125,6 +125,26 @@ DEFAULT_DOMAIN_TOOLSETS: tuple[DomainToolset, ...] = (
         ),
     ),
     DomainToolset(
+        name="delegation",
+        description="Assign work, check a worker's progress, or redirect one running assignment",
+        exact_tools=("delegate_task", "delegate_status", "message_subagent", "coordinate_bots"),
+        patterns=_rx(
+            r"\b(?:delegate(?:_task|_status)?|sub[- ]?agents?|message_subagent|coordinate_bots)\b",
+            r"\b(?:use|ask|assign|have|start|send|give|check|let|dispatch)\b.{0,48}"
+            r"\b(?:workers?|specialists?|reviewer|implementer|delegates|agents)\b",
+        ),
+    ),
+    DomainToolset(
+        name="interactive_process",
+        description="Interactive terminals, commands that prompt for input, and managed local processes",
+        exact_tools=("pty_start", "pty_read", "pty_send", "pty_stop", "shell", "read_file"),
+        patterns=_rx(
+            r"\b(?:pty(?:_(?:start|send|read|stop))?|interactively|interactive\s+(?:terminal|process|cli|command|shell|script|prompt|session))\b",
+            r"\b(?:managed\s+process|background\s+(?:process|server)|(?:local|dev|web|http)\s+server|keep\s+it\s+running)\b",
+            r"\b(?:answer|type|send|enter|wait\s+for)\b.{0,50}\b(?:stdin|prompts?|terminal\s+input|when\s+asked)\b",
+        ),
+    ),
+    DomainToolset(
         name="coding_workspace",
         description="Workspace files, code editing, tests, shell execution, git, and FTS workspace search/indexing",
         exact_tools=(
@@ -145,6 +165,8 @@ DEFAULT_DOMAIN_TOOLSETS: tuple[DomainToolset, ...] = (
         ),
         prefixes=("git_", "lsp_", "acp_"),
         patterns=_rx(
+            r"\b(?:test suite|failing tests?|tests? (?:are )?failing|(?:inspect|review) the code|(?:production|locate the) implementation|run the suite)\b",
+            r"\b(?:find|fix|debug|resolve|correct|locate|repair)\b.{0,60}\b(?:tests?|bug|regression|implementation|parser|code|function)\b",
             r"(?:\b[\w-]+\.(?:py|ts|tsx|js|jsx|rs|go|sh|toml|yaml|yml|json|md|txt|csv|log|html|css|swift|c|cpp|h)\b|\bpytest\b|\bcodebase\b|\brepo\b|\brefactor\b|\bpackages/|\b_resolve_|\bacp\b|\bclaude\s+code\b|\bcodex\s+cli\b)",
             r"\b(?:workspace|index\s+(?:my\s+)?~?/|indexed\s+workspace|workspace\s+index|fts\s+workspace|run\s+(?:tests?|pytest|build)|fix\s+the\s+.*bug|read\s+.*file|write\s+.*file|edit\s+.*(?:code|file))\b",
         ),
@@ -264,7 +286,7 @@ class DomainToolsetRouter:
         max_active: int = 24,
         max_domains: int = 2,
     ) -> ToolsetPlan:
-        cap = max(6, min(int(max_active), 32))
+        cap = max(6, min(int(max_active), 24))
         avail = [str(t).strip() for t in available_tools if str(t or "").strip()]
         avail_set = set(avail)
         domains = self.classify_domains(prompt_text, max_domains=max_domains)
@@ -277,20 +299,28 @@ class DomainToolsetRouter:
                 active.append(name)
                 seen.add(name)
 
-        # 1. Promote ALL tools belonging to the matched specialized domain(s) FIRST (prioritized over core_chat)
+        # Keep discovery and the two core prompt tools reachable in a crowded domain.
+        for name in ("tool_search", "tool_describe", "tool_call", "self_health", "ask_user"):
+            _add(name)
+
+        # Select the explicit controls from every matching domain before any broad prefix.
+        matched = []
         for dom_name in domains:
             if dom_name == "core_chat":
                 continue
             ts = self._by_name.get(dom_name)
             if ts is None:
                 continue
+            matched.append(ts)
+        for ts in sorted(matched, key=lambda domain: domain.name != "interactive_process"):
             for exact in ts.exact_tools:
                 _add(exact)
+        for ts in matched:
             for nm in avail:
                 if ts.matches_tool(nm):
                     _add(nm)
 
-        # 2. Always guarantee overflow escape hatch (`tool_search`, `tool_describe`, `tool_call`) + core tools up to cap
+        # Fill any remaining slots with general-purpose tools.
         core_ts = self._by_name.get("core_chat")
         if core_ts is not None:
             for exact in core_ts.exact_tools:

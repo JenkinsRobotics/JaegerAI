@@ -16,7 +16,7 @@ class _FakeLearningStore:
     def __init__(self) -> None:
         self.entries: list[_Entry] = []
 
-    def list_entries(self, *, scope: str = "", limit: int = 80):
+    def generalized_entries(self, *, scope: str = "", limit: int = 80):
         if scope == "learned_knowledge":
             return self.entries[:limit]
         return []

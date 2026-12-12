@@ -691,3 +691,16 @@ describe('/queue', () => {
     expect(callsOf(requestGateway, 'slash.exec')).toEqual([])
   })
 })
+
+it.each(['/undo', '/retry', '/branch', '/fork'])('blocks %s before a local history replay or new submission', async command => {
+  canonical()
+  vi.stubGlobal('__JAEGER_WORKBENCH__', true)
+  try {
+    const requestGateway = gateway(() => undefined)
+    const handle = await mount(requestGateway)
+    await handle.submitText(command)
+    expect(requestGateway.mock.calls.map(([name]) => name).filter(name => /^(session\.|prompt\.|slash\.)/.test(name))).toEqual([])
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})

@@ -24,6 +24,8 @@ import { useSessionView } from '@/app/chat/session-view'
 import { SETTINGS_ROUTE } from '@/app/routes'
 import { useBillingApi } from '@/app/settings/billing/api'
 import { dispatchedTo } from '@/components/assistant-ui/thread/agent-delivery'
+import { PromptCopy } from '@/components/assistant-ui/thread/prompt-copy'
+import { useTranscriptWindow } from '@/components/assistant-ui/thread/transcript-window'
 import { ChangedFilesCard } from '@/components/assistant-ui/thread/changed-files-card'
 import {
   contentHasVisibleText,
@@ -88,6 +90,7 @@ import { markAssistantIdSpoken } from '@/lib/spoken-reply'
 import { $touchPointer } from '@/lib/touch-interaction'
 import { useEnterAnimation } from '@/lib/use-enter-animation'
 import { cn } from '@/lib/utils'
+import { LOCAL_HISTORY_NOTICE } from '@/lib/workbench-transcript'
 import { playSpeechText, stopVoicePlayback } from '@/lib/voice-playback'
 import { $billingBlock, requestBillingSettings, runBillingRecovery } from '@/store/billing-block'
 import { DESKTOP_BUTTON_ACTIONS, recordAction } from '@/store/desktop-metrics'
@@ -380,6 +383,7 @@ const StoppedNotice: FC = () => {
   const view = useSessionView()
   // The chat's newest reply was stopped only to be continued (store/paused-replies.ts): it goes on by itself.
   const paused = useReplyAwaitingContinuation(useStore(view.$storedId), useStore(view.$runtimeId))
+  const { canRewrite } = useTranscriptWindow()
 
   const mark = useAuiState(s => {
     if (s.message.status?.type === 'running') {
@@ -408,6 +412,7 @@ const StoppedNotice: FC = () => {
         <Loader2Icon aria-hidden className="size-3 animate-spin motion-reduce:animate-none" />
       )}
       {mark === 'stopped' ? t.assistant.thread.responseStopped : t.assistant.thread.responseContinuing}
+      {!canRewrite && mark === 'stopped' && <PromptCopy retry />}
     </div>
   )
 }
@@ -1289,6 +1294,11 @@ const ErrorActionControl: FC<{
   const { connectionId: ownerConnectionId, target } = useComposerScope()
   const ownerProfile = useOwnerProfile()
   const link = variant === 'link'
+  const { canRewrite } = useTranscriptWindow()
+
+  if (!canRewrite && ['retry', 'retry_at_reset', 'switch_to_model', 'use_credits', 'edit_message'].includes(action)) {
+    return link ? null : <span className="text-xs text-muted-foreground">{LOCAL_HISTORY_NOTICE}</span>
+  }
 
   return ERROR_ACTION_RENDERERS[action]({
     // Nous DS Button (portal /ds/components/button): the one action is `secondary`,
@@ -1394,6 +1404,7 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
   const { t } = useI18n()
   const copy = t.assistant.thread
   const { reload: reloadMessage, disabled: reloadDisabled } = useActionBarReload()
+  const { canRewrite } = useTranscriptWindow()
   const touch = useStore($touchPointer)
 
   const [pickerOpen, setPickerOpen] = useState(false)
@@ -1478,9 +1489,11 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
             <CopyButton appearance="icon" buttonSize="icon" label={copy.copyFullResponse} text={getFullResponseText} />
           )}
           <ReadAloudButton action={readAloud} />
-          <TooltipIconButton disabled={reloadDisabled} onClick={reload} tooltip={copy.refresh}>
-            <RefreshCwIcon className="size-3.5" />
-          </TooltipIconButton>
+          {canRewrite && (
+            <TooltipIconButton disabled={reloadDisabled} onClick={reload} tooltip={copy.refresh}>
+              <RefreshCwIcon className="size-3.5" />
+            </TooltipIconButton>
+          )}
         </div>
         {/* Mounted only on touch: each Radix menu root adds a document key
             listener, and the CSS already hides this cluster everywhere else. */}
@@ -1512,7 +1525,7 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
                     onSelect: () => readAloud.onActivate(),
                     disabled: readAloud.disabled
                   })}
-                  {renderActionItem(kit, {
+                  {canRewrite && renderActionItem(kit, {
                     iconNode: <RefreshCwIcon className="size-3.5" />,
                     key: 'refresh',
                     label: copy.refresh,

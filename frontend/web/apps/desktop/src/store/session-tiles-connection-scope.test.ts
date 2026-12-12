@@ -39,6 +39,44 @@ beforeEach(() => {
 })
 
 describe('session tiles across registered backend switches (#120106)', () => {
+  it('restores local specialist tabs together while retaining their exact owners', async () => {
+    vi.stubGlobal('__JAEGER_WORKBENCH__', true)
+    try {
+      const tile = (profile: string, connectionId = 'local') => ({
+        dir: 'center',
+        ownerRoute: { connectionId, profile, targetProfile: profile },
+        storedSessionId: `${connectionId}-${profile}`
+      })
+      window.localStorage.setItem(
+        'hermes.desktop.sessionTiles.v2',
+        JSON.stringify({
+          ops: [tile('ops'), tile('ops', 'homelab')],
+          creator: [tile('creator'), tile('ops')]
+        })
+      )
+      vi.resetModules()
+      const session = await import('./session')
+      const gatewayProfile = await import('./profile')
+      const tiles = await import('./session-states')
+      session.setConnection(local)
+      gatewayProfile.$activeGatewayProfile.set('coder')
+      const ids = () => tiles.$sessionTiles.get().map(tile => tile.storedSessionId)
+      expect(ids()).toEqual(['local-ops', 'local-creator'])
+      expect(tiles.$sessionTiles.get()[0]?.ownerRoute).toEqual(tile('ops').ownerRoute)
+      gatewayProfile.$activeGatewayProfile.set('ops')
+      expect(ids()).toEqual(['local-ops', 'local-creator'])
+      session.setConnection(remote)
+      expect(ids()).toEqual(['homelab-ops'])
+      tiles.dropTilesForProfile('ops', { connectionId: 'local', profile: 'ops' })
+      expect(ids()).toEqual(['homelab-ops'])
+      session.setConnection(local)
+      expect(ids()).toEqual(['local-creator'])
+    } finally {
+      vi.unstubAllGlobals()
+      vi.resetModules()
+    }
+  })
+
   it('keeps each same-named profile on its own connection and restores its tabs on return', async () => {
     openSessionTile('stored-local', 'right', undefined, undefined, {
       workspaceMode: 'sessions',

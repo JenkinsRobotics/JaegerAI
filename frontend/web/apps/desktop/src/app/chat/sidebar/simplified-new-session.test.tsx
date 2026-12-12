@@ -234,7 +234,7 @@ it('starts in the current agent with multiple agents without opening the picker'
 it('opens a chat with the picked agent at once and leaves the button on its own agent', () => {
   render(<SimplifiedNewSession onFallback={vi.fn()} sessions={[]} />)
   openPicker()
-  fireEvent.click(screen.getByRole('option', { name: /^Hermes ·/ }))
+  fireEvent.click(screen.getByRole('option', { name: /^Jaeger ·/ }))
   expect(profile.newSessionInAgent).toHaveBeenCalledExactlyOnceWith({ connectionId: 'alpha', profile: 'default' })
   expect(screen.queryByRole('listbox')).toBeNull()
   // The pick did not re-target the button or the shortcut: both still use the viewed chat's agent.
@@ -260,7 +260,7 @@ it('starts in the viewed session’s agent without moving the ambient profile', 
       sessions={[makeSessionInfo({ id: 'viewed-default', connection_id: 'alpha', profile: 'default' })]}
     />
   )
-  expect(screen.getByRole('combobox').getAttribute('aria-label')).toContain('Hermes')
+  expect(screen.getByRole('combobox').getAttribute('aria-label')).toContain('Jaeger')
   fireEvent.click(screen.getByRole('button', { name: 'New session' }))
   expect(profile.newSessionInAgent).toHaveBeenCalledWith({ connectionId: 'alpha', profile: 'default' })
   expect(profile.$activeGatewayProfile.get()).toBe('research')
@@ -297,7 +297,7 @@ it('uses a hidden chat’s exact tile owner and preserves its remote profile map
     targetProfile: 'default'
   })
   openPicker()
-  fireEvent.click(screen.getByRole('option', { name: /^Hermes ·/ }))
+  fireEvent.click(screen.getByRole('option', { name: /^Jaeger ·/ }))
   expect(profile.newSessionInAgent).toHaveBeenLastCalledWith({ connectionId: 'alpha', profile: 'default' })
 })
 
@@ -316,7 +316,7 @@ it('targets the agent pinned for the draft on screen, not the ambient profile', 
   profile.$newChatRoute.set({ connectionId: 'alpha', profile: 'default' })
   render(<SimplifiedNewSession onFallback={vi.fn()} sessions={[]} />)
 
-  expect(screen.getByRole('combobox').getAttribute('aria-label')).toContain('Hermes')
+  expect(screen.getByRole('combobox').getAttribute('aria-label')).toContain('Jaeger')
   fireEvent.click(screen.getByRole('button', { name: 'New session' }))
   expect(profile.newSessionInAgent).toHaveBeenCalledWith({ connectionId: 'alpha', profile: 'default' })
   profile.$newChatRoute.set(null)

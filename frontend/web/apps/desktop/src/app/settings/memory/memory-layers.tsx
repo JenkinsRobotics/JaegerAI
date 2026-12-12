@@ -8,6 +8,8 @@ import type { MemoryLayersTranslations } from '@/i18n/types_memory_layers'
 import { $memoryStatusRevision } from '@/store/memory-status'
 import type { MemoryProviderStatus, MemoryStatusResponse } from '@/types/hermes'
 
+import { usesLocalWorkbench } from '@/lib/workbench-backend'
+import { LocalMemory } from '../system/local-system'
 import { isExternalMemoryProvider } from '../helpers'
 import { ListRow, Pill } from '../primitives'
 import { useSettingsRequestScope } from '../profile-scope'
@@ -180,7 +182,13 @@ export function MemoryLayersSlot({ sectionId, subpage, ...panel }: MemoryLayersS
 /** `provider` is the page's live `memory.provider` draft; the active provider
  *  and readiness come from GET /api/memory, refetched whenever
  *  `$memoryStatusRevision` moves (config autosave, provider setup, OAuth). */
-export function MemoryLayersPanel({ builtin, profile: requestedProfile, provider }: MemoryLayersPanelProps) {
+export function MemoryLayersPanel(props: MemoryLayersPanelProps) {
+  const scope = useSettingsRequestScope(props.profile)
+  const connection = typeof scope === 'object' ? scope?.connectionId : undefined
+  return usesLocalWorkbench(connection) ? <LocalMemory /> : <ProviderMemoryLayersPanel {...props} />
+}
+
+function ProviderMemoryLayersPanel({ builtin, profile: requestedProfile, provider }: MemoryLayersPanelProps) {
   const profile = useSettingsRequestScope(requestedProfile)
   const revision = useStore($memoryStatusRevision)
   const [status, setStatus] = useState<MemoryStatusResponse | null>(null)

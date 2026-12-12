@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { WEBAPP_LAUNCH_REQUIRED } from '@/lib/browser-launch-session'
 import { $desktopBoot } from '@/store/boot'
-import { $connection } from '@/store/session'
+import { $connection, $selectedStoredSessionId } from '@/store/session'
 import { clearWebappSession, seedWebappSession } from '@/test/webapp-session'
 
 import { installBrowserDesktopBridge } from './browser-desktop-bridge'
@@ -72,6 +72,8 @@ afterEach(() => {
   Reflect.deleteProperty(window, '__JAEGER_AUTH_REQUIRED__')
   Reflect.deleteProperty(window, '__JAEGER_BASE_PATH__')
   $connection.set(null)
+  $selectedStoredSessionId.set(null)
+  Reflect.deleteProperty(window, '__JAEGER_WORKBENCH__')
   vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
@@ -393,5 +395,61 @@ describe('host terminal after sign-out', () => {
     expect(Socket.instances).toHaveLength(1)
     expect(exit).toHaveBeenCalledExactlyOnceWith({ code: null, signal: 'signed-out' })
     expect($desktopBoot.get().error).not.toBe(WEBAPP_LAUNCH_REQUIRED)
+  })
+})
+
+describe('local Jaeger terminals', () => {
+  it('uses a single project-bound ticket and distinguishes process output from a real exit', async () => {
+    Object.assign(window, { __JAEGER_WORKBENCH__: true })
+    $selectedStoredSessionId.set('sess_demo')
+    Socket.reply = socket => socket.metadata({ terminalId: undefined, cwd: '/project' })
+    const api = install()
+    const session = await api.start({ cwd: '/project', restoreKey: 'local-test' })
+    expect(fetch).toHaveBeenCalledWith('/v1/workspace/terminal/ticket', expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ session_id: 'sess_demo', cwd: '/project' })
+    }))
+    const socket = Socket.instances[0]!
+    expect(socket.url.pathname).toBe('/v1/workspace/terminal')
+    expect(socket.url.host).toBe(location.host)
+    expect(socket.url.searchParams.get('ticket')).toBe('fresh-1')
+    expect(session.persistent).toBe(false)
+    const data = vi.fn()
+    const exit = vi.fn()
+    api.onData(session.id, data)
+    api.onExit(session.id, exit)
+    socket.output('\u0000JAEGER_TERMINAL_EXIT:0')
+    expect(data).toHaveBeenCalledWith('\u0000JAEGER_TERMINAL_EXIT:0')
+    expect(exit).not.toHaveBeenCalled()
+    socket.onmessage?.({ data: '\u0000JAEGER_TERMINAL_EXIT:7' } as MessageEvent)
+    socket.close(4410, 'Process exited')
+    expect(exit).toHaveBeenCalledExactlyOnceWith({ code: 7, signal: null })
+    expect(data).toHaveBeenCalledTimes(1)
+  })
+
+  it('holds a close request open until the Gateway confirms teardown', async () => {
+    Object.assign(window, { __JAEGER_WORKBENCH__: true })
+    $selectedStoredSessionId.set('sess_demo')
+    Socket.reply = socket => socket.metadata({ terminalId: undefined, cwd: '/project' })
+    const api = install()
+    await api.start({ cwd: '/project', restoreKey: 'stop-this' })
+    const socket = Socket.instances[0]!
+    const closed = vi.fn()
+    const stopping = api.closeSaved!('stop-this').then(closed)
+    await vi.advanceTimersByTimeAsync(5)
+    expect(socket.sent).toEqual(['\u0000JAEGER_TERMINAL_STOP'])
+    expect(closed).not.toHaveBeenCalled()
+    socket.close(1000, 'Stopped')
+    await stopping
+    expect(closed).toHaveBeenCalledExactlyOnceWith(true)
+  })
+
+  it('requires an active session and surfaces permission failures before opening a socket', async () => {
+    Object.assign(window, { __JAEGER_WORKBENCH__: true })
+    const api = install()
+    await expect(api.start({ cwd: '/project' })).rejects.toThrow(/select .*session/i)
+    $selectedStoredSessionId.set('sess_demo')
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ error: 'Build mode required' }, { status: 403 }))
+    await expect(api.start({ cwd: '/project' })).rejects.toThrow('Build mode required')
+    expect(Socket.instances).toHaveLength(0)
   })
 })

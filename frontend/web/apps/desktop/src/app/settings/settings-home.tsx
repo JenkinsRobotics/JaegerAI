@@ -31,6 +31,7 @@ import { $activeGatewayProfile } from '@/store/profile'
 
 import { useAgentSettingsEditorCopy } from '../agent-settings/settings-copy'
 import { agentSettingsHref } from '../agent-settings/settings-routes'
+import { openAwake } from '../awake/awake'
 import { PageHeader } from '../redesign/page-header'
 import { PageCard } from '../redesign/page-section'
 import { PROFILES_ROUTE, SETTINGS_ROUTE } from '../routes'
@@ -345,6 +346,7 @@ export function SettingsHome() {
               </div>
             </section>
           )}
+          <Button onClick={openAwake} type="button" variant="outline">Awake · Sands of Time and journal</Button>
           {sections.map(section => (
             <SettingsGroup description={section.description} key={section.id} title={section.title}>
               <PageCard className="global-settings-card">

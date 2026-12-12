@@ -37,8 +37,10 @@ import { createBrowserUploadsBridge } from '@/lib/browser-uploads'
 import { announceWebappWindow, createBrowserWindowOpener, sessionWindowTarget } from '@/lib/browser-window'
 import { createBrowserZoom } from '@/lib/browser-zoom'
 import { shellCopy } from '@/lib/shell-copy'
+import { usesLocalWorkbench } from '@/lib/workbench-backend'
+import { workbenchTerminalUrl } from '@/lib/workbench-terminal'
 import { failDesktopBoot } from '@/store/boot'
-import { $connection } from '@/store/session'
+import { $connection, $selectedStoredSessionId } from '@/store/session'
 import { secondaryWindowOwnerRoute, windowProfileOverride } from '@/store/windows'
 
 import { resolveGatewayVersion } from '../../electron/gateway-version'
@@ -328,7 +330,11 @@ export function installBrowserDesktopBridge(): boolean {
       currentProfile,
       currentConnection: activeConnectionId,
       // The host terminal of the gateway the terminal started on, relayed when it is not the serving one.
-      websocketUrl: async (profile, connectionId) => {
+      websocketUrl: async (profile, connectionId, cwd) => {
+        if (usesLocalWorkbench(connectionId)) {
+          return workbenchTerminalUrl(() => $selectedStoredSessionId.get(), cwd)
+        }
+
         if (!relays || connectionId === LOCAL_CONNECTION_ID) {
           return ticketedWebsocketUrl(bootstrap, '/api/host-terminal', profile)
         }
@@ -341,7 +347,7 @@ export function installBrowserDesktopBridge(): boolean {
         return relays.socketUrl(connectionId, '/api/host-terminal', profile)
       },
       defaultCwd: async (profile, connectionId) =>
-        (await activeApi<{ cwd?: string }>({ connectionId, path: '/api/fs/default-cwd', profile })).cwd || '',
+        usesLocalWorkbench(connectionId) ? '' : (await activeApi<{ cwd?: string }>({ connectionId, path: '/api/fs/default-cwd', profile })).cwd || '',
       // The chat's sign-in view for a launch-link tab. Behind the sign-in gate the next ticket
       // request already takes the tab to the login page.
       onSignedOut: () => {

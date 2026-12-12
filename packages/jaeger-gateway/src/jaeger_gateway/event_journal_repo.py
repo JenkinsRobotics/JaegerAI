@@ -9,8 +9,27 @@ import uuid
 from pathlib import Path
 from typing import Any, Mapping
 
+from jaeger_events import StaleWriterError
+
+from .awake import record_outcome
 from .schedule_repo import insert_pending_job
 from .store_db import RequestConflictError, StoreDatabase
+
+
+def unknown_tool_outcome(saved: Mapping[str, Any]) -> dict[str, Any] | None:
+    """An intent is not a receipt. Never infer success or retry from its presence."""
+    pending = saved.get("pending_tools")
+    if not pending:
+        return None
+    tools = ", ".join(str(item["tool"]) for item in list(pending.values())[:8])
+    warning = (
+        f"Outcome unknown for {tools}. No final receipt was saved. "
+        "Review the result before repeating any action."
+    )
+    return {
+        "pending_tools": pending, "verdict": "outcome_unknown", "ok": False,
+        "needs_owner": True, "uncertain": True, "error": warning, "content": warning,
+    }
 
 
 class EventJournalRepository:
@@ -62,6 +81,26 @@ class EventJournalRepository:
             items.append(item)
         return items
 
+    def tool_usage(self, *, profile: str, since: float) -> list[dict[str, Any]]:
+        """Count recorded attempts on settled turns without returning arguments or replies."""
+        # Use a separate WAL reader. Aggregation must not hold the writer's lock.
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT json_extract(call.value, '$.tool') AS tool, count(*) AS total
+                FROM requests r JOIN sessions s ON s.session_id = r.session_id
+                JOIN json_each(r.result_json, '$.tool_calls') AS call
+                WHERE r.updated_at >= ? AND r.status IN ('completed', 'failed')
+                  AND coalesce(json_extract(s.metadata_json, '$.restricted'), 0) = 0
+                  AND coalesce(nullif(json_extract(s.metadata_json, '$.bot_id'), ''), 'default') = ?
+                  AND call.type = 'object' AND json_type(call.value, '$.tool') = 'text'
+                  AND length(trim(json_extract(call.value, '$.tool'))) > 0
+                GROUP BY tool ORDER BY total DESC, tool
+                """,
+                (since, profile),
+            ).fetchall()
+        return [{"tool": row["tool"], "count": row["total"]} for row in rows]
+
     def get_request(self, request_id: str) -> dict[str, Any] | None:
         """Read back a request row (status + result) by stable request ID."""
         with self._db._lock, self._db.connect() as conn:
@@ -89,6 +128,7 @@ class EventJournalRepository:
         *,
         request_id: str | None = None,
         extra: Mapping[str, Any] | None = None,
+        journal_eligible: bool = True,
     ) -> tuple[dict[str, Any], bool]:
         """Idempotent request admission returning ``(record, is_replay)``."""
         rid = request_id or f"req_{uuid.uuid4().hex[:12]}"
@@ -97,10 +137,10 @@ class EventJournalRepository:
         with self._db._lock, self._db.connect() as conn:
             inserted = conn.execute(
                 """INSERT INTO requests(request_id, session_id, fingerprint, admitted_prompt, status,
-                                        result_json, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, 'queued', '{}', ?, ?)
+                                        result_json, created_at, updated_at, journal_eligible)
+                   VALUES (?, ?, ?, ?, 'queued', '{}', ?, ?, ?)
                    ON CONFLICT(request_id) DO NOTHING""",
-                (rid, session_id, fp, prompt, now, now),
+                (rid, session_id, fp, prompt, now, now, int(journal_eligible)),
             )
             if inserted.rowcount:
                 return {"request_id": rid, "session_id": session_id, "status": "queued", "result": {}}, False
@@ -118,6 +158,7 @@ class EventJournalRepository:
         """Save a restart handoff for abandoned running runs and sweep orphaned queued runs."""
         now = time.time()
         with self._db._lock, self._db.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             rows = conn.execute(
                 "SELECT request_id, session_id, result_json FROM requests WHERE status = 'running'"
             ).fetchall()
@@ -126,6 +167,10 @@ class EventJournalRepository:
                 receipts = result.get("tool_receipts", [])
                 names = ", ".join(f"{item.get('tool', 'tool')} ({item['status']})" for item in receipts[-8:])
                 content = "The Gateway restarted during this run. Check the workspace before continuing any interrupted action."
+                review = unknown_tool_outcome(result)
+                if review:
+                    result.update(review)
+                    content += " " + review["content"]
                 if names:
                     content += f" Last saved tool results: {names}."
                 if result.get("acp_continuation"):
@@ -137,13 +182,13 @@ class EventJournalRepository:
                     for index, item in enumerate(receipts)
                 ]
                 parts.append({"type": "text", "text": content})
-                metadata = {"request_id": row["request_id"], "verdict": "interrupted", "presentation": parts}
+                metadata = {"request_id": row["request_id"], "verdict": "outcome_unknown" if review else "interrupted", "presentation": parts}
                 conn.execute(
                     "INSERT INTO messages(session_id, role, content, metadata_json, created_at) VALUES (?, 'assistant', ?, ?, ?)",
                     (row["session_id"], content, json.dumps(metadata), now),
                 )
                 conn.execute(
-                    "UPDATE requests SET status = 'failed', result_json = ?, updated_at = ? WHERE request_id = ?",
+                    "UPDATE requests SET journal_eligible=0, status = 'failed', result_json = ?, updated_at = ? WHERE request_id = ?",
                     (json.dumps({**result, "ok": False, "error": content}), now, row["request_id"]),
                 )
                 conn.execute("UPDATE sessions SET status = 'idle' WHERE session_id = ?", (row["session_id"],))
@@ -152,7 +197,7 @@ class EventJournalRepository:
             ).fetchall()
             for qrow in queued_rows:
                 conn.execute(
-                    "UPDATE requests SET status = 'interrupted', result_json = ?, updated_at = ? WHERE request_id = ?",
+                    "UPDATE requests SET journal_eligible=0, status = 'interrupted', result_json = ?, updated_at = ? WHERE request_id = ?",
                     (
                         json.dumps({
                             "ok": False,
@@ -174,21 +219,28 @@ class EventJournalRepository:
         now = time.time()
         reconciled: list[str] = []
         with self._db._lock, self._db.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             rows = conn.execute(
-                "SELECT request_id, status, result_json FROM requests WHERE status IN ('running', 'queued') AND updated_at < ?",
+                "SELECT request_id, session_id, status, result_json FROM requests WHERE status IN ('running', 'queued') AND updated_at < ?",
                 (cutoff,),
             ).fetchall()
             for r in rows:
                 rid = str(r["request_id"])
                 prev_status = str(r["status"])
+                saved = json.loads(r["result_json"])
+                review = unknown_tool_outcome(saved)
+                if review:
+                    conn.execute(
+                        "INSERT INTO messages(session_id, role, content, metadata_json, created_at) VALUES (?, 'assistant', ?, ?, ?)",
+                        (r["session_id"], review["content"], json.dumps({"request_id": rid, "verdict": review["verdict"]}), now),
+                    )
                 conn.execute(
-                    "UPDATE requests SET status = 'interrupted', result_json = ?, updated_at = ? WHERE request_id = ?",
+                    "UPDATE requests SET journal_eligible=0, status = 'interrupted', result_json = ?, updated_at = ? WHERE request_id = ?",
                     (
                         json.dumps({
-                            **json.loads(r["result_json"]),
-                            "ok": False,
-                            "verdict": "interrupted",
+                            **saved, "ok": False, "verdict": "interrupted",
                             "error": f"Reconciled stale {prev_status} request",
+                            **(review or {}),
                         }),
                         now,
                         rid,
@@ -199,14 +251,31 @@ class EventJournalRepository:
 
     def save_tool_receipt(self, request_id: str, receipt: Mapping[str, Any]) -> None:
         with self._db._lock, self._db.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
-                "SELECT result_json FROM requests WHERE request_id = ? AND status = 'running'",
-                (request_id,),
+                "SELECT result_json, status FROM requests WHERE request_id = ?", (request_id,),
             ).fetchone()
-            if row is None:
+            if row is None:  # Standalone turns need not have a durable request.
+                return
+            if row["status"] != "running":
+                if receipt["status"] == "started":
+                    raise StaleWriterError("Cannot dispatch tools for a settled request")
                 return
             result = json.loads(row["result_json"])
-            result["tool_receipts"] = [*result.get("tool_receipts", []), dict(receipt)][-50:]
+            call_id = str(receipt.get("call_id") or "")
+            if receipt["status"] == "started":
+                # Pending calls outlive the rolling history of terminal receipts.
+                if not call_id:
+                    raise ValueError("A tool dispatch requires a call ID")
+                result.setdefault("pending_tools", {})[call_id] = {
+                    "tool": str(receipt.get("tool") or "tool")[:160], "step": receipt.get("step"),
+                }
+            else:
+                pending = result.get("pending_tools", {})
+                pending.pop(call_id, None)
+                if not pending:
+                    result.pop("pending_tools", None)
+                result["tool_receipts"] = [*result.get("tool_receipts", []), dict(receipt)][-50:]
             conn.execute(
                 "UPDATE requests SET result_json = ?, updated_at = ? WHERE request_id = ?",
                 (json.dumps(result, default=str), time.time(), request_id),
@@ -256,19 +325,35 @@ class EventJournalRepository:
             conn.execute("UPDATE requests SET result_json = ? WHERE request_id = ?", (json.dumps(result), request_id))
             return True
 
-    def settle_request(self, request_id: str, status: str, result: Mapping[str, Any]) -> None:
+    def settle_request(
+        self, request_id: str, status: str, result: Mapping[str, Any], *, journal_excluded: bool = False,
+    ) -> None:
         with self._db._lock, self._db.connect() as conn:
-            row = conn.execute("SELECT result_json FROM requests WHERE request_id = ?", (request_id,)).fetchone()
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT result_json, status FROM requests WHERE request_id = ?", (request_id,)).fetchone()
+            saved = json.loads(row["result_json"]) if row else {}
             settled = dict(result)
-            receipt = json.loads(row["result_json"]).get("acp_continuation") if row is not None else None
+            review = unknown_tool_outcome(saved)
+            if review:
+                if status == "running":
+                    raise StaleWriterError("Review unresolved tool effects before dispatch")
+                status = "failed"
+                settled = {**saved, **review}
+            receipt = saved.get("acp_continuation")
             if receipt:
-                if result.get("ok") and result.get("verdict") == "complete":
+                if settled.get("ok") and settled.get("verdict") == "complete":
                     receipt["phase"] = "settled"
                 settled["acp_continuation"] = receipt
             conn.execute(
-                "UPDATE requests SET status = ?, result_json = ?, updated_at = ? WHERE request_id = ?",
-                (status, json.dumps(settled, default=str), time.time(), request_id),
+                """UPDATE requests SET status = ?, result_json = ?, updated_at = ?,
+                   journal_eligible = CASE WHEN ? THEN 0 ELSE journal_eligible END WHERE request_id = ?""",
+                (status, json.dumps(settled, default=str), time.time(), journal_excluded, request_id),
             )
+
+            # Replaying a settlement must not re-link work the owner removed.
+            terminal = {"completed", "failed", "interrupted", "cancelled"}
+            if row and row["status"] not in terminal and status in terminal:
+                record_outcome(conn, request_id)
 
     def health_check(self, *, deep_integrity: bool = True) -> dict[str, Any]:
         """Verify SQLite integrity and report WAL / stuck-record counts."""
@@ -387,7 +472,7 @@ class EventJournalRepository:
                         }
                     else:
                         meta = {}
-                    for field in ("completion", "missed_runs", "script"):
+                    for field in ("completion", "missed_runs", "script", "scheduled_workspace", "scheduled_timezone"):
                         if field in payload:
                             meta[field] = payload[field]
                     insert_pending_job(

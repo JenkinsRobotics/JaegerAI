@@ -16,6 +16,7 @@ from .routes_helpers import (
     governor_estop_active,
     is_owner_actor,
     optional_json_body,
+    owner_local_only,
     strict_json_object,
 )
 
@@ -94,6 +95,21 @@ def register_system_admin_routes(
             "pending_approvals": len(store.list_pending_approvals()),
             **extra,
         })
+
+    async def tool_usage(request: web.Request) -> web.Response:
+        if not owner_local_only(request) or request.headers.get("Sec-Fetch-Site") != "same-origin":
+            return web.json_response({"error": "Local owner access required."}, status=403)
+        profile = request.query.get("profile", "default").strip()
+        try:
+            days = int(request.query.get("days", "30"))
+        except ValueError:
+            days = 0
+        if not profile or len(profile) > 128 or not 1 <= days <= 365:
+            return web.json_response({"error": "Choose a profile and a period of 1–365 days."}, status=400)
+        tools = await asyncio.to_thread(store.tool_usage, profile=profile, since=time.time() - days * 86400)
+        return web.json_response(
+            {"profile": profile, "days": days, "tools": tools}, headers={"Cache-Control": "no-store"},
+        )
 
     async def get_system_mode(_request: web.Request) -> web.Response:
         if mode_getter is None:
@@ -367,6 +383,7 @@ def register_system_admin_routes(
 
     app.router.add_get("/health", health)
     app.router.add_get("/v1/diagnostics", diagnostics)
+    app.router.add_get("/v1/tools/usage", tool_usage)
     app.router.add_get("/v1/system/subsystems", get_system_subsystems)
     app.router.add_get("/v1/system/mode", get_system_mode)
     app.router.add_post("/v1/system/mode", set_system_mode)

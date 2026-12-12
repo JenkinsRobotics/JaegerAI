@@ -230,9 +230,20 @@ def test_jev_route(rt: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+class UnconfiguredModel:
+    """Let setup start without substituting a provider the owner never selected."""
+
+    name = "unconfigured"
+    model_id = ""
+
+    def complete(self, *_args: Any, **_kwargs: Any) -> Any:
+        raise RuntimeError("No model selected. Choose a model in setup.")
+
+
 def build_active_model(rt: Any, *, explicit_model_id: str | None = None, allow_fallback: bool = True) -> Any:
     cfg = rt.routing.load()
-    if cfg.routing_mode == "jev" and not explicit_model_id:
+    pinned = explicit_model_id is not None or cfg.primary_pinned
+    if cfg.routing_mode == "jev" and not pinned:
         local_id = (
             cfg.jev_local_model
             or (cfg.fallback if cfg.fallback and not is_cloud_model_id(cfg.fallback) else "")
@@ -268,13 +279,21 @@ def build_active_model(rt: Any, *, explicit_model_id: str | None = None, allow_f
                 rests=getattr(rt, "provider_rests", None),
             )
 
-    primary_id = (explicit_model_id or cfg.primary or "").strip() or None
+    primary_id = (
+        explicit_model_id if explicit_model_id is not None
+        else cfg.primary or ("" if pinned else os.environ.get("JAEGER_GATEWAY_OLLAMA_MODEL", ""))
+    ).strip()
+    if not primary_id:
+        return UnconfiguredModel()
     primary = build_default_model(model=primary_id)
     if isinstance(primary, OllamaModel):
         primary.reasoning_effort = cfg.reasoning_effort
-    if not allow_fallback:
+    if pinned or not allow_fallback:
         return primary
     fallback_id = (cfg.fallback or "").strip()
+    if not is_cloud_model_id(primary_id) and is_cloud_model_id(fallback_id):
+        # A fallback may reduce data exposure. Never silently send local work out.
+        return primary
     primary_resolved = getattr(primary, "model_id", primary.name)
     if fallback_id and fallback_id != primary_resolved:
         fallback = build_default_model(model=fallback_id)
@@ -290,41 +309,36 @@ def build_active_model(rt: Any, *, explicit_model_id: str | None = None, allow_f
 
 def resolve_turn_model(rt: Any, prompt: str) -> tuple[Any, str]:
     """Select a per-task override model (coding or research) when configured, else return default `rt.model`."""
-    try:
-        cfg = rt.routing.load()
-        coding_id = str(getattr(cfg, "coding_model", "") or "").strip()
-        research_id = str(getattr(cfg, "research_model", "") or "").strip()
-        if not coding_id and not research_id:
-            return rt.model, "default"
-        low = " ".join(str(prompt or "").split()).lower()
-        chosen_id = ""
-        route_kind = "default"
-        if coding_id and re.search(
-            r"\b(code|debug|refactor|fix bug|pytest|typescript|python|javascript|compile|build|git commit|pull request|stack trace|traceback|syntax error|function|endpoint|api|repo|script|sql|css|html|component)\b",
-            low,
-        ):
-            chosen_id = coding_id
-            route_kind = "coding"
-        elif research_id and re.search(
-            r"\b(research|deep dive|compare|benchmark|audit|report|strategy|summarize|literature|analyze|synthesis|market|competitor|architecture plan|long-form|investigate)\b",
-            low,
-        ):
-            chosen_id = research_id
-            route_kind = "research"
-        if not chosen_id:
-            return rt.model, "default"
-        cur_base = base_model(rt)
-        cur_id = getattr(cur_base, "model_id", cur_base.name)
-        if chosen_id == cur_id:
-            return rt.model, route_kind
-        cache_key = (chosen_id, str(cfg.reasoning_effort or "medium"))
-        cached = rt._task_model_cache.get(cache_key)
-        if cached is None:
-            cached = rt._build_active_model(explicit_model_id=chosen_id)
-            rt._task_model_cache[cache_key] = cached
-        return cached, route_kind
-    except Exception:  # noqa: BLE001
+    cfg = rt.routing.load()
+    if cfg.primary_pinned:
         return rt.model, "default"
+    coding_id = str(getattr(cfg, "coding_model", "") or "").strip()
+    research_id = str(getattr(cfg, "research_model", "") or "").strip()
+    if not coding_id and not research_id:
+        return rt.model, "default"
+    low = " ".join(str(prompt or "").split()).lower()
+    chosen_id = ""
+    route_kind = "default"
+    if coding_id and re.search(
+        r"\b(code|debug|refactor|fix bug|pytest|typescript|python|javascript|compile|build|git commit|pull request|stack trace|traceback|syntax error|function|endpoint|api|repo|script|sql|css|html|component)\b",
+        low,
+    ):
+        chosen_id = coding_id
+        route_kind = "coding"
+    elif research_id and re.search(
+        r"\b(research|deep dive|compare|benchmark|audit|report|strategy|summarize|literature|analyze|synthesis|market|competitor|architecture plan|long-form|investigate)\b",
+        low,
+    ):
+        chosen_id = research_id
+        route_kind = "research"
+    if not chosen_id:
+        return rt.model, "default"
+    cache_key = (chosen_id, str(cfg.reasoning_effort or "medium"))
+    cached = rt._task_model_cache.get(cache_key)
+    if cached is None:
+        cached = rt._build_active_model(explicit_model_id=chosen_id, allow_fallback=False)
+        rt._task_model_cache[cache_key] = cached
+    return cached, route_kind
 
 
 def background_model(rt: Any, *, is_autonomous: bool = False) -> Any:
@@ -349,7 +363,8 @@ def background_model(rt: Any, *, is_autonomous: bool = False) -> Any:
             raise RuntimeError("Background cloud provider circuit is open and no local fallback is configured")
         if gov.get("target") == "local" and local_id:
             m = build_default_model(model=local_id)
-            if cloud_bg_id and cloud_bg_id != local_id and not gov.get("circuit_tripped"):
+            if (cloud_bg_id and cloud_bg_id != local_id and not is_cloud_model_id(cloud_bg_id)
+                    and not gov.get("circuit_tripped")):
                 return StickyFallbackModel(
                     primary=m,
                     fallbacks=(build_default_model(model=cloud_bg_id),),

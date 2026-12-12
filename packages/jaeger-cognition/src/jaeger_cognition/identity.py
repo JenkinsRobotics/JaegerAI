@@ -21,6 +21,13 @@ from .owner_model import PROFILE_DIRECTIVE, OwnerModel
 from .routine_learning import RoutineLearningStore
 from .synthesis import CognitiveGraphEngine
 
+START_TRAITS = ("Curious", "Patient", "Concise", "Direct", "Analytical", "Playful", "Encouraging", "Socratic")
+
+
+class IdentityChanged(ValueError):
+    """A newer edit landed while the owner was choosing a starting style."""
+
+
 @dataclass(slots=True)
 class CharacterOverlay:
     character_id: str
@@ -51,9 +58,34 @@ class IdentityProfile:
     calibration: dict[str, Any] = field(default_factory=dict)
     privacy_local_first: bool = True
     updated_at: float = 0.0
+    start_mode: str = "instincts"
+    start_traits: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+def _companion_style(profile: IdentityProfile) -> str:
+    """Select a conversational style without replacing the owner's authored profile."""
+    mode = getattr(profile, "start_mode", "instincts")
+    if mode == "blank":
+        return ""
+    if mode == "guided":
+        return (
+            "When the owner opens with a greeting or invites an introduction, guide a first conversation. "
+            "Ask one question at a time about their goals and preferred way of working. "
+            "Respect skipped questions, avoid repeating known preferences and go straight to any requested task."
+        )
+    if mode == "custom":
+        return ", ".join(trait for trait in profile.start_traits if trait in START_TRAITS)
+    return profile.personality
+
+
+def companion_instructions(profile: IdentityProfile) -> list[str]:
+    lines = [f"Mission: {profile.mission}"] if profile.mission else []
+    if style := _companion_style(profile):
+        lines.append(f"Style: {style}")
+    return lines
 
 
 class IdentityStore:
@@ -87,6 +119,7 @@ class IdentityStore:
             return IdentityProfile(updated_at=time.time())
         if not isinstance(raw, dict):
             return IdentityProfile(updated_at=time.time())
+        defaults = IdentityProfile()
         return IdentityProfile(
             ai_name=str(raw["ai_name"]) if "ai_name" in raw and raw["ai_name"] is not None else "Jaeger",
             unit_id=str(raw.get("unit_id") or "").strip(),
@@ -94,22 +127,47 @@ class IdentityStore:
             voice_id=str(raw.get("voice_id") or "default"),
             voice_engine=str(raw.get("voice_engine") or "chatterbox_turbo"),
             avatar_mode=str(raw.get("avatar_mode") or "2d_character"),
-            personality=str(raw.get("personality") or IdentityProfile.personality),
-            mission=str(raw.get("mission") or IdentityProfile.mission),
+            personality=raw["personality"] if isinstance(raw.get("personality"), str) else defaults.personality,
+            mission=raw["mission"] if isinstance(raw.get("mission"), str) else defaults.mission,
             objectives=list(raw.get("objectives") or []),
             channels=list(raw.get("channels") or []),
             active_character_id=raw.get("active_character_id") or None,
             characters=dict(raw.get("characters") or {}),
             calibration=dict(raw.get("calibration") or {}),
             privacy_local_first=bool(raw.get("privacy_local_first", True)),
-            updated_at=float(raw.get("updated_at") or time.time()),
+            updated_at=float(raw.get("updated_at") or self._path.stat().st_mtime),
+            start_mode=str(raw.get("start_mode") or "instincts"),
+            start_traits=[t for t in raw.get("start_traits") or [] if t in START_TRAITS],
         )
 
     def _save_locked(self, profile: IdentityProfile) -> None:
         profile.updated_at = time.time()
+        self._write_locked(profile.to_dict())
+
+    def _write_locked(self, values: dict[str, Any]) -> None:
         tmp = self._path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(profile.to_dict(), indent=2, ensure_ascii=False), encoding="utf-8")
+        tmp.write_text(json.dumps(values, indent=2, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, self._path)
+
+    def set_start(self, mode: str, updated_at: float, traits: list[str] | None = None) -> IdentityProfile:
+        if mode not in ("instincts", "blank", "guided", "custom") or type(updated_at) not in (int, float):
+            raise ValueError("Choose a starting style from the current profile.")
+        if mode == "custom":
+            if (not isinstance(traits, list) or not traits or len(traits) > len(START_TRAITS)
+                    or any(t not in START_TRAITS for t in traits) or len(set(traits)) != len(traits)):
+                raise ValueError("Choose one or more distinct traits.")
+        elif traits is not None:
+            raise ValueError("Traits are only available in Custom mode.")
+        with self._lock:
+            # Patch only these keys. A legacy or newer client may own additional fields.
+            raw = json.loads(self._path.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict) or float(raw.get("updated_at") or self._path.stat().st_mtime) != updated_at:
+                raise IdentityChanged("Identity changed elsewhere. Reload the latest settings before saving.")
+            raw.update(start_mode=mode, updated_at=time.time())
+            if traits is not None:
+                raw["start_traits"] = traits
+            self._write_locked(raw)
+            return self._load_locked()
 
     def get(self) -> IdentityProfile:
         with self._lock:
@@ -177,9 +235,8 @@ class IdentityStore:
                 "pick a grounded, warm, human-sounding personal name for yourself (never a generic sci-fi acronym), or adopt the name they choose for you, "
                 "and lock it in by calling save_operator_calibration(ai_name=...).",
             ]
+        lines.extend(companion_instructions(p))
         lines += [
-            f"Mission: {p.mission}",
-            f"Style: {p.personality}",
             "Truthfulness invariant: Separate verified observations and tool results from assumptions, report failures plainly, and never claim an action succeeded without checking the actual outcome.",
             PROFILE_DIRECTIVE,
         ]

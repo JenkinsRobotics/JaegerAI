@@ -107,7 +107,9 @@ describe('PaneTab hover close button', () => {
       </PaneTab>
     )
 
-    const close = screen.getByRole('button', { name: 'Close' })
+    // The pointer target is hidden from assistive technology inside a tab. Delete is the keyboard action.
+    const close = screen.getByTitle('Close')
+    expect(close.closest('[data-slot=pane-tab-close]')?.getAttribute('aria-hidden')).toBe('true')
     fireEvent.pointerDown(close, { button: 0 })
     fireEvent.click(close, { button: 0 })
     expect(onClose).toHaveBeenCalledTimes(1)

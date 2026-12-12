@@ -319,7 +319,7 @@ describe('no page shows the chat tool panel (redesign)', () => {
     mount('/')
     expect([...$routeCollapsedPanes.get()].filter(id => id !== 'sessions')).toEqual([])
 
-    fireEvent.click(screen.getByRole('button', { name: 'Hermes Market' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Jaeger Market' }))
     expect($routeCollapsedPanes.get()).toEqual(new Set(['sessions', 'files', 'terminal', 'preview-tile:web']))
     // Not the user's hide: nothing is unmounted and the chat's choice stands.
     expect($hiddenTreePanes.get().size).toBe(0)
@@ -333,9 +333,10 @@ describe('no page shows the chat tool panel (redesign)', () => {
     expect($routeCollapsedPanes.get()).toEqual(new Set())
   })
 
-  it('leaves classic pages alone', () => {
-    $shellChoice.set(false)
-    mount('/capabilities')
+  it('releases the chat tool panes when the page navigation is unmounted', () => {
+    const page = mount('/capabilities')
+    expect($routeCollapsedPanes.get()).toEqual(new Set(['sessions', 'files', 'terminal', 'preview-tile:web']))
+    page.unmount()
     expect($routeCollapsedPanes.get()).toEqual(new Set())
   })
 })

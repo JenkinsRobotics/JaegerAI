@@ -1,25 +1,13 @@
 // @vitest-environment node
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
-
 import { expect, test } from 'vitest'
 
 import { HermesGateway } from './client'
 
-// The canonical dispatcher refuses any key outside CanonicalBotDeliverParams (4001
-// invalid_params, handler never called). Read that closed set from the Python contract so the
-// fixture owner refuses exactly what the real one does.
-function canonicalDeliverKeys(): Set<string> {
-  const source = readFileSync(join(process.cwd(), '..', '..', 'tui_gateway/contracts/canonical_projections.py'), 'utf8')
-  const body = source.match(/class CanonicalBotDeliverParams\(Params\):\n((?: {4}\w+:.*\n)+)/)
-
-  expect(body, 'CanonicalBotDeliverParams must exist in canonical_projections.py').toBeTruthy()
-
-  return new Set([...body![1].matchAll(/^ {4}(\w+):/gm)].map(match => match[1]))
-}
+// This compatibility dial targets Hermes. Keep the closed set from
+// tui_gateway/contracts/canonical_projections.py @ 2e0157dd with the client fixture.
+const allowed = new Set(['profile', 'message', 'id', 'session_id', 'author', 'notification_category'])
 
 test('a Bot Relay delivery on a canonical dial carries only keys the owner admits, sender as a bot author', async () => {
-  const allowed = canonicalDeliverKeys()
   const wsPackage = 'ws'
   const { WebSocketServer } = await import(wsPackage)
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 })

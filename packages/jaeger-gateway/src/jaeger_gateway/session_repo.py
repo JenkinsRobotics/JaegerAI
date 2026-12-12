@@ -8,6 +8,7 @@ import time
 import uuid
 from typing import Any, Mapping
 
+from .session_visibility import FULL_JOURNAL, SessionVisibility
 from .store_db import (
     _FTS_TOKEN_RE,
     AGENT_SESSION_ID,
@@ -103,10 +104,10 @@ class SessionRepository:
             )
         return self.get_session(session_id)
 
-    def list_sessions(self, *, limit: int = 50) -> list[dict[str, Any]]:
+    def list_sessions(self, *, limit: int = 50, visibility: SessionVisibility = FULL_JOURNAL) -> list[dict[str, Any]]:
         with self._db._lock, self._db.connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM sessions ORDER BY updated_at DESC LIMIT ?",
+                f"SELECT s.* FROM sessions s WHERE {visibility.sql('s')} ORDER BY updated_at DESC LIMIT ?",
                 (max(1, int(limit)),),
             ).fetchall()
         return [
@@ -122,17 +123,28 @@ class SessionRepository:
             for r in rows
         ]
 
-    def list_sessions_with_counts(self, *, limit: int = 200) -> list[dict[str, Any]]:
+    def list_sessions_with_counts(
+        self, *, limit: int = 200, offset: int = 0, search: str = "",
+        include_archived: bool = True, include_external: bool = True, visibility: SessionVisibility = FULL_JOURNAL,
+    ) -> list[dict[str, Any]]:
         with self._db._lock, self._db.connect() as conn:
             rows = conn.execute(
-                """SELECT s.session_id, s.title, s.workspace, s.status, s.metadata_json,
+                f"""SELECT s.session_id, s.title, s.workspace, s.status, s.metadata_json,
                           s.created_at, s.updated_at, COUNT(m.id) AS message_count
                    FROM sessions s
                    LEFT JOIN messages m ON m.session_id = s.session_id
+                     AND {visibility.sql('m')}
+                   WHERE {visibility.sql('s')}
+                     AND (? OR NOT coalesce(json_extract(s.metadata_json, '$.archived'), s.status = 'archived'))
+                     AND (? OR json_extract(s.metadata_json, '$.source') IS NOT 'external_channel')
+                     AND (? = '' OR instr(lower(s.title), lower(?)) > 0 OR EXISTS (
+                        SELECT 1 FROM messages hit WHERE hit.session_id = s.session_id
+                        AND {visibility.sql('hit')}
+                        AND hit.role IN ('user', 'assistant') AND instr(lower(hit.content), lower(?)) > 0))
                    GROUP BY s.session_id
-                   ORDER BY s.updated_at DESC
-                   LIMIT ?""",
-                (max(1, min(500, int(limit))),),
+                   ORDER BY s.updated_at DESC, s.session_id DESC
+                   LIMIT ? OFFSET ?""",
+                (include_archived, include_external, search, search, search, max(1, min(501, int(limit))), offset),
             ).fetchall()
         return [
             {
@@ -148,15 +160,49 @@ class SessionRepository:
             for r in rows
         ]
 
+    def history_page(
+        self, session_id: str, *, limit: int, offset: int, order: str,
+        before_id: int | None, around_id: int | None, visibility: SessionVisibility = FULL_JOURNAL,
+    ) -> dict[str, Any]:
+        """Use the same visible rows for offsets, anchors, cursors and export."""
+        with self._db._lock, self._db.connect() as conn:
+            where = f"session_id = ? AND role != 'tool' AND {visibility.sql('messages')}"
+            total = conn.execute(f"SELECT count(*) FROM messages WHERE {where}", (session_id,)).fetchone()[0]
+            anchor = before_id if before_id is not None else around_id
+            if anchor is not None:
+                index = conn.execute(
+                    f"SELECT count(*) FROM messages WHERE {where} AND id < ?", (session_id, anchor)
+                ).fetchone()[0]
+                if around_id is not None:
+                    if not conn.execute(
+                        f"SELECT 1 FROM messages WHERE {where} AND id = ?", (session_id, anchor)
+                    ).fetchone():
+                        raise KeyError(anchor)
+                    offset = min(max(0, index - limit // 2), max(0, total - limit))
+                else:
+                    limit = min(limit, index)
+                    offset = index - limit
+            elif order == "latest":
+                end = max(0, total - offset)
+                limit = min(limit, end)
+                offset = end - limit
+            rows = conn.execute(
+                f"SELECT * FROM messages WHERE {where} ORDER BY id LIMIT ? OFFSET ?",
+                (session_id, limit, offset),
+            ).fetchall()
+        messages = [dict(row, metadata=json.loads(row["metadata_json"] or "{}")) for row in rows]
+        return {
+            "session_id": session_id, "messages": messages, "total": total, "offset": offset,
+            "has_older": offset > 0, "has_newer": offset + len(messages) < total,
+        }
+
     def delete_session(self, session_id: str) -> bool:
         sid = (session_id or "").strip()
         if not sid:
             return False
         with self._db._lock, self._db.connect() as conn:
-            try:
-                conn.execute("DELETE FROM messages_fts WHERE session_id = ?", (sid,))
-            except sqlite3.OperationalError:
-                pass
+            # The external-content FTS index has no session_id. Its messages_fts_ad trigger
+            # removes each indexed row in the same transaction as the source message.
             conn.execute("DELETE FROM messages WHERE session_id = ?", (sid,))
             cur = conn.execute("DELETE FROM sessions WHERE session_id = ?", (sid,))
             return cur.rowcount > 0
@@ -192,8 +238,10 @@ class SessionRepository:
     def set_session_status(self, session_id: str, status: str) -> None:
         with self._db._lock, self._db.connect() as conn:
             conn.execute(
-                "UPDATE sessions SET status = ?, updated_at = ? WHERE session_id = ?",
-                (status, time.time(), session_id),
+                """UPDATE sessions SET status = CASE
+                       WHEN ? = 'idle' AND json_extract(metadata_json, '$.archived') THEN 'archived'
+                       ELSE ? END, updated_at = ? WHERE session_id = ?""",
+                (status, status, time.time(), session_id),
             )
 
     def append_message(
@@ -225,15 +273,16 @@ class SessionRepository:
             return int(cur.lastrowid or 0)
 
     def list_chat_topics(
-        self, query: str = "", *, limit: int = 100, include_external: bool = True,
+        self, query: str = "", *, limit: int = 100, include_external: bool = True, visibility: SessionVisibility = FULL_JOURNAL,
     ) -> list[dict[str, Any]]:
         """Index user turns by their transcript position, without generating topics."""
         with self._db._lock, self._db.connect() as conn:
             rows = conn.execute(
-                """SELECT m.id, m.created_at, substr(m.content, 1, 300) AS excerpt
+                f"""SELECT m.id, m.created_at, substr(m.content, 1, 300) AS excerpt
                    FROM messages m JOIN sessions s ON s.session_id = m.session_id
                    WHERE m.role = 'user' AND (? = '' OR instr(lower(m.content), lower(?)) > 0)
                    AND (? OR json_extract(s.metadata_json, '$.source') IS NOT 'external_channel')
+                   AND {visibility.sql('m')}
                    ORDER BY m.id DESC LIMIT ?""",
                 (query, query, include_external, limit),
             ).fetchall()
@@ -246,6 +295,7 @@ class SessionRepository:
         session_id: str | None = None,
         limit: int = 15,
         include_external: bool = False,
+        visibility: SessionVisibility = FULL_JOURNAL,
     ) -> list[dict[str, Any]]:
         """Full-text search (SQLite FTS5) across past session transcripts."""
         cleaned = (query or "").strip()
@@ -264,6 +314,7 @@ class SessionRepository:
                     params.append(session_id)
                 if not include_external:
                     filters.append("json_extract(s.metadata_json, '$.source') IS NOT 'external_channel'")
+                filters.append(visibility.sql("m"))
                 where = " AND ".join(filters)
                 try:
                     rows = conn.execute(
@@ -289,6 +340,7 @@ class SessionRepository:
                     params2.append(session_id)
                 if not include_external:
                     filters2.append("json_extract(s.metadata_json, '$.source') IS NOT 'external_channel'")
+                filters2.append(visibility.sql("m"))
                 rows = conn.execute(
                     f"""SELECT m.id, m.session_id, s.title AS session_title, m.role,
                                substr(m.content, 1, 300) AS excerpt,
@@ -323,10 +375,11 @@ class SessionRepository:
         after_id: int | None = None,
         include_presentation: bool = False,
         exclude_internal: bool = False,
+        visibility: SessionVisibility = FULL_JOURNAL,
     ) -> list[dict[str, Any]]:
         with self._db._lock, self._db.connect() as conn:
             params: list[int | str] = []
-            conditions = []
+            conditions = [visibility.sql("m")]
             if session_id is not None:
                 conditions.append("m.session_id = ?")
                 params.append(session_id)

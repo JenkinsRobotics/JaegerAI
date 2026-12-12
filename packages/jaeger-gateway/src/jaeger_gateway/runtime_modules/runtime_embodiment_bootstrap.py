@@ -79,7 +79,7 @@ def init_embodiment_and_vision(rt: Any, *, portable_core: bool) -> None:
     rt.channels.recover_interrupted_deliveries()
     rt.channel_config = ChannelConfigStore(rt.state_dir)
     rt.channel_ingress = ChannelIngressSupervisor()
-    if not portable_core and not (
+    if not portable_core and not _env_truthy("JAEGER_WORKBENCH_ONLY") and not (
         _env_truthy("JAEGER_DISABLE_ALL_OPTIONAL_WORKERS", False) or _env_truthy("JAEGER_DISABLE_INTEGRATIONS", False)
     ):
         register_configured_channels(rt)

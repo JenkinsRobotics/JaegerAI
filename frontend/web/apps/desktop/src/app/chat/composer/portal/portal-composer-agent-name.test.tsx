@@ -10,8 +10,7 @@ import { I18nProvider } from '@/i18n'
 import { $botMeta } from '@/plugins/hermes-bots/data'
 import { $fleetRoster } from '@/store/fleet-roster'
 import { $activeGatewayProfile, $profiles } from '@/store/profile'
-import { setConnection } from '@/store/session'
-import { $shellChoice } from '@/store/shell-variant'
+import { $activeSessionId, $sessions, setConnection } from '@/store/session'
 
 import { type ComposerScope, ComposerScopeProvider, MAIN_COMPOSER_SCOPE } from '../scope'
 
@@ -62,7 +61,7 @@ function ComposerHarness({ profile, scope }: { profile?: null | string; scope: C
               disabled={false}
               editorRef={{ current: null }}
               hasComposerPayload={false}
-              input={<div contentEditable data-slot="composer-rich-input" role="textbox" />}
+              input={label => <div aria-label={label} contentEditable data-slot="composer-rich-input" role="textbox" />}
               model={{ canSwitch: false, model: 'm', provider: 'p' }}
               onDictate={vi.fn()}
               onInsertText={vi.fn()}
@@ -95,7 +94,6 @@ function placeholderText(container: HTMLElement) {
 }
 
 beforeEach(() => {
-  $shellChoice.set(true)
   $activeGatewayProfile.set('default')
   $profiles.set([{ is_default: true, name: 'default' }] as typeof $profiles.value)
   $botMeta.set({})
@@ -110,10 +108,22 @@ afterEach(() => {
   $botMeta.set({})
   $fleetRoster.set(null)
   setConnection(null)
-  $shellChoice.set(null)
+  $activeSessionId.set(null)
+  $sessions.set([])
+  vi.unstubAllGlobals()
 })
 
 describe('Portal composer agent name (HADESK-586)', () => {
+  it('uses the restored local session owner when the active profile is still default', () => {
+    vi.stubGlobal('__JAEGER_WORKBENCH__', true)
+    $profiles.set([{ name: 'coder', display_name: 'Coder', is_default: false }] as typeof $profiles.value)
+    $sessions.set([{ id: 'saved', connection_id: 'local', profile: 'coder' }] as typeof $sessions.value)
+    $activeSessionId.set('saved')
+    const view = renderComposer({})
+    expect(placeholderText(view.container)).toBe('Ask Coder anything')
+    expect(view.getByRole('textbox', { name: 'Message Coder' })).toBeTruthy()
+    expect(view.getByRole('button', { name: 'Talk to Coder' })).toBeTruthy()
+  })
   it('names the in-place Bot chat from its composer scope, not the active profile', () => {
     $profiles.set([
       { is_default: true, name: 'default' },
@@ -163,5 +173,6 @@ describe('Portal composer agent name (HADESK-586)', () => {
     const view = renderComposer({ connectionId: 'remote-1', profile: 'research' }, 'default')
 
     expect(placeholderText(view.container)).toBe('Ask Remote Research anything')
+    expect(view.getByRole('textbox', { name: 'Message Remote Research' })).toBeTruthy()
   })
 })

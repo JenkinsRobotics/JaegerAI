@@ -30,6 +30,9 @@ import { SettingsCard, SettingsDisclosure, SettingsGroup, SettingsOverview, Sett
 import { SETTING_IDS, settingElementId } from '../settings-manifest'
 import { useSettingDeepLink } from '../use-setting-deep-link'
 
+import { usesLocalWorkbench } from '@/lib/workbench-backend'
+import { OfflineSetting } from './offline-setting'
+import { LocalDiagnostics, LocalLogs } from './local-system'
 import { SystemStatusItemsContext } from './status-items-context'
 
 const LOG_FILES = ['agent', 'errors', 'gateway', 'desktop'] as const
@@ -336,6 +339,9 @@ const LOGS_ANCHOR = 'logs'
 export function SystemSettings() {
   const { t } = useI18n()
   const cc = t.commandCenter
+  const owner = useSimplifiedOwner()
+  const connection = useStore($activeConnectionId)
+  const local = usesLocalWorkbench(owner ?? connection)
   const autostartShown = useGatewayAutostartShown()
   const { hash, key } = useLocation()
   const [logsOpen, setLogsOpen] = useState(hash === `#${LOGS_ANCHOR}`)
@@ -357,7 +363,14 @@ export function SystemSettings() {
     <SettingsContent>
       <SettingsPageDescription>{cc.sectionEntries.system.detail}</SettingsPageDescription>
       <SettingsOverview>
-        <SystemStatusSection />
+        {!local && <SystemStatusSection />}
+        {local && (
+          <SettingsGroup title="Local chat">
+            <SettingsCard>
+              <div className="global-settings-card-body py-4"><OfflineSetting /></div>
+            </SettingsCard>
+          </SettingsGroup>
+        )}
         {autostartShown && (
           <SettingsGroup title={t.gatewayAutostart.sectionTitle}>
             <SettingsCard>
@@ -370,7 +383,7 @@ export function SystemSettings() {
         <SettingsGroup title={cc.troubleshooting}>
           <SettingsCard>
             <div className="global-settings-card-body py-4">
-              <MaintenancePanel />
+              {local ? <LocalDiagnostics /> : <MaintenancePanel />}
             </div>
           </SettingsCard>
         </SettingsGroup>
@@ -381,7 +394,7 @@ export function SystemSettings() {
             open={logsOpen}
             title={cc.logs}
           >
-            <SystemLogs open={logsOpen} />
+            {local ? (logsOpen && <LocalLogs />) : <SystemLogs open={logsOpen} />}
           </SettingsDisclosure>
         </div>
       </SettingsOverview>

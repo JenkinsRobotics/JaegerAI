@@ -35,6 +35,20 @@ SKILL_FILE = "SKILL.md"
 _MAX_SEARCH_LIMIT = 50
 
 
+def legacy_auto_capture(text: str) -> bool:
+    """Older generated workflows embedded raw prompts and outcomes without a scope."""
+    # Older captures inserted unescaped prompt text in their description and body.
+    # Never let a tag in that text opt the workflow into automatic retrieval.
+    header = text.partition("\n---\n")[0].splitlines()
+    if any(line.startswith("description: Verified workflow for ") for line in header):
+        return "  - auto-captured" in text
+    return "  - auto-captured" in header and "  - generalized-workflow-v1" not in header and (
+        "Captured automatically from a verified multi-step run" in text
+        or "## Verified Outcome Pattern" in text
+        or "  - owner_turn" in header
+    )
+
+
 class SkillStoreError(Exception):
     """Raised when a skill cannot be stored, found, or trusted."""
 
@@ -285,6 +299,8 @@ class WorkspaceSkillStore:
                 clean, text, skill_file = self._load_verified(entry.name)
             except (SkillValidationError, SkillStoreError, OSError):
                 continue  # never surface unsafe or invalid files
+            if legacy_auto_capture(text):
+                continue
             fm = parse_frontmatter(text)
             candidates.append(
                 SkillSummary(

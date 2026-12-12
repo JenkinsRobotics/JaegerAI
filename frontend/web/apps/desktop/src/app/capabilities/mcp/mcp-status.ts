@@ -1,3 +1,4 @@
+import { localToolCounts } from '@/lib/workbench-diagnostics'
 import { compactNumber } from '@jaeger/shared'
 
 import { getUsageAnalytics, type McpTestResult, type ProfileScope } from '@/hermes'
@@ -38,8 +39,9 @@ export async function loadMcpUsage(
   }
 
   try {
-    const analytics = await getUsageAnalytics(30, scopeProfile)
-    const value = Object.fromEntries((analytics.tools ?? []).map(entry => [entry.tool, entry.count]))
+    const value = await (localToolCounts(30, scopeProfile) ?? getUsageAnalytics(30, scopeProfile).then(analytics =>
+      Object.fromEntries((analytics.tools ?? []).map(entry => [entry.tool, entry.count]))
+    ))
     mcpUsageCache.set(scopeKey, { at: Date.now(), value })
 
     return value

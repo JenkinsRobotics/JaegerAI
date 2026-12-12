@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import re
 import subprocess
 import threading
 import time
+from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from jaeger_contracts import AutonomyMode
@@ -17,6 +19,9 @@ from ..coordinator import OWNER_SCHEDULE_PROPOSAL_ALLOWED
 from ..sse_middleware import _TRUSTED_SUPERVISED_SESSION
 from ..store import MAIN_CHAT_SESSION_ID, _is_complete_result
 from ..work_completion import verify_workspace_completion
+from .scheduled_delivery import CHECK_INTERVAL_S, check_claims, settle
+
+logger = logging.getLogger(__name__)
 
 
 def scan_scheduled_prompt(prompt: str) -> str | None:
@@ -77,6 +82,7 @@ def propose_scheduled_job(
         completion=completion,
         missed_runs=missed_runs,
         script=script,
+        scheduled_workspace=str(getattr(rt, "workspace", "") or ""),
     )
     aid = result["approval_id"]
     auto_arm = rt._autonomy_mode == AutonomyMode.FULL_ACCESS or (
@@ -156,11 +162,10 @@ def manage_scheduled_job(
         if not job_id:
             raise ValueError("job_id is required for cancel_job")
         job = rt.store.get_scheduled_job(job_id)
-        if job and job.get("series_id"):
-            try:
-                rt.store.set_series_status(str(job["series_id"]), session_id, "cancelled")
-            except Exception:  # noqa: BLE001
-                pass
+        if job and job.get("series_id") and job["session_id"] == session_id:
+            if job["status"] != "pending":
+                return {"error": "cannot_cancel"}
+            return rt.store.set_series_status(str(job["series_id"]), session_id, "cancelled")
         return rt.store.cancel_pending_job(job_id, session_id)
     if act in ("pause_series", "resume_series", "cancel_series"):
         sid_target = series_id
@@ -203,8 +208,8 @@ def run_script_scheduled_job(
     def _worker() -> None:
         try:
             if rt.governor.snapshot().get("estop_active") or not rt.store.is_scheduled_start_allowed(job_id, run_id):
-                rt.store.settle_scheduled_job(
-                    job_id, status="cancelled",
+                settle(
+                    rt, job_id, status="cancelled",
                     result={"ok": False, "verdict": "cancelled", "error": "cancelled_before_start"},
                     on_delivery=publish_delivery,
                 )
@@ -231,12 +236,12 @@ def run_script_scheduled_job(
                 or (wake_on == "changed" and not prev_hash and bool(clipped))
             )
             if not triggered:
-                rt.store.settle_scheduled_job(
-                    job_id,
+                settle(
+                    rt, job_id,
                     status="done",
                     result={
                         "ok": True,
-                        "verdict": "completed",
+                        "verdict": "complete",
                         "silent": True,
                         "tokens_used": 0,
                         "script_exit": int(proc.returncode),
@@ -263,18 +268,26 @@ def run_script_scheduled_job(
                     f"<script_output>\n{clipped or '(empty)'}\n</script_output>\n\n"
                     f"Task: {escalate_prompt}"
                 )
-                _, future = rt.coordinator.submit(exec_sid, quoted, request_id=run_id)
+                _, future = rt.coordinator.submit(
+                    exec_sid, quoted, request_id=run_id,
+                    start_guard=lambda: (
+                        not rt._scheduler_stop.is_set()
+                        and not rt.governor.snapshot().get("estop_active")
+                        and rt.store.is_scheduled_start_allowed(job_id, run_id)
+                    ),
+                )
 
                 def _settle_escalated(fut) -> None:
                     try:
                         res = dict(fut.result())
                     except Exception as exc:  # noqa: BLE001
+                        logger.debug("Scheduled script result unavailable", exc_info=True)
                         res = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
                     res["script_hash"] = digest
                     res["script_exit"] = int(proc.returncode)
                     complete = _is_complete_result(res)
-                    rt.store.settle_scheduled_job(
-                        job_id,
+                    settle(
+                        rt, job_id,
                         status="done" if complete else "failed",
                         result=res,
                         completion_checker=rt._verify_workspace_completion,
@@ -284,12 +297,12 @@ def run_script_scheduled_job(
                 future.add_done_callback(_settle_escalated)
                 return
             body = clipped or f"(no output; exit code {proc.returncode})"
-            rt.store.settle_scheduled_job(
-                job_id,
+            settle(
+                rt, job_id,
                 status="done",
                 result={
                     "ok": True,
-                    "verdict": "completed",
+                    "verdict": "complete",
                     "tokens_used": 0,
                     "script_exit": int(proc.returncode),
                     "script_hash": digest,
@@ -298,8 +311,9 @@ def run_script_scheduled_job(
                 on_delivery=publish_delivery,
             )
         except Exception as exc:  # noqa: BLE001
-            rt.store.settle_scheduled_job(
-                job_id,
+            logger.debug("Scheduled script failed", exc_info=True)
+            settle(
+                rt, job_id,
                 status="failed",
                 result={"ok": False, "tokens_used": 0, "error": f"{type(exc).__name__}: {exc}"},
                 on_delivery=publish_delivery,
@@ -325,8 +339,8 @@ def dispatch_due_scheduled_job(rt: Any) -> None:
     try:
         snap = rt.governor.snapshot()
         if snap.get("estop_active") or rt._scheduler_stop.is_set():
-            rt.store.settle_scheduled_job(
-                job_id, status="cancelled",
+            settle(
+                rt, job_id, status="cancelled",
                 result={"ok": False, "error": "estop_or_shutdown"},
                 on_delivery=publish_delivery,
             )
@@ -334,14 +348,25 @@ def dispatch_due_scheduled_job(rt: Any) -> None:
         parent_sid = str(job.get("session_id") or "")
         series_or_job = str(job.get("series_id") or job_id)
         exec_sid = f"sess_job_{series_or_job}"
-        if rt.store.get_session(exec_sid) is None:
+        meta_obj = json.loads(job["metadata_json"] or "{}")
+        pinned = meta_obj.get("scheduled_workspace")
+        existing = rt.store.get_session(exec_sid)
+        if pinned and (pinned != str(rt.workspace) or not Path(pinned).is_dir()
+                       or str(Path(pinned).resolve()) != pinned
+                       or (existing is not None and existing.get("workspace") != pinned)):
+            settle(
+                rt, job_id, status="failed",
+                result={"ok": False, "error": "The scheduled project is unavailable or has changed."},
+                on_delivery=publish_delivery,
+            )
+            return
+        if existing is None:
             rt.store.create_session(
                 session_id=exec_sid,
                 title=f"Scheduled Job {series_or_job}",
                 workspace=str(rt.workspace),
                 metadata={"kind": "scheduled_job", "parent_session_id": parent_sid, "job_id": job_id},
             )
-        meta_obj = json.loads(job["metadata_json"] or "{}")
         script_spec = meta_obj.get("script")
         if isinstance(script_spec, dict) and script_spec.get("argv"):
             run_script_scheduled_job(rt, job, script_spec, meta_obj, publish_delivery=publish_delivery)
@@ -370,13 +395,14 @@ def dispatch_due_scheduled_job(rt: Any) -> None:
             try:
                 result = dict(fut.result())
             except Exception as exc:  # noqa: BLE001
+                logger.debug("Scheduled run failed", exc_info=True)
                 result = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
             complete = _is_complete_result(result)
             if not complete and not result.get("error"):
                 result["error"] = result.get("content") or "Run ended without a complete verdict."
             settled_status = "done" if complete else ("cancelled" if result.get("verdict") == "cancelled" else "failed")
-            rt.store.settle_scheduled_job(
-                job_id, status=settled_status, result=result,
+            settle(
+                rt, job_id, status=settled_status, result=result,
                 completion_checker=rt._verify_workspace_completion,
                 on_delivery=publish_delivery,
             )
@@ -389,16 +415,24 @@ def dispatch_due_scheduled_job(rt: Any) -> None:
 
         future.add_done_callback(_settle)
     except Exception as exc:  # noqa: BLE001
-        rt.store.settle_scheduled_job(
-            job_id, status="failed",
+        logger.debug("Scheduled dispatch failed", exc_info=True)
+        settle(
+            rt, job_id, status="failed",
             result={"ok": False, "error": f"{type(exc).__name__}: {exc}"},
             on_delivery=publish_delivery,
         )
 
 
 def scheduler_loop(rt: Any) -> None:
+    observed: dict[str, float] = {}
+    next_scan = 0.0
     while not rt._scheduler_stop.wait(timeout=0.5):
         try:
+            now = time.monotonic()
+            if now >= next_scan:
+                next_scan = now + CHECK_INTERVAL_S
+                check_claims(rt, observed, now)
             dispatch_due_scheduled_job(rt)
         except Exception:  # noqa: BLE001
+            logger.debug("Scheduler iteration failed", exc_info=True)
             continue

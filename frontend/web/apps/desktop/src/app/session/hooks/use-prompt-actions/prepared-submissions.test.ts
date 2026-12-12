@@ -34,10 +34,18 @@ test('a browser journal read lists the storage keys once, however many stores it
   }
 
   await removePreparedSubmission('c', 'c')
-  const key = vi.spyOn(window.localStorage, 'key')
-  expect((await readPreparedSubmission('a'))?.text).toBe('a')
-  expect(await readPreparedSubmission('c')).toBeUndefined()
-  expect(key).toHaveBeenCalledTimes(2 * window.localStorage.length)
+  // jsdom turns methods assigned to a Storage instance into string entries.
+  // The Node fallback instead owns its methods directly.
+  const storage = window.localStorage
+  const target = Object.hasOwn(storage, 'key') ? storage : Object.getPrototypeOf(storage)
+  const key = vi.spyOn(target, 'key')
+  try {
+    expect((await readPreparedSubmission('a'))?.text).toBe('a')
+    expect(await readPreparedSubmission('c')).toBeUndefined()
+    expect(key).toHaveBeenCalledTimes(2 * storage.length)
+  } finally {
+    key.mockRestore()
+  }
 })
 
 test('native preparation waits for acknowledgement and never downgrades a write failure to browser storage', async () => {

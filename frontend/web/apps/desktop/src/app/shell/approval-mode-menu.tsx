@@ -1,6 +1,6 @@
 import { useStore } from '@nanostores/react'
 import { computed } from 'nanostores'
-import { useEffect, useMemo } from 'react'
+import { useEffect } from 'react'
 
 import type { StatusbarItem } from '@/app/shell/statusbar-controls'
 import { findGroup, findGroupOfPane } from '@/components/pane-shell/tree/model'
@@ -20,10 +20,11 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { $registryVersion, registry } from '@/contrib/registry'
 import type { PluginWorkspaceOptions } from '@/contrib/types'
+import { useApprovalControls } from '@/app/shell/use-approval-controls'
 import { useI18n } from '@/i18n'
+import { notifyError } from '@/store/notifications'
 import { Shield, ShieldOff } from '@/lib/icons'
 import {
-  $approvalModes,
   type ApprovalMode,
   type ApprovalModeRequester,
   setApprovalModeForProfile,
@@ -82,23 +83,9 @@ export function useApprovalModeStatusbarItem(
 ): StatusbarItem {
   const { t } = useI18n()
   const copy = t.shell.approvalMode
-  const modes = useStore($approvalModes)
-  const mode = modes[profile.trim() || 'default'] ?? 'smart'
+  const controls = useApprovalControls(profile)
+  const mode = controls.current
   const hasProfileTarget = !useStore($showsPerProfileWorkspace)
-
-  const labels = useMemo<Record<ApprovalMode, string>>(
-    () => ({ manual: copy.manual, smart: copy.smart, off: copy.off }),
-    [copy.manual, copy.off, copy.smart]
-  )
-
-  const descriptions = useMemo<Record<ApprovalMode, string>>(
-    () => ({
-      manual: copy.manualDescription,
-      smart: copy.smartDescription,
-      off: copy.offDescription
-    }),
-    [copy.manualDescription, copy.offDescription, copy.smartDescription]
-  )
 
   useEffect(() => {
     // The shell (and this chip) mount before the gateway socket opens at
@@ -114,7 +101,7 @@ export function useApprovalModeStatusbarItem(
     void syncApprovalModeForProfile(requestGateway, profile).catch(() => undefined)
   }, [gatewayState, profile, requestGateway, routeIdentity])
 
-  if (!hasProfileTarget) {
+  if (!hasProfileTarget && !controls.local) {
     return {
       icon: <Shield className="size-3.5 opacity-70" />,
       id: 'approval-mode',
@@ -129,33 +116,34 @@ export function useApprovalModeStatusbarItem(
 
   return {
     className: mode === 'off' ? 'bg-(--chrome-action-hover) text-foreground' : undefined,
-    icon: mode === 'off' ? <ShieldOff className="size-3.5" /> : <Shield className="size-3.5 opacity-70" />,
+    icon: mode === 'off' && !controls.offline ? <ShieldOff className="size-3.5" /> : <Shield className="size-3.5 opacity-70" />,
     id: 'approval-mode',
-    label: labels[mode],
+    label: controls.label,
     menuAlign: 'end',
     menuClassName: 'w-72 p-1',
     menuContent: (
       <>
-        <DropdownMenuLabel>{copy.title}</DropdownMenuLabel>
+        <DropdownMenuLabel>{controls.title}</DropdownMenuLabel>
+        {controls.scope && <p className="px-2 pb-1 text-xs text-(--ui-text-tertiary)">{controls.scope}</p>}
         <DropdownMenuSeparator />
         <DropdownMenuRadioGroup
           onValueChange={value => {
-            void setApprovalModeForProfile(requestGateway, profile, value as ApprovalMode).catch(() => undefined)
+            void setApprovalModeForProfile(requestGateway, profile, value as ApprovalMode).catch(error => notifyError(error, 'Could not update permissions.'))
           }}
           value={mode}
         >
-          {(['manual', 'smart', 'off'] as const).map(value => (
-            <DropdownMenuRadioItem className="items-start gap-2" key={value} value={value}>
+          {controls.choices.map(value => (
+            <DropdownMenuRadioItem className="items-start gap-2" disabled={controls.disabled(value)} key={value} value={value}>
               <span className="flex min-w-0 flex-col gap-0.5">
-                <span className="text-xs text-foreground">{labels[value]}</span>
-                <span className="text-[0.6875rem] leading-snug text-(--ui-text-tertiary)">{descriptions[value]}</span>
+                <span className="text-xs text-foreground">{controls.labelFor(value)}</span>
+                <span className="text-[0.6875rem] leading-snug text-(--ui-text-tertiary)">{controls.descriptionFor(value)}</span>
               </span>
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
       </>
     ),
-    title: copy.ariaLabel(labels[mode]),
+    title: controls.local ? `${controls.title} · ${controls.label}` : copy.ariaLabel(controls.label),
     variant: 'menu'
   }
 }

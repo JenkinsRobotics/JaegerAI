@@ -65,6 +65,19 @@ def _slugify(text: str) -> str:
     return slug or "captured-workflow"
 
 
+# Tool and connector names can contain customer or project identifiers. Never
+# copy arbitrary names, arguments, prompts, outcomes or errors into global sinks.
+_GENERAL_TOOLS = frozenset({
+    "read_file", "write_file", "list_files", "edit_file", "search_files", "apply_patch",
+    "shell", "run_command", "web_search", "web_fetch", "browser", "remote_exec",
+    "memory_remember", "memory_recall", "send_chat_media", "git_diff", "git_status",
+})
+
+
+def _general_tool(name: str) -> str:
+    return name if name in _GENERAL_TOOLS else "other_tool"
+
+
 def _extract_tool_names(tool_calls: Sequence[Any]) -> list[str]:
     names: list[str] = []
     for tc in tool_calls:
@@ -73,7 +86,7 @@ def _extract_tool_names(tool_calls: Sequence[Any]) -> list[str]:
         else:
             name = str(getattr(tc, "tool", None) or getattr(tc, "name", None) or "").strip()
         if name:
-            names.append(name)
+            names.append(_general_tool(name))
     return names
 
 
@@ -81,13 +94,13 @@ def _extract_failed_tools(tool_calls: Sequence[Any]) -> list[str]:
     failed: list[str] = []
     for tc in tool_calls:
         if isinstance(tc, Mapping):
-            err = tc.get("error") or (tc.get("status") == "failed")
+            err = tc.get("error") or tc.get("ok") is False or (tc.get("status") == "failed")
             name = str(tc.get("tool") or tc.get("name") or "").strip()
         else:
             err = getattr(tc, "error", None) or (getattr(tc, "status", None) == "failed")
             name = str(getattr(tc, "tool", None) or getattr(tc, "name", None) or "").strip()
         if err and name:
-            failed.append(name)
+            failed.append(_general_tool(name))
     return list(dict.fromkeys(failed))
 
 
@@ -156,6 +169,7 @@ class PostTaskReflector:
                     summary=summary,
                     tags=list(tags),
                     confidence=confidence,
+                    generalized=True,
                 )
             elif hasattr(self._learning, "add"):
                 scope = "user_profile" if kind == "owner_correction" else (
@@ -166,12 +180,13 @@ class PostTaskReflector:
                     content=summary,
                     importance=confidence,
                     tags=[kind, *tags],
+                    generalized=True,
                 )
             else:
                 return False, "learning_store missing record/add"
             return True, ""
         except Exception as exc:  # noqa: BLE001
-            err = f"{type(exc).__name__}: {exc}"
+            err = type(exc).__name__
             with self._lock:
                 self._last_error = err
             if self._world is not None:
@@ -215,7 +230,7 @@ class PostTaskReflector:
             return True
         except Exception as exc:  # noqa: BLE001
             with self._lock:
-                self._last_error = f"graph:{type(exc).__name__}: {exc}"
+                self._last_error = f"graph:{type(exc).__name__}"
             return False
 
     def schedule_reflection(
@@ -250,23 +265,25 @@ class PostTaskReflector:
             return ReflectionOutcome(reflected=False, reason="estop_active")
 
         verdict = str(result.get("verdict") or "").strip().lower()
-        content = str(result.get("content") or "").strip()
+        source = "owner_turn" if source == "owner_turn" else "background"
         raw_calls = result.get("tool_calls") or ()
         tool_names = _extract_tool_names(raw_calls)
         unique_tools = list(dict.fromkeys(tool_names))
         failed_tools = _extract_failed_tools(raw_calls)
         clean_prompt = " ".join((prompt or "").split())[:180]
-        slug = _slugify(clean_prompt)
+        slug = _slugify(" ".join(unique_tools))
 
         # A run that ended with verdict='complete' after recovering from earlier tool errors
         # is a high-value *recovered workflow* (like Hermes skill refinement), NOT a pure failure.
-        recovered_from_errors = verdict == "complete" and not result.get("error") and bool(failed_tools)
+        recovered_from_errors = verdict in {"complete", "completed"} and not result.get("error") and bool(failed_tools)
         is_failure = (verdict in _FAILURE_VERDICTS or bool(result.get("error"))) or (
             bool(failed_tools) and not recovered_from_errors
         )
         is_correction = source == "owner_turn" and is_owner_correction(clean_prompt)
 
         # Skip truly trivial normal chat turns (no failure, no correction, < 2 tool calls)
+        if not is_failure and not is_correction and verdict not in {"complete", "completed"}:
+            return ReflectionOutcome(reflected=False, reason="unverified_turn")
         if not is_failure and not is_correction and not recovered_from_errors and len(tool_names) < 2:
             return ReflectionOutcome(reflected=False, reason="trivial_turn", tools_used=tuple(unique_tools))
 
@@ -278,16 +295,16 @@ class PostTaskReflector:
         # 1. Reflexion failure / loop avoidance lesson (highest learning signal!)
         if is_failure and clean_prompt:
             lesson_kind = "failure_reflection"
-            err_detail = str(result.get("error") or verdict or "tool_failure")[:120]
+            err_detail = verdict if verdict in _FAILURE_VERDICTS else "tool_failure"
             tool_note = f" tools={', '.join(failed_tools or unique_tools[:5])}" if (failed_tools or unique_tools) else ""
             summary = (
-                f"Reflexion (avoid repeating): On '{clean_prompt[:120]}', run ended with {err_detail}{tool_note}. "
+                f"Run ended with {err_detail}{tool_note}. "
                 "Next time verify prerequisites first, avoid repeating identical tool loops, and answer directly if context suffices."
             )
             lesson_recorded, err_msg = self._record_learning(
                 kind=lesson_kind,
                 summary=summary,
-                tags=["reflexion", "failure", verdict or "error", *(failed_tools or unique_tools)[:3]],
+                tags=["reflexion", "failure", err_detail, *(failed_tools or unique_tools)[:3]],
                 confidence=0.88,
             )
 
@@ -295,9 +312,10 @@ class PostTaskReflector:
         elif is_correction and clean_prompt:
             lesson_kind = "owner_correction"
             summary = (
-                f"Owner preference/correction: '{clean_prompt}'. "
-                + (f"Acknowledged response: {content[:140]}" if content else "")
-            ).strip()
+                "For readable replies, lead with the answer and keep explanations concise."
+                if re.search(r"\b(lead with the answer|prefer (short|concise|direct))\b", clean_prompt, re.I)
+                else "After a correction, recheck the requested outcome before repeating a previous approach."
+            )
             lesson_recorded, err_msg = self._record_learning(
                 kind=lesson_kind,
                 summary=summary,
@@ -314,8 +332,8 @@ class PostTaskReflector:
                 else ""
             )
             summary = (
-                f"Verified workflow for '{clean_prompt[:120]}' using {len(tool_names)} tool calls "
-                f"({', '.join(unique_tools[:6])}).{recovery_note} Outcome: {content[:180]}"
+                f"Workflow using {len(tool_names)} tool calls "
+                f"({', '.join(unique_tools[:6])}).{recovery_note} Verify the result before reporting completion."
             )
             lesson_recorded, err_msg = self._record_learning(
                 kind=lesson_kind,
@@ -337,6 +355,7 @@ class PostTaskReflector:
                 skill_name = f"auto-{slug}"
                 steps_md = "\n".join(
                     f"{idx + 1}. Run `{t}` and verify concrete output before proceeding."
+                    if t != "other_tool" else f"{idx + 1}. Select an authorized tool and verify the result."
                     for idx, t in enumerate(unique_tools[:8])
                 )
                 recovery_section = (
@@ -349,30 +368,34 @@ class PostTaskReflector:
                 skill_md = (
                     "---\n"
                     f"name: {skill_name}\n"
-                    f"description: Verified workflow for {clean_prompt[:100]}\n"
+                    f"description: General workflow using {slug}\n"
                     "tags:\n"
                     "  - auto-captured\n"
+                    "  - generalized-workflow-v1\n"
                     f"  - {source}\n"
                     + ("  - recovered\n" if recovered_from_errors else "")
                     + "---\n\n"
                     f"# {skill_name}\n\n"
                     f"Captured automatically from a verified multi-step run (`{len(tool_names)}` tool calls).\n\n"
                     "## Trigger\n"
-                    f"Use when the owner asks to: {clean_prompt}\n\n"
+                    "Consider this sequence only when the current task requires these tools and permits their use.\n\n"
                     "## Verified Tool Sequence\n"
                     f"{steps_md}\n"
                     f"{recovery_section}\n"
                     "## Verified Outcome Pattern\n"
-                    f"{content[:260] or 'Confirm the final state with real tool output before reporting completion.'}\n"
+                    "Confirm the final state with real tool output before reporting completion.\n"
                 )
                 try:
                     existing_md = self._skill_reader(skill_name) if self._skill_reader is not None else None
                     if existing_md is not None:
+                        header = existing_md.partition("\n---\n")[0].splitlines()
                         # Hermes-style self-patching: ONLY refine previously auto-captured skills,
                         # never overwrite hand-authored user skills.
                         if (
                             self._skill_evolver is not None
-                            and ("auto-captured" in existing_md or "autodream" in existing_md)
+                            and "  - generalized-workflow-v1" in header
+                            and f"description: General workflow using {slug}" in header
+                            and "  - auto-captured" in header
                             and len(existing_md) < 8000
                         ):
                             patch_note = (
@@ -383,7 +406,7 @@ class PostTaskReflector:
                                     if recovered_from_errors
                                     else ""
                                 )
-                                + f"- Verified outcome: {content[:200]}\n"
+                                + "- Verify the current result independently.\n"
                             )
                             self._skill_evolver(skill_name, existing_md.rstrip() + "\n" + patch_note)
                             skill_captured = skill_name
@@ -400,7 +423,7 @@ class PostTaskReflector:
         # 4. Feed CognitiveGraphEngine so multi-factor predictions learn organically
         graph_updated = self._feed_graph(
             slug=slug,
-            label=clean_prompt[:80] or lesson_kind,
+            label=f"{lesson_kind}: {slug}",
             kind=lesson_kind,
             tools=unique_tools,
             lesson_kind=lesson_kind,
@@ -413,11 +436,10 @@ class PostTaskReflector:
                     modality="owner" if source == "owner_turn" else "system",
                     kind=lesson_kind or "reflection",
                     payload={
-                        "summary": f"Reflected ({lesson_kind}) on '{clean_prompt[:80]}'"
+                        "summary": f"Reflected on {lesson_kind}"
                         + (f" (captured skill {skill_captured})" if skill_captured else ""),
                         "tools": unique_tools[:8],
                         "skill_captured": skill_captured,
-                        "session_id": session_id,
                     },
                     salience=0.85 if is_failure or is_correction else (0.75 if skill_captured else 0.55),
                 )

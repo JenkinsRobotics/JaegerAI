@@ -37,7 +37,7 @@ from jaeger_models import (
 from jaeger_models.route_readiness import check_model_route
 
 from .subagent_loop_builder import guard_local_model_port
-from .turn_model_router import base_model, jev_engine_status
+from .turn_model_router import UnconfiguredModel, base_model, jev_engine_status
 
 
 _NON_CHAT_MODEL_MARKERS = (
@@ -163,6 +163,8 @@ def models_info(rt: Any) -> dict[str, Any]:
 
     seen: set[str] = set()
     models: list[dict[str, Any]] = []
+    # A first-run preference is a hint. Only the user's verified selection pins a model.
+    preferred = os.getenv("JAEGER_SETUP_PREFERRED_MODEL", "").strip()
 
     def _append(entry: Mapping[str, Any]) -> None:
         mid = str(entry.get("id") or "").strip()
@@ -174,6 +176,7 @@ def models_info(rt: Any) -> dict[str, Any]:
         pricing = estimate_model_pricing(mid, provider=prov, size_bytes=size_b).to_dict()
         norm_provider = str(pricing["provider"] or prov or "ollama")
         is_cloud = pricing["data_residency"] != "local_on_device"
+        chat_capable = is_chat_capable_model_id(mid)
         models.append(
             {
                 **dict(entry),
@@ -182,7 +185,8 @@ def models_info(rt: Any) -> dict[str, Any]:
                 "provider_label": _PROVIDER_LABELS.get(norm_provider, norm_provider),
                 "is_cloud": is_cloud,
                 "residency": "cloud" if is_cloud else "local",
-                "chat_capable": is_chat_capable_model_id(mid),
+                "chat_capable": chat_capable,
+                "recommended": mid == preferred and not is_cloud and chat_capable and entry.get("available", True) is True,
                 "size_gb": round(size_b / (1024**3), 2) if (size_b and size_b > 50_000) else None,
                 "pricing": pricing,
             }
@@ -211,11 +215,13 @@ def models_info(rt: Any) -> dict[str, Any]:
                     "provider": item["provider"],
                     "label": item.get("label", item["id"]),
                     "pinned": bool(item.get("pinned")),
+                    "available": bool(item.get("provider_configured")),
                 }
             )
 
     if active and active not in seen:
-        _append({"id": active, "provider": "active"})
+        # Preserve the display identity even if the default is absent on a fresh install.
+        _append({"id": active, "provider": "active", "available": False})
 
     last_jev = None
     if isinstance(rt.model, JevRoutedModel) and rt.model.last_decision is not None:
@@ -223,6 +229,10 @@ def models_info(rt: Any) -> dict[str, Any]:
 
     return {
         "active": active,
+        # A discovered tag may happen to match the built-in fallback before any choice was made.
+        "default_configured": bool(
+            routing_cfg.primary or isinstance(rt.model, JevRoutedModel) or os.getenv("JAEGER_GATEWAY_OLLAMA_MODEL", "").strip()
+        ),
         "models": models,
         "running_models": running_models,
         "routing": routing_cfg.to_dict(),
@@ -234,17 +244,19 @@ def models_info(rt: Any) -> dict[str, Any]:
 
 
 def select_model(rt: Any, model_id: str) -> dict[str, Any]:
-    cur = rt.routing.load()
-    coding_update = model_id if (cur.coding_model and cur.coding_model == cur.primary) else None
-    if cur.routing_mode == "jev":
-        if is_cloud_model_id(model_id):
-            cfg = rt.routing.update(primary=model_id, jev_cloud_model=model_id, coding_model=coding_update)
-        else:
-            cfg = rt.routing.update(primary=model_id, jev_local_model=model_id, coding_model=coding_update)
-        rt.model = rt._build_active_model(explicit_model_id=model_id)
-    else:
-        cfg = rt.routing.update(primary=model_id, coding_model=coding_update)
-        rt.model = rt._build_active_model(explicit_model_id=model_id)
+    # Construct before committing the pin. A missing backend must not leave
+    # a previous live model behind a new on-disk selection.
+    selected = rt._build_active_model(explicit_model_id=model_id)
+    current = rt.routing.load()
+    cloud = is_cloud_model_id(model_id)
+    cfg = rt.routing.update(
+        primary=model_id,
+        primary_pinned=True,
+        coding_model=model_id if current.coding_model and current.coding_model == current.primary else None,
+        jev_local_model=model_id if current.routing_mode == "jev" and not cloud else None,
+        jev_cloud_model=model_id if current.routing_mode == "jev" and cloud else None,
+    )
+    rt.model = selected
     return {"active": _canonical_active_model_id(rt, cfg), "routing": cfg.to_dict()}
 
 
@@ -265,17 +277,28 @@ def get_routing(rt: Any) -> dict[str, Any]:
     }
 
 
-def check_routing(rt: Any, *, live: bool) -> dict[str, Any]:
+def check_routing(rt: Any, *, live: bool, candidate: str | None = None) -> dict[str, Any]:
     cfg = rt.routing.load()
     slots = {"primary": cfg.primary or _canonical_active_model_id(rt, cfg), "fallback": cfg.fallback}
     if cfg.routing_mode == "jev":
         slots.update(jev_local=cfg.jev_local_model, jev_cloud=cfg.jev_cloud_model)
 
+    # First use must never send a paid test prompt to unrelated fallback or JEV routes.
+    if candidate is not None:
+        slots = {"candidate": candidate}
+    reply = ""
+
     def probe(model_id: str) -> Mapping[str, Any]:
-        selected = build_default_model(model=model_id, timeout_s=10.0)
+        nonlocal reply
+        # Allow a cold local load inside the setup dialog's 60-second request.
+        cold_local = candidate is not None and model_id.startswith("omlx:")
+        selected = build_default_model(model=model_id, timeout_s=45.0 if cold_local else 10.0)
         options = {"think": False} if isinstance(selected, OllamaModel) else {}
         model = guard_local_model_port(selected, governor=rt.governor, owner_tag="model-readiness")
-        return model.complete([{"role": "user", "content": "Reply with OK."}], tools=[], max_tokens=32, **options)
+        response = model.complete([{"role": "user", "content": "Reply with OK."}], tools=[], max_tokens=32, **options)
+        if candidate is not None and isinstance(response.get("content"), str):
+            reply = response["content"].strip()[:256]
+        return response
 
     checks: dict[str, dict[str, Any]] = {}
     for slot, model_id in slots.items():
@@ -284,11 +307,15 @@ def check_routing(rt: Any, *, live: bool) -> dict[str, Any]:
         if model_id not in checks:
             checks[model_id] = {**check_model_route(model_id, live_probe=probe if live else None), "slots": []}
         checks[model_id]["slots"].append(slot)
-    return {"ok": True, "mode": "live" if live else "static", "routes": list(checks.values())}
+    result = {"ok": True, "mode": "live" if live else "static", "routes": list(checks.values())}
+    if candidate is not None and checks[candidate]["verified"] and reply:
+        result["reply"] = reply
+    return result
 
 
 def update_routing(rt: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
     cfg = rt.routing.update(
+        primary_pinned=payload.get("primary_pinned"),
         reasoning_effort=payload.get("reasoning_effort"),
         primary=payload["primary"] if "primary" in payload else None,
         background=payload["background"] if "background" in payload else None,
@@ -313,6 +340,7 @@ def update_routing(rt: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
         provider_error_circuit_threshold=payload["provider_error_circuit_threshold"] if "provider_error_circuit_threshold" in payload else None,
     )
     rebuild_keys = {
+        "primary_pinned",
         "primary",
         "fallback",
         "reasoning_effort",
@@ -324,7 +352,12 @@ def update_routing(rt: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
         "jev_sensitive_local_only",
     }
     if rebuild_keys.intersection(payload):
-        rt.model = rt._build_active_model()
+        try:
+            rt.model = rt._build_active_model()
+        except (ImportError, OSError, RuntimeError, ValueError):
+            # A written route must never keep serving a different previous model.
+            rt.model = UnconfiguredModel()
+            raise
     base = base_model(rt)
     return {
         "active": getattr(base, "model_id", base.name),
@@ -351,6 +384,11 @@ def configure_provider(rt: Any, provider_id: str, payload: Mapping[str, Any]) ->
         base_url=str(payload["base_url"]) if "base_url" in payload and payload["base_url"] is not None else None,
         clear_api_key=bool(payload.get("clear_api_key", False)),
     )
+    # Cached adapters capture credentials and endpoints at construction.
+    rt._task_model_cache.clear()
+    cfg = rt.routing.load()
+    if cfg.primary or cfg.routing_mode == "jev" or os.getenv("JAEGER_GATEWAY_OLLAMA_MODEL"):
+        rt.model = rt._build_active_model()
     installed_ids = {str(m.get("id") or "") for m in ollama_client(rt).list_models() if m.get("id")}
     res["cloud_catalog"] = rt.provider_config.cloud_catalog(installed_ids=installed_ids)
     return res

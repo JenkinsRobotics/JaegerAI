@@ -159,10 +159,11 @@ def _slugify(raw: str) -> str:
 class BotRoster:
     """File-backed roster of named specialist subagents under `<state_dir>/bot_roster.json`."""
 
-    def __init__(self, state_dir: Path | str) -> None:
+    def __init__(self, state_dir: Path | str, *, seed_specialists: bool = True) -> None:
         self._dir = Path(state_dir).expanduser().resolve()
         self._dir.mkdir(parents=True, exist_ok=True)
         self._path = self._dir / "bot_roster.json"
+        self._seed_specialists = seed_specialists
         self._lock = threading.RLock()
         self._ensure_seeded()
 
@@ -180,7 +181,7 @@ class BotRoster:
                     builtin=bool(d.get("builtin", True)),
                     created_at=now,
                 )
-                for d in DEFAULT_SPECIALISTS
+                for d in (DEFAULT_SPECIALISTS if self._seed_specialists else ())
             ]
             self._save_unlocked(bots)
 
@@ -191,12 +192,11 @@ class BotRoster:
             data = json.loads(self._path.read_text(encoding="utf-8"))
             raw_list = data.get("bots") if isinstance(data, Mapping) else data
             if isinstance(raw_list, list):
-                out = [SpecialistBot.from_dict(x) for x in raw_list if isinstance(x, Mapping) and x.get("bot_id")]
-                if out:
-                    return out
+                # An empty list is a saved choice, including after the last removal.
+                return [SpecialistBot.from_dict(x) for x in raw_list if isinstance(x, Mapping) and x.get("bot_id")]
         except (OSError, json.JSONDecodeError):
             pass
-        return [SpecialistBot.from_dict(d) for d in DEFAULT_SPECIALISTS]
+        return []
 
     def _save_unlocked(self, bots: list[SpecialistBot]) -> None:
         tmp = self._path.with_suffix(".json.tmp")
@@ -330,7 +330,7 @@ class BotRoster:
                 self._save_unlocked(kept)
             return removed
 
-    def pick_best_bot(self, text: str) -> SpecialistBot:
+    def pick_best_bot(self, text: str) -> SpecialistBot | None:
         """Simple deterministic router picking the best enabled specialist for a task description."""
         low = str(text or "").lower()
         bots = self.list_bots(enabled_only=True)
@@ -347,7 +347,7 @@ class BotRoster:
         if any(k in low for k in ("research", "compare", "audit", "analyze", "investigate", "docs", "survey")):
             if "researcher" in by_id:
                 return by_id["researcher"]
-        return bots[0] if bots else SpecialistBot.from_dict(DEFAULT_SPECIALISTS[0])
+        return bots[0] if bots else None
 
     def render_prompt_roster(self) -> str:
         bots = self.list_bots(enabled_only=True)

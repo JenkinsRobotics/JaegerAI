@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from typing import Any, Mapping
 
 from aiohttp import web
+
+from .session_visibility import SessionVisibility
 
 ACTOR_KEY: Any = web.RequestKey("actor", str) if hasattr(web, "RequestKey") else "actor"
 SCOPES_KEY: Any = web.RequestKey("scopes", frozenset) if hasattr(web, "RequestKey") else "scopes"
@@ -19,6 +22,54 @@ def is_owner_actor(request: web.Request) -> bool:
     return str(request.get(ACTOR_KEY) or "").startswith("owner:")
 
 
+@dataclass(frozen=True)
+class ApprovalAudience:
+    """Apply identical owner and scope checks to decisions, snapshots and events."""
+
+    owner: bool
+    local: bool
+    scopes: frozenset[str]
+
+    @classmethod
+    def from_request(cls, request: web.Request) -> ApprovalAudience:
+        return cls(is_owner_actor(request), owner_local_only(request), request.get(SCOPES_KEY, frozenset()))
+
+    @property
+    def allowed(self) -> bool:
+        # The LAN policy deliberately grants read/chat/observe only.
+        return self.owner and "*" in self.scopes
+
+    @property
+    def sessions(self) -> SessionVisibility:
+        return SessionVisibility(internal=self.allowed, scheduled=self.allowed and self.local)
+
+    def accepts(self, row: Mapping[str, Any]) -> bool:
+        tool = row.get("tool_name")
+        return self.allowed and (self.local or bool(tool and tool != "schedule-proposal"))
+
+    def visible(self, record: Mapping[str, Any]) -> bool:
+        event = str(record.get("event") or "")
+        payload = record.get("payload")
+        sessions = self.sessions
+        for row in (record, payload):
+            if isinstance(row, Mapping) and not sessions.permits(str(row.get("session_id") or "")):
+                return False
+        if event.startswith(("subagent.", "agent_session.")):
+            return sessions.internal
+        if event.startswith("scheduled."):
+            return sessions.scheduled
+        if event.startswith("clarification."):
+            return self.allowed and self.local
+        if event.startswith("approval."):
+            return isinstance(payload, Mapping) and self.accepts(payload)
+        return True
+
+
+def has_owner_access(request: web.Request) -> bool:
+    """Check full owner permission, excluding guests and restricted LAN callers."""
+    return ApprovalAudience.from_request(request).allowed
+
+
 async def strict_json_object(request: web.Request) -> dict[str, Any] | web.Response:
     if request.content_type != "application/json":
         return web.json_response({"ok": False, "error": "application/json body required"}, status=400)
@@ -29,6 +80,13 @@ async def strict_json_object(request: web.Request) -> dict[str, Any] | web.Respo
     if not isinstance(body, dict):
         return web.json_response({"ok": False, "error": "JSON object required"}, status=400)
     return body
+
+
+def valid_execution_choice(body: Mapping[str, Any]) -> bool:
+    """Require one explicit choice. Strings such as 'false' must never enable host access."""
+    if "elevated" in body:
+        return "autonomy_mode" not in body and type(body["elevated"]) is bool
+    return isinstance(body.get("autonomy_mode"), str) and bool(body["autonomy_mode"].strip())
 
 
 async def optional_json_body(request: web.Request) -> dict[str, Any]:
@@ -53,6 +111,8 @@ def is_external_channel_session(store: Any, sid: str) -> bool:
 
 
 def external_session_guard(store: Any, request: web.Request, sid: str) -> web.Response | None:
+    if not ApprovalAudience.from_request(request).sessions.permits(sid):
+        return web.json_response({"ok": False, "error": "session not found"}, status=404)
     if owner_local_only(request):
         return None
     if is_external_channel_session(store, sid):
@@ -85,10 +145,12 @@ def governor_estop_active(governor: Any) -> bool:
 
 __all__ = [
     "ACTOR_KEY",
+    "ApprovalAudience",
     "SCOPES_KEY",
     "emit_global",
     "external_session_guard",
     "governor_estop_active",
+    "has_owner_access",
     "is_external_channel_session",
     "is_owner_actor",
     "optional_json_body",

@@ -171,7 +171,11 @@ export const notifyThreadEditClose = () => editCloseHandlers.forEach(handler => 
 // relayout reshapes content above the on-screen rows, and bottom-anchored math
 // keeps the restored view steady under that churn — the same reason the
 // "Show earlier" flow in list.tsx restores from the bottom edge.
-export type ThreadScrollState = { kind: 'bottom' } | { fromBottom: number; kind: 'offset' }
+// A running turn grows below the reader. Remember its top offset too so
+// returning to the same layout does not scroll past the text being read.
+export type ThreadScrollState = { kind: 'bottom' } | {
+  fromBottom: number; kind: 'offset'; streamTop?: number; streamWidth?: number
+}
 
 export const THREAD_SCROLL_BOTTOM: ThreadScrollState = { kind: 'bottom' }
 
@@ -183,6 +187,7 @@ export const THREAD_SCROLL_STICKY_THRESHOLD_PX = 8
 
 export type ThreadScrollMetrics = {
   clientHeight: number
+  clientWidth?: number
   scrollHeight: number
   scrollTop: number
 }
@@ -194,21 +199,30 @@ export function threadScrollDistanceFromBottom(metrics: ThreadScrollMetrics): nu
 /** Classify live metrics as sticky-bottom or an exact reading offset. */
 export function threadScrollStateFromMetrics(
   metrics: ThreadScrollMetrics,
-  threshold = THREAD_SCROLL_STICKY_THRESHOLD_PX
+  threshold = THREAD_SCROLL_STICKY_THRESHOLD_PX,
+  streaming = false
 ): ThreadScrollState {
   const fromBottom = threadScrollDistanceFromBottom(metrics)
 
-  return fromBottom <= threshold ? THREAD_SCROLL_BOTTOM : { fromBottom, kind: 'offset' }
+  if (fromBottom <= threshold) return THREAD_SCROLL_BOTTOM
+  if (streaming && metrics.clientWidth) {
+    return { fromBottom, kind: 'offset', streamTop: Math.max(0, metrics.scrollTop), streamWidth: metrics.clientWidth }
+  }
+  return { fromBottom, kind: 'offset' }
 }
 
 /** The scrollTop that re-applies `state` at the current content height. */
 export function threadScrollTargetTop(
   state: ThreadScrollState,
-  metrics: Pick<ThreadScrollMetrics, 'clientHeight' | 'scrollHeight'>
+  metrics: Pick<ThreadScrollMetrics, 'clientHeight' | 'clientWidth' | 'scrollHeight'>
 ): number {
   const max = Math.max(0, metrics.scrollHeight - metrics.clientHeight)
 
-  return state.kind === 'bottom' ? max : Math.max(0, max - state.fromBottom)
+  if (state.kind === 'bottom') return max
+  if (metrics.clientWidth && state.streamWidth === metrics.clientWidth && Number.isFinite(state.streamTop)) {
+    return Math.min(max, Math.max(0, state.streamTop!))
+  }
+  return Math.max(0, max - state.fromBottom)
 }
 
 // Composer metrics write --composer-measured-height onto the chat surface,

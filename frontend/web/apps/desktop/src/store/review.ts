@@ -734,6 +734,7 @@ $sessionStates.subscribe(states => {
       if (cwd) {
         void desktopGit()
           ?.review?.revParse(cwd, 'HEAD')
+          .catch(() => null)
           .then(sha => {
             if (sha) {
               recordTurnBase(cwd, sha)

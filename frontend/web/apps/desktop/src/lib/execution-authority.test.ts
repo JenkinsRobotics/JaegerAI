@@ -157,3 +157,15 @@ describe('execution authority fence over real owner frames', () => {
     expect(acceptExecutionEvent(authorities, 's', 'session.info', { payload: { model: 'dogress-GLM-5.3-Flash' } })).toBe(false)
   })
 })
+
+it('accepts a routine receipt after a turn while preserving the authority and rejecting another epoch', () => {
+  const authorities = new Map()
+  const frame = { authority_epoch: 3, execution_generation: 5 }
+  expect(acceptExecutionEvent(authorities, 's', 'message.complete', frame)).toBe(true)
+  const terminal = authorities.get('s')
+  expect(acceptExecutionEvent(authorities, 's', 'scheduled.result', frame)).toBe(true)
+  expect(acceptExecutionEvent(authorities, 's', 'scheduled.result', { ...frame, authority_epoch: 2 })).toBe(false)
+  expect(acceptExecutionEvent(authorities, 's', 'scheduled.result', {})).toBe(false)
+  expect(authorities.get('s')).toBe(terminal)
+  expect(acceptExecutionEvent(authorities, 's', 'message.delta', frame)).toBe(false)
+})

@@ -1,9 +1,7 @@
 import { cleanup, render, screen } from '@testing-library/react'
 import { atom } from 'nanostores'
 import { MemoryRouter } from 'react-router'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-
-import { $shellChoice } from '@/store/shell-variant'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { APP_ROUTES, isOverlayView } from '../routes'
 
@@ -50,10 +48,6 @@ vi.mock('./panes', () => ({ setStatusbarItemGroup: vi.fn(), useStatusbarContribu
 vi.mock('../shell/model-menu-panel', () => ({ ModelMenuPanel: () => null }))
 vi.mock('../shell/reasoning-menu-panel', () => ({ ReasoningMenuPanel: () => null }))
 
-// These routes are the classic shell's; the redesign has its own surface tests.
-beforeEach(() => $shellChoice.set(false))
-afterEach(() => $shellChoice.set(null))
-
 afterEach(cleanup)
 
 // The route table (`APP_ROUTES`) and the `<Route>` list are kept by hand in two
@@ -90,7 +84,6 @@ describe('the Capabilities split keeps old links alive', () => {
   it.each(['/capabilities?tab=connectors', '/capabilities?tab=messaging&profile=ops'])(
     'sends the redesign’s legacy tab link %s to Connections with its query intact',
     async path => {
-      $shellChoice.set(true)
       renderAt(path)
 
       expect(await screen.findByTestId('connections-view')).toBeTruthy()
@@ -98,17 +91,17 @@ describe('the Capabilities split keeps old links alive', () => {
     }
   )
 
-  it('keeps the connector tab on Capabilities in classic', async () => {
-    renderAt('/capabilities?tab=connectors')
+  it('keeps a non-connector tab on Capabilities', async () => {
+    renderAt('/capabilities?tab=skills')
 
     expect(await screen.findByTestId('capabilities-view')).toBeTruthy()
     expect(screen.queryByTestId('connections-view')).toBeNull()
   })
 
-  it('sends classic users on /connections back to Capabilities', async () => {
+  it('opens Connections directly for an existing bookmark', async () => {
     renderAt('/connections')
 
-    expect(await screen.findByTestId('capabilities-view')).toBeTruthy()
-    expect(screen.queryByTestId('connections-view')).toBeNull()
+    expect(await screen.findByTestId('connections-view')).toBeTruthy()
+    expect(screen.queryByTestId('capabilities-view')).toBeNull()
   })
 })

@@ -23,7 +23,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from .identity import IdentityProfile
+from .identity import IdentityProfile, companion_instructions
 
 __all__ = [
     "AVATAR_EMOTIONS",
@@ -914,8 +914,7 @@ def compile_layered_system_prompt(
                 "When asked if you have a name, or as you connect with the human, genuinely think it over, choose a grounded, warm, human-sounding name for yourself "
                 "(or accept whatever name they want to give you), and persist it immediately with save_operator_calibration(ai_name=...)."
             )
-        lines.append(f"Mission: {identity.mission}")
-        lines.append(f"Style: {identity.personality}")
+        lines.extend(companion_instructions(identity))
         cal = getattr(identity, "calibration", None) or {}
         if cal:
             cal_bits = [

@@ -5,6 +5,9 @@ import WebKit
 final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate {
     private let gateway: URL
     private let log = Logger(subsystem: "com.jenkinsrobotics.jaeger.app", category: "window")
+    private lazy var companion = CompanionMenu(gateway: gateway) { [weak self] sessionID in
+        self?.openChat(sessionID)
+    }
     private var statusItem: NSStatusItem?
     private var window: NSWindow?
     private var webView: WKWebView?
@@ -19,7 +22,7 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
         image?.isTemplate = true
         statusItem.button?.image = image
         statusItem.button?.toolTip = "JaegerAI"
-        statusItem.menu = makeStatusMenu()
+        statusItem.menu = makeStatusMenu(statusItem)
         self.statusItem = statusItem
         if statusItem.button != nil {
             log.notice("JaegerAI menu bar item installed")
@@ -27,10 +30,13 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
         showWindow()
     }
 
-    private func makeStatusMenu() -> NSMenu {
+    private func makeStatusMenu(_ statusItem: NSStatusItem) -> NSMenu {
         let menu = NSMenu()
+        companion.views.onDashboard = { [weak self] in self?.showPanel("jaeger:activity") }
+        companion.install(menu, button: statusItem.button)
         for (title, action, key) in [
             ("Open JaegerAI", #selector(showWindow), ""),
+            ("Awake Settings and Journal…", #selector(awakeSettings), ""),
             ("Open in Browser", #selector(openBrowser), ""),
             ("Reload", #selector(reloadWindow), "r"),
         ] {
@@ -45,6 +51,7 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
     @objc private func showWindow() {
         if window == nil {
             let view = WKWebView(frame: .zero)
+            ProjectPicker(gateway: gateway).install(in: view)
             view.navigationDelegate = self
             view.uiDelegate = self
             if #available(macOS 13.3, *) {
@@ -63,10 +70,45 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
             window.setFrameAutosaveName("JaegerAI")
             self.window = window
             self.webView = view
+            NotificationCenter.default.addObserver(self, selector: #selector(updateSceneBudget),
+                name: NSWindow.didChangeOcclusionStateNotification, object: window)
+            NotificationCenter.default.addObserver(self, selector: #selector(updateSceneBudget),
+                name: .NSProcessInfoPowerStateDidChange, object: nil)
             view.load(URLRequest(url: gateway))
         }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func awakeSettings() {
+        showPanel("jaeger:awake")
+    }
+
+    private func openChat(_ sessionID: String?) {
+        showPanel("jaeger:menu", action: sessionID == nil ? "new" : "open", sessionID: sessionID ?? "")
+    }
+
+    private func showPanel(_ event: String, action: String = "", sessionID: String = "") {
+        showWindow()
+        guard let view = webView else { return }
+        let arguments = ["eventName": event, "action": action, "sessionId": sessionID]
+        Task { @MainActor in
+            // On a cold open the workbench may still be mounting. Only retry
+            // unhandled navigation. Never interpolate an identifier into script.
+            for _ in 0..<24 {
+                if let url = view.url, isGateway(url), !view.isLoading {
+                    do {
+                        let handled = try await view.callAsyncJavaScript(
+                            "return !window.dispatchEvent(new CustomEvent(eventName, { cancelable: true, detail: { action, sessionId } }))",
+                            arguments: arguments, in: nil, contentWorld: .page)
+                        if handled as? Bool == true { return }
+                    } catch { break }
+                }
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+            NSSound.beep()
+            log.error("The local workbench did not acknowledge menu navigation")
+        }
     }
 
     @objc private func openBrowser() {
@@ -120,7 +162,22 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        updateSceneBudget()
         log.notice("Gateway page loaded at \(self.gateway.absoluteString, privacy: .public)")
+    }
+
+    @objc private func updateSceneBudget() {
+        guard let view = webView, let url = view.url, isGateway(url),
+              ["127.0.0.1", "localhost", "::1", "[::1]"].contains(url.host ?? "") else { return }
+        let visible = window?.occlusionState.contains(.visible) == true
+        let mode = visible ? (ProcessInfo.processInfo.isLowPowerModeEnabled ? "low-power" : "active") : "hidden"
+        view.callAsyncJavaScript("""
+            const root = document.documentElement
+            if (root.dataset.jaegerSceneBudget !== mode) {
+                root.dataset.jaegerSceneBudget = mode
+                window.dispatchEvent(new Event('jaeger:scene-budget'))
+            }
+            """, arguments: ["mode": mode], in: nil, in: .page, completionHandler: nil)
     }
 }
 

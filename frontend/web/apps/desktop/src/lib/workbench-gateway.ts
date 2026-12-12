@@ -31,7 +31,7 @@ export function installWorkbenchGateway() {
     onmessage: ((event: MessageEvent) => unknown) | null = null
     onclose: ((event: CloseEvent) => unknown) | null = null
 
-    constructor(readonly url: string) {
+    constructor(readonly url: string, private readonly profile: string | null) {
       super()
       void chat.gateway.request('runtime.describe', {}).then(runtime => {
         if (this.readyState !== this.CONNECTING) return
@@ -74,7 +74,7 @@ export function installWorkbenchGateway() {
       }
       const method = frame.method
       const params = frame.params ?? {}
-      void chat.rpc(method, params).then(result => result === undefined ? http.rpc(method, params) : result).then(
+      void chat.rpc(method, params, this.profile).then(result => result === undefined ? http.rpc(method, params) : result).then(
         result => {
           if (frame.id !== undefined) this.message({ jsonrpc: '2.0', id: frame.id, result })
         }, error => {
@@ -97,12 +97,14 @@ export function installWorkbenchGateway() {
   }
 
   const globals = window as Window & {
+    __JAEGER_WORKBENCH__?: boolean
     __JAEGER_AUTH_REQUIRED__?: boolean
     __JAEGER_UI_SURFACE__?: string
     __JAEGER_DASHBOARD_PROFILE__?: string
     __JAEGER_BASE_PATH__?: string
     __JAEGER_ACCOUNT_AVAILABLE__?: boolean
   }
+  globals.__JAEGER_WORKBENCH__ = true
   globals.__JAEGER_AUTH_REQUIRED__ = true
   globals.__JAEGER_UI_SURFACE__ = 'webapp'
   globals.__JAEGER_DASHBOARD_PROFILE__ = 'default'
@@ -114,7 +116,6 @@ export function installWorkbenchGateway() {
     const defaults = {
       'hermes.desktop.guidance.v1': JSON.stringify({ renameSplash: 'not_applicable', firstTimeSplash: 'seen',
         usageStatsOffer: 'cleared', developerViewOffer: 'accepted' }),
-      'hermes-desktop-onboarded-v1': '1',
       'hermes.desktop.portalStatusBar.v1': 'true'
     }
     for (const [key, value] of Object.entries(defaults)) {
@@ -139,7 +140,7 @@ export function installWorkbenchGateway() {
     const socketUrl = new URL(url, window.location.href)
     const localProtocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
     if (socketUrl.protocol === localProtocol && socketUrl.host === location.host && socketUrl.pathname === '/api/ws') {
-      return new WorkbenchSocket(socketUrl.href)
+      return new WorkbenchSocket(socketUrl.href, socketUrl.searchParams.get('profile'))
     }
     return protocols === undefined ? new NativeWebSocket(url) : new NativeWebSocket(url, protocols)
   }

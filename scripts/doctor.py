@@ -8,8 +8,9 @@ import json
 import os
 import platform
 import shutil
+import subprocess
 import sys
-import urllib.request
+from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 from typing import Any
 
@@ -49,12 +50,39 @@ OPTIONAL_MODULES = (
 )
 
 
-def _probe_http(url: str, timeout: float = 4.0) -> dict[str, Any]:
+def _probe_http(port: int, path: str, timeout: float = 4.0) -> dict[str, Any]:
+    # An occupied port may be an unrelated server. Do not follow redirects or proxies.
+    conn = HTTPConnection("127.0.0.1", port, timeout=timeout)
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as resp:  # noqa: S310
-            return {"ok": resp.status == 200, "status": resp.status, "data": json.loads(resp.read().decode("utf-8"))}
-    except Exception as exc:  # noqa: BLE001
+        conn.request("GET", path)
+        resp = conn.getresponse()
+        if resp.status != 200:
+            return {"ok": False, "status": resp.status}
+        data = json.loads(resp.read(4 * 1024 * 1024))
+        if not isinstance(data, dict):
+            return {"ok": False, "status": resp.status}
+        return {"ok": True, "status": resp.status, "data": data}
+    except ConnectionRefusedError as exc:
+        return {"ok": False, "offline": True, "error": str(exc)}
+    except (OSError, HTTPException, ValueError) as exc:
         return {"ok": False, "error": str(exc)}
+    finally:
+        conn.close()
+
+
+def mac_toolchain_recovery() -> str:
+    if sys.platform != "darwin":
+        return ""
+    hint = "Run xcode-select --install and retry ./jaeger app. The WebUI can run without the Mac build tools."
+    if not all(shutil.which(tool) for tool in ("xcode-select", "xcrun", "codesign")):
+        return hint
+    try:
+        for command in (["xcode-select", "-p"], ["xcrun", "--find", "swiftc"]):
+            if subprocess.run(command, check=False, capture_output=True, timeout=5).returncode:
+                return hint
+    except (OSError, subprocess.TimeoutExpired):
+        return hint
+    return ""
 
 
 def run_doctor(*, json_output: bool = False) -> int:
@@ -75,12 +103,13 @@ def run_doctor(*, json_output: bool = False) -> int:
             missing_core.append(mod)
 
     installed_optional = []
+    missing_optional = []
     for mod in OPTIONAL_MODULES:
         try:
             importlib.import_module(mod)
             installed_optional.append(mod)
         except Exception:  # noqa: BLE001
-            pass
+            missing_optional.append(mod)
 
     droid_ptz_bin = ""
     try:
@@ -103,10 +132,26 @@ def run_doctor(*, json_output: bool = False) -> int:
     }
 
     gw_port = int(os.environ.get("JAEGER_GATEWAY_PORT") or "33418")
-    gw = _probe_http(f"http://127.0.0.1:{gw_port}/health", timeout=4.0)
-    diag = _probe_http(f"http://127.0.0.1:{gw_port}/v1/diagnostics", timeout=4.0)
-    res = _probe_http(f"http://127.0.0.1:{gw_port}/v1/system/resources", timeout=4.0)
-    gateway_live = bool(gw["ok"] or res["ok"])
+    gw = _probe_http(gw_port, "/health")
+    health = gw["data"] if gw["ok"] else {}
+    gateway_live = health.get("service") == "jaeger-gateway" and health.get("ok") is True
+    diag = _probe_http(gw_port, "/v1/diagnostics") if gateway_live else {"ok": False}
+    res = _probe_http(gw_port, "/v1/system/resources") if gateway_live else {"ok": False}
+    recovery: dict[str, str] = {}
+    if hint := mac_toolchain_recovery():
+        recovery["mac_app"] = hint
+    if not gateway_live and not gw.get("offline"):
+        recovery["gateway"] = (
+            f"Could not verify a Jaeger Gateway on port {gw_port}. Check which service owns it "
+            "or set JAEGER_GATEWAY_PORT to a free port, then retry ./jaeger start and ./jaeger doctor."
+        )
+    checks = (diag.get("data") or {}).get("checks") or health.get("checks") or {}
+    ollama = checks.get("ollama") if isinstance(checks, dict) else None
+    if gateway_live and isinstance(ollama, dict) and ollama.get("ok") is False:
+        recovery["model"] = (
+            "Ollama is unreachable. Start Ollama with ollama serve or check OLLAMA_HOST, "
+            "then retry ./jaeger doctor. You can also select a different provider in Settings."
+        )
     live_state_dir = str((diag.get("data") or {}).get("state_dir") or "") if diag["ok"] else ""
     temp_state_warning = bool(live_state_dir and ("/var/folders/" in live_state_dir or live_state_dir.startswith(("/tmp", "/private/tmp"))))
 
@@ -115,8 +160,10 @@ def run_doctor(*, json_output: bool = False) -> int:
         "core_packages_ok": len(missing_core) == 0,
         "missing_core_packages": missing_core,
         "optional_packages_installed": installed_optional,
+        "optional_packages_missing": missing_optional,
         "tools": tools,
         "gateway_live": gateway_live,
+        "recovery": recovery,
         "gateway_state_dir": live_state_dir,
         "gateway_temp_state_warning": temp_state_warning,
         "webui_installed": webui is not None,
@@ -145,10 +192,10 @@ def run_doctor(*, json_output: bool = False) -> int:
             )
             pid = gw.get("data", {}).get("pid", "?") if gw["ok"] else "?"
             print(f"Gateway:  LIVE on :{gw_port} (pid={pid}){ram_str}")
-        else:
-            err = gw.get("error") or res.get("error") or ""
-            suffix = f" ({err})" if err else ""
-            print(f"Gateway:  Not running on :{gw_port}{suffix}")
+        elif gw.get("offline"):
+            print(f"Gateway:  Not running on :{gw_port}")
+        for action in recovery.values():
+            print(f"Recovery: {action}")
     return 0 if report["ok"] else 1
 
 

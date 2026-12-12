@@ -102,7 +102,7 @@ describe('public catalog data', () => {
     })
   })
 
-  it.each(['skills', 'plugins'] as const)('fetches only the published %s snapshot and parses it', async kind => {
+  it.each(['skills', 'plugins'] as const)('fetches only the same-origin %s snapshot and parses it', async kind => {
     const rows = [
       {
         name: 'weather',
@@ -119,7 +119,7 @@ describe('public catalog data', () => {
 
     expect(await fetchCatalog(kind)).toEqual(parseCatalog(kind, rows))
     expect(fetch).toHaveBeenCalledExactlyOnceWith(
-      `https://nousresearch.github.io/hermes-agent/docs/api/${kind}.json`,
+      `/api/catalog/${kind}.json`,
       expect.objectContaining({ credentials: 'omit', signal: expect.any(AbortSignal) })
     )
   })

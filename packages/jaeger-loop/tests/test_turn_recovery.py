@@ -1,0 +1,152 @@
+"""Bounded model recovery must not repeat a write or fabricate a final answer."""
+
+import pytest
+from jaeger_contracts import ToolResult
+from jaeger_loop import AgentLoop, TurnMailbox
+from jaeger_models import ReplayModel, bind_stream_sink
+from jaeger_models.providers import _emit_delta
+from jaeger_tools import ToolRegistry, ToolSpec
+
+
+def call(name, **args):
+    return {"tool_calls": [{"name": name, "arguments": args}]}
+
+
+@pytest.fixture
+def project(tmp_path):
+    writes = []
+    registry = ToolRegistry(workspace=tmp_path)
+    registry.register_shell_tool()
+
+    def write(args):
+        path = args["path"]
+        writes.append(path)
+        if path == "denied.py":
+            return ToolResult("write_file", False, error="denied")
+        (tmp_path / path).write_text(args.get("content", "{}"))
+        return ToolResult("write_file", True, "written")
+
+    registry.register(ToolSpec(name="write_file", description="Write.", schema={}, handler=write, tier="write_local"))
+    return registry, writes
+
+
+@pytest.mark.parametrize("recovery", [
+    {"content": "\t "}, {"thinking": "no visible text"},
+    call("write_file", path="duplicate.py"), TypeError("provider decoder error"),
+    TimeoutError("read timed out"),
+])
+def test_empty_after_tools_stops_with_receipts_and_never_replays(project, tmp_path, recovery):
+    tools, writes = project
+    model = ReplayModel([
+        call("write_file", path="result.json"),
+        call("write_file", path="denied.py"),
+        {"content": "  ", "usage": {"prompt_tokens": 12}},
+        recovery,
+        call("write_file", path="retry.py"),
+    ])
+    result = AgentLoop(
+        tools=tools, model=model, workspace=tmp_path, auto_recovery_schedule=(0.001,),
+    ).run_turn("Write result.json.")
+    assert result["verdict"] == "incomplete" and result["ok"] is False
+    assert "no usable final answer" in result["content"]
+    assert "1 succeeded" in result["content"] and "1 failed" in result["content"]
+    assert result["error"] == result["content"] == result["messages"][-1]["content"]
+    assert [record["ok"] for record in result["tool_calls"]] == [True, False]
+    assert result["usage"]["prompt_tokens"] == 12
+    assert result["verification"]["artifacts"][0]["sha256"]
+    assert writes == ["result.json", "denied.py"]
+    assert len(model.calls) == 4 and model.calls[-1]["kwargs"]["tools"] == []
+
+
+def test_missing_output_after_empty_recovery_cannot_trigger_another_write(project, tmp_path):
+    tools, writes = project
+    model = ReplayModel([
+        call("write_file", path="denied.py"), {}, {},
+        call("write_file", path="result.json"), {"content": "Done."},
+    ])
+    result = AgentLoop(tools=tools, model=model, workspace=tmp_path).run_turn("Write result.json.")
+    assert writes == ["denied.py"] and len(model.calls) == 3
+    assert result["verdict"] == "incomplete" and "result.json" in result["error"]
+    assert result["verification"]["issues"]
+
+
+def test_no_tools_and_no_visible_reply_is_incomplete(project):
+    tools, writes = project
+    model = ReplayModel([{}, {"content": "  "}])
+    result = AgentLoop(tools=tools, model=model).run_turn("Hello")
+    assert result["verdict"] == "incomplete" and "no usable final answer" in result["error"]
+    assert writes == [] and len(model.calls) == 2
+
+
+@pytest.mark.parametrize("reply", ["Verified with unittest.", ""])
+def test_forced_summary_gets_only_one_tool_free_retry(project, tmp_path, reply):
+    tools, writes = project
+    model = ReplayModel([
+        call("write_file", path="test_app.py", content="import unittest\nclass T(unittest.TestCase):\n def test_ok(self): pass"),
+        call("shell", command="python3 -m unittest -q test_app"), {}, {"content": reply},
+    ])
+    result = AgentLoop(tools=tools, model=model, workspace=tmp_path).run_turn("Fix the module.")
+    assert result["verdict"] == ("complete" if reply else "incomplete")
+    if reply:
+        assert result["content"] == reply
+    else:
+        assert "no usable final answer" in result["content"]
+    assert writes == ["test_app.py"] and len(model.calls) == 4
+    assert all(not row["kwargs"]["tools"] for row in model.calls[-2:])
+
+
+@pytest.mark.parametrize("message", ["decoder failed", "timeout must be numeric"])
+def test_internal_typeerror_cannot_trigger_a_second_request(project, message):
+    tools, _ = project
+    model = ReplayModel([TypeError(message), {"content": "duplicate"}])
+    loop = AgentLoop(tools=tools, model=model, auto_recovery_schedule=(0.001,))
+    with pytest.raises(TypeError, match=message):
+        loop.run_turn("Hello", mailbox=TurnMailbox())
+    assert len(model.calls) == 1
+
+
+def test_provider_without_cancel_keyword_remains_compatible(project):
+    class LegacyModel(ReplayModel):
+        def complete(self, messages, *, tools):
+            return super().complete(messages, tools=tools)
+
+    model = LegacyModel([{"content": "once"}])
+    result = AgentLoop(tools=project[0], model=model).run_turn("Hello", mailbox=TurnMailbox())
+    assert result["content"] == "once" and len(model.calls) == 1
+
+
+def test_partial_stream_and_blank_result_do_not_replay_a_request(project):
+    class Partial(ReplayModel):
+        def complete(self, messages, **kwargs):
+            _emit_delta("text", "partial")
+            return super().complete(messages, **kwargs)
+
+    model = Partial([{}, {"content": "duplicate"}])
+    chunks = []
+    with bind_stream_sink(lambda kind, delta: chunks.append((kind, delta))):
+        result = AgentLoop(tools=project[0], model=model).run_turn("Hello")
+    assert result["verdict"] == "incomplete"
+    assert chunks == [("text", "partial")] and len(model.calls) == 1
+
+
+def test_generic_post_edit_candidate_is_held_until_verified(project, tmp_path):
+    flags = []
+
+    class Capture:
+        def on_model_call(self, ctx, call_next):
+            flags.append(bool(ctx.metadata.get("_pending_verification")))
+            return call_next(ctx)
+
+        def on_tool_call(self, ctx, name, args, call_next):
+            return call_next(name, args)
+
+    model = ReplayModel([
+        call("write_file", path="test_app.py", content="import unittest\nclass T(unittest.TestCase):\n def test_ok(self): pass"),
+        {"content": "Already passed."},
+        call("shell", command="python3 -m unittest -q test_app"), {"content": "Verified."},
+    ])
+    result = AgentLoop(
+        tools=project[0], model=model, workspace=tmp_path, verify_after_edit=True, middlewares=[Capture()],
+    ).run_turn("Fix the module.")
+    assert flags == [False, True, True, False]
+    assert result["content"] == "Verified."

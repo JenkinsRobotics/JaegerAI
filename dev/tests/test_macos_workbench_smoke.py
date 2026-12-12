@@ -1,0 +1,168 @@
+"""Failure cases for the Mac launch proof. No window, installer or model is needed."""
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from dev.scripts import check_macos_workbench as smoke
+
+
+def test_isolation_drops_local_overrides(tmp_path, monkeypatch):
+    for name in ("PYTHONPATH", "JAEGER_UI_DIST", "JAEGER_API_KEY", "OPENAI_API_KEY"):
+        monkeypatch.setenv(name, "ambient")
+    env = smoke.environment(tmp_path, 52777, 52888)
+    assert "ambient" not in env.values()
+    for name in (
+        "HOME",
+        "JAEGER_VENV",
+        "JAEGER_UI_CACHE",
+        "JAEGER_STATE_DIR",
+        "JAEGER_WORKSPACE",
+    ):
+        assert Path(env[name]).is_relative_to(tmp_path)
+    assert env["JAEGER_GATEWAY_HOST"] == "127.0.0.1"
+    assert env["OLLAMA_HOST"] == "http://127.0.0.1:52888"
+
+
+def test_does_not_attach_to_an_existing_gateway(tmp_path):
+    env = smoke.environment(tmp_path, 52777, 52888)
+    health = {
+        "ok": True,
+        "pid": 1234,
+        "profile": "full",
+        "workspace": env["JAEGER_WORKSPACE"],
+        "state_dir": env["JAEGER_STATE_DIR"],
+        "checks": {"webui": {"ok": True}},
+    }
+    smoke.verify_owner(health, 1234, env)
+    for key, value in (
+        ("pid", 4321),
+        ("state_dir", "/"),
+        ("workspace", "/"),
+        ("profile", "core"),
+        ("ok", False),
+        ("checks", {"webui": {"ok": False}}),
+    ):
+        with pytest.raises(RuntimeError):
+            smoke.verify_owner({**health, key: value}, 1234, env)
+
+
+def test_waits_for_cold_diagnostics_only_with_owned_pid(tmp_path, monkeypatch):
+    env = smoke.environment(tmp_path, 52777, 52888)
+    proc = SimpleNamespace(pid=1234, poll=lambda: None)
+    cold = {"pid": 1234, "degraded_probe": True, "ok": True}
+    ready = {
+        "pid": 1234,
+        "profile": "full",
+        "ok": True,
+        "workspace": env["JAEGER_WORKSPACE"],
+        "state_dir": env["JAEGER_STATE_DIR"],
+        "checks": {"webui": {"ok": True}},
+    }
+    replies = iter([cold, ready, {**cold, "pid": 4321}])
+    monkeypatch.setattr(smoke, "get", lambda port, path: json.dumps(next(replies)))
+    monkeypatch.setattr(smoke.time, "sleep", lambda seconds: None)
+    smoke.wait_for_gateway(proc, env)
+    with pytest.raises(RuntimeError, match="pid"):
+        smoke.wait_for_gateway(proc, env)
+
+
+def test_requires_installed_js_bytes_even_when_html_matches(tmp_path, monkeypatch):
+    dist = tmp_path / ("web-" + "a" * 32) / "dist"
+    (dist / "assets").mkdir(parents=True)
+    (tmp_path / "current").write_text(dist.parent.name)
+    html = b'<script type="module" crossorigin src="./assets/index-123.js"></script>'
+    (dist / "index.html").write_bytes(html)
+    (dist / "assets/index-123.js").write_bytes(b"test")
+    notices = b"2025 Nous Research 2026 Nous Research JetBrains Mono Mona Sans Oswald"
+    (dist / "THIRD-PARTY-NOTICES.txt").write_bytes(notices)
+    responses = {
+        "/": html,
+        "/assets/index-123.js": b"test",
+        "/THIRD-PARTY-NOTICES.txt": notices,
+    }
+    monkeypatch.setattr(smoke, "get", lambda port, path: responses[path])
+    assert smoke.verify_assets(tmp_path, 52777)
+    responses["/THIRD-PARTY-NOTICES.txt"] = html
+    with pytest.raises(RuntimeError, match="notices"):
+        smoke.verify_assets(tmp_path, 52777)
+    responses["/THIRD-PARTY-NOTICES.txt"] = notices
+    responses["/assets/index-123.js"] = html  # SPA fallback also returns HTTP 200
+    with pytest.raises(RuntimeError, match="index-123.js"):
+        smoke.verify_assets(tmp_path, 52777)
+
+
+def test_native_proof_requires_both_log_events_from_the_exact_app_and_origin(tmp_path):
+    binary = tmp_path / "JaegerAI"
+    base = "http://127.0.0.1:52777"
+    menu = {
+        "processID": 7,
+        "processImagePath": str(binary),
+        "eventMessage": "JaegerAI menu bar item installed",
+    }
+    loaded = {**menu, "eventMessage": "Gateway page loaded at " + base}
+
+    def proof(*events):
+        lines = "\n".join(map(json.dumps, events))
+        return smoke.startup_seen(lines, binary, 7, base)
+
+    assert proof(menu, loaded)
+    assert not proof(menu)
+    assert not proof(loaded)
+    assert not proof(menu, {**loaded, "processID": 8})
+    assert not proof({**menu, "processImagePath": "/other/JaegerAI"}, loaded)
+    assert not proof(
+        menu,
+        {**loaded, "eventMessage": "Gateway page loaded at http://127.0.0.1:52778"},
+    )
+
+
+def test_cannot_launch_on_developer_desktop(monkeypatch):
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("RUNNER_ENVIRONMENT", "self-hosted")
+    with pytest.raises(SystemExit, match="GitHub-hosted"):
+        smoke.main(["--launch"])
+
+
+def test_browser_uses_the_verified_install_in_its_lifetime(tmp_path, monkeypatch):
+    env = smoke.environment(tmp_path, 52777, 52888)
+    calls = []
+    monkeypatch.setattr(
+        smoke.subprocess, "run", lambda argv, **opts: calls.append((argv, opts))
+    )
+    smoke.verify_browser(env)
+    [(argv, opts)] = calls
+    assert Path(argv[2]).name == "check_workbench_chat.py"
+    assert argv[3:] == [
+        "--switching",
+        "--venv",
+        env["JAEGER_VENV"],
+        "--cache",
+        env["JAEGER_UI_CACHE"],
+    ]
+    assert opts["check"] and opts["timeout"] == 300
+
+
+def test_control_checks_use_isolated_clients_and_installed_mcp(tmp_path, monkeypatch):
+    env = smoke.environment(tmp_path, 52777, 52888)
+    calls = []
+    monkeypatch.setattr(
+        smoke.subprocess, "run", lambda argv, **opts: calls.append((argv, opts))
+    )
+    smoke.verify_controls(env)
+    menu, workers, extensions = [argv for argv, _ in calls]
+    assert Path(menu[2]).name == "check_installed_menu.py"
+    assert Path(workers[2]).name == "check_workbench_chat.py"
+    assert "--workers" in workers
+    for action in (menu, workers):
+        assert action[-4:] == [
+            "--venv",
+            env["JAEGER_VENV"],
+            "--cache",
+            env["JAEGER_UI_CACHE"],
+        ]
+    assert extensions[:3] == [str(Path(env["JAEGER_VENV"]) / "bin/python"), "-I", "-B"]
+    assert Path(extensions[-1]).name == "check_workbench_extensions.py"
+    assert all(opts["check"] and opts["timeout"] == 300 for _, opts in calls)

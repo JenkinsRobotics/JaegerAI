@@ -82,6 +82,12 @@ export function acceptExecutionEvent(
   const payload = event?.payload as Record<string, unknown> | undefined
   const stamp = executionStamp(event) ?? (type === 'session.info' ? executionStamp(payload) : null)
 
+  // A committed chat row belongs to the Gateway epoch, even when its
+  // foreground execution has already ended or another has since started.
+  if (type === 'scheduled.result') {
+    return Boolean(stamp && (!previous || previous.epoch === stamp.epoch))
+  }
+
   // Output may follow the current owner, but cannot establish another one.
   // Keep legacy unversioned output compatible; fence stamped late frames.
   if (!lifecycle) {

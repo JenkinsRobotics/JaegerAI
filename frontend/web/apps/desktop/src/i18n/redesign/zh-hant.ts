@@ -40,9 +40,7 @@ export const zhHantRedesign: RedesignOverlay = {
       remoteSignInHint: signInLabel =>
         `先登出已儲存的遠端瀏覽器工作階段，然後開啟${signInLabel}。使用本機可切換至內建後端。`,
       remoteFailureHint: '在「機器設定」中檢查機器 URL 與登入，或切換至本機。',
-      cloudDownTitle: 'Jaeger Cloud 智慧體已停機',
-      cloudDownDescription:
-        '此機器連線的 Jaeger 託管雲端智慧體正在回傳伺服器錯誤。無法在此處重新啟動——請檢查其狀態、切換至本機，或取得支援。',
+      cloudDownTitle: '遠端智慧體暫時無法使用',
       signedInMessage: '正在重新連線至遠端機器…',
       signInToRemoteGateway: '登入遠端機器'
     }
@@ -506,7 +504,6 @@ export const zhHantRedesign: RedesignOverlay = {
     exported: '智慧體已匯出',
     failedImport: '匯入智慧體失敗',
     failedExport: '匯出智慧體失敗',
-    exportNeedsHost: name => `匯出功能可用後，請在 Jaeger 主機上匯出此設定檔：${name}`,
     allProfiles: '全部智慧體',
     showAllProfiles: '顯示全部智慧體',
     manageProfiles: '管理智慧體…',

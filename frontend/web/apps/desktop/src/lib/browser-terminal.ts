@@ -3,6 +3,7 @@ import { isGatewayReauthRequired, isStableOpen, LOCAL_CONNECTION_ID, reconnectBa
 import type { HermesTerminalExit, HermesTerminalSession, HermesTerminalState } from '@/global'
 
 import { readJson, writeJson } from './storage'
+import { stopWorkbenchTerminal, TERMINAL_EXIT, WORKBENCH_TERMINAL } from './workbench-terminal'
 
 type TerminalApi = Window['jaegerDesktop']['terminal']
 type DataListener = Parameters<TerminalApi['onData']>[1]
@@ -19,7 +20,7 @@ interface BrowserTerminalOptions {
   currentProfile: () => string | null
   /** The gateway a new terminal starts on; the terminal keeps it for every later dial. */
   currentConnection: () => string
-  websocketUrl: (profile: string | null, connectionId: string) => Promise<string>
+  websocketUrl: (profile: string | null, connectionId: string, cwd?: string) => Promise<string>
   defaultCwd: (profile: string | null, connectionId: string) => Promise<string>
   /** The tab's sign-in ended (a 4401 close or a 401 ticket): show the sign-in view. */
   onSignedOut?: () => void
@@ -44,6 +45,7 @@ interface TerminalState {
   openedAt: number | null
   cancelDial?: () => void
   started?: Promise<HermesTerminalSession>
+  localShell?: boolean
   pendingData: Array<{ data: string; replay: boolean }>
   dataListeners: Set<DataListener>
   exit: HermesTerminalExit | null
@@ -134,7 +136,7 @@ interface DialContext {
   emitData: (state: TerminalState, data: string, replay?: boolean) => void
   setStatus: (state: TerminalState, status: HermesTerminalState) => void
   forget: (state: TerminalState) => void
-  finish: (state: TerminalState, signal: string | null) => void
+  finish: (state: TerminalState, signal: string | null, code?: number | null) => void
   reconnect: (state: TerminalState) => void
 }
 
@@ -142,7 +144,10 @@ async function dialTerminal(state: TerminalState, context: DialContext): Promise
   const { stopSocket, emitData, setStatus, forget, finish, reconnect } = context
   stopSocket(state)
   const generation = ++state.generation
-  const url = new URL(await context.websocketUrl(state.profile, state.connectionId))
+  const url = new URL(await context.websocketUrl(state.profile, state.connectionId, state.cwd))
+  const localShell = url.pathname === WORKBENCH_TERMINAL && url.host === location.host
+  state.localShell = localShell
+  let exitCode: number | null = null
 
   if (generation !== state.generation || context.isPaused() || state.stopped) {
     throw new TerminalConnectionError('Terminal attachment cancelled')
@@ -151,7 +156,7 @@ async function dialTerminal(state: TerminalState, context: DialContext): Promise
   url.searchParams.set('cols', String(state.cols))
   url.searchParams.set('rows', String(state.rows))
 
-  if (state.cwd) {url.searchParams.set('cwd', state.cwd)}
+  if (!localShell && state.cwd) {url.searchParams.set('cwd', state.cwd)}
 
   if (state.terminalId) {url.searchParams.set('attach', state.terminalId)}
   const resuming = Boolean(state.terminalId)
@@ -189,6 +194,12 @@ async function dialTerminal(state: TerminalState, context: DialContext): Promise
 
     socket.onmessage = event => {
       if (!current()) {return}
+
+      if (localShell && typeof event.data === 'string' && event.data.startsWith(TERMINAL_EXIT)) {
+        const code = Number(event.data.slice(TERMINAL_EXIT.length))
+        if (Number.isInteger(code)) {exitCode = code}
+        return
+      }
 
       if (typeof event.data === 'string' && event.data.startsWith(META)) {
         try {
@@ -282,7 +293,7 @@ async function dialTerminal(state: TerminalState, context: DialContext): Promise
       emitData(state, decoder.decode())
 
       if (!state.terminalId) {
-        finish(state, event.code === 4410 ? null : 'disconnected')
+        finish(state, event.code === 4410 ? null : localShell ? signal : 'disconnected', exited ? exitCode : null)
       } else if (exited) {
         // The shell ended: report a process exit, which closes the tab as in native Desktop.
         finish(state, null)
@@ -357,11 +368,11 @@ export function createBrowserTerminal(options: BrowserTerminalOptions): Terminal
     }
   }
 
-  const finish = (state: TerminalState, signal: string | null) => {
+  const finish = (state: TerminalState, signal: string | null, code: number | null = null) => {
     state.stopped = true
     window.clearTimeout(state.retryTimer)
     setStatus(state, 'disconnected')
-    state.exit = { code: null, signal }
+    state.exit = { code, signal }
     state.exitListeners.forEach(listener => listener(state.exit!))
 
     if (signal === 'signed-out') {options.onSignedOut?.()}
@@ -476,7 +487,19 @@ export function createBrowserTerminal(options: BrowserTerminalOptions): Terminal
     closeSaved: async restoreKey => {
       const state = [...terminals.values()].find(state => state.restoreKey === restoreKey)
 
-      if (state) {return dispose(state.id)}
+      if (state) {
+        await state.started?.catch(() => undefined)
+        if (state.localShell && state.socket?.readyState === WebSocket.OPEN) {
+          state.stopped = true
+          try {
+            await stopWorkbenchTerminal(state.socket)
+          } catch (error) {
+            finish(state, 'disconnected')
+            throw error
+          }
+        }
+        return dispose(state.id)
+      }
       const saved = load(restoreKey)
 
       if (saved) {await closeSavedShell(saved, options.websocketUrl)}

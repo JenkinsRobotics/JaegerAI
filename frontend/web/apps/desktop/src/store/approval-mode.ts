@@ -1,6 +1,10 @@
 import { atom } from 'nanostores'
 
-export type ApprovalMode = 'manual' | 'off' | 'smart'
+import { gatewayApprovalModes, gatewayApprovalScope, gatewayChoices, type GatewayApprovalMode } from '@/lib/workbench-approvals'
+import { usesLocalWorkbench } from '@/lib/workbench-backend'
+import { $activeConnectionId } from './connections'
+
+export type ApprovalMode = GatewayApprovalMode
 export type ApprovalModeRequester = (method: string, params?: Record<string, unknown>) => Promise<unknown>
 
 const APPROVAL_MODES = new Set<ApprovalMode>(['manual', 'smart', 'off'])
@@ -8,6 +12,73 @@ const revisions = new Map<string, number>()
 const confirmedModes = new Map<string, ApprovalMode>()
 
 export const $approvalModes = atom<Record<string, ApprovalMode>>({})
+
+// Jaeger's execution mode belongs to the entire local Gateway, across profiles.
+// Keep it separate from every saved remote connection's profile preferences.
+export const $localApprovals = atom<{
+  mode?: ApprovalMode
+  disabled: ApprovalMode[]
+  saving?: boolean
+}>({ disabled: [] })
+
+let localRevision = 0
+
+function localGateway() {
+  return usesLocalWorkbench($activeConnectionId.get())
+}
+
+async function syncLocalMode(request: ApprovalModeRequester, write?: ApprovalMode): Promise<ApprovalMode> {
+  const current = $localApprovals.get()
+  if (current.saving) {
+    if (!write && current.mode) return current.mode
+    throw new Error('Another permission change is in progress.')
+  }
+  const revision = ++localRevision
+  if (write) $localApprovals.set({ ...current, saving: true })
+  try {
+    const params = { key: 'approvals.mode', scope: 'gateway' }
+    const result = (await request(write ? 'config.set' : 'config.get',
+      write ? { ...params, value: write, confirmed: true } : params
+    )) as { scope?: string; value?: string; disabled?: string[] }
+    const mode = gatewayChoices.find(item => item === result?.value)
+    if (result?.scope !== 'gateway' || !mode || (write && mode !== write)) {
+      throw new Error('The Gateway did not confirm the permission mode.')
+    }
+    if (localRevision === revision) {
+      $localApprovals.set({ mode, disabled: gatewayChoices.filter(item => result.disabled?.includes(item)) })
+    }
+    return mode
+  } catch (error) {
+    // On a network error a PUT may already have reached the Gateway.
+    if (localRevision === revision) $localApprovals.set({ disabled: [] })
+    throw error
+  }
+}
+
+async function changeLocalMode(request: ApprovalModeRequester, mode: ApprovalMode): Promise<ApprovalMode> {
+  const state = $localApprovals.get()
+  if (!state.mode || state.disabled.includes(mode) || !gatewayChoices.includes(mode)) {
+    throw new Error('That Gateway permission mode is unavailable.')
+  }
+  if (state.mode === mode) return mode
+  const choice = gatewayApprovalModes[mode]
+  const { confirmInScope } = await import('./confirm')
+  const accepted = await confirmInScope({
+    title: `Apply “${choice.label}” to this Gateway?`,
+    description: `${choice.description} ${gatewayApprovalScope}`,
+    confirmLabel: mode === 'off' ? 'Enable full access' : 'Apply permissions',
+    destructive: mode === 'off'
+  })
+  if (!accepted || !localGateway() || $localApprovals.get().mode !== state.mode) {
+    return $localApprovals.get().mode ?? state.mode
+  }
+  try {
+    return await syncLocalMode(request, mode)
+  } catch (error) {
+    if (localGateway()) await syncLocalMode(request).catch(() => undefined)
+    throw error
+  }
+}
 
 function profileKey(profile: string): string {
   return profile.trim() || 'default'
@@ -63,6 +134,7 @@ export async function syncApprovalModeForProfile(
   requestGateway: ApprovalModeRequester,
   profile: string
 ): Promise<ApprovalMode> {
+  if (localGateway()) return syncLocalMode(requestGateway)
   const key = profileKey(profile)
   const revision = nextRevision(key)
 
@@ -85,6 +157,8 @@ export async function setApprovalModeForProfile(
   profile: string,
   mode: ApprovalMode
 ): Promise<ApprovalMode> {
+  if (localGateway()) return changeLocalMode(requestGateway, mode)
+  if (mode === 'edits') throw new Error('Allow edits requires the local Jaeger Gateway.')
   const key = profileKey(profile)
   const revision = nextRevision(key)
   cacheApprovalMode(key, mode)

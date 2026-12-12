@@ -7,6 +7,7 @@ name = "jaeger-cognition"
 version = "0.1.0"
 description = "Persistent, asynchronous, event-driven cognitive architecture: evolving SQLite WAL world model, temporal awareness, and 24/7 proactive life loop independent of chat."
 requires-python = ">=3.11"
+dependencies = ["jaeger-contracts"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

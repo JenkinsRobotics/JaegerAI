@@ -22,7 +22,6 @@ import {
 import { setInterfaceMode } from '@/store/interface-mode'
 import { notify } from '@/store/notifications'
 import { $profiles } from '@/store/profile'
-import { $shellChoice } from '@/store/shell-variant'
 
 import { SimplifiedGlobalNav } from '../chat/sidebar/simplified-global-nav'
 
@@ -168,7 +167,6 @@ beforeAll(() => {
 
 beforeEach(() => {
   localStorage.clear()
-  $shellChoice.set(true)
   $profiles.set([{ name: 'default' }, { name: 'ops' }] as ProfileInfo[])
   setCronJobs([brief, failing, paused])
   api.getCronJobs.mockResolvedValue([brief, failing, paused])
@@ -192,7 +190,6 @@ afterEach(() => {
   setCronFocusJobId(null)
   setCronJobs([])
   setInterfaceMode('advanced')
-  $shellChoice.set(null)
   vi.clearAllMocks()
 })
 
@@ -703,4 +700,59 @@ describe('the rail’s Routines destination', () => {
 
 it('keeps the sheet closed until something opens it', () => {
   expect($routineSheet.get()).toEqual({ mode: 'closed' })
+})
+
+
+describe('local Gateway schedules', () => {
+  it('blocks a local specialist before it offers an instruction field', async () => {
+    const target = window as Window & { __JAEGER_WORKBENCH__?: boolean }
+    target.__JAEGER_WORKBENCH__ = true
+    try {
+      openRoutineSheet({ mode: 'create', profile: 'ops' })
+      renderPage()
+      expect(await screen.findByText(/Only the default agent can own local routines/)).toBeTruthy()
+      expect(screen.queryByLabelText(copy.instruction)).toBeNull()
+      expect(api.createCronJob).not.toHaveBeenCalled()
+    } finally {
+      delete target.__JAEGER_WORKBENCH__
+    }
+  })
+
+  it('displays only supported controls for the owner and blocks edits while claimed', async () => {
+    const local = { status: 'pending', timezone: 'America/Los_Angeles', workspace: '/project' }
+    const job = { ...brief, local_routine: local }
+    setCronJobs([job])
+    api.getCronJobs.mockResolvedValue([job])
+    selectRoutine({ id: job.id, profile: 'default' })
+    renderPage()
+    expect(screen.getByText(/America\/Los_Angeles/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Cancel schedule' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: copy.actions.runNow })).toBeNull()
+    await act(async () => setCronJobs([{ ...job, local_routine: { ...local, status: 'claimed' } }]))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Cancel schedule' })).toBeNull())
+    expect(screen.queryByRole('button', { name: en.cron.edit })).toBeNull()
+  })
+
+  it('creates a daily job from the local sheet with a locked default owner', async () => {
+    const target = window as Window & { __JAEGER_WORKBENCH__?: boolean }
+    target.__JAEGER_WORKBENCH__ = true
+    queryClient.setQueryData(['jaeger-local-routine-context'], { timezone: 'America/Los_Angeles', workspace: '/project' })
+    try {
+      api.createCronJob.mockResolvedValue(brief)
+      renderPage()
+      const created = await openNewRoutine()
+      expect(within(created).queryByRole('combobox', { name: copy.agent })).toBeNull()
+      expect(within(created).getByText(/Local delivery/)).toBeTruthy()
+      fireEvent.change(within(created).getByLabelText(copy.instruction), { target: { value: 'Summarize work' } })
+      fireEvent.click(within(created).getByRole('combobox', { name: copy.frequency }))
+      fireEvent.click(await screen.findByRole('option', { name: copy.frequencies.daily }))
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: en.cron.createAction })))
+      expect(api.createCronJob).toHaveBeenCalledWith(
+        { deliver: 'local', prompt: 'Summarize work', schedule: '0 9 * * *' },
+        { profile: 'default' }
+      )
+    } finally {
+      delete target.__JAEGER_WORKBENCH__
+    }
+  })
 })

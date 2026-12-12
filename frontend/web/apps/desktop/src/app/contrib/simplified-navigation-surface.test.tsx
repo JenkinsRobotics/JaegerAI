@@ -65,9 +65,9 @@ afterEach(() => {
 it('keeps global navigation while the sidebar is closed, and picking Chats from a page leaves it folded', () => {
   mount()
   act(() => setSidebarOpen(false))
-  expect(screen.getByRole('navigation', { name: 'Hermes' })).toBeTruthy()
+  expect(screen.getByRole('navigation', { name: 'Jaeger' })).toBeTruthy()
   // A destination with no panel leaves the folded sidebar alone.
-  fireEvent.click(screen.getByRole('button', { name: 'Hermes Market' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Jaeger Market' }))
   expect($routeCollapsedPanes.get().has('sessions')).toBe(true)
   expect($sidebarOpen.get()).toBe(false)
   fireEvent.click(screen.getByRole('button', { name: 'Chats' }))
@@ -89,19 +89,19 @@ it('collapses sessions on global pages without hiding them, so an attempted reve
   expect($sidebarOpen.get()).toBe(true)
 })
 
-// Each shell keeps its own arrangement (lib/layout-persistence.ts): a tab hidden in classic is
-// classic's, the redesign never inherits it, and switching back hands it back untouched.
-it('restores classic page visibility when v2 is disabled while preserving explicit tab hides', () => {
-  mount('/capabilities')
-  act(() => $shellChoice.set(false))
+it('releases page visibility when the navigation unmounts and preserves explicit tab hides across remounts', () => {
+  const page = mount('/capabilities')
+  expect($routeCollapsedPanes.get().has('sessions')).toBe(true)
+  page.unmount()
   expect(screen.queryByRole('navigation')).toBeNull()
   expect($routeCollapsedPanes.get().has('sessions')).toBe(false)
   expect($hiddenTreePanes.get().has('sessions')).toBe(false)
   act(() => $hiddenStripTabs.set(new Set(['sessions'])))
-  act(() => $shellChoice.set(true))
+  const next = mount('/capabilities')
   fireEvent.click(screen.getByRole('button', { name: 'Chats' }))
-  expect($hiddenTreePanes.get().has('sessions')).toBe(false)
-  act(() => $shellChoice.set(false))
+  expect($routeCollapsedPanes.get().has('sessions')).toBe(false)
+  expect($hiddenTreePanes.get().has('sessions')).toBe(true)
+  next.unmount()
   expect($hiddenStripTabs.get().has('sessions')).toBe(true)
   expect($hiddenTreePanes.get().has('sessions')).toBe(true)
 })

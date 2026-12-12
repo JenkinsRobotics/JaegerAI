@@ -831,3 +831,19 @@ it('passes git_repo_root to the Portal project submenu so deeper repo-owned work
     })
   )
 })
+
+it.each(['local', 'remote-b'])('scopes branching to supported owners and keeps export for %s', async connectionId => {
+  vi.stubGlobal('__JAEGER_WORKBENCH__', true)
+  try {
+    render(
+      <SessionActionsMenu ownerRoute={{ connectionId, profile: 'default' }} onBranch={vi.fn()} sessionId="chat" title="Chat">
+        <button type="button">Actions</button>
+      </SessionActionsMenu>
+    )
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Actions' }), { button: 0, pointerType: 'mouse' })
+    expect(await screen.findByRole('menuitem', { name: /export/i })).toBeTruthy()
+    expect(Boolean(screen.queryByRole('menuitem', { name: /branch from here/i }))).toBe(connectionId !== 'local')
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})

@@ -99,7 +99,7 @@ describe('Web Access (Portal shell)', () => {
 
     expect(container.querySelector('.global-settings-card')).not.toBeNull()
     const description = container.querySelector('[data-slot="page-description"]')
-    expect(description?.textContent).toContain('Open Hermes on this computer from your phone')
+    expect(description?.textContent).toContain('Open Jaeger on this computer from your phone')
 
     const pill = screen.getByText('Running')
     expect(pill.closest('.global-settings-section-head'), 'status pill sits on the group heading').not.toBeNull()
@@ -123,8 +123,8 @@ describe('WebAccessSettings', () => {
     renderPane({ ...SERVING, gateway: { ...SERVING.gateway, multi_account_sign_in: ['self-hosted'] } })
 
     expect(await screen.findByText(/Sign-in through self-hosted can let in more than one account/)).toBeTruthy()
-    const link = screen.getByRole('link', { name: /One owner per Hermes/ })
-    expect(link.getAttribute('href')).toContain('#one-owner-per-hermes')
+    const link = screen.getByRole('link', { name: /One owner per Jaeger/ })
+    expect(link.getAttribute('href')).toContain('#one-owner-per-jaeger')
   })
 
   it('keeps the multi-account warning while a refused Stop leaves the gateway serving', async () => {
@@ -237,7 +237,7 @@ describe('WebAccessSettings', () => {
   it('keeps an unsaved address choice through a refetch that changes nothing', async () => {
     renderPane(OFF)
     fireEvent.click(await screen.findByRole('button', { name: 'My own URL' }))
-    fireEvent.change(screen.getByPlaceholderText('https://hermes.example.com'), {
+    fireEvent.change(screen.getByPlaceholderText('https://jaeger.example.com'), {
       target: { value: 'https://typed.example.net' }
     })
     mocked.getWebAccessStatus.mockClear()
@@ -427,7 +427,7 @@ describe('WebAccessSettings', () => {
 
     expect(screen.queryByText(/192\.168\.1\.50/)).toBeNull()
 
-    fireEvent.change(screen.getByPlaceholderText('https://hermes.example.com'), {
+    fireEvent.change(screen.getByPlaceholderText('https://jaeger.example.com'), {
       target: { value: 'https://hermes.tail.ts.net' }
     })
 
@@ -482,7 +482,7 @@ describe('WebAccessSettings while Start runs', () => {
     })
     vi.advanceTimersByTime(1000)
 
-    expect(await screen.findByText('Setting up Nous sign-in for this address.')).toBeTruthy()
+    expect(await screen.findByText('Setting up Jaeger sign-in for this address.')).toBeTruthy()
   })
 
   it('shows a Start already running when the pane opens during it, and its result when it ends', async () => {

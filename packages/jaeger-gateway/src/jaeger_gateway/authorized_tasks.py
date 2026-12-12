@@ -307,7 +307,8 @@ class AuthorizedGrantStore:
             self._write_raw(payload)
             return updated
 
-    def list_folder_grants(self) -> list[FolderGrant]:
+    def list_folder_grants(self, *, resolve_roots: bool = True) -> list[FolderGrant]:
+        """Use the stored canonical path for callers that must detect moved or redirected grants."""
         with self._lock:
             rows = self._read_raw().get("folder_grants") or []
             out: list[FolderGrant] = []
@@ -319,7 +320,7 @@ class AuthorizedGrantStore:
                     continue
                 out.append(
                     FolderGrant(
-                        root=str(Path(str(row["root"])).expanduser().resolve(strict=False)),
+                        root=str(Path(str(row["root"])).expanduser().resolve(strict=False)) if resolve_roots else str(row["root"]),
                         operations=ops,
                         granted_by=str(row.get("granted_by") or "owner"),
                         granted_at=float(row.get("granted_at") or 0.0),

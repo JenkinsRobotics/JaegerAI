@@ -46,8 +46,6 @@ async function boot() {
 describe('side visibility survives a page refresh independently of Files', () => {
   beforeEach(() => {
     window.localStorage.clear()
-    // Pins the classic shell, whose layout keeps the keys asserted here.
-    window.localStorage.setItem('hermes.desktop.agentShell.v1', 'false')
     window.history.replaceState(null, '', '/')
     vi.resetModules()
   })
@@ -115,7 +113,7 @@ describe('side visibility survives a page refresh independently of Files', () =>
     // primary layout's sides. Keep the Files default opposite the saved side.
     state.tree.setTreeSideCollapsed('right', false)
     state.tree.setTreeSideCollapsed('left', true)
-    const sidesKey = LAYOUT_KEYS.collapsed
+    const sidesKey = LAYOUT_KEYS.collapsed + '.portal'
     const savedSides = window.localStorage.getItem(sidesKey)
 
     for (const win of ['secondary', 'browser']) {

@@ -11,7 +11,7 @@ import pytest
 from jaeger_gateway.coordinator import ACTIVE_RUN_CONTEXT
 from jaeger_gateway.runtime import ModularGatewayRuntime
 from jaeger_gateway.runtime_modules.grokbot_team_service import MAX_BOT_EXCHANGE_HOPS, send_async_bot_message
-from jaeger_models import ReplayModel
+from jaeger_models import OmlxLocalModel, ReplayModel
 from jaeger_orchestration import PriorityTier, RoutineError
 
 
@@ -196,7 +196,8 @@ def test_subagent_message_bot_inherits_server_hop_chain_and_blocks_cycle(tmp_pat
         rt.close()
 
 
-def test_sync_bot_handoff_yields_and_restores_caller_local_heavy_lease(tmp_path: Path, monkeypatch) -> None:
+@pytest.mark.parametrize("offload", [False, True])
+def test_sync_bot_handoff_yields_and_restores_caller_local_heavy_lease(tmp_path: Path, monkeypatch, offload) -> None:
     rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path, portable_core=True)
     try:
         rt.bot_roster.upsert(
@@ -205,11 +206,20 @@ def test_sync_bot_handoff_yields_and_restores_caller_local_heavy_lease(tmp_path:
             specialty="Local oMLX specialist",
             model_override="omlx:mlx-community/Qwen4-35B-A3B-oQ3e-mtp",
         )
-        # Stub build_default_model so local_qwen4 returns a fast ReplayModel claiming the omlx model_id
+        # A local 35B model only fits this host's governor with confirmed SSD offload.
+        # Preserve the real model identity and memory estimate. Stub only external I/O.
+        calls = []
+
         def _fake_build(model: str | None = None, **_kw: Any) -> Any:
-            m = ReplayModel([{"content": "omlx-peer-answer", "tool_calls": []}], model_id=str(model or "omlx:qwen4"))
-            m.model_id = str(model or "omlx:qwen4")  # type: ignore[attr-defined]
-            return m
+            peer = OmlxLocalModel(str(model), base_url="http://127.0.0.1:1", api_key="")
+            monkeypatch.setattr(peer, "ssd_offload_confirmed", lambda: offload)
+
+            def complete(*_args, **_kwargs):
+                calls.append(peer.model_id)
+                return {"content": "omlx-peer-answer", "tool_calls": []}
+
+            monkeypatch.setattr(peer, "complete", complete)
+            return peer
 
         monkeypatch.setattr("jaeger_gateway.runtime_modules.subagent_loop_builder.build_default_model", _fake_build)
 
@@ -233,8 +243,12 @@ def test_sync_bot_handoff_yields_and_restores_caller_local_heavy_lease(tmp_path:
                 wait=True,
                 timeout_s=15.0,
             )
-            assert res["ok"] is True
-            assert res["reply"] == "omlx-peer-answer"
+            assert res["ok"] is offload, res["exchange"]
+            if offload:
+                assert res["reply"] == "omlx-peer-answer" and len(calls) == 1
+            else:
+                assert "exceeds_memory_cap_gb" in res["exchange"]["detail"]
+                assert not calls
             # Caller's heavy-model lease MUST be cleanly restored after peer finishes
             active = rt.governor.snapshot()["active_heavy_model"]
             assert active is not None

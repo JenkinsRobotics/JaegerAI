@@ -36,10 +36,6 @@ export const enRedesign: RedesignOverlay = {
   firstRun: {
     intro: {
       greeting: "Hi, I'm your agent."
-    },
-    guide: {
-      upgradeRequired:
-        'Update and restart Jaeger on the host, then retry. Your chats are unchanged.'
     }
   },
   connectors: {
@@ -101,8 +97,6 @@ export const enRedesign: RedesignOverlay = {
       remoteSignInHint: signInLabel =>
         `Signs out of the saved remote browser session, then opens ${signInLabel}. Use this machine to switch to the bundled backend instead.`,
       remoteFailureHint: 'Check the machine URL and sign-in under Machine settings, or switch to the local machine.',
-      cloudDownDescription:
-        'The Jaeger-managed cloud agent you are connected to is returning a server error. It cannot be restarted from here — check its status, switch to the local machine, or get support.',
       signedInMessage: 'Reconnecting to the remote machine…',
       signInToRemoteGateway: 'Sign in to remote machine'
     }

@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 from .contracts.canonical import PromptAttachment
 from .contracts.events import ExecutionState
+from .routes_helpers import ApprovalAudience
 from .routes_runs_ws import (
     MAX_INLINE_TEXT_BYTES,
     MAX_INLINE_TEXT_CHARS,
@@ -36,6 +37,10 @@ class CallerContext:
     scopes: frozenset[str] = frozenset({"*"})
     is_owner: bool = True
     is_owner_local: bool = True
+
+    @property
+    def approvals(self) -> ApprovalAudience:
+        return ApprovalAudience(self.is_owner, self.is_owner_local, self.scopes)
 
 
 def approval_row_to_pending_prompt(row: Mapping[str, Any]) -> dict[str, Any]:
@@ -59,7 +64,8 @@ def approval_row_to_pending_prompt(row: Mapping[str, Any]) -> dict[str, Any]:
             "summary": summary,
             "command": row.get("command"),
             "arguments": {},
-            "choices": ["approve", "deny"] if tool_name == "schedule-proposal" else ["approve", "allow_always", "deny"],
+            "choices": ["approve", "deny"] if tool_name == "schedule-proposal" or summary.startswith("[Worker @")
+            else ["approve", "allow_always", "deny"],
             "timeout_s": 300,
         },
         "clarify": None,
@@ -85,6 +91,20 @@ def translate_hub_event(rec: Mapping[str, Any]) -> tuple[str, dict[str, Any], in
     req_id = str(payload.get("request_id") or "")
     gen = _event_generation(rec, payload)
 
+    if raw_event == "scheduled.result":
+        if not sid or payload.get("session_id", sid) != sid:
+            return None
+        if type(payload.get("message_id")) is not int or payload["message_id"] < 1:
+            return None
+        if not all(isinstance(payload.get(k), str) and payload[k].strip() for k in ("job_id", "content")):
+            return None
+        if type(payload.get("created_at")) not in (int, float):
+            return None
+        fields = ("message_id", "job_id", "content", "created_at")
+        return ("scheduled.result", {"session_id": sid, **{key: payload[key] for key in fields}}, gen)
+    if raw_event == "session.updated":
+        fields = ("revision", "title", "model", "archived", "pinned", "unread", "workspace", "execution_state")
+        return ("session.updated", {"session_id": sid, **{key: payload.get(key) for key in fields}}, gen)
     if raw_event in ("text.delta", "thinking.delta"):
         channel = "reasoning" if raw_event == "thinking.delta" else "answer"
         return (
@@ -183,7 +203,8 @@ def translate_hub_event(rec: Mapping[str, Any]) -> tuple[str, dict[str, Any], in
             gen,
         )
     if raw_event == "approval.requested":
-        prompt = approval_row_to_pending_prompt({**payload, "session_id": sid, "execution_generation": max(1, gen)})
+        prompt_gen = payload.get("execution_generation", gen) if payload.get("worker_id") else gen
+        prompt = approval_row_to_pending_prompt({**payload, "session_id": sid, "execution_generation": max(1, prompt_gen)})
         return ("request.open", {"prompt": prompt}, max(1, gen))
     if raw_event == "clarification.requested":
         return ("request.open", {"prompt": payload["prompt"]}, gen)
@@ -316,6 +337,7 @@ def validate_canonical_submission(
     attachments: Sequence[PromptAttachment],
     images: Sequence[str],
     model: str | None,
+    offline_only: bool = False,
 ) -> ValidatedCanonicalSubmission:
     """Validate and fingerprint a canonical submission purely in memory (zero disk writes)."""
     from .client_controls import ClientControls
@@ -327,8 +349,10 @@ def validate_canonical_submission(
         cleaned_model = model.strip()
         if not cleaned_model:
             raise ValueError("model override must not be empty")
-        ClientControls.parse({"model": cleaned_model})
         client_controls = {"model": cleaned_model}
+    if offline_only:
+        client_controls = {**(client_controls or {}), "offline_only": True}
+    ClientControls.parse(client_controls)
 
     if len(images) > MAX_RUN_IMAGES:
         raise ValueError(f"invalid_image_attachment: at most {MAX_RUN_IMAGES} images allowed")

@@ -2,7 +2,6 @@
 import { cloudSignInIpcSentinel, GatewayReauthRequiredError, unwrapCloudSignInIpc } from '@jaeger/shared'
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { en } from '@/i18n/en'
 import { WEBAPP_LAUNCH_REQUIRED } from '@/lib/browser-launch-session'
 import { $notifications, clearNotifications } from '@/store/notifications'
 
@@ -54,8 +53,8 @@ it('offers machine settings to a parked background primary, whatever the error',
   }
 
   expect(errorToasts().map(toast => toast.action?.label)).toEqual([
-    en.notifications.actions.openGateways,
-    en.notifications.actions.openGateways
+    'Open Machines',
+    'Open Machines'
   ])
 })
 
@@ -104,7 +103,7 @@ it("latches a Cloud machine's refused Nous login on the primary and offers the N
   const latched = reauth.recordFailure(rejection)
 
   expect(latched).toMatchObject({ connectionId: 'owl', name: 'CloudSignInRequiredError' })
-  expect($notifications.get().map(n => [n.id, n.action?.label])).toEqual([['cloud-signin:owl', 'Sign in to Nous']])
+  expect($notifications.get().map(n => [n.id, n.action?.label])).toEqual([['cloud-signin:owl', 'Sign in to Jaeger']])
   // Parked: every automatic redial reads this verdict and stays off until the user's own open.
   expect(reauth.getError()).toBeTruthy()
   expect(reauth.getCauseError()).toBe(latched)

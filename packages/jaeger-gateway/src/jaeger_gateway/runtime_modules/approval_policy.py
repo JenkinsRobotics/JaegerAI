@@ -5,9 +5,42 @@ from __future__ import annotations
 import threading
 import time
 import uuid
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
-from jaeger_contracts import AutonomyMode
+from jaeger_authority.canonical import is_untrusted_actor
+from jaeger_authority.inspectors import PermissionRules, PrecedenceAndAutonomyInspector
+from jaeger_contracts import ActionProposal, AutonomyMode, DecisionKind, PolicyVerdict
+
+from ..permissions import OwnerPermissionAllowlist, is_external_effect_tool
+
+
+class GatewayApprovalInspector:
+    """Apply owner blocks and fresh consent before the policy's full-access shortcut."""
+
+    name = "gateway_approval"
+
+    def __init__(self, rules: OwnerPermissionAllowlist, globs: PermissionRules) -> None:
+        self._rules = rules
+        self._precedence = PrecedenceAndAutonomyInspector(globs)
+
+    def inspect(self, proposal: ActionProposal) -> PolicyVerdict | None:
+        if self._rules.match_block(proposal.tool_name, proposal.arguments) is not None:
+            return PolicyVerdict(DecisionKind.DENY, "Blocked by owner rule.", self.name, proposal_id=proposal.proposal_id)
+        if not is_external_effect_tool(proposal.tool_name, proposal.tier, source=proposal.tool_source):
+            return None
+        if proposal.autonomy_mode == AutonomyMode.READ_ONLY or is_untrusted_actor(proposal.actor):
+            return PolicyVerdict(DecisionKind.DENY, "External action unavailable.", self.name, proposal_id=proposal.proposal_id)
+        # A prompt must never override an agent or project deny rule.
+        prior = self._precedence.inspect(proposal)
+        if prior is not None and prior.decision == DecisionKind.DENY:
+            return prior
+        return PolicyVerdict(
+            DecisionKind.REQUIRE_APPROVAL,
+            "This external action requires one-time owner approval.",
+            self.name,
+            proposal_id=proposal.proposal_id,
+        )
 
 LEVEL_RANK: Mapping[AutonomyMode, int] = {
     AutonomyMode.READ_ONLY: -1,

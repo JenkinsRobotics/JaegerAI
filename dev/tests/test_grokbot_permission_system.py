@@ -190,7 +190,7 @@ def test_allow_block_rules_session_grants_sending_and_spending_limits(tmp_path: 
         assert rt._standing_grant_auto_approves(p_test) is True  # noqa: SLF001
         assert len(rt.permission_rules.list_rules()) == rules_before  # Not persisted to disk
 
-        # 3. Per-bot send_policy="allow_connected" allows clean sends, blocks tainted sends
+        # 3. Connected bots can propose sends. Both clean and tainted sends need consent.
         rt._set_execution_mode("full_access")  # noqa: SLF001
         rt.bot_roster.upsert(
             bot_id="mailer",
@@ -214,10 +214,10 @@ def test_allow_block_rules_session_grants_sending_and_spending_limits(tmp_path: 
             tier="external_effect",
             context={"bot_id": "mailer", "tainted": True},
         )
-        assert rt._standing_grant_auto_approves(p_clean_send) is True  # noqa: SLF001
+        assert rt._standing_grant_auto_approves(p_clean_send) is False  # noqa: SLF001
         assert rt._standing_grant_auto_approves(p_tainted_send) is False  # noqa: SLF001
 
-        # 4. Spending limit enforces daily cap (allows <= $25, refuses > $25)
+        # 4. A spending cap alone never grants permission or consumes the budget.
         p_spend_ok = ActionProposal(
             "spend_money",
             {"amount_usd": 15.0},
@@ -232,8 +232,11 @@ def test_allow_block_rules_session_grants_sending_and_spending_limits(tmp_path: 
             tier="external_effect",
             context={"bot_id": "mailer", "tainted": False},
         )
-        assert rt._standing_grant_auto_approves(p_spend_ok) is True  # noqa: SLF001
+        assert rt._standing_grant_auto_approves(p_spend_ok) is False  # noqa: SLF001
         assert rt._standing_grant_auto_approves(p_spend_over) is False  # noqa: SLF001
+        assert rt.permission_rules.check_spending_limit(
+            scope_key="bot:mailer", amount_usd=25, limit_usd=25,
+        ) == (True, 0)
     finally:
         rt.close()
 
@@ -263,7 +266,8 @@ def test_non_blocking_unattended_approval_card_and_undo_receipts(tmp_path: Path,
             time.sleep(0.05)
         assert aid, "Unattended background worker approval card was silently dropped instead of queued!"
 
-        # Owner later taps allow -> wakes background worker cleanly
+        # Both Gateway transports persist the owner's decision before waking the worker.
+        assert rt.store.resolve_approval(aid, decision="approve")["status"] == "approved"
         notify_approval_resolved(rt, aid, "approve", MAIN_CHAT_SESSION_ID)
         t.join(timeout=3.0)
         assert outcome == [True]

@@ -10,17 +10,43 @@ Zero external dependencies; deterministic UTC or local-time next-fire calculatio
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+import logging
+import os
 import re
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta, tzinfo
+from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 __all__ = [
     "CronExpressionError",
     "CronSchedule",
+    "host_timezone",
     "next_cron_time",
     "parse_cron",
     "validate_cron",
 ]
+
+def host_timezone() -> tzinfo | None:
+    """Use host transition rules. None delegates to the OS local clock on other platforms."""
+    selection = os.environ.get("TZ")
+    if selection is not None:
+        if not selection:
+            return UTC
+        try:
+            return ZoneInfo(selection.removeprefix(":"))
+        except (ZoneInfoNotFoundError, ValueError):
+            logging.getLogger(__name__).debug("Using OS clock for the selected TZ", exc_info=True)
+            return None
+    try:
+        path = Path("/etc/localtime").resolve(strict=True)
+        key = str(path).partition("/zoneinfo/")[2] or None
+        with path.open("rb") as stream:
+            return ZoneInfo.from_file(stream, key=key)
+    except (OSError, ValueError):
+        logging.getLogger(__name__).debug("Using OS clock without localtime data", exc_info=True)
+        return None
+
 
 _ALIASES: dict[str, str] = {
     "@hourly": "0 * * * *",
@@ -75,7 +101,7 @@ class CronSchedule:
 
     def next_after(self, after_ts: float, *, utc: bool = False) -> float:
         """Compute the next Unix timestamp strictly greater than ``after_ts``."""
-        tz = timezone.utc if utc else datetime.now().astimezone().tzinfo
+        tz = UTC if utc else host_timezone()
         base = datetime.fromtimestamp(float(after_ts), tz=tz)
         candidate = base.replace(second=0, microsecond=0) + timedelta(minutes=1)
         # Bound search to 4 years (+ leap year) so invalid dates like Feb 31 fail cleanly.
@@ -101,7 +127,11 @@ class CronSchedule:
             if candidate.minute not in self.minutes:
                 candidate = candidate + timedelta(minutes=1)
                 continue
-            return candidate.timestamp()
+            # Skip nonexistent wall times and fire once at the first occurrence of a repeated minute.
+            stamp = candidate.timestamp()
+            if stamp > after_ts and datetime.fromtimestamp(stamp, tz=tz) == candidate:
+                return stamp
+            candidate += timedelta(minutes=1)
         raise CronExpressionError(f"cron expression {self.expression!r} has no upcoming fire date within 4 years")
 
 

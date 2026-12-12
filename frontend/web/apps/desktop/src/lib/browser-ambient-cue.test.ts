@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { pageStorage } from '@/test/page-storage'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
@@ -202,7 +203,7 @@ describe('browser ambient cue deduplication (IndexedDB primary ledger & mixed-ba
 
     let freezeStorageReads = true
     const rawGetItem = window.localStorage.getItem.bind(window.localStorage)
-    vi.spyOn(window.localStorage, 'getItem').mockImplementation(key => (freezeStorageReads ? null : rawGetItem(key)))
+    vi.spyOn(pageStorage(), 'getItem').mockImplementation(key => (freezeStorageReads ? null : rawGetItem(key)))
 
     const workingIdb = installMockIndexedDb()
     const workingOpen = workingIdb.factory.open
@@ -241,7 +242,7 @@ describe('browser ambient cue deduplication (IndexedDB primary ledger & mixed-ba
     installMockIndexedDb()
     let clock = 45_000
 
-    vi.spyOn(window.localStorage, 'setItem').mockImplementation(() => {
+    vi.spyOn(pageStorage(), 'setItem').mockImplementation(() => {
       throw new DOMException('Quota exceeded', 'QuotaExceededError')
     })
 
@@ -398,7 +399,7 @@ describe('browser ambient cue deduplication (IndexedDB primary ledger & mixed-ba
     expect(await win1).toBe(true)
     expect(channels.size).toBe(0)
 
-    const getItemSpy = vi.spyOn(window.localStorage, 'getItem').mockReturnValue(null)
+    const getItemSpy = vi.spyOn(pageStorage(), 'getItem').mockReturnValue(null)
     const tab2 = createArbiter({ basePath: '/unrelated-race', contentionWindowMs: 25, now: () => clock, tabId: 't2' })
     const win2 = tab2.claim('sound:other-session')
     await vi.advanceTimersByTimeAsync(30)
@@ -441,21 +442,21 @@ describe('browser ambient cue deduplication (IndexedDB primary ledger & mixed-ba
     // checks on expired entries never call removeItem.
     const rawGetItem = window.localStorage.getItem.bind(window.localStorage)
     const rawKey = window.localStorage.key.bind(window.localStorage)
-    const getItemSpy = vi.spyOn(window.localStorage, 'getItem').mockImplementation(k => {
+    const getItemSpy = vi.spyOn(pageStorage(), 'getItem').mockImplementation(k => {
       if (oldKeys.includes(k)) {
         return '50000'
       }
 
       return k.includes('renew-race') && k.includes('renewed') ? null : rawGetItem(k)
     })
-    const keySpy = vi.spyOn(window.localStorage, 'key').mockImplementation(i => {
+    const keySpy = vi.spyOn(pageStorage(), 'key').mockImplementation(i => {
       if (i < oldKeys.length) {
         return oldKeys[i]!
       }
 
       return rawKey(i)
     })
-    const lengthSpy = vi.spyOn(Storage.prototype, 'length', 'get').mockReturnValue(oldKeys.length)
+    const lengthSpy = vi.spyOn(pageStorage(), 'length', 'get').mockReturnValue(oldKeys.length)
 
     const tab2 = createArbiter({ basePath: '/renew-race', contentionWindowMs: 25, now: () => clock, tabId: 't2' })
     const unrelatedWin = tab2.claim('sound:unrelated')
@@ -463,7 +464,7 @@ describe('browser ambient cue deduplication (IndexedDB primary ledger & mixed-ba
     expect(await unrelatedWin).toBe(true)
 
     // Non-destructive read check: a peer reading the stale expired generation while losing IDB must not remove keys.
-    const removeSpy = vi.spyOn(window.localStorage, 'removeItem')
+    const removeSpy = vi.spyOn(pageStorage(), 'removeItem')
     const staleReader = createArbiter({
       basePath: '/renew-race',
       contentionWindowMs: 25,

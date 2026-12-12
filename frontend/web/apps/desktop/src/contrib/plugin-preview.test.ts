@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { pageStorage } from '@/test/page-storage'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { registerPreviewScriptRunner } from '@/app/chat/right-rail/preview-script-runner'
@@ -240,7 +241,7 @@ describe('ctx.preview.executeJavaScript', () => {
 
     grantPreviewScript(id, 'https://mail.example.com')
 
-    const setItem = vi.spyOn(window.localStorage, 'setItem').mockImplementation(() => {
+    const setItem = vi.spyOn(pageStorage(), 'setItem').mockImplementation(() => {
       throw new DOMException('quota', 'QuotaExceededError')
     })
 

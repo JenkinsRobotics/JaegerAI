@@ -180,7 +180,7 @@ it('pauses the backend boot connect timer during backend.default-plugins and con
     desktop.emitBootProgress({
       error: null,
       fakeMode: false,
-      message: 'Starting Hermes gateway',
+      message: 'Starting Jaeger gateway',
       phase: 'backend.starting',
       progress: 70,
       running: true,
@@ -226,7 +226,7 @@ it('still times out if main wedges after leaving backend.default-plugins', async
     desktop.emitBootProgress({
       error: null,
       fakeMode: false,
-      message: 'Starting Hermes gateway',
+      message: 'Starting Jaeger gateway',
       phase: 'backend.starting',
       progress: 70,
       running: true,
@@ -237,7 +237,7 @@ it('still times out if main wedges after leaving backend.default-plugins', async
   await act(async () => {
     await vi.advanceTimersByTimeAsync(BACKEND_BOOT_WAIT_TIMEOUT_MS)
   })
-  expect($desktopBoot.get().error).toContain('Timed out connecting to Hermes backend')
+  expect($desktopBoot.get().error).toContain('Timed out connecting to Jaeger backend')
 })
 
 it('disposes the $desktopBoot subscription on unmount while waiting in backend.default-plugins', async () => {

@@ -36,7 +36,7 @@ function Harness({ busy, onCancel }: { busy: boolean; onCancel: () => void }) {
   )
 }
 
-const editor = () => screen.getByRole('textbox', { name: 'Message Hermes' })
+const editor = () => screen.getByRole('textbox', { name: 'Message Jaeger' })
 const announcement = () =>
   window.document.querySelector('[data-slot="portal-composer-live-region"]')?.textContent ?? ''
 

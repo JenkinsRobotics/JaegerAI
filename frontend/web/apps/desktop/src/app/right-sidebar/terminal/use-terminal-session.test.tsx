@@ -6,7 +6,7 @@ import { installBrowserDesktopBridge } from '@/lib/browser-desktop-bridge'
 import { WEBAPP_LAUNCH_REQUIRED } from '@/lib/browser-launch-session'
 import { $desktopBoot } from '@/store/boot'
 import { $connectionsRegistry } from '@/store/connections'
-import { $connection } from '@/store/session'
+import { $connection, $selectedStoredSessionId } from '@/store/session'
 import { clearWebappSession, seedWebappSession } from '@/test/webapp-session'
 
 import { $terminals, closeAllTerminals, closeOtherTerminals, createTerminal, updateTerminalReviveBuffer } from './terminals'
@@ -180,6 +180,8 @@ afterEach(() => {
   window.dispatchEvent(new Event('beforeunload'))
   Reflect.deleteProperty(window, 'jaegerDesktop')
   clearWebappSession()
+  Reflect.deleteProperty(window, '__JAEGER_WORKBENCH__')
+  $selectedStoredSessionId.set(null)
   $terminals.set([])
   Socket.instances = []
   Socket.persistent = false
@@ -393,7 +395,7 @@ it('keeps a signed-out tab and says to sign in again instead of reconnecting', a
   act(() => Socket.instances[0].close(4401, 'signed out'))
 
   await waitFor(() => expect(screen.getByText('closed')).toBeTruthy())
-  expect(emulator.output).toMatch(/Signed out of Hermes\. Sign this browser in again/)
+  expect(emulator.output).toMatch(/Signed out of Jaeger\. Sign this browser in again/)
   expect(emulator.output).not.toMatch(/Reconnecting/)
   expect(Socket.instances).toHaveLength(1)
   expect($terminals.get().some(tab => tab.id === id)).toBe(true)
@@ -576,4 +578,26 @@ it('native Desktop: a removed gateway shows the exited state and never attaches'
   expect(screen.getByText('closed')).toBeTruthy()
   expect(attach).not.toHaveBeenCalled()
   expect($terminals.get().some(tab => tab.id === id)).toBe(true)
+})
+
+it('keeps a failed local shell visible with its exit code and allows an explicit restart', async () => {
+  seedWebappSession('test-token')
+  Object.assign(window, { __JAEGER_WORKBENCH__: true })
+  $selectedStoredSessionId.set('sess_demo')
+  vi.stubGlobal('WebSocket', Socket)
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ticket: 'local-test' })))
+  installBrowserDesktopBridge()
+  const id = createTerminal('/work')
+  render(<Harness id={id} />)
+  await waitFor(() => expect(screen.getByText('open')).toBeTruthy())
+  act(() => {
+    Socket.instances[0].output('\u0000JAEGER_TERMINAL_EXIT:9')
+    Socket.instances[0].close(4410, 'Process exited')
+  })
+  expect(screen.getByText('closed')).toBeTruthy()
+  expect(emulator.output).toMatch(/exited with status 9.*Enter/)
+  expect($terminals.get().some(tab => tab.id === id)).toBe(true)
+  act(() => emulator.input('\r'))
+  await waitFor(() => expect(screen.getByText('open')).toBeTruthy())
+  expect(Socket.instances).toHaveLength(2)
 })

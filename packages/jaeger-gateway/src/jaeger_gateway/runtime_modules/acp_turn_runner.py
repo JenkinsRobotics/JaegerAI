@@ -234,7 +234,7 @@ def execute_acp_bot_turn(
 
     mailbox = rt.coordinator.get_active_mailbox(session_id)
     cancel_event = mailbox.abort_event if mailbox is not None else threading.Event()
-    turn_workspace = workspace_for_session(rt, session_id)
+    turn_workspace = workspace_for_session(rt, session_id, require_bound=True)
     request_id = str(run_ctx.get("request_id") or "")
     continuation = rt.store.acp_continuation(session_id, acp_agent) if request_id else None
     if continuation is not None and continuation["phase"] == "dispatched":

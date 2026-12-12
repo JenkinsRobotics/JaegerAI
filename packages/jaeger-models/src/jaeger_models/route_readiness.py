@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Callable, Mapping
 from importlib.util import find_spec
-from typing import Any, Callable, Mapping
+from typing import Any
 from urllib.parse import urlsplit
 
 from .catalog import BUILTIN_PROFILES
@@ -59,6 +60,8 @@ def check_model_route(
         response = live_probe(model_id)
     except (OSError, RuntimeError, ValueError) as exc:
         code = getattr(exc, "code", None) or getattr(exc.__cause__, "code", None)
+        if provider == "omlx" and code == 507:
+            return {**result, "status": "probe_failed", "reason": "insufficient_memory"}
         if code == 410:
             return {**result, "status": "probe_failed", "reason": "model_retired"}
         reason = classify_provider_error(str(exc), status_code=code if isinstance(code, int) else None)

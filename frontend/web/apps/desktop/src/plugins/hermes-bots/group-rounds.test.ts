@@ -990,7 +990,7 @@ describe('turn prompt', () => {
       viewer: { name: 'builder', title: '' }
     })
 
-    expect(peer).toMatch(/group chat with @jaeger/)
+    expect(peer).toMatch(/group chat with @hermes/)
   })
 
   // #89720: a renamed primary is @bobby to the roster, autocomplete and the

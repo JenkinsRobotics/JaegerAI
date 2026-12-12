@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Callable, Mapping
+from collections.abc import Callable, Mapping
+from typing import Any
 
 from aiohttp import web
 from jaeger_cognition import CharacterOverlay
+from jaeger_cognition.identity import START_TRAITS, IdentityChanged
 
 from .routes_helpers import optional_json_body, owner_local_only, strict_json_object
 
@@ -40,6 +42,34 @@ def register_identity_routes(
         except (TypeError, ValueError) as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
         return web.json_response({"ok": True, "identity": prof.to_dict()})
+
+    async def identity_start(request: web.Request) -> web.Response:
+        headers = {"Cache-Control": "no-store"}
+        origin = request.headers.get("Origin")
+        if not owner_local_only(request) or (origin and origin != f"{request.scheme}://{request.host}"):
+            return web.json_response({"error": "Local owner access required."}, status=403, headers=headers)
+        if identity_store is None or not hasattr(identity_store, "set_start"):
+            return web.json_response({"error": "Identity settings unavailable."}, status=501, headers=headers)
+        try:
+            if request.method == "PUT":
+                body = await strict_json_object(request)
+                if isinstance(body, web.Response):
+                    return body
+                if not {"mode", "updated_at"} <= set(body) <= {"mode", "updated_at", "traits"}:
+                    raise ValueError("Expected a starting style and profile timestamp.")
+                profile = await asyncio.to_thread(identity_store.set_start, **body)
+            else:
+                profile = await asyncio.to_thread(identity_store.get)
+        except IdentityChanged as exc:
+            return web.json_response({"error": str(exc)}, status=409, headers=headers)
+        except (TypeError, ValueError) as exc:
+            return web.json_response({"error": str(exc)}, status=400, headers=headers)
+        except OSError:
+            return web.json_response({"error": "Identity file unavailable."}, status=503, headers=headers)
+        return web.json_response({
+            "mode": profile.start_mode, "traits": profile.start_traits, "choices": START_TRAITS,
+            "updated_at": profile.updated_at, "character_active": bool(profile.active_character_id),
+        }, headers=headers)
 
     async def owner_profile(request: web.Request) -> web.Response:
         headers = {"Cache-Control": "no-store"}
@@ -156,6 +186,8 @@ def register_identity_routes(
 
     app.router.add_get("/v1/identity", get_identity)
     app.router.add_put("/v1/identity", put_identity)
+    app.router.add_get("/v1/identity/start", identity_start)
+    app.router.add_put("/v1/identity/start", identity_start)
     app.router.add_get("/v1/identity/owner-profile", owner_profile)
     app.router.add_put("/v1/identity/owner-profile", owner_profile)
     app.router.add_delete("/v1/identity/owner-profile", owner_profile)

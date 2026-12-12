@@ -6,8 +6,8 @@ import { extractImageRefs } from '@/lib/embedded-images'
 import { parseErrorSurface } from '@/lib/error-surface'
 import { dedupeGeneratedImageEchoesInParts } from '@/lib/generated-images'
 import { isTodoToolName } from '@/lib/todos'
+import { storedWorkbenchTools } from '@/lib/workbench-sessions'
 import type { MessageReaction, SessionMessage } from '@/types/hermes'
-
 import {
   assistantTextPart,
   chatMessageText,
@@ -712,7 +712,7 @@ export function toChatMessages(messages: SessionMessage[]): ChatMessage[] {
     const liftedRefs = [...(fileRefExtraction?.refs ?? []), ...(imageRefExtraction?.refs ?? [])]
     const extractedAttachmentRefs = liftedRefs.length ? liftedRefs : undefined
 
-    const parts: ChatMessagePart[] = []
+    const parts = storedWorkbenchTools(message)
     const rowId = message.row_id ?? (typeof message.id === 'number' ? message.id : undefined)
     const sourceHasTools = Array.isArray(message.tool_calls) && message.tool_calls.length > 0
     const durableComplete = sourceHasTools ? false : rowId !== undefined ? true : undefined

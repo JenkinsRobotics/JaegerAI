@@ -1,4 +1,5 @@
 export interface CronJob {
+  local_routine?: { status: string; timezone: string; workspace: string }
   /** Missed-run policy: true runs one catch-up, false skips; null/absent follows the default. */
   catch_up?: boolean | null
   /** Jobs whose last output is injected into each run; `"self"` is the job's own previous run. */

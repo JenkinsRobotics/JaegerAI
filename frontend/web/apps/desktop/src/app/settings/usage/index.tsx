@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import type { AnalyticsResponse, SessionInfo } from '@/hermes'
 import { useI18n } from '@/i18n'
 import { ExternalLink } from '@/lib/icons'
+import { usesLocalWorkbench } from '@/lib/workbench-backend'
 import { $activeConnectionId } from '@/store/connections'
 import { usePortalShell } from '@/store/shell-variant'
 
@@ -19,6 +20,7 @@ import { SettingsContent } from '../primitives'
 import { SettingsCard, SettingsOverview, SettingsPageDescription } from '../settings-card'
 
 import { type AgentUsageScope, loadUsageAnalytics } from './load'
+import { LocalUsage } from './local-usage'
 
 const PERIODS: readonly UsagePeriod[] = [7, 30, 90]
 const ALL_AGENTS = 'all'
@@ -115,6 +117,12 @@ function useAgentUsage(
  *  models and skills, with the period and an agent filter above them and the Portal billing door
  *  below. Classic keeps the Command Center panel untouched. */
 export function UsageSettings() {
+  const owner = useSimplifiedOwner()
+  const connection = useStore($activeConnectionId)
+  return usesLocalWorkbench(owner ?? connection) ? <LocalUsage /> : <AgentUsage />
+}
+
+function AgentUsage() {
   const { t } = useI18n()
   const portal = usePortalShell()
   const cc = t.commandCenter

@@ -12,6 +12,8 @@ import {
   PROCESS_NOTIFICATION_RE
 } from '@/components/assistant-ui/thread/content'
 import { MessageHoverTime } from '@/components/assistant-ui/thread/message-hover-time'
+import { PromptCopy } from '@/components/assistant-ui/thread/prompt-copy'
+import { useTranscriptWindow } from '@/components/assistant-ui/thread/transcript-window'
 import { ReactionBadge, ReactionPicker } from '@/components/assistant-ui/thread/message-reactions'
 import { BackgroundResult } from '@/components/assistant-ui/thread/system-message'
 import { threadUserOrdinal } from '@/components/assistant-ui/thread/thread-message-index'
@@ -29,6 +31,7 @@ import { StopFilled } from '@/lib/icons'
 import { LruCache } from '@/lib/lru-cache'
 import { $touchPointer, isTouchInteraction } from '@/lib/touch-interaction'
 import { cn } from '@/lib/utils'
+import { LOCAL_HISTORY_NOTICE } from '@/lib/workbench-transcript'
 import { $gateway } from '@/store/gateway'
 import { togglePromptPinned, usePromptPinActive } from '@/store/prompt-pin'
 import { usePortalShell } from '@/store/shell-variant'
@@ -623,7 +626,9 @@ export const UserMessage: FC<{
   // Watch windows spectate a subagent run driven elsewhere — prompts can't be
   // edited, restored, or stopped from here. The bubble stays a button that
   // toggles the 2-line clamp so long prompts are still fully readable.
-  const readOnly = isWatchWindow()
+  const watch = isWatchWindow()
+  const { canRewrite } = useTranscriptWindow()
+  const readOnly = watch || !canRewrite
   const { bodyClamped, clampActive, clampInnerRef, expanded, setExpanded } = useUserBubbleClamp(readOnly, touch)
   useClampLineDirection(clampInnerRef)
   const pinnable = usePromptPinOffered()
@@ -658,7 +663,7 @@ export const UserMessage: FC<{
   const hasBody = messageText.trim().length > 0
   const chipOnlyTurn = isChipOnlyTurn(hasBody, attachmentRefs)
   const isLatestUser = messageId === latestUserId
-  const showStop = !readOnly && isLatestUser && threadRunning && Boolean(onCancel)
+  const showStop = !watch && isLatestUser && threadRunning && Boolean(onCancel)
   // Restore (re-run this exact prompt) is available everywhere the Stop button
   // isn't — including mid-stream on older prompts, since the action interrupts
   // the live turn before rewinding.
@@ -762,23 +767,25 @@ export const UserMessage: FC<{
                 ) : readOnly ? (
                   // Spectator transcript: clicking only toggles the clamp so the
                   // full prompt is readable — never opens an edit composer.
-                  <button
-                    aria-expanded={bodyClamped ? expanded : undefined}
-                    className={cn(bubbleClassName, !bodyClamped && 'cursor-default')}
-                    onClick={() => {
-                      // Drag-select ends on mouseup→click; don't collapse the
-                      // clamp just because the highlight finished.
-                      if (hasTextSelection() || !bodyClamped) {
-                        return
-                      }
+                  <Tip label={canRewrite ? undefined : LOCAL_HISTORY_NOTICE}>
+                    <button
+                      aria-expanded={bodyClamped ? expanded : undefined}
+                      className={cn(bubbleClassName, !bodyClamped && 'cursor-default')}
+                      onClick={() => {
+                        // Drag-select ends on mouseup→click; don't collapse the
+                        // clamp just because the highlight finished.
+                        if (hasTextSelection() || !bodyClamped) {
+                          return
+                        }
 
-                      triggerHaptic('selection')
-                      setExpanded(value => !value)
-                    }}
-                    type="button"
-                  >
-                    {bubbleContent}
-                  </button>
+                        triggerHaptic('selection')
+                        setExpanded(value => !value)
+                      }}
+                      type="button"
+                    >
+                      {bubbleContent}
+                    </button>
+                  </Tip>
                 ) : (
                   // Always editable — clicking opens the edit composer even while a
                   // turn streams; sending the edit reverts (interrupt + rewind).
@@ -832,6 +839,9 @@ export const UserMessage: FC<{
               onRetract={() => react(null)}
               reactions={shownReactions}
             />
+            {!canRewrite && !watch && !showStop && (
+              <div className="self-end pr-1.5"><PromptCopy /></div>
+            )}
             <MessageTimelineTimestamp className="self-end pr-1.5" />
             <BranchPickerPrimitive.Root
               className={cn(

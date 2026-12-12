@@ -34,12 +34,12 @@ describe('SidebarStorageCorruptNotice', () => {
     expect(notice.textContent).toContain('Session database is damaged')
     expect(notice.textContent).toContain('for default')
     expect(notice.textContent).toContain('were not deleted')
-    expect(notice.textContent).toContain('hermes sessions recover --source <state.db> --inspect-only')
+    expect(notice.textContent).toContain('sqlite3 -readonly /path/to/copy/modular_gateway.sqlite3 "PRAGMA quick_check;"')
     // No blanket "run repair" advice: structural damage goes to inspect/restore first.
     expect(notice.textContent).not.toContain('sessions repair')
 
     screen.getByRole('button', { name: /recovery guide/i }).click()
-    expect(openRecoveryGuide).toHaveBeenCalledWith(expect.stringContaining('/user-guide/session-storage-recovery'))
+    expect(openRecoveryGuide).toHaveBeenCalledWith('https://github.com/JenkinsRobotics/JaegerAI/blob/master/docs/architecture/MAC_CHECKOUT_REVIEW.md#session-recovery')
   })
 
   it('keeps atom identity when a refresh reports the same stores', () => {

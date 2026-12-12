@@ -72,3 +72,49 @@ def test_agent_loop_pre_promotes_routed_domain_tools_under_24_schema_cap() -> No
     fourth_turn_tools = model.seen_tool_names[-1]
     assert len(fourth_turn_tools) <= 24
     assert "read_file" in fourth_turn_tools and "edit_file" in fourth_turn_tools
+
+
+def test_interactive_commands_keep_terminal_controls_and_tool_discovery_available():
+    from jaeger_loop.toolsets import DEFAULT_DOMAIN_TOOLSETS
+
+    controls = {"pty_start", "pty_read", "pty_send", "pty_stop"}
+    discovery = {"tool_search", "tool_describe", "tool_call"}
+    catalog = list(dict.fromkeys([name for domain in DEFAULT_DOMAIN_TOOLSETS for name in domain.exact_tools]))
+    catalog.extend([*sorted(controls), *[f"git_extra_{i}" for i in range(40)]])
+    router = DomainToolsetRouter()
+    for prompt in (
+        "Run the Python setup.py wizard interactively. Type my input when it prompts.",
+        "Start a local web server for this workspace and keep it running while I check the page.",
+        "Read the next prompt from the PTY and send the answer.",
+        "Run the CLI in an interactive terminal. Wait for my next answer.",
+        "Use the managed process tools to stop the background server.",
+    ):
+        plan = router.select(prompt, available_tools=catalog)
+        assert controls | discovery <= set(plan.active_tools)
+        assert len(plan.active_tools) <= 24
+        assert not (set(plan.active_tools) & set(plan.deferred_tools))
+        limited = router.select(prompt, available_tools=discovery)
+        assert set(limited.active_tools) == discovery
+    for prompt in ("Summarize the article.", "Make a background gradient.", "Read helpers.py and review its code."):
+        assert controls.isdisjoint(router.select(prompt, available_tools=catalog).active_tools)
+
+
+def test_fileless_repair_and_delegation_still_find_required_schemas():
+    router = DomainToolsetRouter()
+    project = {"read_file", "glob", "shell", "edit_file"}
+    coordination = {"delegate_task", "message_subagent", "delegate_status"}
+    catalog = sorted(project | coordination | {"web_search", "tool_search", "ask_user"})
+    for text in (
+        "The suite is failing. Locate the implementation and correct the bug.",
+        "Fix the failing tests, leave the tests untouched and run the suite.",
+        "Run the test suite and debug the error.",
+        "Inspect the code to fix the production parser without changing tests.",
+    ):
+        assert project <= set(router.select(text, available_tools=catalog).active_tools)
+    for text in (
+        "Delegate implementation and independently verify the patch.",
+        "Use two workers to review this project.",
+        "Ask a subagent to check the changes.",
+        "Give the reviewer a new instruction and check worker progress.",
+    ):
+        assert coordination <= set(router.select(text, available_tools=catalog).active_tools)

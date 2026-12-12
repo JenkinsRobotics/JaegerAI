@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Any, Mapping
+from collections.abc import Mapping
+from dataclasses import replace
+from typing import Any
 
 from jaeger_mcp import (
     MCPServerConfig,
@@ -12,6 +14,7 @@ from jaeger_mcp import (
     remove_mcp_server_config,
     save_mcp_server_config,
 )
+
 from .tool_dispatcher import invalidate_session_tool_registries
 
 
@@ -52,13 +55,17 @@ def upsert_mcp_server(rt: Any, spec: Mapping[str, Any], *, connect: bool = True)
             enabled=bool(spec.get("enabled", True)),
             sandbox_workspace=str(spec.get("sandbox_workspace") or ""),
         )
+    if "enabled" in spec:
+        if not isinstance(spec["enabled"], bool):
+            raise ValueError("MCP enabled must be a boolean")
+        cfg = replace(cfg, enabled=spec["enabled"])
     configs = save_mcp_server_config(rt._mcp_config_path, cfg)
-    if connect:
+    if connect and cfg.enabled:
         res = rt.mcp.reload(configs, registry=rt.tools)
-        invalidate_session_tool_registries(rt)
-        return res
-    rt.mcp._configs = {c.name: c for c in configs if c.enabled}  # noqa: SLF001
-    return rt.mcp.list_servers_health()
+    else:
+        res = rt.mcp.configure(configs)
+    invalidate_session_tool_registries(rt)
+    return res
 
 
 def on_mcp_oauth_token_ready(rt: Any, record: Any) -> None:
@@ -129,7 +136,7 @@ def mcp_oauth_refresh(rt: Any, name: str) -> dict[str, Any]:
 def delete_mcp_server(rt: Any, name: str) -> list[dict[str, Any]]:
     rt.mcp_oauth.store.delete(name)
     configs = remove_mcp_server_config(rt._mcp_config_path, name)
-    res = rt.mcp.reload(configs, registry=rt.tools)
+    res = rt.mcp.configure(configs)
     invalidate_session_tool_registries(rt)
     return res
 

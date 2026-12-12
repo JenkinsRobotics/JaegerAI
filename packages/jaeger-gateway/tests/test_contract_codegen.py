@@ -75,6 +75,7 @@ def test_canonical_registries_have_required_stage1b_surface() -> None:
         "request.open",
         "request.cancel",
         "session.updated",
+        "scheduled.result",
     ):
         assert event_name in GATEWAY_EVENTS
 

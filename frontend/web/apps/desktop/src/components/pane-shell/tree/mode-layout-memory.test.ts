@@ -5,8 +5,6 @@ import type { LayoutNode } from './model'
 
 beforeEach(() => {
   window.localStorage.clear()
-  // Pins the classic shell, whose layout keeps the keys asserted here.
-  window.localStorage.setItem('hermes.desktop.agentShell.v1', 'false')
   vi.resetModules()
 })
 
@@ -91,15 +89,16 @@ it('restores independently customized modes through real pane bindings and reloa
       tree.setTreeGroupMinimized(model.findGroupOfPane(tree.$layoutTree.get()!, 'terminal')!.id, true)
       layout.setSidebarOpen(false)
       const advanced = app.snapshot()
-      const saved = window.localStorage.getItem('hermes.desktop.layoutTree.v2')
+      const saved = window.localStorage.getItem('hermes.desktop.layoutTree.v2.portal')
 
+      expect(saved).not.toBeNull()
       mode.setInterfaceMode('simple')
       app.apply(simpleId)
       panes.setPaneWidthOverride('chat-sidebar', 225)
       tree.setStripTabHidden('bots', false)
       layout.setSidebarOpen(true)
       const simple = app.snapshot()
-      expect(window.localStorage.getItem('hermes.desktop.layoutTree.v2')).toBe(saved)
+      expect(window.localStorage.getItem('hermes.desktop.layoutTree.v2.portal')).toBe(saved)
 
       terminal.$terminalInjection.set('pending fixture command')
       layout.$rightRailActiveTabId.set('file:fixture.txt')
@@ -151,7 +150,7 @@ it('restores independently customized modes through real pane bindings and reloa
 })
 
 it.each(['advanced', 'simple'] as const)(
-  'keeps legacy %s data and never re-inherits it after migration',
+  'restores saved %s data without inheriting or overwriting retired layout keys',
   async initialMode => {
     const { group, split, normalize } = await import('./model')
 
@@ -163,10 +162,23 @@ it.each(['advanced', 'simple'] as const)(
 
     const legacyPanes = { 'chat-sidebar': { open: false, widthOverride: 301 }, 'file-browser': { open: true } }
     const raw = JSON.stringify(legacyTree)
-    window.localStorage.setItem('hermes.desktop.layoutTree.v2', raw)
-    window.localStorage.setItem('hermes.desktop.paneStates.v1', JSON.stringify(legacyPanes))
-    window.localStorage.setItem('hermes.desktop.layoutPreset.active', 'custom')
-    window.localStorage.setItem('hermes.desktop.hiddenStripTabs.v1', '["bots"]')
+    const stored = {
+      'hermes.desktop.layoutTree.v2': raw,
+      'hermes.desktop.paneStates.v1': JSON.stringify(legacyPanes),
+      'hermes.desktop.layoutPreset.active': 'custom',
+      'hermes.desktop.hiddenStripTabs.v1': '["bots"]'
+    }
+    const retired = {
+      'hermes.desktop.layoutTree.v2': JSON.stringify(group(['workspace'])),
+      'hermes.desktop.paneStates.v1': JSON.stringify({ 'chat-sidebar': { open: true, widthOverride: 424 } }),
+      'hermes.desktop.layoutPreset.active': 'default',
+      'hermes.desktop.hiddenStripTabs.v1': '["terminal"]'
+    }
+    for (const [key, value] of Object.entries(retired)) window.localStorage.setItem(key, value)
+    for (const [key, value] of Object.entries(stored)) {
+      window.localStorage.setItem(key + '.portal', value)
+      window.localStorage.setItem(key + '.portal.simple', value)
+    }
 
     if (initialMode === 'simple') {
       window.localStorage.setItem('hermes.desktop.interfaceMode.v1', 'simple')
@@ -195,42 +207,47 @@ it.each(['advanced', 'simple'] as const)(
     reloaded.mode.setInterfaceMode('advanced')
     expect(reloaded.panes.$paneStates.get()).toEqual(legacyPanes)
     const restoredTree = reloaded.tree.$layoutTree.get()
+    for (const [key, value] of Object.entries(retired)) {
+      expect(window.localStorage.getItem(key)).toBe(value)
+    }
     const expectedTree = normalize(legacyTree)
     assert(restoredTree && expectedTree)
     expect(reloaded.model.allPaneIds(restoredTree)).toEqual(reloaded.model.allPaneIds(expectedTree))
   }
 )
 
-it('keeps the redesign developer panel out of the classic layout across runtime toggles and reloads', async () => {
+it('keeps the advanced developer panel out of the simple layout across runtime toggles and reloads', async () => {
   const app = await boot()
   const { model, tree, snapshot } = app
-  const shell = await import('@/store/shell-variant')
+  app.mode.setInterfaceMode('simple')
   const { prepareDeveloperToolPanel } = await import('@/app/redesign/developer-tool-panel')
-  const classic = snapshot()
-  const classicStored = { ...window.localStorage }
+  app.apply('sidebar-right')
+  const simple = snapshot()
+  const simpleStored = { ...window.localStorage }
+  expect(simpleStored['hermes.desktop.layoutTree.v2.portal.simple']).toBeTruthy()
 
-  shell.setPortalPreferred(true)
+  app.mode.setInterfaceMode('advanced')
   prepareDeveloperToolPanel('terminal')
   const panel = model.findGroupOfPane(tree.$layoutTree.get()!, 'terminal')!
   expect(panel.panes).toEqual(['files', 'review', 'terminal'])
   expect(tree.$activePresetId.get()).toBe('custom')
-  const portal = snapshot()
+  const advanced = snapshot()
 
-  shell.setPortalPreferred(false)
-  expect(snapshot()).toEqual(classic)
+  app.mode.setInterfaceMode('simple')
+  expect(snapshot()).toEqual(simple)
 
-  for (const key of Object.keys(classicStored).filter(key => key.startsWith('hermes.desktop.layout'))) {
-    expect(window.localStorage.getItem(key)).toBe(classicStored[key])
+  for (const key of Object.keys(simpleStored).filter(key => key.endsWith('.portal.simple'))) {
+    expect(window.localStorage.getItem(key)).toBe(simpleStored[key])
   }
 
-  shell.setPortalPreferred(true)
-  expect(snapshot()).toEqual(portal)
+  app.mode.setInterfaceMode('advanced')
+  expect(snapshot()).toEqual(advanced)
 
   vi.resetModules()
   const reloaded = await boot()
   // Terminal visibility is session state (it boots collapsed); the arrangement is what persists.
   expect(reloaded.model.findGroupOfPane(reloaded.tree.$layoutTree.get()!, 'terminal')!.panes).toEqual(panel.panes)
-  expect(reloaded.snapshot()).toMatchObject({ placed: portal.placed, preset: 'custom' })
-  ;(await import('@/store/shell-variant')).setPortalPreferred(false)
-  expect(reloaded.snapshot()).toEqual(classic)
+  expect(reloaded.snapshot()).toMatchObject({ placed: advanced.placed, preset: 'custom' })
+  reloaded.mode.setInterfaceMode('simple')
+  expect(reloaded.snapshot()).toEqual(simple)
 })

@@ -15,6 +15,7 @@ import type { HermesGateway } from '@/hermes'
 import { useI18n } from '@/i18n'
 import { modelOptionsQueryKey, requestModelOptions } from '@/lib/model-options'
 import { currentPickerSelection } from '@/lib/model-status-label'
+import { usesLocalWorkbench } from '@/lib/workbench-backend'
 import { $daybreakByProfile, daybreakKey, setDaybreak, syncDaybreak } from '@/store/daybreak'
 import {
   $modelPresets,
@@ -242,6 +243,7 @@ export function useModelMenuController({
   }
 
   const controller: ModelMenuController = {
+    allowSpeed: !usesLocalWorkbench(ownerConnectionId),
     // Selecting a model row restores that model's remembered preset onto the
     // session (effort/fast). applyModelPreset owns the batched gateway write.
     applyPreset: (preset, row, pickToken) => {
@@ -258,7 +260,7 @@ export function useModelMenuController({
 
       const surfaceRoute = resolvedSurfaceRoute(row)
 
-      if (!matchesSurface(surfaceRoute)) {
+      if (!matchesSurface(surfaceRoute) || usesLocalWorkbench(ownerConnectionId)) {
         return
       }
 

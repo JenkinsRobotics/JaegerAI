@@ -149,7 +149,7 @@ def test_reflector_crystallizes_recovered_workflow_and_self_patches_auto_skill(t
     assert "Refined Run" in stored_skills[out1.skill_captured]
 
     # 3. Hand-authored user skill (without auto-captured/autodream tag) is NEVER overwritten
-    stored_skills["auto-manual-workflow"] = "---\nname: auto-manual-workflow\ndescription: Hand written\n---\n# Manual\n"
+    stored_skills["auto-read-file-edit-file-shell"] = "---\nname: auto-read-file-edit-file-shell\ndescription: Hand written\n---\n# Manual\n"
     out3 = ref.reflect_sync(
         prompt="Manual workflow",
         result={
@@ -163,7 +163,7 @@ def test_reflector_crystallizes_recovered_workflow_and_self_patches_auto_skill(t
         },
     )
     assert out3.skill_captured == ""
-    assert "# Manual" in stored_skills["auto-manual-workflow"]
+    assert "# Manual" in stored_skills["auto-read-file-edit-file-shell"]
 
     # 4. AutoDream drafts procedural workflow skill proposals from repeated learned_knowledge wins
     dream = AutoDreamEngine(tmp_path, learning_store=learning, skill_saver=lambda n, m: stored_skills.__setitem__(n, m))

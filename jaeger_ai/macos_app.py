@@ -23,8 +23,12 @@ def build_app(gateway_url: str, cache: Path) -> Path:
     plist = plistlib.loads((source / "Info.plist").read_bytes())
     plist["JaegerGatewayURL"] = gateway_url
     info = plistlib.dumps(plist)
-    main = source / "main.swift"
-    revision = hashlib.sha256(info + main.read_bytes()).hexdigest()[:16]
+    sources = sorted(source.glob("*.swift"))
+    digest = hashlib.sha256(info)
+    for file in sources:
+        digest.update(file.name.encode())
+        digest.update(hashlib.sha256(file.read_bytes()).digest())
+    revision = digest.hexdigest()[:16]
     destination = cache / revision
     app = destination / "JaegerAI.app"
     if (app / "Contents" / "MacOS" / "JaegerAI").is_file():
@@ -36,7 +40,7 @@ def build_app(gateway_url: str, cache: Path) -> Path:
         executable = staged / "Contents" / "MacOS" / "JaegerAI"
         executable.parent.mkdir(parents=True)
         (staged / "Contents" / "Info.plist").write_bytes(info)
-        subprocess.run(["xcrun", "swiftc", "-O", str(main), "-o", str(executable)], check=True)
+        subprocess.run(["xcrun", "swiftc", "-O", *map(str, sources), "-o", str(executable)], check=True)
         subprocess.run(["codesign", "--sign", "-", str(staged)], check=True)
         destination.mkdir(exist_ok=True)
         try:
@@ -56,7 +60,7 @@ def launch(gateway_url: str) -> int:
             bun_dir = Path.home() / ".bun" / "bin"
             bun = shutil.which("bun") or bun_dir / "bun"
             if not Path(bun).is_file():
-                raise ValueError("Install Bun with ./jaeger setup --profile full to build the WebUI.")
+                raise ValueError("Install Bun from https://bun.sh, add it to PATH and retry ./jaeger app.")
             subprocess.run(
                 [sys.executable, str(ROOT / "scripts" / "build-webui.py")],
                 env={**os.environ, "PATH": f"{Path(bun).parent}:{os.environ.get('PATH', '')}"},

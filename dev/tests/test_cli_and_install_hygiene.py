@@ -277,7 +277,13 @@ def test_stack_up_down_restart_and_app_dispatch(
     assert down_reply["services"][0]["ready"] is False
     assert "bootout" in ops
 
-    assert cli.main(["app"]) == 2
+    from jaeger_ai import macos_app
+
+    launched = []
+    monkeypatch.setattr(macos_app, "launch", lambda url: launched.append(url) or 0)
+    assert cli.main(["app"]) == 0
+    assert launched == [cli._gateway_url()]
+    assert cli.main(["chat"]) == 2
     assert "UI-Playground" in capsys.readouterr().err
 
 

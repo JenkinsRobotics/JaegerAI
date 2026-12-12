@@ -1057,7 +1057,7 @@ describe('buffered writes', () => {
   })
 })
 
-it('records explicit shell transitions once without an opt-in offer', async () => {
+it('does not report discarded shell preferences as real layout changes', async () => {
   const { calls, request } = requester()
   await setMetricsGate(captureDesktopMetricsGate, 'on')
   bindDesktopMetrics(request)
@@ -1069,18 +1069,11 @@ it('records explicit shell transitions once without an opt-in offer', async () =
   vi.setSystemTime(DAY2)
   tickDesktopMetrics()
   await flush()
-  const report = calls.find(([method]) => method === 'shared_metrics.desktop_daily')?.[1]
-  expect(report?.actions).toEqual(
-    expect.arrayContaining([
-
-      { action: 'sidebar.simplified.disable', count: 1, via: 'click' },
-      { action: 'sidebar.simplified.enable_settings', count: 1, via: 'click' }
-    ])
-  )
-  expect(
-    calls.filter(
-      ([method, params]) => method === 'shared_metrics.desktop_dislike' && params.signal === 'feature_disabled'
-    )
-  ).toEqual([['shared_metrics.desktop_dislike', { signal: 'feature_disabled', target: 'simplified_sidebar' }]])
+  for (const [method, params] of calls) {
+    if (method === 'shared_metrics.desktop_daily') {
+      expect(params.actions || []).not.toContainEqual(expect.objectContaining({ action: expect.stringMatching(/^sidebar\.simplified\./) }))
+    }
+    if (method === 'shared_metrics.desktop_dislike') expect(params.target).not.toBe('simplified_sidebar')
+  }
   $shellChoice.set(null)
 })

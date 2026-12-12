@@ -22,12 +22,14 @@ import { stubThreadEnvironment } from '../test-utils'
 
 import { formatTimelineRange, formatTimelineTimestamp } from './timestamp'
 
+import { TranscriptWindowProvider } from './transcript-window'
 import { Thread } from '.'
 
 const requestFreshSession = vi.hoisted(() => vi.fn())
 const startManualProviderOAuth = vi.hoisted(() => vi.fn())
 const requestModelMenuToggle = vi.hoisted(() => vi.fn<() => boolean>(() => true))
 const requestComposerSubmit = vi.hoisted(() => vi.fn<(text: string, options?: unknown) => boolean>(() => true))
+const insertDraft = vi.hoisted(() => vi.fn(async (_text: string, _options: unknown) => true))
 const requestComposerInsert = vi.hoisted(() => vi.fn())
 const openExternalLink = vi.hoisted(() => vi.fn())
 
@@ -38,6 +40,7 @@ vi.mock('@/lib/external-link', async importOriginal => ({
 
 vi.mock('@/app/chat/composer/focus', async importOriginal => ({
   ...(await importOriginal<Record<string, unknown>>()),
+  requestComposerInsertAcked: insertDraft,
   requestComposerInsert: (text: string, options?: unknown) => requestComposerInsert(text, options),
   requestComposerSubmit: (text: string, options?: unknown) => requestComposerSubmit(text, options),
   requestModelMenuToggle: () => requestModelMenuToggle()
@@ -930,5 +933,45 @@ describe('message timeline timestamps', () => {
     )
 
     expect(stamps.filter(stamp => stamp === formatTimelineRange(startedAt, completedAt))).toHaveLength(1)
+  })
+})
+
+describe('local transcript preserves committed turns', () => {
+  const local = { canRewrite: false, olderAvailable: false, expandWindow: () => {} }
+
+  it('offers editable text and interrupted retry as drafts without sending or altering a turn', async () => {
+    const base = assistantMessage()
+    const stopped = { ...base, metadata: { ...base.metadata, custom: { interrupted: true } } } as ThreadMessage
+    const reload = vi.fn(async () => {})
+    const branch = vi.fn()
+    const restore = vi.fn()
+    insertDraft.mockClear()
+    requestComposerSubmit.mockClear()
+    render(
+      <ComposerScopeProvider value={{ ...MAIN_COMPOSER_SCOPE, target: 'tile:here' }}>
+        <TranscriptWindowProvider value={local}>
+          <Harness assistant={stopped} onBranchInNewChat={branch} onRestoreToMessage={restore} onReload={reload} />
+        </TranscriptWindowProvider>
+      </ComposerScopeProvider>
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit a copy' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry as draft' }))
+    expect(insertDraft).toHaveBeenCalledTimes(2)
+    expect(insertDraft).toHaveBeenCalledWith('question one', { mode: 'block', target: 'tile:here' })
+    expect(screen.getByText('done')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Refresh|Branch in new chat|Edit message|Restore checkpoint/i })).toBeNull()
+    expect(screen.getAllByRole('button', { name: /copy/i }).length).toBeGreaterThan(1)
+    for (const callback of [reload, branch, restore, requestComposerSubmit]) expect(callback).not.toHaveBeenCalled()
+  })
+
+  it('keeps Stop on the local live prompt', async () => {
+    const cancel = vi.fn()
+    render(
+      <TranscriptWindowProvider value={local}>
+        <Harness isRunning onCancel={cancel} />
+      </TranscriptWindowProvider>
+    )
+    fireEvent.click(await screen.findByRole('button', { name: /stop/i }))
+    expect(cancel).toHaveBeenCalledOnce()
   })
 })

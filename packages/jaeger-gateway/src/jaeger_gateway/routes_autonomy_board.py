@@ -3,13 +3,22 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Callable
+from collections.abc import Callable
+from functools import wraps
+from typing import Any
 
 from aiohttp import web
 
 from . import work_review
 from .extensions import ExtensionRegistry
-from .routes_helpers import governor_estop_active, is_owner_actor, optional_json_body, owner_local_only, strict_json_object
+from .routes_helpers import (
+    governor_estop_active,
+    has_owner_access,
+    optional_json_body,
+    owner_local_only,
+    strict_json_object,
+    valid_execution_choice,
+)
 
 
 def register_autonomy_board_routes(
@@ -39,6 +48,15 @@ def register_autonomy_board_routes(
 ) -> None:
     """Register `/v1/autonomy/*`, `/v1/board*`, `/v1/reminders*`, `/v1/work/*`, `/v1/agents/messages*`, and `/v1/cognition/*`."""
 
+    def owner_required(handler):
+        @wraps(handler)
+        async def checked(request: web.Request) -> web.Response:
+            if not has_owner_access(request):
+                return web.json_response({"ok": False, "error": "Owner access required."}, status=403)
+            return await handler(request)
+
+        return checked
+
     async def check_board() -> web.Response | None:
         if kanban_board_provider is None:
             return web.json_response({"error": "Work Board is unavailable."}, status=501)
@@ -52,11 +70,13 @@ def register_autonomy_board_routes(
             "kanban", lambda: getattr(kanban_board_provider(), method)(*args, **kwargs), read_only=read_only,
         )
 
-    async def get_board(_request: web.Request) -> web.Response:
+    @owner_required
+    async def get_board(request: web.Request) -> web.Response:
         if (blocked := await check_board()) is not None:
             return blocked
         return web.json_response(await perform_board_action("summary", read_only=True))
 
+    @owner_required
     async def create_board_card(request: web.Request) -> web.Response:
         if (blocked := await check_board()) is not None:
             return blocked
@@ -73,6 +93,7 @@ def register_autonomy_board_routes(
         except ValueError as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
+    @owner_required
     async def move_board_card(request: web.Request) -> web.Response:
         if (blocked := await check_board()) is not None:
             return blocked
@@ -89,6 +110,7 @@ def register_autonomy_board_routes(
         except ValueError as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
+    @owner_required
     async def delete_board_card(request: web.Request) -> web.Response:
         if (blocked := await check_board()) is not None:
             return blocked
@@ -96,12 +118,14 @@ def register_autonomy_board_routes(
         ok = await perform_board_action("delete_card", cid)
         return web.json_response({"ok": ok, "deleted": cid}, status=200 if ok else 404)
 
+    @owner_required
     async def list_reminders_route(request: web.Request) -> web.Response:
         if reminder_store is None:
             return web.json_response({"ok": True, "reminders": [], "count": 0})
         rows = [r.to_dict() for r in reminder_store.list_reminders(status=request.query.get("status", "pending") or None)]
         return web.json_response({"ok": True, "reminders": rows, "count": len(rows)})
 
+    @owner_required
     async def create_reminder_route(request: web.Request) -> web.Response:
         if reminder_store is None:
             return web.json_response({"ok": False, "error": "reminders unavailable"}, status=501)
@@ -116,6 +140,7 @@ def register_autonomy_board_routes(
         except ValueError as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
+    @owner_required
     async def cancel_reminder_route(request: web.Request) -> web.Response:
         if reminder_store is None:
             return web.json_response({"ok": False, "error": "reminders unavailable"}, status=501)
@@ -150,6 +175,7 @@ def register_autonomy_board_routes(
         result = await asyncio.to_thread(work_reminders_reader, args)
         return web.json_response(result, status=200 if result.get("ok") else 503, headers={"Cache-Control": "no-store"})
 
+    @owner_required
     async def get_agent_messages(request: web.Request) -> web.Response:
         if agent_bus_handler is None:
             return web.json_response({"ok": False, "error": "Agent bus unavailable."}, status=501)
@@ -166,6 +192,7 @@ def register_autonomy_board_routes(
         except Exception as exc:  # noqa: BLE001
             return web.json_response({"ok": False, "error": str(exc)}, status=500)
 
+    @owner_required
     async def post_agent_message(request: web.Request) -> web.Response:
         if agent_bus_handler is None:
             return web.json_response({"ok": False, "error": "Agent bus unavailable."}, status=501)
@@ -177,6 +204,7 @@ def register_autonomy_board_routes(
         except Exception as exc:  # noqa: BLE001
             return web.json_response({"ok": False, "error": str(exc)}, status=500)
 
+    @owner_required
     async def post_agent_message_ack(request: web.Request) -> web.Response:
         if agent_bus_handler is None:
             return web.json_response({"ok": False, "error": "Agent bus unavailable."}, status=501)
@@ -190,7 +218,8 @@ def register_autonomy_board_routes(
         except Exception as exc:  # noqa: BLE001
             return web.json_response({"ok": False, "error": str(exc)}, status=500)
 
-    async def get_agent_restart_status(_request: web.Request) -> web.Response:
+    @owner_required
+    async def get_agent_restart_status(request: web.Request) -> web.Response:
         if agent_bus_handler is None:
             return web.json_response({"ok": False, "error": "Agent bus unavailable."}, status=501)
         try:
@@ -199,7 +228,7 @@ def register_autonomy_board_routes(
             return web.json_response({"ok": False, "error": str(exc)}, status=500)
 
     async def post_agent_restart_request(request: web.Request) -> web.Response:
-        if not is_owner_actor(request):
+        if not has_owner_access(request):
             return web.json_response({"ok": False, "error": "Restart coordination requires owner access."}, status=403)
         if agent_bus_handler is None:
             return web.json_response({"ok": False, "error": "Agent bus unavailable."}, status=501)
@@ -208,12 +237,14 @@ def register_autonomy_board_routes(
         except Exception as exc:  # noqa: BLE001
             return web.json_response({"ok": False, "error": str(exc)}, status=500)
 
-    async def get_cognition_briefing(_request: web.Request) -> web.Response:
+    @owner_required
+    async def get_cognition_briefing(request: web.Request) -> web.Response:
         if briefing_provider is None:
             return web.json_response({"ok": True, "summary": "", "recent_actions": [], "active_goals": []})
         return web.json_response({"ok": True, **(await asyncio.to_thread(briefing_provider))})
 
-    async def get_cognition_predictions(_request: web.Request) -> web.Response:
+    @owner_required
+    async def get_cognition_predictions(request: web.Request) -> web.Response:
         if cognition_predictions_getter is None:
             return web.json_response({"ok": True, "predictions": []})
         try:
@@ -221,17 +252,20 @@ def register_autonomy_board_routes(
         except Exception as exc:  # noqa: BLE001
             return web.json_response({"ok": False, "error": str(exc)}, status=500)
 
-    async def get_autodream_status(_request: web.Request) -> web.Response:
+    @owner_required
+    async def get_autodream_status(request: web.Request) -> web.Response:
         if autodream_handler is None:
             return web.json_response({"ok": False, "error": "autodream unavailable"}, status=501)
         return web.json_response(await asyncio.to_thread(autodream_handler, "status", {}))
 
-    async def post_autodream_run(_request: web.Request) -> web.Response:
+    @owner_required
+    async def post_autodream_run(request: web.Request) -> web.Response:
         if autodream_handler is None:
             return web.json_response({"ok": False, "error": "autodream unavailable"}, status=501)
         res = await asyncio.to_thread(autodream_handler, "run", {})
         return web.json_response(res, status=200 if res.get("ok") else 409)
 
+    @owner_required
     async def post_autodream_proposal_decision(request: web.Request) -> web.Response:
         if autodream_handler is None:
             return web.json_response({"ok": False, "error": "autodream unavailable"}, status=501)
@@ -241,7 +275,8 @@ def register_autonomy_board_routes(
         res = await asyncio.to_thread(autodream_handler, decision, {"proposal_id": request.match_info["proposal_id"]})
         return web.json_response(res, status=200 if res.get("ok") else 404)
 
-    async def get_cognition_state(_request: web.Request) -> web.Response:
+    @owner_required
+    async def get_cognition_state(request: web.Request) -> web.Response:
         if cognition_loop is None:
             return web.json_response({"ok": True, "cognition": {}, "world": {}})
         return web.json_response({
@@ -252,6 +287,7 @@ def register_autonomy_board_routes(
             "perceptions": [p.to_dict() for p in (world_model.recent_perceptions(limit=12) if world_model else [])],
         })
 
+    @owner_required
     async def get_cognition_actions(request: web.Request) -> web.Response:
         if initiative_engine is None:
             return web.json_response({"ok": True, "actions": [], "status": {}})
@@ -259,24 +295,31 @@ def register_autonomy_board_routes(
         return web.json_response({"ok": True, "status": initiative_engine.status(), "actions": initiative_engine.list_actions(limit=limit)})
 
     async def post_cognition_autonomy(request: web.Request) -> web.Response:
-        if not is_owner_actor(request):
+        if not has_owner_access(request):
             return web.json_response({"ok": False, "error": "Autonomy control requires owner access."}, status=403)
         if initiative_engine is None:
             return web.json_response({"ok": False, "error": "initiative engine unavailable"}, status=501)
         body = await strict_json_object(request)
         if isinstance(body, web.Response):
             return body
-        if ("elevated" in body or "autonomy_mode" in body) and not owner_local_only(request):
-            return web.json_response({"ok": False, "error": "Execution mode toggle is owner-local only."}, status=403)
+        elevated_res: dict[str, Any] | None = None
+        if "elevated" in body or "autonomy_mode" in body:
+            if not owner_local_only(request):
+                return web.json_response({"ok": False, "error": "Execution mode toggle is owner-local only."}, status=403)
+            if not valid_execution_choice(body):
+                return web.json_response({"ok": False, "error": "Specify one autonomy_mode or a boolean elevated."}, status=400)
+            if "autonomy_mode" in body and execution_mode_setter is not None:
+                elevated_res = execution_mode_setter(mode=body["autonomy_mode"])
+            elif "elevated" in body and elevated_toggler is not None:
+                elevated_res = elevated_toggler(body["elevated"])
+            if elevated_res is None:
+                return web.json_response({"ok": False, "error": "execution mode unavailable"}, status=501)
+            if not elevated_res.get("ok", True):
+                return web.json_response(elevated_res, status=400)
         keys = ("enabled", "cooldown_s", "max_actions_per_hour", "active_start_hour", "active_end_hour", "auto_goal_mode", "auto_goal_cooldown_s", "max_active_goals", "maintenance_interval_s")
         kwargs = {k: body[k] for k in keys if k in body}
         if kwargs:
             initiative_engine.update_config(**kwargs)
-        elevated_res: dict[str, Any] | None = None
-        if "autonomy_mode" in body and execution_mode_setter is not None:
-            elevated_res = execution_mode_setter(mode=str(body["autonomy_mode"]))
-        elif "elevated" in body and elevated_toggler is not None:
-            elevated_res = elevated_toggler(bool(body["elevated"]))
         triggered: dict[str, Any] | None = None
         if body.get("trigger_now"):
             if governor_estop_active(governor):
@@ -293,6 +336,7 @@ def register_autonomy_board_routes(
             **({"triggered": triggered} if triggered is not None else {}),
         })
 
+    @owner_required
     async def post_perception(request: web.Request) -> web.Response:
         if cognition_loop is None:
             return web.json_response({"ok": False, "error": "cognition loop unavailable"}, status=501)
@@ -303,7 +347,8 @@ def register_autonomy_board_routes(
         )
         return web.json_response({"ok": True, "perception": ev.to_dict()}, status=201)
 
-    async def get_cognition_awareness(_request: web.Request) -> web.Response:
+    @owner_required
+    async def get_cognition_awareness(request: web.Request) -> web.Response:
         if awareness_provider is not None:
             return web.json_response({"ok": True, **awareness_provider()})
         return web.json_response({
@@ -312,18 +357,20 @@ def register_autonomy_board_routes(
             "world_perceptions": [], "global_event_seq": global_bus.latest_seq() if global_bus is not None else 0,
         })
 
-    async def autonomy_digest(_request: web.Request) -> web.Response:
+    @owner_required
+    async def autonomy_digest(request: web.Request) -> web.Response:
         if decision_digest_getter is None:
             return web.json_response({"ok": False, "error": "decision digest unavailable"}, status=501)
         return web.json_response(await asyncio.to_thread(decision_digest_getter))
 
-    async def autonomy_grants_get(_request: web.Request) -> web.Response:
+    @owner_required
+    async def autonomy_grants_get(request: web.Request) -> web.Response:
         if autonomy_grants_handler is None:
             return web.json_response({"ok": False, "error": "standing grants unavailable"}, status=501)
         return web.json_response(await asyncio.to_thread(autonomy_grants_handler, "list", {}))
 
     async def autonomy_grants_post(request: web.Request) -> web.Response:
-        if not is_owner_actor(request):
+        if not has_owner_access(request):
             return web.json_response({"ok": False, "error": "Standing grants require owner access."}, status=403)
         if autonomy_grants_handler is None:
             return web.json_response({"ok": False, "error": "standing grants unavailable"}, status=501)
@@ -336,13 +383,16 @@ def register_autonomy_board_routes(
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
         return web.json_response(res, status=200 if res.get("ok") else 400)
 
-    async def autonomy_subagents_get(_request: web.Request) -> web.Response:
+    @owner_required
+    async def autonomy_subagents_get(request: web.Request) -> web.Response:
         if autonomy_subagents_handler is None:
             return web.json_response({"ok": False, "error": "subagents unavailable"}, status=501)
-        return web.json_response(await asyncio.to_thread(autonomy_subagents_handler, "list", {}))
+        action = "workbench" if request.query.get("view") == "workbench" else "list"
+        data = await asyncio.to_thread(autonomy_subagents_handler, action, {})
+        return web.json_response(data, headers={"Cache-Control": "no-store"})
 
     async def autonomy_dispatch_post(request: web.Request) -> web.Response:
-        if not is_owner_actor(request):
+        if not has_owner_access(request):
             return web.json_response({"ok": False, "error": "Autonomous dispatch requires owner access."}, status=403)
         if autonomy_subagents_handler is None:
             return web.json_response({"ok": False, "error": "subagents unavailable"}, status=501)
@@ -356,7 +406,7 @@ def register_autonomy_board_routes(
         return web.json_response(res, status=200 if res.get("ok") else 400)
 
     async def autonomy_subagent_message_post(request: web.Request) -> web.Response:
-        if not is_owner_actor(request):
+        if not has_owner_access(request):
             return web.json_response({"ok": False, "error": "Subagent steering requires owner access."}, status=403)
         if autonomy_subagents_handler is None:
             return web.json_response({"ok": False, "error": "subagents unavailable"}, status=501)
@@ -364,12 +414,16 @@ def register_autonomy_board_routes(
         if isinstance(body, web.Response):
             return body
         try:
-            res = await asyncio.to_thread(autonomy_subagents_handler, "message", {**body, "agent_id": request.match_info["agent_id"]})
+            action = "control" if {"started_at", "control_revision"}.intersection(body) else "message"
+            res = await asyncio.to_thread(autonomy_subagents_handler, action, {**body, "agent_id": request.match_info["agent_id"]})
+            if action == "control" and not res.get("ok"):
+                return web.json_response(res, status=409)
         except (ValueError, KeyError, RuntimeError, PermissionError) as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
         return web.json_response(res, status=200 if res.get("ok") else 400)
 
-    async def autonomy_board_get(_request: web.Request) -> web.Response:
+    @owner_required
+    async def autonomy_board_get(request: web.Request) -> web.Response:
         if autonomy_subagents_handler is None:
             return web.json_response({"ok": False, "error": "task board unavailable"}, status=501)
         return web.json_response(await asyncio.to_thread(autonomy_subagents_handler, "board_list", {}))
@@ -389,7 +443,7 @@ def register_autonomy_board_routes(
         return web.json_response(result, status=200 if result.get("ok") else int(result.get("status") or 400))
 
     async def autonomy_board_add_post(request: web.Request) -> web.Response:
-        if not is_owner_actor(request):
+        if not has_owner_access(request):
             return web.json_response({"ok": False, "error": "Task board writes require owner access."}, status=403)
         if autonomy_subagents_handler is None:
             return web.json_response({"ok": False, "error": "task board unavailable"}, status=501)
@@ -400,7 +454,7 @@ def register_autonomy_board_routes(
         return web.json_response(res, status=201 if res.get("ok") else int(res.get("status") or 400))
 
     async def autonomy_board_move_post(request: web.Request) -> web.Response:
-        if not is_owner_actor(request):
+        if not has_owner_access(request):
             return web.json_response({"ok": False, "error": "Task board updates require owner access."}, status=403)
         if autonomy_subagents_handler is None:
             return web.json_response({"ok": False, "error": "task board unavailable"}, status=501)
@@ -411,7 +465,7 @@ def register_autonomy_board_routes(
         return web.json_response(res, status=200 if res.get("ok") else int(res.get("status") or 400))
 
     async def autonomy_templates(request: web.Request) -> web.Response:
-        if not is_owner_actor(request):
+        if not has_owner_access(request):
             return web.json_response({"ok": False, "error": "Task templates require owner access."}, status=403)
         if autonomy_subagents_handler is None:
             return web.json_response({"ok": False, "error": "task board unavailable"}, status=501)
@@ -425,7 +479,7 @@ def register_autonomy_board_routes(
         return web.json_response(res, status=200 if res.get("ok") else int(res.get("status") or 400))
 
     async def autonomy_workers_post(request: web.Request) -> web.Response:
-        if not is_owner_actor(request):
+        if not has_owner_access(request):
             return web.json_response({"ok": False, "error": "Worker roster edits require owner access."}, status=403)
         if autonomy_subagents_handler is None:
             return web.json_response({"ok": False, "error": "worker roster unavailable"}, status=501)
@@ -436,7 +490,7 @@ def register_autonomy_board_routes(
         return web.json_response(res, status=200 if res.get("ok") else int(res.get("status") or 400))
 
     async def autonomy_assignment_message_post(request: web.Request) -> web.Response:
-        if not is_owner_actor(request):
+        if not has_owner_access(request):
             return web.json_response({"ok": False, "error": "Assignment messaging requires owner access."}, status=403)
         if autonomy_subagents_handler is None:
             return web.json_response({"ok": False, "error": "assignments unavailable"}, status=501)
@@ -447,7 +501,7 @@ def register_autonomy_board_routes(
         return web.json_response(res, status=200 if res.get("ok") else int(res.get("status") or 400))
 
     async def autonomy_undo_post(request: web.Request) -> web.Response:
-        if not is_owner_actor(request):
+        if not has_owner_access(request):
             return web.json_response({"ok": False, "error": "Undo requires owner access."}, status=403)
         if autonomy_subagents_handler is None:
             return web.json_response({"ok": False, "error": "undo unavailable"}, status=501)
@@ -455,7 +509,7 @@ def register_autonomy_board_routes(
         return web.json_response(res, status=200 if res.get("ok") else int(res.get("status") or 400))
 
     async def autonomy_check_back_cancel_post(request: web.Request) -> web.Response:
-        if not is_owner_actor(request):
+        if not has_owner_access(request):
             return web.json_response({"ok": False, "error": "Check-back cancel requires owner access."}, status=403)
         if autonomy_subagents_handler is None:
             return web.json_response({"ok": False, "error": "check-backs unavailable"}, status=501)

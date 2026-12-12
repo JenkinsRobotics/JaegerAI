@@ -586,7 +586,7 @@ describe('Hermes Cloud in Saved connections', () => {
     renderRegistry()
 
     fireEvent.click(await screen.findByText('Add connection'))
-    fireEvent.click(await screen.findByRole('button', { name: 'Hermes Cloud' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Jaeger Cloud' }))
 
     expect(screen.queryByText(/^Extra .* headers$/)).toBeNull()
     expect(screen.queryByRole('button', { name: 'Save connection' })).toBeNull()

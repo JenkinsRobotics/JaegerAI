@@ -11,6 +11,9 @@ import { isTimeoutError } from '@/lib/with-timeout'
  * unreachable-host answer. A refused connection (nothing listening) is not a cold start.
  */
 const COLD_START_MARKERS = [
+  // Existing remote Hermes owners still send their original timeout strings.
+  'Timed out connecting to Hermes backend',
+  'Timed out reconnecting to Hermes backend',
   'Timed out connecting to Jaeger backend',
   'Timed out reconnecting to Jaeger backend',
   'Timed out re-minting the gateway WebSocket URL',

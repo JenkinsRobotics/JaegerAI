@@ -33,36 +33,36 @@ describe('boot copy by host', () => {
   it('drops the Desktop wording in a browser tab (the Webapp)', () => {
     document.documentElement.dataset.jaegerDesktopHost = 'browser'
 
-    expect(bootStepCopy('startingHermesDesktop')).toBe('Starting Hermes…')
+    expect(bootStepCopy('startingHermesDesktop')).toBe('Starting Jaeger…')
     expect(bootStepCopy('startingDesktopConnection')).toBe('Starting connection')
-    expect(bootReadyCopy()).toBe('Hermes is ready')
+    expect(bootReadyCopy()).toBe('Jaeger is ready')
   })
 
   it('drops it before the bridge writes the marker, from the serving globals', () => {
     win.__JAEGER_UI_SURFACE__ = 'webapp'
 
-    expect(bootStepCopy('startingHermesDesktop')).toBe('Starting Hermes…')
-    expect(bootReadyCopy()).toBe('Hermes is ready')
+    expect(bootStepCopy('startingHermesDesktop')).toBe('Starting Jaeger…')
+    expect(bootReadyCopy()).toBe('Jaeger is ready')
   })
 
-  it('keeps the shipped Desktop wording in native Electron', () => {
-    expect(bootStepCopy('startingHermesDesktop')).toBe('Starting Hermes Desktop…')
+  it('uses the native connection wording in native Electron', () => {
+    expect(bootStepCopy('startingHermesDesktop')).toBe('Starting Jaeger…')
     expect(bootStepCopy('startingDesktopConnection')).toBe('Starting desktop connection')
-    expect(bootReadyCopy()).toBe('Hermes Desktop is ready')
+    expect(bootReadyCopy()).toBe('Jaeger is ready')
   })
 
-  it('keeps the Desktop wording under the Electron preload despite a stale Webapp global', () => {
+  it('prefers the native host under the Electron preload despite a stale Webapp global', () => {
     win.jaegerDesktop = {}
     win.__JAEGER_UI_SURFACE__ = 'webapp'
 
-    expect(bootStepCopy('startingHermesDesktop')).toBe('Starting Hermes Desktop…')
-    expect(bootReadyCopy()).toBe('Hermes Desktop is ready')
+    expect(bootStepCopy('startingHermesDesktop')).toBe('Starting Jaeger…')
+    expect(bootReadyCopy()).toBe('Jaeger is ready')
   })
 
   it('follows the host marker written after module import', () => {
-    expect(bootStepCopy('startingHermesDesktop')).toBe('Starting Hermes Desktop…')
+    expect(bootStepCopy('startingHermesDesktop')).toBe('Starting Jaeger…')
     document.documentElement.dataset.jaegerDesktopHost = 'browser'
-    expect(bootStepCopy('startingHermesDesktop')).toBe('Starting Hermes…')
+    expect(bootStepCopy('startingHermesDesktop')).toBe('Starting Jaeger…')
   })
 })
 
@@ -72,8 +72,10 @@ describe('boot.webapp locale coverage', () => {
   it.each(BUNDLED_LOCALES)('%s localizes the Webapp boot copy', locale => {
     const boot = TRANSLATIONS[locale].boot
 
-    expect(boot.webapp.ready).not.toBe(boot.ready)
-    expect(boot.webapp.steps.startingHermes).not.toBe(boot.steps.startingHermesDesktop)
+    expect(boot.webapp.ready).toContain('Jaeger')
+    expect(boot.webapp.ready).not.toMatch(/Hermes|Desktop/i)
+    expect(boot.webapp.steps.startingHermes).toContain('Jaeger')
+    expect(boot.webapp.steps.startingHermes).not.toMatch(/Hermes|Desktop/i)
     expect(boot.webapp.steps.startingConnection).not.toBe(boot.steps.startingDesktopConnection)
   })
 })

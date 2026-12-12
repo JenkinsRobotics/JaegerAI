@@ -51,12 +51,10 @@ export const jaBoot = {
       signOutAndSignIn: 'サインアウトして再サインイン',
       remoteFailureHint:
         '「ゲートウェイ設定」でゲートウェイの URL とサインインを確認するか、ローカルゲートウェイに切り替えてください。',
-      cloudDownTitle: 'Jaeger Cloud エージェントが停止しています',
-      cloudDownDescription:
-        'このゲートウェイが接続している Jaeger 管理のクラウドエージェントがサーバーエラーを返しています。ここから再起動することはできません。ステータスを確認するか、ローカルゲートウェイに切り替えるか、サポートに連絡してください。',
-      cloudDownHint:
-        '下のボタンから Jaeger Cloud（インスタンスの状態と操作）を開くか、Discord でサポートを受けられます。',
-      cloudDownCheckPortal: 'Portal のステータスを確認',
+      cloudDownTitle: 'リモートエージェントを利用できません',
+      cloudDownDescription: 'ゲートウェイからサーバーエラーが報告されました。もう一度試すか、接続状況をプロバイダーにご確認ください。',
+      cloudDownHint: '接続の問題を解決するには、Jaeger のセットアップガイドをご覧ください。',
+      cloudDownCheckPortal: 'セットアップガイドを開く',
       cloudDownDiscord: 'Discord でサポートを受ける',
       hideRecentLogs: '最近のログを非表示',
       showRecentLogs: '最近のログを表示',

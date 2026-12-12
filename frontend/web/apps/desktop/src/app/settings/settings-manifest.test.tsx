@@ -225,13 +225,12 @@ describe('the redesign’s deep-link anchors', () => {
 })
 
 describe('classic compatibility and live shell switching', () => {
-  it('routes the classic redesign toggle to the top of Appearance', () => {
-    $shellChoice.set(false)
-
-    expect(settingDefinition('config:appearance', SETTING_IDS.appearance.simplifiedAgents)?.subpage).toBe('general')
-    expect(settingSearchTargets(TRANSLATIONS.en, false, 'en').map(row => row.id)).toContain(
-      SETTING_IDS.appearance.simplifiedAgents
-    )
+  it('routes reading width to Appearance without offering a retired layout switch', () => {
+    expect(settingDefinition('config:appearance', SETTING_IDS.appearance.readingWidth)?.subpage).toBe('window-layout')
+    expect(settingDefinition('config:appearance', 'appearance.simplified-agents')).toBeUndefined()
+    const targets = settingSearchTargets(TRANSLATIONS.en, true, 'en').map(row => row.id)
+    expect(targets).toContain(SETTING_IDS.appearance.readingWidth)
+    expect(targets).not.toContain('appearance.simplified-agents')
   })
 
   it('keeps "User Message Bubble" and localized classic labels searchable under portal', () => {

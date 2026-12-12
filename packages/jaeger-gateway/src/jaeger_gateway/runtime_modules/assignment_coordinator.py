@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import re
 import time
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
 from jaeger_contracts import SandboxProfile
-from jaeger_orchestration import TurnEvidence
+from jaeger_orchestration import SpecialistBot, TurnEvidence
 
 from ..store import AGENT_SESSION_ID
 from ..visuals import INLINE_VISUALS_PROMPT_GUIDE
@@ -111,6 +112,17 @@ def on_goal_status_changed(rt: Any, goal_id: str | None, status: str) -> dict[st
     return {"cancelled_check_backs": cb_cnt, "cancelled_assignments": len(asg_ids)}
 
 
+def enabled_specialist(rt: Any, bot_id: str) -> SpecialistBot | None:
+    """Persisted IDs must not resolve to another bot through a reused display name."""
+    key = str(bot_id or "").strip().lower()
+    bot = rt.bot_roster.get(key)
+    return bot if bot is not None and bot.bot_id == key and bot.enabled else None
+
+
+class _SpecialistUnavailable(RuntimeError):
+    """The named assignee disappeared before the execution lease was acquired."""
+
+
 def is_specialist_free(rt: Any, bot_id: str) -> bool:
     for a in rt.subagents.list_agents(include_completed=False, limit=24):
         if a.get("status") == "running" and str(a.get("role") or "") == bot_id:
@@ -156,6 +168,18 @@ def run_assignment_worker(rt: Any, assignment_id: str) -> dict[str, Any]:
         return {"ok": False, "error": f"Unknown assignment: {assignment_id}"}
     if rec.status not in ("queued", "resume"):
         return {"ok": False, "error": f"Assignment {assignment_id} is {rec.status}"}
+
+    def unavailable() -> dict[str, Any]:
+        detail = f"Specialist '{rec.assignee}' is unavailable. Restore or enable it before resuming."
+        # Only park this pending assignment. Never stop a worker already in flight.
+        with rt._dispatch_chat_lock:
+            current = rt.assignments.get(assignment_id)
+            if current and current.status in ("queued", "resume"):
+                rt.assignments.change_pause(assignment_id, pause=True, note=detail)
+        return {"ok": False, "assignment_id": assignment_id, "error": detail}
+
+    if enabled_specialist(rt, rec.assignee) is None:
+        return unavailable()
     read_only = rec.mode == "consult"
     child_profile = SandboxProfile(
         workspace=rt.workspace,
@@ -263,7 +287,10 @@ def run_assignment_worker(rt: Any, assignment_id: str) -> dict[str, Any]:
             pass
 
     def register_worker(agent_id: str) -> None:
-        started = rt.assignments.start_execution(assignment_id, agent_id=agent_id)
+        with rt._dispatch_chat_lock:
+            if enabled_specialist(rt, rec.assignee) is None:
+                raise _SpecialistUnavailable(rec.assignee)
+            started = rt.assignments.start_execution(assignment_id, agent_id=agent_id)
         if not started or started.status != "running" or started.agent_id != agent_id:
             raise RuntimeError("Assignment lease is no longer available.")
         rt._subagent_meta[agent_id] = {
@@ -291,20 +318,23 @@ def run_assignment_worker(rt: Any, assignment_id: str) -> dict[str, Any]:
             except Exception:  # noqa: BLE001
                 pass
 
-    agent_id = rt.subagents.spawn(
-        prompt,
-        role=rec.assignee,
-        parent_profile=child_profile,
-        requested_profile=child_profile,
-        depth=max(1, rec.depth),
-        parent_id=AGENT_SESSION_ID,
-        max_steps=8 if read_only else (20 if rec.origin == "check_back" else 30),
-        goal_id=rec.goal_id or rec.assignment_id,
-        title=rec.title,
-        is_autonomous=is_auto_origin,
-        on_start=register_worker,
-        on_complete=_on_complete,
-    )
+    try:
+        agent_id = rt.subagents.spawn(
+            prompt,
+            role=rec.assignee,
+            parent_profile=child_profile,
+            requested_profile=child_profile,
+            depth=max(1, rec.depth),
+            parent_id=AGENT_SESSION_ID,
+            max_steps=8 if read_only else (20 if rec.origin == "check_back" else 30),
+            goal_id=rec.goal_id or rec.assignment_id,
+            title=rec.title,
+            is_autonomous=is_auto_origin,
+            on_start=register_worker,
+            on_complete=_on_complete,
+        )
+    except _SpecialistUnavailable:
+        return unavailable()
     append_agent_session(
         rt,
         "chief",
@@ -331,7 +361,8 @@ def check_back_and_assignments_tick(rt: Any, _ctx: dict[str, Any]) -> dict[str, 
     auto_enabled = bool(rt.initiative.get_config().get("enabled", True))
 
     cb_slots = min(2, max(0, 2 - running_auto), max(0, 3 - running_cnt)) if auto_enabled else 0
-    if cb_slots > 0:
+    # Leave due reminders pending until an enabled specialist can accept them.
+    if cb_slots > 0 and rt.bot_roster.list_bots(enabled_only=True):
         inactive_goals = {
             g.goal_id for g in rt.learning.list_goals(status=None)
             if str(g.status or "").lower() in ("paused", "completed")
@@ -342,6 +373,8 @@ def check_back_and_assignments_tick(rt: Any, _ctx: dict[str, Any]) -> dict[str, 
                 rt.check_backs.acknowledge_handoff(cb.check_id)
                 continue
             bot = rt.bot_roster.pick_best_bot(cb.note)
+            if bot is None:
+                continue  # The roster changed after claiming. Keep the durable handoff.
             attempt_note = (
                 f"\n[Check-back attempt {cb.attempt}/{cb.max_attempts}. "
                 + (
@@ -375,11 +408,12 @@ def check_back_and_assignments_tick(rt: Any, _ctx: dict[str, Any]) -> dict[str, 
             break
         if asg.origin in ("board", "routine", "check_back") and (not auto_enabled or running_auto >= 2):
             continue
-        if is_specialist_free(rt, asg.assignee):
-            if run_assignment_worker(rt, asg.assignment_id).get("ok"):
-                running_cnt += 1
-                if asg.origin in ("board", "routine", "check_back"):
-                    running_auto += 1
+        if not is_specialist_free(rt, asg.assignee):
+            continue
+        if run_assignment_worker(rt, asg.assignment_id).get("ok"):
+            running_cnt += 1
+            if asg.origin in ("board", "routine", "check_back"):
+                running_auto += 1
             fired_any = True
 
     rt.board_dispatcher.poke()
@@ -404,19 +438,27 @@ def coordinate_bots(
     if not clean_msg:
         return {"ok": False, "error": "message is required"}
     if answer_assignment_id:
+        prior = rt.assignments.get(answer_assignment_id)
+        if prior and enabled_specialist(rt, prior.assignee) is None:
+            return {"ok": False, "error": f"Specialist '{prior.assignee}' is unavailable."}
         ans = rt.assignments.answer_question(answer_assignment_id, clean_msg, answered_by="chief")
         if ans.get("ok"):
-            run_assignment_worker(rt, answer_assignment_id)
+            started = run_assignment_worker(rt, answer_assignment_id)
+            if not started.get("ok"):
+                return started
         return ans
 
     targets = [bot_ids] if isinstance(bot_ids, str) else list(bot_ids or [])
     if not targets:
-        targets = [rt.bot_roster.pick_best_bot(clean_msg).bot_id]
+        best = rt.bot_roster.pick_best_bot(clean_msg)
+        if best is None:
+            return {"ok": False, "error": "No enabled specialist. Add or enable an agent before delegating."}
+        targets = [best.bot_id]
 
     dispatched: list[dict[str, Any]] = []
     errors: list[str] = []
     for raw_bot in targets[:4]:
-        bot = rt.bot_roster.get(str(raw_bot))
+        bot = enabled_specialist(rt, str(raw_bot))
         if bot is None:
             avail = ", ".join(b.bot_id for b in rt.bot_roster.list_bots(enabled_only=True))
             errors.append(f"Unknown specialist '{raw_bot}'. Available: {avail}")
@@ -453,6 +495,9 @@ def coordinate_bots(
                 append_bot_dm_message(rt, bot.bot_id, "user", f"Dispatcher: {clean_msg}",
                                       meta={"assignment_id": aid, "mode": "dispatcher"})
             run_res = run_assignment_worker(rt, aid)
+            if not run_res.get("ok"):
+                errors.append(run_res["error"])
+                continue
             dispatched.append({"bot_id": bot.bot_id, "action": "dispatched", **run_res})
         else:
             dispatched.append({"bot_id": bot.bot_id, "action": "deduped", "assignment_id": aid})
@@ -460,7 +505,10 @@ def coordinate_bots(
         "ok": bool(dispatched) and not errors,
         "dispatched": dispatched,
         "errors": errors,
-        "note": "Work assigned (non-blocking). End your turn; results arrive automatically when specialists finish.",
+        "note": (
+            "Work assigned (non-blocking). End your turn; results arrive automatically when specialists finish."
+            if dispatched else "No specialist was dispatched."
+        ),
     }
 
 

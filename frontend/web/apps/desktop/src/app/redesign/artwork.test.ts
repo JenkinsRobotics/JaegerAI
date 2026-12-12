@@ -37,7 +37,9 @@ function launches(mode: ArtworkMode, count: number): Artwork[] {
 
 describe('the launch rotation', () => {
   it('walks every dark artwork in Figma order, then starts over', () => {
-    expect(launches('dark', 11)).toEqual([...ARTWORKS, 'ascend'])
+    expect(launches('dark', 9)).toEqual([
+      'ascend', 'cathedral', 'forest', 'sword', 'throne', 'lattice', 'karborn', 'vanilla', 'ascend'
+    ])
   })
 
   it('alternates the two light artworks', () => {
@@ -58,7 +60,7 @@ describe('the launch rotation', () => {
   })
 
   it('keeps the pick for every window of one launch', () => {
-    const first = artworkForLaunch({ launch: 'old', artwork: 'angel' }, 'now', 'dark')
+    const first = artworkForLaunch({ launch: 'old', artwork: 'forest' }, 'now', 'dark')
 
     expect(first.artwork).toBe('sword')
     expect(artworkForLaunch(first, 'now', 'dark')).toEqual(first)
@@ -67,13 +69,16 @@ describe('the launch rotation', () => {
   it('starts the cycle over from an unreadable record', () => {
     expect(artworkForLaunch({ launch: 'old', artwork: 'retired' }, 'now', 'dark').artwork).toBe('ascend')
     expect(artworkForLaunch('garbage', 'now', 'light').artwork).toBe('ascend')
+    for (const artwork of ['angel', 'wing']) {
+      expect(artworkForLaunch({ launch: 'old', artwork }, 'now', 'dark').artwork).toBe('ascend')
+    }
   })
 
   it('maps a pick onto the other theme by name, else to the next artwork that theme draws', () => {
     expect(artworkForMode('vanilla', 'light')).toBe('vanilla')
     expect(artworkForMode('ascend', 'light')).toBe('ascend')
-    expect(artworkForMode('wing', 'light')).toBe('vanilla')
-    expect(artworkForMode('angel', 'light')).toBe('vanilla')
+    expect(artworkForMode('lattice', 'light')).toBe('vanilla')
+    expect(artworkForMode('forest', 'light')).toBe('vanilla')
     expect(artworkForMode('throne', 'light')).toBe('vanilla')
     expect(artworkForMode('karborn', 'light')).toBe('vanilla')
     expect(artworkForMode('karborn', 'dark')).toBe('karborn')
@@ -117,7 +122,7 @@ describe('installArtworkAttributes', () => {
   })
 
   it('names the launch artwork for both themes before the first paint, and records the launch', () => {
-    localStorage.setItem(ARTWORK_KEY, JSON.stringify({ launch: 'previous-launch', artwork: 'wing' }))
+    localStorage.setItem(ARTWORK_KEY, JSON.stringify({ launch: 'previous-launch', artwork: 'lattice' }))
     dispose = installArtworkAttributes(root)
 
     expect(root.dataset.artworkDark).toBe('karborn')
@@ -168,7 +173,7 @@ describe('installArtworkAttributes', () => {
   })
 
   it('beats the rotation on every later launch, which it leaves where it was', async () => {
-    localStorage.setItem(ARTWORK_KEY, JSON.stringify({ launch: 'previous-launch', artwork: 'wing' }))
+    localStorage.setItem(ARTWORK_KEY, JSON.stringify({ launch: 'previous-launch', artwork: 'lattice' }))
     localStorage.setItem(ARTWORK_CHOICE_KEY, 'ascend')
     vi.resetModules()
     const fresh = await import('./artwork')
@@ -180,7 +185,7 @@ describe('installArtworkAttributes', () => {
     expect(root.dataset.artworkLight).toBe('ascend')
     expect(JSON.parse(localStorage.getItem(ARTWORK_KEY) ?? 'null')).toEqual({
       launch: 'previous-launch',
-      artwork: 'wing'
+      artwork: 'lattice'
     })
     disposeFresh()
     freshShell.set(null)

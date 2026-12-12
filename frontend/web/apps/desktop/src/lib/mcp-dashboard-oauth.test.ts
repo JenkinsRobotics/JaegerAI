@@ -132,7 +132,7 @@ describe('Desktop MCP client callback lifecycle', () => {
     if (outcome === 'cancel') {
       await expect(action).rejects.toBeInstanceOf(McpOAuthCancelled)
     } else {
-      await expect(action).rejects.toThrow('Update the Hermes backend')
+      await expect(action).rejects.toThrow('Update the Jaeger backend')
     }
 
     expect(openExternal).not.toHaveBeenCalled()
@@ -248,7 +248,7 @@ describe('Desktop MCP client callback lifecycle', () => {
     setApiRequestConnection('remote-gateway')
 
     await expect(completeMcpDesktopOAuth({ serverName: 'reports', sleep: async () => {} })).rejects.toThrow(
-      'Update Hermes Desktop to support MCP OAuth callbacks.'
+      'Update Jaeger to support MCP OAuth callbacks.'
     )
 
     document.documentElement.dataset.jaegerDesktopHost = 'browser'

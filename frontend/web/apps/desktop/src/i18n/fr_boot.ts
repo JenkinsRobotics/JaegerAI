@@ -68,12 +68,10 @@ export const frBoot = {
       signOutAndSignIn: 'Se déconnecter et se reconnecter',
       remoteFailureHint:
         "Vérifiez l'URL du gateway et la connexion dans les paramètres du gateway, ou passez au gateway local.",
-      cloudDownTitle: "L'agent Jaeger Cloud est indisponible",
-      cloudDownDescription:
-        "L'agent cloud géré par Jaeger auquel ce gateway se connecte renvoie une erreur serveur. Il ne peut pas être redémarré depuis ici — vérifiez son état, passez au gateway local ou contactez l'assistance.",
-      cloudDownHint:
-        "Les boutons ci-dessous ouvrent le portail Jaeger, pour consulter et contrôler l'instance, ainsi que notre Discord pour obtenir de l'aide.",
-      cloudDownCheckPortal: "Vérifier l'état sur le portail",
+      cloudDownTitle: 'Agent distant indisponible',
+      cloudDownDescription: 'La passerelle a signalé une erreur du serveur. Réessayez ou vérifiez la connexion avec votre fournisseur.',
+      cloudDownHint: 'Consultez le guide de configuration de Jaeger pour résoudre les problèmes de connexion.',
+      cloudDownCheckPortal: 'Ouvrir le guide de configuration',
       cloudDownDiscord: "Obtenir de l'aide sur Discord",
       hideRecentLogs: 'Masquer les journaux récents',
       showRecentLogs: 'Afficher les journaux récents',

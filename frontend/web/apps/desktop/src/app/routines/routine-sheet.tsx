@@ -16,6 +16,7 @@ import {
 import { Textarea } from '@/components/ui/textarea'
 import { type AutomationBlueprint, createCronJob, type CronJob, getAutomationBlueprints, updateCronJob } from '@/hermes'
 import { useI18n } from '@/i18n'
+import { usesLocalWorkbench } from '@/lib/workbench-backend'
 import { firstRunText, nextFirstRun } from '@/lib/routine-first-run'
 import { captureIaRecorder } from '@/store/ia-metrics'
 import { $interfaceMode } from '@/store/interface-mode'
@@ -38,7 +39,8 @@ import { DeliveryField, ScheduleField } from './routine-fields'
 import { routineTitle } from './routine-model'
 import { AdvancedFields, AgentField, type StartFrom, StartFromField, useHasAgentChoice } from './routine-sheet-fields'
 import { ROUTINE_FORM_ID, RoutineSheetFooter } from './routine-sheet-footer'
-import type { RoutineSource } from './routine-source'
+import { normalizeRoutineConnectionId, type RoutineSource } from './routine-source'
+import { LocalRoutineContext } from './local-routine-controls'
 import { RoutineTemplates } from './routine-templates'
 import { useRoutinesCopy } from './routines-copy'
 import { $routineSheet, closeRoutineSheet, refOf, sameRoutine, selectRoutine, type RoutineSheet as SheetState } from './routines-store'
@@ -136,8 +138,9 @@ function RoutineSheetBody({ job, onDelete, sheet, source }: BodyProps) {
   const activeProfile = useStore($activeGatewayProfile)
   const developer = useStore($interfaceMode) === 'advanced'
   const agentChoice = useHasAgentChoice()
-  const [draft, setDraft] = useState(() => initialDraft(sheet, job, activeProfile))
-  const [start, setStart] = useState<null | StartFrom>(null)
+  const local = usesLocalWorkbench(normalizeRoutineConnectionId(source.connectionId))
+  const [draft, setDraft] = useState(() => initialDraft(sheet, job, local ? 'default' : activeProfile))
+  const [start, setStart] = useState<null | StartFrom>(local ? 'blank' : null)
   const [template, setTemplate] = useState<AutomationBlueprint | null>(null)
   const [error, setError] = useState<DraftError | null>(null)
   const [saving, setSaving] = useState(false)
@@ -205,6 +208,15 @@ function RoutineSheetBody({ job, onDelete, sheet, source }: BodyProps) {
     }
   }
 
+  if (local && draft.profile !== 'default') {
+    return (
+      <SheetHeader className="routines-sheet-header">
+        <SheetTitle>{copy.createTitle}</SheetTitle>
+        <SheetDescription>Only the default agent can own local routines. Open Routines to schedule with that agent.</SheetDescription>
+      </SheetHeader>
+    )
+  }
+
   return (
     <>
       <div className="routines-sheet-scroll" data-sheet-scroll="">
@@ -214,9 +226,10 @@ function RoutineSheetBody({ job, onDelete, sheet, source }: BodyProps) {
         </SheetHeader>
         <form className="routines-form" id={ROUTINE_FORM_ID} noValidate onSubmit={submit}>
           {agentChoice && (
-            <AgentField locked={Boolean(job)} onChange={profile => set({ profile })} profile={draft.profile} />
+            <AgentField locked={local || Boolean(job)} onChange={profile => set({ profile })} profile={draft.profile} />
           )}
-          {!job && <StartFromField onChange={pickStart} value={start} />}
+          {local && <LocalRoutineContext />}
+          {!job && !local && <StartFromField onChange={pickStart} value={start} />}
           {choosing && (
             <RoutineTemplates
               failed={templates.isError}
@@ -315,8 +328,12 @@ function RoutineFields({ developer, draft, error, job, set, source }: FieldsProp
         </Field>
       )}
       <ScheduleField invalid={error === 'schedule'} onChange={pick => set({ pick })} pick={draft.pick} />
-      <DeliveryField onChange={deliver => set({ deliver })} profile={draft.profile} source={source} value={draft.deliver} />
-      <AdvancedFields draft={draft} routineId={developer && job ? job.id : undefined} scriptOnly={scriptOnly} set={set} />
+      {!usesLocalWorkbench(normalizeRoutineConnectionId(source.connectionId)) && (
+        <>
+          <DeliveryField onChange={deliver => set({ deliver })} profile={draft.profile} source={source} value={draft.deliver} />
+          <AdvancedFields draft={draft} routineId={developer && job ? job.id : undefined} scriptOnly={scriptOnly} set={set} />
+        </>
+      )}
     </>
   )
 }

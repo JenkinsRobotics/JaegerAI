@@ -44,6 +44,7 @@ function childPath(parent: string, name: string) {
 
 interface PendingSelection {
   defaultPath: string
+  readOnlyRoot?: string
   resolve: (paths: string[]) => void
   title: string
 }
@@ -65,11 +66,13 @@ export function RemoteFolderPicker() {
     setDesktopFsRemotePicker({
       selectPaths: options =>
         new Promise(resolve => {
-          const defaultPath = clean(options?.defaultPath || '/')
+          const readOnlyRoot = options?.readOnlyRoot
+          const candidate = clean(options?.defaultPath || '/')
+          const defaultPath = readOnlyRoot && !candidate.startsWith(readOnlyRoot + '/') ? readOnlyRoot : candidate
           setCurrentPath(defaultPath)
           setNewFolderName(null)
           setNewFolderError(null)
-          setPending({ defaultPath, resolve, title: options?.title || r.remotePickerTitle })
+          setPending({ defaultPath, readOnlyRoot, resolve, title: options?.title || r.remotePickerTitle })
         })
     })
 
@@ -129,8 +132,9 @@ export function RemoteFolderPicker() {
       out.push({ label: part, path: acc })
     }
 
-    return out
-  }, [currentPath])
+    const root = pending?.readOnlyRoot
+    return root ? out.filter(crumb => crumb.path === root || crumb.path.startsWith(root + '/')) : out
+  }, [currentPath, pending])
 
   const cancelNewFolder = () => {
     setNewFolderName(null)
@@ -212,7 +216,11 @@ export function RemoteFolderPicker() {
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto p-2">
-            <FolderRow disabled={currentPath === '/'} name=".." onClick={() => navigate(parentDir(currentPath))} />
+            <FolderRow
+              disabled={currentPath === '/' || currentPath === pending?.readOnlyRoot}
+              name=".."
+              onClick={() => navigate(parentDir(currentPath))}
+            />
             {newFolderName !== null && (
               <div className="px-2 py-1">
                 <div className="flex items-center gap-2">
@@ -273,19 +281,21 @@ export function RemoteFolderPicker() {
         <div className="shrink-0 flex items-center justify-between gap-2 border-t border-border/70 px-4 py-3">
           <div className="min-w-0 truncate text-xs text-muted-foreground">{displayPath(currentPath)}</div>
           <div className="flex shrink-0 items-center gap-2">
-            <Button
-              disabled={newFolderName !== null || Boolean(error)}
-              onClick={() => setNewFolderName('')}
-              size="sm"
-              variant="ghost"
-            >
-              <Codicon name="new-folder" size="0.875rem" />
-              {r.remotePickerNewFolder}
-            </Button>
+            {!pending?.readOnlyRoot && (
+              <Button
+                disabled={newFolderName !== null || Boolean(error)}
+                onClick={() => setNewFolderName('')}
+                size="sm"
+                variant="ghost"
+              >
+                <Codicon name="new-folder" size="0.875rem" />
+                {r.remotePickerNewFolder}
+              </Button>
+            )}
             <Button onClick={() => close()} size="sm" variant="ghost">
               {t.common.cancel}
             </Button>
-            <Button onClick={() => close([currentPath])} size="sm">
+            <Button disabled={loading || Boolean(error)} onClick={() => close([currentPath])} size="sm">
               {r.remotePickerSelect}
             </Button>
           </div>

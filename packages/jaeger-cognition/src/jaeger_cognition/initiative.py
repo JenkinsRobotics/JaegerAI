@@ -20,9 +20,10 @@ import sqlite3
 import threading
 import time
 import uuid
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Mapping
+from typing import Any
 
 __all__ = ["InitiativeEngine", "text_overlap_ratio"]
 
@@ -352,7 +353,9 @@ class InitiativeEngine:
             ).fetchone()
         return float(row["ts"] or 0.0) if row else 0.0
 
-    async def evaluate_tick(self, ctx: dict[str, Any], *, force: bool = False) -> dict[str, Any]:
+    async def evaluate_tick(
+        self, ctx: dict[str, Any], *, force: bool = False, goals_only: bool = False,
+    ) -> dict[str, Any]:
         """CognitiveLifeLoop proactive handler: decide and run at most one safe self-action."""
         now = time.time()
         cfg = self.get_config()
@@ -375,6 +378,7 @@ class InitiativeEngine:
         last_maint = self._last_kind_at("self_maintenance")
         maint_due = (
             not force
+            and not goals_only
             and self._maintenance_executor is not None
             and last_maint > 0.0
             and (now - last_maint) >= maint_interval
@@ -454,6 +458,9 @@ class InitiativeEngine:
                     summary=str(outcome.get("summary") or "Paused stagnant goal and escalated to Work board"),
                     detail=outcome,
                 )
+
+        if goals_only:
+            return {"acted": False, "reason": "no_eligible_goal"}
 
         # 2. Connected Minecraft embodiment self-action
         if self._minecraft_executor is not None:

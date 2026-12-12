@@ -218,7 +218,9 @@ class OllamaModel:
         *,
         base_url: str = "http://127.0.0.1:11434",
         timeout_s: float | None = None,
+        declared_cloud: bool = False,
     ) -> None:
+        self.declared_cloud = declared_cloud
         self._model = model
         self._base_url = base_url.rstrip("/")
         if timeout_s is None:
@@ -625,11 +627,13 @@ class OpenAICompatModel:
         base_url: str = "https://api.openai.com/v1",
         api_key: str = "",
         timeout_s: float = 120.0,
+        require_api_key: bool = False,
     ) -> None:
         self._model = model
         self._base_url = base_url.rstrip("/")
         self._api_key = api_key
         self._timeout_s = timeout_s
+        self._require_api_key = require_api_key
 
     @property
     def name(self) -> str:
@@ -647,6 +651,8 @@ class OpenAICompatModel:
         temperature: float = 0.2,
         max_tokens: int | None = None,
     ) -> Mapping[str, Any]:
+        if self._require_api_key and not self._api_key.strip():
+            raise RuntimeError("Missing credentials for the selected provider.")
         streaming = _stream_sink_var.get() is not None
         payload: dict[str, Any] = {
             "model": self._model,
@@ -838,11 +844,13 @@ class AnthropicModel:
         api_key: str = "",
         base_url: str = "https://api.anthropic.com",
         timeout_s: float = 120.0,
+        require_api_key: bool = False,
     ) -> None:
         self._model = model
         self._api_key = api_key or os.environ.get("ANTHROPIC_API_KEY", "")
         self._base_url = base_url.rstrip("/")
         self._timeout_s = timeout_s
+        self._require_api_key = require_api_key
 
     @property
     def name(self) -> str:
@@ -860,6 +868,8 @@ class AnthropicModel:
         temperature: float = 0.2,
         max_tokens: int | None = None,
     ) -> Mapping[str, Any]:
+        if self._require_api_key and not self._api_key.strip():
+            raise RuntimeError("Missing credentials for the selected provider.")
         system_parts: list[str] = []
         anth_msgs: list[dict[str, Any]] = []
         for m in messages:
@@ -1094,13 +1104,18 @@ def build_default_model(
             chosen.split(":", 1)[1],
             api_key=os.environ.get("ANTHROPIC_API_KEY", ""),
             base_url=os.environ.get("ANTHROPIC_BASE_URL", "https://api.anthropic.com"),
+            require_api_key=True,
             **http_timeout,
         )
     if chosen.startswith("openai:"):
+        base_url = os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1")
+        # Match route readiness. Local OpenAI-compatible servers can be keyless.
+        local = urllib.parse.urlsplit(base_url).hostname in ("localhost", "127.0.0.1", "::1")
         return OpenAICompatModel(
             chosen.split(":", 1)[1],
             api_key=os.environ.get("OPENAI_API_KEY", ""),
-            base_url=os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1"),
+            base_url=base_url,
+            require_api_key=not local,
             **http_timeout,
         )
     if chosen.startswith("openrouter:"):
@@ -1108,6 +1123,7 @@ def build_default_model(
             chosen.split(":", 1)[1],
             api_key=os.environ.get("OPENROUTER_API_KEY", ""),
             base_url=os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
+            require_api_key=True,
             **http_timeout,
         )
     if chosen.startswith("gemini:"):
@@ -1115,12 +1131,15 @@ def build_default_model(
             chosen.split(":", 1)[1],
             api_key=os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY", ""),
             base_url=os.environ.get("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai"),
+            require_api_key=True,
             **http_timeout,
         )
+    declared_cloud = chosen.startswith("ollama_cloud:")
     if chosen.startswith(("ollama:", "ollama_cloud:")):
         chosen = chosen.split(":", 1)[1]
     return OllamaModel(
         model=chosen,
+        declared_cloud=declared_cloud,
         base_url=ollama_url or os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434"),
         timeout_s=timeout_s,
     )

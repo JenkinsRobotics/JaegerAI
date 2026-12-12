@@ -140,7 +140,7 @@ afterEach(() => {
 })
 
 it.each([
-  ['default', 'Hermes', 'Nova'],
+  ['default', 'Jaeger', 'Nova'],
   ['research', 'research', 'Research Buddy']
 ])('edits %s from the sessions sidebar and shows the new name on Save', async (profile, before, after) => {
   server.profiles.set(profile, { revision: 0, title: '' })

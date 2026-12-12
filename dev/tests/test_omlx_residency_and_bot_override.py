@@ -37,6 +37,7 @@ class _CrossEngineTracker:
         self.omlx_loaded: set[str] = set()
         self.omlx_pinned: set[str] = set()
         self.omlx_ignore_unload = False
+        self.ssd_offload = True
         self.omlx_required_admin_key = "test-omlx-admin-key"
         self.max_concurrent_resident = 0
         self.events: list[tuple[str, str]] = []
@@ -167,7 +168,14 @@ def _start_fake_omlx(tracker: _CrossEngineTracker) -> tuple[ThreadingHTTPServer,
                         }
                         for m in sorted(tracker.omlx_loaded)
                     ]
-                self._send_json(200, {"models": rows, "total_loaded_memory_gb": 16.8 * len(rows)})
+                    checkpoint = "mlx-community/Qwen4-35B-A3B-oQ3e-mtp"
+                    if checkpoint not in tracker.omlx_loaded:
+                        rows.append({"id": checkpoint, "status": "unloaded"})
+                    for row in rows:
+                        if row["id"] == checkpoint:
+                            row["qwen4_ple_ssd_offload_supported"] = True
+                            row["settings"] = {"qwen4_ple_ssd_offload": tracker.ssd_offload}
+                self._send_json(200, {"models": rows, "total_loaded_memory_gb": 16.8 * len(tracker.omlx_loaded)})
                 return
             self._send_json(404, {"error": "not found"})
 
@@ -230,7 +238,7 @@ def test_model_provider_and_local_backend_classification(monkeypatch) -> None:
     assert is_local_heavy_model(qwen4_id) is True
     assert is_cloud_model_id(qwen4_id) is False
     assert infer_model_provider(qwen4_id) == "omlx_local"
-    assert estimate_local_model_gb(qwen4_id) == 17.5
+    assert estimate_local_model_gb(qwen4_id) > 24.0
 
     monkeypatch.setenv("OMLX_BASE_URL", "http://127.0.0.1:8000")
     mod = build_default_model(model=qwen4_id)
@@ -468,6 +476,26 @@ def test_concurrent_ollama_and_omlx_bots_cannot_double_load(tmp_path: Path, monk
         omlx_srv.shutdown()
 
 
+def test_qwen4_memory_requires_the_matching_server_and_enabled_offload() -> None:
+    tracker = _CrossEngineTracker()
+    server, url = _start_fake_omlx(tracker)
+    mid = "omlx:mlx-community/Qwen4-35B-A3B-oQ3e-mtp"
+    model = OmlxLocalModel(mid, base_url=url, api_key=tracker.omlx_required_admin_key)
+    guarded = guard_local_model_port(model, governor=ResourceGovernor(memory_cap_gb=24.0),
+                                     owner_tag="fixture", is_autonomous=False)
+    try:
+        assert estimate_local_model_gb(mid, model=model) == 19.0
+        assert estimate_local_model_gb(mid, model=OmlxLocalModel(mid, base_url=url, api_key="wrong")) > 24
+        assert estimate_local_model_gb(mid.replace("oQ3e", "oQ4e"), model=model) > 24
+        tracker.ssd_offload = False
+        with pytest.raises(RuntimeError, match="exceeds_memory_cap"):
+            guarded.complete([{"role":"user", "content":"hello"}])
+        assert not tracker.omlx_loaded
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def test_cloud_primary_with_local_fallback_guards_local_leg() -> None:
     gov = ResourceGovernor(memory_cap_gb=24.0)
     calls: list[str] = []
@@ -492,8 +520,8 @@ def test_cloud_primary_with_local_fallback_guards_local_leg() -> None:
         def complete(self, _messages: Any, **_kw: Any) -> Any:
             raise RuntimeError("HTTP 503 cloud overloaded")
 
-    local_omlx = ReplayModel([{"content": "fallback-omlx-ok", "tool_calls": []}], model_id="omlx:Qwen4-35B-A3B-oQ3e-mtp")
-    local_omlx.model_id = "omlx:Qwen4-35B-A3B-oQ3e-mtp"  # type: ignore[attr-defined]
+    local_omlx = ReplayModel([{"content": "fallback-omlx-ok", "tool_calls": []}], model_id="omlx:Qwen3-8B-4bit")
+    local_omlx.model_id = "omlx:Qwen3-8B-4bit"  # type: ignore[attr-defined]
     wrapped = guard_local_model_port(
         StickyFallbackModel(primary=_FailingCloud(), fallbacks=(local_omlx,)),
         governor=gov,
@@ -503,8 +531,8 @@ def test_cloud_primary_with_local_fallback_guards_local_leg() -> None:
     out = wrapped.complete([{"role": "user", "content": "hi"}])
     assert out["content"] == "fallback-omlx-ok"
     assert calls == [
-        "acq:omlx:Qwen4-35B-A3B-oQ3e-mtp:omlx",
-        "rel:omlx:Qwen4-35B-A3B-oQ3e-mtp",
+        "acq:omlx:Qwen3-8B-4bit:omlx",
+        "rel:omlx:Qwen3-8B-4bit",
     ]
 
 

@@ -124,8 +124,8 @@ def test_autodream_consolidation_heartbeat_and_fail_closed_skill_proposals(tmp_p
     assert sum(1 for i in agenda if not i["done"]) == 2
 
     # Seed 2 recurring failure lessons on web_search so AutoDream drafts a verified proposal
-    learning.record(kind="failure_reflection", summary="Avoid web_search loops on meta-audit turns.", tags=["web_search"], confidence=0.88)
-    learning.record(kind="failure_reflection", summary="Do not call web_search when owner asks why a reply failed.", tags=["web_search"], confidence=0.90)
+    learning.record(kind="failure_reflection", generalized=True, summary="Avoid web_search loops on meta-audit turns.", tags=["web_search"], confidence=0.88)
+    learning.record(kind="failure_reflection", generalized=True, summary="Do not call web_search when owner asks why a reply failed.", tags=["web_search"], confidence=0.90)
 
     saved_skills: dict[str, str] = {}
     cards: list[str] = []

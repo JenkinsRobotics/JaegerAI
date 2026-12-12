@@ -45,6 +45,14 @@ class MessageCompletePayload(Payload):
     error: str | None = None
 
 
+class ScheduledResultPayload(Payload):
+    session_id: str = Field(min_length=1)
+    job_id: str = Field(min_length=1)
+    message_id: int = Field(ge=1)
+    content: str = Field(min_length=1)
+    created_at: float
+
+
 class ToolStartPayload(Payload):
     session_id: str
     request_id: str
@@ -106,12 +114,16 @@ class SessionUpdatedPayload(Payload):
     title: str | None = None
     model: str | None = None
     archived: bool | None = None
+    pinned: bool | None = None
+    unread: bool | None = None
+    workspace: str | None = None
     execution_state: ExecutionState | None = None
 
 
 gateway_event("gateway.ready", payload=GatewayReadyPayload, doc="Initial handshake announcement upon WebSocket upgrade.")
 gateway_event("message.delta", payload=MessageDeltaPayload, doc="Prefix-stable incremental assistant text or reasoning chunk.")
 gateway_event("message.complete", payload=MessageCompletePayload, doc="Terminal assistant turn payload sealing the streamed message.")
+gateway_event("scheduled.result", payload=ScheduledResultPayload, doc="A routine result was committed to the originating chat.")
 gateway_event("tool.start", payload=ToolStartPayload, doc="Notification that an agent tool invocation has started.")
 gateway_event("tool.complete", payload=ToolCompletePayload, doc="Notification that an agent tool invocation has finished.")
 gateway_event("turn.state", payload=TurnStatePayload, doc="Authoritative session execution state transition.")
@@ -127,6 +139,7 @@ __all__ = [
     "MessageDeltaPayload",
     "RequestCancelPayload",
     "RequestOpenPayload",
+    "ScheduledResultPayload",
     "SessionUpdatedPayload",
     "ToolCompletePayload",
     "ToolStartPayload",

@@ -321,16 +321,16 @@ const aiAgentsShelf = () => [
   ...community(Array.from({ length: 2 }, (_, index) => [`tool-${index}`, 'tools'] as [string, string]))
 ]
 
-const breadcrumb = () => screen.queryByRole('navigation', { name: 'Hermes Market' })
+const breadcrumb = () => screen.queryByRole('navigation', { name: 'Jaeger Market' })
 
 async function drillIntoMemory() {
   fireEvent.click(screen.getByRole('button', { name: 'See all' }))
 
   const trail = breadcrumb()!
 
-  expect(within(trail).getByRole('button', { name: 'Hermes Market' })).toBeTruthy()
+  expect(within(trail).getByRole('button', { name: 'Jaeger Market' })).toBeTruthy()
   expect(screen.getByRole('heading', { name: 'Memory', level: 1 })).toBeTruthy()
-  // The shell gives up its own title for the category page (no duplicate Hermes Market header).
+  // The shell gives up its own title for the category page (no duplicate Jaeger Market header).
   expect(screen.queryByRole('heading', { name: 'Plugins & skills' })).toBeNull()
   await waitFor(() => expect(screen.getAllByRole('article').length).toBeGreaterThan(0))
 
@@ -353,7 +353,7 @@ it('drills a shelf into its category and Back restores the exact scroll offset',
   expect(container.querySelector('.masonry')).toBeNull()
   expect(screen.getAllByRole('article')).toHaveLength(13)
 
-  fireEvent.click(within(trail).getByRole('button', { name: 'Hermes Market' }))
+  fireEvent.click(within(trail).getByRole('button', { name: 'Jaeger Market' }))
 
   await waitFor(() => expect(screen.getByRole('button', { name: 'See all' })).toBeTruthy())
   expect(breadcrumb()).toBeNull()
@@ -377,7 +377,7 @@ it('Back restores the query, the rank and the scroll offset after searching and 
   fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Name' }))
   await waitFor(() => expect(screen.queryByRole('menuitemradio', { name: 'Name' })).toBeNull())
 
-  fireEvent.click(within(trail).getByRole('button', { name: 'Hermes Market' }))
+  fireEvent.click(within(trail).getByRole('button', { name: 'Jaeger Market' }))
 
   await waitFor(() => expect(screen.getByRole('button', { name: 'See all' })).toBeTruthy())
   expect(screen.getByRole<HTMLInputElement>('textbox', { name: /^Search / }).value).toBe('')
@@ -400,7 +400,7 @@ it('keeps the category trail and Back when the category page has no results', as
   await waitFor(() => expect(screen.getByText('No matches')).toBeTruthy())
 
   expect(breadcrumb()).toBe(trail)
-  fireEvent.click(within(trail).getByRole('button', { name: 'Hermes Market' }))
+  fireEvent.click(within(trail).getByRole('button', { name: 'Jaeger Market' }))
   await waitFor(() => expect(screen.getByRole('button', { name: 'See all' })).toBeTruthy())
 })
 
@@ -448,7 +448,7 @@ it('keeps both shelves when Back leaves a multi-category drill-down', async () =
   page.scrollTop = 420
   const trail = await drillIntoMemory()
 
-  fireEvent.click(within(trail).getByRole('button', { name: 'Hermes Market' }))
+  fireEvent.click(within(trail).getByRole('button', { name: 'Jaeger Market' }))
 
   await waitFor(() => expect(chip('Memory').getAttribute('aria-pressed')).toBe('true'))
   expect(chip('Tools').getAttribute('aria-pressed')).toBe('true')
@@ -477,7 +477,7 @@ it('drills every folded key of a merged category and clears them in one click', 
   fireEvent.click(screen.getAllByRole('button', { name: 'See all' })[0])
 
   const trail = breadcrumb()!
-  expect(within(trail).getByRole('button', { name: 'Hermes Market' })).toBeTruthy()
+  expect(within(trail).getByRole('button', { name: 'Jaeger Market' })).toBeTruthy()
   expect(screen.getByRole('heading', { name: 'E-commerce', level: 1 })).toBeTruthy()
   await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(21))
   expect(screen.getByRole('button', { name: 'Filters · 1' })).toBeTruthy()
@@ -495,7 +495,7 @@ it('drills a label-aliased merged category as one canonical category', async () 
   fireEvent.click(screen.getAllByRole('button', { name: 'See all' })[0])
 
   const trail = breadcrumb()!
-  expect(within(trail).getByRole('button', { name: 'Hermes Market' })).toBeTruthy()
+  expect(within(trail).getByRole('button', { name: 'Jaeger Market' })).toBeTruthy()
   expect(screen.getByRole('heading', { name: 'AI Agents', level: 1 })).toBeTruthy()
   await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(21))
   expect(container.querySelector('.catalog-filtered-results [data-catalog-section]')).toBeNull()
@@ -560,7 +560,7 @@ it('keeps the automatic sort across a category drill-down Back', async () => {
   setup('skills', false, true, memoryShelf())
   const trail = await drillIntoMemory()
 
-  fireEvent.click(within(trail).getByRole('button', { name: 'Hermes Market' }))
+  fireEvent.click(within(trail).getByRole('button', { name: 'Jaeger Market' }))
   await waitFor(() => expect(screen.getByRole('button', { name: 'See all' })).toBeTruthy())
 
   fireEvent.change(screen.getByRole<HTMLInputElement>('textbox', { name: /^Search / }), {

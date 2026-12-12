@@ -5,7 +5,11 @@ function reportStartupFailure(error: unknown) {
   const message = document.createElement('p')
   message.setAttribute('role', 'alert')
   message.textContent = 'Jaeger could not start. Reload this page to try again.'
-  document.getElementById('root')?.replaceChildren(message)
+  const reload = document.createElement('button')
+  reload.type = 'button'
+  reload.textContent = 'Reload'
+  reload.addEventListener('click', () => location.reload())
+  document.getElementById('root')?.replaceChildren(message, reload)
 }
 
 void Promise.all([import('./lib/workbench-gateway'), import('./lib/ui-preferences/boot')])

@@ -35,6 +35,8 @@ async function launch(localSkin: typeof stockDefaultSkin | null) {
     value: localSkin ? { localSkin: { profile: 'default', skin: localSkin } } : {}
   })
   vi.resetModules()
+  const freshShell = await import('@/store/shell-variant')
+  freshShell.$shellChoice.set(false)
 
   const [context, sync, skinCommand] = await Promise.all([
     import('./context'),
@@ -65,11 +67,10 @@ async function launch(localSkin: typeof stockDefaultSkin | null) {
   return { api, bootPaint, connect }
 }
 
-describe('Classic Hermes is an explicit Desktop pick, never inferred from stock config (#76579)', () => {
-  // Each launch reloads the modules, so the classic shell is pinned in storage.
+describe('Classic Jaeger is an explicit Desktop pick, never inferred from stock config (#76579)', () => {
+  // Each launch reloads the modules and selects the classic policy in memory.
   beforeEach(() => {
     window.localStorage.clear()
-    window.localStorage.setItem('hermes.desktop.agentShell.v1', 'false')
   })
 
   afterEach(() => {
@@ -98,7 +99,7 @@ describe('Classic Hermes is an explicit Desktop pick, never inferred from stock 
 
   it('a Classic pick paints gold/navy (dark mode) and survives connect, reconnect and relaunch; a later Nous pick sticks', async () => {
     let run = await launch(stockDefaultSkin)
-    expect(run.api.theme?.availableThemes.find(t => t.name === 'classic')?.label).toBe('Classic Hermes')
+    expect(run.api.theme?.availableThemes.find(t => t.name === 'classic')?.label).toBe('Classic Jaeger')
 
     act(() => run.api.theme?.setMode('dark'))
     act(() => run.api.theme?.setTheme('classic'))
@@ -154,9 +155,9 @@ describe('Classic Hermes is an explicit Desktop pick, never inferred from stock 
     run.connect()
 
     const themes = run.api.theme?.availableThemes ?? []
-    expect(themes.filter(t => t.label === 'Classic Hermes').map(t => t.name)).toEqual(['classic'])
+    expect(themes.filter(t => t.label === 'Classic Jaeger').map(t => t.name)).toEqual(['classic'])
     expect(themes.some(t => t.name === 'default')).toBe(false)
-    expect(run.api.skin?.('list').match(/Classic Hermes/g)).toHaveLength(1)
+    expect(run.api.skin?.('list').match(/Classic Jaeger/g)).toHaveLength(1)
     expect(JSON.parse(window.localStorage.getItem(BACKEND_THEMES_KEY) ?? '{}')).not.toHaveProperty('default')
   })
 

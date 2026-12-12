@@ -882,8 +882,11 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         if ui_root is not None:
             os.environ.setdefault("JAEGER_DISABLE_EMBODIMENT", "1")
-        if ui_root is not None or cmd == "core":
+        if cmd == "core" or (ui_root is not None and sys.platform == "win32"):
             os.environ.setdefault("JAEGER_DISABLE_ALL_OPTIONAL_WORKERS", "1")
+        elif ui_root is not None and "JAEGER_DISABLE_ALL_OPTIONAL_WORKERS" not in os.environ:
+            # Keep integrations and board dispatch opt-in. Only Awake has a desktop handler.
+            os.environ.setdefault("JAEGER_WORKBENCH_ONLY", "1")
         asyncio.run(serve_modular_gateway(
             portable_core=cmd == "core" or sys.platform == "win32",
             static_ui_dir=ui_root,

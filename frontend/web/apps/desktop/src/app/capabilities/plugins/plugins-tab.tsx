@@ -714,7 +714,6 @@ export function PluginActions({
               })
             }
             size="sm"
-            title={cleanroomPreview ? 'Preview mode — connect a live Jaeger Gateway to install plugins' : undefined}
             type="button"
             variant="secondary"
           >

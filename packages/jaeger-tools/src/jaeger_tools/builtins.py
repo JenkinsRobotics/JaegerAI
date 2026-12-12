@@ -29,8 +29,10 @@ from typing import Any, Mapping
 from jaeger_authority import redact_text
 from jaeger_contracts import AutonomyMode, SandboxProfile, ToolResult
 
+from .arg_coercion import extract_tool_call
 from .editors import ApplyPatchEditor, SearchReplaceEditor, lint_guarded_edit
-from .registry import ToolRegistry, ToolSpec
+from .process_feedback import failed_process
+from .registry import ToolRegistry, ToolSpec, run_workspace_command, workspace_shell_env
 from .repomap import build_repo_map
 from .web_search import web_search as run_web_search
 
@@ -344,18 +346,18 @@ def register_builtin_tools(
             wt_raw = str(args.get("worktree_path") or args.get("path") or "").strip()
             if not wt_raw:
                 return ToolResult("git_worktree", False, error="worktree_path is required for diff")
-            return ToolResult("git_worktree", True, output=json.dumps(mgr.diff(Path(wt_raw)), ensure_ascii=False))
+            return ToolResult("git_worktree", True, output=json.dumps(mgr.diff(Path(wt_raw), repo_path=repo), ensure_ascii=False))
         if action == "remove":
             wt_raw = str(args.get("worktree_path") or args.get("path") or "").strip()
             if not wt_raw:
                 return ToolResult("git_worktree", False, error="worktree_path is required for remove")
-            res = mgr.remove(repo, Path(wt_raw), delete_branch=bool(args.get("delete_branch", False)))
+            res = mgr.remove(repo, Path(wt_raw), delete_branch=args.get("delete_branch", False))
             return ToolResult("git_worktree", True, output=json.dumps(res, ensure_ascii=False))
         return ToolResult("git_worktree", False, error=f"Unsupported git_worktree action: {action!r} (use create, list, diff, or remove)")
 
     _add(ToolSpec(
         name="git_worktree",
-        description="Create, list, diff, or remove an isolated external git worktree (~/.cache/jaeger/worktrees) so code edits never dirty the primary checkout.",
+        description="Create or list worker checkouts. Review diffs, owner overlaps and conflicts. Removal requires a clean Jaeger checkout.",
         schema={
             "type": "object",
             "properties": {
@@ -377,10 +379,12 @@ def register_builtin_tools(
     # 6. glob + search_files + repo_map
     def _glob(args: Mapping[str, Any]) -> ToolResult:
         pat = str(args.get("pattern") or "*").strip()
+        if Path(pat).is_absolute() or ".." in Path(pat).parts:
+            return ToolResult("glob", False, error="Glob must stay within the workspace.")
         matches = [
             str(p.relative_to(ws))
             for p in sorted(ws.glob(pat))
-            if not any(part in (".git", "node_modules", "__pycache__", ".venv") for part in p.parts)
+            if p.resolve().is_relative_to(ws) and not any(part in (".git", "node_modules", "__pycache__", ".venv") for part in p.parts)
         ][:200]
         return ToolResult("glob", True, output="\n".join(matches))
 
@@ -403,7 +407,7 @@ def register_builtin_tools(
         scan = _safe_resolve(ws, sub) if sub else ws
         hits: list[str] = []
         for p in sorted(scan.rglob("*")):
-            if not p.is_file() or any(part in (".git", "node_modules", "__pycache__", ".venv", "dist") for part in p.parts):
+            if not p.resolve().is_relative_to(ws) or not p.is_file() or any(part in (".git", "node_modules", "__pycache__", ".venv", "dist") for part in p.parts):
                 continue
             if p.stat().st_size > 512_000:
                 continue
@@ -524,7 +528,10 @@ def register_builtin_tools(
         timeout_s = max(1.0, min(float(args.get("timeout_s") or 30.0), 60.0))
         sb = getattr(registry, "_sandbox", None)
         is_sandboxed = sb is not None and getattr(sb, "name", "") != "unconfined"
-        if is_sandboxed and Path("/usr/bin/python3").is_file():
+        restricted = getattr(sb, "workspace_only", False)
+        if restricted:
+            py_bin = "python3"
+        elif is_sandboxed and Path("/usr/bin/python3").is_file():
             py_bin = "/usr/bin/python3"
         else:
             py_bin = sys.executable or ("/usr/bin/python3" if Path("/usr/bin/python3").is_file() else "python3")
@@ -539,29 +546,32 @@ def register_builtin_tools(
             for k, v in os.environ.items()
             if k not in ("PYTHONHOME", "__PYVENV_LAUNCHER__")
         }
+        if restricted:
+            env = workspace_shell_env(ws)
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         ws.mkdir(parents=True, exist_ok=True)
-        proc = subprocess.run(
-            argv,
-            cwd=str(ws),
-            capture_output=True,
-            text=True,
-            timeout=timeout_s,
-            env=env,
-        )
+        if restricted:
+            proc = run_workspace_command(argv, cwd=ws, timeout=timeout_s, env=env)
+        else:
+            proc = subprocess.run(
+                argv,
+                cwd=str(ws),
+                capture_output=True,
+                text=True,
+                timeout=timeout_s,
+                env=env,
+            )
         stderr_lines = [
             ln for ln in (proc.stderr or "").splitlines()
             if "DARWIN_USER_TEMP_DIR" not in ln
         ]
         stderr_clean = "\n".join(stderr_lines).strip()
-        out = (proc.stdout or "").strip()[:16_000]
-        if proc.returncode and stderr_clean:
-            out = (out + "\n" + stderr_clean).strip()[:16_000]
+        if proc.returncode:
+            return failed_process("execute_code", proc.returncode, proc.stdout or "", stderr_clean)
         return ToolResult(
             "execute_code",
-            proc.returncode == 0,
-            output=out,
-            error=None if proc.returncode == 0 else f"exit code {proc.returncode}",
+            True,
+            output=(proc.stdout or "").strip()[:16_000],
             metadata={"returncode": proc.returncode, "stderr": stderr_clean[:16_000]},
         )
 
@@ -1065,61 +1075,8 @@ def register_progressive_tool_bridge(
     ))
 
     if include_tool_call:
-        _META_WRAPPER_KEYS = frozenset({"name", "tool", "tool_name", "function", "arguments", "args", "params", "parameters", "input"})
-
-        def _extract_target_and_args(raw: Mapping[str, Any]) -> tuple[str, Any, str | None]:
-            """Normalize flat, aliased, or double-wrapped `tool_call` payloads."""
-            cur: Mapping[str, Any] = raw
-            # Unwrap double-nested `{"arguments": {"name": "...", "arguments": {...}}}` (common model drift)
-            for _ in range(2):
-                has_name = bool(str(cur.get("name") or cur.get("tool") or cur.get("tool_name") or cur.get("function") or "").strip())
-                if has_name:
-                    break
-                nested = None
-                for k in ("arguments", "args", "params", "parameters", "input"):
-                    if k in cur and cur[k] is not None:
-                        nested = cur[k]
-                        break
-                if isinstance(nested, str):
-                    try:
-                        nested = json.loads(nested)
-                    except Exception:  # noqa: BLE001
-                        break
-                if isinstance(nested, Mapping):
-                    cur = nested
-                else:
-                    break
-
-            target_name = str(
-                cur.get("name") or cur.get("tool") or cur.get("tool_name") or cur.get("function") or ""
-            ).strip()
-            if not target_name:
-                return (
-                    "",
-                    {},
-                    'Missing required "name". Expected: {"name": "<exact_tool_name>", "arguments": {...}}. Use tool_search to find exact names.',
-                )
-
-            inner_args: Any = None
-            for k in ("arguments", "args", "params", "parameters", "input"):
-                if k in cur and cur[k] is not None:
-                    inner_args = cur[k]
-                    break
-            if isinstance(inner_args, str):
-                try:
-                    inner_args = json.loads(inner_args)
-                except Exception as exc:  # noqa: BLE001
-                    return target_name, {}, f"Invalid JSON arguments for {target_name}: {exc}"
-            if inner_args is None:
-                # Forward flat extra keys passed alongside `name` as the target's arguments
-                extra = {k: v for k, v in cur.items() if k not in _META_WRAPPER_KEYS}
-                inner_args = extra
-            if not isinstance(inner_args, Mapping):
-                return target_name, {}, f"arguments for {target_name} must be a JSON object"
-            return target_name, dict(inner_args), None
-
         def _tool_call(args: Mapping[str, Any]) -> ToolResult:
-            target_name, inner_args, err = _extract_target_and_args(args)
+            target_name, inner_args, err = extract_tool_call(args)
             if err:
                 return ToolResult("tool_call", False, error=err)
             if target_name == "tool_call":
@@ -1134,7 +1091,7 @@ def register_progressive_tool_bridge(
                 ]
                 sug_msg = f" Did you mean one of: {', '.join(suggestions)}?" if suggestions else " Call tool_search to list available tools."
                 return ToolResult("tool_call", False, error=f"Unknown or unavailable tool: {target_name!r}.{sug_msg}")
-            return registry.execute(target_name, inner_args)
+            return registry.execute_nested(target_name, inner_args)
 
         _add_meta(ToolSpec(
             name="tool_call",

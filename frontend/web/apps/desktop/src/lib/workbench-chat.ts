@@ -1,16 +1,21 @@
+import { readOfflineOnly } from './workbench-preferences'
+import { WorkbenchUploads } from './workbench-uploads'
+import { guardLocalTranscript, unfinishedVerdicts } from './workbench-transcript'
+import { approvalConfig } from './workbench-approvals'
 import { JaegerGatewayChat, type ChatGatewayEvent } from './jaeger-gateway-chat'
-import type { PendingPromptEntry, PromptAttachment, SessionHandle, SessionSnapshotResult } from './jaeger-gateway-contract.generated'
+import type { PendingPromptEntry, SessionHandle, SessionSnapshotResult } from './jaeger-gateway-contract.generated'
 import { type Fields, type GatewayApi, stringField, unsupported, WorkbenchRequestError } from './workbench-backend'
-import { modelOptions, modelProvider } from './workbench-models'
-import { defaultProfile, sessionInfo, sessionRow, sessionSnapshot } from './workbench-sessions'
+import { guardLeadModel, modelOptions, modelProvider } from './workbench-models'
+import { defaultProfile, sessionInfo, sessionRow, sessionSnapshot, toolPreview } from './workbench-sessions'
 
 export class WorkbenchChat {
   readonly gateway: JaegerGatewayChat
   readonly sessions = new Map<string, SessionHandle>()
+  private readonly scheduledRows = new Map<string, Set<number>>()
   private readonly prompts = new Map<string, PendingPromptEntry>()
   private readonly turns = new Map<string, { request: string; length: number; reasoningLength: number }>()
   private readonly submissions = new Map<string, string>()
-  private readonly attachments = new Map<string, { session: string; attachment: PromptAttachment }>()
+  readonly uploads = new WorkbenchUploads()
 
   constructor(
     WebSocketType: typeof WebSocket,
@@ -21,22 +26,42 @@ export class WorkbenchChat {
     this.gateway = new JaegerGatewayChat(WebSocketType, event => this.onEvent(event), () => {
       this.turns.clear()
       this.prompts.clear()
+      this.scheduledRows.clear()
       onDisconnect()
     })
   }
 
-  async list(includeArchived = false) {
-    const response = await this.gateway.request('session.list', { include_archived: includeArchived, limit: 300 })
-    return (response.sessions ?? []).map(handle => {
-      this.remember(handle)
-      return sessionRow(handle)
-    })
+  async list(includeArchived = false, search?: string) {
+    const rows = new Map<string, ReturnType<typeof sessionRow>>()
+    let offset = 0
+    while (true) {
+      const page = await this.gateway.request('session.list', { include_archived: includeArchived, limit: 300, offset, search })
+      for (const handle of page.sessions ?? []) {
+        this.remember(handle)
+        rows.set(handle.session_id, sessionRow(handle))
+      }
+      if (page.next_offset == null) return [...rows.values()]
+      if (page.next_offset <= offset) throw new WorkbenchRequestError('History pagination stalled.', 502)
+      offset = page.next_offset
+    }
   }
 
   async snapshot(sid: string): Promise<SessionSnapshotResult> {
     const response = await this.gateway.request('session.resume', { session_id: sid })
     this.remember(response.handle)
+    for (const row of response.messages ?? []) {
+      if (row.metadata?.job_id && row.metadata.background_session_id) this.rememberScheduled(sid, row.id)
+    }
     return response
+  }
+
+  private rememberScheduled(sid: string, id: number): boolean {
+    const rows = this.scheduledRows.get(sid) ?? new Set<number>()
+    if (rows.has(id)) return false
+    rows.add(id)
+    if (rows.size > 500) rows.delete(rows.values().next().value!)
+    this.scheduledRows.set(sid, rows)
+    return true
   }
 
   private remember(handle: SessionHandle) {
@@ -46,7 +71,7 @@ export class WorkbenchChat {
 
   private emit(type: string, payload: Fields, handle: SessionHandle, admissionId?: string) {
     this.deliver({ jsonrpc: '2.0', method: 'event', params: {
-      type, payload, session_id: handle.session_id, profile: defaultProfile,
+      type, payload, session_id: handle.session_id, profile: handle.agent_id || defaultProfile,
       execution_generation: handle.execution_generation, replay_epoch: String(handle.authority_epoch),
       authority_epoch: handle.authority_epoch,
       ...(admissionId ? { admission_id: admissionId } : {})
@@ -92,18 +117,39 @@ export class WorkbenchChat {
     }
     if (event.event === 'request.cancel') this.prompts.delete(event.payload.prompt_id)
     const handle = event.session_id ? this.sessions.get(event.session_id) : undefined
-    if (!handle || (event.execution_generation ?? 0) < handle.execution_generation) return
+    if (!handle) return
+    if (event.event === 'scheduled.result') {
+      // An independent, committed receipt cannot advance or settle the foreground turn.
+      const { session_id, message_id } = event.payload
+      if (session_id !== handle.session_id || event.authority_epoch !== handle.authority_epoch) return
+      if (Number.isSafeInteger(message_id) && message_id > 0 && this.rememberScheduled(session_id, message_id)) {
+        this.emit('scheduled.result', { ...event.payload }, handle)
+      }
+      return
+    }
+    if ((event.execution_generation ?? 0) < handle.execution_generation) return
     if (event.execution_generation != null) handle.execution_generation = event.execution_generation
     const requestId = 'request_id' in event.payload ? stringField(event.payload.request_id) : undefined
     const relay = (type: string, payload: Fields) => this.emit(type, payload, handle, requestId)
     switch (event.event) {
       case 'session.updated':
+        // A mutation result and its subscription echo can arrive in either order.
+        if (event.payload.revision <= handle.revision) break
         handle.title = event.payload.title ?? handle.title
         handle.revision = event.payload.revision
-        handle.model = event.payload.model ?? handle.model
+        if (event.payload.model !== undefined) handle.model = event.payload.model
+        if (event.payload.workspace !== undefined) handle.workspace = event.payload.workspace
         handle.archived = event.payload.archived ?? handle.archived
+        handle.pinned = event.payload.pinned ?? handle.pinned
+        handle.unread = event.payload.unread ?? handle.unread
+        handle.execution_state = event.payload.execution_state ?? handle.execution_state
         relay('session.title_updated', { session_id: handle.session_id, title: handle.title })
-        relay('session.updated', sessionRow(handle))
+        relay('session.updated', { ...sessionRow(handle), session_id: handle.session_id, revision: handle.revision })
+        break
+      case 'turn.recovery_wait':
+        handle.execution_state = 'recovering'
+        relay('status.update', { ...event.payload, kind: 'recovery_wait',
+          text: event.payload.notice || `Retrying in ${event.payload.wait_seconds} seconds.` })
         break
       case 'turn.state':
         handle.execution_state = event.payload.state
@@ -126,27 +172,34 @@ export class WorkbenchChat {
         this.turns.delete(handle.session_id)
         handle.execution_state = 'idle'
         const { content, error, request_id, message_id, verdict } = event.payload
+        const complete = !error && !unfinishedVerdicts.has(verdict ?? '')
         const submissionId = this.submissions.get(request_id)
         this.submissions.delete(request_id)
         relay('message.complete', {
           text: content || error || '', error, turn_id: request_id, admission_id: request_id,
-          status: error || verdict === 'interrupted' || verdict === 'cancelled' ? 'interrupted' : 'complete',
+          status: complete ? 'complete' : 'interrupted',
           persisted_turn: { row_ids: message_id == null ? [] : [message_id], final_assistant_row_id: message_id,
-            complete: !error && verdict !== 'interrupted' && verdict !== 'cancelled', submission_id: submissionId }
+            complete, submission_id: submissionId }
         })
         relay('session.info', sessionInfo(handle, event.seq ?? 0))
         break
       }
       case 'tool.start':
-        relay('tool.start', { ...event.payload, tool: event.payload.tool_name })
+      case 'tool.complete': {
+        const { tool_name, call_id } = event.payload
+        const identity = { name: tool_name, tool: tool_name, tool_call_id: call_id }
+        if (event.event === 'tool.start') relay(event.event, { ...event.payload, ...identity })
+        else {
+          const { ok, output_preview, error } = event.payload
+          relay(event.event, { ...event.payload, ...identity, output: output_preview, ...toolPreview(ok, output_preview, error) })
+        }
         break
-      case 'tool.complete':
-        relay('tool.complete', { ...event.payload, tool: event.payload.tool_name, output: event.payload.output_preview })
-        break
+      }
     }
   }
 
-  async rpc(method: string, params: Fields): Promise<unknown> {
+  async rpc(method: string, params: Fields, socketProfile?: string | null): Promise<unknown> {
+    guardLocalTranscript(method, params)
     const sid = stringField(params.session_id) || ''
     const handle = this.sessions.get(sid)
     switch (method) {
@@ -159,9 +212,16 @@ export class WorkbenchChat {
       }
       case 'session.list': return { sessions: await this.list(params.include_archived === true) }
       case 'session.create': {
+        const profile = stringField(params.profile)?.trim()
+        // A fresh specialist tab can omit cwd. Freeze the Gateway's project at
+        // creation so the next restart cannot silently move this conversation.
+        const workspace = stringField(params.cwd ?? params.workspace) ||
+          (await this.api<{ workspace?: string }>('/health')).workspace
         const snapshot = await this.gateway.request('session.create', {
+          ...(profile && profile !== defaultProfile ? { agent_id: profile } : {}),
+          model: stringField(params.model) || undefined,
           source: 'web', request_id: stringField(params.request_id), title: stringField(params.title),
-          workspace: stringField(params.cwd ?? params.workspace)
+          workspace
         })
         this.remember(snapshot.handle)
         this.emit('session.created', sessionRow(snapshot.handle, snapshot), snapshot.handle)
@@ -180,53 +240,62 @@ export class WorkbenchChat {
         return { events: [], latest_seq: snapshot.latest_seq, replay_epoch: String(snapshot.handle.authority_epoch),
           truncated: cursor < snapshot.latest_seq, snapshot_required: cursor < snapshot.latest_seq }
       }
+      case 'session.cwd.set': {
+        const cwd = stringField(params.cwd)
+        if (!sid || !cwd) throw new WorkbenchRequestError('Select a conversation and project folder.', 400)
+        return this.rpc('session.mutate', { session_id: sid, expected_revision: handle?.revision, payload: { cwd } })
+      }
       case 'session.mutate': {
         const patch = (params.payload || params.patch || params) as Fields
         const result = await this.gateway.request('session.mutate', {
           session_id: sid, expected_revision: typeof params.expected_revision === 'number' ? params.expected_revision : undefined,
+          expected_generation: typeof params.expected_generation === 'number' ? params.expected_generation : undefined,
+          pinned: typeof patch.pinned === 'boolean' ? patch.pinned : undefined,
+          unread: typeof patch.unread === 'boolean' ? patch.unread : undefined,
           title: stringField(patch.title), model: stringField(patch.model), workspace: stringField(patch.cwd ?? patch.workspace),
           archived: typeof patch.archived === 'boolean' ? patch.archived : undefined
         })
+        const seen = (this.sessions.get(sid)?.revision ?? 0) >= result.revision
         this.remember(result)
+        if (!seen) this.emit('session.updated', { ...sessionRow(result), session_id: sid, revision: result.revision }, result)
         return { ok: true, status: 'applied', ...sessionInfo(result, 0), info: sessionInfo(result, 0) }
       }
       case 'session.delete': {
-        const result = await this.api(`/v1/sessions/${encodeURIComponent(sid)}`, 'DELETE')
+        const revision = typeof params.expected_revision === 'number' ? params.expected_revision : handle?.revision
+        if (revision == null) throw new WorkbenchRequestError('Refresh this conversation before deleting it.', 409)
+        const result = await this.gateway.request('session.delete', {
+          session_id: sid, expected_revision: revision, keep_pinned: params.keep_pinned === true,
+          expected_generation: typeof params.expected_generation === 'number' ? params.expected_generation : handle?.execution_generation
+        })
         this.sessions.delete(sid)
+        this.scheduledRows.delete(sid)
+        this.uploads.forgetSession(sid)
         return result
       }
+      case 'image.attach':
       case 'image.attach_bytes':
-      case 'file.attach': {
-        const dataUrl = stringField(params.data_url)?.match(/^data:([^;,]*);base64,(.*)$/s)
-        const body = stringField(params.content_base64 ?? params.data_base64 ?? params.base64) ?? dataUrl?.[2]
-        if (!body) return unsupported('Reading files directly from this device')
-        const name = stringField(params.filename ?? params.name) || 'Attachment'
-        const path = `workbench-attachment:${crypto.randomUUID()}`
-        this.attachments.set(path, { session: sid, attachment: { name, mime_type: stringField(params.mime) ?? dataUrl?.[1], data_base64: body } })
-        return { ok: true, attached: true, path, name, mime: params.mime, ref_text: `Attached file: ${name}` }
-      }
+      case 'file.attach':
+        return this.uploads.attach(params, sid, method !== 'file.attach')
       case 'prompt.submit': {
-        if (params.truncate_before_user_ordinal || params.truncate_before_message_id || params.truncate_before_row_id) {
-          return unsupported('Rewinding a conversation')
-        }
-        const contents = new Map<string, PromptAttachment>()
-        for (const [path, staged] of this.attachments) if (staged.session === sid) contents.set(path, staged.attachment)
-        for (const item of (Array.isArray(params.attachments) ? params.attachments : []) as Fields[]) {
-          const path = stringField(item.path)
-          if (path && !contents.has(path)) contents.set(path, { name: path.split('/').pop() || 'Attachment', mime_type: stringField(item.mime), path })
-        }
+        const uploads = this.uploads.resolve(params, sid)
         const inputId = stringField(params.submission_id ?? params.input_id) || crypto.randomUUID()
         const result = await this.gateway.request('prompt.submit', {
           session_id: sid, input_id: inputId, prompt: stringField(params.text ?? params.prompt) || '',
           model: stringField(params.model) || handle?.model || undefined,
-          ...(contents.size ? { attachments: [...contents.values()] } : {})
+          ...uploads.payload,
+          ...(readOfflineOnly() ? { offline_only: true } : {})
         })
         if (result.admitted) {
           this.submissions.set(result.request_id, inputId)
-          for (const path of contents.keys()) this.attachments.delete(path)
+          uploads.accepted()
           if (handle && !result.queued) handle.execution_generation = result.execution_generation
         }
-        if (!result.admitted) throw new WorkbenchRequestError(result.refusal_reason || 'The Gateway did not admit this message.', 409)
+        if (!result.admitted) {
+          const reason = result.refusal_reason === 'agent_unavailable'
+            ? 'This specialist is unavailable. Enable it in Agents or choose another chat.'
+            : result.refusal_reason || 'The Gateway did not admit this message.'
+          throw new WorkbenchRequestError(reason, 409)
+        }
         return { ...result, ok: true, admission_id: result.request_id, submission_id: result.input_id,
           status: result.queued ? 'queued' : 'started', ref: { session_id: sid } }
       }
@@ -248,8 +317,10 @@ export class WorkbenchChat {
         session_id: sid, input_id: stringField(params.input_id ?? params.submission_id) || '', text: stringField(params.text) ?? null
       })
       case 'approval.respond': return this.respond(stringField(params.request_id) || '', params)
-      case 'model.options': return modelOptions(this.api, handle?.model)
+      case 'model.options': return modelOptions(this.api, handle?.model,
+        handle ? handle.agent_id : stringField(params.profile) || socketProfile)
       case 'config.set': {
+        if (params.key === 'approvals.mode') return approvalConfig(this.api, params, true)
         if (params.key !== 'model') return unsupported('This settings change')
         const model = String(params.value || '').replace(/\s--(?:session\b|provider\s+\S+)/g, '').trim()
         if (!model) throw new Error('Select a model first.')
@@ -259,6 +330,7 @@ export class WorkbenchChat {
           this.emit('session.info', sessionInfo(next, 0), next)
           return { ok: true, model, provider: modelProvider(model), value: model, revision: next.revision, scope: 'session' }
         }
+        guardLeadModel(socketProfile, params.profile, params.agent_id)
         await this.api('/v1/models/select', 'POST', { model })
         return { ok: true, model, provider: modelProvider(model), value: model, scope: 'profile' }
       }

@@ -6,6 +6,7 @@ from jaeger_models import CallableModel, ReplayModel
 
 
 def test_dispatcher_assignment_is_visible_in_specialist_chat(tmp_path):
+    (tmp_path / "workspace").mkdir()
     runtime = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path / "workspace")
     started = threading.Event()
     finish = threading.Event()

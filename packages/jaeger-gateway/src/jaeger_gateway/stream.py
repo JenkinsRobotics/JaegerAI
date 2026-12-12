@@ -113,9 +113,13 @@ class SessionEventHub:
                 "session_id": env.session_id,
                 "generation": int(env.generation),
             }
-            if request_id and self._save_tool_receipt is not None and event in ("tool.completed", "tool.failed"):
+            if request_id and self._save_tool_receipt is not None and event in ("tool.started", "tool.completed", "tool.failed"):
                 receipt = {"status": event.removeprefix("tool.")}
-                for key in ("call_id", "tool", "step", "output", "error"):
+                # tool.started is published synchronously before dispatch. Persist no arguments.
+                fields = ("call_id", "tool", "step")
+                if event != "tool.started":
+                    fields += ("output", "error")
+                for key in fields:
                     value = payload.get(key)
                     if value is not None:
                         receipt[key] = redact_text(value)[:2_000] if isinstance(value, str) else value

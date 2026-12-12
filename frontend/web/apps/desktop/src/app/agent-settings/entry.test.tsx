@@ -238,15 +238,19 @@ it.each(['', '&connection=beta'])(
   }
 )
 
-it('sends the classic shell from an agent-only route to the Profiles page', async () => {
-  $shellChoice.set(false)
-  mount('/settings?agentProfile=default&connection=beta&panel=settings&tab=agent:instructions')
-  // Classic has no agent page: it must not land on Model settings with a stale agentProfile.
-  await waitFor(() => expect(screen.getByTestId('location').textContent).toMatch(/^\/profiles(\?|$)/))
-  expect(screen.getByTestId('location').textContent).not.toContain('agentProfile')
+it('keeps an instructions deep link pinned and reads only after the selected machine matches', async () => {
+  const path = '/settings?agentProfile=default&connection=beta&panel=settings&tab=agent:instructions'
+  $apiRequestScope.setKey('connectionId', 'alpha')
+  mount(path)
+  expect(await screen.findByRole('button', { name: 'Open agent' })).toBeTruthy()
+  expect(screen.getByTestId('location').textContent).toBe(path)
   expect(screen.queryByRole('textbox', { name: 'Instructions editor' })).toBeNull()
-  expect(screen.queryByRole('button', { name: 'Open agent' })).toBeNull()
   expect(api.mock.calls.some(([request]) => request.path.endsWith('/soul'))).toBe(false)
+  act(() => $apiRequestScope.setKey('connectionId', 'beta'))
+  expect(await screen.findByDisplayValue('Owner instructions')).toBeTruthy()
+  expect(screen.getByTestId('location').textContent).toBe(path)
+  const reads = api.mock.calls.flat().filter(request => request.path.endsWith('/soul'))
+  expect(reads).toMatchObject([{ connectionId: 'beta', profile: 'default', path: '/api/profiles/default/soul' }])
 })
 
 it.each([false, true])('opens and saves the existing plugin route with redesign=%s', async redesigned => {

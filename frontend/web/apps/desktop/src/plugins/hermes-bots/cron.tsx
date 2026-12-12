@@ -82,6 +82,7 @@ type RoutineOwner = RosterRow | string | null | undefined
 /** `cron.manage {action: 'list'}` reply. `scoped` carries the profile the
  *  gateway scoped the store to; gateways that ignore `profile` omit it. */
 interface RoutineListResult {
+  local_creation?: boolean
   jobs?: RoutineJob[]
   scoped?: string
 }
@@ -130,6 +131,8 @@ export async function loadRoutines(owner: RoutineOwner): Promise<RoutineListResu
 
   const jobs = Array.isArray(data?.jobs) ? data.jobs : []
 
+  // A local Jaeger list is strictly observational. Schedule changes require an explicit owner action.
+  if (data?.local_creation !== undefined) return data
   const activeLegacyJobs = jobs.filter(
     job => isLegacyDelegatedRoutine(job) && job.enabled !== false && job.state !== 'paused'
   )
@@ -1227,8 +1230,9 @@ export function RoutinesPane() {
   const [detailJobId, setDetailJobId] = useState<null | string>(null)
   const createTarget = owner ? routineCreateTarget(createOwner, bot) : null
 
+  const creationBlocked = data?.local_creation === false
   const openCreate = () => {
-    if (!owner) {
+    if (!owner || creationBlocked) {
       return
     }
 
@@ -1277,7 +1281,7 @@ export function RoutinesPane() {
           <div className="text-[0.65rem] uppercase tracking-wider text-(--ui-text-quaternary)">{c.title}</div>
         </div>
         <Tip label={c.newCron}>
-          <Button aria-label={c.newCron} onClick={openCreate} size="icon-xs" variant="ghost">
+          <Button aria-label={c.newCron} disabled={creationBlocked} onClick={openCreate} size="icon-xs" variant="ghost">
             <Codicon name="add" />
           </Button>
         </Tip>
@@ -1308,11 +1312,11 @@ export function RoutinesPane() {
         // none are tagged for this bot), so it wins the description slot.
         <PanelEmpty
           action={
-            <Button onClick={openCreate} size="sm">
+            <Button disabled={creationBlocked} onClick={openCreate} size="sm">
               {c.newCron}
             </Button>
           }
-          description={filterHint || c.emptyDescNew}
+          description={creationBlocked ? 'Only the default agent can own local routines.' : filterHint || c.emptyDescNew}
           icon="watch"
           title={c.emptyTitleNew}
         />

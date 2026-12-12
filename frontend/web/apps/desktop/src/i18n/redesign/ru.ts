@@ -468,8 +468,6 @@ export const ruRedesign: RedesignOverlay = {
     exported: 'Агент экспортирован',
     failedImport: 'Не удалось импортировать агента',
     failedExport: 'Не удалось экспортировать агента',
-    exportNeedsHost: name =>
-      `Когда экспорт станет доступен, выполните его на хосте Jaeger для профиля ${name}`,
     allProfiles: 'Все агенты',
     showAllProfiles: 'Показать всех агентов',
     manageProfiles: 'Управлять агентами…',

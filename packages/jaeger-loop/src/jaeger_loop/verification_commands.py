@@ -1,0 +1,74 @@
+"""Attribute a shell receipt to one direct test command, without executing it."""
+
+from __future__ import annotations
+
+import logging
+import re
+import shlex
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+_SHELL_TOOLS = frozenset({"shell", "run_shell", "terminal", "bash", "exec_command"})
+_NO_TESTS = frozenset({
+    "-h", "--help", "--version", "--collect-only", "--collectonly", "--co", "--dry-run", "--no-run",
+    "--fixtures", "--fixtures-per-test", "--setup-plan", "--markers", "--list-reporters",
+    "--list", "--listtests", "--list-tests", "--if-present", "--passwithnotests", "--showconfig",
+})
+_PYTHON = re.compile(r"python(?:3(?:\.\d+)?)?")
+_SCRIPT = re.compile(r"(?:test(?:[._-].+)?|.+[._-](?:test|spec))\.(?:py|sh|[cm]?js)")
+
+
+def _project_cwd(raw: str, workspace: Path | None) -> bool:
+    if raw in {"", ".", "./"}:
+        return True
+    if workspace is None:
+        return False
+    try:
+        root = Path(workspace).resolve()
+        directory = (root / raw).resolve()
+        return directory.is_relative_to(root) and directory.is_dir()
+    except (OSError, RuntimeError, ValueError) as exc:
+        logger.debug("Cannot attribute check to project (%s)", type(exc).__name__)
+        return False
+
+
+def _test_runner(argv: list[str]) -> bool:
+    if argv[:2] == ["uv", "run"]:
+        argv = argv[2:]
+    if not argv or "-V" in argv or any(arg.lower().split("=", 1)[0] in _NO_TESTS for arg in argv):
+        return False
+    executable = Path(argv[0]).name
+    args = argv[1:]
+    if executable == "pytest":
+        return True
+    if _PYTHON.fullmatch(executable):
+        while args and args[0] in {"-B", "-u", "-I"}:
+            args = args[1:]
+        if args[:1] == ["-m"]:
+            return len(args) > 1 and args[1] in {"pytest", "unittest"}
+    elif executable == "node" and args[:1] == ["--test"]:
+        return True
+    elif executable in {"npm", "pnpm", "yarn", "bun"}:
+        return args[:1] == ["test"] or args[:2] == ["run", "test"]
+    elif executable in {"cargo", "go", "swift", "dotnet", "mvn", "gradle", "gradlew"}:
+        return args[:1] == ["test"]
+    elif executable not in {"node", "sh", "bash"}:
+        return False
+    return bool(args and _SCRIPT.fullmatch(Path(args[0]).name))
+
+
+def direct_test_command(name: str, args: Mapping[str, Any], workspace: Path | None) -> bool:
+    """The shell reports one overall exit code. Never assign it to a command in a chain."""
+    if name not in _SHELL_TOOLS or not _project_cwd(str(args.get("cwd") or "").strip(), workspace):
+        return False
+    command = str(args.get("command") or args.get("cmd") or "").strip()
+    if not command or any(char in command for char in "\n\r;&|<>()`$"):
+        return False
+    try:
+        return _test_runner(shlex.split(command))
+    except ValueError:
+        logger.debug("Cannot attribute a malformed test command")
+        return False

@@ -209,7 +209,7 @@ describe('Appearance overview', () => {
     await waitFor(() => expect(container.ownerDocument.activeElement?.id).toBe(settingElementId(target)))
   })
 
-  it('preserves specialized subpages and the classic general page', () => {
+  it('preserves specialized subpages and opens the overview with a legacy preference', () => {
     const { container, unmount } = renderPage('typography')
     expect(container.querySelector('[data-slot="appearance-overview"]')).toBeNull()
     expect(container.querySelector('.global-settings-card')).toBeTruthy()
@@ -218,10 +218,10 @@ describe('Appearance overview', () => {
     unmount()
 
     $shellChoice.set(false)
-    const classic = renderPage('general')
-    expect(classic.container.querySelector('[data-slot="appearance-overview"]')).toBeNull()
-    expect(screen.getByRole('switch', { name: 'In-App Tips' })).toBeTruthy()
-    expect(screen.queryByRole('radio', { name: 'Light' })).toBeNull()
+    const overview = renderPage('general')
+    expect(overview.container.querySelector('[data-slot="appearance-overview"]')).toBeTruthy()
+    expect(screen.getByRole('switch', { name: 'Tips & guided tours' })).toBeTruthy()
+    expect(screen.queryByRole('switch', { name: 'In-App Tips' })).toBeNull()
   })
 })
 

@@ -42,17 +42,17 @@ export const enBoot = {
     // Plain causes for a local backend boot failure (`classifyBootFailure`);
     // the raw output stays behind "Show recent logs".
     causes: {
-      exitedEarly: "Jaeger' background service stopped right after starting.",
-      timedOut: "Jaeger' background service didn't answer in time.",
+      exitedEarly: "Jaeger's background service stopped right after starting.",
+      timedOut: "Jaeger's background service didn't answer in time.",
       permission: "Jaeger couldn't write to its data folder (permission problem).",
       diskFull: 'The disk is full, so Jaeger could not start.',
       portInUse: 'Another program is using the network port Jaeger needs.',
-      installMissing: "Part of Jaeger' installation is missing. Choose Repair install to put it back."
+      installMissing: "Part of Jaeger's installation is missing. Choose Repair install to put it back."
     },
     failure: {
       title: "Jaeger couldn't start",
       description:
-        "Jaeger' background service didn't come up. Try one of the recovery steps below. Nothing here deletes your chats or settings.",
+        "Jaeger's background service didn't come up. Try one of the recovery steps below. Nothing here deletes your chats or settings.",
       details: 'Details',
       remoteTitle: 'Remote gateway sign-in required',
       remoteDescription:
@@ -73,12 +73,11 @@ export const enBoot = {
         `Signs out of the saved remote browser session, then opens ${signInLabel}. Use local gateway to switch to the bundled backend instead.`,
       signOutAndSignIn: 'Sign out & sign in',
       remoteFailureHint: 'Check the gateway URL and sign-in under Gateway settings, or switch to the local gateway.',
-      cloudDownTitle: 'Jaeger Cloud agent is down',
+      cloudDownTitle: 'Remote agent unavailable',
       cloudDownDescription:
-        'The Jaeger-managed cloud agent this gateway connects to is returning a server error. It cannot be restarted from here — check its status, switch to the local gateway, or get support.',
-      cloudDownHint:
-        'The buttons below open the Jaeger Cloud (instance status and controls) and our Discord for support.',
-      cloudDownCheckPortal: 'Check Portal status',
+        'The server reported an error. Try again or check the connection with your provider.',
+      cloudDownHint: 'Open the Jaeger setup guide for connection troubleshooting.',
+      cloudDownCheckPortal: 'Open setup guide',
       cloudDownDiscord: 'Get help on Discord',
       hideRecentLogs: 'Hide recent logs',
       showRecentLogs: 'Show recent logs',
@@ -111,7 +110,7 @@ export const enBoot = {
       startAnyway: 'Start anyway…',
       confirmTitle: 'Start Jaeger while the update still holds it?',
       confirmBody:
-        "The leftover update process may still be changing Jaeger' files. Starting now can load a half-updated install, which may not work until you run the update again. Jaeger records this choice in its log and leaves the update marker in place.",
+        "The leftover update process may still be changing Jaeger's files. Starting now can load a half-updated install, which may not work until you run the update again. Jaeger records this choice in its log and leaves the update marker in place.",
       confirmKeepWaiting: 'Keep waiting',
       confirmStart: 'Start anyway',
       startAnywayRefused: 'What holds the install changed before Jaeger could start. Review it and try again.'

@@ -8,6 +8,7 @@ import type { ConversationStatus } from '../hooks/use-voice-conversation'
 import type { ChatBarState, VoiceActivityState, VoiceStatus } from '../types'
 
 import { PortalComposer } from './portal-composer'
+import type { PortalComposerProps } from './types'
 
 /** The ChatBar → Portal boundary. Keeping the two grouped objects (conversation / dictation) here
  *  stops the already-long ChatBar from growing with the redesign's prop plumbing. */
@@ -37,7 +38,7 @@ interface PortalComposerHostProps {
   editorRef: RefObject<HTMLDivElement | null>
   guidedChat: boolean
   hasComposerPayload: boolean
-  input: ReactNode
+  input: PortalComposerProps['input']
   model: ChatBarState['model']
   onEndConversation: () => void
   onInsertText: (text: string) => void

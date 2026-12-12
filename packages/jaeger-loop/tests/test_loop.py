@@ -9,8 +9,7 @@ from pathlib import Path
 from jaeger_authority import PolicyEngine, UnconfinedSandbox
 from jaeger_contracts import ExecutionLoopPort, ToolResult
 from jaeger_events import EventBus
-from jaeger_loop import AgentLoop, TurnVerdict
-from jaeger_loop.loop import TaskConvergenceController
+from jaeger_loop import AgentLoop, TaskConvergenceController, TurnVerdict
 from jaeger_memory import SqliteStateMemory
 from jaeger_models import ReplayModel
 from jaeger_reliability import ReliabilityEngine
@@ -563,7 +562,7 @@ def test_agent_loop_restricts_repeated_untested_edits_to_verification_tools(tmp_
 def test_verified_edit_waits_for_every_requested_artifact(tmp_path: Path) -> None:
     convergence = TaskConvergenceController("Fix metrics.py, run tests, and create report.json")
     convergence.record_tool_result("write_file", {"path": "metrics.py"}, ok=True)
-    convergence.record_tool_result("shell", {"command": "python3 -m unittest -q"}, ok=True)
+    convergence.record_tool_result("shell", {"command": "python3 -m unittest -q"}, ok=True, returncode=0)
     (tmp_path / "metrics.py").write_text("# fixed\n")
 
     assert convergence.force_synthesis_reason(tmp_path) is None

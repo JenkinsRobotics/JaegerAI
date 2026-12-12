@@ -111,7 +111,7 @@ it('turns the relay’s refused Nous login into a sign-in on the serving gateway
   await expect(reachCloudMachine(relays, 'owl')).rejects.toBeInstanceOf(CloudSignInRequiredError)
   const prompt = $notifications.get().find(n => n.id === 'cloud-signin:owl')
   expect(prompt?.title).toBe('Sign in again')
-  expect(prompt?.action?.label).toBe('Sign in to Nous')
+  expect(prompt?.action?.label).toBe('Sign in to Jaeger')
 
   prompt?.action?.onClick()
   await vi.waitFor(() => expect(api).toHaveBeenCalled())
@@ -195,7 +195,7 @@ it.each(['insufficient_scope', 'portal_signin_required', 'org_selection_required
 
     expect(desktopPrompt).toEqual(webappPrompt)
     expect(desktopPrompt).toEqual([
-      expect.objectContaining({ id: 'cloud-signin:owl', label: 'Sign in to Nous', title: 'Sign in again' })
+      expect.objectContaining({ id: 'cloud-signin:owl', label: 'Sign in to Jaeger', title: 'Sign in again' })
     ])
     $notifications.get()[0].action!.onClick()
     expect($desktopOnboarding.get().targetScope).toEqual({ connectionId: 'local', profile: 'default' })

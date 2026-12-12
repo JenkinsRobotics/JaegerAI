@@ -51,6 +51,8 @@ class LearningEntry:
     tags: tuple[str, ...] = ()
     parent_ids: tuple[str, ...] = ()
     recall_count: int = 0
+    share_across_projects: bool = False
+    generalized: bool = False
     last_recalled_at: float = 0.0
     created_at: float = 0.0
     updated_at: float = 0.0
@@ -65,6 +67,8 @@ class LearningEntry:
             "tags": list(self.tags),
             "parent_ids": list(self.parent_ids),
             "recall_count": self.recall_count,
+            "share_across_projects": self.share_across_projects,
+            "generalized": self.generalized,
             "last_recalled_at": self.last_recalled_at,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
@@ -151,6 +155,23 @@ class PersistentLearningStore:
                 """
             )
 
+            # Existing rows lack source boundaries. They remain available for explicit
+            # owner review, but cannot enter another prompt or proposal automatically.
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(learning_entries)")}
+            if "share_across_projects" not in columns:
+                conn.execute("ALTER TABLE learning_entries ADD COLUMN share_across_projects INTEGER NOT NULL DEFAULT 0")
+            if "generalized" not in columns:
+                conn.execute("ALTER TABLE learning_entries ADD COLUMN generalized INTEGER NOT NULL DEFAULT 0")
+
+    def set_sharing(self, entry_id: str, *, enabled: bool) -> bool:
+        if type(enabled) is not bool:
+            raise ValueError("Sharing must be a boolean")
+        with self._lock, self._connect() as conn:
+            return conn.execute(
+                "UPDATE learning_entries SET share_across_projects = ? WHERE entry_id = ?",
+                (enabled, entry_id),
+            ).rowcount == 1
+
     def add(
         self,
         *,
@@ -161,6 +182,7 @@ class PersistentLearningStore:
         tags: Sequence[str] = (),
         parent_ids: Sequence[str] = (),
         entry_id: str | None = None,
+        generalized: bool = False,
     ) -> LearningEntry:
         clean_scope = scope if scope in VALID_SCOPES else "learned_knowledge"
         eid = entry_id or f"mem_{uuid.uuid4().hex[:12]}"
@@ -173,8 +195,8 @@ class PersistentLearningStore:
                 """
                 INSERT OR REPLACE INTO learning_entries
                 (entry_id, scope, subject, content, importance, tags_json, parent_ids_json,
-                 recall_count, last_recalled_at, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0.0, ?, ?)
+                 recall_count, last_recalled_at, created_at, updated_at, share_across_projects, generalized)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0.0, ?, ?, ?, ?)
                 """,
                 (
                     eid,
@@ -186,6 +208,8 @@ class PersistentLearningStore:
                     json.dumps(list(norm_parents)),
                     now,
                     now,
+                    generalized,
+                    generalized,
                 ),
             )
         return LearningEntry(
@@ -196,6 +220,8 @@ class PersistentLearningStore:
             importance=imp,
             tags=norm_tags,
             parent_ids=norm_parents,
+            share_across_projects=generalized,
+            generalized=generalized,
             created_at=now,
             updated_at=now,
         )
@@ -209,6 +235,7 @@ class PersistentLearningStore:
         confidence: float = 0.75,
         subject: str = "owner",
         parent_ids: Sequence[str] = (),
+        generalized: bool = False,
     ) -> LearningEntry:
         """High-level reflection adapter mapping semantic reflection kinds onto scoped learning entries."""
         kind_low = str(kind or "learned_knowledge").strip().lower()
@@ -230,6 +257,7 @@ class PersistentLearningStore:
             importance=max(0.1, min(1.0, float(confidence))),
             tags=all_tags,
             parent_ids=parent_ids,
+            generalized=generalized,
         )
 
     @staticmethod
@@ -246,19 +274,36 @@ class PersistentLearningStore:
             last_recalled_at=float(row[8] or 0.0),
             created_at=float(row[9] or 0.0),
             updated_at=float(row[10] or 0.0),
+            share_across_projects=bool(row[11]),
+            generalized=bool(row[12]),
         )
 
-    def list_entries(self, *, scope: str | None = None, limit: int = 100) -> list[LearningEntry]:
+    def generalized_entries(self, *, scope: str, limit: int) -> list[LearningEntry]:
+        """Only fixed-vocabulary lessons may feed unattended skill synthesis."""
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """SELECT * FROM learning_entries WHERE scope = ? AND generalized = 1
+                   AND share_across_projects = 1 ORDER BY updated_at DESC LIMIT ?""",
+                (scope, max(1, int(limit))),
+            ).fetchall()
+        return [self._row_to_entry(row) for row in rows]
+
+    def entry_count(self) -> int:
+        """Return a diagnostic count without reading or changing private content."""
+        with self._lock, self._connect() as conn:
+            return int(conn.execute("SELECT count(*) FROM learning_entries").fetchone()[0])
+
+    def list_entries(self, *, scope: str | None = None, limit: int = 100, offset: int = 0) -> list[LearningEntry]:
         with self._lock, self._connect() as conn:
             if scope:
                 rows = conn.execute(
-                    "SELECT * FROM learning_entries WHERE scope = ? ORDER BY updated_at DESC LIMIT ?",
-                    (scope, max(1, int(limit))),
+                    "SELECT * FROM learning_entries WHERE scope = ? ORDER BY updated_at DESC, entry_id LIMIT ? OFFSET ?",
+                    (scope, max(1, int(limit)), max(0, int(offset))),
                 ).fetchall()
             else:
                 rows = conn.execute(
-                    "SELECT * FROM learning_entries ORDER BY updated_at DESC LIMIT ?",
-                    (max(1, int(limit)),),
+                    "SELECT * FROM learning_entries ORDER BY updated_at DESC, entry_id LIMIT ? OFFSET ?",
+                    (max(1, int(limit)), max(0, int(offset))),
                 ).fetchall()
         return [self._row_to_entry(r) for r in rows]
 
@@ -269,18 +314,18 @@ class PersistentLearningStore:
         scopes: Sequence[str] | None = None,
         limit: int = 8,
         stamp_recall: bool = True,
+        shared_only: bool = False,
     ) -> list[LearningEntry]:
         """Adaptive multi-factor recall (token overlap + recency + importance + recall boost)."""
         q_tokens = set(_TOKEN_RE.findall((query or "").lower()))
+        # Apply consent before ranking, limiting or stamping recall history.
+        sql = "SELECT * FROM learning_entries WHERE 1"
+        if shared_only:
+            sql += " AND share_across_projects = 1"
+        if scopes:
+            sql += " AND scope IN (" + ",".join("?" for _ in scopes) + ")"
         with self._lock, self._connect() as conn:
-            if scopes:
-                placeholders = ",".join("?" for _ in scopes)
-                rows = conn.execute(
-                    f"SELECT * FROM learning_entries WHERE scope IN ({placeholders})",
-                    tuple(scopes),
-                ).fetchall()
-            else:
-                rows = conn.execute("SELECT * FROM learning_entries").fetchall()
+            rows = conn.execute(sql, tuple(scopes or ())).fetchall()
 
         now = time.time()
         scored: list[tuple[float, LearningEntry]] = []

@@ -39,67 +39,6 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-CORE_PKGS=(
-  jaeger-contracts
-  jaeger-events
-  jaeger-reliability
-  jaeger-models
-  jaeger-authority
-  jaeger-memory
-  jaeger-tools
-  jaeger-lsp
-  jaeger-checkpoints
-  jaeger-loop
-  jaeger-orchestration
-  jaeger-rooms
-  jaeger-acp
-  jaeger-skills
-  jaeger-mcp
-  jaeger-macos
-  jaeger-cognition
-  jaeger-avatar
-  jaeger-evals
-  jaeger-protocols
-  jaeger-gateway
-)
-
-BUSINESS_PKGS=(
-  jaeger-business
-  jaeger-youtube
-  jaeger-channels
-)
-
-COMPANION_PKGS=(
-  jaeger-kokoro-tts
-  jaeger-whisper-stt
-  jaeger-realtime
-  jaeger-vision
-  jaeger-embodiment-minecraft
-)
-
-DROID_PKGS=(
-  jaeger-droid
-  jaeger-hardware
-  jaeger-wake
-  jaeger-choreography
-  jaeger-satellite
-)
-
-SELECTED=("${CORE_PKGS[@]}")
-case "${PROFILE}" in
-  # The Gateway imports these lightweight adapters at startup. The portable
-  # profile does not need the native MLX/Kokoro and Whisper engine packages.
-  core) SELECTED+=(jaeger-youtube jaeger-channels jaeger-realtime jaeger-vision "${DROID_PKGS[@]}") ;;
-  business)  SELECTED+=("${BUSINESS_PKGS[@]}") ;;
-  companion) SELECTED+=("${COMPANION_PKGS[@]}") ;;
-  droid)     SELECTED+=("${COMPANION_PKGS[@]}" "${DROID_PKGS[@]}") ;;
-  full)      SELECTED+=("${BUSINESS_PKGS[@]}" jaeger-realtime jaeger-vision jaeger-embodiment-minecraft "${DROID_PKGS[@]}") ;;
-  *)
-    echo "Unknown profile: ${PROFILE} (expected core|business|companion|droid|full)" >&2
-    exit 2
-    ;;
-esac
-
 if [[ "${PROFILE}" == "core" ]]; then
   VENV_DIR="${VENV_DIR:-${HOME}/.jaeger/core-venv}"
   STATE_DIR="${JAEGER_STATE_DIR:-${HOME}/.jaeger/core}"
@@ -107,6 +46,24 @@ else
   VENV_DIR="${VENV_DIR:-${HOME}/.jaeger/venv}"
   STATE_DIR="${JAEGER_STATE_DIR:-${HOME}/.jaeger}"
 fi
+
+# Resolve the interpreter before asking it to read the package manifest.
+PY="$VENV_DIR/bin/python"
+MANIFEST_PY=""
+for candidate in "$PY" "${JAEGER_BOOTSTRAP_PYTHON:-python3.12}" python3.11 python3; do
+  if command -v "$candidate" >/dev/null 2>&1 &&
+    "$candidate" -B -c 'import sys; raise SystemExit(not ((3, 11) <= sys.version_info[:2] < (3, 13)))'; then
+    MANIFEST_PY="$candidate"
+    break
+  fi
+done
+if [[ -z "$MANIFEST_PY" ]]; then
+  echo "JaegerAI needs Python 3.11 or 3.12. Install it and set JAEGER_BOOTSTRAP_PYTHON to its executable, then retry." >&2
+  exit 1
+fi
+
+PKG_NAMES="$("${MANIFEST_PY}" -B "${REPO_ROOT}/scripts/setup.py" --profile "${PROFILE}" --list-packages)"
+read -r -a SELECTED <<< "${PKG_NAMES}"
 
 echo "[jaeger-setup] Repo:    ${REPO_ROOT}"
 echo "[jaeger-setup] Profile: ${PROFILE} (${#SELECTED[@]} modular packages)"
@@ -117,45 +74,49 @@ if [[ "${DRY_RUN}" -eq 1 ]]; then
   exit 0
 fi
 
-if [[ ! -x "${VENV_DIR}/bin/python" ]]; then
-  BOOTSTRAP_PY=""
-  for candidate in "${JAEGER_BOOTSTRAP_PYTHON:-python3.12}" python3.11 python3; do
-    if command -v "${candidate}" >/dev/null 2>&1 &&
-      "${candidate}" -c 'import sys; raise SystemExit(not ((3, 11) <= sys.version_info[:2] < (3, 13)))'; then
-      BOOTSTRAP_PY="${candidate}"
-      break
-    fi
-  done
-  if [[ -z "${BOOTSTRAP_PY}" ]]; then
-    echo "JaegerAI needs Python 3.11 or 3.12. Set JAEGER_BOOTSTRAP_PYTHON to its executable." >&2
-    exit 1
-  fi
-  echo "[jaeger-setup] Creating virtual environment at ${VENV_DIR}..."
-  "${BOOTSTRAP_PY}" -m venv "${VENV_DIR}"
+if [[ "$PROFILE" == full && "$SKIP_UI" == 0 ]] && ! command -v bun >/dev/null 2>&1; then
+  echo "Install Bun (https://bun.sh), put bun on PATH and retry, or pass --skip-ui for the backend only." >&2
+  exit 1
 fi
 
-PIP="${VENV_DIR}/bin/pip"
-PY="${VENV_DIR}/bin/python"
+# Preserve the exit status and existing user state on an interrupted install.
+trap 'echo "[jaeger-setup] Setup incomplete. Fix the error above and retry the same install command." >&2' ERR
+trap 'echo "[jaeger-setup] Setup interrupted. Please retry the same install command." >&2; exit 130' INT
+trap 'echo "[jaeger-setup] Setup interrupted. Please retry the same install command." >&2; exit 143' TERM
+
+if [[ ! -x "$PY" ]]; then
+  echo "[jaeger-setup] Creating virtual environment at $VENV_DIR..."
+  "$MANIFEST_PY" -m venv "$VENV_DIR"
+elif [[ "$MANIFEST_PY" != "$PY" ]]; then
+  echo "The selected environment needs Python 3.11 or 3.12. Set JAEGER_VENV to a new directory and retry." >&2
+  exit 1
+fi
+
+# venv creates the interpreter before bootstrapping pip. Resume in place.
+if ! "$PY" -m pip --version >/dev/null 2>&1; then
+  echo "[jaeger-setup] Restoring pip in $VENV_DIR..."
+  "$PY" -m ensurepip --upgrade
+fi
 
 echo "[jaeger-setup] Ensuring base runtime dependencies..."
 SETUPTOOLS='setuptools>=68'
 if [[ "${PROFILE}" == "companion" || "${PROFILE}" == "droid" ]]; then
   SETUPTOOLS='setuptools>=83'
 fi
-"${PIP}" install -q "${SETUPTOOLS}" wheel aiohttp httpx pydantic pyyaml mcp
+"$PY" -m pip install -q "${SETUPTOOLS}" wheel aiohttp httpx pydantic pyyaml mcp
 
 PACKAGE_DIRS=()
 for pkg in "${SELECTED[@]}"; do
   pkg_dir="${REPO_ROOT}/packages/${pkg}"
-  if [[ -d "${pkg_dir}" ]]; then
-    PACKAGE_DIRS+=("${pkg_dir}")
-  fi
+  PACKAGE_DIRS+=("${pkg_dir}")
 done
 echo "[jaeger-setup] Installing ${#SELECTED[@]} standalone packages..."
 WHEEL_DIR="$(mktemp -d)"
 trap 'rm -rf "${WHEEL_DIR}"' EXIT
 "${PY}" -B "${REPO_ROOT}/scripts/install-packages.py" --no-install --no-build-isolation --wheel-dir "${WHEEL_DIR}" "${PACKAGE_DIRS[@]}"
-"${PIP}" install -q "${WHEEL_DIR}"/*.whl
+"$PY" -m pip install -q "${WHEEL_DIR}"/*.whl
+# Source updates can keep the same version. Refresh only our wheels.
+"$PY" -m pip install -q --force-reinstall --no-deps "${WHEEL_DIR}"/*.whl
 
 mkdir -p "${STATE_DIR}"
 

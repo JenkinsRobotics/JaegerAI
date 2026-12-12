@@ -10,6 +10,7 @@ requires-python = ">=3.11"
 dependencies = [
     "aiohttp>=3.10",
     "pydantic>=2.0",
+    "jaeger-acp",
     "jaeger-authority",
     "jaeger-avatar",
     "jaeger-channels",
@@ -28,6 +29,7 @@ dependencies = [
     "jaeger-protocols",
     "jaeger-realtime",
     "jaeger-reliability",
+    "jaeger-rooms",
     "jaeger-skills",
     "jaeger-tools",
     "jaeger-vision",

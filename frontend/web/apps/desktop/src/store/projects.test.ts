@@ -565,7 +565,7 @@ describe('createProject', () => {
     setShowAllProfiles(true)
 
     const pending = createProject({ folders: ['/srv/hermes'], name: 'Hermes Agent' })
-    const rejection = expect(pending).rejects.toThrow('Active Hermes profile changed while connecting')
+    const rejection = expect(pending).rejects.toThrow('Active Jaeger profile changed while connecting')
     const otherGateway = { connectionState: 'open', request }
     $activeGatewayProfile.set('other')
     activeGateway.mockReturnValue(otherGateway as never)

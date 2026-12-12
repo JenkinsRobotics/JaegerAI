@@ -26,6 +26,7 @@ class Clarifications:
     def __init__(self, db: StoreDatabase) -> None:
         self._db = db
         self._changed = threading.Condition()
+        self._worker_requests: dict[str, Any] = {}
         with self._db.connect() as conn:
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS clarifications (
@@ -36,10 +37,13 @@ class Clarifications:
             """)
             conn.execute("CREATE INDEX IF NOT EXISTS clarifications_open ON clarifications(session_id, status)")
 
-    def open(self, session_id: str, generation: int, args: Mapping[str, Any], *, timeout_s: int = 120) -> dict[str, Any]:
+    def open(self, session_id: str, generation: int, args: Mapping[str, Any], *, timeout_s: int = 120, worker: Any = None) -> dict[str, Any]:
         values = {key: args[key] for key in ("question", "options", "multi_select", "allow_freeform") if key in args}
+        prefix = "clarify_worker_" if worker else "clarify_"
+        if worker and isinstance(values.get("question"), str) and values["question"].strip():
+            values["question"] = f"{worker.label} {values['question']}"
         prompt = ClarifyRequestParams.model_validate({
-            **values, "prompt_id": f"clarify_{uuid.uuid4().hex}", "session_id": session_id,
+            **values, "prompt_id": f"{prefix}{uuid.uuid4().hex}", "session_id": session_id,
             "execution_generation": generation, "timeout_s": timeout_s,
         })
         ids = [option.id for option in prompt.options]
@@ -55,7 +59,20 @@ class Clarifications:
                 "INSERT INTO clarifications(prompt_id,session_id,generation,question_json,created_at,expires_at) VALUES(?,?,?,?,?,?)",
                 (prompt.prompt_id, session_id, generation, json.dumps(data), now, now + timeout_s),
             )
+        if worker:
+            with self._changed:
+                self._worker_requests[prompt.prompt_id] = worker
         return self._entry(data, now)
+
+    def current(self, prompt_id: str, session_id: str, generation: int, active_generation: int) -> bool:
+        if not prompt_id.startswith("clarify_worker_"):
+            return generation == active_generation
+        with self._changed:
+            worker = self._worker_requests.get(prompt_id)
+        return bool(
+            worker and worker.origin.session_id == session_id
+            and worker.origin.generation == generation and not worker.has_abort()
+        )
 
     @staticmethod
     def _entry(prompt: dict[str, Any], created_at: float) -> dict[str, Any]:
@@ -107,6 +124,8 @@ class Clarifications:
         return "answered"
 
     def cancel(self, prompt_id: str, reason: str) -> None:
+        with self._changed:
+            self._worker_requests.pop(prompt_id, None)
         with self._db.connect() as conn:
             conn.execute("UPDATE clarifications SET status = ? WHERE prompt_id = ? AND status = 'pending'", (reason, prompt_id))
 
@@ -134,30 +153,37 @@ class Clarifications:
                 self._changed.wait(min(remaining, 0.25))
 
 
-def ask_user(runtime: Any, args: Mapping[str, Any]) -> dict[str, Any]:
+def ask_user(runtime: Any, args: Mapping[str, Any], *, worker: Any = None) -> dict[str, Any]:
     from .coordinator import ACTIVE_RUN_CONTEXT
     from .stream import StaleWriterError
 
     ctx = ACTIVE_RUN_CONTEXT.get() or {}
     session_id = str(ctx.get("session_id") or "")
     generation = int(ctx.get("generation") or 0)
-    mailbox = runtime.coordinator.get_active_mailbox(session_id)
-    if not ctx.get("owner_local") or not session_id or not generation or mailbox is None:
-        return {"ok": False, "error": "Clarification requires an active local owner turn."}
+    if worker:
+        if worker.has_abort():
+            return {"ok": False, "error": "This worker no longer has an active owner chat."}
+        session_id, generation = worker.origin.session_id, worker.origin.generation
+        mailbox = worker
+    else:
+        mailbox = runtime.coordinator.get_active_mailbox(session_id)
+        if not ctx.get("owner_local") or not session_id or not generation or mailbox is None:
+            return {"ok": False, "error": "Clarification requires an active local owner turn."}
     try:
-        entry = runtime.store.clarifications.open(session_id, generation, args)
+        entry = runtime.store.clarifications.open(session_id, generation, args, worker=worker)
     except (ValidationError, ValueError):
         return {"ok": False, "error": "Provide a question with distinct options or allow free text."}
     prompt_id = entry["prompt_id"]
+    event_generation = None if worker else generation
     try:
-        runtime.hub.publish(session_id, "clarification.requested", {"prompt": entry}, generation=generation)
+        runtime.hub.publish(session_id, "clarification.requested", {"prompt": entry}, generation=event_generation)
         return runtime.store.clarifications.wait(prompt_id, mailbox)
     except StaleWriterError:
         return {"ok": False, "error": "This turn was superseded."}
     finally:
         runtime.store.clarifications.cancel(prompt_id, "cancelled")
         try:
-            runtime.hub.publish(session_id, "clarification.closed", {"prompt_id": prompt_id}, generation=generation)
+            runtime.hub.publish(session_id, "clarification.closed", {"prompt_id": prompt_id}, generation=event_generation)
         except StaleWriterError:
             logger.debug("Clarification %s closed after the turn was superseded", prompt_id)
 
@@ -170,7 +196,10 @@ def respond_to_clarification(store: Any, coordinator: Any, params: RequestRespon
             status = "session_mismatch"
         elif row["generation"] != params.execution_generation:
             status = "stale_generation"
-        elif row["status"] == "pending" and coordinator.active_generation(params.session_id) != params.execution_generation:
+        elif row["status"] == "pending" and not store.clarifications.current(
+            params.prompt_id, params.session_id, params.execution_generation,
+            coordinator.active_generation(params.session_id),
+        ):
             status = "stale_generation"
         else:
             try:
@@ -181,12 +210,16 @@ def respond_to_clarification(store: Any, coordinator: Any, params: RequestRespon
 
 
 
+def clarification_tool_result(runtime: Any, args: Mapping[str, Any], *, worker: Any = None) -> ToolResult:
+    answer = ask_user(runtime, args, worker=worker)
+    if not answer["ok"]:
+        return ToolResult("ask_user", False, error=answer["error"])
+    return ToolResult("ask_user", True, output=json.dumps(answer, ensure_ascii=False))
+
+
 def register_clarification_tool(runtime: Any) -> None:
     def handle(args: Mapping[str, Any]) -> ToolResult:
-        answer = ask_user(runtime, args)
-        if not answer["ok"]:
-            return ToolResult("ask_user", False, error=answer["error"])
-        return ToolResult("ask_user", True, output=json.dumps(answer, ensure_ascii=False))
+        return clarification_tool_result(runtime, args)
 
     runtime.tools.register(ToolSpec(
         name="ask_user",

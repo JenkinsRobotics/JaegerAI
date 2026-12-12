@@ -23,6 +23,19 @@
   inset: auto;
 }
 
+/* Reserve a row when the chat column and the chip cannot share a gutter.
+   The stage can be narrow even in a full-size window with split panes. */
+@container chat-stage (max-width: 87rem) {
+  :root[data-shell='portal'] .chat-agent-chip-anchor[data-placement='floating'] {
+    position: relative;
+    inset: auto;
+    align-self: flex-start;
+    flex: none;
+    margin-block-start: var(--portal-space-compact);
+    margin-inline-start: var(--portal-space-tight);
+  }
+}
+
 :root[data-shell='portal'] .portal-simple-chip-host {
   display: flex;
   align-items: center;

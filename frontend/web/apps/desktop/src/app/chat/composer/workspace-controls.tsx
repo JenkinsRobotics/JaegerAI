@@ -1,5 +1,5 @@
 import { useStore } from '@nanostores/react'
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 
 import { useSessionView } from '@/app/chat/session-view'
 import { Button } from '@/components/ui/button'
@@ -16,14 +16,16 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { releaseTypingFocus } from '@/components/ui/keyboard-first'
 import { HOVERABLE_TIP_DELAY_MS, Tip } from '@/components/ui/tooltip'
+import { useApprovalControls } from '@/app/shell/use-approval-controls'
 import { useI18n } from '@/i18n'
+import { notifyError } from '@/store/notifications'
 import { selectDesktopPaths } from '@/lib/desktop-fs'
 import { displayPath, pathLeaf } from '@/lib/display-path'
 import { Check, ChevronDown, FolderOpen, Pencil, Plus, Shield, ShieldOff } from '@/lib/icons'
 import { isSamePath } from '@/lib/path-compare'
 import { cn } from '@/lib/utils'
 import { requestGatewayForActiveRoute } from '@/store/active-route-request'
-import { $approvalModes, type ApprovalMode, setApprovalModeForProfile } from '@/store/approval-mode'
+import { type ApprovalMode, setApprovalModeForProfile } from '@/store/approval-mode'
 import { copyFilePath } from '@/store/file-actions'
 import { revealFileInTree } from '@/store/layout'
 import { $activeGatewayProfile } from '@/store/profile'
@@ -259,29 +261,13 @@ export function ComposerApprovalPill({
   disabled: boolean
   profile?: null | string
 }) {
-  const { t } = useI18n()
-  const copy = t.shell.approvalMode
   const activeProfile = useStore($activeGatewayProfile)
   const gatewayState = useStore($gatewayState)
-  const modes = useStore($approvalModes)
   const [open, setOpen] = useState(false)
 
   const targetProfile = (profile || activeProfile || 'default').trim() || 'default'
-  const mode: ApprovalMode = modes[targetProfile] ?? 'smart'
-
-  const labels = useMemo<Record<ApprovalMode, string>>(
-    () => ({ manual: copy.manual, smart: copy.smart, off: copy.off }),
-    [copy.manual, copy.off, copy.smart]
-  )
-
-  const descriptions = useMemo<Record<ApprovalMode, string>>(
-    () => ({
-      manual: copy.manualDescription,
-      smart: copy.smartDescription,
-      off: copy.offDescription
-    }),
-    [copy.manualDescription, copy.offDescription, copy.smartDescription]
-  )
+  const controls = useApprovalControls(targetProfile)
+  const mode = controls.current
 
   const setMenuOpen = (next: boolean) => {
     setOpen(next)
@@ -291,8 +277,8 @@ export function ComposerApprovalPill({
     }
   }
 
-  const label = labels[mode]
-  const title = `${copy.title}: ${label}`
+  const label = controls.label
+  const title = `${controls.title}: ${label}`
 
   return (
     <DropdownMenu onOpenChange={setMenuOpen} open={open}>
@@ -317,7 +303,8 @@ export function ComposerApprovalPill({
         </DropdownMenuTrigger>
       </Tip>
       <DropdownMenuContent align="start" className="w-72 p-1" side="top" sideOffset={8}>
-        <DropdownMenuLabel>{copy.title}</DropdownMenuLabel>
+        <DropdownMenuLabel>{controls.title}</DropdownMenuLabel>
+        {controls.scope && <p className="px-2 pb-1 text-xs text-(--ui-text-tertiary)">{controls.scope}</p>}
         <DropdownMenuSeparator />
         <DropdownMenuRadioGroup
           onValueChange={value => {
@@ -325,15 +312,15 @@ export function ComposerApprovalPill({
               (method, params) => requestGatewayForActiveRoute(targetProfile, method, params),
               targetProfile,
               value as ApprovalMode
-            ).catch(() => undefined)
+            ).catch(error => notifyError(error, 'Could not update permissions.'))
           }}
           value={mode}
         >
-          {(['manual', 'smart', 'off'] as const).map(value => (
-            <DropdownMenuRadioItem className="items-start gap-2" key={value} value={value}>
+          {controls.choices.map(value => (
+            <DropdownMenuRadioItem className="items-start gap-2" disabled={controls.disabled(value)} key={value} value={value}>
               <div className="min-w-0">
-                <div className="font-medium text-foreground">{labels[value]}</div>
-                <div className="text-[0.6875rem] leading-snug text-(--ui-text-tertiary)">{descriptions[value]}</div>
+                <div className="font-medium text-foreground">{controls.labelFor(value)}</div>
+                <div className="text-[0.6875rem] leading-snug text-(--ui-text-tertiary)">{controls.descriptionFor(value)}</div>
               </div>
             </DropdownMenuRadioItem>
           ))}

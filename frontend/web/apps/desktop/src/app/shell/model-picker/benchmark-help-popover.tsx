@@ -258,7 +258,7 @@ export function BenchmarkHelpPopover({ copy, onOpenChange, pickerOpenId }: Bench
         <a
           aria-label={`${copy.viewBench}${copy.opensInNewTab}`}
           className="mp-help-link"
-          href="https://github.com/JenkinsRobotics/JaegerAI"
+          href="https://github.com/JenkinsRobotics/JaegerAI/blob/master/dev/benchmark/HISTORY.md"
           onClick={event => {
             const input =
               event.detail === 0

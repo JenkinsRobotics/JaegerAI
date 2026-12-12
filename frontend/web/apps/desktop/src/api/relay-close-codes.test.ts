@@ -24,7 +24,7 @@ describe('HermesGateway SessionRelay close codes (4513 / 4514)', () => {
       await opened
 
       await expect(connectPromise).rejects.toThrow(
-        'Hermes gateway connection closed before protocol readiness (code 4513: gateway_unavailable: starting)'
+        'Jaeger gateway connection closed before protocol readiness (code 4513: gateway_unavailable: starting)'
       )
       expect(client.lastSocketClose).toEqual({
         code: WS_CLOSE_GATEWAY_UNAVAILABLE,
@@ -51,7 +51,7 @@ describe('HermesGateway SessionRelay close codes (4513 / 4514)', () => {
       const inFlight = client.request('gateway.ping')
       peer?.close(WS_CLOSE_GATEWAY_LOST, 'gateway_lost')
 
-      await expect(inFlight).rejects.toThrow('Hermes gateway connection closed (code 4514: gateway_lost)')
+      await expect(inFlight).rejects.toThrow('Jaeger gateway connection closed (code 4514: gateway_lost)')
       expect(client.lastSocketClose).toEqual({
         code: WS_CLOSE_GATEWAY_LOST,
         reason: 'gateway_lost'

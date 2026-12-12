@@ -19,9 +19,10 @@ from __future__ import annotations
 import asyncio
 import inspect
 import time
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Awaitable, Callable, Mapping
+from typing import Any
 
 from .world_model import PerceptionEvent, WorldModelStore
 
@@ -86,7 +87,7 @@ class CognitiveLifeLoop:
         self._cron: Any = None
         if CronScheduler is not None:
             self._cron = CronScheduler()
-        self._perception_queue: asyncio.Queue[PerceptionEvent] | None = None
+        self._perception_queue: asyncio.Queue[PerceptionEvent | str] | None = None
         self._task: asyncio.Task[None] | None = None
         self._running = False
 
@@ -126,11 +127,7 @@ class CognitiveLifeLoop:
             salience=salience,
         )
         self._world.observe(domain="perception", key=f"last_{modality}", value={"kind": kind, **dict(payload)}, source=modality)
-        if self._perception_queue is not None:
-            try:
-                self._perception_queue.put_nowait(ev)
-            except asyncio.QueueFull:
-                pass
+        self._enqueue(ev)
         return ev
 
     async def _invoke_handler(self, fn: ProactiveHandler, ctx: dict[str, Any]) -> dict[str, Any] | None:
@@ -232,24 +229,61 @@ class CognitiveLifeLoop:
                 pass
         return self._state
 
-    async def _run_forever(self) -> None:
-        self._perception_queue = asyncio.Queue(maxsize=256)
+    def _enqueue(self, item: PerceptionEvent | str) -> None:
+        """The Gateway and the supervisor can run on different event loops."""
+        task, queue = self._task, self._perception_queue
+        if not self.running or task is None or queue is None:
+            return
+
+        def deliver() -> None:
+            if self._perception_queue is queue and not queue.full():
+                queue.put_nowait(item)
+
+        try:
+            task.get_loop().call_soon_threadsafe(deliver)
+        except RuntimeError:
+            # Shutdown won the race. The next startup re-reads the committed state.
+            return
+
+    def signal_wake(self, waking: bool = True) -> None:
+        self._enqueue("perception:owner:wake" if waking else "settings_changed")
+
+    async def _run_forever(self, only_handler: str | None) -> None:
+        # The workbench has one handler, without cron, world writes, or any other initiative.
+        timeout = self._tick_interval_s
         while self._running:
             trigger = "temporal_tick"
             try:
-                ev = await asyncio.wait_for(self._perception_queue.get(), timeout=self._tick_interval_s)
-                trigger = f"perception:{ev.modality}:{ev.kind}"
-            except asyncio.TimeoutError:
+                assert self._perception_queue is not None
+                ev = await asyncio.wait_for(self._perception_queue.get(), timeout=timeout)
+                trigger = ev if isinstance(ev, str) else f"perception:{ev.modality}:{ev.kind}"
+            except TimeoutError:
                 pass
             if not self._running:
                 break
-            await self.step_once(trigger=trigger)
+            if only_handler is None:
+                if trigger != "settings_changed":
+                    await self.step_once(trigger=trigger)
+                continue
+            outcome = await self._invoke_handler(self._proactive_handlers[only_handler], {"trigger": trigger})
+            # A sleeping or event-driven companion requires no polling. Any committed
+            # settings change re-evaluates the decision on the supervisor thread.
+            timeout = None if (outcome or {}).get("reason") in {
+                "asleep", "event_only", "manual", "disabled",
+            } else self._tick_interval_s
 
-    def start(self) -> asyncio.Task[None]:
+    @property
+    def running(self) -> bool:
+        return self._running and self._task is not None and not self._task.done()
+
+    def start(self, *, only_handler: str | None = None) -> asyncio.Task[None]:
         if self._task is not None and not self._task.done():
             return self._task
+        if only_handler is not None and only_handler not in self._proactive_handlers:
+            raise ValueError("Unknown life loop handler")
+        self._perception_queue = asyncio.Queue(maxsize=256)
         self._running = True
-        self._task = asyncio.create_task(self._run_forever(), name="jaeger-cognitive-life-loop")
+        self._task = asyncio.create_task(self._run_forever(only_handler), name="jaeger-cognitive-life-loop")
         return self._task
 
     async def stop(self) -> None:
@@ -261,6 +295,7 @@ class CognitiveLifeLoop:
             except asyncio.CancelledError:
                 pass
             self._task = None
+            self._perception_queue = None
 
 
 __all__ = ["CognitiveLifeLoop", "CognitiveState", "ProactiveHandler"]

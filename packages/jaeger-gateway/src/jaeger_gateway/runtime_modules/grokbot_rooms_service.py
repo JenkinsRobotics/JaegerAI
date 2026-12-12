@@ -4,30 +4,39 @@ from __future__ import annotations
 
 import sys
 import threading
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any
 
 from jaeger_contracts import SandboxProfile
-from jaeger_rooms import Room, RoomMessage, TeamPack, install_team_pack, parse_team_pack, render_team_pack
+from jaeger_rooms import (
+    Room,
+    RoomMessage,
+    TeamPack,
+    install_team_pack,
+    parse_team_pack,
+    render_team_pack,
+)
+
+from .assignment_coordinator import enabled_specialist
 
 
 def pick_room_bot_auto(rt: Any, room: Room, text: str) -> list[str]:
     """Fast deterministic router choosing the best member bot when nobody is @mentioned."""
-    if not room.members:
+    available = {bot.bot_id for bot in rt.bot_roster.list_bots(enabled_only=True)}
+    members = [member for member in room.members if member in available]
+    if not members:
         return []
-    try:
-        best = rt.bot_roster.pick_best_bot(text)
-        if best is not None and best.bot_id in room.members:
-            return [best.bot_id]
-    except Exception:  # noqa: BLE001
-        pass
-    if room.lead_bot_id and room.lead_bot_id in room.members:
-        return [room.lead_bot_id]
-    return [room.members[0]]
+    best = rt.bot_roster.pick_best_bot(text)
+    if best is not None and best.bot_id in members:
+        return [best.bot_id]
+    return [room.lead_bot_id if room.lead_bot_id in members else members[0]]
 
 
 def _invoke_bot_in_room(rt: Any, room: Room, bot_id: str, prompt: str, _round_num: int) -> str:
     """Execute one specialist bot turn synchronously inside a worker thread for RoomTurnRouter."""
+    if bot_id not in room.members or enabled_specialist(rt, bot_id) is None:
+        return "(pass)"
     if rt.governor.snapshot().get("estop_active"):
         return "(pass)"
     ws = Path(room.working_folder).expanduser().resolve() if room.working_folder else rt.workspace
@@ -74,11 +83,28 @@ def post_room_message(
             },
         )
 
-    invoker = sync_invoke or (lambda rm, bid, pr, rn: _invoke_bot_in_room(rt, rm, bid, pr, rn))
+    unavailable: list[str] = []
+
+    def available(bot_id: str) -> bool:
+        if enabled_specialist(rt, bot_id) is not None:
+            return True
+        if bot_id not in unavailable:
+            unavailable.append(bot_id)
+        return False
+
+    def invoker(rm: Room, bid: str, prompt: str, round_num: int) -> str | Mapping[str, Any]:
+        # Recheck on each round. A previous reply can mention a retired member.
+        if not available(bid):
+            return "(pass)"
+        if sync_invoke is not None:
+            return sync_invoke(rm, bid, prompt, round_num)
+        return _invoke_bot_in_room(rt, rm, bid, prompt, round_num)
+
+
     auto_picker: Callable[[Room, str], Sequence[str]] = lambda rm, txt: pick_room_bot_auto(rt, rm, txt)
 
     if not async_turn:
-        return rt.room_router.run_turn(
+        result = rt.room_router.run_turn(
             room_id_or_slug,
             sender=sender,
             text=text,
@@ -88,6 +114,7 @@ def post_room_message(
             auto_picker=auto_picker,
             on_message=_emit_msg,
         )
+        return {**result, "unavailable_targets": unavailable}
 
     room = rt.rooms.get(room_id_or_slug)
     if room is None:
@@ -109,6 +136,9 @@ def post_room_message(
     targets = rt.room_router.resolve_targets(
         room, text, sender=sender, reply_to_author=reply_author, auto_picker=auto_picker
     )
+
+    targets = [bot_id for bot_id in targets if available(bot_id)]
+    initially_unavailable = unavailable.copy()
 
     def _bg_worker() -> None:
         cur_targets = list(targets)
@@ -161,6 +191,7 @@ def post_room_message(
         "slug": room.slug,
         "user_message": user_msg.to_dict(),
         "dispatched_targets": targets,
+        "unavailable_targets": initially_unavailable,
         "async": True,
     }
 

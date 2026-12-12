@@ -136,3 +136,45 @@ def test_existing_database_keeps_old_receipts_and_records_new_input(tmp_path: Pa
     assert is_replay and receipt["result"] == {"content": "Older answer"}
     upgraded.admit_request(sid, "New input", request_id="new")
     assert upgraded.list_chat_work(sid)[0]["title"] == "New input"
+
+
+@pytest.mark.asyncio
+async def test_offline_turn_cannot_replay_online_or_be_promoted_into_ordinary_turn(tmp_path: Path) -> None:
+    from jaeger_gateway.coordinator import ACTIVE_RUN_CONTEXT
+
+    store = GatewayStore(tmp_path / "gateway.sqlite3")
+    sid = store.create_session(title="Chat")["session_id"]
+    started, release = threading.Event(), threading.Event()
+    observed = []
+
+    def execute(_sid, prompt, _generation, _hub):
+        observed.append((prompt, (ACTIVE_RUN_CONTEXT.get() or {}).get("client_controls")))
+        if prompt == "first":
+            started.set()
+            assert release.wait(8)
+        return {"ok": True, "content": prompt}
+
+    hub = SessionEventHub()
+    coordinator = RunCoordinator(store=store, hub=hub, executor=execute)
+    try:
+        app = create_gateway_app(store=store, coordinator=coordinator, hub=hub)
+        async with TestClient(TestServer(app)) as client:
+            base = f"/v1/sessions/{sid}"
+            first = {"prompt": "first", "request_id": "first"}
+            offline = {"client_controls": {"offline_only": True}}
+            assert (await client.post(base + "/runs", json=first)).status == 202
+            assert await asyncio.to_thread(started.wait, 3)
+            assert (await client.post(base + "/runs", json={**first, **offline})).status == 409
+            strict = {"prompt": "private", "request_id": "second", **offline}
+            assert (await client.post(base + "/steer", json=strict)).status == 409
+            steer = {**strict, "multitask_strategy": "steer"}
+            assert (await client.post(base + "/runs", json=steer)).status == 409
+            assert (await client.post(base + "/runs", json=strict)).status == 202
+            assert (await client.post(base + "/queue/second/steer")).status == 409
+            _, second = coordinator.submit(sid, "private", request_id="second", **offline)
+            release.set()
+            assert (await asyncio.wrap_future(second))["content"] == "private"
+            assert observed == [("first", {}), ("private", {"offline_only": True})]
+    finally:
+        release.set()
+        coordinator.close()

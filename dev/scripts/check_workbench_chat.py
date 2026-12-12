@@ -1,0 +1,317 @@
+"""Check the installed browser UI and Gateway with an isolated loopback model.
+
+Requires Playwright with Chromium, an installed Jaeger venv and a built web cache.
+Does not use the current account's Gateway, models, project files or browser state.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import secrets
+import socket
+import subprocess
+import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import check_macos_workbench as smoke
+
+MODEL = "qwen3.5:9b"
+ALT_MODEL = "qwen3.5:4b"
+CLOUD_FIXTURE = "review-fixture:cloud"
+
+
+class TestProvider(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        return
+
+    def respond(self):
+        request = json.loads(
+            self.rfile.read(int(self.headers.get("Content-Length") or 0)) or "{}"
+        )
+        data = {"models": []}
+        models = getattr(self.server, "fixture_models", (MODEL,))
+        if self.path == "/api/tags":
+            data = {
+                "models": [
+                    {
+                        "name": model_id,
+                        "model": model_id,
+                        "size": 6300000000 if model_id == MODEL else 3000000000,
+                        "details": {"family": "qwen"},
+                    }
+                    for model_id in models
+                ]
+            }
+        elif self.path == "/api/version":
+            data = {"version": "0.20.1"}
+        elif self.path == "/api/show":
+            data = {
+                "capabilities": ["completion", "tools"],
+                "model_info": {"qwen.context_length": 32000},
+            }
+        elif self.path == "/api/chat":
+            model = request.get("model")
+            self.server.requests.append(model)
+            if model not in models:
+                self.send_error(422)
+                return
+            scenario = getattr(self.server, "scenario", None)
+            if scenario is not None and request.get("tools"):
+                scenario.reply(self, request)
+                return
+            reply = self.server.nonce if request.get("tools") else "OK"
+            data = {
+                "model": model,
+                "message": {"role": "assistant", "content": reply},
+                "done": True,
+                "done_reason": "stop",
+                "eval_count": 5,
+                "prompt_eval_count": 23,
+            }
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write((json.dumps(data) + "\n").encode())
+
+    do_GET = do_POST = respond
+
+
+def check_layout(page, nonce, evidence, *, with_team=False):
+    # Wait for the actual hit target. Text is already in the DOM during the connection overlay.
+    chip = page.get_by_test_id("chat-agent-chip")
+    # The Hermes renderer only shows a switcher when a choice exists.
+    target = chip if with_team else page.get_by_role("textbox", name="Message Jaeger")
+    bubble = page.locator(".composer-human-message").first
+    target.click(trial=True, timeout=8000)
+    failures = []
+    for width in (390, 768, 900, 1024, 1440):
+        page.set_viewport_size({"width": width, "height": 880})
+        page.evaluate("() => document.fonts.ready")
+        target.click(trial=True, timeout=5000)
+        page.get_by_text(nonce, exact=True).first.wait_for(timeout=5000)
+        if evidence:
+            page.screenshot(path=str(evidence / f"chat-{width}.png"))
+        if not with_team and chip.count():
+            raise RuntimeError("Unexpected agent switcher in a one-agent chat")
+        a, b = target.bounding_box(), bubble.bounding_box()
+        overlap = all(
+            min(a[k] + a[s], b[k] + b[s]) > max(a[k], b[k])
+            for k, s in (("x", "width"), ("y", "height"))
+        )
+        if overlap or page.evaluate("document.body.scrollWidth > window.innerWidth"):
+            failures.append(width)
+    if failures:
+        raise RuntimeError(
+            f"Chat controls overlap the prompt or page overflows at {failures}"
+        )
+
+
+def verify_solo(page, port):
+    roster = json.loads(smoke.get(port, "/v1/bots?include_disabled=true"))
+    if roster.get("bots") != []:
+        raise RuntimeError(
+            "Fresh desktop created specialists before the owner opted in"
+        )
+    profiles = page.evaluate(
+        """async () => {
+            const {profiles} = await (await fetch('/api/profiles')).json()
+            return profiles.map(p => [p.display_name, p.is_default])
+        }"""
+    )
+    if profiles != [["Jaeger", True]]:
+        raise RuntimeError("Expected only the Jaeger profile during setup")
+
+
+def add_test_team(page, port):
+    # Only the multi-agent scenarios opt in to specialists, after solo setup.
+    origin = f"http://{smoke.HOST}:{port}"
+    for name in ("Coder", "Ops", "Researcher", "Creator"):
+        reply = page.request.post(
+            origin + "/v1/bots",
+            headers={"Origin": origin, "Sec-Fetch-Site": "same-origin"},
+            data={
+                "bot_id": name.lower(),
+                "name": name,
+                "specialty": name,
+                "instructions": f"Use the {name} test team's review checklist.",
+            },
+        )
+        if not reply.ok or not reply.json().get("ok"):
+            raise RuntimeError(f"Could not add the {name} test specialist")
+    page.reload(wait_until="domcontentloaded")
+
+
+def exercise(page, port, provider, evidence, *, usage_home: Path | None = None):
+    from playwright.sync_api import expect
+
+    errors = []
+    page.on("pageerror", lambda exc: errors.append(str(exc)[:180]))
+    page.goto(f"http://{smoke.HOST}:{port}", wait_until="domcontentloaded")
+    dialog = page.get_by_role("dialog").filter(has_text="Choose a chat model")
+    dialog.locator("select").select_option(value=MODEL, timeout=25000)
+    verify_solo(page, port)
+    if evidence:
+        page.screenshot(path=str(evidence / "first-setup.png"))
+    dialog.get_by_role("button", name="Verify and use model").click()
+    page.get_by_role("button", name="Open chat").click()
+    expect(dialog).to_have_count(0)
+    expect(page.locator("body")).to_contain_text("Qwen3.5:9B")
+    if usage_home is not None:
+        from workbench_usage import verify_usage
+
+        verify_usage(page, usage_home, evidence)
+    page.get_by_role("button", name="Wake Up", exact=True).first.click()
+    scene = page.get_by_role("dialog", name="Sands of Time")
+    scene.get_by_role("button", name="Wake Up").click()
+    scene.get_by_role("button", name="Sleep").wait_for()
+    awake = json.loads(smoke.get(port, "/v1/awake"))
+    if not awake["engine_running"]:
+        raise RuntimeError(
+            "The standard installed workbench did not start the life loop"
+        )
+    scene.get_by_role("button", name="Activity", exact=True).click()
+    expect(scene.get_by_text("No eligible goal to review.")).to_be_visible(
+        timeout=12000
+    )
+    scene.get_by_role("button", name="Settings", exact=True).click()
+    scene.get_by_role("button", name="Custom", exact=True).click()
+    profile = scene.get_by_role("combobox", name="Intelligence profile", exact=True)
+    expect(profile).to_have_value("power_saving")
+    pause = scene.get_by_label("Pause personal activity", exact=True)
+    pause.click()
+    expect(pause).to_be_checked()
+    expect(scene.get_by_text("Personal activity paused", exact=True)).to_be_visible()
+    scene.get_by_role("button", name="Sleep", exact=True).click()
+    scene.get_by_role("button", name="Wake Up", exact=True).click()
+    expect(scene.get_by_text("Personal activity paused", exact=True)).to_be_visible()
+    pause.click()
+    expect(pause).not_to_be_checked()
+    expect(scene.get_by_text("Personal activity paused", exact=True)).to_have_count(0)
+    scene.get_by_role("button", name="Default · Recommended").click()
+    expect(profile).to_have_count(0)
+    updated = json.loads(smoke.get(port, "/v1/awake"))
+    if len(updated["recent_checks"]) != 1 or updated["custom"]:
+        raise RuntimeError("A paused wake admitted work or failed to restore defaults")
+    if json.loads(smoke.get(port, "/v1/awake/journal"))["entries"]:
+        raise RuntimeError("A personal check invented a journal entry")
+    page.get_by_role("button", name="Close Awake").click()
+    editor = page.locator("[role=textbox][contenteditable=true]:visible").first
+    editor.fill(
+        "Confirm this project is ready for the review meeting. Reply with the confirmation code only."
+    )
+    editor.press("Enter")
+    page.get_by_text(provider.nonce, exact=True).first.wait_for(timeout=15000)
+    page.reload(wait_until="domcontentloaded")
+    page.get_by_text(provider.nonce, exact=True).first.wait_for(timeout=15000)
+    verify_solo(page, port)
+    expect(page.get_by_role("textbox", name="Message Jaeger")).to_be_visible()
+    expect(dialog).to_have_count(0)
+    current = json.loads(smoke.get(port, "/v1/awake"))
+    if (
+        not awake["first_wake"]
+        or current["first_wake"] != awake["first_wake"]
+        or current["lifetime_s"] < awake["lifetime_s"]
+    ):
+        raise RuntimeError("First wake or lifetime did not survive reload")
+    check_layout(page, provider.nonce, evidence)
+    if len(provider.requests) < 2 or set(provider.requests) != {MODEL} or errors:
+        raise RuntimeError(
+            f"Unexpected model requests or browser errors: {provider.requests}, {errors}"
+        )
+
+
+def main():
+    from playwright.sync_api import sync_playwright
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=smoke.ROOT)
+    parser.add_argument("--venv", type=Path, required=True)
+    parser.add_argument("--cache", type=Path, required=True)
+    parser.add_argument("--evidence", type=Path)
+    parser.add_argument(
+        "--switching",
+        action="store_true",
+        help="Also exercise specialist tabs, two projects, drafts and a background stream",
+    )
+    parser.add_argument(
+        "--workers",
+        action="store_true",
+        help="Exercise worker control with a scripted provider",
+    )
+    args = parser.parse_args()
+    if args.evidence:
+        args.evidence.mkdir(parents=True, exist_ok=False)
+    with (
+        tempfile.TemporaryDirectory() as folder,
+        ThreadingHTTPServer((smoke.HOST, 0), TestProvider) as model,
+    ):
+        model.requests = []
+        model.fixture_models = (MODEL, ALT_MODEL) if args.switching else (MODEL,)
+        if args.workers:
+            model.fixture_models += (CLOUD_FIXTURE,)
+        model.nonce = "CHAT-" + secrets.token_hex(6).upper()
+        with socket.socket() as reserved:
+            reserved.bind((smoke.HOST, 0))
+            port = reserved.getsockname()[1]
+            if port == 33418:
+                raise RuntimeError("Refusing to use the default Gateway port")
+            env = smoke.environment(Path(folder).resolve(), port, model.server_port)
+            # Exercise normal installed desktop startup in this disposable home.
+            env.pop("JAEGER_DISABLE_ALL_OPTIONAL_WORKERS")
+            env.update(
+                JAEGER_VENV=str(args.venv.resolve()),
+                JAEGER_UI_CACHE=str(args.cache.resolve()),
+                OMLX_BASE_URL=f"http://{smoke.HOST}:{model.server_port}",
+            )
+        threading.Thread(target=model.serve_forever, daemon=True).start()
+        gateway = subprocess.Popen(["./jaeger", "start"], cwd=args.root, env=env)
+        try:
+            smoke.wait_for_gateway(gateway, env)
+            print("Bundle", smoke.verify_assets(args.cache, port), flush=True)
+            with sync_playwright() as client:
+                browser = client.chromium.launch(headless=True)
+                page = browser.new_page(viewport={"width": 1380, "height": 900})
+                exercise(
+                    page,
+                    port,
+                    model,
+                    args.evidence,
+                    usage_home=Path(folder) if args.switching else None,
+                )
+                if args.workers or args.switching:
+                    add_test_team(page, port)
+                    check_layout(page, model.nonce, None, with_team=True)
+                if args.workers:
+                    from workbench_workers import (
+                        verify_specialist_model,
+                        verify_workers,
+                    )
+
+                    verify_specialist_model(
+                        page, port, model, MODEL, CLOUD_FIXTURE, args.evidence
+                    )
+                    verify_workers(page, port, model, env, args.evidence)
+                if args.switching:
+                    from workbench_switching import verify_switching
+
+                    verify_switching(page, port, model, env, MODEL, args.evidence)
+                browser.close()
+            print(
+                "Passed setup, Awake, chat, reload and five viewport checks with a test provider."
+            )
+        finally:
+            if gateway.poll() is None:
+                gateway.terminate()
+                try:
+                    gateway.wait(timeout=12)
+                except subprocess.TimeoutExpired:
+                    gateway.kill()
+                    gateway.wait(timeout=5)
+            model.shutdown()
+
+
+if __name__ == "__main__":
+    main()

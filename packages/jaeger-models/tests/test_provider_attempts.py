@@ -1,11 +1,17 @@
 from contextvars import copy_context
+from io import BytesIO
 from urllib.error import HTTPError
 
 import pytest
-
-from jaeger_models.providers import PartialModelStreamError, _emit_delta, bind_stream_sink, build_default_model
-from jaeger_models.route_readiness import check_model_route
+from jaeger_models import providers
 from jaeger_models.decide import DecisionRouter
+from jaeger_models.providers import (
+    PartialModelStreamError,
+    _emit_delta,
+    bind_stream_sink,
+    build_default_model,
+)
+from jaeger_models.route_readiness import check_model_route
 from jaeger_models.router import CallableModel, JevRoutedModel, StickyFallbackModel
 
 
@@ -57,6 +63,25 @@ def test_route_readiness_distinguishes_setup_from_wire_evidence(monkeypatch):
     assert check_model_route("openai:requested", live_probe=lambda _: {"served_model": "requested", "content": "OK"})[
         "verified"
     ] is True
+
+
+@pytest.mark.parametrize(("provider", "code"), [("omlx", 507), ("omlx", 503), ("ollama", 507)])
+def test_only_omlx_load_failure_reports_insufficient_memory(monkeypatch, provider, code):
+    def reject(req, *, timeout):
+        body = BytesIO(b"private server details and fixture-key")
+        raise HTTPError(req.full_url, code, "Unable to load model", None, body)
+
+    monkeypatch.setattr(providers, "_open_http", reject)
+
+    def probe(model_id):
+        return providers._post_json("http://localhost/private", {"model": model_id})
+
+    result = check_model_route(f"{provider}:fixture", live_probe=probe)
+    assert result["status"] == "probe_failed"
+    assert result["verified"] is False
+    assert (result["reason"] == "insufficient_memory") == (provider == "omlx" and code == 507)
+    assert "private" not in str(result)
+    assert "fixture-key" not in str(result)
 
 
 @pytest.mark.parametrize("prefix", ["", "ollama:", "ollama_cloud:"])

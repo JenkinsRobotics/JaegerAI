@@ -104,6 +104,9 @@ def extract_retry_after_seconds(exc: BaseException) -> float | None:
 
 def classify_provider_error(exc: BaseException) -> ClassifiedError:
     """Classify a provider exception into transient (retryable) vs deterministic."""
+    if isinstance(exc, TypeError):
+        # Adapter failures can mention a parameter named "timeout" or a status code.
+        return ClassifiedError(transient=False, reason="type_error")
     status = getattr(exc, "status_code", None) or getattr(exc, "status", None) or getattr(exc, "code", None)
     if status is None and exc.__cause__ is not None:
         status = getattr(exc.__cause__, "code", None)

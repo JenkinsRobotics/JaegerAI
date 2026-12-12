@@ -423,7 +423,7 @@ describe('OverviewPane', () => {
     renderPane()
 
     expect(await screen.findByRole('heading', { name: 'Atlas' })).toBeTruthy()
-    expect(screen.queryByRole('heading', { name: 'Hermes' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Jaeger' })).toBeNull()
   })
 
   it('reads a remote default agent’s Bot Mode title and stored artwork from its own machine', async () => {
@@ -465,7 +465,7 @@ describe('OverviewPane', () => {
 
     renderPane()
 
-    expect(await screen.findByRole('heading', { name: 'Hermes' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'Jaeger' })).toBeTruthy()
     expect(screen.queryByRole('heading', { name: 'Local Atlas' })).toBeNull()
   })
 

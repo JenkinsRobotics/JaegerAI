@@ -24,7 +24,7 @@ export interface PortalComposerProps {
   editorRef: RefObject<HTMLDivElement | null>
   hasComposerPayload: boolean
   /** The visible editor and its directive state, built by ChatBar. */
-  input: ReactNode
+  input: ReactNode | ((messageLabel: string) => ReactNode)
   model: ChatBarState['model']
   onDictate: () => void
   onInsertText: (text: string) => void

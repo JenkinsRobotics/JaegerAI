@@ -40,9 +40,7 @@ export const zhRedesign: RedesignOverlay = {
       remoteSignInHint: signInLabel =>
         `先退出已保存的远程浏览器对话，然后打开${signInLabel}。也可以使用本地机器切换到随应用提供的后端。`,
       remoteFailureHint: '在“机器设置”中检查机器 URL 和登录，或切换到本地机器。',
-      cloudDownTitle: 'Jaeger Cloud 智能体已宕机',
-      cloudDownDescription:
-        '此机器连接的 Jaeger 托管云智能体正在返回服务器错误。无法在此处重启——请检查其状态、切换到本地机器或获取支持。',
+      cloudDownTitle: '远程智能体暂时不可用',
       signedInMessage: '正在重新连接远程机器…',
       signInToRemoteGateway: '登录远程机器'
     }
@@ -551,7 +549,6 @@ export const zhRedesign: RedesignOverlay = {
     exported: '智能体已导出',
     failedImport: '导入智能体失败',
     failedExport: '导出智能体失败',
-    exportNeedsHost: name => `导出功能可用后，请在 Jaeger 主机上导出此配置档案：${name}`,
     allProfiles: '全部智能体',
     showAllProfiles: '显示全部智能体',
     manageProfiles: '管理智能体…',

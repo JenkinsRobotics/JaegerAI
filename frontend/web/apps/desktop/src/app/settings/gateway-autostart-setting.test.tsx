@@ -143,9 +143,9 @@ test('one quiet line: the supervisor while active, nothing under the label while
 })
 
 test('copy says what keeps working and what to do when off, and names routines, never scheduled tasks', () => {
-  expect(copy.title).toBe('Run Hermes in the background at login')
+  expect(copy.title).toBe('Run Jaeger in the background at login')
   expect(copy.tooltip).toBe(
-    'Routines and phone connections work without opening the app. If this is off, open Hermes after you log in to use them.'
+    'Routines and phone connections work without opening the app. If this is off, open Jaeger after you log in to use them.'
   )
   expect(copy.changeLater).toBe('You can change this anytime in Settings → Gateway.')
   expect(JSON.stringify(copy)).not.toMatch(/scheduled (tasks|jobs)/i)

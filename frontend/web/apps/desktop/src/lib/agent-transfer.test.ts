@@ -215,7 +215,7 @@ describe('transferAgent', () => {
     const { calls, request } = fakeBackends(new Uint8Array([1, 2, 3]), { keepHost: false })
 
     await expect(transferAgent(request, SOURCE, TARGET, () => undefined, { timing: instant })).rejects.toThrow(
-      'This cloud agent needs a Hermes update before it can receive a transfer.'
+      'This cloud agent needs a Jaeger update before it can receive a transfer.'
     )
     expect(calls.map(c => c.req.path)).toEqual(['/api/status'])
   })

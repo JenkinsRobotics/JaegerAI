@@ -1,9 +1,4 @@
-"""Isolated Git worktree manager for Coder subagents (zero in-repo junk, Win/Mac/Linux).
-
-Creates isolated branches under ``~/.cache/jaeger/worktrees/<repo>/<task>`` so
-coding subagents can edit, build, and test changes without dirtying the owner's
-active working tree.
-"""
+"""Isolated Git checkouts for workers, with review against the pinned starting commit."""
 
 from __future__ import annotations
 
@@ -16,6 +11,15 @@ from pathlib import Path
 from typing import Any
 
 _SLUG_RE = re.compile(r"[^a-zA-Z0-9_-]+")
+_OBJECT_ID = re.compile(r"(?:[a-f0-9]{40}|[a-f0-9]{64})")
+_UNMERGED = {"DD", "AU", "UD", "UA", "DU", "AA", "UU"}
+_DIFF = [
+    "diff",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-renames",
+    "--ignore-submodules=all",
+]
 
 
 @dataclass(frozen=True)
@@ -25,44 +29,159 @@ class WorktreeInfo:
     path: str
     repo_root: str
     base_ref: str = "HEAD"
+    base_commit: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
 
-def _git(args: list[str], *, cwd: Path, timeout_s: float = 30.0) -> subprocess.CompletedProcess[str]:
-    env = {
-        k: v
-        for k, v in os.environ.items()
-        if k not in ("PYTHONHOME", "__PYVENV_LAUNCHER__")
-    }
-    return subprocess.run(
-        ["git", *args],
-        cwd=str(cwd),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=timeout_s,
-        env=env,
+def _git(args: list[str], *, cwd: Path, accepted: tuple[int, ...] = (0,)) -> str:
+    # Never inherit the caller's index, gitdir, hooks, global filters or diff drivers.
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+    env.update(
+        GIT_CONFIG_NOSYSTEM="1",
+        GIT_CONFIG_GLOBAL=os.devnull,
+        GIT_OPTIONAL_LOCKS="0",
+        GIT_NO_LAZY_FETCH="1",
+        GIT_TERMINAL_PROMPT="0",
     )
+    cmd = [
+        "git",
+        "-c",
+        f"core.hooksPath={os.devnull}",
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "submodule.recurse=false",
+        "-c",
+        "protocol.allow=never",
+        *args,
+    ]
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=cwd,
+            capture_output=True,
+            check=False,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+            env=env,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(
+            f"git {args[0]} timed out. Inspect existing checkouts before retrying."
+        ) from exc
+    if proc.returncode not in accepted:
+        raise RuntimeError(
+            f"git {args[0]} failed: {(proc.stderr or proc.stdout).strip()[:1000]}"
+        )
+    return proc.stdout
 
 
-def _resolve_repo_root(path: Path) -> Path:
-    proc = _git(["rev-parse", "--show-toplevel"], cwd=path)
-    if proc.returncode != 0 or not proc.stdout.strip():
-        raise RuntimeError(f"Not a git repository: {path} ({(proc.stderr or '').strip()})")
-    return Path(proc.stdout.strip()).resolve()
+def _repo(path: Path) -> Path:
+    """Never discover an ancestor repository above the selected project."""
+    path = path.expanduser()
+    repo = path.resolve(strict=True)
+    marker = repo / ".git"
+    if path.is_symlink() or marker.is_symlink() or not marker.is_dir():
+        raise RuntimeError(
+            "Select the root of a Git checkout with its own .git directory."
+        )
+    if (marker / "config").is_symlink() or (marker / "worktrees").is_symlink():
+        raise RuntimeError("Linked Git metadata is unsupported for worker isolation.")
+    # The repository can request an external process for clean/smudge or
+    # indirect configuration. Do not execute those programs on checkout or review.
+    unsupported = _git(
+        [
+            "config",
+            "--local",
+            "--no-includes",
+            "--name-only",
+            "--get-regexp",
+            r"^(filter\.|include\.|includeif\.|extensions\.worktreeconfig|core\.worktree)",
+        ],
+        cwd=repo,
+        accepted=(0, 1),
+    )
+    if (
+        unsupported.strip()
+        or Path(_git(["rev-parse", "--show-toplevel"], cwd=repo).strip()).resolve()
+        != repo
+    ):
+        raise RuntimeError(
+            "Worker isolation is unavailable for this Git configuration."
+        )
+    return repo
+
+
+def _metadata(path: Path) -> str:
+    if path.resolve() != path or not path.is_file() or path.stat().st_size > 4096:
+        raise ValueError("Expected Jaeger worktree metadata is missing or linked.")
+    return path.read_text(encoding="utf-8").strip()
+
+
+def _status(wt: Path, *, ignored: bool = False) -> list[tuple[str, str]]:
+    args = [
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--no-renames",
+        "--untracked-files=all",
+        "--ignore-submodules=all",
+    ]
+    if ignored:
+        args.append("--ignored=matching")
+    return [(entry[:2], entry[3:]) for entry in _git(args, cwd=wt).split("\0") if entry]
+
+
+def _changed(wt: Path, base: str, status: list[tuple[str, str]]) -> set[str]:
+    names = _git([*_DIFF, "--name-only", "-z", base, "--"], cwd=wt)
+    return {p for p in names.split("\0") if p} | {p for _, p in status}
+
+
+def _preview(
+    wt: Path, base: str, status: list[tuple[str, str]], limit: int
+) -> tuple[str, bool]:
+    text = _git([*_DIFF, base, "--"], cwd=wt)
+    for code, name in status:
+        if code != "??" or len(text) > limit:
+            continue
+        path = wt / name
+        if (
+            path.resolve() != path
+            or not path.is_file()
+            or path.stat().st_size > 1_000_000
+        ):
+            text += f"Untracked {name} (preview omitted)\n"
+            continue
+        text += _git(
+            [
+                "diff",
+                "--no-index",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--",
+                os.devnull,
+                name,
+            ],
+            cwd=wt,
+            accepted=(0, 1),
+        )
+    if len(text) > limit:
+        return text[:limit] + "\n... [truncated]", True
+    return text, False
 
 
 class WorktreeManager:
-    """Manages external git worktrees outside the repository checkout."""
+    """Manage only checkouts created under this cache for the selected repository."""
 
     def __init__(self, *, base_dir: Path | None = None) -> None:
         self._base_dir = (
-            base_dir.expanduser().resolve()
-            if base_dir is not None
-            else (Path.home() / ".cache" / "jaeger" / "worktrees").resolve()
+            (base_dir or (Path.home() / ".cache" / "jaeger" / "worktrees"))
+            .expanduser()
+            .resolve()
         )
 
     @property
@@ -70,91 +189,157 @@ class WorktreeManager:
         return self._base_dir
 
     def create(
-        self,
-        repo_path: Path,
-        *,
-        task_name: str = "",
-        base_ref: str = "HEAD",
+        self, repo_path: Path, *, task_name: str = "", base_ref: str = "HEAD"
     ) -> WorktreeInfo:
-        repo_root = _resolve_repo_root(repo_path)
-        slug = _SLUG_RE.sub("-", (task_name or "task").strip().lower()).strip("-")[:32] or "task"
-        suffix = uuid.uuid4().hex[:8]
-        wt_id = f"{slug}-{suffix}"
-        branch = f"jaeger/wt-{wt_id}"
-        target_dir = self._base_dir / repo_root.name / wt_id
-        target_dir.parent.mkdir(parents=True, exist_ok=True)
-        proc = _git(["worktree", "add", "-b", branch, str(target_dir), base_ref or "HEAD"], cwd=repo_root)
-        if proc.returncode != 0:
-            raise RuntimeError(f"git worktree add failed: {(proc.stderr or proc.stdout).strip()}")
-        return WorktreeInfo(
-            worktree_id=wt_id,
-            branch=branch,
-            path=str(target_dir.resolve()),
-            repo_root=str(repo_root),
-            base_ref=base_ref or "HEAD",
+        repo = _repo(repo_path)
+        slug = (
+            _SLUG_RE.sub("-", (task_name or "task").strip().lower()).strip("-")[:32]
+            or "task"
         )
+        wt_id = f"{slug}-{uuid.uuid4().hex[:8]}"
+        branch = f"jaeger/wt-{wt_id}"
+        wt = self._base_dir / repo.name / wt_id
+        if (
+            wt.is_relative_to(repo)
+            or wt.resolve() != wt
+            or wt.is_symlink()
+            or wt.exists()
+        ):
+            raise ValueError(
+                "Worker checkout must be a fresh, unlinked path outside the project."
+            )
+        ref = base_ref or "HEAD"
+        commit = _git(
+            ["rev-parse", "--verify", "--end-of-options", ref + "^{commit}"], cwd=repo
+        ).strip()
+        if not _OBJECT_ID.fullmatch(commit):
+            raise ValueError("Worker base must identify one commit.")
+        wt.parent.mkdir(parents=True, exist_ok=True)
+        _git(["worktree", "add", "--no-track", "-b", branch, str(wt), commit], cwd=repo)
+        admin = repo / ".git" / "worktrees" / wt_id
+        if admin.resolve() != admin or _metadata(admin / "gitdir") != str(wt / ".git"):
+            raise RuntimeError(
+                "Unexpected Git worktree registration. Retained checkout for review."
+            )
+        # Git owns this per-checkout metadata directory and removes it with the checkout.
+        with (admin / "jaeger-base").open("x", encoding="ascii") as marker:
+            marker.write(commit + "\n")
+        return WorktreeInfo(wt_id, branch, str(wt), str(repo), ref, commit)
+
+    def _owned(self, path: Path, repo_path: Path | None) -> tuple[Path, Path, str]:
+        wt = path.expanduser().absolute()
+        if wt.resolve() != wt or wt.parent.parent != self._base_dir or not wt.is_dir():
+            raise ValueError("Select a managed Jaeger worktree without path aliases.")
+        prefix, _, raw = _metadata(wt / ".git").partition(": ")
+        admin = Path(raw)
+        if (
+            prefix != "gitdir"
+            or admin.name != wt.name
+            or admin.parent.name != "worktrees"
+            or admin.parent.parent.name != ".git"
+        ):
+            raise ValueError("Invalid worker Git registration.")
+        repo = admin.parents[2]
+        if repo_path is not None and repo != _repo(repo_path):
+            raise ValueError("This worker belongs to a different project.")
+        if repo_path is None:
+            repo = _repo(repo)
+        if repo.name != wt.parent.name or _metadata(admin / "gitdir") != str(
+            wt / ".git"
+        ):
+            raise ValueError("Mismatched worker checkout and Git registration.")
+        if (
+            _metadata(admin / "commondir") != "../.."
+            or _metadata(admin / "HEAD") != f"ref: refs/heads/jaeger/wt-{wt.name}"
+        ):
+            raise ValueError(
+                "This checkout no longer belongs to its original Jaeger branch."
+            )
+        commit = _metadata(admin / "jaeger-base")
+        if not _OBJECT_ID.fullmatch(commit):
+            raise ValueError("Missing Jaeger starting commit.")
+        return repo, wt, commit
 
     def list_worktrees(self, repo_path: Path) -> list[dict[str, Any]]:
-        repo_root = _resolve_repo_root(repo_path)
-        proc = _git(["worktree", "list", "--porcelain"], cwd=repo_root)
-        if proc.returncode != 0:
-            raise RuntimeError(f"git worktree list failed: {(proc.stderr or proc.stdout).strip()}")
-        entries: list[dict[str, Any]] = []
-        current: dict[str, Any] = {}
-        for line in proc.stdout.splitlines():
-            if not line.strip():
-                if current:
-                    entries.append(current)
-                    current = {}
-                continue
-            key, _, val = line.partition(" ")
-            current[key] = val.strip()
-        if current:
-            entries.append(current)
-        return entries
+        repo = _repo(repo_path)
+        result = []
+        for item in _git(["worktree", "list", "--porcelain", "-z"], cwd=repo).split(
+            "\0\0"
+        ):
+            if item:
+                result.append(
+                    {
+                        key: value
+                        for key, _, value in (
+                            field.partition(" ") for field in item.split("\0")
+                        )
+                    }
+                )
+        return result
 
-    def diff(self, worktree_path: Path, *, max_chars: int = 16_000) -> dict[str, Any]:
-        wt = worktree_path.expanduser().resolve()
-        if not wt.is_dir():
-            raise RuntimeError(f"Worktree directory does not exist: {wt}")
-        status = _git(["status", "--short"], cwd=wt)
-        diff_proc = _git(["diff", "HEAD"], cwd=wt)
-        diff_text = diff_proc.stdout or ""
-        truncated = len(diff_text) > max_chars
-        if truncated:
-            diff_text = diff_text[:max_chars] + f"\n... [truncated {len(diff_proc.stdout) - max_chars} chars]"
+    def diff(
+        self,
+        worktree_path: Path,
+        *,
+        max_chars: int = 16_000,
+        repo_path: Path | None = None,
+    ) -> dict[str, Any]:
+        repo, wt, base = self._owned(worktree_path, repo_path)
+        rows = _status(wt)
+        names = _changed(wt, base, rows)
+        conflicts = [name for code, name in rows if code in _UNMERGED]
+        overlaps = sorted(names & _changed(repo, base, _status(repo)))
+        text, truncated = _preview(wt, base, rows, max(1, min(max_chars, 1_000_000)))
+        lines = [f"{code} {name}" for code, name in rows]
+        if conflicts:
+            lines.insert(0, "Unresolved merge conflicts: " + ", ".join(conflicts))
+        if overlaps:
+            lines.insert(0, "Review overlapping owner changes: " + ", ".join(overlaps))
         return {
             "path": str(wt),
-            "status": (status.stdout or "").strip(),
-            "diff": diff_text,
+            "base_commit": base,
+            "branch": f"jaeger/wt-{wt.name}",
+            "status": "\n".join(lines),
+            "diff": text,
             "truncated": truncated,
+            "conflicts": conflicts,
+            "owner_overlaps": overlaps,
+            "changed_paths": sorted(names),
         }
 
-    def remove(self, repo_path: Path, worktree_path: Path, *, delete_branch: bool = False) -> dict[str, Any]:
-        repo_root = _resolve_repo_root(repo_path)
-        wt = worktree_path.expanduser().resolve()
-        if wt == repo_root:
-            raise ValueError("Refusing to remove the primary repository checkout.")
-        branch_name = ""
-        for entry in self.list_worktrees(repo_root):
-            if Path(entry.get("worktree") or "").resolve() == wt:
-                ref = str(entry.get("branch") or "")
-                if ref.startswith("refs/heads/"):
-                    branch_name = ref.removeprefix("refs/heads/")
-                break
-        proc = _git(["worktree", "remove", "--force", str(wt)], cwd=repo_root)
-        if proc.returncode != 0:
-            raise RuntimeError(f"git worktree remove failed: {(proc.stderr or proc.stdout).strip()}")
-        _git(["worktree", "prune"], cwd=repo_root)
-        branch_deleted = False
-        if delete_branch and branch_name and branch_name.startswith("jaeger/wt-"):
-            del_proc = _git(["branch", "-D", branch_name], cwd=repo_root)
-            branch_deleted = del_proc.returncode == 0
+    def remove(
+        self,
+        repo_path: Path,
+        worktree_path: Path,
+        *,
+        delete_branch: bool = False,
+        discard_changes: bool = False,
+    ) -> dict[str, Any]:
+        repo, wt, base = self._owned(worktree_path, repo_path)
+        if type(delete_branch) is not bool or type(discard_changes) is not bool:
+            raise ValueError("Use explicit boolean cleanup choices.")
+        branch = f"jaeger/wt-{wt.name}"
+        if delete_branch and _git(["rev-parse", "HEAD"], cwd=wt).strip() != base:
+            raise ValueError("Worker has commits. Keep the branch for review.")
+        for directory, dirs, files in os.walk(wt):
+            if Path(directory) != wt and (".git" in files or ".git" in dirs):
+                raise ValueError(
+                    "Checkout contains a nested repository. Preserve it before cleanup."
+                )
+        dirty = bool(_status(wt, ignored=True))
+        if dirty and not discard_changes:
+            raise ValueError(
+                "Worker has local changes. Review and preserve them before cleanup."
+            )
+        _git(["worktree", "remove", *(["--force"] if dirty else []), str(wt)], cwd=repo)
+        if delete_branch:
+            # The expected old object protects a branch that advanced during cleanup.
+            _git(["update-ref", "-d", f"refs/heads/{branch}", base], cwd=repo)
         return {
             "ok": True,
             "removed": str(wt),
-            "branch": branch_name,
-            "branch_deleted": branch_deleted,
+            "branch": branch,
+            "branch_deleted": delete_branch,
         }
 
 

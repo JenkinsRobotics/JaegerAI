@@ -88,6 +88,30 @@
       ]
     },
     {
+      "description": "Assign work, check a worker's progress, or redirect one running assignment",
+      "exact_tools": [
+        "delegate_task",
+        "delegate_status",
+        "message_subagent",
+        "coordinate_bots"
+      ],
+      "name": "delegation",
+      "prefixes": []
+    },
+    {
+      "description": "Interactive terminals, commands that prompt for input, and managed local processes",
+      "exact_tools": [
+        "pty_start",
+        "pty_read",
+        "pty_send",
+        "pty_stop",
+        "shell",
+        "read_file"
+      ],
+      "name": "interactive_process",
+      "prefixes": []
+    },
+    {
       "description": "Workspace files, code editing, tests, shell execution, git, and FTS workspace search/indexing",
       "exact_tools": [
         "read_file",

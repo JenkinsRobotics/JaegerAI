@@ -14,6 +14,7 @@ import json
 import os
 import sys
 import time
+import urllib.error
 import urllib.request
 import uuid
 
@@ -53,13 +54,16 @@ def stream(base, session_id, deadline):
                 return
 
 
-def run_turn(gateway, prompt, workspace, *, session="", model="", provider="", timeout=600, auto_approve=False):
+def run_turn(gateway, prompt, workspace, *, session="", model="", provider="", timeout=600,
+             auto_approve=False, offline_only=False):
     """One admitted turn, followed to its terminal event. Returns the summary dict."""
     if session:
         sid = session
         try:
             call(gateway, "GET", f"/v1/sessions/{sid}/messages")
-        except Exception:
+        except urllib.error.HTTPError as exc:
+            if exc.code != 404:
+                raise
             created = call(gateway, "POST", "/v1/sessions",
                            {"title": "gateway_turn", "workspace": workspace, "metadata": {"source": "ide"}})
             sid = str(created["session"]["session_id"])
@@ -71,6 +75,8 @@ def run_turn(gateway, prompt, workspace, *, session="", model="", provider="", t
         call(gateway, "POST", "/v1/models/select", {"model": model})
     rid = uuid.uuid4().hex
     body = {"prompt": prompt, "request_id": rid}
+    if offline_only:
+        body["client_controls"] = {"offline_only": True}
     started = time.time()
     call(gateway, "POST", f"/v1/sessions/{sid}/runs", body)
 
@@ -97,10 +103,14 @@ def run_turn(gateway, prompt, workspace, *, session="", model="", provider="", t
             break
     status = "completed" if terminal in ("run.completed", "turn.finish") else "failed"
     if terminal in ("run.completed", "turn.finish"):
-        # The final answer is the session's last assistant message (persisted
-        # before turn.finish), not a field of the finish event.
-        messages = call(gateway, "GET", f"/v1/sessions/{sid}/messages").get("messages", [])
-        answer = next((m["content"] for m in reversed(messages) if m.get("role") == "assistant"), "")
+        # Another queued turn may have finished before this GET.
+        messages = call(gateway, "GET", f"/v1/sessions/{sid}/messages?page=latest").get("messages", [])
+        matches = [m for m in messages if m.get("role") == "assistant"
+                   and (m.get("metadata") or {}).get("request_id") == rid]
+        if len(matches) != 1:
+            status, answer = "unconfirmed", ""
+        else:
+            answer = matches[0].get("content") or ""
     return {"session": sid, "request": rid, "terminal": terminal, "status": status,
             "seconds": round(time.time() - started, 1), "tools": tools, "plans": plans,
             "approvals": approvals, "answer": answer[:1500]}
@@ -116,13 +126,14 @@ def main() -> int:
     ap.add_argument("--provider", default="")
     ap.add_argument("--timeout", type=float, default=600)
     ap.add_argument("--auto-approve", action="store_true")
+    ap.add_argument("--offline-only", action="store_true", help="Require local inference and offline sandboxed tools")
     ap.add_argument("--json", action="store_true", help="print one JSON summary line")
     args = ap.parse_args()
     summary = run_turn(args.gateway, args.prompt, args.workspace, session=args.session,
                        model=args.model, provider=args.provider, timeout=args.timeout,
-                       auto_approve=args.auto_approve)
+                       auto_approve=args.auto_approve, offline_only=args.offline_only)
     print(json.dumps(summary) if args.json else json.dumps(summary, indent=2))
-    return 0 if summary["terminal"] == "turn.finish" else 1
+    return 0 if summary["status"] == "completed" else 1
 
 
 if __name__ == "__main__":

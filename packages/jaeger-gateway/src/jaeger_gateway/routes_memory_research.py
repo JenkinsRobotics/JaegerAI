@@ -13,7 +13,7 @@ from zipfile import BadZipFile
 from aiohttp import web
 
 from .conversation_archive import MAX_ZIP, ConversationArchive
-from .routes_helpers import emit_global, owner_local_only
+from .routes_helpers import emit_global, owner_local_only, strict_json_object
 
 
 def register_memory_research_routes(
@@ -197,7 +197,48 @@ def register_memory_research_routes(
         rows = await asyncio.to_thread(research_lister, limit)
         return web.json_response({"ok": True, "reports": rows, "count": len(rows)})
 
+    async def change_learning_sharing(request: web.Request) -> web.Response:
+        if (
+            not owner_local_only(request)
+            or request.headers.get("Sec-Fetch-Site") != "same-origin"
+            or request.headers.get("Origin") not in (None, f"{request.scheme}://{request.host}")
+        ):
+            return web.json_response({"error": "Use the local owner's workbench."}, status=403)
+        if learning_store is None:
+            return web.json_response({"error": "Learning store unavailable."}, status=503)
+        body = await strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        if set(body) != {"share_across_projects"} or type(body["share_across_projects"]) is not bool:
+            return web.json_response({"error": "Expected a boolean share_across_projects."}, status=400)
+        enabled = body["share_across_projects"]
+        eid = request.match_info["entry_id"]
+        changed = await asyncio.to_thread(learning_store.set_sharing, eid, enabled=enabled)
+        if not changed:
+            return web.json_response({"error": "Learning entry no longer exists."}, status=404)
+        return web.json_response({"entry_id": eid, "share_across_projects": enabled}, headers={"Cache-Control": "no-store"})
+
     async def list_learning(request: web.Request) -> web.Response:
+        if not owner_local_only(request):
+            return web.json_response({"error": "Local owner access required."}, status=403)
+        if request.query.get("review") == "1":
+            if request.headers.get("Sec-Fetch-Site") != "same-origin":
+                return web.json_response({"error": "Open the local workbench."}, status=403)
+            if learning_store is None:
+                return web.json_response({"error": "Learning store unavailable."}, status=503)
+            try:
+                offset = int(request.query.get("offset", "0"))
+                if not 0 <= offset < 2**63:
+                    raise ValueError
+            except ValueError:
+                return web.json_response({"error": "Invalid offset."}, status=400)
+            entries = await asyncio.to_thread(learning_store.list_entries, limit=21, offset=offset)
+            return web.json_response({
+                "entries": [{"entry_id": e.entry_id, "scope": e.scope, "content": e.content,
+                             "share_across_projects": e.share_across_projects, "generalized": e.generalized}
+                            for e in entries[:20]],
+                "has_more": len(entries) > 20,
+            }, headers={"Cache-Control": "no-store"})
         if learning_store is None:
             return web.json_response({"ok": True, "entries": []})
         q = (request.query.get("q") or "").strip()
@@ -317,6 +358,13 @@ def register_memory_research_routes(
             return web.json_response({"ok": False, "error": "Goal not found"}, status=404)
         return _goal_response(goal, status_changed="status" in changes, status=200)
 
+    async def memory_summary(request: web.Request) -> web.Response:
+        if not owner_local_only(request) or request.headers.get("Sec-Fetch-Site") != "same-origin":
+            return web.json_response({"error": "Local owner access required."}, status=403)
+        facts = await asyncio.to_thread(memory_store.fact_count) if memory_store is not None else None
+        learning = await asyncio.to_thread(learning_store.entry_count) if learning_store is not None else None
+        return web.json_response({"facts": facts, "learning": learning}, headers={"Cache-Control": "no-store"})
+
     async def list_facts(_request: web.Request) -> web.Response:
         if memory_store is None:
             return web.json_response({"ok": True, "facts": []})
@@ -355,11 +403,13 @@ def register_memory_research_routes(
     app.router.add_delete(r"/v1/conversation-archive/batches/{id:\d+}", conversation_rollback)
     app.router.add_post("/v1/research/run", run_deep_research)
     app.router.add_get("/v1/research/reports", list_research_reports_route)
+    app.router.add_get("/v1/memory/summary", memory_summary)
     app.router.add_get("/v1/memory/facts", list_facts)
     app.router.add_post("/v1/memory/facts", put_fact)
     app.router.add_delete("/v1/memory/facts/{key}", delete_fact)
     app.router.add_get("/v1/memory/learning", list_learning)
     app.router.add_post("/v1/memory/learning", add_learning)
+    app.router.add_patch("/v1/memory/learning/{entry_id}", change_learning_sharing)
     app.router.add_delete("/v1/memory/learning/{entry_id}", forget_learning)
     app.router.add_get("/v1/memory/goals", list_goals)
     app.router.add_post("/v1/memory/goals", upsert_goal)

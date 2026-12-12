@@ -9,11 +9,12 @@ from typing import Any
 
 from aiohttp import web
 
+from .routine_controls import RoutineConflict, clock_name, routine_fields, routine_view
 from .routes_helpers import owner_local_only, strict_json_object
 from .store import MAIN_CHAT_SESSION_ID
 
 
-def register_jobs_routines_routes(app: web.Application, *, store: Any) -> None:
+def register_jobs_routines_routes(app: web.Application, *, store: Any, workspace: str = "") -> None:
     """Register `/v1/sessions/{id}/jobs*`, `/job-series/*`, and `/v1/autonomy/event-routines/*`."""
 
     async def list_scheduled_jobs_route(request: web.Request) -> web.Response:
@@ -23,9 +24,59 @@ def register_jobs_routines_routes(app: web.Application, *, store: Any) -> None:
         if sid != MAIN_CHAT_SESSION_ID:
             return web.json_response({"ok": False, "error": "session not found"}, status=404)
         store.main_chat_session()
+        if request.query.get("view") == "routines":
+            rows = await asyncio.to_thread(store.list_routines, sid)
+            return web.json_response({"ok": True, "workspace": workspace, "timezone": clock_name(),
+                                      "jobs": [routine_view(row, workspace) for row in rows]},
+                                     headers={"Cache-Control": "no-store"})
         status_filter = (request.query.get("status") or "").strip() or None
         jobs = store.list_scheduled_jobs(sid, status=status_filter)
         return web.json_response({"ok": True, "jobs": jobs, "count": len(jobs)})
+
+    def local_control(request: web.Request) -> bool:
+        origin = request.headers.get("Origin")
+        return (owner_local_only(request) and request.headers.get("Sec-Fetch-Site", "same-origin") == "same-origin"
+                and (not origin or origin == f"{request.scheme}://{request.host}"))
+
+    async def manage_routine(request: web.Request) -> web.Response:
+        if not local_control(request):
+            return web.json_response({"error": "Scheduled jobs are owner-local only."}, status=403)
+        sid = request.match_info["session_id"]
+        if sid != MAIN_CHAT_SESSION_ID:
+            return web.json_response({"error": "session not found"}, status=404)
+        body = await strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        action = body.pop("action", None)
+        if not isinstance(action, str):
+            return web.json_response({"error": "A routine action is required."}, status=400)
+        try:
+            job = await asyncio.to_thread(store.manage_routine, sid, request.match_info["job_id"], action, body)
+        except RoutineConflict as error:
+            return web.json_response({"error": str(error)}, status=409)
+        except (ValueError, OverflowError) as error:
+            return web.json_response({"error": str(error)}, status=400)
+        if action == "delete":
+            return web.json_response({"ok": True, **job})
+        return web.json_response({"ok": True, "job": routine_view(job, workspace)})
+
+    async def create_routine(sid: str, body: dict[str, Any]) -> web.Response:
+        if not workspace:
+            return web.json_response({"error": "Choose the Gateway workspace before scheduling."}, status=409)
+        try:
+            fields = await asyncio.to_thread(routine_fields, body)
+            if "prompt" not in fields or "due_at" not in fields:
+                raise ValueError("A prompt and schedule are required.")
+            store.main_chat_session()
+            job = await asyncio.to_thread(
+                store.create_scheduled_job, session_id=sid, prompt=fields["prompt"],
+                due_at=fields["due_at"], recurrence=fields["recurrence"],
+                metadata={"schedule_name": fields.get("name", ""), "scheduled_workspace": workspace,
+                          "scheduled_timezone": clock_name()},
+            )
+        except (ValueError, OverflowError) as error:
+            return web.json_response({"error": str(error)}, status=400)
+        return web.json_response({"ok": True, "job": routine_view(job, workspace)}, status=201)
 
     async def create_scheduled_job(request: web.Request) -> web.Response:
         if not owner_local_only(request):
@@ -36,6 +87,10 @@ def register_jobs_routines_routes(app: web.Application, *, store: Any) -> None:
         body = await strict_json_object(request)
         if isinstance(body, web.Response):
             return body
+        if request.query.get("view") == "routines":
+            if not local_control(request):
+                return web.json_response({"error": "Scheduled jobs are owner-local only."}, status=403)
+            return await create_routine(sid, body)
         prompt = body.get("prompt")
         if not isinstance(prompt, str):
             return web.json_response({"ok": False, "error": "prompt must be a string"}, status=400)
@@ -191,6 +246,7 @@ def register_jobs_routines_routes(app: web.Application, *, store: Any) -> None:
     app.router.add_put("/v1/autonomy/event-routines/{routine_id}", write_event_routine)
     app.router.add_post("/v1/autonomy/event-routines/{routine_id}/events", write_event_routine)
     app.router.add_get("/v1/sessions/{session_id}/jobs/{job_id}", get_scheduled_job)
+    app.router.add_post("/v1/sessions/{session_id}/jobs/{job_id}/manage", manage_routine)
     app.router.add_post("/v1/sessions/{session_id}/jobs/{job_id}/cancel", cancel_scheduled_job)
     app.router.add_get("/v1/sessions/{session_id}/job-series/{series_id}", get_job_series)
     app.router.add_patch("/v1/sessions/{session_id}/job-series/{series_id}", update_job_series)

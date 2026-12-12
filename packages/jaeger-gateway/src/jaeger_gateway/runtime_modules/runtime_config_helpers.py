@@ -30,6 +30,7 @@ def _env_truthy(name: str, default: bool = False) -> bool:
 def legacy_addon_available(runtime: Any, module: str) -> bool:
     return (
         not runtime.portable_core
+        and not _env_truthy("JAEGER_WORKBENCH_ONLY")
         and not _env_truthy("JAEGER_DISABLE_ALL_OPTIONAL_WORKERS", False)
         and find_spec(module) is not None
     )

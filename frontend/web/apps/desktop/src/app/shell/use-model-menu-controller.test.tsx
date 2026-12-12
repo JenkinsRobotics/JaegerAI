@@ -4,11 +4,59 @@ import type { ReactNode } from 'react'
 import { expect, it, vi } from 'vitest'
 
 import type { HermesGateway } from '@/hermes'
+import { useChatBarState } from '@/app/chat/use-chat-bar-state'
+import { modelOptions } from '@/lib/workbench-models'
+import type { GatewayApi } from '@/lib/workbench-backend'
 import { $daybreakByProfile, daybreakKey } from '@/store/daybreak'
 import { $notifications } from '@/store/notifications'
 import { $activeSessionId, $currentModel, $currentProvider } from '@/store/session'
 
 import { useModelMenuController } from './use-model-menu-controller'
+
+it('displays the inherited Gateway model and avoids unsupported preset writes on local selection', async () => {
+  vi.stubGlobal('__JAEGER_WORKBENCH__', true)
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  )
+  const row = { model: 'local:4b', provider: 'ollama' }
+  const api = vi.fn(async () => ({
+    active: row.model, models: [{ id: row.model, provider: row.provider, context_window: 32000 }]
+  }))
+  const requestGateway = vi.fn(async (_method: string) => modelOptions(api as GatewayApi))
+  $activeSessionId.set('selection')
+  $currentModel.set('')
+  $currentProvider.set('')
+  try {
+    const { result, rerender, unmount } = renderHook(
+      (currentModel: string) => ({
+        menu: useModelMenuController({
+          onSelectModel: vi.fn(), ownerConnectionId: 'local', requestGateway: requestGateway as never
+        }).controller,
+        bar: useChatBarState({
+          activeGatewayProfile: 'default', activeSessionId: 'selection', contextSuggestions: [],
+          currentModel, currentProvider: currentModel ? row.provider : '', gateway: null, gatewayOpen: true,
+          modelOptionsOwnerConnectionId: 'local', requestModelOptionsForOwner: requestGateway as never
+        }).model
+      }),
+      { wrapper, initialProps: '' }
+    )
+    await waitFor(() => expect(result.current.bar).toMatchObject({
+      ...row, loading: false, supportsReasoning: false, supportsFast: false, contextWindow: 32000
+    }))
+    expect(result.current.menu.allowSpeed).toBe(false)
+    result.current.menu.applyPreset({ effort: 'high', fast: true }, row)
+    await Promise.resolve()
+    expect(requestGateway.mock.calls.map(([method]) => method)).not.toContain('config.set')
+    expect($currentModel.get()).toBe('')
+    rerender('local:9b')
+    expect(result.current.bar.model).toBe('local:9b')
+    unmount()
+  } finally {
+    client.clear()
+    vi.unstubAllGlobals()
+  }
+})
 
 it('a level picked while a reply streams applies from the next message instead of failing (MP-24)', async () => {
   $activeSessionId.set('runtime-1')

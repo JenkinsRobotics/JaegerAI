@@ -13,6 +13,7 @@ import { isSubmitEnter } from '@/lib/ime'
 import { connectsWithApiKey } from '@/lib/model-options'
 import { isProviderSetupErrorMessage } from '@/lib/provider-setup-errors'
 import { cn } from '@/lib/utils'
+import { usesLocalWorkbench } from '@/lib/workbench-backend'
 import { $desktopBoot, type DesktopBootState } from '@/store/boot'
 import { $freeTierStatus, FREE_TIER_MODEL, freeTierSetupFailure } from '@/store/free-tier'
 import { openFreeTierSignIn } from '@/store/free-tier-sign-in'
@@ -24,6 +25,7 @@ import {
   clearFreeTierIntro,
   clearPendingProviderOAuth,
   closeManualOnboarding,
+  completeDesktopOnboarding,
   confirmOnboardingModel,
   DEFAULT_MANUAL_ONBOARDING_REASON,
   DEFAULT_ONBOARDING_REASON,
@@ -38,7 +40,7 @@ import {
 } from '@/store/onboarding'
 import { $setupGuidePhase } from '@/store/onboarding-phase'
 import { $onboardingSurfaces, onboardingSurfaceActive } from '@/store/onboarding-presence'
-import { $guideRecovery, $guideSuspended, suspendOnboarding } from '@/store/setup-guide'
+import { $guideRecovery, $guideRequest, $guideScope, $guideSuspended, finishOnboarding, suspendOnboarding } from '@/store/setup-guide'
 import { $setupGuideOnboarding } from '@/store/shell-policy'
 import { usePortalShell } from '@/store/shell-variant'
 import type { OAuthProvider } from '@/types/hermes'
@@ -57,6 +59,7 @@ import {
   sortProviders
 } from './providers'
 import { OnboardingSurface } from './surface'
+import { WorkbenchModelGuide } from './workbench-model-guide'
 
 export {
   FeaturedProviderRow,
@@ -215,6 +218,8 @@ export function DesktopOnboardingOverlay({
   const boot = useStore($desktopBoot)
   useStore($onboardingSurfaces)
   const guidePhase = useStore($setupGuidePhase)
+  const guideRequest = useStore($guideRequest)
+  const guideScope = useStore($guideScope)
   const guideSuspended = useStore($guideSuspended)
   const guideRecovery = useStore($guideRecovery)
   const setupGuide = useStore($setupGuideOnboarding)
@@ -369,7 +374,21 @@ export function DesktopOnboardingOverlay({
   }, [ctx, onboarding.flow.status, onboarding.manual, onboarding.providers])
 
   if (setupGuide && !onboarding.manual && (guidePhase === 'shown' || guideRecovery)) {
-    return guideRecovery || guideSuspended ? <SetupGuideOffer /> : <SetupGuide ctx={ctx} />
+    if (guideRecovery || guideSuspended) return <SetupGuideOffer />
+    if (guideRequest && usesLocalWorkbench(guideScope?.connectionId)) {
+      return <WorkbenchModelGuide request={guideRequest} suspend={suspendOnboarding} finish={async () => {
+        if (await finishOnboarding('done')) {
+          completeDesktopOnboarding(true)
+          ctx.onCompleted?.()
+        }
+      }} />
+    }
+    return <SetupGuide ctx={ctx} />
+  }
+
+  // The local guide owns first use. Never open the legacy OAuth picker while its catalog loads.
+  if (usesLocalWorkbench(connectionId) && !onboarding.manual && !onboarding.requested) {
+    return null
   }
 
   if (!onboarding.manual && onboardingSurfaceActive()) {

@@ -101,15 +101,15 @@ def set_execution_mode(
     *,
     elevated: bool | None = None,
 ) -> dict[str, Any]:
-    """Set owner-controlled execution approval mode (`ask_on_write`, `workspace_sandbox`, `full_access`)."""
+    """Set the Gateway execution mode from one explicit owner choice."""
     target: AutonomyMode | None = None
     if mode is not None:
         target = parse_autonomy_mode(mode)
         if target is None:
             return {
-                "ok": False,
-                "error": f"Unsupported autonomy_mode {mode!r}. Use ask_on_write, workspace_sandbox, or full_access.",
                 **get_execution_mode(rt),
+                "ok": False,
+                "error": f"Unsupported autonomy_mode {mode!r}. Use ask_on_write, auto_accept_edits, workspace_sandbox, or full_access.",
             }
     elif elevated is not None:
         target = AutonomyMode.FULL_ACCESS if elevated else AutonomyMode.WORKSPACE_SANDBOX

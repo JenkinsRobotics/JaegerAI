@@ -2,23 +2,34 @@
 
 from __future__ import annotations
 
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
+from ..sse_middleware import _TRUSTED_SUPERVISED_SESSION
 from . import ToolRegFn
+
+
+def _dispatch_wait(args: Mapping[str, Any]) -> dict[str, Any]:
+    """Legacy registry callers can join. Chat dispatch, including nested calls, returns immediately."""
+    if _TRUSTED_SUPERVISED_SESSION.get() is not None:
+        return {"wait": False}
+    return {"wait": bool(args.get("wait", False)), "timeout_s": float(args.get("timeout_s") or 90.0)}
 
 
 def register_orchestration_schedule_tools(runtime: Any, reg: ToolRegFn) -> None:
     reg(
         "delegate_task",
-        "Spawn a live background worker subagent (wait=false runs asynchronously in parallel; steer live via message_subagent; inspect/receive messages via delegate_status).",
+        "Assign one background task to a specialist or generic worker. Returns immediately with a worker ID. "
+        "Acknowledge the handoff and let the worker finish. Use message_subagent for corrections.",
         {
             "type": "object",
             "properties": {
-                "task": {"type": "string"},
-                "role": {"type": "string", "default": "worker"},
+                "task": {"type": "string", "description": "Self-contained assignment with inputs and the expected result."},
+                "role": {
+                    "type": "string",
+                    "description": "Use the exact specialist ID from the roster when named. Omit for a generic worker.",
+                },
                 "read_only": {"type": "boolean", "default": False},
-                "wait": {"type": "boolean", "default": False},
-                "timeout_s": {"type": "number", "default": 90.0},
                 "max_steps": {"type": "integer", "default": 28},
                 "goal_id": {"type": "string", "default": ""},
                 "isolate_worktree": {
@@ -31,10 +42,9 @@ def register_orchestration_schedule_tools(runtime: Any, reg: ToolRegFn) -> None:
         },
         lambda args: runtime._delegate_task(
             task=str(args["task"]),
-            role=str(args.get("role") or "worker"),
+            role=str(args.get("role") or ""),
             read_only=bool(args.get("read_only", False)),
-            wait=bool(args.get("wait", False)),
-            timeout_s=float(args.get("timeout_s") or 90.0),
+            **_dispatch_wait(args),
             max_steps=int(args.get("max_steps") or 28),
             goal_id=str(args.get("goal_id") or ""),
             isolate_worktree=bool(args.get("isolate_worktree", False)),
@@ -49,14 +59,14 @@ def register_orchestration_schedule_tools(runtime: Any, reg: ToolRegFn) -> None:
             "type": "object",
             "properties": {
                 "agent_id": {"type": "string"},
-                "wait": {"type": "boolean", "default": False},
-                "timeout_s": {"type": "number", "default": 30.0},
                 "drain_inbox": {"type": "boolean", "default": True},
             },
         },
         lambda args: runtime._delegate_status(
             agent_id=str(args["agent_id"]) if args.get("agent_id") else None,
-            wait=bool(args.get("wait", False)),
+            # A saved review workflow may explicitly join a particular worker
+            # for its full result. Ordinary status checks remain nonblocking.
+            wait=bool(args.get("agent_id") and args.get("wait", False)),
             timeout_s=float(args.get("timeout_s") or 30.0),
             drain_inbox=bool(args.get("drain_inbox", True)),
         ),
@@ -101,7 +111,7 @@ def register_orchestration_schedule_tools(runtime: Any, reg: ToolRegFn) -> None:
             goal_id=str(args.get("goal_id") or ""),
             card_id=str(args.get("card_id") or ""),
             priority=int(args.get("priority") or 1),
-            role=str(args.get("role") or "autonomous_worker"),
+            role=str(args.get("role") or ""),
         ),
         read_only=False,
         source="jaeger-orchestration",

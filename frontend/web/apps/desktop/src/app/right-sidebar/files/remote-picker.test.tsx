@@ -55,6 +55,23 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('RemoteFolderPicker', () => {
+  it.each([undefined, '/outside'])('starts an unbound Jaeger picker at its read-only root for %s', async defaultPath => {
+    render(<RemoteFolderPicker />)
+    act(() => {
+      void picker.current!.selectPaths({ defaultPath, directories: true, readOnlyRoot: '/home/me' })
+    })
+    await screen.findByText('existing')
+    expect(screen.queryByRole('button', { name: 'New folder' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'home' })).toBeNull()
+    expect(screen.getByRole('button', { name: '..' }).hasAttribute('disabled')).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'existing' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: '..' }).hasAttribute('disabled')).toBe(false))
+    fireEvent.click(screen.getByRole('button', { name: '..' }))
+    await screen.findByText('existing')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(createRemoteDir).not.toHaveBeenCalled()
+  })
+
   it('creates a folder on the backend under the current path and selects it', async () => {
     render(<RemoteFolderPicker />)
     const selection = openPicker('/home/me')

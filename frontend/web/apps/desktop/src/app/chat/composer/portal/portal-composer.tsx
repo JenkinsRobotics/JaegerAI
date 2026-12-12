@@ -1,11 +1,14 @@
 import { useAuiState } from '@assistant-ui/react'
 import { useStore } from '@nanostores/react'
+import { computed } from 'nanostores'
 import { useEffect, useState } from 'react'
 
 import { Slot as ContribSlot } from '@/contrib/react/slot'
 import { useI18n } from '@/i18n'
 import { cn } from '@/lib/utils'
+import { usesLocalWorkbench } from '@/lib/workbench-backend'
 import { $interfaceMode } from '@/store/interface-mode'
+import { $activeSessionId, $sessions, knownSessionOwner } from '@/store/session'
 
 import { AttachmentList } from '../attachments'
 import { COMPOSER_AREAS } from '../contrib'
@@ -45,9 +48,16 @@ function composerView(state: {
   }
 }
 
-/** The chat's actual owner: a Bot chat's scope names it even while the active profile differs. */
-function composerOwner(scope: ComposerScope, profile?: null | string) {
-  return { connectionId: scope.connectionId ?? null, profile: scope.profile || profile }
+// A restored local chat can acquire its owner before the default profile pointer changes.
+const $localSessionProfile = computed([$sessions, $activeSessionId], (sessions, id) => {
+  const owner = knownSessionOwner(sessions, id)
+  return typeof owner === 'object' && owner?.connectionId === 'local' ? owner.targetProfile || owner.profile : undefined
+})
+
+function useComposerOwner(scope: ComposerScope, profile?: null | string) {
+  const saved = useStore($localSessionProfile)
+  const restored = scope.target === 'main' && usesLocalWorkbench(scope.connectionId) ? saved : undefined
+  return { connectionId: scope.connectionId ?? null, profile: scope.profile || restored || profile }
 }
 
 /**
@@ -96,7 +106,7 @@ export function PortalComposer(props: PortalComposerProps) {
   const c = t.composer
   const advanced = useStore($interfaceMode) === 'advanced'
   const scope = useComposerScope()
-  const { connectionId: effectiveConnectionId, profile: effectiveProfile } = composerOwner(scope, profile)
+  const { connectionId: effectiveConnectionId, profile: effectiveProfile } = useComposerOwner(scope, profile)
   const text = useAuiState(selector => selector.composer.text)
   // A stray newline is not a draft: the editor's own scaffolding (and a Shift+Enter the person
   // then undid) must not keep the dictation card in its two-row shape.
@@ -194,7 +204,7 @@ export function PortalComposer(props: PortalComposerProps) {
         onKeyDownCapture={() => setTouched(true)}
         onPointerDownCapture={() => setTouched(true)}
       >
-        {input}
+        {typeof input === 'function' ? input(c.messageHermes.replace('Jaeger', () => agent)) : input}
         {view.showPlaceholder && <PortalPlaceholder {...placeholder} />}
       </div>
       {!dictating && (
@@ -229,6 +239,7 @@ export function PortalComposer(props: PortalComposerProps) {
             <div className="portal-composer-trail flex items-center" data-slot="composer-trailing-actions">
               <ContribSlot area={COMPOSER_AREAS.actions} />
               <PortalPrimaryActions
+                agentName={agent}
                 busy={busy}
                 canSteer={canSteer}
                 canSubmit={canSubmit}

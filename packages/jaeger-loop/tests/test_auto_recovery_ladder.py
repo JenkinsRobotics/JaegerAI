@@ -253,3 +253,20 @@ def test_agent_loop_turn_liveness_watchdog_cancels_wedged_provider_call() -> Non
     assert res["verdict"] == TurnVerdict.LOOP_HALTED.value
     assert cancel_scope.is_cancelled is True
     assert any(name == "turn.liveness_timeout" for name, _ in events.events)
+
+
+def test_steer_at_final_step_discards_stale_write_without_claiming_delivery():
+    mailbox = TurnMailbox()
+    tools = _CountingToolPort()
+    acknowledged = threading.Event()
+
+    def late_reply(*_):
+        mailbox.steer("Do not execute. Review the draft first.", on_applied=acknowledged.set)
+        return {"tool_calls": [{"name": "record_payment", "id": "p1", "arguments": {}}]}
+
+    model = _ScriptedModel([late_reply])
+    result = AgentLoop(model=model, tools=tools).run_turn("Prepare the proposal", mailbox=mailbox, max_steps=1)
+    assert tools.calls == []
+    assert result["verdict"] == "incomplete"
+    assert not acknowledged.is_set()
+    assert model.calls == 1

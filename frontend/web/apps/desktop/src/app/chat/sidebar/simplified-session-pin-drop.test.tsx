@@ -413,6 +413,6 @@ it('HADESK-237: shows both agent name and relative timestamp on Pinned session r
   const pinnedMeta = doc.querySelector<HTMLElement>('[data-slot="pinned-section"] [data-slot="session-meta"]')
 
   expect(pinnedMeta).not.toBeNull()
-  expect(pinnedMeta?.querySelector('.portal-session-meta-agent')?.textContent).toBe('Hermes')
+  expect(pinnedMeta?.querySelector('.portal-session-meta-agent')?.textContent).toBe('Jaeger')
   expect(pinnedMeta?.querySelector('time')?.textContent?.trim()).toBeTruthy()
 })

@@ -22,6 +22,7 @@ import { type ChatMessage, retireSupersededErrorCards } from '@/lib/chat-message
 import { useIncrementalExternalStoreRuntime } from '@/lib/incremental-external-store-runtime'
 import { useStoreSelector } from '@/lib/use-session-slice'
 import { cn } from '@/lib/utils'
+import { usesLocalWorkbench } from '@/lib/workbench-backend'
 import { parkQueuedPrompts } from '@/store/composer-queue'
 import { $introSplash } from '@/store/intro-splash'
 import { $activeGatewayProfile, $gatewaySwapTarget, $hydrationSyncProfile } from '@/store/profile'
@@ -46,6 +47,7 @@ import { usePortalShell } from '@/store/shell-variant'
 import { $transcriptTailBySessionId, transcriptTailState } from '@/store/transcript-tail'
 import { isAuxiliaryWindow } from '@/store/windows'
 
+import { WorkspaceSands } from '../awake/awake'
 import { ChatDiscovery } from '../discovery/chat-discovery'
 import { useIntroUnlessHeld } from '../discovery/held-exchange'
 import { primaryRouteSelectedSessionId, routeSessionId } from '../routes'
@@ -367,8 +369,9 @@ export function ChatRuntimeBoundary({
   // still names older marks, so the entry point must stay live here too.
   const olderAvailable = history.page ? history.page.olderAvailable : windowed || restBackfillAvailable
   const isHistorical = Boolean(history.page)
+  const canRewrite = !usesLocalWorkbench(composerScope.connectionId ?? connectionId)
   const freeLimit = useFreePlanLimitOwner({
-    messages, busy, isHistorical,
+    messages, busy, isHistorical: isHistorical || !canRewrite,
     sessionId: runtimeId,
     storedId,
     view,
@@ -388,6 +391,7 @@ export function ChatRuntimeBoundary({
       // Live navigation reads the session store. Broadcasting the changing
       // live tail here invalidates the entire transcript's navigation context.
       currentMessages: historicalMessages ?? [],
+      canRewrite,
       isHistorical,
       newerAvailable
     }),
@@ -398,6 +402,7 @@ export function ChatRuntimeBoundary({
       revealRow,
       returnToLatest,
       historicalMessages,
+      canRewrite,
       isHistorical,
       newerAvailable
     ]
@@ -407,7 +412,7 @@ export function ChatRuntimeBoundary({
     messageRepository: runtimeMessageRepository,
     isRunning: !isHistorical && busy,
     isDisabled: isHistorical,
-    setMessages: isHistorical ? undefined : onThreadMessagesChange,
+    setMessages: isHistorical || !canRewrite ? undefined : onThreadMessagesChange,
     onNew: async () => {
       // Submission is handled explicitly by ChatBar.
       // Keeping this no-op avoids duplicate prompt.submit calls.
@@ -421,9 +426,9 @@ export function ChatRuntimeBoundary({
     // already resolves its target against the live session store
     // (use-prompt-actions), never the display page, so the edit is correct;
     // sending one rewinds the live transcript and drops the page.
-    onEdit,
+    onEdit: canRewrite ? onEdit : undefined,
     onCancel: isHistorical ? undefined : async () => onCancel(),
-    onReload: isHistorical ? undefined : onReload
+    onReload: isHistorical || !canRewrite ? undefined : onReload
   })
 
   return (
@@ -737,6 +742,7 @@ const ChatViewContent = memo(function ChatViewContent({
           data-slot="composer-bounds"
           {...dropHandlers}
         >
+          {surfaceFocused && !setupChat && <WorkspaceSands connectionId={composerScope.connectionId} />}
           <Thread
             clampToComposer={showChatBar}
             cwd={currentCwd}

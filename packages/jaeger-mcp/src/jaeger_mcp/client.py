@@ -11,19 +11,27 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
-import json
 import os
 import re
 import threading
 import time
-from contextlib import AsyncExitStack
-from dataclasses import dataclass, field
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import AsyncExitStack, suppress
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any
 
-from .budget import enforce_mcp_schema_budget
-from .policy import MCPToolPolicy, agent_tool_name, redact_secrets
+from .policy import redact_secrets
 from .protocol import MCPPromptSpec, ReconnectPolicy
+from .registry import (
+    MCPServerConfig,
+    MCPServerHealth,
+    ToolBindings,
+    discover_tools,
+    load_mcp_server_configs,
+    remove_mcp_server_config,
+    save_mcp_server_config,
+    sdk_field,
+)
 from .sandbox import wrap_stdio_with_seatbelt
 from .schema_cache import CachedToolEntry, MCPSchemaCache
 
@@ -133,148 +141,6 @@ def extract_mcp_content(
     return redact_secrets("\n".join(parts), secrets or set()), images
 
 
-@dataclass(frozen=True)
-class MCPServerConfig:
-    name: str
-    transport: str = "stdio"  # "stdio" | "streamable_http" | "sse"
-    command: str = ""
-    args: tuple[str, ...] = ()
-    env: Mapping[str, str] = field(default_factory=dict)
-    url: str = ""
-    headers: Mapping[str, str] = field(default_factory=dict)
-    timeout_s: float = 30.0
-    enabled: bool = True
-    sandbox_workspace: str = ""
-    tool_policy: MCPToolPolicy = field(default_factory=MCPToolPolicy)
-    trust_annotations: bool = False
-
-
-def _extract_tool_annotations(tool_obj: Any) -> dict[str, Any]:
-    """Normalize MCP ToolAnnotations (readOnlyHint, destructiveHint, idempotentHint, openWorldHint)."""
-    raw = getattr(tool_obj, "annotations", None)
-    if raw is None and isinstance(tool_obj, Mapping):
-        raw = tool_obj.get("annotations")
-    if raw is None:
-        return {}
-    out: dict[str, Any] = {}
-    for key in ("title", "readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"):
-        val = getattr(raw, key, None)
-        if val is None and isinstance(raw, Mapping):
-            val = raw.get(key)
-        if val is not None:
-            out[key] = val
-    return out
-
-
-@dataclass
-class MCPServerHealth:
-    name: str
-    transport: str
-    connected: bool
-    tools_count: int = 0
-    error: str = ""
-    last_checked_at: float = 0.0
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "name": self.name,
-            "transport": self.transport,
-            "connected": self.connected,
-            "tools_count": self.tools_count,
-            "error": self.error,
-            "last_checked_at": self.last_checked_at,
-        }
-
-
-def load_mcp_server_configs(config_path: Path) -> list[MCPServerConfig]:
-    """Load MCP server specs from ``mcp_servers.json`` (supports Claude/Cursor/Jaeger schema)."""
-    if not config_path.is_file():
-        return []
-    try:
-        raw = json.loads(config_path.read_text(encoding="utf-8"))
-    except Exception:  # noqa: BLE001
-        return []
-    servers_obj = raw.get("mcpServers") if isinstance(raw, dict) and "mcpServers" in raw else raw
-    if not isinstance(servers_obj, dict):
-        return []
-    configs: list[MCPServerConfig] = []
-    for name, spec in servers_obj.items():
-        if not isinstance(spec, dict) or spec.get("enabled") is False:
-            continue
-        url = str(spec.get("url") or "").strip()
-        cmd = str(spec.get("command") or "").strip()
-        transport = str(spec.get("transport") or ("streamable_http" if url else "stdio")).strip().lower()
-        configs.append(
-            MCPServerConfig(
-                name=str(name),
-                transport=transport,
-                command=cmd,
-                args=tuple(str(a) for a in (spec.get("args") or ())),
-                env={str(k): str(v) for k, v in (spec.get("env") or {}).items()},
-                url=url,
-                headers={str(k): str(v) for k, v in (spec.get("headers") or {}).items()},
-                timeout_s=float(spec.get("timeout_s") or 30.0),
-                enabled=True,
-                sandbox_workspace=str(spec.get("sandbox_workspace") or ""),
-                tool_policy=MCPToolPolicy.from_dict(spec.get("tools") if isinstance(spec.get("tools"), dict) else None),
-                trust_annotations=bool(spec.get("trust_annotations", False)),
-            )
-        )
-    return configs
-
-
-def save_mcp_server_config(config_path: Path, cfg: MCPServerConfig) -> list[MCPServerConfig]:
-    """Persist or update one MCP server entry in ``mcp_servers.json`` (Claude/Cursor/Jaeger format)."""
-    config_path.parent.mkdir(parents=True, exist_ok=True)
-    raw: dict[str, Any] = {}
-    if config_path.is_file():
-        try:
-            loaded = json.loads(config_path.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict):
-                raw = loaded
-        except Exception:  # noqa: BLE001
-            raw = {}
-    servers = raw.get("mcpServers") if isinstance(raw.get("mcpServers"), dict) else {}
-    entry: dict[str, Any] = {
-        "transport": cfg.transport,
-        "enabled": cfg.enabled,
-        "timeout_s": cfg.timeout_s,
-    }
-    if cfg.command:
-        entry["command"] = cfg.command
-        entry["args"] = list(cfg.args)
-    if cfg.env:
-        entry["env"] = dict(cfg.env)
-    if cfg.url:
-        entry["url"] = cfg.url
-    if cfg.headers:
-        entry["headers"] = dict(cfg.headers)
-    if cfg.sandbox_workspace:
-        entry["sandbox_workspace"] = cfg.sandbox_workspace
-    servers[cfg.name] = entry
-    raw["mcpServers"] = servers
-    tmp = config_path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(raw, indent=2, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, config_path)
-    return load_mcp_server_configs(config_path)
-
-
-def remove_mcp_server_config(config_path: Path, name: str) -> list[MCPServerConfig]:
-    """Remove an MCP server entry by name from ``mcp_servers.json``."""
-    if not config_path.is_file():
-        return []
-    try:
-        raw = json.loads(config_path.read_text(encoding="utf-8"))
-    except Exception:  # noqa: BLE001
-        return []
-    if isinstance(raw, dict) and isinstance(raw.get("mcpServers"), dict):
-        raw["mcpServers"].pop(name, None)
-        tmp = config_path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(raw, indent=2, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, config_path)
-    return load_mcp_server_configs(config_path)
-
-
 class LiveMCPManager:
     """Manages live MCP client sessions, schema budgets, health probes, and tool calls."""
 
@@ -297,6 +163,8 @@ class LiveMCPManager:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
+        self._updates = threading.RLock()
+        self._bindings = ToolBindings()
         self._stacks: dict[str, AsyncExitStack] = {}
         self._sessions: dict[str, Any] = {}
         self._health: dict[str, MCPServerHealth] = {
@@ -305,31 +173,14 @@ class LiveMCPManager:
         }
         self._discovered_tools: list[dict[str, Any]] = []
 
-    @staticmethod
-    def _config_cache_entry(cfg: MCPServerConfig) -> dict[str, Any]:
-        return {
-            "name": cfg.name,
-            "command": cfg.command,
-            "args": list(cfg.args),
-            "url": cfg.url,
-            "auth": "oauth" if cfg.headers.get("Authorization") else "",
-            "sandbox": cfg.sandbox_workspace,
-            "env": dict(cfg.env),
-            "headers": dict(cfg.headers),
-            "tools": {
-                "include": list(cfg.tool_policy.include),
-                "exclude": list(cfg.tool_policy.exclude),
-                "max": cfg.tool_policy.max_tools,
-                "gated": cfg.tool_policy.gated,
-            },
-        }
-
     def get_cached_tools(self, server_name: str) -> list[dict[str, Any]]:
         """Read discovery-only cached schemas for fast startup introspection (never cached auth)."""
         if self._schema_cache is None:
             return []
         cfg = self._configs.get(server_name)
-        digest = self._schema_cache.config_digest(self._config_cache_entry(cfg)) if cfg is not None else None
+        if cfg is None:
+            return []
+        digest = self._schema_cache.config_digest(cfg.cache_entry())
         entries = self._schema_cache.get(server_name, expected_digest=digest)
         if not entries:
             return []
@@ -362,7 +213,11 @@ class LiveMCPManager:
     def _run(self, coro: Any, timeout: float = 35.0) -> Any:
         loop = self._ensure_loop()
         fut = asyncio.run_coroutine_threadsafe(coro, loop)
-        return fut.result(timeout=timeout)
+        try:
+            return fut.result(timeout=timeout)
+        except TimeoutError:
+            fut.cancel()
+            raise
 
     async def _connect_one(self, cfg: MCPServerConfig) -> list[dict[str, Any]]:
         from mcp import ClientSession, StdioServerParameters
@@ -372,15 +227,13 @@ class LiveMCPManager:
         effective_headers = dict(cfg.headers)
         oauth_secrets: set[str] = set()
         if self._oauth is not None and cfg.transport in ("streamable_http", "sse"):
-            try:
+            with suppress(Exception):
                 tok = self._oauth.ensure_valid_token(cfg.name)
                 if tok is not None and tok.access_token:
                     effective_headers["Authorization"] = f"{tok.token_type or 'Bearer'} {tok.access_token}"
                     oauth_secrets.add(tok.access_token)
                     if tok.refresh_token:
                         oauth_secrets.add(tok.refresh_token)
-            except Exception:  # noqa: BLE001
-                pass
         try:
             if cfg.transport == "stdio":
                 cmd = cfg.command
@@ -414,10 +267,8 @@ class LiveMCPManager:
                     with self._lock:
                         self._dirty_servers.add(cfg.name)
                     if self._schema_cache is not None:
-                        try:
+                        with suppress(Exception):
                             self._schema_cache.invalidate(cfg.name)
-                        except Exception:  # noqa: BLE001
-                            pass
 
             try:
                 session = await stack.enter_async_context(
@@ -427,39 +278,10 @@ class LiveMCPManager:
                 session = await stack.enter_async_context(ClientSession(read, write))
             await session.initialize()
 
-            # Paginate list_tools across nextCursor (MCP 2025-03-26 pagination spec)
-            sdk_tools: list[Any] = []
-            cursor: str | None = None
-            for _ in range(MAX_MCP_PAGES):
-                try:
-                    listed = await session.list_tools(cursor=cursor) if cursor else await session.list_tools()
-                except TypeError:
-                    listed = await session.list_tools()
-                    sdk_tools.extend(getattr(listed, "tools", []) or [])
-                    break
-                sdk_tools.extend(getattr(listed, "tools", []) or [])
-                next_cur = getattr(listed, "nextCursor", None) or getattr(listed, "next_cursor", None)
-                if not next_cur or next_cur == cursor:
-                    break
-                cursor = str(next_cur)
-
-            allowed_names = set(cfg.tool_policy.filter_tools([str(getattr(t, "name", "")) for t in sdk_tools]))
-            raw_tools: list[dict[str, Any]] = []
-            for t in sdk_tools:
-                if t.name not in allowed_names:
-                    continue
-                raw_tools.append({
-                    "server": cfg.name,
-                    "original_name": t.name,
-                    "name": agent_tool_name(cfg.name, t.name),
-                    "description": str(t.description or ""),
-                    "schema": dict(getattr(t, "inputSchema", None) or {"type": "object", "properties": {}}),
-                    "annotations": _extract_tool_annotations(t),
-                })
-            kept, _report = enforce_mcp_schema_budget(raw_tools)
+            kept = await discover_tools(session, cfg, MAX_MCP_PAGES)
             if self._schema_cache is not None:
-                try:
-                    digest = self._schema_cache.config_digest(self._config_cache_entry(cfg))
+                with suppress(Exception):
+                    digest = self._schema_cache.config_digest(cfg.cache_entry())
                     self._schema_cache.put(
                         cfg.name,
                         digest,
@@ -474,8 +296,6 @@ class LiveMCPManager:
                             for item in kept
                         ],
                     )
-                except Exception:  # noqa: BLE001
-                    pass
             with self._lock:
                 self._dirty_servers.discard(cfg.name)
             self._reconnect_policy.record_success(cfg.name)
@@ -489,13 +309,11 @@ class LiveMCPManager:
                 last_checked_at=time.time(),
             )
             return list(kept)
-        except BaseException as exc:  # noqa: BLE001
+        except BaseException as exc:
             if isinstance(exc, (KeyboardInterrupt, SystemExit)):
                 raise
-            try:
+            with suppress(Exception, asyncio.CancelledError):
                 await stack.aclose()
-            except BaseException:  # noqa: BLE001 — anyio cancel-scope teardown after HTTP/transport failure
-                pass
             known_secrets = {v for v in effective_headers.values() if v} | {v for v in cfg.env.values() if v} | oauth_secrets
             err_msg = self._format_connect_error(exc, known_secrets)
             self._health[cfg.name] = MCPServerHealth(
@@ -528,7 +346,7 @@ class LiveMCPManager:
         for cfg in self._configs.values():
             try:
                 all_tools.extend(self._run(self._connect_one(cfg), timeout=cfg.timeout_s + 5.0))
-            except BaseException as exc:  # noqa: BLE001
+            except BaseException as exc:
                 if isinstance(exc, (KeyboardInterrupt, SystemExit)):
                     raise
                 oauth_sec = self._oauth.store.known_secrets() if self._oauth is not None else set()
@@ -543,27 +361,40 @@ class LiveMCPManager:
         self._discovered_tools = all_tools
         return list(all_tools)
 
-    def call_tool(self, server_name: str, tool_name: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
+    def call_tool(
+        self, server_name: str, tool_name: str, arguments: Mapping[str, Any],
+        *, current: Callable[[], bool] | None = None,
+    ) -> dict[str, Any]:
         session = self._sessions.get(server_name)
-        if session is None:
+        cfg = self._configs.get(server_name)
+        if session is None or cfg is None:
             return {"ok": False, "error": f"MCP server '{server_name}' is not connected"}
 
-        cfg = self._configs.get(server_name)
+        def active() -> bool:
+            return (self._sessions.get(server_name) is session and self._configs.get(server_name) is cfg
+                    and server_name not in self._dirty_servers and (current is None or current()))
+
+        if not active() or not any(
+            t["server"] == server_name and t["original_name"] == tool_name for t in self._discovered_tools
+        ):
+            return {"ok": False, "error": "MCP tool changed or unavailable. Refresh the server catalog."}
         known_secrets: set[str] = set()
         if cfg is not None:
             known_secrets.update(v for v in cfg.headers.values() if v)
             known_secrets.update(v for v in cfg.env.values() if v)
 
         async def _invoke() -> dict[str, Any]:
+            if not active():
+                return {"ok": False, "error": "MCP tool changed before dispatch. Refresh the server catalog."}
             res = await session.call_tool(tool_name, dict(arguments or {}))
             output, images = extract_mcp_content(
-                getattr(res, "content", []) or [],
+                sdk_field(res, "content") or [],
                 image_dir=self._image_dir,
                 server_name=server_name,
                 tool_name=tool_name,
                 secrets=known_secrets,
             )
-            is_err = bool(getattr(res, "isError", False))
+            is_err = bool(sdk_field(res, "is_error", "isError"))
             return {
                 "ok": not is_err,
                 "output": output,
@@ -581,12 +412,13 @@ class LiveMCPManager:
         err_low = str(result.get("error") or "").lower()
         if (
             not result.get("ok")
+            and active()
             and self._oauth is not None
             and cfg is not None
             and cfg.transport in ("streamable_http", "sse")
             and any(k in err_low for k in ("401", "unauthorized", "expired", "invalid_token", "invalid token"))
         ):
-            try:
+            with suppress(Exception):
                 refreshed = self._oauth.ensure_valid_token(server_name, force_refresh=True)
                 if refreshed is not None and refreshed.access_token:
                     known_secrets.add(refreshed.access_token)
@@ -594,18 +426,17 @@ class LiveMCPManager:
                     session = self._sessions.get(server_name)
                     if session is not None:
                         result = self._run(_invoke(), timeout=timeout)
-            except Exception:  # noqa: BLE001
-                pass
         # Safe bounded auto-reconnect for strictly read-only servers on transport/pipe break
         if (
             not result.get("ok")
+            and active()
             and cfg is not None
             and any(k in err_low for k in ("broken pipe", "connection reset", "closed", "eof", "disconnected"))
         ):
             srv_tools = [t["original_name"] for t in self._discovered_tools if t.get("server") == server_name]
             strictly_ro = cfg.tool_policy.is_strictly_read_only_catalog(srv_tools)
             if self._reconnect_policy.can_auto_reconnect(server_name, strictly_read_only=strictly_ro):
-                try:
+                with suppress(Exception):
                     delay = self._reconnect_policy.next_delay(server_name)
                     if delay > 0:
                         time.sleep(min(delay, 2.0))
@@ -613,8 +444,6 @@ class LiveMCPManager:
                     session = self._sessions.get(server_name)
                     if session is not None:
                         result = self._run(_invoke(), timeout=timeout)
-                except Exception:  # noqa: BLE001
-                    pass
         return result
 
     def list_resources(self, server_name: str) -> dict[str, Any]:
@@ -686,7 +515,7 @@ class LiveMCPManager:
                 elif getattr(c, "blob", None):
                     mime = str(getattr(c, "mimeType", "") or "application/octet-stream")
                     b_out, imgs = extract_mcp_content(
-                        [{"type": "resource", "resource": {"mimeType": mime, "blob": getattr(c, "blob")}}],
+                        [{"type": "resource", "resource": {"mimeType": mime, "blob": c.blob}}],
                         image_dir=self._image_dir,
                         server_name=server_name,
                         tool_name="read_resource",
@@ -809,69 +638,34 @@ class LiveMCPManager:
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "server": server_name, "prompt": prompt_name, "error": str(exc)}
 
-    async def _reconnect_one(self, cfg: MCPServerConfig) -> list[dict[str, Any]]:
-        old_stack = self._stacks.pop(cfg.name, None)
-        self._sessions.pop(cfg.name, None)
+    async def _disconnect_one(self, name: str) -> None:
+        old_stack = self._stacks.pop(name, None)
+        self._sessions.pop(name, None)
         if old_stack is not None:
-            try:
+            with suppress(Exception, asyncio.CancelledError):
                 await old_stack.aclose()
-            except BaseException:  # noqa: BLE001
-                pass
-        return await self._connect_one(cfg)
+
+    async def _reconnect_one(self, cfg: MCPServerConfig) -> list[dict[str, Any]]:
+        if self._configs.get(cfg.name) is not cfg:
+            return []
+        await self._disconnect_one(cfg.name)
+        if self._configs.get(cfg.name) is not cfg:
+            return []
+        tools = await self._connect_one(cfg)
+        if tools != [t for t in self._discovered_tools if t["server"] == cfg.name]:
+            with self._lock:
+                self._dirty_servers.add(cfg.name)
+        return tools
 
     def register_into_registry(self, registry: Any) -> int:
         """Connect configured MCP servers and register every discovered tool into a ToolRegistry."""
-        tools = self.connect_all()
-        count = 0
-        for spec in tools:
-            srv = spec["server"]
-            orig = spec["original_name"]
-            namespaced = spec["name"]
-
-            from jaeger_contracts import ToolResult
-            from jaeger_tools import ToolSpec
-
-            def _make_handler(s: str, o: str, n: str):
-                def _handler(args: Mapping[str, Any]) -> ToolResult:
-                    res = self.call_tool(s, o, args)
-                    if not res.get("ok"):
-                        return ToolResult(tool_name=n, ok=False, error=str(res.get("error") or "MCP tool failed"))
-                    meta = {"images": list(res.get("images") or [])} if res.get("images") else {}
-                    return ToolResult(tool_name=n, ok=True, output=str(res.get("output") or ""), metadata=meta)
-
-                return _handler
-
-            cfg = self._configs.get(srv)
-            annotations = spec.get("annotations") if isinstance(spec.get("annotations"), Mapping) else {}
-            policy_ro = cfg.tool_policy.is_read_only(orig) if cfg is not None else False
-            trust_ann = bool(cfg.trust_annotations) if cfg is not None else False
-            is_destructive = annotations.get("destructiveHint") is True
-            if policy_ro and not is_destructive:
-                is_read_only = True
-                tier = "read_only"
-            elif is_destructive:
-                is_read_only = False
-                tier = "external_effect"
-            elif trust_ann and annotations.get("readOnlyHint") is True:
-                is_read_only = True
-                tier = "read_only"
-            else:
-                is_read_only = False
-                tier = "write_local"
-
-            registry.register(
-                ToolSpec(
-                    name=namespaced,
-                    description=spec.get("description") or f"MCP tool {orig} on {srv}",
-                    schema=spec.get("schema") or {"type": "object", "properties": {}},
-                    handler=_make_handler(srv, orig, namespaced),
-                    read_only=is_read_only,
-                    tier=tier,
-                    source=f"mcp:{srv}",
-                )
+        with self._updates:
+            self._bindings.discard()
+            tools = self.connect_all()
+            return sum(
+                self._bindings.publish(registry, self._configs[tool["server"]], tool, self.call_tool)
+                for tool in tools
             )
-            count += 1
-        return count
 
     def list_servers_health(self) -> list[dict[str, Any]]:
         oauth_map = self._oauth.store.list_public() if self._oauth is not None else {}
@@ -886,39 +680,53 @@ class LiveMCPManager:
             out.append(row)
         return out
 
+    def configure(self, configs: Sequence[MCPServerConfig]) -> list[dict[str, Any]]:
+        """Save-only changes revoke affected sessions without starting any other servers."""
+        with self._updates:
+            incoming = {c.name: c for c in configs if c.enabled}
+            for name, old in tuple(self._configs.items()):
+                if incoming.get(name) == old:
+                    incoming[name] = old
+                    continue
+                self._configs.pop(name)
+                self._bindings.discard(name)
+                self._health.pop(name, None)
+                self._discovered_tools = [t for t in self._discovered_tools if t["server"] != name]
+                with self._lock:
+                    self._dirty_servers.discard(name)
+                if name in self._sessions:
+                    self._run(self._disconnect_one(name), timeout=5.0)
+                if self._schema_cache is not None:
+                    self._schema_cache.invalidate(name)
+            self._configs = incoming
+            for cfg in incoming.values():
+                self._health.setdefault(cfg.name, MCPServerHealth(cfg.name, cfg.transport, False))
+            return self.list_servers_health()
+
     def reload(self, configs: Sequence[MCPServerConfig], *, registry: Any = None) -> list[dict[str, Any]]:
         """Hot-reload MCP connections & tools without restarting the host Gateway."""
-        self.close()
-        self._configs = {c.name: c for c in configs if c.enabled}
-        self._health = {
-            c.name: MCPServerHealth(name=c.name, transport=c.transport, connected=False)
-            for c in self._configs.values()
-        }
-        self._discovered_tools = []
-        if self._configs:
+        with self._updates:
+            self.configure(configs)
+            self.close()
             if registry is not None:
                 self.register_into_registry(registry)
             else:
                 self.connect_all()
-        return self.list_servers_health()
+            return self.list_servers_health()
 
     def close(self) -> None:
+        self._bindings.discard()
+        self._discovered_tools = []
         if self._loop is None:
             return
 
         async def _shutdown() -> None:
-            for stack in list(self._stacks.values()):
-                try:
-                    await stack.aclose()
-                except Exception:  # noqa: BLE001
-                    pass
-            self._stacks.clear()
+            for name in tuple(self._stacks):
+                await self._disconnect_one(name)
             self._sessions.clear()
 
-        try:
+        with suppress(Exception):
             self._run(_shutdown(), timeout=5.0)
-        except Exception:  # noqa: BLE001
-            pass
         self._loop.call_soon_threadsafe(self._loop.stop)
         if self._thread is not None:
             self._thread.join(timeout=2.0)
@@ -927,8 +735,8 @@ class LiveMCPManager:
 
 
 __all__ = [
-    "LiveMCPManager",
     "MAX_MCP_IMAGE_BYTES",
+    "LiveMCPManager",
     "MCPServerConfig",
     "MCPServerHealth",
     "extract_mcp_content",

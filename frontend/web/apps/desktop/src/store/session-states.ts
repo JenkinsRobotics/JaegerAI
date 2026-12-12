@@ -38,6 +38,7 @@ import { finalizeInterruptedMessages, sealOpenToolParts } from '@/lib/chat-messa
 import { tileFocusStampOnFocusChange } from '@/lib/session-timer-since'
 import { stableArray } from '@/lib/stable-array'
 import { readJson, writeJson } from '@/lib/storage'
+import { usesLocalWorkbench } from '@/lib/workbench-backend'
 import type { SessionInfo } from '@/types/hermes'
 
 import { dropAgentSidebarPreferences, migrateAgentSidebarPreferences } from './agent-sidebar-preferences'
@@ -1258,6 +1259,10 @@ export interface SessionTileWorkspaceScope {
 const TILES_KEY = 'hermes.desktop.sessionTiles.v2'
 const LEGACY_TILES_KEY = 'hermes.desktop.sessionTiles.v1'
 const BOTS_TILE_BUCKET = '__bots_workspace__'
+// Installed Jaeger specialists are owners on one local Gateway. The URL
+// identifies the primary chat even while a different specialist's tab is
+// foreground. Its pane must already exist when the saved layout hydrates.
+const WORKBENCH_TILE_BUCKET = '__jaeger_workspace__'
 
 function loadTilesByProfile(): Record<string, StoredTile[]> {
   const byProfile: Record<string, StoredTile[]> = Object.create(null)
@@ -1290,7 +1295,12 @@ function loadTilesByProfile(): Record<string, StoredTile[]> {
           // Old profile-only buckets can contain remote tiles whose owner was
           // already recorded. Preserve those tabs on upgrade; unknown owners
           // stay local rather than being guessed onto another backend.
-          const scope = isScopedBucket ? key : backendScopeKey(tile.ownerRoute?.connectionId, key)
+          const owner = tile.ownerRoute?.connectionId
+          const scope = isScopedBucket
+            ? key
+            : usesLocalWorkbench(owner) && (owner === LOCAL_CONNECTION_ID || key === 'default')
+              ? WORKBENCH_TILE_BUCKET
+              : backendScopeKey(owner, key)
           byProfile[scope] = [...(byProfile[scope] ?? []), tile]
         }
 
@@ -1305,7 +1315,7 @@ function loadTilesByProfile(): Record<string, StoredTile[]> {
   const legacy = parseTileList(readJson<unknown>(LEGACY_TILES_KEY))
 
   if (legacy.length > 0) {
-    const key = normalizeProfileKey('default')
+    const key = usesLocalWorkbench() ? WORKBENCH_TILE_BUCKET : normalizeProfileKey('default')
     const sessionTiles = legacy.filter(tile => tile.workspaceMode !== 'bots')
     const botTiles = legacy.filter(tile => tile.workspaceMode === 'bots')
 
@@ -1316,6 +1326,12 @@ function loadTilesByProfile(): Record<string, StoredTile[]> {
   if (byProfile[BOTS_TILE_BUCKET]?.length) {
     byProfile[BOTS_TILE_BUCKET] = [
       ...new Map(byProfile[BOTS_TILE_BUCKET].map(tile => [tile.storedSessionId, tile])).values()
+    ]
+  }
+
+  if (byProfile[WORKBENCH_TILE_BUCKET]?.length) {
+    byProfile[WORKBENCH_TILE_BUCKET] = [
+      ...new Map(byProfile[WORKBENCH_TILE_BUCKET].map(tile => [tile.storedSessionId, tile])).values()
     ]
   }
 
@@ -1344,7 +1360,8 @@ const tileConnectionScopeId = (connection: ReturnType<typeof $connection.get>) =
 }
 
 let tileConnectionId = tileConnectionScopeId($connection.get())
-const tileScopeKey = () => backendScopeKey(tileConnectionId, profileKey())
+const tileScopeKey = () =>
+  usesLocalWorkbench(tileConnectionId) ? WORKBENCH_TILE_BUCKET : backendScopeKey(tileConnectionId, profileKey())
 let visibleTileScope = tileScopeKey()
 
 // Runtime ids are process-scoped — never trust a persisted one, so the live
@@ -2671,15 +2688,17 @@ export function dropTilesForProfile(
   delete tilesByProfile[removedScope]
   delete closedTilesByProfile[removedScope]
 
-  const botTiles = tilesByProfile[BOTS_TILE_BUCKET]
-
-  if (botTiles) {
-    const remaining = botTiles.filter(tile => !ownerMatches(tile.ownerRoute))
-
-    if (remaining.length > 0) {
-      tilesByProfile[BOTS_TILE_BUCKET] = remaining
-    } else {
-      delete tilesByProfile[BOTS_TILE_BUCKET]
+  for (const key of [BOTS_TILE_BUCKET, WORKBENCH_TILE_BUCKET]) {
+    if (tilesByProfile[key]) {
+      const remaining = tilesByProfile[key].filter(tile => !ownerMatches(tile.ownerRoute))
+      if (remaining.length > 0) {
+        tilesByProfile[key] = remaining
+      } else {
+        delete tilesByProfile[key]
+      }
+    }
+    if (closedTilesByProfile[key]) {
+      closedTilesByProfile[key] = closedTilesByProfile[key].filter(tile => !ownerMatches(tile.ownerRoute))
     }
   }
 
@@ -2691,7 +2710,7 @@ export function dropTilesForProfile(
   const next = live.filter(tile =>
     // Bot tiles map to the shared Bot bucket (keyed by ownerRoute here): drop
     // the deleted profile's bots, matched by owner.
-    tile.workspaceMode === 'bots'
+    tile.workspaceMode === 'bots' || visibleTileScope === WORKBENCH_TILE_BUCKET
       ? !ownerMatches(tile.ownerRoute)
       : // Session tiles map to the owning profile's own bucket: drop only when
         // the deleted profile IS the live gateway's profile.
@@ -2749,10 +2768,10 @@ export async function migrateTilesForProfile(oldProfile: string, newProfile: str
     ]
   }
 
-  const botTiles = tilesByProfile[BOTS_TILE_BUCKET]
-
-  if (botTiles) {
-    tilesByProfile[BOTS_TILE_BUCKET] = botTiles.map(tile => ({ ...tile, ownerRoute: renamedOwner(tile.ownerRoute) }))
+  for (const key of [BOTS_TILE_BUCKET, WORKBENCH_TILE_BUCKET]) {
+    if (tilesByProfile[key]) {
+      tilesByProfile[key] = tilesByProfile[key].map(tile => ({ ...tile, ownerRoute: renamedOwner(tile.ownerRoute) }))
+    }
   }
 
   const live = $sessionTiles.get()

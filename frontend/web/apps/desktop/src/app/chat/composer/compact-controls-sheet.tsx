@@ -18,7 +18,8 @@ import { formatModelPillLabel } from '@/lib/model-status-label'
 import { reasoningEffortLabel } from '@/lib/reasoning-effort'
 import { useStoreSelector } from '@/lib/use-session-slice'
 import { cn } from '@/lib/utils'
-import { $approvalModes, type ApprovalMode } from '@/store/approval-mode'
+import { useApprovalControls } from '@/app/shell/use-approval-controls'
+import type { ApprovalMode } from '@/store/approval-mode'
 import { repoStatusForCwd } from '@/store/coding-status'
 import { $activeGatewayProfile } from '@/store/profile'
 import { $projectTree, $worktreeDialog, projectNameForCwd } from '@/store/projects'
@@ -258,19 +259,13 @@ function useCompactControlsSummary({
   const viewCwd = useStore(view.$cwd)
   const globalCwd = useStore($currentCwd)
   const activeProfile = useStore($activeGatewayProfile)
-  const modes = useStore($approvalModes)
   const effectiveCwd = (cwd || viewCwd || globalCwd || '').trim()
   // Subscribed: the project tree loads, and projects get renamed, after the composer mounts.
   const projectName = useStoreSelector($projectTree, () => projectNameForCwd(effectiveCwd))
 
   const targetProfile = (profile || activeProfile || 'default').trim() || 'default'
-  const approvalMode: ApprovalMode = modes[targetProfile] ?? 'smart'
-
-  const approvalLabels: Record<ApprovalMode, string> = {
-    manual: t.shell.approvalMode.manual,
-    smart: t.shell.approvalMode.smart,
-    off: t.shell.approvalMode.off
-  }
+  const controls = useApprovalControls(targetProfile)
+  const approvalMode = controls.current ?? 'smart'
 
   const currentModel = model.model || viewModel
 
@@ -281,7 +276,7 @@ function useCompactControlsSummary({
   })
 
   return {
-    approvalLabel: approvalLabels[approvalMode],
+    approvalLabel: controls.label,
     approvalMode,
     effortLabel: resolveEffortSummaryLabel({
       defaultEffort,
@@ -410,23 +405,16 @@ export function ComposerCompactKeyboardControlsButton({
 }) {
   const { t } = useI18n()
   const activeProfile = useStore($activeGatewayProfile)
-  const modes = useStore($approvalModes)
   const press = usePressCapturedOpen(onOpen)
+  const controls = useApprovalControls(profile || activeProfile || 'default')
 
   if (!active) {
     return null
   }
 
-  const targetProfile = (profile || activeProfile || 'default').trim() || 'default'
-  const approvalMode: ApprovalMode = modes[targetProfile] ?? 'smart'
+  const approvalMode = controls.current ?? 'smart'
   const nonDefaultApproval = approvalMode !== 'smart'
-
-  const approvalLabel =
-    approvalMode === 'off'
-      ? t.shell.approvalMode.off
-      : approvalMode === 'manual'
-        ? t.shell.approvalMode.manual
-        : t.shell.approvalMode.smart
+  const approvalLabel = controls.label
 
   const ariaLabel = nonDefaultApproval
     ? `${t.composer.sessionControls} · ${t.shell.approvalMode.title}: ${approvalLabel}`

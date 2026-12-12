@@ -22,7 +22,7 @@ from typing import Any, Callable, Mapping, Sequence
 
 from jaeger_contracts import ToolResult
 
-from .loop import TurnContext
+from .turn import TurnContext
 
 VALID_HOOK_EVENTS = frozenset({"PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop", "SessionStart"})
 

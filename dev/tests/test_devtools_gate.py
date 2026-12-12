@@ -1,0 +1,98 @@
+"""Verify gate selection without invoking a user's external tools or local services."""
+
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+VERIFY = Path(__file__).resolve().parents[2] / "scripts/verify.sh"
+
+
+@pytest.fixture
+def checks(tmp_path):
+    scripts = tmp_path / "external/scripts"
+    scripts.mkdir(parents=True)
+    python = tmp_path / "env/bin/python"
+    python.parent.mkdir(parents=True)
+    python.write_text(
+        '#!/bin/sh\necho "$@"\ncase "$*" in *check_workbench_events.py*) exit "${PROBE_STATUS:-0}";; esac\n'
+    )
+    python.chmod(0o700)
+
+    def invoke(target="devtools", **extra):
+        return subprocess.run(
+            ["bash", str(VERIFY), target],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            cwd=tmp_path,
+            env={
+                **os.environ,
+                "JAEGER_DEVTOOLS_DIR": str(scripts.parent),
+                "JAEGER_VENV": str(tmp_path / "env"),
+                "JAEGER_VERIFY_SKIP_TORTURE": "0",
+                **extra,
+            },
+        )
+
+    return scripts, invoke
+
+
+def test_local_event_proof_is_required_without_external_tools(checks):
+    _, invoke = checks
+    result = invoke()
+    assert result.returncode == 0, result.stderr
+    for expected in (
+        "gen_gateway_contracts.py --check",
+        "test_canonical_ws.py",
+        "check_workbench_events.py",
+    ):
+        assert expected in result.stdout
+    assert invoke(PROBE_STATUS="17").returncode == 17
+    assert invoke("external-devtools").returncode != 0
+
+
+def test_only_retired_external_checks_are_skipped_and_can_be_explicitly_requested(
+    checks,
+):
+    scripts, invoke = checks
+    checker = scripts / "verify_event_contract.py"
+    checker.write_text("target = 'jaeger_ai/interfaces/studio/web/src/App.tsx'\n")
+    suite = scripts / "hard_prod_test.sh"
+    suite.write_text(
+        "#!/bin/sh\n# calls verify_event_contract.py\necho hard-suite-ran\n"
+    )
+    suite.chmod(0o700)
+    current = invoke()
+    assert current.returncode == 0
+    assert "retired" in current.stdout and "check_workbench_events.py" in current.stdout
+    assert str(checker) not in current.stdout and "hard-suite-ran" not in current.stdout
+    assert "hard-suite-ran" in invoke("external-devtools").stdout
+    suite.write_text("#!/bin/sh\necho compatible-load-suite\n")
+    assert "compatible-load-suite" in invoke().stdout
+    checker.write_text("target = 'frontend/web/apps/desktop'\n")
+    result = invoke()
+    assert str(checker) in result.stdout and "compatible-load-suite" in result.stdout
+    (scripts / "tab_a11y_audit.mjs").write_text(
+        "const root = 'http://127.0.0.1:8798/#chat'"
+    )
+    suite.write_text(
+        "#!/bin/sh\n# calls tab_a11y_audit.mjs\necho old-accessibility-test\n"
+    )
+    result = invoke()
+    assert (
+        str(checker) in result.stdout and "old-accessibility-test" not in result.stdout
+    )
+
+
+def test_workbench_ui_needs_an_explicit_cache(checks, tmp_path):
+    _, invoke = checks
+    assert invoke("workbench-ui", JAEGER_VERIFY_UI_CACHE="").returncode != 0
+    result = invoke("workbench-ui", JAEGER_VERIFY_UI_CACHE=str(tmp_path / "ui"))
+    assert result.returncode == 0
+    assert (
+        "check_workbench_chat.py" in result.stdout
+        and str(tmp_path / "ui") in result.stdout
+    )

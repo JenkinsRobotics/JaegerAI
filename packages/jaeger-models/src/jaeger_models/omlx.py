@@ -107,10 +107,19 @@ def is_local_heavy_model(model_id: str) -> bool:
     return infer_local_model_backend(model_id) is not None
 
 
-def estimate_local_model_gb(model_id: str) -> float:
+def estimate_local_model_gb(model_id: str, *, model: Any = None) -> float:
     """Conservative resident RAM estimate (GiB) for Apple Silicon 32 GB cap enforcement."""
     low = str(model_id or "").strip().lower()
-    if "oq3" in low and ("35b" in low or "qwen4-35b" in low):
+    if "qwen4-35b" in low:
+        # The oQ3e checkpoint alone uses 28.7 GiB with its n-gram table
+        # resident. Only discount it when this serving instance confirms
+        # the specific model has SSD offload enabled or forced.
+        if (isinstance(model, OmlxLocalModel) and model.model_id.lower() == low
+                and bare_local_model_id(low).rsplit("/", 1)[-1] == "qwen4-35b-a3b-oq3e-mtp"
+                and model.ssd_offload_confirmed()):
+            return 19.0
+        return 31.0
+    if "oq3" in low and "35b" in low:
         return 17.5
     m = _PARAM_SIZE_RE.search(low)
     if m:
@@ -503,6 +512,29 @@ class OmlxLocalModel(OpenAICompatModel):
         )
         self._server_root = root
         self._context_window = safe_local_context_window(context_window)
+
+    def ssd_offload_confirmed(self) -> bool:
+        """Use the authenticated admin catalog, never infer settings from the filename."""
+        request = urllib.request.Request(
+            f"{self._server_root}/admin/api/models", headers=_omlx_headers(self._api_key)
+        )
+        try:
+            with _urlopen(request, timeout=2.5) as response:
+                data = json.load(response)
+        except (OSError, ValueError) as exc:
+            logger.warning("oMLX SSD offload probe failed (%s). Using the full memory estimate.", type(exc).__name__)
+            return False
+        rows = data.get("models") if isinstance(data, Mapping) else None
+        if not isinstance(rows, list):
+            return False
+        matches = [row for row in rows if isinstance(row, Mapping) and row.get("id") == self._model]
+        if len(matches) != 1 or matches[0].get("qwen4_ple_ssd_offload_supported") is not True:
+            return False
+        row = matches[0]
+        settings = row.get("settings")
+        return row.get("qwen4_ple_ssd_offload_forced") is True or (
+            isinstance(settings, Mapping) and settings.get("qwen4_ple_ssd_offload") is True
+        )
 
     @property
     def server_root(self) -> str:

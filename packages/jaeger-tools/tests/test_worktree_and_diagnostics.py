@@ -7,7 +7,6 @@ import subprocess
 from pathlib import Path
 
 import pytest
-
 from jaeger_tools import ToolRegistry, WorktreeManager, register_builtin_tools
 
 
@@ -46,7 +45,9 @@ def test_worktree_create_diff_list_and_remove_outside_repo(tmp_path: Path) -> No
     listed = mgr.list_worktrees(repo)
     assert any(Path(e.get("worktree") or "").resolve() == wt_path.resolve() for e in listed)
 
-    rm = mgr.remove(repo, wt_path, delete_branch=True)
+    with pytest.raises(ValueError, match="local changes"):
+        mgr.remove(repo, wt_path, delete_branch=True)
+    rm = mgr.remove(repo, wt_path, delete_branch=True, discard_changes=True)
     assert rm["ok"] is True
     assert rm["branch_deleted"] is True
     assert not wt_path.exists()

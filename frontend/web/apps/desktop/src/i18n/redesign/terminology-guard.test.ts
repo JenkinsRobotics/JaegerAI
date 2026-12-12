@@ -139,7 +139,6 @@ const REDESIGN_KEEPS: Record<string, string> = {
     'literal command / identifier / product name',
     'promptNotices.desktopCommands.exportRemote',
     'promptNotices.desktopCommands.importRemote',
-    'profiles.exportNeedsHost',
     'desktop.profileStatus',
     'settings.gateway.webappOauthPaste.placeholder',
     'messaging.relayLink.title',

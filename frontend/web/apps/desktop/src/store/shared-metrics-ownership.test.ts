@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { pageStorage } from '@/test/page-storage'
 
 import {
   $desktopMetricsGate,
@@ -19,7 +18,7 @@ import {
 
 beforeEach(() => {
   immediateMetricsLocks()
-  pageStorage().clear()
+  window.localStorage.clear()
   resetDesktopMetricsForTests()
   $sharedMetricsConsent.set(null)
   $sharedMetricsDetailsOpen.set(false)

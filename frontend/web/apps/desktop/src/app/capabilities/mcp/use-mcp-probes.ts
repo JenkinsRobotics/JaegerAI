@@ -21,6 +21,7 @@ export interface McpProbes {
   setProbe: (name: string, value: Probe) => void
   toolCounts: Record<string, { on: number; total: number }>
   usageByServer: Record<string, number>
+  recordedCalls: Record<string, number> | null | undefined
 }
 
 export interface UseMcpProbesOptions {
@@ -44,7 +45,7 @@ export function useMcpProbes({
   const probesRef = useRef(probes)
   probesRef.current = probes
 
-  const [toolCalls30d, setToolCalls30d] = useState<null | Record<string, number>>(null)
+  const [toolCalls30d, setToolCalls30d] = useState<null | Record<string, number>>()
 
   const setProbe = (serverName: string, value: Probe) => {
     setProbes(current => ({ ...current, [serverName]: value }))
@@ -115,7 +116,7 @@ export function useMcpProbes({
   }, [scopeProfileKey, profile, appProfile, profileEpoch])
 
   const costFor = (serverName: string, server: McpServerEntry): ServerCost =>
-    serverCost(server, probes[serverName], serverName, toolCalls30d)
+    serverCost(server, probes[serverName], serverName, toolCalls30d ?? null)
 
   const toolCounts = useMemo(() => {
     const counts: Record<string, { on: number; total: number }> = {}
@@ -163,7 +164,7 @@ export function useMcpProbes({
 
   const resetForProfileSwitch = () => {
     setProbes({})
-    setToolCalls30d(null)
+    setToolCalls30d(undefined)
   }
 
   return {
@@ -174,6 +175,7 @@ export function useMcpProbes({
     runProbe,
     setProbe,
     toolCounts,
-    usageByServer
+    usageByServer,
+    recordedCalls: toolCalls30d
   }
 }

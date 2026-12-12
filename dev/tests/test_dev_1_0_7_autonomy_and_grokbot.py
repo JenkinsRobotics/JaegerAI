@@ -232,7 +232,7 @@ async def test_107_audit_artifact_confinement_xss_and_owner_auth(tmp_path: Path)
 def test_107_audit_completion_case_insensitive_and_windows_fallback(tmp_path: Path) -> None:
     """Completion contracts block case-variant secrets & WAL files, and Windows fallback verifies safely."""
     from jaeger_contracts.completion import normalize_completion
-    from jaeger_gateway.work_completion import _check_file_windows_fallback
+    from jaeger_tools.workspace_receipts import _check_file_windows_fallback
 
     for bad in ("Secrets.json", "ID_RSA", "Owner_Profile.JSON", "gateway.db-wal", "state.sqlite3-shm"):
         with pytest.raises(ValueError):

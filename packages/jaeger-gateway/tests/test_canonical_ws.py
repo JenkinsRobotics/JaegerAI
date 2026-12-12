@@ -37,6 +37,7 @@ from jaeger_loop import AgentLoop
 from jaeger_models.router import CallableModel
 from jaeger_tools import ToolRegistry
 from jaeger_gateway.coordinator import ACTIVE_RUN_CONTEXT
+from jaeger_gateway.tool_workspace import ToolWorkspace
 
 
 async def _rpc(ws: Any, req_id: str, method: str, params: dict[str, Any]) -> dict[str, Any]:
@@ -352,6 +353,7 @@ async def test_canonical_ws_truthful_submit_attachments_and_model_override(tmp_p
                     {
                         "session_id": sid,
                         "input_id": "good_1",
+                        "offline_only": True,
                         "prompt": "check config",
                         "attachments": [{"name": "notes.txt", "mime_type": "text/plain", "data_base64": b64}],
                         "model": "gpt-5.4-mini",
@@ -362,7 +364,7 @@ async def test_canonical_ws_truthful_submit_attachments_and_model_override(tmp_p
                 assert len(captured) == 1
                 assert "[Attached file: notes.txt" in captured[0]["prompt"]
                 assert "alpha=42" in captured[0]["prompt"]
-                assert captured[0]["client_controls"] == {"model": "gpt-5.4-mini"}
+                assert captured[0]["client_controls"] == {"model": "gpt-5.4-mini", "offline_only": True}
     finally:
         coordinator.close()
 
@@ -879,3 +881,100 @@ async def test_canonical_ws_failed_attachment_write_retry_returns_recorded_failu
                 assert not uploads_dir.exists() or list(uploads_dir.iterdir()) == []
     finally:
         coordinator.close()
+
+
+@pytest.mark.asyncio
+async def test_session_agent_model_and_workspace_survive_reconnect_and_reach_next_turn(tmp_path):
+    store, hub = GatewayStore(tmp_path / "state.db"), SessionEventHub()
+    ran = threading.Event()
+    observed = []
+    enabled = {"coder"}
+
+    def execute(sid, prompt, generation, events):
+        context = ACTIVE_RUN_CONTEXT.get()
+        observed.append((context["agent_id"], context["client_controls"]["model"], store.get_session(sid)["workspace"]))
+        ran.set()
+        return {"verdict": "complete", "content": "done"}
+
+    coord = RunCoordinator(store=store, hub=hub, executor=execute)
+    app = create_gateway_app(store=store, hub=hub, coordinator=coord, agent_available=enabled.__contains__,
+                             tool_workspace=ToolWorkspace(tmp_path))
+    project = str(tmp_path.resolve())
+    model = "omlx:mlx-community/Qwen4-35B-A3B-oQ3e-mtp"
+    try:
+        async with TestClient(TestServer(app)) as client:
+            async with client.ws_connect(CANONICAL_WS_PATH) as ws:
+                assert "error" in await _rpc(ws, "0", "session.create", {"agent_id": "missing"})
+                first = await _rpc(ws, "1", "session.create", {"model": "qwen3.5:9b", "agent_id": "coder"})
+                chat = first["result"]["handle"]
+                assert chat["model"] == "qwen3.5:9b"
+                assert chat["agent_id"] == "coder"
+                sid = chat["session_id"]
+                changed = await _rpc(ws, "2", "session.mutate", {
+                    "session_id": sid, "workspace": project, "model": model, "expected_revision": chat["revision"],
+                })
+                assert changed["result"]["model"] == model
+                rejected = await _rpc(ws, "3", "session.mutate", {
+                    "session_id": sid, "workspace": str(tmp_path / "missing"), "model": "ignored",
+                })
+                assert "error" in rejected
+            async with client.ws_connect(CANONICAL_WS_PATH) as ws:
+                current = (await _rpc(ws, "4", "session.resume", {"session_id": sid}))["result"]["handle"]
+                assert current["model"] == model and current["workspace"] == project
+                await _rpc(ws, "5", "prompt.submit", {"session_id": sid, "prompt": "check", "input_id": "one"})
+                assert await asyncio.to_thread(ran.wait, 2)
+                assert current["agent_id"] == "coder"
+                assert observed == [("coder", model, project)]
+                enabled.clear()
+                refused = await _rpc(ws, "6", "prompt.submit", {"session_id": sid, "prompt": "again", "input_id": "two"})
+                assert refused["result"]["refusal_reason"] == "agent_unavailable"
+                assert not refused["result"]["admitted"]
+    finally:
+        coord.close()
+
+
+@pytest.mark.asyncio
+async def test_workbench_directory_is_bounded_on_create_switch_and_resume(tmp_path):
+    from jaeger_gateway.authorized_tasks import AuthorizedGrantStore
+
+    root = tmp_path / "root"
+    project = root / "Project 你好"
+    project.mkdir(parents=True)
+    elsewhere = tmp_path / "read only"
+    elsewhere.mkdir()
+    grants = AuthorizedGrantStore(tmp_path / "grants")
+    grants.grant_folder(elsewhere, operations=["read_content"])
+    (root / "link").symlink_to(elsewhere, target_is_directory=True)
+    (root / ".ssh").mkdir()
+    store, hub = GatewayStore(tmp_path / "state.db"), SessionEventHub()
+    coord = RunCoordinator(store=store, hub=hub, executor=lambda *_: {})
+    app = create_gateway_app(store=store, hub=hub, coordinator=coord, tool_workspace=ToolWorkspace(root),
+                             authorized_tasks=SimpleNamespace(grants=grants))
+    try:
+        async with TestClient(TestServer(app)) as client:
+            browse = await client.get("/v1/workspace/fs/list", params={"path": str(elsewhere)},
+                                      headers={"Sec-Fetch-Site": "same-origin"})
+            assert browse.status == 200
+            async with client.ws_connect(CANONICAL_WS_PATH) as ws:
+                unsafe = [elsewhere, root / "link", root / ".ssh", root / "missing", root / ".." / elsewhere.name]
+                for path in unsafe:
+                    response = await _rpc(ws, "new", "session.create", {"workspace": str(path)})
+                    assert "error" in response
+                assert not store.list_sessions()
+                created = (await _rpc(ws, "new", "session.create", {"workspace": str(root)}))["result"]["handle"]
+                sid = created["session_id"]
+                for path in unsafe:
+                    rejected = await _rpc(ws, "switch", "session.mutate", {"workspace": str(path), "session_id": sid})
+                    assert "error" in rejected and store.get_session(sid)["workspace"] == str(root)
+                moved = await _rpc(ws, "move", "session.mutate", {"workspace": str(project), "session_id": sid})
+                assert moved["result"]["workspace"] == str(project)
+            async with client.ws_connect(CANONICAL_WS_PATH) as ws:
+                resumed = await _rpc(ws, "resume", "session.resume", {"session_id": sid})
+                assert resumed["result"]["handle"]["workspace"] == str(project)
+                project.rename(root / "moved")
+                project.symlink_to(elsewhere, target_is_directory=True)
+                refused = await _rpc(ws, "send", "prompt.submit", {"session_id": sid, "input_id": "late", "prompt": "hello"})
+                assert not refused["result"]["admitted"]
+                assert store.get_request("late") is None
+    finally:
+        coord.close()

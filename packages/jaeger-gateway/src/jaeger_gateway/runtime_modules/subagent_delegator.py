@@ -2,24 +2,67 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 import re
 import time
 from typing import Any, Mapping
 
 from jaeger_contracts import SandboxProfile
+from jaeger_orchestration import SpecialistBot
 from jaeger_tools import WorktreeManager
 
 from ..sse_middleware import _TRUSTED_SUPERVISED_SESSION
 from ..store import AGENT_SESSION_ID, MAIN_CHAT_SESSION_ID
 from .bot_dm_service import append_agent_session, append_bot_dm_message
+from .tool_dispatcher import workspace_for_session
 from .turn_model_router import record_turn_telemetry
+from .worker_decisions import owner_origin, workers_in_chat
+
+
+def worker_specialist(
+    rt: Any, role: str, *, admission: Mapping[str, Any] | None = None,
+) -> SpecialistBot | None:
+    """Prefer canonical IDs over display names and reject ambiguous aliases."""
+    key = role.strip().lower()
+    bots = rt.bot_roster.list_bots()
+    bot = next((b for b in bots if b.bot_id == key), None)
+    if bot is None:
+        matches = [b for b in bots if b.name.lower() == key]
+        if len(matches) > 1:
+            raise ValueError("Ambiguous specialist name. Use the specialist ID.")
+        bot = matches[0] if matches else None
+    if bot is not None and not bot.enabled:
+        raise ValueError(f"Specialist {bot.bot_id} is disabled.")
+    if admission:
+        if "specialist_binding" in admission and admission["specialist_binding"] != specialist_binding(bot):
+            raise ValueError("Specialist or model selection changed before launch. Dispatch again.")
+        if admission.get("assignment_id") and (bot is None or bot.bot_id != role):
+            raise ValueError("Assigned specialist changed before launch.")
+    return bot
+
+
+def specialist_binding(bot: SpecialistBot | None) -> tuple[str, float, str] | None:
+    """Bind the selected provider and roster generation across the thread handoff."""
+    return (bot.bot_id, bot.created_at, bot.model_override) if bot else None
+
+
+def _worker_result(result: Mapping[str, Any]) -> dict[str, Any]:
+    """Use the orchestrator's settled state for both awaited and polled results."""
+    return {
+        "status": result["status"],
+        "verdict": result.get("verdict"),
+        "steps": result.get("steps"),
+        "content": str(result.get("content") or ""),
+        **{key: result[key] for key in ("verification", "error") if result.get(key)},
+    }
 
 
 def delegate_task(
     rt: Any,
     *,
     task: str,
-    role: str = "worker",
+    role: str = "",
+    _default_role: str = "worker",
     read_only: bool = False,
     wait: bool = False,
     timeout_s: float = 90.0,
@@ -33,28 +76,40 @@ def delegate_task(
     clean_task = (task or "").strip()
     if not clean_task or len(clean_task) > 12_000:
         raise ValueError("task must be 1-12000 characters")
-    clean_role = re.sub(r"[^a-z0-9_-]+", "_", (role or "worker").strip().lower())[:32] or "worker"
+    requested = (role or "").strip().lower()
+    bot = worker_specialist(rt, requested) if requested else None
+    clean_role = bot.bot_id if bot else re.sub(r"[^a-z0-9_-]+", "_", requested or _default_role)[:32]
+    binding = specialist_binding(bot)
+
+    def _can_mirror() -> bool:
+        if binding is None:
+            return False
+        current = rt.bot_roster.get(clean_role)
+        return bool(current and current.enabled and specialist_binding(current) == binding)
+
     parent_id = AGENT_SESSION_ID
-    origin_session = _TRUSTED_SUPERVISED_SESSION.get() or MAIN_CHAT_SESSION_ID
+    supervised = _TRUSTED_SUPERVISED_SESSION.get()
+    origin_session = supervised or MAIN_CHAT_SESSION_ID
     allow_net = not bool(read_only)
     task_title = title or clean_task.splitlines()[0][:140]
-    target_workspace = rt.workspace
+    target_workspace = workspace_for_session(rt, supervised, require_bound=True) if supervised else rt.workspace
+    project = target_workspace
     worktree_info: dict[str, Any] | None = None
     wt_manager: WorktreeManager | None = None
-    if isolate_worktree and not read_only and (rt.workspace / ".git").exists():
+    if isolate_worktree:
+        # Never widen a selected subdirectory to its containing repository.
+        if not (target_workspace / ".git").exists():
+            raise RuntimeError("Isolated worktree requires a Git repository root as the workspace")
         try:
-            wt_manager = WorktreeManager(rt.workspace)
-            wt = wt_manager.create(f"{clean_role}-{task_title[:32]}")
-            target_workspace = wt.path
-            worktree_info = {
-                "name": wt.name,
-                "branch": wt.branch,
-                "path": str(wt.path),
-                "base_ref": wt.base_ref,
-            }
-        except Exception:  # noqa: BLE001
-            wt_manager = None
-            worktree_info = None
+            wt_manager = WorktreeManager()
+            wt = wt_manager.create(target_workspace, task_name=f"{clean_role}-{task_title[:32]}")
+        except (RuntimeError, OSError) as exc:
+            raise RuntimeError(f"Could not create isolated worktree: {exc}") from exc
+        target_workspace = Path(wt.path)
+        worktree_info = wt.to_dict()
+    if not target_workspace.is_dir():
+        raise RuntimeError("Delegate workspace is unavailable")
+    origin = owner_origin(rt, supervised, project, target_workspace) if supervised else None
     parent_profile = SandboxProfile(
         workspace=target_workspace,
         allow_network=allow_net,
@@ -72,22 +127,25 @@ def delegate_task(
     def _on_done(result: Mapping[str, Any]) -> None:
         res = dict(result or {})
         aid = str(res.get("agent_id") or "")
-        summary = str(res.get("content") or "").strip()
+        summary = str(res.get("content") or res.get("error") or "").strip()
+        status = res["status"]
+        evidence = {"verification": res["verification"]} if res.get("verification") else {}
         verdict = str(res.get("verdict") or "complete").strip().lower()
         steps = int(res.get("steps") or 0)
         elapsed_ms = int((time.monotonic() - t0) * 1000)
         wt_diff_text = ""
         if wt_manager is not None and worktree_info is not None:
             try:
-                wt_diff_text = wt_manager.diff(worktree_info["name"])[:4000]
+                changes = wt_manager.diff(target_workspace, max_chars=4000)
+                wt_diff_text = (changes["status"] + "\n" + changes["diff"]).strip()[:4000]
                 worktree_info["diff_preview"] = wt_diff_text
                 if wt_diff_text:
                     summary = (
                         f"{summary}\n\nIsolated worktree `{worktree_info['branch']}` (`{worktree_info['path']}`):\n"
                         f"```diff\n{wt_diff_text[:2000]}\n```"
                     ).strip()
-            except Exception:  # noqa: BLE001
-                pass
+            except (RuntimeError, OSError) as exc:
+                worktree_info["diff_error"] = str(exc)
         try:
             bg_model_id = (rt._subagent_meta.get(aid) or {}).get("model_id", clean_role)
             record_turn_telemetry(
@@ -114,8 +172,7 @@ def delegate_task(
             )
         except Exception:  # noqa: BLE001
             pass
-        is_roster_bot = rt.bot_roster.get(clean_role) is not None
-        if is_roster_bot and summary:
+        if summary and _can_mirror():
             try:
                 append_bot_dm_message(
                     rt,
@@ -126,7 +183,8 @@ def delegate_task(
                 )
             except Exception:  # noqa: BLE001
                 pass
-        if not wait and origin_session and summary:
+        same_chat = origin is None or origin.matches(rt)
+        if not wait and origin_session and same_chat and summary:
             try:
                 handoff_text = f"**@{clean_role} handoff ({verdict} · {steps} steps — {task_title})**\n\n{summary[:3000]}"
                 rt.store.append_message(
@@ -135,6 +193,8 @@ def delegate_task(
                     handoff_text,
                     metadata={
                         "source": "subagent_handoff",
+                        "status": status,
+                        **evidence,
                         "agent_id": aid,
                         "role": clean_role,
                         "goal_id": goal_id,
@@ -152,20 +212,36 @@ def delegate_task(
             "verdict": verdict,
             "steps": steps,
             "summary": summary[:600],
+            "status": status,
+            **evidence,
             "ts": time.time(),
         }
-        try:
-            rt.global_bus.publish("subagent.completed", done_payload)
-        except Exception:  # noqa: BLE001
-            pass
-        if origin_session and rt.hub is not None:
+        # The orchestration bus already bridges the terminal event to the global bus.
+        if origin_session and same_chat and rt.hub is not None:
             try:
-                rt.hub.publish(origin_session, "subagent.completed", done_payload)
+                rt.hub.publish(origin_session, f"subagent.{status}", done_payload)
             except Exception:  # noqa: BLE001
                 pass
 
+    def _on_start(agent_id: str) -> None:
+        # Install metadata before the thread can resolve its model or finish.
+        rt._subagent_meta[agent_id] = {
+            "agent_id": agent_id,
+            "role": clean_role,
+            "goal_id": goal_id,
+            "read_only": bool(read_only),
+            "origin_session": origin_session,
+            "owner_origin": origin,
+            "specialist_binding": binding,
+            "implicit_role": not requested,
+            "task": clean_task[:240],
+            "started_at": time.time(),
+            **({"worktree": worktree_info} if worktree_info else {}),
+        }
+
     agent_id = rt.subagents.spawn(
         full_task,
+        user_request=clean_task,
         role=clean_role,
         parent_profile=parent_profile,
         requested_profile=requested_profile,
@@ -175,17 +251,9 @@ def delegate_task(
         goal_id=goal_id,
         title=task_title,
         is_autonomous=False,
+        on_start=_on_start,
         on_complete=_on_done,
     )
-    rt._subagent_meta[agent_id] = {
-        "agent_id": agent_id,
-        "role": clean_role,
-        "goal_id": goal_id,
-        "read_only": bool(read_only),
-        "task": clean_task[:240],
-        "started_at": time.time(),
-        **({"worktree": worktree_info} if worktree_info else {}),
-    }
     try:
         append_agent_session(
             rt,
@@ -194,7 +262,7 @@ def delegate_task(
             kind="subagent_spawn",
             meta={"agent_id": agent_id, "role": clean_role, "goal_id": goal_id, "read_only": bool(read_only)},
         )
-        if rt.bot_roster.get(clean_role) is not None:
+        if _can_mirror():
             append_bot_dm_message(
                 rt,
                 clean_role,
@@ -214,6 +282,7 @@ def delegate_task(
             "role": clean_role,
             "goal_id": goal_id,
             "status": "running",
+            **({"worktree": dict(worktree_info)} if worktree_info else {}),
             "message": f"Background worker {agent_id} spawned. Use message_subagent to steer it or delegate_status to check/receive its updates.",
         }
     res = rt.subagents.await_result(agent_id, timeout=max(1.0, min(float(timeout_s), 180.0)))
@@ -221,10 +290,8 @@ def delegate_task(
         "agent_id": agent_id,
         "role": clean_role,
         "goal_id": goal_id,
-        "status": "completed",
-        "verdict": res.get("verdict"),
-        "steps": res.get("steps"),
-        "content": str(res.get("content") or ""),
+        **_worker_result(res),
+        **({"worktree": dict(worktree_info)} if worktree_info else {}),
     }
 
 
@@ -239,16 +306,25 @@ def message_subagent(
     aid = str(agent_id or "").strip()
     if not aid:
         raise ValueError("agent_id is required")
-    sender = AGENT_SESSION_ID
     clean_kind = str(kind or "steer").strip().lower()
     if clean_kind not in ("steer", "instruction", "abort"):
-        clean_kind = "steer"
-    if clean_kind == "abort":
-        cancelled = rt.subagents.cancel(aid, reason=message or "Cancelled by Jaeger")
-        append_agent_session(rt, "chief", f"Cancelled `{aid}`: {message or 'Stopped'}", kind="abort", meta={"agent_id": aid})
-        return {"ok": cancelled, "agent_id": aid, "kind": "abort", "cancelled": cancelled}
-    append_agent_session(rt, "chief", f"Steered `{aid}`: {message[:400]}", kind=clean_kind, meta={"agent_id": aid})
-    return rt.subagents.send_message(sender, aid, message, kind=clean_kind)
+        raise ValueError("Unknown worker message kind")
+    abort = clean_kind == "abort"
+    if not isinstance(message, str) or len(message) > 4000 or (not abort and not message.strip()):
+        raise ValueError("Invalid worker message")
+    visible = workers_in_chat(rt, _TRUSTED_SUPERVISED_SESSION.get())
+    worker = rt.subagents.get_agent(aid) if visible is None or aid in visible else None
+    if worker is None:
+        return {"ok": False, "error": "Worker is no longer available."}
+    result = rt.subagents.control_live(
+        aid, started_at=worker["started_at"], control_revision=worker.get("control_revision", 0),
+        kind="abort" if abort else "steer", message=message.strip(),
+    )
+    if not result["ok"]:
+        return result
+    action = "Requested stop for" if abort else "Sent a correction to"
+    append_agent_session(rt, "chief", f"{action} `{aid}`", kind=clean_kind, meta={"agent_id": aid})
+    return {**result, "agent_id": aid, "kind": clean_kind, "delivered_live": True, "cancelled": abort}
 
 
 def dispatch_autonomous_work(
@@ -258,11 +334,13 @@ def dispatch_autonomous_work(
     goal_id: str = "",
     card_id: str = "",
     priority: int = 1,
-    role: str = "autonomous_worker",
+    role: str = "",
 ) -> dict[str, Any]:
     """Instant 'Go Work' handoff: activate/prioritize a goal or Work Board card and launch immediately."""
     if rt.governor.snapshot().get("estop_active"):
         raise RuntimeError("Autonomous dispatch blocked while E-Stop is active.")
+    if role and role.strip():
+        worker_specialist(rt, role)
     target_gid = str(goal_id or "").strip()
     resolved_title = str(task or "").strip()
     resolved_domain = "general"
@@ -321,6 +399,7 @@ def dispatch_autonomous_work(
             "Update the dossier with FACT / FAILED / ARTIFACT / NEXT lines and call `report_to_parent` when you hit major milestones."
         ),
         role=role,
+        _default_role="autonomous_worker",
         read_only=False,
         wait=False,
         max_steps=28,
@@ -338,33 +417,35 @@ def delegate_status(
     timeout_s: float = 30.0,
     drain_inbox: bool = True,
 ) -> dict[str, Any]:
-    inbox = rt.subagents.drain_messages(AGENT_SESSION_ID) if drain_inbox else []
+    visible = workers_in_chat(rt, _TRUSTED_SUPERVISED_SESSION.get())
+    if agent_id and visible is not None and agent_id not in visible:
+        return {"ok": False, "error": "Worker is no longer available.", "inbox": []}
+    inbox = rt.subagents.drain_messages(AGENT_SESSION_ID, senders=visible) if drain_inbox else []
     if agent_id:
         if wait:
             res = rt.subagents.await_result(agent_id, timeout=max(1.0, min(float(timeout_s), 180.0)))
-            return {
-                "agent_id": agent_id,
-                "status": "completed",
-                "verdict": res.get("verdict"),
-                "steps": res.get("steps"),
-                "content": str(res.get("content") or ""),
-                "inbox": inbox,
-            }
+            return {"agent_id": agent_id, **_worker_result(res), "inbox": inbox}
         rec = rt.subagents.get_agent(agent_id)
         if rec is not None:
             return {**rec, "inbox": inbox}
         fut = rt.subagents._futures.get(agent_id)  # noqa: SLF001
         if fut is None:
             raise KeyError(f"Unknown subagent id: {agent_id!r}")
+        meta = dict(rt._subagent_meta.get(agent_id, {"agent_id": agent_id}))
+        meta.pop("owner_origin", None)
+        meta.pop("specialist_binding", None)
+        meta.pop("implicit_role", None)
         if not fut.done():
-            return {**rt._subagent_meta.get(agent_id, {"agent_id": agent_id}), "status": "running", "inbox": inbox}
+            return {**meta, "status": "running", "inbox": inbox}
         res = fut.result()
         return {
-            **rt._subagent_meta.get(agent_id, {"agent_id": agent_id}),
-            "status": "completed",
-            "verdict": res.get("verdict"),
-            "content": str(res.get("content") or ""),
+            **meta,
+            **_worker_result(res),
             "inbox": inbox,
         }
-    items = rt.subagents.list_agents(include_completed=True, limit=20)
+    if visible is None:
+        items = rt.subagents.list_agents(include_completed=True, limit=20)
+    else:
+        scoped = [worker for aid in visible if (worker := rt.subagents.get_agent(aid))]
+        items = sorted(scoped, key=lambda worker: worker["started_at"], reverse=True)[:20]
     return {"subagents": items, "count": len(items), "inbox": inbox}

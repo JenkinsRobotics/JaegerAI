@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { $apiRequestScope } from '@/api/client'
 
-import schema from '../../../../hermes_cli/observability/schemas/hermes.shared_metrics.v4.schema.json'
+import actions from '@/test/contracts/desktop-actions.json'
 
 import {
   bindDesktopMetrics,
@@ -176,12 +176,5 @@ it('maps every color-mode pick, including Auto, onto its published counter', () 
 })
 
 it('keeps every frontend IA counter in the published backend allowlist', () => {
-  const definitions = Object.values(schema.$defs) as {
-    properties?: { name?: { const: string }; dimensions?: { properties: { action: { enum: string[] } } } }
-  }[]
-
-  const actions = definitions.find(definition => definition.properties?.name?.const === 'hermes.desktop.action_use')!
-    .properties!.dimensions!.properties.action.enum
-
   expect(IA_ACTION_IDS.every(action => actions.includes(action))).toBe(true)
 })

@@ -36,10 +36,12 @@ _SECRET_STORE_RE = re.compile(
     re.IGNORECASE,
 )
 
-# External side-effect tools that stay owner-gated even in Full Access unless explicitly allowlisted
+# These tools require a fresh owner decision even in Full Access.
 _EXTERNAL_EFFECT_TOOLS = frozenset({
     "send_email",
     "email_send",
+    "mail_send",
+    "send_message",
     "channel_send",
     "youtube_publish",
     "youtube_upload",
@@ -66,9 +68,17 @@ def is_catastrophic_action(tool_name: str, arguments: Mapping[str, Any] | None =
     return False
 
 
-def is_external_effect_tool(tool_name: str, tier: str = "") -> bool:
+def is_external_effect_tool(
+    tool_name: str, tier: str = "", *, source: str = "",
+) -> bool:
     tool = str(tool_name or "").strip().lower()
-    return tool in _EXTERNAL_EFFECT_TOOLS or str(tier or "").strip().lower() == "external_effect"
+    if str(tier or "").strip().lower() == "external_effect":
+        return True
+    # The built-in outbox stages a local, redacted draft with approved=False.
+    # Only its separate owner-local approve_delivery route can send that draft.
+    if tool == "channel_send" and source == "jaeger-channels":
+        return False
+    return tool in _EXTERNAL_EFFECT_TOOLS
 
 
 def _extract_shell_verb(command: str) -> str:

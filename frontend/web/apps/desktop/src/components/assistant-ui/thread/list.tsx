@@ -1433,7 +1433,7 @@ const ThreadMessageListInner: FC<ThreadMessageListProps> = ({
       // yank a view the user had moved away from the bottom back down.
       if (!loadSettledRef.current || shouldReapplyFrozenThreadScrollOffset(target, true, previous, next)) {
         applyTarget(el)
-        liveScrollStateRef.current = threadScrollStateFromMetrics(el)
+        liveScrollStateRef.current = threadScrollStateFromMetrics(el, undefined, isRunningRef.current)
       }
     })
 
@@ -1457,7 +1457,7 @@ const ThreadMessageListInner: FC<ThreadMessageListProps> = ({
       // Input wins even at a clamped top, where no scroll event fires.
       stopScroll()
       loadSettledRef.current = true
-      liveScrollStateRef.current = threadScrollStateFromMetrics(el)
+      liveScrollStateRef.current = threadScrollStateFromMetrics(el, undefined, isRunningRef.current)
       restoreFromBottomRef.current = el.scrollHeight - el.scrollTop
     }
 

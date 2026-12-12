@@ -10,12 +10,24 @@ import {
   requestScrollToBottom,
   resetPublishedThreadScroll,
   resetThreadScroll,
-  setThreadAtBottom
+  setThreadAtBottom,
+  threadScrollStateFromMetrics,
+  threadScrollTargetTop
 } from './thread-scroll'
 
 afterEach(() => {
   resetThreadScroll('session-a')
   resetThreadScroll('session-b')
+})
+
+it('retains the reading position when a hidden stream grows and reflows on width changes', () => {
+  const view = { clientHeight: 716, clientWidth: 780, scrollHeight: 2191, scrollTop: 875 }
+  const grown = { ...view, clientHeight: 708, scrollHeight: 2914 }
+  const target = threadScrollStateFromMetrics(view, undefined, true)
+  expect(threadScrollTargetTop(target, grown)).toBe(875)
+  expect(threadScrollTargetTop(target, { ...grown, clientWidth: 640 })).toBe(1606)
+  expect(threadScrollTargetTop(threadScrollStateFromMetrics(view), grown)).toBe(1606)
+  expect(threadScrollStateFromMetrics({ ...view, scrollTop: 1475 }, undefined, true)).toEqual({kind: 'bottom'})
 })
 
 describe('publishThreadAtBottom', () => {

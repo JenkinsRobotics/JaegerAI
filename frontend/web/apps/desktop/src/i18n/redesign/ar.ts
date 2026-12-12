@@ -41,8 +41,6 @@ export const arRedesign: RedesignOverlay = {
       useLocalGateway: 'استخدام الجهاز المحلي',
       remoteSignInHint: signInLabel =>
         `يسجّل الخروج من جلسة المتصفح البعيدة المحفوظة، ثم يفتح ${signInLabel}. استخدم الجهاز المحلي للتبديل إلى الخلفية المضمنة.`,
-      cloudDownDescription:
-        'يعيد الوكيل السحابي المُدار من Jaeger والمتصل بهذا الجهاز خطأً من الخادم. لا يمكن إعادة تشغيله من هنا — تحقق من حالته، أو بدّل إلى الجهاز المحلي، أو احصل على الدعم.',
       signedInMessage: 'جار إعادة الاتصال بالجهاز البعيد...',
       signInToRemoteGateway: 'تسجيل الدخول إلى الجهاز البعيد'
     }
@@ -400,8 +398,6 @@ export const arRedesign: RedesignOverlay = {
     exported: 'تم تصدير الوكيل',
     failedImport: 'فشل استيراد الوكيل',
     failedExport: 'فشل تصدير الوكيل',
-    exportNeedsHost: name =>
-      `صدّر هذا الملف الشخصي من مضيف Jaeger عند توفر التصدير: ${name}`,
     allProfiles: 'كل الوكلاء',
     showAllProfiles: 'إظهار كل الوكلاء',
     manageProfiles: 'إدارة الوكلاء',

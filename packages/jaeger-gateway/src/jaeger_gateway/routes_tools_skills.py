@@ -7,7 +7,8 @@ from typing import Any, Callable, Mapping
 
 from aiohttp import web
 
-from .routes_helpers import ACTOR_KEY, is_owner_actor, owner_local_only, strict_json_object
+from .routes_helpers import ACTOR_KEY, is_owner_actor, owner_local_only, strict_json_object, valid_execution_choice
+from .routes_workspace import register_workspace_routes
 from .tool_workspace import SourceConflict, ToolWorkspace
 
 
@@ -29,6 +30,15 @@ def register_tools_skills_routes(
     async def list_tools(_request: web.Request) -> web.Response:
         items = tools_provider() if tools_provider is not None else []
         return web.json_response({"ok": True, "tools": items, "count": len(items)})
+
+    async def workspace_head(request: web.Request) -> web.Response:
+        if not owner_local_only(request):
+            return web.json_response({"error": "Local owner access required."}, status=403)
+        # Never resolve a reference or a directory supplied by the browser.
+        from .runtime_modules.runtime_config_helpers import probe_git_commit
+
+        sha = await asyncio.to_thread(probe_git_commit, tool_workspace.root) if tool_workspace else None
+        return web.json_response({"sha": sha, "root": str(tool_workspace.root) if tool_workspace else None})
 
     async def tool_catalog(_request: web.Request) -> web.Response:
         return web.json_response(tool_workspace.catalog() if tool_workspace else {"sources": [], "slash_commands": []})
@@ -197,11 +207,13 @@ def register_tools_skills_routes(
         body = await strict_json_object(request)
         if isinstance(body, web.Response):
             return body
-        mode_arg = str(body["autonomy_mode"]) if "autonomy_mode" in body else None
-        elev_arg = bool(body["elevated"]) if "elevated" in body else None
-        res = execution_mode_setter(mode=mode_arg, elevated=elev_arg)
+        if not valid_execution_choice(body):
+            return web.json_response({"ok": False, "error": "Specify one autonomy_mode or a boolean elevated."}, status=400)
+        res = execution_mode_setter(mode=body.get("autonomy_mode"), elevated=body.get("elevated"))
         return web.json_response(res, status=200 if res.get("ok", True) else 400)
 
+    register_workspace_routes(app, tool_workspace, authorized_tasks)
+    app.router.add_get("/v1/workspace/head", workspace_head)
     app.router.add_get("/v1/tools", list_tools)
     app.router.add_get("/v1/tools/catalog", tool_catalog)
     app.router.add_get("/v1/tools/source", tool_source)

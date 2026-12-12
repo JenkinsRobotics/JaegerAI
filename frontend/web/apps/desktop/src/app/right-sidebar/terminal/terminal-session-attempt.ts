@@ -4,6 +4,7 @@ import type { RefObject } from 'react'
 import type { HermesTerminalSession } from '@/global'
 import { translateNow } from '@/i18n'
 import { hostHas } from '@/lib/host-capabilities'
+import { usesLocalWorkbench } from '@/lib/workbench-backend'
 
 import { defaultTerminalGateway, runsOverSsh, terminalGatewayOf } from './terminal-gateway'
 import { $terminals, adoptTerminalGateway, markTerminalPersistent, removeExitedTerminal } from './terminals'
@@ -218,6 +219,17 @@ export function createSessionAttemptController(
             }
 
             release()
+
+            if (!persistent && usesLocalWorkbench(gateway?.connectionId)) {
+              if (exit.signal === 'denied') {
+                armRetry('\r\nTerminal access changed. Check the project, Build and Full Access, then press Enter to retry.')
+                return
+              }
+              if (exit.code !== null && exit.code !== 0) {
+                armRetry(`\r\nShell exited with status ${exit.code}. Press Enter to start a new shell.`)
+                return
+              }
+            }
 
             if (persistent && exit.signal) {
               resumeOnly = exit.signal !== 'expired'

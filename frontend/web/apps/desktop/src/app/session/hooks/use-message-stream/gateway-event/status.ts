@@ -194,7 +194,9 @@ export function handleStatusEvent(ctx: GatewayEventContext): boolean {
       void refreshBackgroundProcesses(sessionId)
     } else if (sessionId && payload?.kind === 'goal') {
       applyGoalStatusText(sessionId, coerceGatewayText(payload?.text))
-    } else if (sessionId && isFallbackSwitchStatus(payload?.kind, coerceGatewayText(payload?.text))) {
+    } else if (sessionId && (
+      payload?.kind === 'recovery_wait' || isFallbackSwitchStatus(payload?.kind, coerceGatewayText(payload?.text))
+    )) {
       // A provider/model switch is durable: the TUI paints it on the status rail, but Desktop
       // used to swallow every non-compaction status.update, so the reply came from a different
       // model with no indication.
@@ -206,7 +208,7 @@ export function handleStatusEvent(ctx: GatewayEventContext): boolean {
         messages: [
           ...state.messages,
           {
-            id: `fallback-switch-${occurredAt}`,
+            id: `${payload?.kind === 'recovery_wait' ? 'recovery-wait' : 'fallback-switch'}-${occurredAt}`,
             role: 'system',
             parts: [textPart(text, occurredAt)],
             timestamp: occurredAt

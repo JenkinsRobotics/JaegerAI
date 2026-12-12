@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { pageStorage } from '@/test/page-storage'
 import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/hermes', () => ({
@@ -27,7 +28,7 @@ it('keeps the desktop toggle local across config refreshes', async () => {
       localStorage.clear()
       vi.resetModules()
       const prefs = await import('./voice-prefs')
-      const write = vi.spyOn(localStorage, 'setItem')
+      const write = vi.spyOn(pageStorage(), 'setItem')
 
       if (fails) {
         write.mockImplementation(() => {
@@ -56,7 +57,7 @@ it('migrates the legacy preference once, not on every refresh', async () => {
       localStorage.clear()
       vi.resetModules()
       const prefs = await import('./voice-prefs')
-      const write = vi.spyOn(localStorage, 'setItem')
+      const write = vi.spyOn(pageStorage(), 'setItem')
 
       if (fails) {
         write.mockImplementation(() => {

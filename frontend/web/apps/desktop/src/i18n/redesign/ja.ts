@@ -43,8 +43,6 @@ export const jaRedesign: RedesignOverlay = {
       remoteSignInHint: signInLabel =>
         `保存済みのリモートブラウザセッションからサインアウトし、${signInLabel}を開きます。代わりにバンドルされたバックエンドに切り替えるには「ローカルマシンを使用」を選択してください。`,
       remoteFailureHint: '「マシン設定」でマシンの URL とサインインを確認するか、ローカルマシンに切り替えてください。',
-      cloudDownDescription:
-        '接続先の Jaeger 管理のクラウドエージェントがサーバーエラーを返しています。ここから再起動することはできません。ステータスを確認するか、ローカルマシンに切り替えるか、サポートに連絡してください。',
       signedInMessage: 'リモートマシンに再接続中…',
       signInToRemoteGateway: 'リモートマシンにサインイン'
     }
@@ -391,8 +389,6 @@ export const jaRedesign: RedesignOverlay = {
     exported: 'エージェントをエクスポートしました',
     failedImport: 'エージェントのインポートに失敗しました',
     failedExport: 'エージェントのエクスポートに失敗しました',
-    exportNeedsHost: name =>
-      `エクスポート機能が利用可能になったら、Jaeger ホストでこのプロファイルをエクスポートしてください：${name}`,
     allProfiles: 'すべてのエージェント',
     showAllProfiles: 'すべてのエージェントを表示',
     manageProfiles: 'エージェントを管理…',

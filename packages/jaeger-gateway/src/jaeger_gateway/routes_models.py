@@ -8,7 +8,33 @@ from typing import Any, Callable
 
 from aiohttp import web
 
-from .routes_helpers import is_owner_actor, owner_local_only, strict_json_object
+from .model_failure import provider_failure
+from .routes_helpers import has_owner_access, is_owner_actor, owner_local_only, strict_json_object
+
+
+async def _select_model(
+    request: web.Request,
+    model_selector: Callable[[str], dict[str, Any]] | None,
+    models_cache: dict[str, Any],
+) -> web.Response:
+    """Update the selected model and invalidate discovery only after a successful pin."""
+    if not has_owner_access(request):
+        return web.json_response({"ok": False, "error": "Model selection requires owner access."}, status=403)
+    if model_selector is None:
+        return web.json_response({"ok": False, "error": "model selection unavailable"}, status=501)
+    body = await strict_json_object(request)
+    if isinstance(body, web.Response):
+        return body
+    model_id = body["model"].strip() if isinstance(body.get("model"), str) else ""
+    if not model_id:
+        return web.json_response({"ok": False, "error": "model is required"}, status=400)
+    try:
+        res = await asyncio.to_thread(model_selector, model_id)
+    except (ImportError, OSError, ValueError, RuntimeError) as exc:
+        return web.json_response(provider_failure(exc), status=422)
+    models_cache["info"] = None
+    models_cache["ts"] = 0.0
+    return web.json_response({"ok": True, **res})
 
 
 def register_models_routes(
@@ -58,19 +84,10 @@ def register_models_routes(
                     "owned_by": str(m.get("provider") or "local"),
                     "default": mid == active,
                 })
-        return web.json_response({"ok": True, "object": "list", "data": openai_data, "default": "jaeger", **info})
+        return web.json_response({"ok": True, "object": "list", "data": openai_data, "default": "jaeger", "candidate_check": routing_checker is not None, **info})
 
     async def select_model(request: web.Request) -> web.Response:
-        if model_selector is None:
-            return web.json_response({"ok": False, "error": "model selection unavailable"}, status=501)
-        body = await request.json()
-        model_id = str(body.get("model") or "").strip()
-        if not model_id:
-            return web.json_response({"ok": False, "error": "model is required"}, status=400)
-        res = await asyncio.to_thread(model_selector, model_id)
-        models_cache["info"] = None
-        models_cache["ts"] = 0.0
-        return web.json_response({"ok": True, **res})
+        return await _select_model(request, model_selector, models_cache)
 
     async def get_model_cookbook(request: web.Request) -> web.Response:
         if cookbook_provider is None:
@@ -221,7 +238,7 @@ def register_models_routes(
         return web.json_response({"ok": True, **routing_provider()})
 
     async def put_model_routing(request: web.Request) -> web.Response:
-        if not is_owner_actor(request):
+        if not has_owner_access(request):
             return web.json_response({"ok": False, "error": "Model routing requires owner access."}, status=403)
         if routing_updater is None:
             return web.json_response({"ok": False, "error": "model routing unavailable"}, status=501)
@@ -234,6 +251,8 @@ def register_models_routes(
             return web.json_response({"ok": False, "error": "Unsupported routing_mode"}, status=400)
         try:
             return web.json_response({"ok": True, **(await asyncio.to_thread(routing_updater, body))})
+        except (ImportError, OSError, RuntimeError) as exc:
+            return web.json_response(provider_failure(exc), status=422)
         except ValueError as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
@@ -253,10 +272,14 @@ def register_models_routes(
     app.router.add_get("/v1/models/jev/upstream", get_model_jev_upstream)
     app.router.add_get("/v1/models/routing", get_model_routing)
     app.router.add_put("/v1/models/routing", put_model_routing)
-    register_model_readiness_route(app, routing_checker)
+    register_model_readiness_route(app, routing_checker, models_provider)
 
 
-def register_model_readiness_route(app: web.Application, checker: Callable[..., dict[str, Any]] | None) -> None:
+def register_model_readiness_route(
+    app: web.Application,
+    checker: Callable[..., dict[str, Any]] | None,
+    models_provider: Callable[[], dict[str, Any]] | None = None,
+) -> None:
     readiness_lock = asyncio.Lock()
 
     async def check(request: web.Request) -> web.Response:
@@ -273,6 +296,17 @@ def register_model_readiness_route(app: web.Application, checker: Callable[..., 
         if readiness_lock.locked():
             return web.json_response({"ok": False, "error": "A model route check is already running."}, status=409)
         async with readiness_lock:
+            if "candidate" in body:
+                candidate = body["candidate"]
+                if not isinstance(candidate, str) or not candidate.strip() or models_provider is None:
+                    return web.json_response({"ok": False, "error": "Choose a model from the catalog."}, status=400)
+                catalog = await asyncio.to_thread(models_provider)
+                if not any(
+                    row.get("id") == candidate and row.get("chat_capable") and row.get("available", True)
+                    for row in catalog.get("models", [])
+                ):
+                    return web.json_response({"ok": False, "error": "Refresh the list and choose an available chat model."}, status=400)
+                return web.json_response(await asyncio.to_thread(checker, live=live, candidate=candidate))
             return web.json_response(await asyncio.to_thread(checker, live=live))
 
     app.router.add_post("/v1/models/routing/check", check)

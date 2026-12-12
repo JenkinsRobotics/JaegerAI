@@ -5,11 +5,101 @@ may narrow tool admission or reduce a work budget without changing other clients
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
 import json
-from typing import Any, Mapping
+import logging
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
 
 from jaeger_contracts import ToolResult
+from jaeger_tools.arg_coercion import extract_tool_call
+
+
+_LOCAL_TOOLS = frozenset({
+    "read_file", "write_file", "edit_file", "apply_patch", "glob", "search_files",
+    "shell", "execute_code", "pty_start", "pty_read", "pty_send", "pty_stop", "tool_call", "tool_search", "tool_describe",
+})
+_NO_NETWORK = re.compile(
+    r"\b(?:no network(?: access| calls| requests)?|(?:do not|don't|never|without) "
+    r"(?:(?:use|using|access|accessing|contact|contacting|call|calling) )?(?:the |any )?(?:network|loopback|localhost|127\.0\.0\.1))\b"
+)
+_OFFLINE = re.compile(
+    r"(?:^|[.!?;,]\s*)(?:please )?(?:(?:work|run|stay|operate)(?: entirely| strictly| fully)? offline|"
+    r"(?:strictly |fully )?offline only|(?:use )?(?:only local|local[- ]only) (?:tools|files?|commands)|use local tools only)\b"
+    r"|\b(?:do not|don't|never|without|no) (?:(?:use|using|access|accessing|call|calling|contact|contacting) )?"
+    r"(?:any |the )?(?:external (?:services|calls|apis|tools)|internet|web access|web searches?|remote services)\b"
+)
+_LOCAL_SERVER = re.compile(
+    r"\b(?:build|start|run|test|serve|fetch|connect|curl|allow)\b[^.!?;]{0,110}"
+    r"\b(?:local(?:host)? (?:test |web |http )?server|localhost|127\.0\.0\.1|loopback)\b"
+)
+
+
+def offline_scope(prompt: str) -> str:
+    """Recognize a restriction in the original request, before file expansion or steering."""
+    text = " ".join(str(prompt).casefold().replace("’", "'").split())
+    if _NO_NETWORK.search(text):
+        return "offline"
+    if _OFFLINE.search(text):
+        return "loopback" if _LOCAL_SERVER.search(text) else "offline"
+    return ""
+
+
+def offline_tools(rt, workspace, scope: str, *, session_id: str = ""):
+    """Build the ordinary registry with narrower capabilities for just one request."""
+    from jaeger_authority import DisabledProcessSandbox, default_os_sandbox
+    from jaeger_contracts import AutonomyMode
+    from jaeger_tools import ToolRegistry, register_builtin_tools
+
+    mode = rt._autonomy_mode
+    if mode == AutonomyMode.FULL_ACCESS:
+        mode = AutonomyMode.WORKSPACE_SANDBOX
+    shell = rt.tools.get_spec("shell") is not None and not rt.portable_core
+    try:
+        sandbox = default_os_sandbox(workspace_only=True, allow_loopback=scope == "loopback") if shell else DisabledProcessSandbox()
+    except PermissionError:
+        shell = False
+        sandbox = DisabledProcessSandbox()
+    registry = ToolRegistry(
+        workspace=workspace, policy=rt.policy, sandbox=sandbox, autonomy_mode=mode,
+        approval_handler=rt._request_tool_approval, allowed_tools=frozenset(name for name in _LOCAL_TOOLS if rt.tools.get_spec(name)),
+    )
+    register_builtin_tools(
+        registry, workspace=workspace, include_macos=False, include_process_tools=shell,
+        allow_network=False, shell_timeout_s=45.0,
+    )
+    if shell and session_id:
+        from .runtime_modules.worker_terminal import register_offline_terminal
+
+        register_offline_terminal(rt, registry, workspace, session_id, scope, sandbox)
+    return registry
+
+
+def offline_model(model) -> bool:
+    """A user-selected name alone is not evidence of an on-device route."""
+    from pathlib import Path
+    from urllib.parse import urlsplit
+
+    from jaeger_models import OllamaModel, OpenAICompatModel, ReplayModel, is_cloud_model_id
+    from jaeger_models.local_engine import LlamaCppChatModel, MlxLocalModel, resolve_mlx_source
+
+    if isinstance(model, OllamaModel) and model.declared_cloud:
+        return False
+    if isinstance(model, ReplayModel):
+        return not is_cloud_model_id(model.name)
+    if isinstance(model, LlamaCppChatModel):
+        return True
+    if isinstance(model, MlxLocalModel):
+        source = resolve_mlx_source(model.model_id, model._state_dir)
+        return (Path(source) / "config.json").is_file()
+    if isinstance(model, (OllamaModel, OpenAICompatModel)) and not is_cloud_model_id(model.model_id):
+        try:
+            endpoint = urlsplit(model._base_url)
+        except ValueError:
+            logging.getLogger(__name__).warning("Invalid inference endpoint. Declining offline request.")
+            return False
+        return endpoint.scheme in {"http", "https"} and endpoint.hostname in {"127.0.0.1", "::1", "localhost"}
+    return False
 
 
 @dataclass(frozen=True)
@@ -22,6 +112,7 @@ class ClientControls:
     max_tool_calls: int | None = None
     system_prompt: str = ""
     model: str = ""
+    offline_only: bool = False
 
     @classmethod
     def parse(cls, value):
@@ -29,7 +120,7 @@ class ClientControls:
             return cls()
         if not isinstance(value, dict) or set(value) - set(cls.__dataclass_fields__):
             raise ValueError("Unknown client controls")
-        for key in ("tools_enabled", "read_only_tools", "helpers_enabled"):
+        for key in ("tools_enabled", "read_only_tools", "helpers_enabled", "offline_only"):
             if key in value and not isinstance(value[key], bool):
                 raise ValueError(f"{key} must be boolean")
         for key in ("max_iterations", "max_tool_calls"):
@@ -53,39 +144,93 @@ class ClientControls:
                 "max_tool_calls": min(existing["max_tool_calls"], self.max_tool_calls or existing["max_tool_calls"])}
 
 
+def requires_owner_context(name: str) -> bool:
+    """Workers and separate identities cannot inherit the owner's history."""
+    return name.startswith(("memory_", "session_", "owner_", "learning_", "character_")) or name in {
+        "save_operator_calibration", "switch_character", "persistent_goals", "execute_with_tools",
+    }
+
+
+_CURRENT_CHAT_TOOLS = frozenset({"session_search", "session_reset"})
+
+
 class ClientToolGate:
-    def __init__(self, controls: ClientControls, tools):
+    def __init__(
+        self, controls: ClientControls, tools, *, scope: frozenset[str] | None = None,
+        offline: str = "", session_id: str = "",
+    ):
         self.controls, self.tools = controls, tools
+        self.scope = scope
+        self.offline = offline
+        self.session_id = session_id
+
+    def list_tools(self):
+        """Expose the same turn-local boundary to routing and execution."""
+        return [row for row in self.tools.list_tools() if self._permitted(row["name"])]
+
+    def get_spec(self, name):
+        return self.tools.get_spec(name) if self._permitted(name) else None
+
+    def execute(self, name, arguments):
+        return self.on_tool_call(None, name, arguments, self.tools.execute)
+
+    def _permitted(self, name):
+        # A model cannot authorize access to other chats by supplying an ID.
+        if name.startswith("session_") and (not self.session_id or name not in _CURRENT_CHAT_TOOLS):
+            return False
+        if self.offline and name not in _LOCAL_TOOLS:
+            return False
+        if self.scope is not None and name not in self.scope:
+            return False
+        controls = self.controls
+        if not controls.tools_enabled or name in controls.disabled_tools:
+            return False
+        if controls.read_only_tools:
+            spec = self.tools.get_spec(name)
+            if not (spec and spec.read_only):
+                return False
+        if name in {"execute_with_tools", "spawn_agent", "delegate_task"}:
+            return controls.helpers_enabled and not (controls.disabled_tools or controls.read_only_tools)
+        return True
+
+    def _filter_discovery(self, result: ToolResult) -> ToolResult:
+        # The project registry can be shared by multiple chats. Filter
+        # discovery and automatic promotions without mutating the registry.
+        if not result.ok:
+            return result
+        try:
+            data = json.loads(result.output)
+            visible = [row for row in data["tools"] if self._permitted(row["name"])]
+        except (KeyError, TypeError, ValueError):
+            return ToolResult(result.tool_name, False, error="Invalid tool discovery response.")
+        data["tools"] = visible
+        if "count" in data:
+            data["count"] = len(visible)
+        return replace(
+            result, output=json.dumps(data, ensure_ascii=False),
+            metadata={**result.metadata, "matched_tools": [row["name"] for row in visible]},
+        )
 
     def on_model_call(self, ctx, call_next):
         return call_next(ctx)
 
     def on_tool_call(self, ctx, tool_name, arguments, call_next):
-        controls = self.controls
-        if tool_name == "tool_call" and isinstance(arguments, Mapping):
-            cur: Mapping[str, Any] = arguments
-            for _ in range(2):
-                cand = str(cur.get("name") or cur.get("tool") or cur.get("tool_name") or cur.get("function") or "").strip()
-                if cand:
-                    break
-                nested = cur.get("arguments") or cur.get("args") or cur.get("params") or cur.get("parameters") or cur.get("input")
-                if isinstance(nested, str):
-                    try:
-                        nested = json.loads(nested)
-                    except Exception:  # noqa: BLE001
-                        break
-                if isinstance(nested, Mapping):
-                    cur = nested
-                else:
-                    break
-            name = str(cur.get("name") or cur.get("tool") or cur.get("tool_name") or cur.get("function") or "").strip()
-        else:
-            name = tool_name
-        spec = self.tools.get_spec(name)
-        restricted = not controls.tools_enabled or controls.read_only_tools or bool(controls.disabled_tools)
-        denied = (not controls.tools_enabled or name in controls.disabled_tools or tool_name in controls.disabled_tools
-                  or (controls.read_only_tools and not (spec and spec.read_only))
-                  or ((restricted or not controls.helpers_enabled) and name in {"execute_with_tools", "spawn_agent", "delegate_task"}))
-        if denied:
+        name = tool_name
+        args = arguments
+        if tool_name == "tool_call":
+            name, args, error = extract_tool_call(arguments if isinstance(arguments, Mapping) else {})
+            if error or not name or name == "tool_call":
+                return ToolResult(tool_name=tool_name, ok=False, error=error or "Recursive tool_call is disabled.")
+        if self.offline and (name not in _LOCAL_TOOLS or (name == "shell" and args.get("unsandboxed"))):
+            return ToolResult(tool_name, False, error="Offline task. Use local workspace file tools or sandboxed shell only.")
+        if not self._permitted(name) or not self._permitted(tool_name):
             return ToolResult(tool_name=tool_name, ok=False, error="This tool is disabled by the conversation's tool controls.")
-        return call_next(tool_name, arguments)
+        if name in _CURRENT_CHAT_TOOLS:
+            if not isinstance(args, Mapping) or args.get("session_id", self.session_id) != self.session_id:
+                return ToolResult(tool_name, False, error="Only the active conversation is available to this tool.")
+            args = {**args, "session_id": self.session_id}
+        # Forward precisely the arguments checked above, including aliases
+        # and serialized arguments supplied through the progressive bridge.
+        dispatch = {"name": name, "arguments": args} if tool_name == "tool_call" else args
+        result = call_next(tool_name, dispatch)
+        return self._filter_discovery(result) if name in {"tool_search", "tool_describe"} else result

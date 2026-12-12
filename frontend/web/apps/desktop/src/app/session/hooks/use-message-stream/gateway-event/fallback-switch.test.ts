@@ -58,6 +58,12 @@ describe('desktop fallback switch', () => {
     expect(systemText(updateSessionState)).toMatch(/fallback/i)
   })
 
+  it('shows a Gateway retry notice in the affected transcript', () => {
+    const { ctx, updateSessionState } = statusContext('Retrying locally in 2 seconds.', 'recovery_wait')
+    expect(handleStatusEvent(ctx)).toBe(true)
+    expect(systemText(updateSessionState)).toBe('Retrying locally in 2 seconds.')
+  })
+
   it('does not turn unrelated lifecycle status into a transcript line', () => {
     const { ctx, updateSessionState } = statusContext('⚠️ Rate limited — retrying')
 

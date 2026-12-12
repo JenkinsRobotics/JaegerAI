@@ -9,6 +9,7 @@ import type { ChatMessage } from '@/lib/chat-messages'
 import type * as SessionStates from '@/store/session-states'
 import { $transcriptTailBySessionId, recordTranscriptTail } from '@/store/transcript-tail'
 
+import { ComposerScopeProvider, MAIN_COMPOSER_SCOPE } from './composer/scope'
 import { PRIMARY_SESSION_VIEW, SessionViewProvider } from './session-view'
 import { _resetTranscriptBackfillForTests } from './transcript-backfill'
 
@@ -109,4 +110,27 @@ describe('runtime older-page expansion', () => {
       expect($messages.get()).toHaveLength(addsRows ? 2 : 1)
     }
   )
+})
+
+it.each(['local', 'saved-remote'])('binds transcript controls to %s independently of the ambient window', connectionId => {
+  vi.stubGlobal('__JAEGER_WORKBENCH__', true)
+  try {
+    function Observe() {
+      return <span data-testid="rewrite">{String(useTranscriptWindow().canRewrite)}</span>
+    }
+
+    const { getByTestId } = render(
+      <ComposerScopeProvider value={{ ...MAIN_COMPOSER_SCOPE, connectionId, profile: 'default' }}>
+        <SessionViewProvider value={PRIMARY_SESSION_VIEW}>
+          <ChatRuntimeBoundary busy={false} onCancel={() => {}} onEdit={async () => {}} onReload={async () => {}}
+            onThreadMessagesChange={() => {}} suppressMessages={false}>
+            <Observe />
+          </ChatRuntimeBoundary>
+        </SessionViewProvider>
+      </ComposerScopeProvider>
+    )
+    expect(getByTestId('rewrite').textContent).toBe(String(connectionId !== 'local'))
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })

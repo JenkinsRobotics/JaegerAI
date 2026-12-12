@@ -37,9 +37,17 @@ export function createUiTestProjects(
 ): [TestProjectInlineConfiguration, TestProjectInlineConfiguration] {
   const jsdomTsFiles = discoverJsdomTsFiles(desktopRoot)
 
+  // Exercise the retained policy branches without exposing a layout switch to users.
+  // Explicit .ts imports still exercise the shipped single-shell module directly.
+  const alias = [{
+    find: /^(?:@\/store\/|\.\/)shell-variant$/,
+    replacement: path.join(desktopRoot, 'src/test/shell-choice.ts')
+  }]
+
   const reactUi: TestProjectInlineConfiguration = {
     extends: './vite.config.ts',
     test: {
+      alias,
       name: 'ui',
       environment: 'jsdom',
       isolate: false,
@@ -64,6 +72,7 @@ export function createUiTestProjects(
   const uiNode: TestProjectInlineConfiguration = {
     extends: './vite.config.ts',
     test: {
+      alias,
       name: 'ui-node',
       environment: 'node',
       isolate: false,

@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Mapping
 
+from .awake import SCHEMA as AWAKE_SCHEMA
 from .work_review import SCHEMA as WORK_REVIEW_SCHEMA
 
 MAIN_CHAT_SESSION_ID = "sess_jaeger_chat"
@@ -264,7 +265,18 @@ class StoreDatabase:
         with self._lock, self.connect() as conn:
             conn.executescript(WORK_REVIEW_SCHEMA)
             conn.executescript(_CORE_SCHEMA)
+            conn.executescript(AWAKE_SCHEMA)
+            journal_cols = {r["name"] for r in conn.execute("PRAGMA table_info(awake_work)")}
+            if "pinned" not in journal_cols:
+                conn.execute("ALTER TABLE awake_work ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
+            if "reviewed_at" not in journal_cols:
+                conn.execute("ALTER TABLE awake_work ADD COLUMN reviewed_at REAL")
+            if "assessment" not in journal_cols:
+                conn.execute("ALTER TABLE awake_work ADD COLUMN assessment TEXT")
             request_cols = {row["name"] for row in conn.execute("PRAGMA table_info(requests)")}
+            if "journal_eligible" not in request_cols:
+                # Legacy links retain their evidence, but their turn identity cannot be proven.
+                conn.execute("ALTER TABLE requests ADD COLUMN journal_eligible INTEGER NOT NULL DEFAULT 0")
             if "admitted_prompt" not in request_cols:
                 conn.execute("ALTER TABLE requests ADD COLUMN admitted_prompt TEXT")
             approval_cols = {row["name"] for row in conn.execute("PRAGMA table_info(approvals)")}

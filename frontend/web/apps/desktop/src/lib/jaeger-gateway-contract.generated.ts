@@ -173,6 +173,7 @@ export interface PromptSubmitParams {
   attachments?: Array<PromptAttachment>;
   images?: Array<string>;
   model?: string | null;
+  offline_only?: boolean;
 }
 
 export interface QueuedSubmission {
@@ -220,13 +221,34 @@ export interface RuntimeDescribeResult {
   extensions?: Array<ExtensionState>;
 }
 
+export interface ScheduledResultPayload {
+  session_id: string;
+  job_id: string;
+  message_id: number;
+  content: string;
+  created_at: number;
+}
+
 export interface SessionCreateParams {
+  agent_id?: string | null;
   request_id?: string | null;
   source?: ClientSource;
   title?: string | null;
   workspace?: string | null;
   model?: string | null;
   session_id?: string | null;
+}
+
+export interface SessionDeleteParams {
+  session_id: string;
+  expected_revision: number;
+  expected_generation?: number | null;
+  keep_pinned?: boolean;
+}
+
+export interface SessionDeleteResult {
+  ok: boolean;
+  deleted: string;
 }
 
 export interface SessionEventsSinceParams {
@@ -238,6 +260,7 @@ export interface SessionEventsSinceParams {
 
 export interface SessionHandle {
   session_id: string;
+  agent_id?: string | null;
   instance_id: string;
   authority_epoch: number;
   revision: number;
@@ -247,17 +270,41 @@ export interface SessionHandle {
   model?: string | null;
   workspace?: string | null;
   archived?: boolean;
+  pinned?: boolean;
+  unread?: boolean;
+  created_at?: number;
   updated_at?: number;
   message_count?: number | null;
+}
+
+export interface SessionHistoryParams {
+  session_id: string;
+  order?: "latest" | "oldest";
+  limit?: number;
+  offset?: number;
+  before_id?: number | null;
+  around_id?: number | null;
+}
+
+export interface SessionHistoryResult {
+  session_id: string;
+  messages: Array<StoredMessageRecord>;
+  total: number;
+  offset: number;
+  has_older: boolean;
+  has_newer: boolean;
 }
 
 export interface SessionListParams {
   include_archived?: boolean;
   limit?: number;
+  offset?: number;
+  search?: string;
 }
 
 export interface SessionListResult {
   sessions?: Array<SessionHandle>;
+  next_offset?: number | null;
 }
 
 export interface SessionMutateParams {
@@ -267,6 +314,9 @@ export interface SessionMutateParams {
   model?: string | null;
   workspace?: string | null;
   archived?: boolean | null;
+  pinned?: boolean | null;
+  unread?: boolean | null;
+  expected_generation?: number | null;
 }
 
 export interface SessionReplayWindow {
@@ -282,6 +332,7 @@ export interface SessionReplayWindow {
 export interface SessionResumeParams {
   session_id: string;
   after_seq?: number;
+  subscribe?: boolean;
   include_messages?: boolean;
   message_limit?: number;
 }
@@ -300,6 +351,9 @@ export interface SessionUpdatedPayload {
   title?: string | null;
   model?: string | null;
   archived?: boolean | null;
+  pinned?: boolean | null;
+  unread?: boolean | null;
+  workspace?: string | null;
   execution_state?: ExecutionState | null;
 }
 
@@ -372,7 +426,9 @@ export interface RpcMethods {
   "request.respond": { params: RequestRespondParams; result: RequestRespondResult };
   "runtime.describe": { params: RuntimeDescribeParams; result: RuntimeDescribeResult };
   "session.create": { params: SessionCreateParams; result: SessionSnapshotResult };
+  "session.delete": { params: SessionDeleteParams; result: SessionDeleteResult };
   "session.events.since": { params: SessionEventsSinceParams; result: SessionReplayWindow };
+  "session.history": { params: SessionHistoryParams; result: SessionHistoryResult };
   "session.list": { params: SessionListParams; result: SessionListResult };
   "session.mutate": { params: SessionMutateParams; result: SessionHandle };
   "session.resume": { params: SessionResumeParams; result: SessionSnapshotResult };
@@ -389,6 +445,7 @@ export interface GatewayEventMap {
   "message.delta": MessageDeltaPayload;
   "request.cancel": RequestCancelPayload;
   "request.open": RequestOpenPayload;
+  "scheduled.result": ScheduledResultPayload;
   "session.updated": SessionUpdatedPayload;
   "tool.complete": ToolCompletePayload;
   "tool.start": ToolStartPayload;

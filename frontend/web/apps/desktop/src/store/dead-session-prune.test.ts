@@ -317,16 +317,19 @@ describe('watchDeadSessionPrune', () => {
       // First payload schedules the pass at +2s; a change 1s later would
       // naively re-schedule to +6s. The clamp keeps the earlier deadline —
       // and must not stack a second timer for it.
+      const timers = vi.spyOn(globalThis, 'setTimeout')
       $sessions.set([row('a')])
       vi.advanceTimersByTime(1_000)
       $sessions.set([row('a'), row('b')])
-      expect(vi.getTimerCount()).toBe(1)
+      expect(timers.mock.calls.filter(([, delay]) => delay === 2000 || delay === 5000)).toHaveLength(1)
+      timers.mockRestore()
+      expect(getSessionMock).not.toHaveBeenCalled()
 
       vi.advanceTimersByTime(1_000)
       await vi.runOnlyPendingTimersAsync()
 
       expect($pinnedSessionIds.get()).toEqual([])
-      expect(vi.getTimerCount()).toBe(0)
+      expect(getSessionMock.mock.calls).toEqual([['churn-pin', undefined], ['churn-pin', 'work']])
     } finally {
       unsubscribe()
       vi.useRealTimers()

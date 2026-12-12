@@ -17,6 +17,17 @@ sys.path.insert(0, str(ROOT))
 from jaeger_ai.webui import webui_cache  # noqa: E402
 
 
+def write_notices(source: Path, dist: Path) -> None:
+    notices = [
+        ("Hermes Agent workbench", source / "LICENSE"),
+        ("Bots plugin", source / "apps/desktop/src/plugins/hermes-bots/LICENSE"),
+    ]
+    for family in ("JetBrainsMono", "MonaSans", "Oswald"):
+        notices.append((family, source / f"apps/desktop/src/fonts/{family}-OFL.txt"))
+    text = "\n\n".join(f"{name}\n\n{path.read_text(encoding='utf-8').strip()}" for name, path in notices)
+    (dist / "THIRD-PARTY-NOTICES.txt").write_text(text + "\n", encoding="utf-8")
+
+
 def build() -> Path:
     cache = webui_cache().resolve()
     if cache == ROOT or ROOT in cache.parents:
@@ -37,6 +48,7 @@ def build() -> Path:
         subprocess.run([bun, "run", "build", "--outDir", str(dist)], cwd=source, env=env, check=True)
         if not (dist / "index.html").is_file():
             raise ValueError("The WebUI build did not produce an index.")
+        write_notices(source, dist)
         installed = cache / f"web-{uuid.uuid4().hex}"
         installed.mkdir()
         os.replace(dist, installed / "dist")

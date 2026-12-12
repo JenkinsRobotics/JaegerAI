@@ -2,7 +2,7 @@
 // Loaded once at collection, outside every hook's budget: vi.resetModules() keeps each module's
 // transformed code, so the fresh copy a test imports only re-evaluates it. Without this each
 // host's hook pays the cold transform of the whole graph and times out on a loaded runner.
-import '@/app/chat/sidebar'
+import '@/app/chat/sidebar/portal/portal-sidebar'
 import '@/app/shell/hooks/use-statusbar-items'
 import '@/components/pane-shell/tree/model'
 import '@/components/pane-shell/tree/store'
@@ -13,13 +13,8 @@ import { act, cleanup, render, renderHook } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
-// In the classic shell, switching profiles has exactly one door at a time: the rail at the sidebar
-// foot, or the statusbar picker beside the gateway switcher when the user hides
-// the rail. The Webapp (browser-hosted Desktop) always draws the rail as its
-// dropdown, never the squares; native Desktop keeps the squares until the
-// dropdown threshold. The host is fixed per page load, so each case loads a
-// fresh module graph after declaring its host.
-
+// Both hosts use the same new-chat agent picker. A retained rail preference must
+// neither remove that picker nor add the old statusbar selector.
 type SurfaceWindow = Window & { __JAEGER_UI_SURFACE__?: string }
 
 const noop = () => {}
@@ -38,9 +33,9 @@ async function importHost(webapp: boolean) {
 
   vi.resetModules()
 
-  const [{ ChatSidebar }, { SidebarProvider }, { useStatusbarItems }, { group }, { $layoutTree }, prefs] =
+  const [{ PortalSidebar }, { SidebarProvider }, { useStatusbarItems }, { group }, { $layoutTree }, prefs] =
     await Promise.all([
-      import('@/app/chat/sidebar'),
+      import('@/app/chat/sidebar/portal/portal-sidebar'),
       import('@/components/ui/sidebar'),
       import('@/app/shell/hooks/use-statusbar-items'),
       import('@/components/pane-shell/tree/model'),
@@ -48,23 +43,26 @@ async function importHost(webapp: boolean) {
       import('@/store/profile-rail-prefs')
     ])
 
-  // Static imports would bind the pre-reset store, not this host's fresh module graph.
-  const { $shellChoice } = await import('@/store/shell-variant')
-  $shellChoice.set(false)
+  const { $profiles } = await import('@/store/profile')
+  $profiles.set([{ name: 'default', is_default: true }, { name: 'research', is_default: false }] as typeof $profiles.value)
+  const { StableNavigateProvider } = await import('@/app/stable-navigate')
+  const { RootTooltipProvider } = await import('@/components/ui/tooltip')
+  const { $apiRequestScope } = await import('@/api/client')
+  $apiRequestScope.set({ connectionId: 'alpha', profile: 'default' })
 
-  return { $layoutTree, ChatSidebar, group, prefs, SidebarProvider, useStatusbarItems }
+  return { $layoutTree, PortalSidebar, group, prefs, RootTooltipProvider, SidebarProvider, StableNavigateProvider, useStatusbarItems }
 }
 
 type HostModules = Awaited<ReturnType<typeof importHost>>
 
-function renderDoors({ $layoutTree, ChatSidebar, group, SidebarProvider, useStatusbarItems }: HostModules) {
+function renderDoors({ $layoutTree, PortalSidebar, group, RootTooltipProvider, SidebarProvider, StableNavigateProvider, useStatusbarItems }: HostModules) {
   // The sessions pane is on screen: both doors live with it.
   $layoutTree.set(group(['sessions'], { active: 'sessions', id: 'sessions-group' }))
 
   const sidebar = render(
     <MemoryRouter>
-      <SidebarProvider>
-        <ChatSidebar
+      <StableNavigateProvider><RootTooltipProvider><SidebarProvider>
+        <PortalSidebar
           currentView="chat"
           onArchiveSession={noop}
           onBranchSession={noop}
@@ -78,7 +76,7 @@ function renderDoors({ $layoutTree, ChatSidebar, group, SidebarProvider, useStat
           onRetrySessions={noopAsync}
           onTriggerCronJob={noopAsync}
         />
-      </SidebarProvider>
+      </SidebarProvider></RootTooltipProvider></StableNavigateProvider>
     </MemoryRouter>
   )
 
@@ -105,6 +103,7 @@ function renderDoors({ $layoutTree, ChatSidebar, group, SidebarProvider, useStat
 
   const doors = () => ({
     dropdown: sidebar.container.querySelector('[data-slot="profile-dropdown"]') !== null,
+    agentPicker: sidebar.container.querySelectorAll('[data-slot="new-session-split"] [role="combobox"]').length,
     picker: statusbar.result.current.leftStatusbarItems.some(item => item.id === 'profile-switcher' && !item.hidden),
     rail: sidebar.container.querySelector('[data-slot="profile-rail"]') !== null
   })
@@ -113,9 +112,9 @@ function renderDoors({ $layoutTree, ChatSidebar, group, SidebarProvider, useStat
 }
 
 describe.each([
-  { host: 'Webapp', webapp: true, dropdown: true },
-  { host: 'native Desktop', webapp: false, dropdown: false }
-])('$host', ({ dropdown, webapp }) => {
+  { host: 'Webapp', webapp: true },
+  { host: 'native Desktop', webapp: false }
+])('$host', ({ webapp }) => {
   let host: HostModules
 
   beforeAll(async () => {
@@ -127,14 +126,13 @@ describe.each([
     vi.resetModules()
   })
 
-  it('keeps exactly one profile door, the Webapp as a dropdown', () => {
+  it('keeps one agent picker when the historical rail preference changes', () => {
     const doors = renderDoors(host)
-
-    // The rail stays at the sidebar foot whether or not the statusbar is shown.
-    expect(doors()).toEqual({ dropdown, picker: false, rail: true })
-
-    // Hiding the rail hands the door to the statusbar picker on either host.
+    const expected = { agentPicker: 1, dropdown: false, picker: false, rail: false }
+    const before = host.prefs.$profileRailVisible.get()
+    expect(doors()).toEqual(expected)
     act(() => host.prefs.toggleProfileRailVisible())
-    expect(doors()).toEqual({ dropdown: false, picker: true, rail: false })
+    expect(host.prefs.$profileRailVisible.get()).toBe(!before)
+    expect(doors()).toEqual(expected)
   })
 })

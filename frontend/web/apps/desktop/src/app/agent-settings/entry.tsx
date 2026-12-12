@@ -16,8 +16,7 @@ const AgentSettingsView = lazyView(async () => (await import('./index')).AgentSe
 /** The rail warms this chunk too, so an agent page paints without a second Suspense wait. */
 export const preloadAgentSettingsView = AgentSettingsView.preload
 
-/** An explicit agent route opens the redesign's owner-pinned agent page. Classic has no agent page:
- *  an agent-only tab redirects to Profiles, every other Settings route stays exactly as it was. */
+/** An explicit agent profile opens settings for that owner. Other routes use global settings. */
 export function SettingsView(props: SettingsPageProps) {
   const { search } = useLocation()
   const params = new URLSearchParams(search)

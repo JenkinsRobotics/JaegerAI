@@ -323,9 +323,10 @@ def build_runtime_subsystem_supervisor(
     env_timeout = os.environ.get("JAEGER_SUBSYSTEM_STARTUP_TIMEOUT_S", "").strip()
     timeout = float(startup_timeout_s if startup_timeout_s is not None else (float(env_timeout) if env_timeout else 3.0))
 
-    embodiment_enabled = (not portable_core) and (not disable_all) and (not _env_truthy("JAEGER_DISABLE_EMBODIMENT", False))
+    workbench = _env_truthy("JAEGER_WORKBENCH_ONLY") and not portable_core
+    embodiment_enabled = not workbench and (not portable_core) and (not disable_all) and (not _env_truthy("JAEGER_DISABLE_EMBODIMENT", False))
     autonomy_enabled = (not disable_all) and (not _env_truthy("JAEGER_DISABLE_AUTONOMY", False))
-    integrations_enabled = (not portable_core) and (not disable_all) and (not _env_truthy("JAEGER_DISABLE_INTEGRATIONS", False))
+    integrations_enabled = not workbench and (not portable_core) and (not disable_all) and (not _env_truthy("JAEGER_DISABLE_INTEGRATIONS", False))
 
     sup = SubsystemSupervisor()
 
@@ -362,8 +363,11 @@ def build_runtime_subsystem_supervisor(
 
     def _start_autonomy() -> None:
         if getattr(rt, "cognition", None) is not None:
-            rt.cognition.start()
-        if getattr(rt, "board_dispatcher", None) is not None:
+            if workbench:
+                rt.cognition.start(only_handler="companion")
+            else:
+                rt.cognition.start()
+        if not workbench and getattr(rt, "board_dispatcher", None) is not None:
             rt.board_dispatcher.start()
 
     async def _stop_autonomy() -> None:
@@ -371,7 +375,7 @@ def build_runtime_subsystem_supervisor(
             res = rt.cognition.stop()
             if inspect.isawaitable(res):
                 await res
-        if getattr(rt, "board_dispatcher", None) is not None and hasattr(rt.board_dispatcher, "stop"):
+        if not workbench and getattr(rt, "board_dispatcher", None) is not None and hasattr(rt.board_dispatcher, "stop"):
             res = rt.board_dispatcher.stop()
             if inspect.isawaitable(res):
                 await res

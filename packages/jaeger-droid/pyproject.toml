@@ -7,6 +7,7 @@ name = "jaeger-droid"
 version = "0.1.0"
 description = "Droid Mode: connected host gimbal camera (Insta360 Link / UVC PTZ), mic & speakers implementing EmbodimentPort"
 requires-python = ">=3.11"
+dependencies = ["jaeger-contracts"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

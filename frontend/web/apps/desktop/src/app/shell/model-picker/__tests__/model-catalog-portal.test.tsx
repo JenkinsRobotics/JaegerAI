@@ -244,7 +244,7 @@ describe('the portal picker filters the displayed catalog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
     fireEvent.focus(screen.getByRole('button', { name: 'About task rankings' }))
 
-    const link = screen.getByRole('link', { name: 'View Hermes Bench (opens in a new tab)' })
+    const link = screen.getByRole('link', { name: 'View Jaeger Bench (opens in a new tab)' })
 
     link.focus()
 
@@ -269,7 +269,7 @@ describe('the portal picker filters the displayed catalog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
     fireEvent.focus(screen.getByRole('button', { name: 'About task rankings' }))
 
-    const link = screen.getByRole('link', { name: 'View Hermes Bench (opens in a new tab)' })
+    const link = screen.getByRole('link', { name: 'View Jaeger Bench (opens in a new tab)' })
 
     fireEvent.pointerDown(link)
     fireEvent.click(link)

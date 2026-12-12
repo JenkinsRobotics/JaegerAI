@@ -5,7 +5,8 @@ from __future__ import annotations
 import re
 import sqlite3
 import time
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
 from jaeger_cognition.owner_model import forecast_plan_review
 from jaeger_contracts import AutonomyMode
@@ -149,6 +150,7 @@ def predictive_synthesis_tick(rt: Any, _ctx: dict[str, Any]) -> dict[str, Any] |
                 value={"title": top["title"], "confidence": top["confidence"], "urgency": top["urgency"]},
                 source="cognition_graph",
             )
+            return {"prediction": True}
         return None
-    except Exception:  # noqa: BLE001
-        return None
+    except Exception as exc:
+        raise RuntimeError("Local pattern check failed") from exc

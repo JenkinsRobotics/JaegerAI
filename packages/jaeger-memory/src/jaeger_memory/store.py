@@ -375,6 +375,11 @@ class SqliteStateMemory:
             ).fetchone()
         return json.loads(row[0]) if row else None
 
+    def fact_count(self) -> int:
+        """Return a diagnostic count without reading or changing private content."""
+        with self._lock, self._connect() as conn:
+            return int(conn.execute("SELECT count(*) FROM facts").fetchone()[0])
+
     def remember(self, key: str, value: str, *, subject: str = "user", category: str | None = None) -> None:
         with self._connect() as conn:
             conn.execute(

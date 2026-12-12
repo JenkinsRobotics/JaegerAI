@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from functools import partial
 import json
 import logging
 import os
@@ -20,14 +21,20 @@ from jaeger_models import (
     infer_local_model_backend,
     is_local_heavy_model,
 )
-from jaeger_orchestration import PriorityTier
+from jaeger_models.invocation import complete_model
+from jaeger_orchestration import PriorityTier, SpecialistBot
 from jaeger_tools import ToolRegistry, ToolSpec, register_progressive_tool_bridge
 
+from ..client_controls import requires_owner_context
+from ..clarifications import clarification_tool_result
 from ..store import AGENT_SESSION_ID
+from .approval_coordinator import request_tool_approval
 from .approval_policy import resolve_effective_approval_level
 from .board_worker_coordinator import task_board_update
 from .bot_dm_service import append_agent_session
+from .subagent_delegator import worker_specialist
 from .tool_dispatcher import tools_for_workspace
+from .worker_decisions import WorkerDecision
 
 logger = logging.getLogger(__name__)
 
@@ -182,13 +189,13 @@ class _GovernorGuardedModel:
                 mid,
                 tier=self._tier,
                 owner_tag=self._owner_tag,
-                estimated_gb=estimate_local_model_gb(mid),
+                estimated_gb=estimate_local_model_gb(mid, model=self._inner),
                 backend=local_backend,
             )
             if not acquired:
                 raise RuntimeError(f"Local model slot unavailable ({mid}): {reason}")
         try:
-            return self._inner.complete(messages, **kwargs)
+            return complete_model(self._inner, messages, **kwargs)
         finally:
             if acquired and self._governor is not None:
                 self._governor.release_heavy_model(mid)
@@ -252,6 +259,16 @@ def guard_local_model_port(
     return model
 
 
+def _worker_identity(
+    rt: Any, child_id: str, role: str, meta: Mapping[str, Any],
+) -> tuple[str, SpecialistBot | None]:
+    if meta.get("implicit_role"):
+        # A generic label must not inherit a same-named specialist's model,
+        # scratch directory, permissions or sender identity.
+        return (child_id if rt.bot_roster.get(role) else role), None
+    return role, worker_specialist(rt, role, admission=meta)
+
+
 def build_subagent_loop(
     rt: Any,
     child_id: str,
@@ -266,23 +283,25 @@ def build_subagent_loop(
         if effective_profile is not None
         else rt.workspace
     )
-    source_registry = (
-        tools_for_workspace(rt, child_workspace)
-        if child_workspace != rt.workspace and child_workspace.is_dir()
-        else rt.tools
-    )
-    bot = rt.bot_roster.get(role) if hasattr(rt, "bot_roster") else None
+    if not child_workspace.is_dir():
+        raise RuntimeError("Delegate workspace is no longer a directory")
+    meta = rt._subagent_meta.get(child_id) or {}
+    role, bot = _worker_identity(rt, child_id, role, meta)
+    source_registry = tools_for_workspace(rt, child_workspace)
     child_mode = resolve_effective_approval_level(
         bot_level=bot.approval_level if bot is not None else rt._autonomy_mode,
         chief_level=rt._autonomy_mode,
         untrusted=False,
     )
+    origin = meta.get("owner_origin")
+    worker = WorkerDecision(rt, origin, child_id, role, child_workspace, bot is not None) if origin else None
     child_tools = ToolRegistry(
         workspace=child_workspace,
         policy=rt.policy,
         sandbox=rt.sandbox,
         autonomy_mode=child_mode,
-        approval_handler=rt._request_tool_approval,
+        approval_handler=partial(request_tool_approval, rt, worker=worker) if worker else rt._request_tool_approval,
+        proposal_context={"bot_id": bot.bot_id} if bot is not None else None,
     )
     read_only_child = bool(effective_profile and effective_profile.read_only_default)
     base_auto_excluded = AUTONOMOUS_EXCLUDED_TOOLS - {"batch_move_mail", "sweep_mail"}
@@ -304,11 +323,13 @@ def build_subagent_loop(
     )
     rebound_meta_tools = frozenset({"tool_search", "tool_describe", "tool_call"})
     for name, spec in source_registry._tools.items():  # noqa: SLF001
-        if name in excluded or name in rebound_meta_tools:
+        if name in excluded or name in rebound_meta_tools or requires_owner_context(name):
             continue
         if read_only_child and not spec.read_only:
             continue
-        if name == "check_back":
+        if name == "ask_user" and worker:
+            spec = replace(spec, handler=partial(clarification_tool_result, rt, worker=worker))
+        elif name == "check_back":
             orig_handler = spec.handler
 
             def _bound_check_back(args: Mapping[str, Any], _orig: Any = orig_handler) -> ToolResult:
@@ -437,13 +458,12 @@ def build_subagent_loop(
             source="jaeger-orchestration",
         )
     )
-    spec_bot = rt.bot_roster.get(role)
     role_intro = (
-        spec_bot.instructions
-        if spec_bot is not None and spec_bot.instructions
+        bot.instructions
+        if bot is not None and bot.instructions
         else f"You are a focused {role} worker subagent ({child_id}) working for Jaeger."
     )
-    bot_override = str(getattr(spec_bot, "model_override", "") or "").strip() if spec_bot is not None else ""
+    bot_override = bot.model_override.strip() if bot is not None else ""
     if bot_override:
         model = build_default_model(model=bot_override)
     else:

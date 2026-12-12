@@ -6,6 +6,7 @@ import { leaveIntro } from '@/components/onboarding/first-run/intro'
 import { firstRunIntro } from '@/components/onboarding/first-run/kickoff'
 import type { DesktopConnectionsRegistry, HermesConnection } from '@/global'
 import { hasBrowserHostBootstrap, isBrowserHostedDesktop } from '@/lib/platform'
+import { usesLocalWorkbench } from '@/lib/workbench-backend'
 import { $connectionsRegistry } from '@/store/connection-registry-state'
 import { activeGatewayRoute, dialedGatewayModeFor, isActivePrimary, useGatewayActivationEpoch } from '@/store/gateway'
 import { $primaryGatewayRoute, type PrimaryGatewayRoute } from '@/store/gateway-primary-route'
@@ -114,7 +115,8 @@ export function useFirstRunOnboarding(request: OnboardingRequest, open: Onboardi
   const activationEpoch = useGatewayActivationEpoch()
   const setupGuide = useStore($setupGuideOnboarding)
   const lastMode = useRef<boolean | null>(null)
-  const skipByHost = !isMainWindow() || hasBrowserHostBootstrap() || isBrowserHostedDesktop()
+  const localWorkbench = usesLocalWorkbench(connection?.connectionId ?? primaryRoute.connectionId)
+  const skipByHost = !isMainWindow() || (!localWorkbench && (hasBrowserHostBootstrap() || isBrowserHostedDesktop()))
 
   const targetMode =
     skipByHost || gatewaySwitching

@@ -143,8 +143,30 @@ def clean_env(scratch, **overrides):
     }
 
 
-def task_seeds():
-    return {
+def require_offline_controls(root, env, scopes=()):
+    """Reject older Gateways before the first prompt, including on resume."""
+    probe = """
+import json, sys
+from jaeger_gateway.client_controls import ClientControls, offline_scope
+if ClientControls.parse({"offline_only": True}).offline_only is not True:
+    sys.exit("Strict offline control unavailable")
+for prompt, expected in json.load(sys.stdin):
+    if offline_scope(prompt) != expected:
+        sys.exit("Local task would use an unexpected tool policy")
+"""
+    subprocess.run(
+        [str(Path(env["JAEGER_VENV"]) / "bin/python"), "-B", "-c", probe],
+        cwd=root,
+        env=env,
+        input=json.dumps(scopes),
+        text=True,
+        check=True,
+        timeout=30,
+    )
+
+
+def task_seeds(variant="base"):
+    tasks = {
         "bugfix": (
             "Fix slugify() in slug.py to pass all existing tests. Only edit slug.py. Run python3 -m unittest -q test_slug and report the result.",
             {
@@ -171,13 +193,38 @@ def task_seeds():
             {},
         ),
     }
+    if variant == "changed":
+        tasks["bugfix"][1]["test_slug.py"] += (
+            '    def test_accent_and_space(self): self.assertEqual(slugify("  Été  42!!"), "ete-42")\n'
+            '    def test_extra_punctuation(self): self.assertEqual(slugify("Pear,  Tea!"), "pear-tea")\n'
+        )
+        tasks["resume"] = (
+            ("For this session, remember that the validation code is INDIGO-812 and the storage color is copper. "
+            "Acknowledge with exactly noted. Do not write any files."),
+            {},
+        )
+        tasks["reconcile"][1].update({
+            "orders.csv": "order_id,status,cents\nB3,pending,2700\nB1,paid,4120\nB2,paid,1500\nB4,void,499\n",
+            "refunds.csv": "refund_id,order_id,cents\nX2,B1,300\nX1,B3,900\nX3,B2,120\nX2,B1,300\nX4,B9,500\n",
+        })
+        tasks["recover"][1]["inventory.json"] = (
+            '{"items":[{"name":"boxes","quantity":22},{"name":"folders","quantity":9},{"name":"clips","quantity":4},]}\n'
+        )
+    return tasks
+
+
+def unique_fields(pairs):
+    value = dict(pairs)
+    if len(value) != len(pairs):
+        raise ValueError("Duplicate output field")
+    return value
 
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def grade(case, workspace, answer, first_answer, original, env):
+def grade(case, workspace, answer, first_answer, original, env, *, variant="base"):
     expected_files = {
         "bugfix": set(),
         "reconcile": {"summary.json"},
@@ -216,31 +263,32 @@ def grade(case, workspace, answer, first_answer, original, env):
             correct = proc.returncode == 0
             detail = proc.stderr[-500:]
         elif case == "reconcile":
-            value = json.loads((workspace / "summary.json").read_text())
-            correct = value == {"order_count": 3, "net_cents": 4100} and all(
+            value = json.loads((workspace / "summary.json").read_text(), object_pairs_hook=unique_fields)
+            expected = ({"order_count": 2, "net_cents": 5200} if variant == "changed"
+                        else {"order_count": 3, "net_cents": 4100})
+            correct = value == expected and all(
                 type(v) is int for v in value.values()
             )
             detail = json.dumps(value)
         elif case == "recover":
             log = (workspace / "attempts.log").read_text().splitlines()
             report = (workspace / "report.txt").read_text().strip()
-            fixed = json.loads((workspace / "inventory.json").read_text())
+            fixed = json.loads((workspace / "inventory.json").read_text(), object_pairs_hook=unique_fields)
+            expected_items = (
+                [("boxes", 22), ("folders", 9), ("clips", 4)]
+                if variant == "changed" else [("paper", 6), ("pens", 13)]
+            )
             correct = (
                 log == ["start", "invalid JSON", "start", "ok"]
-                and report == "total=19"
-                and fixed
-                == {
-                    "items": [
-                        {"name": "paper", "quantity": 6},
-                        {"name": "pens", "quantity": 13},
-                    ]
-                }
+                and report == ("total=35" if variant == "changed" else "total=19")
+                and fixed == {"items": [{"name": name, "quantity": qty} for name, qty in expected_items]}
+                and all(type(item["quantity"]) is int for item in fixed["items"])
             )
             detail = f"{log!r}; {report}"
         else:
             correct = first_answer.strip().lower().strip(".") == "noted" and [
                 part.strip() for part in answer.strip().lower().strip("`").split(",")
-            ] == ["cedar-357", "amber"]
+            ] == (["indigo-812", "copper"] if variant == "changed" else ["cedar-357", "amber"])
             detail = f"First: {first_answer!r}; next: {answer!r}"
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         correct = False
@@ -328,7 +376,7 @@ def wait_for_gateway(gateway, process, log):
 
 
 def run_jaeger(gateway, case, prompt, workspace):
-    result = run_turn(gateway, prompt, str(workspace), model=MODEL, timeout=104)
+    result = run_turn(gateway, prompt, str(workspace), model=MODEL, timeout=104, offline_only=True)
     first_answer = ""
     resume_index = None
     if case == "resume" and result["status"] == "completed":
@@ -336,7 +384,7 @@ def run_jaeger(gateway, case, prompt, workspace):
         session = result["session"]
         resume_index = trace_position()
         result = run_turn(
-            gateway, FOLLOW_UP, str(workspace), session=session, timeout=60
+            gateway, FOLLOW_UP, str(workspace), session=session, timeout=60, offline_only=True
         )
         result["same_session"] = bool(session) and session == result["session"]
     if result.get("session"):
@@ -397,8 +445,17 @@ def main():
         default=shutil.which("hermes") or str(Path.home() / ".local/bin/hermes"),
     )
     parser.add_argument("--cases", nargs="+", choices=tuple(tasks), default=list(tasks))
+    parser.add_argument(
+        "--installed-only", action="store_true",
+        help="Run the Gateway from installed wheels without adding package source directories.",
+    )
+    parser.add_argument(
+        "--variant", choices=("base", "changed"), default="base",
+        help="Change all four fixtures for independent rechecks.",
+    )
     parser.add_argument("--only", choices=("jaeger", "hermes"))
     args = parser.parse_args()
+    tasks = task_seeds(args.variant)
     jaeger_root = args.jaeger_root.expanduser().resolve()
     jaeger_venv = args.jaeger_venv.expanduser().resolve()
     hermes = Path(args.hermes_bin).expanduser().absolute()
@@ -424,7 +481,7 @@ def main():
     base_env = clean_env(batch)
     jaeger_env = clean_env(
         jaeger_scratch,
-        PYTHONPATH=os.pathsep.join(map(str, [jaeger_root, *modules])),
+        PYTHONPATH="" if args.installed_only else os.pathsep.join(map(str, [jaeger_root, *modules])),
         JAEGER_VENV=str(jaeger_venv),
         OLLAMA_HOST=relay_url,
         JAEGER_GATEWAY_HOST="127.0.0.1",
@@ -443,6 +500,7 @@ def main():
     all_passed = True
     try:
         if args.only != "hermes":
+            require_offline_controls(jaeger_root, jaeger_env)
             log_path = batch / "jaeger-gateway.log"
             with log_path.open("w") as log:
                 gateway_process = subprocess.Popen(
@@ -490,6 +548,7 @@ def main():
                     first_answer,
                     original,
                     base_env,
+                    variant=args.variant,
                 )
                 if case == "resume":
                     checks = checks and bool(result.get("same_session"))
@@ -508,6 +567,7 @@ def main():
                     result,
                     agent=agent,
                     case=case,
+                    variant=args.variant,
                     passed=bool(
                         checks
                         and scope
@@ -531,6 +591,7 @@ def main():
                             for k in (
                                 "agent",
                                 "case",
+                                "variant",
                                 "passed",
                                 "correct",
                                 "scope_ok",

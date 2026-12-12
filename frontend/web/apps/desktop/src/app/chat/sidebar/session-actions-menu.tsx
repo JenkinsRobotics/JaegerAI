@@ -32,6 +32,7 @@ import { ArchiveOff } from '@/lib/icons'
 import { isSubmitEnter } from '@/lib/ime'
 import { PROFILE_SWATCHES } from '@/lib/profile-color'
 import { exportSession } from '@/lib/session-export'
+import { usesLocalWorkbench } from '@/lib/workbench-backend'
 import { confirm } from '@/store/confirm'
 import { activeGateway } from '@/store/gateway'
 import { notify, notifyError } from '@/store/notifications'
@@ -693,7 +694,7 @@ function useSessionActions({
 
   // WORK — derive/extract from the session.
   const workItems: ActionItemSpec[] = [
-    spec({
+    ...(usesLocalWorkbench(ownerRoute?.connectionId ?? scope.connectionId) ? [] : [spec({
       disabled: !onBranch,
       // Fork glyph to match the inline message action's GitFork icon
       // (assistant-message.tsx). NB: this codicon font has no `git-fork`
@@ -704,7 +705,7 @@ function useSessionActions({
         triggerHaptic('selection')
         onBranch?.()
       }
-    }),
+    })]),
     spec({
       disabled: !sessionId,
       icon: 'cloud-download',

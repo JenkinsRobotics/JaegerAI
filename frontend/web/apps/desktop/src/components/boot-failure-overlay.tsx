@@ -115,7 +115,7 @@ function resolveRecoveryActions(input: RecoveryActionsInput): { actions: Recover
     const portalAction: RecoveryAction = {
       key: 'portal',
       label: copy.cloudDownCheckPortal,
-      onClick: () => openExternalLink('https://github.com/JenkinsRobotics/JaegerAI'),
+      onClick: () => openExternalLink('https://github.com/JenkinsRobotics/JaegerAI#readme'),
       icon: <ExternalLink />
     }
 

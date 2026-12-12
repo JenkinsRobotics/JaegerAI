@@ -12,6 +12,7 @@ from typing import Any, Mapping
 from jaeger_authority import redact_text
 from jaeger_loop import TurnContext
 from jaeger_models import bind_stream_sink
+from jaeger_tools.arg_coercion import extract_tool_call
 
 from .global_events import GlobalEventBus
 from .stream import SessionEventHub
@@ -85,6 +86,10 @@ class _SseLoopMiddleware:
                 liveness_touch("stream_delta")
             if kind != "thinking" and delta:
                 ctx.metadata["_streamed_answer_on_call"] = True
+            # A candidate completion may require repair. Its authoritative text
+            # arrives with the terminal event, while real tool progress stays live.
+            if kind != "thinking" and ctx.metadata.get("_pending_verification"):
+                return
             ev_name = "thinking.delta" if kind == "thinking" else "text.delta"
             self._hub.publish(
                 self._session_id,
@@ -129,7 +134,7 @@ class _SseLoopMiddleware:
                     generation=self._generation,
                 )
             content = str(resp.get("content") or "")
-            if content and not resp.get("tool_calls"):
+            if content and not resp.get("tool_calls") and not ctx.metadata.get("_pending_verification"):
                 self._hub.publish(
                     self._session_id,
                     "text.delta",
@@ -152,16 +157,16 @@ class _SseLoopMiddleware:
                 "office.tool_started",
                 {"session_id": self._session_id, "call_id": call_id, "tool": tool_name, "step": ctx.step},
             )
-        if tool_name in {
+        # Bind nested delegate operations exactly like direct calls without granting
+        # the rest of the tool bridge a supervised browser or scheduler context.
+        worker_tools = {"delegate_task", "delegate_status", "message_subagent", "dispatch_autonomous_work"}
+        nested_worker = tool_name == "tool_call" and extract_tool_call(arguments)[0] in worker_tools
+        if nested_worker or tool_name in worker_tools or tool_name in {
             "supervised_browser",
             "propose_scheduled_job",
             "propose_work_plan",
             "list_scheduled_jobs",
             "manage_scheduled_job",
-            "delegate_task",
-            "delegate_status",
-            "message_subagent",
-            "dispatch_autonomous_work",
         }:
             token = _TRUSTED_SUPERVISED_SESSION.set(self._session_id)
             try:

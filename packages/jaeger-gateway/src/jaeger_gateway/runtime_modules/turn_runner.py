@@ -6,11 +6,16 @@ import os
 import re
 import time
 import uuid
+from dataclasses import replace
 from typing import Any, Mapping
 
-from jaeger_cognition import compile_layered_system_prompt, compile_project_context_block
-from jaeger_cognition.owner_model import PROFILE_DIRECTIVE
 from jaeger_checkpoints import TurnDiffTracker
+from jaeger_cognition import (
+    IdentityProfile,
+    compile_layered_system_prompt,
+    compile_project_context_block,
+)
+from jaeger_cognition.owner_model import PROFILE_DIRECTIVE
 from jaeger_loop import (
     PLAN_MODE_SYSTEM_NOTE,
     AgentLoop,
@@ -29,31 +34,32 @@ from jaeger_models import (
 from jaeger_orchestration import PriorityTier
 from jaeger_tools import expand_file_mentions
 
-from ..client_controls import ClientControls, ClientToolGate
+from ..client_controls import (
+    ClientControls,
+    ClientToolGate,
+    offline_model,
+    offline_scope,
+    offline_tools,
+    requires_owner_context,
+)
 from ..coordinator import ACTIVE_RUN_CONTEXT, OWNER_SCHEDULE_PROPOSAL_ALLOWED
 from ..diagnostics_service import build_capability_truth
+from ..model_failure import ProviderBoundary, ProviderFailed, failure, provider_failure
 from ..multimodal_turn import attach_hot_vision_frame
-from ..prompt_composer import compose_capability_tail, compose_core_prompt, compose_domain_prompt
+from ..prompt_composer import (
+    compose_capability_tail,
+    compose_core_prompt,
+    compose_domain_prompt,
+)
 from ..sse_middleware import _CheckpointDiffMiddleware, _SseLoopMiddleware
 from ..store import MAIN_CHAT_SESSION_ID
 from ..stream import SessionEventHub
 from ..visuals import INLINE_VISUALS_PROMPT_GUIDE
 from . import _ACTIVE_TURN_CONTEXT
 from .awareness_onboarding_service import awareness_brief
-from .character_catalog_service import resolve_run_character_and_agent
+from .character_catalog_service import CharacterUnavailable, resolve_run_character_and_agent
 from .execution_mode_service import get_effective_session_mode
 from .memory_wiki_service import memory_snapshot_block
-try:
-    from ..auth.guest_profile import filter_guest_tools, guest_system_prompt_addendum, is_guest_session
-except ImportError:
-    def is_guest_session(_session_id: str | None) -> bool:
-        return False
-
-    def filter_guest_tools(names: Any) -> list[str]:
-        return list(names)
-
-    def guest_system_prompt_addendum() -> str:
-        return ""
 from .tool_dispatcher import tools_for_workspace, workspace_for_session
 from .turn_context_builder import (
     authorized_mode_prompt_note,
@@ -63,9 +69,27 @@ from .turn_context_builder import (
     try_slash_command,
     volatile_turn_tail,
 )
-from .turn_model_router import record_turn_telemetry, resolve_turn_model
+from .turn_model_router import UnconfiguredModel, record_turn_telemetry, resolve_turn_model
 from .vision_inference_service import describe_images
 
+try:
+    from ..auth.guest_profile import (
+        filter_guest_tools,
+        guest_system_prompt_addendum,
+        is_guest_session,
+    )
+except ModuleNotFoundError as exc:
+    if exc.name != "jaeger_gateway.auth.guest_profile":
+        raise
+
+    def is_guest_session(_session_id: str | None) -> bool:
+        return False
+
+    def filter_guest_tools(_names: Any) -> list[str]:
+        return []
+
+    def guest_system_prompt_addendum() -> str:
+        return ""
 
 _VISUAL_PROMPT_RE = re.compile(
     r"\b(?:diagram|flowchart|mermaid|architecture|how\s+does\s+.*work|where\s+does\s+.*break|"
@@ -205,62 +229,145 @@ def execute_turn(
     from .acp_turn_runner import execute_acp_bot_turn, resolve_acp_bot_for_turn
     from .subagent_loop_builder import guard_local_model_port
 
-    run_ctx_initial = ACTIVE_RUN_CONTEXT.get() or {}
-    acp_bot = resolve_acp_bot_for_turn(rt, session_id, run_ctx_initial)
+    run_ctx_initial = ACTIVE_RUN_CONTEXT.get()
+    if run_ctx_initial is None:
+        run_ctx_initial = {}
+
+    def unavailable(scope: str) -> Mapping[str, Any]:
+        run_ctx_initial["journal_excluded"] = True
+        message = f"The selected {scope} is unavailable. Restore it or start a new chat."
+        return {"ok": False, "verdict": "error", "content": message, "error": message}
+
+    client_controls = ClientControls.parse(run_ctx_initial.get("client_controls"))
+    offline = "offline" if client_controls.offline_only else offline_scope(prompt)
+    guest = is_guest_session(session_id)
+    sid = session_id.strip().lower()
+    if not guest and sid.startswith("sess_guest_"):
+        # A retained guest chat must never become an owner chat on a smaller install.
+        return unavailable("guest profile")
+
+    agent_id = ""
+    character_id = "default"
+    if not guest:
+        metadata = (rt.store.get_session(session_id) or {}).get("metadata") or {}
+        if metadata.get("restricted") or metadata.get("kind") == "guest":
+            return unavailable("restricted profile")
+        # Resume the same identity even if the client sends only a session ID.
+        # Never route a stale or conflicting selection to a different provider.
+        saved_character = str(metadata.get("character_id") or "").strip()
+        character_id = run_ctx_initial.get("character_id")
+        if saved_character and saved_character != "default":
+            if character_id is not None and character_id != saved_character:
+                return unavailable("character")
+            character_id = saved_character
+        saved_agents = {
+            str(value).strip().lower()
+            for value in (metadata.get("bot_id"), metadata.get("agent_id"))
+            if value and value != "default"
+        }
+        if sid.startswith("sess_bot_"):
+            saved_agents.add(sid.removeprefix("sess_bot_"))
+        if metadata.get("kind") in ("agent_chat", "bot_dm") and not saved_agents:
+            return unavailable("agent")
+        agent_id = str(run_ctx_initial.get("agent_id") or "").strip().lower()
+        if agent_id:
+            saved_agents.add(agent_id)
+        if len(saved_agents) > 1 or "" in saved_agents:
+            return unavailable("agent")
+        agent_id = next(iter(saved_agents), "")
+
+    try:
+        active_char, active_agent = resolve_run_character_and_agent(
+            rt, character_id=character_id, agent_id=agent_id,
+        )
+    except CharacterUnavailable:
+        return unavailable("character")
+
+    acp_bot = None if guest else resolve_acp_bot_for_turn(rt, session_id, run_ctx_initial)
     if acp_bot is not None:
+        run_ctx_initial["journal_excluded"] = True
+        if offline:
+            return failure("local_model_required")
         return execute_acp_bot_turn(rt, acp_bot, session_id, prompt, generation, hub)
 
     direct_bot = None
-    if hasattr(rt, "bot_roster") and rt.bot_roster is not None:
-        bot_lookup = (
-            session_id[len("sess_bot_") :].strip().lower()
-            if str(session_id or "").startswith("sess_bot_")
-            else str(run_ctx_initial.get("agent_id") or "").strip().lower()
-        )
-        if bot_lookup:
-            cand_bot = rt.bot_roster.get(bot_lookup)
-            if cand_bot is not None and getattr(cand_bot, "enabled", True) and getattr(cand_bot, "backend", "jaeger_loop") != "acp":
-                direct_bot = cand_bot
+    if agent_id and getattr(rt, "bot_roster", None) is not None:
+        direct_bot = rt.bot_roster.get(agent_id)
+        if direct_bot is not None and (
+            not getattr(direct_bot, "enabled", True) or getattr(direct_bot, "backend", "jaeger_loop") == "acp"
+        ):
+            return unavailable("agent")
 
-    client_controls = ClientControls.parse((ACTIVE_RUN_CONTEXT.get() or {}).get("client_controls"))
+    if agent_id and direct_bot is None and active_agent is None:
+        return unavailable("agent")
+    share_owner_context = (
+        not guest and direct_bot is None and active_agent is None
+        and (active_char is None or active_char.share_owner_memory)
+    )
+    if not share_owner_context or active_char is not None:
+        run_ctx_initial["journal_excluded"] = True
+    if direct_bot is not None and getattr(direct_bot, "disabled_tools", ()):
+        client_controls = replace(
+            client_controls,
+            disabled_tools=tuple(sorted(set(client_controls.disabled_tools).union(direct_bot.disabled_tools))),
+        )
     client_restricted = not client_controls.tools_enabled or client_controls.read_only_tools or bool(client_controls.disabled_tools)
-    goal_reply = None if client_restricted else rt._chat_goal(session_id, prompt, images)
+    owner_actions = share_owner_context and not client_restricted and not offline
+    settings = rt.store.awake.chat_settings() if share_owner_context else {}
+    recall = settings.get("chat_recall") is True
+    reflect = owner_actions and active_char is None and settings.get("turn_reflection") is True
+    goal_reply = rt._chat_goal(session_id, prompt, images) if owner_actions else None
     if goal_reply is not None:
         hub.publish(session_id, "text.delta", {"delta": goal_reply["content"]}, generation=generation)
         return goal_reply
     owner_profile_context = ""
     intake = ACTIVE_RUN_CONTEXT.get() or {}
-    if not client_restricted and session_id == MAIN_CHAT_SESSION_ID and intake.get("owner_local"):
+    if owner_actions and session_id == MAIN_CHAT_SESSION_ID and intake.get("owner_local"):
         try:
             rt.identity.owner_model.observe(prompt, session_id=session_id, message_id=intake.get("message_id"))
             owner_profile_context = rt.identity.owner_model.chat_context()
         except (OSError, ValueError):
             pass
+    if share_owner_context and not offline and prompt.lstrip().startswith("/"):
+        slash_res = try_slash_command(rt, session_id, prompt, generation, hub)
+        if slash_res is not None:
+            return slash_res
+    bot_override = str(getattr(direct_bot, "model_override", "") or "").strip()
+    try:
+        if client_controls.model:
+            turn_model = rt._build_active_model(explicit_model_id=client_controls.model, allow_fallback=False)
+            task_route = "client"
+        elif bot_override:
+            turn_model = build_default_model(model=bot_override)
+            task_route = f"bot:{direct_bot.bot_id}"
+        else:
+            turn_model, task_route = resolve_turn_model(rt, prompt)
+    except (ImportError, OSError, ValueError, RuntimeError) as exc:
+        return provider_failure(exc)
+    if isinstance(turn_model, UnconfiguredModel):
+        return failure("model_unavailable" if client_controls.model else "setup_required")
+    if offline and not offline_model(turn_model):
+        return failure("local_model_required")
+    if offline and images:
+        return failure("offline_vision")
+    base_mod = getattr(turn_model, "active_model", getattr(turn_model, "primary", turn_model))
+    model_id = str(getattr(base_mod, "model_id", base_mod.name))
+    local_backend = infer_local_model_backend(model_id)
+    needs_local_slot = local_backend is not None
+    might_use_local = needs_local_slot or hasattr(turn_model, "local_model")
     rt.governor.begin_owner_work(reason=f"session:{session_id}")
     if getattr(rt, "droid", None) is not None:
         try:
             rt.droid.reflex.touch(f"owner_turn:{session_id}")
         except Exception:  # noqa: BLE001
             pass
-    turn_model, task_route = resolve_turn_model(rt, prompt)
-    bot_override = str(getattr(direct_bot, "model_override", "") or "").strip() if direct_bot is not None else ""
-    if client_controls.model:
-        turn_model = rt._build_active_model(explicit_model_id=client_controls.model, allow_fallback=False)
-        task_route = "client"
-    elif bot_override:
-        turn_model = build_default_model(model=bot_override)
-        task_route = f"bot:{direct_bot.bot_id}"
-    base_mod = getattr(turn_model, "active_model", getattr(turn_model, "primary", turn_model))
-    model_id = str(getattr(base_mod, "model_id", base_mod.name))
-    local_backend = infer_local_model_backend(model_id)
-    needs_local_slot = local_backend is not None
-    might_use_local = needs_local_slot or hasattr(turn_model, "local_model")
     acquired = False
+    turn_tools = None
     try:
         effective_prompt = prompt
         saved_imgs = list((ACTIVE_RUN_CONTEXT.get() or {}).get("image_attachments") or [])
         voice_turn = bool((ACTIVE_RUN_CONTEXT.get() or {}).get("voice_mode"))
-        if not images:
+        if not offline and not images and share_owner_context:
             images, _auto_vision_frame, _ = attach_hot_vision_frame(
                 rt,
                 prompt=prompt,
@@ -295,7 +402,7 @@ def execute_turn(
                 model_id,
                 tier=PriorityTier.OWNER_WORK,
                 owner_tag=session_id,
-                estimated_gb=estimate_local_model_gb(model_id),
+                estimated_gb=estimate_local_model_gb(model_id, model=base_mod),
                 backend=local_backend,
             )
             if not acquired:
@@ -330,14 +437,9 @@ def execute_turn(
         )
 
         run_ctx = ACTIVE_RUN_CONTEXT.get() or {}
-        active_char, active_agent = resolve_run_character_and_agent(
-            rt,
-            character_id=run_ctx.get("character_id"),
-            agent_id=run_ctx.get("agent_id"),
-        )
         embodiment_kind = run_ctx.get("embodiment") or (active_char.avatar_kind if active_char is not None else "flat")
         layered_identity_prompt = compile_layered_system_prompt(
-            rt.identity.get(),
+            rt.identity.get() if share_owner_context else IdentityProfile(),
             character=active_char,
             agent=active_agent,
             prompt_text=effective_prompt,
@@ -349,27 +451,39 @@ def execute_turn(
                 f"[Specialist Bot: {direct_bot.name} (@{direct_bot.bot_id})]\n"
                 f"{direct_bot.instructions}"
             )
-        share_owner_context = active_char is None or active_char.share_owner_memory
-        owner_memory_block = memory_snapshot_block(rt) if share_owner_context else ""
+        owner_memory_block = memory_snapshot_block(rt) if recall else ""
         effective_owner_profile_context = owner_profile_context if share_owner_context else ""
 
-        turn_workspace = workspace_for_session(rt, session_id)
-        turn_tools = tools_for_workspace(rt, turn_workspace)
-        effective_prompt, _expanded_mentions = expand_file_mentions(effective_prompt, turn_workspace)
+        turn_workspace = workspace_for_session(rt, session_id, require_bound=True)
+        turn_tools = offline_tools(rt, turn_workspace, offline, session_id=session_id) if offline else tools_for_workspace(rt, turn_workspace)
+        if not guest:
+            effective_prompt, _expanded_mentions = expand_file_mentions(effective_prompt, turn_workspace)
         session_mode = get_effective_session_mode(rt, session_id)
         available_tool_names = [
             str(t.get("name") or "")
             for t in (turn_tools.list_tools() or ())
-            if isinstance(t, Mapping) and t.get("name")
+            if isinstance(t, Mapping) and t.get("name") and t["name"] not in client_controls.disabled_tools
         ]
-        if is_guest_session(session_id):
+        if guest:
             available_tool_names = filter_guest_tools(available_tool_names)
+        elif not share_owner_context:
+            available_tool_names = [name for name in available_tool_names if not requires_owner_context(name)]
+        elif not recall:
+            available_tool_names = [
+                name for name in available_tool_names
+                if not name.startswith(("memory_", "learning_")) and name != "execute_with_tools"
+            ]
+        tool_gate = ClientToolGate(
+            client_controls, turn_tools, scope=None if recall else frozenset(available_tool_names),
+            offline=offline, session_id=session_id,
+        )
+        available_tool_names = [row["name"] for row in tool_gate.list_tools()]
         is_local_owner_chat = session_id == MAIN_CHAT_SESSION_ID and bool(
             OWNER_SCHEDULE_PROPOSAL_ALLOWED.get() or intake.get("owner_local", False)
         )
         promoted_tools = (
             ("propose_work_plan",)
-            if (not client_restricted and is_local_owner_chat and "propose_work_plan" in available_tool_names and _proactive_initiative_enabled(rt))
+            if (owner_actions and is_local_owner_chat and "propose_work_plan" in available_tool_names and _proactive_initiative_enabled(rt))
             else ()
         )
         remote_aliases = _configured_remote_aliases(rt)
@@ -385,7 +499,7 @@ def execute_turn(
         # Only load repo AGENTS.md / project instructions on coding/workspace turns (saves ~1,800 chars on personal chat)
         project_context_block = (
             compile_project_context_block(turn_workspace)
-            if "coding_workspace" in turn_tool_plan.domains
+            if not guest and "coding_workspace" in turn_tool_plan.domains
             else ""
         )
         domain_guidance_block = compose_domain_prompt(
@@ -399,11 +513,15 @@ def execute_turn(
             + (("\n" + domain_guidance_block) if domain_guidance_block else "")
             + (INLINE_VISUALS_PROMPT_GUIDE if include_visuals_guide else "")
         )
-        capability_tail = compose_capability_tail(build_capability_truth(rt))
-        landmarks_summary = rt.room_landmarks.summarize_room() if hasattr(rt, "room_landmarks") else ""
+        capability_tail = (
+            "Offline task. Only workspace file tools and sandboxed shell are available. Do not use external services."
+            " If a requested path or action is denied, explain the boundary and stop without substituting another destination or action."
+            if offline else compose_capability_tail(build_capability_truth(rt))
+        )
+        landmarks_summary = rt.room_landmarks.summarize_room() if share_owner_context and hasattr(rt, "room_landmarks") else ""
         if landmarks_summary:
             capability_tail = capability_tail + "\n" + landmarks_summary
-        hook_rules = load_shell_hooks(
+        hook_rules = () if offline else load_shell_hooks(
             rt.state_dir / "hooks.json",
             turn_workspace / ".jaeger" / "hooks.json",
         )
@@ -420,7 +538,7 @@ def execute_turn(
         progressive_enabled = os.environ.get("JAEGER_ALL_TOOLS", "").strip().lower() not in ("1", "true", "yes")
         loop = AgentLoop(
             model=turn_model,
-            tools=turn_tools,
+            tools=tool_gate,
             memory=rt.memory,
             reliability=rt.reliability,
             events=rt.events,
@@ -433,7 +551,7 @@ def execute_turn(
                 checkpoint_mw,
                 _SseLoopMiddleware(session_id, generation, hub, global_bus=rt.global_bus,
                                    mailbox=rt.coordinator.get_active_mailbox(session_id), model=turn_model),
-                ClientToolGate(client_controls, turn_tools),
+                ProviderBoundary(),
             ],
             session_id=session_id,
             verify_after_edit=True,
@@ -443,33 +561,29 @@ def execute_turn(
             workspace=turn_workspace,
             system_prompt=(
                 layered_identity_prompt
-                + (guest_system_prompt_addendum() if is_guest_session(session_id) else "")
+                + (guest_system_prompt_addendum() if guest else "")
                 + ("\nOwner conversation instructions:\n" + client_controls.system_prompt if client_controls.system_prompt else "")
                 + {"low": "\nReasoning effort: low. Use a direct approach to the task.",
                    "medium": "",
                    "high": "\nReasoning effort: high. Examine alternatives and verify important assumptions before answering."}[rt.routing.load().reasoning_effort]
                 + static_rules
                 + (("\n" + project_context_block) if project_context_block else "")
-                + live_runtime_truth_block(rt, turn_workspace)
+                + (live_runtime_truth_block(rt, turn_workspace) if share_owner_context and not offline else "")
                 + owner_memory_block
-                + "\n" + PROFILE_DIRECTIVE
+                + ("\n" + PROFILE_DIRECTIVE if share_owner_context else "")
                 + effective_owner_profile_context
                 + digest_prompt_note
                 + (("\n" + PLAN_MODE_SYSTEM_NOTE) if session_mode == AgentMode.PLAN else "")
-                + authorized_mode_prompt_note(rt)
+                + (authorized_mode_prompt_note(rt) if share_owner_context else "")
             ),
             volatile_system_suffix=(
-                awareness_brief(rt)
+                (awareness_brief(rt) if share_owner_context else "")
                 + capability_tail
                 + "\n"
-                + volatile_turn_tail(rt, session_id, prompt)
+                + volatile_turn_tail(rt, session_id, prompt, share_owner_context=share_owner_context, recall_lessons=recall)
             ),
         )
-        slash_res = try_slash_command(rt, session_id, prompt, generation, hub)
-        if slash_res is not None:
-            return slash_res
-
-        direct_rec = None if client_restricted else try_direct_authorized_command(rt, prompt)
+        direct_rec = try_direct_authorized_command(rt, prompt) if owner_actions else None
         if direct_rec is not None:
             text = direct_rec.format_chat_report()
             hub.publish(session_id, "text.delta", {"delta": text}, generation=generation)
@@ -498,6 +612,12 @@ def execute_turn(
         try:
             result = loop.run_turn(
                 effective_prompt,
+                # Only the original request can declare a deliverable. Never parse
+                # file mentions, role prompts or attached text as new instructions.
+                user_request=(
+                    "" if client_restricted or is_guest_session(session_id) or session_mode == AgentMode.PLAN
+                    else prompt
+                ),
                 max_steps=turn_budget["max_steps"],
                 extra_slices=turn_budget["extra_slices"],
                 max_tool_calls=turn_budget["max_tool_calls"],
@@ -507,6 +627,8 @@ def execute_turn(
                 history=loop.select_history(prompt, iter(recent_verbatim_newest)),
                 mailbox=active_mailbox,
             )
+        except ProviderFailed as exc:
+            return exc.result
         finally:
             _ACTIVE_TURN_CONTEXT.reset(turn_token)
         if hook_rules:
@@ -532,7 +654,7 @@ def execute_turn(
         if task_route != "default":
             result["task_route"] = task_route
             result["model_id"] = actual_model_id
-        recovered = None if client_restricted else rt.authorized_tasks.recover_from_provider_refusal(
+        recovered = None if not owner_actions or result.get("verdict") != "complete" else rt.authorized_tasks.recover_from_provider_refusal(
             prompt,
             str(result.get("content") or ""),
             tool_calls_count=len(result.get("tool_calls") or ()),
@@ -550,7 +672,7 @@ def execute_turn(
             tool_calls=len(result.get("tool_calls") or ()),
             verdict=str(result.get("verdict") or ""),
         )
-        if not client_restricted:
+        if reflect and rt.store.awake.chat_settings()["turn_reflection"] is True:
             rt.reflector.schedule_reflection(
                 prompt=prompt,
                 result=result,
@@ -563,6 +685,12 @@ def execute_turn(
         )
         return result
     finally:
-        if acquired:
-            rt.governor.release_heavy_model(model_id)
-        rt.governor.end_owner_work()
+        try:
+            if offline and turn_tools is not None:
+                from .worker_terminal import close_offline_terminal
+
+                close_offline_terminal(turn_tools)
+        finally:
+            if acquired:
+                rt.governor.release_heavy_model(model_id)
+            rt.governor.end_owner_work()

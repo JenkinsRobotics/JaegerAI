@@ -21,6 +21,7 @@ function keepEditorFocus(event: { preventDefault: () => void }) {
 }
 
 interface PortalPrimaryActionsProps {
+  agentName?: string
   busy: boolean
   canSteer: boolean
   canSubmit: boolean
@@ -39,6 +40,7 @@ interface PortalPrimaryActionsProps {
  * Queue when there is text to park, Steer where the session supports it.
  */
 export function PortalPrimaryActions({
+  agentName,
   busy,
   canSteer,
   canSubmit,
@@ -52,6 +54,7 @@ export function PortalPrimaryActions({
 }: PortalPrimaryActionsProps) {
   const { t } = useI18n()
   const c = t.composer
+  const talkLabel = agentName ? c.talkToHermes.replace('Jaeger', () => agentName) : c.talkToHermes
 
   return (
     <>
@@ -127,11 +130,11 @@ export function PortalPrimaryActions({
         <Tip
           delayDuration={PORTAL_TIP_DELAY}
           hoverable
-          label={<TipKeybindLabel actionId="composer.voice" text={c.talkToHermes} />}
+          label={<TipKeybindLabel actionId="composer.voice" text={talkLabel} />}
           placement="control"
         >
           <Button
-            aria-label={c.talkToHermes}
+            aria-label={talkLabel}
             className={cn(PRIMARY_ICON_BTN, 'portal-composer-talk')}
             disabled={disabled}
             onClick={() => {

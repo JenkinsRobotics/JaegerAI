@@ -13,6 +13,7 @@ import { PageCard } from '../redesign/page-section'
 
 import { deliveryTargets, routinePaused, routineSpent, routineStatus, routineTitle } from './routine-model'
 import { RoutineBanner, StatusChip, useAgentLabel } from './routine-parts'
+import { LocalRoutineActions } from './local-routine-controls'
 import { RoutineRuns } from './routine-runs'
 import { capitalized, describeSchedule, formatMoment } from './routine-schedule'
 import type { RoutineSource } from './routine-source'
@@ -65,7 +66,9 @@ export function RoutineDetail({ actions, job, onBack, onOpenSession, source }: R
   return (
     <div className="routines-detail">
       <PageHeader
-        actions={<RoutineHeaderActions actions={actions} job={job} />}
+        actions={job.local_routine
+          ? <LocalRoutineActions actions={actions} job={job} source={source} />
+          : <RoutineHeaderActions actions={actions} job={job} />}
         breadcrumb={
           <PageBreadcrumb
             items={[
@@ -84,7 +87,12 @@ export function RoutineDetail({ actions, job, onBack, onOpenSession, source }: R
         }
       />
       <div className="routines-detail-body">
-        <RoutineBanner busy={actions.isBusy(job) || live} job={job} onRetry={() => void actions.runNow(job)} />
+        {!job.local_routine && <RoutineBanner busy={actions.isBusy(job) || live} job={job} onRetry={() => void actions.runNow(job)} />}
+        {job.local_routine && (
+          <p className="routines-field-note">
+            {job.local_routine.status} · Default agent · {job.local_routine.timezone} · {job.local_routine.workspace}
+          </p>
+        )}
         <RoutineSummary job={job} />
         <RoutineRuns job={job} live={live} onOpenSession={onOpenSession} source={source} />
       </div>

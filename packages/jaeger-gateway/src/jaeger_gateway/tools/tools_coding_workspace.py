@@ -11,9 +11,12 @@ from ..office_presets import authoring_capabilities
 from . import ToolRegFn
 
 
-def register_coding_workspace_tools(runtime: Any, reg: ToolRegFn) -> None:
+def register_workspace_skills(runtime: Any, reg: ToolRegFn, workspace: Path) -> None:
+    """Bind all skill operations to the same project as the other workspace tools."""
+    from ..runtime_modules.memory_wiki_service import load_unified_skill, search_unified_skills
+
     def _workspace_skills() -> WorkspaceSkillStore:
-        return WorkspaceSkillStore(runtime.workspace)
+        return WorkspaceSkillStore(workspace)
 
     reg(
         "save_workspace_skill",
@@ -70,7 +73,8 @@ def register_coding_workspace_tools(runtime: Any, reg: ToolRegFn) -> None:
             },
             "required": ["query"],
         },
-        lambda args: runtime._search_unified_skills(
+        lambda args: search_unified_skills(
+            runtime, workspace=workspace,
             query=str(args["query"]),
             limit=int(args.get("limit") or 5),
         ),
@@ -87,11 +91,15 @@ def register_coding_workspace_tools(runtime: Any, reg: ToolRegFn) -> None:
         },
         lambda args: {
             "name": str(args["name"]),
-            "procedure_data": runtime._load_unified_skill(name=str(args["name"])),
+            "procedure_data": load_unified_skill(runtime, workspace=workspace, name=str(args["name"])),
         },
         read_only=True,
         source="jaeger-skills",
     )
+
+
+def register_coding_workspace_tools(runtime: Any, reg: ToolRegFn) -> None:
+    register_workspace_skills(runtime, reg, runtime.workspace)
     reg(
         "index_workspace",
         "Index a bounded directory tree into the FTS5 workspace file index (skips .git/node_modules/build dirs).",

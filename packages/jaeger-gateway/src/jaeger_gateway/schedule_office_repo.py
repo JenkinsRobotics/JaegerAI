@@ -14,6 +14,7 @@ from typing import Any, Mapping
 from jaeger_contracts.completion import normalize_completion
 from jaeger_orchestration import next_cron_time, validate_cron
 
+from . import routine_controls
 from .schedule_repo import insert_pending_job
 from .store_db import MAIN_CHAT_SESSION_ID, StoreDatabase, _normalize_missed_runs
 
@@ -187,6 +188,7 @@ class ScheduleOfficeRepository:
         completion: Mapping[str, Any] | None = None,
         missed_runs: Mapping[str, Any] | None = None,
         script: Mapping[str, Any] | None = None,
+        scheduled_workspace: str = "",
     ) -> dict[str, Any]:
         """Persist an immutable scheduled job proposal for explicit owner approval."""
         if not isinstance(prompt, str) or not 1 <= len(prompt.strip()) <= 16000:
@@ -215,6 +217,8 @@ class ScheduleOfficeRepository:
         ):
             raise ValueError("interval_s must be within 1 to 31536000 seconds")
         payload: dict[str, Any] = {"prompt": prompt.strip(), "due_at": due, "interval_s": interval_s}
+        if scheduled_workspace:
+            payload.update(scheduled_workspace=scheduled_workspace, scheduled_timezone=routine_controls.clock_name())
         if clean_cron is not None:
             payload["cron_expr"] = clean_cron
         if completion is not None:
@@ -224,6 +228,12 @@ class ScheduleOfficeRepository:
         if script is not None:
             payload["script"] = self.normalize_script_spec(script)
         return self._create_approval(session_id, "schedule-proposal", json.dumps(payload))
+
+    def list_routines(self, session_id: str) -> list[dict[str, Any]]:
+        return routine_controls.list_routines(self._db, session_id)
+
+    def manage_routine(self, session_id: str, job_id: str, action: str, changes: dict[str, Any]) -> dict[str, Any]:
+        return routine_controls.manage_routine(self._db, session_id, job_id, action, changes)
 
     def cancel_pending_job(self, job_id: str, session_id: str) -> dict[str, Any]:
         """Atomically cancel a PENDING one-shot job owned by ``session_id``."""
@@ -308,19 +318,7 @@ class ScheduleOfficeRepository:
                 if current is not None and current["status"] == "cancelled":
                     conn.rollback()
                     raise ValueError(f"series {series_id!r} is cancelled and cannot be changed")
-                conn.execute(
-                    """INSERT INTO series_controls(series_id, session_id, status, updated_at)
-                       VALUES (?, ?, ?, ?)
-                       ON CONFLICT(series_id, session_id)
-                       DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at""",
-                    (series_id, session_id, status, now),
-                )
-                if status == "cancelled":
-                    conn.execute(
-                        """UPDATE scheduled_jobs SET status = 'cancelled', completed_at = ?
-                           WHERE series_id = ? AND session_id = ? AND status = 'pending'""",
-                        (now, series_id, session_id),
-                    )
+                routine_controls.set_series_control_locked(conn, series_id, session_id, status, now)
                 conn.commit()
             except Exception:
                 conn.rollback()

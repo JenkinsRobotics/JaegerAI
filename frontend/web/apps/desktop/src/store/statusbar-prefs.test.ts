@@ -3,14 +3,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const LEGACY_VISIBLE_KEY = 'hermes.desktop.statusbarVisible'
 
-const loadStore = () => import('./statusbar-prefs')
-
-const SHELL_KEY = 'hermes.desktop.agentShell.v1'
+const loadStore = async () => {
+  const { $shellChoice } = await import('./shell-variant')
+  $shellChoice.set(false)
+  return import('./statusbar-prefs')
+}
 
 describe('statusbar whole-bar visibility', () => {
   beforeEach(() => {
     window.localStorage.clear()
-    window.localStorage.setItem(SHELL_KEY, 'false')
     vi.resetModules()
   })
 

@@ -2,6 +2,7 @@ import { useStore } from '@nanostores/react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 
+import { usesLocalWorkbench } from '@/lib/workbench-backend'
 import { capabilityScoped } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import type { HermesGateway, ProfileScope } from '@/hermes'
@@ -56,6 +57,22 @@ export interface ConnectorsTabProps {
   redesignLayout?: boolean
   /** The redesigned page entered a category See-All or an app's Tools page. */
   onSubviewChange?: (inSubview: boolean) => void
+}
+
+function ToolActivity({ counts }: { counts: Record<string, number> | null | undefined }) {
+  if (counts === undefined) return null
+  const rows = Object.entries(counts ?? {})
+  return <details className="shrink-0 px-4 text-xs text-(--ui-text-secondary)">
+    <summary className="cursor-pointer">Tool calls · 30 days · {counts === null ? 'Unavailable' :
+      rows.reduce((total, [, count]) => total + count, 0)}</summary>
+    {counts === null ? <p>Check the local Gateway and reopen Connections to retry.</p> :
+      rows.length ? <div className="max-h-40 overflow-auto py-2">
+        <p>Recorded attempts on completed and failed turns for this agent.</p>
+        {rows.map(([tool, count]) => <div className="flex justify-between gap-2 py-1" key={tool}>
+          <span className="break-all">{tool}</span><span>{count}</span>
+        </div>)}
+      </div> : <p>No tool calls recorded for this agent in the last 30 days.</p>}
+  </details>
 }
 
 export function ConnectorsTab({
@@ -230,6 +247,9 @@ export function ConnectorsTab({
         agentLayout ? 'agent-capability-list' : 'capabilities-page flex h-full min-h-0 flex-col gap-3 pt-5 pb-2'
       }
     >
+      {!agentLayout && usesLocalWorkbench(typeof profile === 'object' ? profile?.connectionId : undefined) && (
+        <ToolActivity counts={mcp.recordedCalls} />
+      )}
       {agentLayout ? (
         <>
           <AgentCapabilityBanner
