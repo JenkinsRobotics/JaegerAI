@@ -34,6 +34,31 @@ def free_port() -> int:
         return int(sock.getsockname()[1])
 
 
+def check_same_version_upgrade(work: Path, python: Path, install: list[str]) -> None:
+    """Simulate an older build of the same version only in our disposable venv."""
+    purelib = Path(subprocess.check_output(
+        [str(python), "-I", "-B", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
+        cwd=work, text=True, timeout=15,
+    ).strip()).resolve()
+    if not purelib.is_relative_to((work / "venv").resolve()):
+        raise RuntimeError("Refusing to change an interpreter outside this test's temporary venv.")
+    for name in ("jaeger_ai/cli.py", "jaeger_gateway/runtime.py", "jaeger_loop/turn.py"):
+        path = purelib / name
+        if not path.is_file() or not path.resolve().is_relative_to(purelib):
+            raise RuntimeError(f"Expected a disposable installed module at {name}")
+        path.write_text("# stale build with the same package version\n", encoding="utf-8")
+    subprocess.run(install, cwd=work, check=True, timeout=240)
+    checked = 0
+    for artifact in sorted((work / "wheelhouse").glob("*.whl")):
+        with ZipFile(artifact) as wheel:
+            for name in wheel.namelist():
+                if name.endswith(".py"):
+                    assert (purelib / name).read_bytes() == wheel.read(name), f"Stale Core module after reinstall: {name}"
+                    checked += 1
+    assert checked >= 3
+    print(f"Verified {checked} installed Python files after a same-version Core upgrade.")
+
+
 def check(bundle: Path, python: Path | None = None) -> None:
     marker = f"core-proof-{uuid.uuid4().hex}"
     tool_verified = threading.Event()
@@ -75,11 +100,10 @@ def check(bundle: Path, python: Path | None = None) -> None:
         if python is None:
             with ZipFile(bundle) as archive:
                 archive.extractall(work)
-            subprocess.run(
-                [sys.executable, "-B", str(work / "install-core.py"), "--venv", str(work / "venv")],
-                cwd=work, check=True,
-            )
+            install = [sys.executable, "-B", str(work / "install-core.py"), "--venv", str(work / "venv")]
+            subprocess.run(install, cwd=work, check=True, timeout=240)
             python = work / "venv" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+            check_same_version_upgrade(work, python, install)
         subprocess.run([str(python), "-I", "-B", "-c", """
 from importlib.util import find_spec
 assert find_spec('jaeger_ai.interfaces') is None, 'The backend wheel includes a frontend'

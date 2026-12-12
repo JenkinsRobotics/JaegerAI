@@ -162,3 +162,21 @@ def test_native_launcher_missing_bun_has_nonrecursive_recovery(tmp_path, monkeyp
     assert macos_app.launch("http://127.0.0.1:52777") == 1
     error = capsys.readouterr().err
     assert "https://bun.sh" in error and "./jaeger app" in error
+
+
+def test_portable_upgrade_refuses_an_existing_non_venv_python(tmp_path):
+    wheelhouse = tmp_path / "wheelhouse"
+    wheelhouse.mkdir()
+    (wheelhouse / "jaeger_ai-0.0.8-py3-none-any.whl").touch()
+    script = tmp_path / "install-core.py"
+    shutil.copyfile(ROOT / "scripts" / "install-core.py", script)
+    target = tmp_path / "other"
+    python = target / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+    python.parent.mkdir(parents=True)
+    python.write_bytes(b"unrelated interpreter")
+    result = subprocess.run(
+        [sys.executable, "-B", str(script), "--venv", str(target)],
+        cwd=tmp_path, capture_output=True, text=True, timeout=10, check=False,
+    )
+    assert result.returncode == 2 and "virtual environment" in result.stderr
+    assert python.read_bytes() == b"unrelated interpreter"

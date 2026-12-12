@@ -21,12 +21,24 @@ def main() -> None:
 
     target = args.venv.expanduser().resolve()
     python = target / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
-    if not python.is_file():
+    upgrading = python.is_file()
+    if upgrading and not (target / "pyvenv.cfg").is_file():
+        parser.error("Choose a virtual environment or a new directory for --venv.")
+    if not upgrading:
         venv.EnvBuilder(with_pip=True, symlinks=sys.platform != "win32").create(target)
     # Pass all bundled first-party wheels explicitly so pip does not fetch
     # same-named packages from an index. Third-party dependencies use pip.
-    subprocess.run([str(python), "-m", "pip", "install", *(str(p) for p in wheels)], check=True)
-    subprocess.run([str(python), "-m", "pip", "check"], check=True)
+    pip = [str(python), "-I", "-m", "pip"]
+    artifacts = [str(p) for p in wheels]
+    subprocess.run([*pip, "install", *artifacts], check=True)
+    if upgrading:
+        # A new source revision can keep the same versions. Refresh just the
+        # bundled wheels after dependency resolution, without fetching anything.
+        subprocess.run(
+            [*pip, "install", "--no-index", "--force-reinstall", "--no-deps", *artifacts],
+            check=True,
+        )
+    subprocess.run([*pip, "check"], check=True)
     invoke = "& " if sys.platform == "win32" else ""
     print(f'Run: {invoke}"{python}" -m jaeger_ai core')
 
