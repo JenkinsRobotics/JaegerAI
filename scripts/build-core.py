@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import re
 import shutil
@@ -14,7 +13,15 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 REPO = Path(__file__).resolve().parents[1]
-SOURCE_PATHS = ("pyproject.toml", "README.md", "LICENSE", "MANIFEST.in", "jaeger_ai", "packages")
+# Core contains Hermes-derived backend modules. Ship the notices alongside
+# the wheels without collecting any browser code, installed assets or caches.
+CORE_NOTICES = {
+    "LICENSE": "LICENSE",
+    "THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
+    "frontend/web/LICENSE": "licenses/Hermes-Agent-MIT.txt",
+    "frontend/web/apps/desktop/src/plugins/hermes-bots/LICENSE": "licenses/Hermes-Bots-MIT.txt",
+}
+SOURCE_PATHS = ("pyproject.toml", "README.md", "MANIFEST.in", "jaeger_ai", "packages", *CORE_NOTICES)
 PRIVATE_NAMES = {
     "credentials.json", "identity.json", "entity_identity.json", "owner_profile.json",
     "remote_hosts.json", "memory.md", "user.md", "secrets.env", "id_ed25519", "id_rsa",
@@ -50,6 +57,9 @@ def build(output: Path) -> Path:
         scratch = Path(temp)
         stage = scratch / "source"
         stage_tracked_sources(REPO, stage)
+        for path in CORE_NOTICES:
+            if not (stage / path).is_file() or not (stage / path).read_bytes().strip():
+                raise ValueError(f"Missing or empty tracked release notice: {path}")
         # The portable distribution includes the pure-Python Gateway modules,
         # not the native Kokoro/Whisper engines or the macOS application.
         projects = [stage]
@@ -79,6 +89,8 @@ def build(output: Path) -> Path:
         bundle = output / f"jaeger-core-{version[1]}.zip"
         with ZipFile(bundle, "w", compression=ZIP_DEFLATED, compresslevel=6) as archive:
             archive.write(REPO / "scripts/install-core.py", "install-core.py")
+            for path, name in CORE_NOTICES.items():
+                archive.write(stage / path, name)
             for wheel in artifacts:
                 archive.write(wheel, f"wheelhouse/{wheel.name}")
         return bundle

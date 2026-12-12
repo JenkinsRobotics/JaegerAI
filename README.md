@@ -2,7 +2,7 @@
 
 JaegerAI is a local-first agent with a browser workbench and a macOS menu bar app. Both open the same [WebUI](frontend/web/README.md). The Python Gateway owns conversations, models, tools and permissions. The browser client adapts the Hermes Agent desktop interface to Jaeger's Gateway.
 
-**Beta source checkout · 0.0.8** — Check [the source version](jaeger_ai/__init__.py) and your Git revision before installing. The beta numbering restarted after the 1.x line. A release ZIP, the default GitHub branch and this checkout can contain different clients.
+**0.0.8 beta source checkout** — The beta numbering restarted after the 1.x line. Check [the source version](jaeger_ai/__init__.py) and your Git revision before installing. For the Mac app or browser workbench, follow the source instructions below. The portable Core release ZIP contains the backend and its installer only. See the [migration notes](CHANGELOG.md) and [open release checks](docs/architecture/MAIN_READINESS.md).
 
 **Upgrading from Studio or Nexus?** Read the [Mac migration and rollback guide](docs/architecture/MAC_CHECKOUT_REVIEW.md#upgrade-and-rollback) before running the installer. This checkout retires those clients and the classic layout. The former Office, avatar and robot editing screens have no direct replacement here.
 
@@ -25,7 +25,7 @@ If you already have a Gateway running, confirm which checkout, profile and works
 
 ## Get a first reply
 
-A fresh desktop profile starts with **Jaeger** as its only agent. You can add specialists later from **Agents**. Removing the last specialist leaves Jaeger on its own after a restart. Reinstalling over an existing profile preserves the saved team and chats. To try first use separately, use a fresh Mac account or an isolated home, workspace and Gateway port.
+A fresh desktop profile starts with **Jaeger** as its only agent. Add specialists from **Agents**. This workbench supports creating specialists and choosing their models. Renaming or deleting a specialist through the desktop profile controls is unavailable in this beta. An existing profile keeps its saved team and chats. To try first use separately, use a fresh Mac account or an isolated home, workspace and Gateway port.
 
 1. Start Ollama with an installed chat model, such as `qwen3.5:9b` if available on your machine, or start an oMLX server with a chat model. Installing Jaeger alone does not supply model weights.
 2. Choose a model in chat. If **Choose a chat model** appears, use **Refresh** after starting the provider, then **Verify and use model**. This sends a short test prompt. After the reply, choose **Open chat**.
@@ -55,7 +55,7 @@ Choose **Custom** for periodic checks, a rolling hourly cap, optional journal li
 
 Normal installed Mac startup runs only the companion handler of the life loop. Integrations, board dispatch and embodiment stay off by default. Set `JAEGER_DISABLE_ALL_OPTIONAL_WORKERS=1` to disable this handler too. Chat, the clock and scenes still work.
 
-**Current limits** — Some inherited controls, including account sign-in, plugin changes and session loops, have no local Gateway action. Review the workspace and permission mode before giving the agent access to files or connected services. Full Access can allow actions without another prompt. See the [compatibility and troubleshooting guide](docs/architecture/MAC_CHECKOUT_REVIEW.md#troubleshooting) for more.
+**Current limits** — Account sign-in, plugin changes and session loops have no local Gateway action. Some inherited settings and status panels can show empty results where local data is unavailable. Review the workspace and permission mode before giving the agent access to files or connected services. Full Access can allow actions without another prompt. See the [compatibility and troubleshooting guide](docs/architecture/MAC_CHECKOUT_REVIEW.md#troubleshooting) for more.
 
 ## One owner per Jaeger
 
@@ -79,3 +79,5 @@ These checks cover source and builds. Verify the installed app, a real model rep
 ## License and attribution
 
 JaegerAI's own code is under [Apache 2.0](LICENSE). The adapted [Hermes Agent](https://github.com/NousResearch/hermes-agent) workbench and its [Bots plugin](frontend/web/apps/desktop/src/plugins/hermes-bots/LICENSE) retain Nous Research's [MIT license](frontend/web/LICENSE). Bundled assets and dependencies have their own terms. See [third-party notices](THIRD_PARTY_NOTICES.md) and the [asset review](docs/architecture/MAC_CHECKOUT_REVIEW.md#vendored-code-and-binary-assets).
+
+The portable Core ZIP includes `LICENSE`, `THIRD_PARTY_NOTICES.md` and the two Hermes MIT texts under `licenses/`. The installed browser build includes the Hermes and bundled font notices in `THIRD-PARTY-NOTICES.txt`.

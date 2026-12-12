@@ -3,6 +3,19 @@
 JaegerAI follows pragmatic semver — major.minor.patch — with the
 understanding that pre-1.0 minor bumps may carry breaking changes.
 
+## 0.0.8 beta · Mac workbench and Gateway · Unreleased
+
+Version numbering restarted after the 1.x line. Check the Git revision when comparing builds. This beta targets a source checkout on Apple Silicon. The portable Core ZIP runs the backend only.
+
+- **Migration.** The browser and macOS menu bar app now share a Hermes-derived workbench in `frontend/web`. This checkout retires Studio, Nexus, the old Mac shell and the classic layout. Live Office, avatar and robot editing screens have no direct replacements. Follow the [backup and rollback guide](docs/architecture/MAC_CHECKOUT_REVIEW.md#upgrade-and-rollback) before upgrading an existing profile.
+- **Chat and work.** The Gateway owns sessions, permissions and project access. Setup can verify a model before saving it. Owners can add specialists, choose worker models, inspect assignments and steer or stop running work. Local offline mode applies to newly submitted chat turns.
+- **Companion.** Wake Up starts the lifetime clock. Sleep pauses personal activity while work keeps its own controls. Journal capture and custom activity settings are optional.
+- **Limits.** Desktop profile rename and deletion, account sign-in, plugin changes and session loops remain unavailable locally. Check [release readiness](docs/architecture/MAIN_READINESS.md) and [model trials](dev/benchmark/workbench-qualification.md) before relying on unattended work.
+
+## Earlier development snapshots
+
+The entries below describe earlier builds and experiments. Their client names, package layouts and test results may no longer apply to this checkout.
+
 ## 1.0.8 — 2026-12-09 — Codex-Grade Unified React 19 UI, Apple iOS 26–28 Liquid Glass Multi-Device Shell, Droid OS Full Stack & Modular Architecture
 
 - **Codex-Grade Zero-Glitch UI, Unified React 19 SPA & Apple iOS 26–28 Multi-Device Support (`@jaeger/ui-*`, Studio, `macos-shell`, `apple-shell/`):** Eliminated nested `<iframe>` stitching across all 22 routes over normalized `ThreadStore`, replaced `dangerouslySetInnerHTML` with `useRef`-persisted incremental Patchmark + block memoization, added `requestAnimationFrame` leaf-only streaming, `useStickToBottom` scroll anchoring, non-blocking tabs mid-stream, `ErrorBoundary` coverage, two-layer Apple Liquid Glass chrome with `prefers-reduced-transparency`/`prefers-contrast`/`prefers-reduced-motion`/`200%` Dynamic Type, `viewport-fit=cover` + `safe-area-inset-*` + `visualViewport` keyboard docking, Container Queries, foldable iPhone Duo `viewport-segments` grids (14-profile Apple Playwright matrix + `816/816` Studio Playwright + WCAG 2.2 AA), native macOS `performWindowDragWithEvent_` edge-snap window tiling, upgraded `macos-shell`, and universal SwiftUI/`WKWebView` `apple-shell/`.
