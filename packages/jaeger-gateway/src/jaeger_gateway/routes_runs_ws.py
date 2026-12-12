@@ -492,15 +492,20 @@ def register_runs_ws_routes(
             return web.json_response({"ok": False, "error": "always must be a boolean"}, status=400)
         raw_decision = str(body.get("decision") or "deny").strip().lower()
         always = bool(body.get("always", False)) or raw_decision in ("allow_always", "always")
+        session_grant = (not always) and raw_decision in ("allow_session", "session")
         if approval_guard is not None:
             problem = approval_guard(existing, "allow_always" if always else raw_decision)
             if problem:
                 return web.json_response({"ok": False, "error": problem}, status=409)
-        note = str(body.get("note") or ("approved_always" if always else ""))
+        note = str(body.get("note") or ("approved_always" if always else ("approved_session" if session_grant else "")))
         row = store.resolve_approval(aid, decision=raw_decision, note=note, allow_schedule_approval=owner_local)
         if row is None:
             return web.json_response({"ok": False, "error": "approval not found or already resolved"}, status=404)
-        notify_dec = "allow_always" if (always and row.get("status") == "approved") else str(row.get("status") or raw_decision)
+        approved = row.get("status") == "approved"
+        notify_dec = (
+            "allow_always" if (always and approved)
+            else ("allow_session" if (session_grant and approved) else str(row.get("status") or raw_decision))
+        )
         if on_approval_resolved is not None:
             try:
                 on_approval_resolved(aid, notify_dec, str(row.get("session_id") or ""))

@@ -99,8 +99,12 @@ export class WorkbenchChat {
     if (!prompt) throw new Error('That request is no longer open. Reopen the chat to refresh it.')
     const choice = stringField(result.choice ?? result.decision)
     const selected = Array.isArray(result.selected_ids) ? result.selected_ids.filter(item => typeof item === 'string') : []
+    const approvalDecision = ['always', 'allow_always'].includes(choice ?? '') ? 'allow_always'
+      : ['session', 'allow_session'].includes(choice ?? '') ? 'allow_session'
+      : ['yes', 'once', 'allow', 'approve'].includes(choice ?? '') ? 'approve'
+      : 'deny'
     const payload = prompt.kind === 'approval'
-      ? { decision: ['yes', 'once', 'allow', 'approve'].includes(choice ?? '') ? 'approve' : 'deny', note: stringField(result.reason) }
+      ? { decision: approvalDecision, note: stringField(result.reason) }
       : { selected_ids: selected, freeform_text: stringField(result.freeform_text ?? result.answer ?? result.value) }
     const response = await this.gateway.request('request.respond', {
       prompt_id: prompt.prompt_id, session_id: prompt.session_id,
@@ -116,7 +120,20 @@ export class WorkbenchChat {
       this.showPrompt(event.payload.prompt)
       return
     }
-    if (event.event === 'request.cancel') this.prompts.delete(event.payload.prompt_id)
+    if (event.event === 'request.cancel') {
+      const prompt = this.prompts.get(event.payload.prompt_id)
+      this.prompts.delete(event.payload.prompt_id)
+      const cancelHandle = (event.session_id ? this.sessions.get(event.session_id) : undefined)
+        ?? (prompt ? this.sessions.get(prompt.session_id) : undefined)
+      if (cancelHandle) {
+        this.emit('request.cancel', {
+          id: `workbench:${event.payload.prompt_id}`,
+          method: prompt?.kind ?? 'approval',
+          reason: event.payload.reason ?? 'resolved'
+        }, cancelHandle)
+      }
+      return
+    }
     const handle = event.session_id ? this.sessions.get(event.session_id) : undefined
     if (!handle) return
     if (event.event === 'scheduled.result') {

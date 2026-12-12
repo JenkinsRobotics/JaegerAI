@@ -459,3 +459,44 @@ async def test_restricted_specialist_does_not_inherit_parent_full_access_closure
         assert not res.ok
         # Unconfined parent PTY tools must not leak into a confined specialist.
         assert child._tools.get_spec("pty_start") is None
+
+
+async def test_session_scoped_approval_grant_matches_bound_session_only(
+    tmp_path, monkeypatch
+):
+    from jaeger_tools.registry import bind_tool_session
+
+    async with gateway(tmp_path, monkeypatch) as (rt, client):
+        await set_mode(client, "ask_on_write")
+        sess_a = rt.store.create_session(title="Session A", workspace=str(rt.workspace))["session_id"]
+        sess_b = rt.store.create_session(title="Session B", workspace=str(rt.workspace))["session_id"]
+        gen_a = rt.hub.open_generation(sess_a)
+        gen_b = rt.hub.open_generation(sess_b)
+
+        def run_in(sid: str, gen: int, path: str, content: str):
+            def _do():
+                token = _ACTIVE_TURN_CONTEXT.set((sid, gen))
+                try:
+                    with bind_tool_session(sid):
+                        return rt.tools.execute("write_file", {"path": path, "content": content})
+                finally:
+                    _ACTIVE_TURN_CONTEXT.reset(token)
+
+            return asyncio.create_task(asyncio.to_thread(_do))
+
+        first = run_in(sess_a, gen_a, "a1.txt", "one")
+        row = await pending(client, first, "write_file")
+        assert row["session_id"] == sess_a
+        assert (await decide(client, row, "allow_session")).status == 200
+        assert (await first).ok
+
+        # Second write in the same session auto-approves via the session-scoped grant.
+        second = await run_in(sess_a, gen_a, "a2.txt", "two")
+        assert second.ok
+
+        # A write in a different session must NOT match sess_a's session-scoped grant.
+        other = run_in(sess_b, gen_b, "b1.txt", "three")
+        other_row = await pending(client, other, "write_file")
+        assert other_row["session_id"] == sess_b
+        assert (await decide(client, other_row, "deny")).status == 200
+        assert not (await other).ok

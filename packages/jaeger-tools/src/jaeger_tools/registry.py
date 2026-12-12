@@ -18,7 +18,7 @@ import signal
 import subprocess
 import sys
 import threading
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
@@ -42,6 +42,20 @@ from .process_feedback import failed_process
 
 ToolHandler = Callable[[Mapping[str, Any]], ToolResult]
 ApprovalHandler = Callable[[ActionProposal, PolicyVerdict], bool]
+_tool_session: ContextVar[str | None] = ContextVar("jaeger_builtin_tool_session", default=None)
+
+
+@contextmanager
+def bind_tool_session(session_id: str):
+    token = _tool_session.set(session_id)
+    try:
+        yield
+    finally:
+        _tool_session.reset(token)
+
+
+def current_tool_session() -> str | None:
+    return _tool_session.get()
 
 
 @dataclass
@@ -261,12 +275,13 @@ class ToolRegistry:
                 metadata={"decision": "deny"},
             )
         if self._policy is not None:
+            effective_session = session_id if session_id != "default" else (current_tool_session() or session_id)
             proposal = ActionProposal(
                 tool_name=spec.name,
                 arguments=args,
                 workspace=self._workspace,
                 actor=actor,
-                session_id=session_id,
+                session_id=effective_session,
                 tier=spec.tier,
                 autonomy_mode=self._autonomy_mode,
                 tool_source=spec.source,

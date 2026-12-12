@@ -625,16 +625,21 @@ class CanonicalRpcAuthority:
             if problem:
                 return {"ok": False, "prompt_id": params.prompt_id, "status": problem}
         always = (not is_schedule) and decision in ("allow_always", "always")
-        note = str(params.payload.get("note") or ("approved_always" if always else ""))
+        session_grant = (not is_schedule) and decision in ("allow_session", "session")
+        note = str(params.payload.get("note") or ("approved_always" if always else ("approved_session" if session_grant else "")))
         row = self._store.resolve_approval(
             params.prompt_id,
-            decision="approve" if always else decision,
+            decision="approve" if (always or session_grant) else decision,
             note=note,
             allow_schedule_approval=caller.is_owner_local,
         )
         if row is None:
             return {"ok": False, "prompt_id": params.prompt_id, "status": "not_found"}
-        notify_dec = "allow_always" if (always and row.get("status") == "approved") else str(row.get("status") or decision)
+        approved = row.get("status") == "approved"
+        notify_dec = (
+            "allow_always" if (always and approved)
+            else ("allow_session" if (session_grant and approved) else str(row.get("status") or decision))
+        )
         if self._on_approval_resolved is not None:
             self._on_approval_resolved(params.prompt_id, notify_dec, approval_sid)
         self._hub.publish(

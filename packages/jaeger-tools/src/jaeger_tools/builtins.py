@@ -33,21 +33,11 @@ from .editors import ApplyPatchEditor, SearchReplaceEditor, lint_guarded_edit
 from .file_changes import change_snapshot, file_change, write_text_file
 from .process_evidence import process_receipt
 from .process_feedback import failed_process
-from .registry import ToolRegistry, ToolSpec, run_tool_command, workspace_shell_env
+from .registry import ToolRegistry, ToolSpec, _tool_session, bind_tool_session, run_tool_command, workspace_shell_env
 from .repomap import build_repo_map
 from .web_search import web_search as run_web_search
 
 _WIN_DRIVE_PATH_RE = re.compile(r"^[A-Za-z]:[\\/]")
-_tool_session: ContextVar[str | None] = ContextVar("jaeger_builtin_tool_session", default=None)
-
-
-@contextmanager
-def bind_tool_session(session_id: str):
-    token = _tool_session.set(session_id)
-    try:
-        yield
-    finally:
-        _tool_session.reset(token)
 
 
 def _safe_resolve(

@@ -233,3 +233,40 @@ it('rejects unsupported transcript operations before any owner mutation and keep
   await chat.rpc('prompt.queue_replace', { session_id: 'chat', input_id: 'queued', text: 'revised' })
   expect(request).toHaveBeenCalledWith('prompt.queue_replace', { session_id: 'chat', input_id: 'queued', text: 'revised' })
 })
+
+it('forwards allow_session/allow_always approval choices and relays request.cancel to dismiss cards', async () => {
+  const { chat, emit, request } = workbench()
+  await chat.rpc('session.resume', { session_id: 'chat' })
+  emit.mockClear()
+
+  const prompt = {
+    prompt_id: 'apr-1', kind: 'approval' as const, session_id: 'chat', execution_generation: 2,
+    approval: { tool_name: 'write_file', summary: 'Write a.txt', arguments: { path: 'a.txt' }, risk_tier: 'write_local' }
+  }
+  chat.gateway['onEvent']({
+    event: 'request.open', session_id: 'chat', execution_generation: 2, authority_epoch: 1, seq: 2, timestamp_ms: 1,
+    payload: { prompt }
+  })
+  request.mockResolvedValueOnce({ ok: true } as never)
+  await chat.respond('apr-1', { choice: 'session' })
+  expect(request).toHaveBeenLastCalledWith('request.respond', expect.objectContaining({
+    prompt_id: 'apr-1', payload: expect.objectContaining({ decision: 'allow_session' })
+  }))
+
+  chat.gateway['onEvent']({
+    event: 'request.open', session_id: 'chat', execution_generation: 2, authority_epoch: 1, seq: 3, timestamp_ms: 2,
+    payload: { prompt: { ...prompt, prompt_id: 'apr-2' } }
+  })
+  emit.mockClear()
+  chat.gateway['onEvent']({
+    event: 'request.cancel', session_id: 'chat', execution_generation: 2, authority_epoch: 1, seq: 4, timestamp_ms: 3,
+    payload: { prompt_id: 'apr-2', reason: 'timeout' }
+  })
+  expect(emit).toHaveBeenCalledWith(expect.objectContaining({
+    params: expect.objectContaining({
+      type: 'request.cancel',
+      session_id: 'chat',
+      payload: { id: 'workbench:apr-2', method: 'approval', reason: 'timeout' }
+    })
+  }))
+})
