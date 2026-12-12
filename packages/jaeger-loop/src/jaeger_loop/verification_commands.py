@@ -18,6 +18,7 @@ _NO_TESTS = frozenset({
     "--list", "--listtests", "--list-tests", "--if-present", "--passwithnotests", "--showconfig",
 })
 _PYTHON = re.compile(r"python(?:3(?:\.\d+)?)?")
+_SAME_DIRECTORY = re.compile(r"^cd[ \t]+\./?[ \t]*&&[ \t]*")
 _SCRIPT = re.compile(r"(?:test(?:[._-].+)?|.+[._-](?:test|spec))\.(?:py|sh|[cm]?js)")
 
 
@@ -67,11 +68,15 @@ def direct_test_command(name: str, args: Mapping[str, Any], workspace: Path | No
 def test_command_key(
     name: str, args: Mapping[str, Any], workspace: Path | None,
 ) -> tuple[str, ...] | None:
-    """The shell reports one overall exit code. Never assign it to a command in a chain."""
+    """Identify one test in its actual working directory from a shell receipt."""
     cwd = str(args.get("cwd") or "").strip()
     if name not in _SHELL_TOOLS or not _project_cwd(cwd, workspace):
         return None
     command = str(args.get("command") or args.get("cmd") or "").strip()
+    # A literal 'cd . &&' cannot change the test directory or hide a failed
+    # test behind another command. Strip just this prefix, once, before
+    # rejecting all other shell chains, substitutions and redirects.
+    command = _SAME_DIRECTORY.sub("", command, count=1)
     if not command or any(char in command for char in "\n\r;&|<>()`$"):
         return None
     try:

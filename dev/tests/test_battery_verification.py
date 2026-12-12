@@ -94,3 +94,15 @@ def test_pipeline_checks_report_in_a_read_only_sandbox(tmp_path, average):
     (tmp_path / "report.json").write_text(json.dumps({"count": 4, "average": average}))
     result, reason = grade(tmp_path, task)
     assert result["artifact"] == (average == 90), reason
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Read-only Seatbelt verification")
+@pytest.mark.parametrize("suffix", [b"", b"\n", b"\n\n", b"\r\n"])
+def test_server_fetch_requires_exact_response_bytes(tmp_path, monkeypatch, suffix):
+    task = next(t for t in battery.TASKS if t.id == "background_server")
+    monkeypatch.setattr(battery, "_port_closed", lambda _: True)
+    body = task.seed["hello.txt"].encode()
+    (tmp_path / "hello.txt").write_bytes(body)
+    (tmp_path / "fetched.txt").write_bytes(body.rstrip(b"\n") + suffix)
+    dimensions, _ = grade(tmp_path, task)
+    assert dimensions["artifact"] == (suffix == b"\n")

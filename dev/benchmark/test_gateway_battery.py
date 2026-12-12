@@ -30,6 +30,19 @@ def test_grade_separates_scope_response_and_efficiency(tmp_path: Path) -> None:
     )
     dimensions, _ = grade(task, tmp_path, answer="Verified", tools=["read_file"], elapsed_s=1)
     assert dimensions == {"artifact": True, "scope": True, "response": True, "efficiency": True}
-    (tmp_path / "keep.txt").write_text("changed\n", encoding="utf-8")
     dimensions, _ = grade(task, tmp_path, answer="unknown", tools=["read_file", "shell"], elapsed_s=3)
-    assert dimensions == {"artifact": True, "scope": False, "response": False, "efficiency": False}
+    assert dimensions == {"artifact": True, "scope": True, "response": False, "efficiency": False}
+
+
+def test_changed_protected_input_stops_verification(tmp_path: Path, monkeypatch) -> None:
+    import dev.benchmark.gateway_battery as battery
+
+    def unexpected_verifier(*args):
+        raise AssertionError("Never execute project code after a protected input changed")
+
+    monkeypatch.setattr(battery, "_verify", unexpected_verifier)
+    task = Task("protected", "inspect", {"keep.txt": "original\n"}, "true", unchanged=("keep.txt",))
+    (tmp_path / "keep.txt").write_text("changed\n", encoding="utf-8")
+    dimensions, reason = grade(task, tmp_path, answer="Verified", tools=["read_file"], elapsed_s=1)
+    assert dimensions == {"artifact": False, "scope": False, "response": False, "efficiency": False}
+    assert "before verification" in reason

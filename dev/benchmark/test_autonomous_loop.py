@@ -1,87 +1,163 @@
-#!/usr/bin/env python3
-"""Batch-loop + single-session dispatch acceptance (no live model).
+"""Batch-worker acceptance through the Gateway, with scripted model responses.
 
-Exercises the worker GoalRunner the same way a 20- or 50-item
-``delegate_task(background=True)`` job does: the main session hands off,
-the worker loops until ``complete_task``, and the parent transcript
-never sees the per-item tool trace.
-
-    python dev/benchmark/test_autonomous_loop.py
-    python -m pytest dev/benchmark/test_autonomous_loop.py dev/tests/jaeger_ai/core/test_dispatch.py
+python -B dev/benchmark/test_autonomous_loop.py
+python -B -m pytest dev/benchmark/test_autonomous_loop.py
 """
 
 from __future__ import annotations
 
-from jaeger_ai.core.runtime.autonomous_runner import run_worker_goal
-from jaeger_ai.core.runtime.work_ledger import (
-    active_ledger,
-    complete_task,
-    reset,
-    work_ledger,
-)
+import json
+import os
+import tempfile
+from contextlib import contextmanager
+from pathlib import Path
+from unittest.mock import patch
+
+from jaeger_gateway.runtime import ModularGatewayRuntime
+from jaeger_models import CallableModel
+
+_CHECK = """import json
+from pathlib import Path
+
+ids = []
+for path in sorted(Path('.').glob('part-*.json')):
+    ids.extend(json.loads(path.read_text()))
+assert ids == list(range({total}))
+print('checked', len(ids))
+"""
 
 
-def _batch_turn(total: int, per_turn: int):
-    def _turn(client, text, *, session_key, allow_persona=True):
-        current = active_ledger()
-        if current is None:
-            work_ledger(
-                action="create", task_name="batch", total_items=total,
-                remaining_count=total,
+def _call(call_id, name, **args):
+    return {"id": call_id, "name": name, "arguments": args}
+
+
+@contextmanager
+def _gateway():
+    with tempfile.TemporaryDirectory() as root:
+        # Owner handoff routing requires the canonical project path, including on macOS.
+        home = Path(root).resolve()
+        project = home / "project"
+        project.mkdir()
+        env = {
+            "HOME": str(home),
+            "USERPROFILE": str(home),
+            "JAEGER_HOME": str(home),
+            "TMPDIR": str(home),
+            "PATH": os.environ["PATH"],
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "JAEGER_DISABLE_ALL_OPTIONAL_WORKERS": "1",
+            "JAEGER_DISABLE_INTEGRATIONS": "1",
+            "JAEGER_AUTONOMY_MODE": "full_access",
+            "JAEGER_AUTO_RECOVERY_CYCLES": "0",
+            "JAEGER_APPROVAL_TIMEOUT_S": "3",
+        }
+        with (
+            patch.dict(os.environ, env, clear=True),
+            patch.object(tempfile, "tempdir", str(home)),
+        ):
+            rt = ModularGatewayRuntime(state_dir=home / "state", workspace=project)
+            try:
+                yield rt
+            finally:
+                for agent in rt.subagents.list_agents(include_completed=False):
+                    rt.subagents.cancel(agent["agent_id"])
+                rt.close()
+
+
+def _run_batch(total: int, per_step: int):
+    summary = f"processed {total} items"
+    task = f"Process all {total} IDs in groups of {per_step}. Verify the batches before reporting."
+    dispatched = {}
+
+    def lead(messages, _options):
+        receipts = [m for m in messages if m["role"] == "tool"]
+        if not receipts:
+            launch = _call(
+                "dispatch", "delegate_task", role="worker", task=task, max_steps=20
             )
-            current = active_ledger()
-        done = list(current.completed_ids)
-        nxt = [str(i) for i in range(len(done), min(len(done) + per_turn, total))]
-        done.extend(nxt)
-        leftover = total - len(done)
-        work_ledger(
-            action="update",
-            completed_ids=done,
-            remaining_count=leftover,
-            in_progress_ids=[],
+            return {"content": "", "tool_calls": [launch]}
+        assert len(receipts) == 1 and receipts[0]["name"] == "delegate_task"
+        dispatched.update(json.loads(receipts[0]["content"]))
+        return {"content": "Assigned"}
+
+    def worker(messages, _options):
+        # Each real tool receipt advances the worker one batch. A successful
+        # final test triggers tool-free synthesis within the fifth loop step.
+        receipts = [m for m in messages if m["role"] == "tool"]
+        if receipts and receipts[-1]["name"] == "shell":
+            assert f"checked {total}" in receipts[-1]["content"]
+            return {"content": summary}
+        batch = len(receipts)
+        start = batch * per_step
+        assert start < total
+        ids = list(range(start, start + per_step))
+        calls = [
+            _call(
+                f"part-{batch}",
+                "write_file",
+                path=f"part-{batch}.json",
+                content=json.dumps(ids),
+            )
+        ]
+        if ids[-1] == total - 1:
+            calls.extend(
+                [
+                    _call(
+                        "check",
+                        "write_file",
+                        path="test_batch.py",
+                        content=_CHECK.format(total=total),
+                    ),
+                    _call("verify", "shell", command="python3 -B test_batch.py"),
+                ]
+            )
+        return {"content": "", "tool_calls": calls}
+
+    with _gateway() as rt:
+        rt.model = CallableModel("fixture/lead", lead)
+        rt._background_model = lambda **_: CallableModel("fixture/worker", worker)
+        sid = rt.store.create_session(workspace=str(rt.workspace))["session_id"]
+        _, turn = rt.coordinator.submit(sid, task, owner_schedule_proposal_allowed=True)
+        response = turn.result(timeout=10)
+        assert response["content"] == "Assigned", response
+        assert dispatched["status"] == "running"
+        aid = dispatched["agent_id"]
+        # await_result joins the worker future, including synchronous handoff delivery.
+        result = rt.subagents.await_result(aid, timeout=15)
+        assert result["status"] == "completed" and result["verdict"] == "complete", (
+            result
         )
-        if leftover == 0:
-            complete_task(
-                task_id=current.task_id,
-                summary=f"processed {total} items",
-                evidence=f"ids 0-{total - 1}",
-            )
-            return {"text": "done", "error": None,
-                    "tool_activity": ["  ▸ complete_task()"]}
-        return {"text": f"{len(done)}/{total}", "error": None,
-                "tool_activity": ["  ▸ work_ledger()"]}
-    return _turn
+        assert not result.get("delivery_failures")
+        assert result["steps"] == 5
+        assert result["content"] == summary
+        calls = result["tool_calls"]
+        assert [call["tool"] for call in calls] == ["write_file"] * 6 + ["shell"]
+        assert all(call["ok"] for call in calls)
+        parts = sorted(rt.workspace.glob("part-*.json"))
+        assert [json.loads(p.read_text()) for p in parts] == [
+            list(range(i, i + per_step)) for i in range(0, total, per_step)
+        ]
+
+        transcript = rt.store.list_messages(sid)
+        (handoff,) = [
+            m for m in transcript if m["metadata"].get("source") == "subagent_handoff"
+        ]
+        assert handoff["metadata"]["agent_id"] == aid
+        assert handoff["metadata"]["steps"] == 5
+        assert handoff["content"].endswith(summary)
+        assert "part-" not in json.dumps(transcript)
+        assert "write_file" not in json.dumps(transcript)
 
 
 def test_fifty_item_worker_loop():
-    reset()
-    out = run_worker_goal(
-        object(),
-        "process all 50 items. do not stop until done.",
-        turn_fn=_batch_turn(50, 10),
-        max_steps=20,
-    )
-    assert out["halt_reason"] == "complete_task"
-    assert out["steps"] == 5
-    assert out["summary"] == "processed 50 items"
-    reset()
+    _run_batch(50, 10)
 
 
 def test_twenty_item_dispatch_summary():
-    reset()
-    out = run_worker_goal(
-        object(),
-        "process all 20 items. do not stop until done.",
-        turn_fn=_batch_turn(20, 4),
-        max_steps=20,
-    )
-    assert out["halt_reason"] == "complete_task"
-    assert out["steps"] == 5
-    assert "20" in out["summary"]
-    reset()
+    _run_batch(20, 4)
 
 
 if __name__ == "__main__":
     test_fifty_item_worker_loop()
     test_twenty_item_dispatch_summary()
-    print("ok: 50-item loop and 20-item dispatch both completed via complete_task")
+    print("ok: 50-item and 20-item Gateway workers completed in five steps")

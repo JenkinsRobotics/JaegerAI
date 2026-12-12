@@ -71,7 +71,7 @@ run_backend() {
     packages/jaeger-vision/tests \
     packages/jaeger-evals/tests \
     packages/jaeger-protocols/tests \
-    dev/tests
+    dev/tests dev/benchmark
   run_voice_contracts
 }
 

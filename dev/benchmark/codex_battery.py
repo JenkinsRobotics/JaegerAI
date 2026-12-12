@@ -11,26 +11,33 @@ import argparse
 import json
 import statistics
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
-from gateway_battery import RESULTS, TASKS, Task, grade, prepare
+if __package__:
+    from .gateway_battery import RESULTS, TASKS, Task, grade, prepare
+else:
+    from gateway_battery import RESULTS, TASKS, Task, grade, prepare
 
 
 def run_one(codex: str, task: Task, *, repetition: int = 1, model: str = "") -> dict:
     workspace = prepare("codex-direct", task)
-    answer_file = workspace / ".codex-last-message.txt"
     command = [
         codex, "exec", "-C", str(workspace), "--sandbox", "workspace-write",
         "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "--json",
-        "--output-last-message", str(answer_file),
     ]
     if model:
         command.extend(("--model", model))
-    command.append(task.prompt)
     started = time.time()
     try:
-        completed = subprocess.run(command, capture_output=True, text=True, timeout=task.timeout)
+        # The CLI's transcript is benchmark evidence. Never place it in the
+        # project or exempt an agent-created file from the scope check.
+        with tempfile.TemporaryDirectory(prefix="jaeger-codex-result-") as folder:
+            answer_file = Path(folder) / "answer.txt"
+            command.extend(("--output-last-message", str(answer_file), task.prompt))
+            completed = subprocess.run(command, capture_output=True, text=True, timeout=task.timeout, check=False)
+            answer = answer_file.read_text(encoding="utf-8") if answer_file.is_file() and not answer_file.is_symlink() else ""
         error = completed.stderr.strip()[-1000:] if completed.returncode else ""
         events = []
         for line in completed.stdout.splitlines():
@@ -40,7 +47,6 @@ def run_one(codex: str, task: Task, *, repetition: int = 1, model: str = "") -> 
                 continue
             if isinstance(value, dict):
                 events.append(value)
-        answer = answer_file.read_text(encoding="utf-8") if answer_file.exists() else ""
         tool_items = [
             event.get("item", {}) for event in events
             if event.get("type") in ("item.started", "item.completed")
@@ -49,7 +55,12 @@ def run_one(codex: str, task: Task, *, repetition: int = 1, model: str = "") -> 
         # A started/completed pair is one call.  Item IDs are stable in Codex JSONL.
         native_calls = list({str(item.get("id")): item for item in tool_items}.values())
         tools = [str(item.get("type")) for item in native_calls]
-        terminal = any(event.get("type") == "turn.completed" for event in events)
+        terminal = (
+            completed.returncode == 0
+            and bool(answer.strip())
+            and any(event.get("type") == "turn.completed" for event in events)
+            and not any(event.get("type") in ("turn.failed", "error") for event in events)
+        )
     except Exception as exc:  # noqa: BLE001 - benchmark records crashes as outcomes
         answer, tools, native_calls, terminal, error = "", [], [], False, repr(exc)
     elapsed = round(time.time() - started, 1)

@@ -147,7 +147,7 @@ jobs:
             packages/jaeger-vision/tests \
             packages/jaeger-evals/tests \
             packages/jaeger-protocols/tests \
-            dev/tests
+            dev/tests dev/benchmark
       - name: Test optional voice module contracts without hardware
         run: JAEGER_VENV="$(dirname "$(dirname "$(command -v python)")")" bash scripts/verify.sh voice
       - uses: oven-sh/setup-bun@v2

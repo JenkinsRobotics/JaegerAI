@@ -119,3 +119,17 @@ def test_retired_origin_constants_are_skipped_even_without_a_trailing_slash(chec
     audit.write_text("const BASE = 'http://localhost:33418'")
     suite.write_text("# calls ui_ux_torture_swarm.mjs\nexit 39\n")
     assert invoke().returncode == 39
+
+
+def test_backend_and_ci_include_benchmark_self_tests(checks):
+    _, invoke = checks
+    result = invoke("backend")
+    assert result.returncode == 0, result.stderr
+    pytest_command = next(line for line in result.stdout.splitlines() if "dev/tests" in line)
+    assert "dev/benchmark" in pytest_command.split()
+    workflow = (VERIFY.parents[1] / ".github/workflows/ci.yml").read_text()
+    commands = workflow.replace("\\\n", "").splitlines()
+    assert any(
+        "-m pytest" in line and {"dev/tests", "dev/benchmark"} <= set(line.split())
+        for line in commands
+    )

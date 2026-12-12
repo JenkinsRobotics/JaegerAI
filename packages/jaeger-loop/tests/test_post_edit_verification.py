@@ -223,3 +223,28 @@ def test_masked_failure_in_a_real_shell_does_not_preempt_repair(tmp_path):
     assert out["content"] == "Checked the repaired version."
     assert (tmp_path / "app.py").read_text() == "version = 2"
     assert [entry["ok"] for entry in out["tool_calls"]] == [True] * 4
+
+
+@pytest.mark.parametrize("prefix", ["cd . && ", "cd ./&&", "cd\t.  &&\t"])
+def test_noop_cd_keeps_the_same_test_identity(tmp_path, prefix):
+    guard = edited(tmp_path)
+    test = "python3 -m unittest packages.billing.test_money -v"
+    guard.record_tool_result("shell", {"command": prefix + test}, ok=False, returncode=1)
+    guard.record_tool_result("shell", {"command": "python3 -m unittest other"}, ok=True, returncode=0)
+    assert guard.needs_verification
+    guard.record_tool_result("shell", {"command": test}, ok=True, returncode=0)
+    assert not guard.needs_verification
+    guard.record_tool_result("edit_file", {"path": "app.py"})
+    guard.record_tool_result("shell", {"command": prefix + test}, ok=True, returncode=0)
+    assert not guard.needs_verification
+
+
+@pytest.mark.parametrize("command", [
+    "cd .. && pytest", "cd ./other && pytest", "cd . || pytest", "cd . ; pytest",
+    "cd . && pytest || true", "cd . && pytest && echo ok", "cd . && pytest | head",
+    "cd . && echo pytest", "cd . && pytest --collect-only", "cd . &&\npytest",
+])
+def test_noop_cd_never_credits_other_chains(tmp_path, command):
+    guard = edited(tmp_path)
+    guard.record_tool_result("shell", {"command": command}, ok=True, returncode=0)
+    assert guard.needs_verification and not guard.force_synthesis_reason()
