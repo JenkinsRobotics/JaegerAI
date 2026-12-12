@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from jaeger_contracts import ToolResult
+from jaeger_tools.process_evidence import process_input_sha256
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +90,23 @@ def test_output_confirmed(argv: tuple[str, ...], result: ToolResult) -> bool:
     return True
 
 
+def shell_matches(args: Mapping[str, Any], workspace: Path | None, result: ToolResult) -> bool:
+    """Do not credit a different approved command or working directory to this request."""
+    if result.tool_name != "shell":
+        return False
+    if "process_input_sha256" not in (result.metadata or {}):
+        # External shell tools may only report the runner result.
+        return True
+    if not workspace:
+        return False
+    try:
+        cwd = workspace / Path(str(args.get("cwd") or ".")).expanduser()
+        command = str(args.get("command") or args.get("cmd") or "")
+        return result.metadata["process_input_sha256"] == process_input_sha256(cwd, command)
+    except (ValueError, RuntimeError, OSError):
+        return False
+
+
 def _project_cwd(raw: str, workspace: Path | None) -> bool:
     if raw in {"", ".", "./"}:
         return True
@@ -96,7 +114,7 @@ def _project_cwd(raw: str, workspace: Path | None) -> bool:
         return False
     try:
         root = Path(workspace).resolve()
-        directory = (root / raw).resolve()
+        directory = (root / Path(raw).expanduser()).resolve()
         return directory.is_relative_to(root) and directory.is_dir()
     except (OSError, RuntimeError, ValueError) as exc:
         logger.debug("Cannot attribute check to project (%s)", type(exc).__name__)
@@ -152,7 +170,7 @@ def test_command_key(
         argv = shlex.split(command)
         if not _test_runner(argv):
             return None
-        return (str((workspace / cwd).resolve()) if workspace else ".", *argv)
+        return (str((workspace / Path(cwd).expanduser()).resolve()) if workspace else ".", *argv)
     except (OSError, RuntimeError, ValueError):
         logger.debug("Cannot attribute a malformed test command")
         return None

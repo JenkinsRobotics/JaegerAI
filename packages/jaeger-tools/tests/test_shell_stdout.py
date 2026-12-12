@@ -39,7 +39,7 @@ def shell(tmp_path, request):
         b"\xff\xf0\x9f\x8c\x99\x00\r\n",
     ],
 )
-def test_success_receipt_precedes_decoding_and_trimming(shell, data):
+def test_success_receipt_precedes_decoding_and_trimming(shell, data, tmp_path):
     octets = "".join(f"\\{byte:03o}" for byte in data)
     result = shell(f"printf '{octets}'")
     assert result.ok, result.error
@@ -53,6 +53,10 @@ def test_success_receipt_precedes_decoding_and_trimming(shell, data):
     assert result.metadata == {
         "returncode": 0,
         "unsandboxed": False,
+        "process_input_sha256": hashlib.sha256(
+            f"{tmp_path.resolve()}\0printf '{octets}'".encode()
+        ).hexdigest(),
+        "python_assertions_enabled": False,
         "stdout_size": len(data),
         "stdout_sha256": hashlib.sha256(data).hexdigest(),
     }
@@ -97,7 +101,7 @@ def test_workspace_timeout_has_no_partial_receipt_and_keeps_text_api(tmp_path):
             receipt=receipt,
         )
     assert not receipt
-    # execute_code uses this interface without requesting a shell receipt.
+    # Callers may still request the text interface without a receipt.
     proc = run_workspace_command(
         ["/bin/sh", "-c", "printf 'out\\r\\n'; printf 'err\\r' >&2"],
         cwd=tmp_path,

@@ -16,13 +16,13 @@ import json
 import os
 import platform
 import re
-import subprocess
 import sys
 import urllib.error
 import urllib.request
 from collections.abc import Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -31,8 +31,9 @@ from jaeger_contracts import AutonomyMode, SandboxProfile, ToolResult
 from .arg_coercion import extract_tool_call
 from .editors import ApplyPatchEditor, SearchReplaceEditor, lint_guarded_edit
 from .file_changes import change_snapshot, file_change, write_text_file
+from .process_evidence import process_receipt
 from .process_feedback import failed_process
-from .registry import ToolRegistry, ToolSpec, run_workspace_command, workspace_shell_env
+from .registry import ToolRegistry, ToolSpec, run_tool_command, workspace_shell_env
 from .repomap import build_repo_map
 from .web_search import web_search as run_web_search
 
@@ -476,9 +477,13 @@ def register_builtin_tools(
         else:
             py_bin = sys.executable or ("/usr/bin/python3" if Path("/usr/bin/python3").is_file() else "python3")
         argv = [py_bin, "-B", "-c", code]
+        original = tuple(argv)
+        backend = ""
         if sb is not None:
             profile = SandboxProfile(workspace=ws, allow_network=False)
-            argv = list(sb.prepare(argv, profile).argv)
+            spec = sb.prepare(argv, profile)
+            argv = list(spec.argv)
+            backend = getattr(spec, "backend", "")
         # Strip inherited PYTHONHOME / __PYVENV_LAUNCHER__ (e.g. from macOS .app launcher)
         # so system or project Python binaries never crash at startup with an init_fs_encoding mismatch.
         env = {
@@ -490,29 +495,27 @@ def register_builtin_tools(
             env = workspace_shell_env(ws)
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         ws.mkdir(parents=True, exist_ok=True)
-        if restricted:
-            proc = run_workspace_command(argv, cwd=ws, timeout=timeout_s, env=env)
-        else:
-            proc = subprocess.run(
-                argv,
-                cwd=str(ws),
-                capture_output=True,
-                text=True,
-                timeout=timeout_s,
-                env=env,
-            )
+        receipt = process_receipt(original, argv, ws, env, backend)
+        proc = run_tool_command(
+            "execute_code", argv, cwd=ws, timeout=timeout_s, env=env, restricted=restricted, receipt=receipt,
+        )
+        if isinstance(proc, ToolResult):
+            return proc
         stderr_lines = [
             ln for ln in (proc.stderr or "").splitlines()
             if "DARWIN_USER_TEMP_DIR" not in ln
         ]
         stderr_clean = "\n".join(stderr_lines).strip()
         if proc.returncode:
-            return failed_process("execute_code", proc.returncode, proc.stdout or "", stderr_clean)
+            failure = failed_process("execute_code", proc.returncode, proc.stdout or "", stderr_clean)
+            return replace(failure, metadata={**failure.metadata, **receipt})
+        output = (proc.stdout or "").strip()
         return ToolResult(
             "execute_code",
             True,
-            output=(proc.stdout or "").strip()[:16_000],
-            metadata={"returncode": proc.returncode, "stderr": stderr_clean[:16_000]},
+            output=output[:16_000],
+            truncated=len(output) > 16_000 or len(stderr_clean) > 16_000,
+            metadata={"returncode": proc.returncode, "stderr": stderr_clean[:16_000], **receipt},
         )
 
     if include_process_tools:

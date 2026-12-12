@@ -11,10 +11,12 @@ from typing import Any
 
 from jaeger_contracts import ToolResult
 
+from .inline_checks import inline_check
 from .task_evidence import TaskEvidence
 from .verification_commands import (
     missing_pytest,
     python_suite_file,
+    shell_matches,
     test_command_key,
     test_output_confirmed,
     unittest_ran,
@@ -77,6 +79,7 @@ class PostEditVerificationGuard:
         self.mutated_files: list[str] = []
         self.needs_verification: bool = False
         self.last_test_failure: int | None = None
+        self.inline_run: str | None = None
         self._failed_checks: dict[tuple[str, ...], int | None] = {}
         self._unstarted_python: set[tuple[str, ...]] = set()
         self._unstarted_pytest: set[tuple[str, ...]] = set()
@@ -105,6 +108,18 @@ class PostEditVerificationGuard:
                 return
             key = test_command_key(name, args, self._workspace)
             status = returncode if type(returncode) is int else None
+            self.inline_run = None
+            if key and self._workspace and shell_receipt and not shell_matches(args, self._workspace, shell_receipt):
+                key = None
+            if not key and (check := inline_check(name, args, self._workspace, self.mutated_files, shell_receipt)):
+                if ok and status == 0 and check.passed:
+                    self._failed_checks.pop(check.key, None)
+                    self.inline_run = check.label
+                elif status:
+                    self._failed_checks[check.key] = status
+                self.last_test_failure = next(reversed(self._failed_checks.values()), None)
+                self.needs_verification = not self.inline_run or self.has_unresolved_check
+                return
             if key:
                 directory, runner, *parameters = key
                 if ok and status == 0 and shell_receipt and not test_output_confirmed(key[1:], shell_receipt):
@@ -143,12 +158,14 @@ class PostEditVerificationGuard:
         raw_path = str(args.get("path") or args.get("file_path") or args.get("target") or "").strip()
         if name == "apply_patch" and not raw_path:
             # Multi-file patch always qualifies as a code edit
+            self.inline_run = None
             self.needs_verification = True
             if "<patch>" not in self.mutated_files:
                 self.mutated_files.append("<patch>")
             return
         lower = raw_path.lower()
         if any(lower.endswith(ext) for ext in _CODE_EXTENSIONS):
+            self.inline_run = None
             self.needs_verification = True
             if raw_path not in self.mutated_files:
                 self.mutated_files.append(raw_path)
@@ -212,6 +229,7 @@ class TaskConvergenceController:
             r"\b(?:one at a time|individually|separately|one by one|separate commands)\b", prompt, re.IGNORECASE,
         ))
         self._check_plan_given = False
+        self._inline_hint_given = False
         self._print_probes = 0
         self._data_input = bool(re.search(r"\.(?:csv|tsv|jsonl?|ndjson|xlsx?|ya?ml)\b", prompt, re.IGNORECASE))
         self.evidence = TaskEvidence(prompt, self._workspace)
@@ -238,6 +256,12 @@ class TaskConvergenceController:
     @property
     def needs_verification(self) -> bool:
         return self._verify_guard.needs_verification
+
+    @property
+    def inline_run(self) -> str | None:
+        if self.needs_verification or self.evidence.command:
+            return None
+        return self._verify_guard.inline_run
 
     def missing_test_result(self, answer: str) -> bool:
         """A passing requested command cannot clear another target's failure."""
@@ -284,6 +308,18 @@ class TaskConvergenceController:
         # Consecutive prints of individual sample values do not establish a test result.
         # A change, new inspection, failed command or real test ends this streak.
         command = str((arguments or {}).get("command") or (arguments or {}).get("cmd") or "")
+        if (
+            group_checks and ok and not self._inline_hint_given and not self._verify_guard.has_unresolved_check
+            and (name == "execute_code" or (name == "shell" and _PRINT_PROBE.match(command)))
+            and "assert " in (command or str((arguments or {}).get("code") or ""))
+        ):
+            self._inline_hint_given = True
+            return (
+                "This inline run exited successfully, but I couldn't confirm its assertions against the edit. "
+                "Avoid repeating it. Run an existing test directly if permitted. For a single Python file, "
+                "import the edited module, assert a function result against an expected value and end with "
+                "print('OK') as the only output. Otherwise report what remains unverified."
+            )
         if group_checks and ok and name == "shell" and _PRINT_PROBE.match(command):
             self._print_probes += 1
             if self._print_probes == 3:
@@ -431,6 +467,11 @@ class TaskConvergenceController:
             and not self.missing_artifacts(workspace)
             and not (self.evidence.command and self.evidence.assessment().get("error"))
         ):
+            if self.inline_run:
+                return (
+                    "inline assertions passed on the edited module. Describe only the cases checked "
+                    "and any remaining gaps. Do not claim a full suite ran"
+                )
             return (
                 "a successful targeted test command followed the last code edit. "
                 "Report the specific check that passed and any remaining gaps"

@@ -21,7 +21,7 @@ from jaeger_tools.workspace_receipts import check_file
 from .exact_download import ExactDownload
 from .field_answer import FieldAnswer
 from .request_scope import after_scope
-from .verification_commands import direct_test_command, test_output_confirmed
+from .verification_commands import direct_test_command, shell_matches, test_output_confirmed
 
 logger = logging.getLogger(__name__)
 
@@ -74,13 +74,14 @@ _REPRODUCE = re.compile(
     r"\b(?:reproduce|confirm|observe|capture|see)\s+(?:the\s+)?(?:failure|error|failing run)\b", re.IGNORECASE,
 )
 _REPAIR = re.compile(r"\b(?:fix|repair|make (?:the )?tests? pass)\b", re.IGNORECASE)
-# A simple, explicit test command in a repair request. Refuse compound lines,
+# A simple, explicit test command in a work request. Refuse compound lines,
 # substitutions and arbitrary shell syntax. The model must still propose the call.
 _CHECK = re.compile(
     _START + r"(?:run|execute)\s+[\x60'\"]?"
     r"((?:(?:python3? -m (?:unittest|pytest)|pytest|go test|cargo test|node --test|(?:pnpm|npm|yarn) test))"
-    r"(?: +(?!(?:and|then|to|before)\b)[\w./:=+-]*[\w/+-]){0,16})"
-    r"[\x60'\"]?(?=$|\.(?:\s|$)|\s+(?:and|then|to|before)\b)", re.IGNORECASE,
+    r"(?: +(?!(?:and|then|to|before|after)\b)[\w./:=+-]*[\w/+-]){0,16})"
+    r"[\x60'\"]?(?=$|[.,!?](?:\s|$)|;\s+(?:then|report|tell|summarize)\b|\s+(?:and|then|to|before|after)\b)",
+    re.IGNORECASE,
 )
 _ORDER = re.compile(
     _START + r"(?:first[, ]+)?(?:run|execute|reproduce (?:the )?(?:failure|error) (?:with|using))\s+"
@@ -201,7 +202,10 @@ class TaskEvidence:
                 self.requires_failure = bool(_REPRODUCE.search(request[match.start():match.end() + 100]))
                 if re.search(r"\b(?:unchanged|do not (?:modify|change|edit)|fix only)\b", request, re.IGNORECASE):
                     self.original_script = _receipt(self.root, script)
-        elif _REPAIR.search(request) and (check := _CHECK.search(request)):
+        elif (
+            (check := _CHECK.search(instruction))
+            and (_REPAIR.search(request) or (not _CONDITIONAL.search(request) and (self.names or check.start() == 0)))
+        ):
             self.command = check[1]
 
     def drop_answer_constraint(self) -> None:
@@ -311,7 +315,7 @@ class TaskEvidence:
         return bool(self.script and not self.runs)
 
     def _matches(self, name: str, args: Mapping[str, Any]) -> bool:
-        cwd = str(args.get("cwd") or "").strip()
+        cwd = str(args.get("cwd") or "")
         if name != "shell" or cwd not in ("", ".", "./", str(self.root), f"{self.root}/"):
             return False
         raw = str(args.get("command") or args.get("cmd") or "").strip()
@@ -384,7 +388,7 @@ class TaskEvidence:
                 self.download.observe(mode, result, receipt)
         if direct_run:
             code = (result.metadata or {}).get("returncode")
-            if type(code) is not int:
+            if type(code) is not int or not shell_matches(arguments, self.root, result):
                 self.rejected += 1
                 self.needs_rerun = True
             else:
@@ -397,7 +401,10 @@ class TaskEvidence:
             self.command and result.ok and not reading and not unchanged_write(tool_name, result)
             # A separate direct test neither satisfies nor invalidates a
             # named suite. Preserve the stricter custom script run order.
-            and not (not self.script and tool_name == "shell" and direct_test_command(tool_name, arguments, self.root))
+            and not (
+                not self.script and tool_name == "shell" and direct_test_command(tool_name, arguments, self.root)
+                and shell_matches(arguments, self.root, result)
+            )
         ):
             self.needs_rerun = True
         return result

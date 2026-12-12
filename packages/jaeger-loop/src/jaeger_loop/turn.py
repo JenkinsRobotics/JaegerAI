@@ -100,6 +100,9 @@ class _TurnState:
         loop, ctx = self.loop, self.ctx
         evidence = self.convergence.evidence
         outcome = evidence.assessment()
+        if label := self.convergence.inline_run:
+            proof = outcome.setdefault("verification", {"artifacts": [], "runs": [], "issues": []})
+            proof["runs"] = [*proof["runs"], {"command": label, "exit_code": 0}]
         if not outcome.get("error"):
             issue = ""
             if loop._verify_after_edit and self.convergence.missing_test_result(content):
@@ -246,7 +249,7 @@ class _TurnState:
                     and isinstance(res.metadata, Mapping) and res.metadata.get("write_verified") is True
                 ),
                 returncode=res.metadata.get("returncode") if isinstance(res.metadata, Mapping) else None,
-                shell_receipt=res if t_name == res.tool_name == "shell" else None,
+                shell_receipt=res if t_name == res.tool_name and t_name in {"shell", "execute_code"} else None,
                 missing_python=(
                     t_name == res.tool_name == "shell" and not res.ok and not res.truncated
                     and isinstance(res.metadata, Mapping) and res.metadata.get("process_diagnostic") is True

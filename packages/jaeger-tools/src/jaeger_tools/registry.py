@@ -21,7 +21,7 @@ import threading
 from contextlib import suppress
 from contextvars import ContextVar
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
@@ -37,6 +37,7 @@ from jaeger_contracts import (
 )
 
 from .arg_coercion import coerce_args
+from .process_evidence import process_receipt
 from .process_feedback import failed_process
 
 ToolHandler = Callable[[Mapping[str, Any]], ToolResult]
@@ -83,9 +84,12 @@ def workspace_shell_env(workspace: Path) -> dict[str, str]:
 def _command_text(
     process: subprocess.CompletedProcess[bytes], receipt: dict[str, Any] | None,
 ) -> subprocess.CompletedProcess[str]:
-    """Fingerprint only successful stdout before applying subprocess text-mode conversions."""
-    if receipt is not None and process.returncode == 0 and process.stdout:
-        receipt.update(stdout_sha256=hashlib.sha256(process.stdout).hexdigest(), stdout_size=len(process.stdout))
+    """Measure successful streams before decoding, filtering, clipping or trimming."""
+    if receipt is not None and process.returncode == 0:
+        if process.stdout:
+            receipt.update(stdout_sha256=hashlib.sha256(process.stdout).hexdigest(), stdout_size=len(process.stdout))
+        if process.stderr:
+            receipt["stderr_size"] = len(process.stderr)
 
     def decode(stream: bytes) -> str:
         return stream.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
@@ -109,6 +113,23 @@ def run_workspace_command(
             with suppress(ProcessLookupError):
                 os.killpg(proc.pid, signal.SIGKILL)
         return _command_text(subprocess.CompletedProcess(argv, proc.returncode, stdout, stderr), receipt)
+
+
+def run_tool_command(
+    name: str, argv: Sequence[str], *, cwd: Path, timeout: float, env: Mapping[str, str],
+    restricted: bool, receipt: dict[str, Any],
+) -> subprocess.CompletedProcess[str] | ToolResult:
+    """Collect raw stdout evidence before rendering the display text for either process tool."""
+    try:
+        if restricted:
+            return run_workspace_command(argv, cwd=cwd, timeout=timeout, env=env, receipt=receipt)
+        process = subprocess.run(
+            argv, cwd=str(cwd), capture_output=True, check=False, timeout=timeout, env=env,
+        )
+        return _command_text(process, receipt)
+    except subprocess.TimeoutExpired:
+        # TimeoutExpired's message contains the full argv, including code and sandbox paths.
+        return ToolResult(name, False, error=f"Process timed out after {timeout:g} seconds.", metadata=receipt)
 
 
 class ToolRegistry:
@@ -326,10 +347,13 @@ class ToolRegistry:
                 argv: list[str] = [ps, "-NoProfile", "-Command", cmd] if ps else ["cmd", "/c", cmd]
             else:
                 argv = ["/bin/sh", "-c", cmd]
+            original = tuple(argv)
+            backend = ""
             if self._sandbox is not None and not unsandboxed:
                 profile = SandboxProfile(workspace=self._workspace if restricted else run_cwd, allow_network=allow_network)
                 spec = self._sandbox.prepare(argv, profile)
                 argv = list(spec.argv)
+                backend = getattr(spec, "backend", "")
             # Strip inherited PYTHONHOME / __PYVENV_LAUNCHER__ (e.g. from macOS .app launcher)
             # so `python3` commands inside shell never crash on a mismatched Python runtime.
             env = {
@@ -347,25 +371,17 @@ class ToolRegistry:
                     effective_timeout = max(1.0, min(float(raw_timeout), 300.0))
                 except (TypeError, ValueError):
                     effective_timeout = timeout_s
-            receipt: dict[str, Any] = {}
-            if restricted:
-                proc = run_workspace_command(argv, cwd=run_cwd, timeout=effective_timeout, env=env, receipt=receipt)
-            else:
-                proc = _command_text(
-                    subprocess.run(
-                        argv,
-                        cwd=str(run_cwd),
-                        capture_output=True,
-                        check=False,
-                        timeout=effective_timeout,
-                        env=env,
-                    ),
-                    receipt,
-                )
+            receipt = process_receipt(original, argv, run_cwd, env, backend)
+            proc = run_tool_command(
+                "shell", argv, cwd=run_cwd, timeout=effective_timeout, env=env, restricted=restricted, receipt=receipt,
+            )
+            if isinstance(proc, ToolResult):
+                return proc
             if proc.returncode:
-                return failed_process(
+                failure = failed_process(
                     "shell", proc.returncode, proc.stdout or "", proc.stderr or "", unsandboxed=unsandboxed,
                 )
+                return replace(failure, metadata={**failure.metadata, **receipt})
             out = (proc.stdout or "") + (("\n" + proc.stderr) if proc.stderr else "")
             return ToolResult(
                 tool_name="shell",
