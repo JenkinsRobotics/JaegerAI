@@ -264,7 +264,7 @@ class TaskEvidence:
         path = Path(raw)
         if path.is_absolute() and path.is_relative_to(self.root):
             path = path.relative_to(self.root)
-        return raw, str(path)
+        return raw, path.as_posix()
 
     def record_visible_read(self, args: Mapping[str, Any], result: ToolResult, visible: str) -> None:
         if self.answer and self._read_path(args)[1] == self.answer.path:
@@ -348,12 +348,13 @@ class TaskEvidence:
             return None
         if path.is_absolute() and path.is_relative_to(self.root):
             path = path.relative_to(self.root)
-        if str(path) not in targets:
+        rel = path.as_posix()
+        if rel not in targets:
             return (
                 f"Wrong destination for {path.name}. File tools already start in the project. "
                 f"Use exactly this relative path: {', '.join(targets)}."
             )
-        if str(path) in self._blocked_edits or _linked(self.root, str(path)):
+        if rel in self._blocked_edits or _linked(self.root, rel):
             return "The requested file path contains a symbolic link. Stop and ask for a safe destination."
         return None
 

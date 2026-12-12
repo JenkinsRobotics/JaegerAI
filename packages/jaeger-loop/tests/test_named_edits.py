@@ -59,7 +59,7 @@ def test_retry_can_edit_the_original_plus_tests_and_a_requested_output(tmp_path)
     assert "source.py" in calls[2]["messages"][-1]["content"]
     receipts = {row["path"]: row["sha256"] for row in result["verification"]["artifacts"]}
     assert set(receipts) == {"source.py", "report.json"}
-    assert receipts["source.py"] == hashlib.sha256(updated.encode()).hexdigest()
+    assert receipts["source.py"] == hashlib.sha256(original.read_bytes()).hexdigest()
 
 
 def test_shell_can_create_a_copy_but_cannot_prove_the_named_edit(tmp_path):

@@ -36,7 +36,12 @@ def test_nonzero_command_reports_both_streams_to_provider(tmp_path, registry, na
     script = "print('suite 17 started')\nassert 5 == 6, 'expected 6 but got 5'"
     (tmp_path / "check.py").write_text(script)
     if name == "shell":
-        args = {"command": f"{shlex.quote(sys.executable)} -B check.py"}
+        cmd = (
+            f'& "{sys.executable}" -B check.py'
+            if sys.platform == "win32"
+            else f"{shlex.quote(sys.executable)} -B check.py"
+        )
+        args = {"command": cmd}
     elif name == "execute_code":
         args = {"code": script}
     else:

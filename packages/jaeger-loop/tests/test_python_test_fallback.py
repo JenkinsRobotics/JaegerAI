@@ -3,6 +3,7 @@
 import shlex
 import sys
 
+import sys
 import pytest
 from jaeger_contracts import ToolResult
 from jaeger_loop import AgentLoop
@@ -36,7 +37,8 @@ def run(
     )
     (tmp_path / "invoice.py").write_text("rate = 0")
     (tmp_path / "other").mkdir()
-    (tmp_path / " . ").mkdir()
+    if sys.platform != "win32":
+        (tmp_path / " . ").mkdir()
     (tmp_path / "other" / "test_invoice.py").write_text("unrelated")
     jobs = [*prefix, (initial, diagnostic, code, marked), (retry, report, 0, False)]
     results = iter(jobs)
@@ -156,7 +158,13 @@ def test_same_file_fallback(tmp_path, kwargs):
         {"initial": PYTEST + " -k due"},
         {"initial": PYTEST + " test_totals.py"},
         {"cwd": "other"},
-        {"cwd": " . "},
+        pytest.param(
+            {"cwd": " . "},
+            marks=pytest.mark.skipif(
+                sys.platform == "win32",
+                reason="Windows strips trailing spaces/dots from directory names",
+            ),
+        ),
         {"prompt": "Fix invoice.py. Run python3 -m pytest test_invoice.py -v."},
         {"prompt": "Edit invoice.py and use pytest to check it."},
         {"prefix": [(PYTEST, "[stdout]\nAssertionError", 1, True)]},

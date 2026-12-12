@@ -56,6 +56,8 @@ def run(tmp_path, monkeypatch):
     for key in list(os.environ):
         if key.startswith(("BASH_FUNC_", "DYLD_")):
             monkeypatch.delenv(key, raising=False)
+    if sys.platform != "win32":
+        monkeypatch.setenv("PATH", f"{os.path.dirname(sys.executable)}:/usr/bin:/bin")
     tools = ToolRegistry(workspace=tmp_path, policy=PolicyEngine(), sandbox=UnconfinedSandbox())
     register_builtin_tools(tools, workspace=tmp_path, include_macos=False, include_process_tools=True)
     tools.register_shell_tool()

@@ -2,6 +2,7 @@
 
 import sys
 
+import sys
 import pytest
 from jaeger_authority import PolicyEngine, UnconfinedSandbox
 from jaeger_contracts import ToolResult
@@ -192,6 +193,7 @@ def test_explicit_custom_check_receipt_supersedes_generic_reminder(tmp_path):
     assert guard.maybe_finish_nudge() is None
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell syntax")
 @pytest.mark.parametrize("suffix", ["", " 2>&1"])
 def test_masked_failure_in_a_real_shell_does_not_preempt_repair(tmp_path, suffix):
     (tmp_path / "test_app.py").write_text(
