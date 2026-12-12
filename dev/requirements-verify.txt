@@ -1,0 +1,14 @@
+# Backend verification for a Git checkout. Separate from the installed app.
+aiohttp>=3.10
+httpx>=0.27
+mcp>=1.0
+pydantic>=2.7
+pyyaml>=6.0
+numpy
+# Exercise the image fixtures even on machines with no display or camera.
+pillow
+opencv-python-headless
+pytest
+pytest-asyncio
+hypothesis
+ruff

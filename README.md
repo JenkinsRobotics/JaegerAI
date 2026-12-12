@@ -77,8 +77,7 @@ Use a Git clone for the Python verification suite. Downloaded source archives om
   export JAEGER_VENV="$HOME/.jaeger/verify-venv"
   export JAEGER_NO_ATTACH=1 JAEGER_TEST_HEADLESS=1
   python3.12 -m venv "$JAEGER_VENV"
-  "$JAEGER_VENV/bin/python" -m pip install "aiohttp>=3.10" "httpx>=0.27" "mcp>=1.0" \
-    "pydantic>=2.7" "pyyaml>=6.0" numpy pytest pytest-asyncio hypothesis ruff
+  "$JAEGER_VENV/bin/python" -m pip install -r dev/requirements-verify.txt
   ./jaeger verify
   JAEGER_UI_CACHE="$HOME/.cache/jaeger/verify-web" ./jaeger verify frontend
 )
