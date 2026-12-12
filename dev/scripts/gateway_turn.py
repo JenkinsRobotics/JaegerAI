@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 """Drive one real turn through a Jaeger Gateway exactly as the IDE does, and report it.
 
-    gateway_turn.py --gateway http://127.0.0.1:18810 --workspace /tmp/work "fix the tests"
+    "$HOME/.jaeger/venv/bin/python" -B dev/scripts/gateway_turn.py --gateway http://127.0.0.1:18810 --workspace /tmp/work "fix the tests"
+
+Use the installed Python environment for this driver and benchmarks importing
+it, as they use the Gateway's aiohttp dependency. The elapsed turn deadline
+covers admission through saved reply verification. Only an unfinished request
+can enter a separate bounded stop check.
 
 Creates a session, admits the turn, follows the SSE stream to a terminal event and
 prints the ordered tool activity, plans, and final answer. ``--auto-approve`` answers
@@ -10,13 +15,25 @@ tool approvals — use it only against a scratch Gateway, never a live one.
 from __future__ import annotations
 
 import argparse
+import asyncio
+import io
 import json
+import math
 import os
 import sys
 import time
 import urllib.error
-import urllib.request
 import uuid
+
+import aiohttp
+
+if __package__:
+    from .gateway_turn_timeout import stop_timed_out
+else:
+    from gateway_turn_timeout import stop_timed_out
+
+STOP_GRACE = 3.0
+_DEADLINE_ERRORS = (TimeoutError, asyncio.TimeoutError)  # CLI may use pre-3.11 Python.
 
 
 def _auth():
@@ -26,23 +43,34 @@ def _auth():
 
 
 def call(base, method, path, body=None, timeout=30):
-    req = urllib.request.Request(
-        base + path, method=method,
-        data=None if body is None else json.dumps(body).encode(),
-        headers={"Content-Type": "application/json", "Accept": "application/json", **_auth()},
-    )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read() or b"null")
+    """Apply one elapsed timeout across connection, headers and the entire JSON body."""
+    async def request():
+        headers = {"Content-Type": "application/json", "Accept": "application/json", **_auth()}
+        async with aiohttp.ClientSession(headers=headers, timeout=aiohttp.ClientTimeout(total=None)) as client, client.request(
+            method, base + path, json=body, allow_redirects=False,
+        ) as response:
+            payload = await response.read()
+            if not 200 <= response.status < 300:
+                raise urllib.error.HTTPError(base + path, response.status, response.reason,
+                                             response.headers, io.BytesIO(payload))
+            return json.loads(payload or b"null")
+
+    try:
+        return asyncio.run(asyncio.wait_for(request(), timeout))
+    except aiohttp.ClientError as exc:
+        raise urllib.error.URLError(exc) from exc
 
 
-def stream(base, session_id, deadline):
-    req = urllib.request.Request(f"{base}/v1/sessions/{session_id}/stream?last_event_id=0",
-                                 headers={"Accept": "text/event-stream", **_auth()})
-    with urllib.request.urlopen(req, timeout=max(5, deadline - time.time())) as resp:
+async def _events(base, session_id):
+    url = f"{base}/v1/sessions/{session_id}/stream?last_event_id=0"
+    headers = {"Accept": "text/event-stream", **_auth()}
+    options = {"headers": headers, "timeout": aiohttp.ClientTimeout(total=None), "read_bufsize": 1024 * 1024}
+    async with aiohttp.ClientSession(**options) as client, client.get(url, allow_redirects=False) as resp:
+        resp.raise_for_status()
         name, data = "message", []
-        for raw in resp:
-            line = raw.decode("utf-8", "replace").rstrip("\n")
-            if line == "":
+        async for raw in resp.content:
+            line = raw.decode("utf-8", "replace").rstrip("\r\n")
+            if not line:
                 if data:
                     yield name, json.loads("\n".join(data))
                 name, data = "message", []
@@ -50,13 +78,28 @@ def stream(base, session_id, deadline):
                 name = line[6:].strip()
             elif line.startswith("data:"):
                 data.append(line[5:].lstrip())
-            if time.time() > deadline:
-                return
+
+
+def stream(base, session_id, deadline):
+    # A socket inactivity timeout alone never fires on trickled partial lines.
+    events = _events(base, session_id)
+    loop = asyncio.new_event_loop()
+    try:
+        while True:
+            remaining = deadline - time.monotonic()
+            yield loop.run_until_complete(asyncio.wait_for(events.__anext__(), remaining))
+    except StopAsyncIteration:
+        return
+    finally:
+        loop.run_until_complete(events.aclose())
+        loop.close()
 
 
 def run_turn(gateway, prompt, workspace, *, session="", model="", provider="", timeout=600,
              auto_approve=False, offline_only=False):
     """One admitted turn, followed to its terminal event. Returns the summary dict."""
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError("Expected a positive, finite turn timeout")
     if session:
         sid = session
         try:
@@ -77,42 +120,60 @@ def run_turn(gateway, prompt, workspace, *, session="", model="", provider="", t
     body = {"prompt": prompt, "request_id": rid}
     if offline_only:
         body["client_controls"] = {"offline_only": True}
-    started = time.time()
-    call(gateway, "POST", f"/v1/sessions/{sid}/runs", body)
-
-    tools, plans, terminal, approvals, answer = [], [], None, 0, ""
+    started = time.monotonic()
     deadline = started + timeout
-    for name, frame in stream(gateway, sid, deadline):
-        # An SSE frame is an envelope: {event_id, event, data: {...payload...}}.
-        data = frame.get("data") if isinstance(frame.get("data"), dict) else frame
-        name = frame.get("event") or name
-        if data.get("request_id") not in (None, rid):
-            continue
-        if name == "tool.started":
-            tools.append(data.get("tool"))
-        elif name == "turn.plan":
-            plans.append([(s["status"][0], s["step"]) for s in data["plan"]])
-        elif name in ("approval.request", "approval.requested"):
-            approvals += 1
-            if auto_approve:
-                call(gateway, "POST", f"/v1/approvals/{data['approval_id']}/resolve",
-                     {"decision": "approve"})
-        elif name in ("run.completed", "run.failed", "run.cancelled", "turn.finish", "turn.failed", "turn.cancelled"):
-            terminal = name
-            answer = str(data.get("text") or data.get("error") or "")
-            break
-    status = "completed" if terminal in ("run.completed", "turn.finish") else "failed"
-    if terminal in ("run.completed", "turn.finish"):
-        # Another queued turn may have finished before this GET.
-        messages = call(gateway, "GET", f"/v1/sessions/{sid}/messages?page=latest").get("messages", [])
-        matches = [m for m in messages if m.get("role") == "assistant"
-                   and (m.get("metadata") or {}).get("request_id") == rid]
-        if len(matches) != 1:
-            status, answer = "unconfirmed", ""
-        else:
-            answer = matches[0].get("content") or ""
+    tools, plans, terminal, approvals, answer = [], [], None, 0, ""
+    def within_turn(method, path, payload=None):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError
+        response = call(gateway, method, path, payload, timeout=remaining)
+        if time.monotonic() >= deadline:
+            raise TimeoutError
+        return response
+
+    try:
+        receipt = within_turn("POST", f"/v1/sessions/{sid}/runs", body)
+        if receipt.get("request_id") != rid or receipt.get("ok") is not True:
+            raise RuntimeError("Gateway did not acknowledge this request")
+        for name, frame in stream(gateway, sid, deadline):
+            if time.monotonic() >= deadline:
+                raise TimeoutError
+            # An SSE frame is an envelope: {event_id, event, data: {...payload...}}.
+            data = frame.get("data") if isinstance(frame.get("data"), dict) else frame
+            name = frame.get("event") or name
+            if data.get("request_id") != rid:
+                continue
+            if name == "tool.started":
+                tools.append(data.get("tool"))
+            elif name == "turn.plan":
+                plans.append([(s["status"][0], s["step"]) for s in data["plan"]])
+            elif name in ("approval.request", "approval.requested"):
+                approvals += 1
+                if auto_approve:
+                    within_turn("POST", f"/v1/approvals/{data['approval_id']}/resolve",
+                                {"decision": "approve"})
+            elif name in ("run.completed", "run.failed", "run.cancelled", "turn.finish", "turn.failed", "turn.cancelled"):
+                terminal = name
+                answer = str(data.get("text") or data.get("error") or "")
+                break
+        status = "failed"
+        if terminal in ("run.completed", "turn.finish"):
+            # Another queued turn may have finished before this GET.
+            messages = within_turn("GET", f"/v1/sessions/{sid}/messages?page=latest").get("messages", [])
+            matches = [m for m in messages if m.get("role") == "assistant"
+                       and (m.get("metadata") or {}).get("request_id") == rid]
+            answer = (matches[0].get("content") or "") if len(matches) == 1 else ""
+            status = "completed" if isinstance(answer, str) and answer.strip() else "unconfirmed"
+            if status != "completed":
+                answer = ""
+    except _DEADLINE_ERRORS:
+        # Once a terminal event arrived, only the saved reply is unconfirmed.
+        confirmed = terminal is None and stop_timed_out(gateway, sid, rid, _auth(), STOP_GRACE)
+        status = "timeout_cancelled" if confirmed else "timeout_unconfirmed"
+        answer = ""
     return {"session": sid, "request": rid, "terminal": terminal, "status": status,
-            "seconds": round(time.time() - started, 1), "tools": tools, "plans": plans,
+            "seconds": round(time.monotonic() - started, 1), "tools": tools, "plans": plans,
             "approvals": approvals, "answer": answer[:1500]}
 
 
@@ -124,7 +185,7 @@ def main() -> int:
     ap.add_argument("--session", default="", help="reuse an existing session id for multi-turn")
     ap.add_argument("--model", default="")
     ap.add_argument("--provider", default="")
-    ap.add_argument("--timeout", type=float, default=600)
+    ap.add_argument("--timeout", type=float, default=600, help="Turn deadline in seconds, plus up to 3 seconds to verify request-specific cancellation")
     ap.add_argument("--auto-approve", action="store_true")
     ap.add_argument("--offline-only", action="store_true", help="Require local inference and offline sandboxed tools")
     ap.add_argument("--json", action="store_true", help="print one JSON summary line")

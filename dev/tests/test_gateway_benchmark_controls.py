@@ -1,5 +1,7 @@
 """Use request-bound results and explicit privacy controls in installed tests."""
 
+import json
+
 import pytest
 
 from dev.benchmark import installed_agent_comparison as comparison
@@ -8,24 +10,24 @@ from dev.scripts import gateway_turn as gateway
 
 
 @pytest.mark.parametrize("offline", [True, False])
-@pytest.mark.parametrize("saved", ["correct", "missing", "duplicate"])
+@pytest.mark.parametrize("saved", ["correct", "missing", "duplicate", "empty"])
 def test_selects_only_the_completed_request(monkeypatch, tmp_path, offline, saved):
     submitted = {}
 
-    def fake_call(_base, method, path, body=None):
+    def fake_call(_base, method, path, body=None, **kwargs):
         if path == "/v1/sessions":
             return {"session": {"session_id": "sid"}}
         if method == "POST" and path.endswith("/runs"):
             submitted.update(body)
-            return {}
+            return {"ok": True, "request_id": submitted["request_id"]}
         assert method == "GET" and path.endswith("/messages?page=latest")
         rows = [
             {
                 "role": "assistant",
                 "metadata": {"request_id": submitted["request_id"]},
-                "content": "correct",
+                "content": "  " if saved == "empty" else "correct",
             }
-        ] * {"correct": 1, "missing": 0, "duplicate": 2}[saved]
+        ] * {"correct": 1, "empty": 1, "missing": 0, "duplicate": 2}[saved]
         rows.append(
             {
                 "role": "assistant",
@@ -70,3 +72,242 @@ def test_only_the_managed_server_fixture_needs_loopback():
     assert {k: v for k, v in scopes.items() if v != "offline"} == {
         "background_server": "loopback"
     }
+
+
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "stalled",
+        "queued",
+        "switched",
+        "stale",
+        "denied",
+        "late",
+        "unsettled",
+        "old_snapshot",
+        "wrong_receipt",
+        "completed",
+        "admission_slow",
+        "approval_slow",
+        "saved_slow",
+    ],
+)
+def test_elapsed_deadline_fences_only_this_request(tmp_path, mode, monkeypatch):
+    import asyncio
+    import time
+
+    from aiohttp import web
+
+    state = {"calls": [], "status": "queued" if mode == "queued" else "running"}
+    base = "/v1/sessions/sid"
+
+    async def trickle(request, body):
+        response = web.StreamResponse(headers={"Content-Type": "application/json"})
+        await response.prepare(request)
+        try:
+            for _ in range(50):
+                await response.write(b" ")
+                await asyncio.sleep(0.03)
+            await response.write(json.dumps(body).encode())
+        except ConnectionError:
+            pass
+        return response
+
+    async def approve(request):
+        state["calls"].append(("approve", request.match_info["approval_id"]))
+        return await trickle(request, {"ok": True})
+
+    async def submit(request):
+        state["rid"] = (await request.json())["request_id"]
+        if mode == "admission_slow":
+            return await trickle(request, {"ok": True, "request_id": state["rid"]})
+        return web.json_response({"ok": True, "request_id": state["rid"]}, status=202)
+
+    async def stalled(request):
+        response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+        await response.prepare(request)
+        for name, data in [
+            ("tool.started", {"tool": "read_file", "request_id": state["rid"]}),
+            ("run.completed", {"request_id": "another"}),
+            ("run.completed", {}),
+            ("approval.request", {"approval_id": "another"}),
+        ]:
+            await response.write(
+                f"event: {name}\ndata: {json.dumps(data)}\n\n".encode()
+            )
+        if mode == "approval_slow":
+            frame = {
+                "event": "approval.request",
+                "data": {"approval_id": "own", "request_id": state["rid"]},
+            }
+            await response.write(f"data: {json.dumps(frame)}\n\n".encode())
+            return response
+        if mode in {"completed", "saved_slow"}:
+            frame = {"event": "run.completed", "data": {"request_id": state["rid"]}}
+            await response.write(f"data: {json.dumps(frame)}\r\n\r\n".encode())
+            return response
+        # Trickle an unterminated event past the deadline. Per-read socket
+        # timeouts cannot stop a peer that keeps sending partial data.
+        try:
+            for _ in range(50):
+                await response.write(b" ")
+                await asyncio.sleep(0.03)
+        except ConnectionError:
+            pass
+        return response
+
+    async def get_run(request):
+        assert request.match_info["rid"] == state["rid"]
+        if mode == "late":
+            state["status"] = "completed"
+        return web.json_response(
+            {
+                "ok": True,
+                "request_id": "other" if mode == "wrong_receipt" else state["rid"],
+                "session_id": "sid",
+                "status": state["status"],
+                "result": {"verdict": state["status"]},
+            }
+        )
+
+    async def queue(request):
+        return web.json_response(
+            {
+                "ok": True,
+                "session_id": "sid",
+                "active": True,
+                "active_request_id": "another"
+                if mode in {"queued", "switched"}
+                else state["rid"],
+                "queue": [{"request_id": state["rid"]}] if mode == "queued" else [],
+            }
+        )
+
+    async def dequeue(request):
+        state["calls"].append(("dequeue", request.match_info["rid"]))
+        state["status"] = "cancelled"
+        return web.json_response({"ok": True, "cancelled": state["rid"]})
+
+    async def ws(request):
+        if mode == "denied":
+            raise web.HTTPForbidden()
+        sock = web.WebSocketResponse()
+        await sock.prepare(request)
+        await sock.send_json({"method": "event", "params": {"event": "gateway.ready"}})
+        async for frame in sock:
+            msg = frame.json()
+            args = msg["params"]
+            assert args["session_id"] == "sid"
+            if msg["method"] == "session.resume":
+                result = {
+                    "handle": {
+                        "session_id": "sid",
+                        "execution_generation": 3,
+                        "execution_state": "running",
+                    },
+                    "messages": [
+                        {
+                            "role": "user",
+                            "request_id": "other"
+                            if mode == "old_snapshot"
+                            else state["rid"],
+                        }
+                    ],
+                }
+            else:
+                state["calls"].append((msg["method"], args["execution_generation"]))
+                if mode in {"stalled", "admission_slow", "approval_slow"}:
+                    state["status"] = "interrupted"
+                result = {
+                    "ok": mode != "stale",
+                    "session_id": "sid",
+                    "execution_generation": 4 if mode == "stale" else 3,
+                }
+            await sock.send_json({"jsonrpc": "2.0", "id": msg["id"], "result": result})
+        return sock
+
+    async def saved(request):
+        if mode == "saved_slow":
+            return await trickle(
+                request,
+                {
+                    "messages": [
+                        {
+                            "role": "assistant",
+                            "content": "late answer",
+                            "metadata": {"request_id": state["rid"]},
+                        }
+                    ]
+                },
+            )
+        return web.json_response(
+            {
+                "messages": [
+                    {
+                        "role": "assistant",
+                        "content": "done",
+                        "metadata": {"request_id": state["rid"]},
+                    }
+                ]
+            }
+        )
+
+    async def create(request):
+        return web.json_response({"session": {"session_id": "sid"}})
+
+    async def scenario():
+        app = web.Application()
+        app.router.add_post("/v1/sessions", create)
+        app.router.add_post(base + "/runs", submit)
+        app.router.add_post("/v1/approvals/{approval_id}/resolve", approve)
+        app.router.add_get(base + "/messages", saved)
+        app.router.add_get(base + "/runs/{rid}", get_run)
+        app.router.add_get(base + "/queue", queue)
+        app.router.add_delete(base + "/queue/{rid}", dequeue)
+        app.router.add_get(base + "/stream", stalled)
+        app.router.add_get("/v1/rpc/ws", ws)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        try:
+            await web.TCPSite(runner, "127.0.0.1", 0).start()
+            url = f"http://127.0.0.1:{runner.addresses[0][1]}"
+            began = time.monotonic()
+            result = await asyncio.to_thread(
+                gateway.run_turn,
+                url,
+                "inspect",
+                str(tmp_path),
+                timeout=0.18,
+                auto_approve=True,
+            )
+            assert time.monotonic() - began < 1.2
+            return result
+        finally:
+            await runner.cleanup()
+
+    monkeypatch.setattr(gateway, "STOP_GRACE", 0.35, raising=False)
+    result = asyncio.run(scenario())
+    expected = {
+        "queued": [("dequeue", state["rid"])],
+        "approval_slow": [("approve", "own"), ("prompt.stop", 3)],
+        "admission_slow": [("prompt.stop", 3)],
+        "stalled": [("prompt.stop", 3)],
+        "stale": [("prompt.stop", 3)],
+        "unsettled": [("prompt.stop", 3)],
+    }
+    assert state["calls"] == expected.get(mode, [])
+    assert result["approvals"] == int(mode == "approval_slow")
+    if mode == "saved_slow":
+        assert result["terminal"] == "run.completed"
+        assert result["status"] == "timeout_unconfirmed" and not result["answer"]
+        return
+    if mode == "completed":
+        assert result["status"] == "completed" and result["answer"] == "done"
+        return
+    assert result["status"] == (
+        "timeout_cancelled"
+        if mode in {"stalled", "queued", "admission_slow", "approval_slow"}
+        else "timeout_unconfirmed"
+    )
+    assert result["tools"] == ([] if mode == "admission_slow" else ["read_file"])
+    assert result["terminal"] is None
