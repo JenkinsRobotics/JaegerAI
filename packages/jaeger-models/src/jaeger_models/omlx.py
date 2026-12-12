@@ -14,6 +14,7 @@ import logging
 import os
 import re
 import socket
+import threading
 import time
 from typing import Any, Mapping, Sequence
 import urllib.error
@@ -563,7 +564,10 @@ class OmlxLocalModel(OpenAICompatModel):
         tools: Sequence[Mapping[str, Any]] | None = None,
         temperature: float = 0.2,
         max_tokens: int | None = None,
+        cancel_event: threading.Event | None = None,
     ) -> Mapping[str, Any]:
-        res = dict(super().complete(messages, tools=tools, temperature=temperature, max_tokens=max_tokens))
+        res = dict(super().complete(
+            messages, tools=tools, temperature=temperature, max_tokens=max_tokens, cancel_event=cancel_event,
+        ))
         res["model"] = self.model_id
         return res

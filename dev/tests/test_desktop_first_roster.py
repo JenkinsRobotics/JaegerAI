@@ -144,7 +144,8 @@ def test_setup_allows_a_cold_omlx_load_without_changing_remote_deadlines(
 
     calls = []
 
-    def respond(url, payload, *, headers, timeout_s):
+    def respond(url, payload, *, headers, timeout_s, cancel_event=None):
+        assert cancel_event is None
         calls.append((url, timeout_s))
         return {"model": payload["model"], "choices": [{"message": {"content": "OK"}}]}
 

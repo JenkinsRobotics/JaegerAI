@@ -20,6 +20,7 @@ from jaeger_contracts import ModelPort, ModelProfile
 from .catalog import ModelCatalog
 from .decide import DecisionRouter, RouteDecision
 from .fallback_chain import FallbackReason, SharedProviderRestRegistry, classify_provider_error
+from .http_transport import check_cancelled
 from .invocation import complete_model
 from .providers import PartialModelStreamError, invoke_model_attempt
 
@@ -227,6 +228,7 @@ class StickyFallbackModel:
                     self._pinned = model
                 return res
             except Exception as exc:
+                check_cancelled(kwargs.get("cancel_event"))
                 last_exc = exc
                 category = self.classify_failure(exc) if self.classify_failure else ""
                 self.last_attempts.append(
@@ -251,6 +253,7 @@ class StickyFallbackModel:
                                 self._pinned = ov
                             return res
                         except Exception as ov_exc:
+                            check_cancelled(kwargs.get("cancel_event"))
                             if isinstance(ov_exc, PartialModelStreamError):
                                 raise
                             last_exc = ov_exc
@@ -548,6 +551,7 @@ class JevRoutedModel:
                     self.rests.clear_rest(pkey)
                 return res
             except Exception as exc:  # noqa: BLE001
+                check_cancelled(kwargs.get("cancel_event"))
                 last_exc = exc
                 if self.rests is not None:
                     reason = classify_provider_error(str(exc))

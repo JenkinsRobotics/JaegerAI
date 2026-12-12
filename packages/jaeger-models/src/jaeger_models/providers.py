@@ -25,6 +25,7 @@ from typing import Any
 from jaeger_contracts import ModelProfile
 
 from .chat_stream import chat_frames, chat_tool_arguments, validate_chat_frame
+from .http_transport import ModelCallCancelled, check_cancelled, is_loopback, post_response
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +77,7 @@ def invoke_model_attempt(
     except Exception as exc:
         with lock:
             active = False
-            if reject_partial_fallback and emitted_answer and not isinstance(exc, PartialModelStreamError):
+            if reject_partial_fallback and emitted_answer and not isinstance(exc, (PartialModelStreamError, ModelCallCancelled)):
                 raise PartialModelStreamError("Provider failed after streaming part of its answer.") from exc
         raise
     finally:
@@ -99,8 +100,7 @@ _LOOPBACK_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def _open_http(req: urllib.request.Request, *, timeout: float) -> Any:
-    host = (urllib.parse.urlsplit(req.full_url).hostname or "").strip().lower()
-    if host in ("127.0.0.1", "localhost", "::1"):
+    if is_loopback(req.full_url):
         return _LOOPBACK_OPENER.open(req, timeout=timeout)
     return urllib.request.urlopen(req, timeout=timeout)
 
@@ -111,16 +111,11 @@ def _post_json(
     *,
     headers: Mapping[str, str] | None = None,
     timeout_s: float = 180.0,
+    cancel_event: threading.Event | None = None,
 ) -> dict[str, Any]:
-    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    req_headers = {"Content-Type": "application/json", **dict(headers or {})}
-    req = urllib.request.Request(url, data=data, headers=req_headers, method="POST")
-    try:
-        with _open_http(req, timeout=timeout_s) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
-            return json.loads(raw) if raw.strip() else {}
-    except urllib.error.HTTPError as exc:
-        raise _provider_http_error(exc, url, payload) from exc
+    with post_response(url, payload, headers, timeout_s, cancel_event, _open_http) as resp:
+        raw = resp.read().decode("utf-8", errors="replace")
+    return json.loads(raw) if raw.strip() else {}
 
 
 def _post_stream_lines(
@@ -129,25 +124,12 @@ def _post_stream_lines(
     *,
     headers: Mapping[str, str] | None = None,
     timeout_s: float = 180.0,
+    cancel_event: threading.Event | None = None,
 ) -> Iterator[str]:
-    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    req_headers = {"Content-Type": "application/json", **dict(headers or {})}
-    req = urllib.request.Request(url, data=data, headers=req_headers, method="POST")
-    try:
-        with _open_http(req, timeout=timeout_s) as resp:
-            for raw_line in resp:
-                yield raw_line.decode("utf-8", errors="replace").rstrip("\r\n")
-    except urllib.error.HTTPError as exc:
-        raise _provider_http_error(exc, url, payload) from exc
-
-
-def _provider_http_error(exc: urllib.error.HTTPError, url: str, payload: Mapping[str, Any]) -> RuntimeError:
-    with exc:
-        body = exc.read(500).decode("utf-8", errors="replace")
-    model = payload.get("model")
-    if exc.code == 410 and isinstance(model, str) and model:
-        return RuntimeError(f"{model} is no longer available. Choose another model and try again.")
-    return RuntimeError(f"HTTP {exc.code} from {url}: {body}")
+    with post_response(url, payload, headers, timeout_s, cancel_event, _open_http) as resp:
+        for raw_line in resp:
+            check_cancelled(cancel_event)
+            yield raw_line.decode("utf-8", errors="replace").rstrip("\r\n")
 
 
 def _get_json(
@@ -411,7 +393,9 @@ class OllamaModel:
         temperature: float = 0.2,
         max_tokens: int | None = None,
         think: bool | str | None = None,
+        cancel_event: threading.Event | None = None,
     ) -> Mapping[str, Any]:
+        check_cancelled(cancel_event)
         sink = _stream_sink_var.get()
         emitted = False
 
@@ -431,8 +415,10 @@ class OllamaModel:
                         temperature=temperature,
                         max_tokens=max_tokens,
                         think=think,
+                        cancel_event=cancel_event,
                     )
             except (RuntimeError, OSError) as exc:
+                check_cancelled(cancel_event)
                 cause = exc.__cause__ or exc
                 if isinstance(cause, urllib.error.HTTPError):
                     transient = cause.code in {408, 500, 502, 503, 504}
@@ -446,7 +432,11 @@ class OllamaModel:
                     raise RuntimeError("The model connection dropped after the response began.") from exc
                 if attempt == len(delays):
                     raise RuntimeError("The model connection is still unavailable after three retries.") from exc
-                time.sleep(delays[attempt])
+                if cancel_event is None:
+                    time.sleep(delays[attempt])
+                else:
+                    cancel_event.wait(delays[attempt])
+                    check_cancelled(cancel_event)
 
     def _complete_once(
         self,
@@ -456,7 +446,9 @@ class OllamaModel:
         temperature: float = 0.2,
         max_tokens: int | None = None,
         think: bool | str | None = None,
+        cancel_event: threading.Event | None = None,
     ) -> Mapping[str, Any]:
+        check_cancelled(cancel_event)
         ollama_msgs: list[dict[str, Any]] = []
         for m in messages:
             role = str(m.get("role") or "user")
@@ -523,7 +515,7 @@ class OllamaModel:
             prompt_tokens = 0
             completion_tokens = 0
             done = False
-            for line in _post_stream_lines(f"{self._base_url}/api/chat", payload, timeout_s=self._timeout_s):
+            for line in _post_stream_lines(f"{self._base_url}/api/chat", payload, timeout_s=self._timeout_s, cancel_event=cancel_event):
                 if not line.strip():
                     continue
                 chunk = json.loads(line)
@@ -549,7 +541,7 @@ class OllamaModel:
             content = "".join(content_parts)
             thinking = "".join(thinking_parts)
         else:
-            data = _post_json(f"{self._base_url}/api/chat", payload, timeout_s=self._timeout_s)
+            data = _post_json(f"{self._base_url}/api/chat", payload, timeout_s=self._timeout_s, cancel_event=cancel_event)
             msg = data.get("message") or {}
             content = str(msg.get("content") or "")
             thinking = str(msg.get("thinking") or "")
@@ -658,7 +650,9 @@ class OpenAICompatModel:
         tools: Sequence[Mapping[str, Any]] | None = None,
         temperature: float = 0.2,
         max_tokens: int | None = None,
+        cancel_event: threading.Event | None = None,
     ) -> Mapping[str, Any]:
+        check_cancelled(cancel_event)
         if self._require_api_key and not self._api_key.strip():
             raise RuntimeError("Missing credentials for the selected provider.")
         streaming = _stream_sink_var.get() is not None
@@ -718,6 +712,7 @@ class OpenAICompatModel:
                 payload,
                 headers=headers,
                 timeout_s=self._timeout_s,
+                cancel_event=cancel_event,
             )
             for chunk in chat_frames(lines):
                 if chunk.get("usage"):
@@ -793,6 +788,7 @@ class OpenAICompatModel:
             payload,
             headers=headers,
             timeout_s=self._timeout_s,
+            cancel_event=cancel_event,
         )
         validate_chat_frame(data)
         if not data.get("choices"):
@@ -875,7 +871,9 @@ class AnthropicModel:
         tools: Sequence[Mapping[str, Any]] | None = None,
         temperature: float = 0.2,
         max_tokens: int | None = None,
+        cancel_event: threading.Event | None = None,
     ) -> Mapping[str, Any]:
+        check_cancelled(cancel_event)
         if self._require_api_key and not self._api_key.strip():
             raise RuntimeError("Missing credentials for the selected provider.")
         system_parts: list[str] = []
@@ -969,6 +967,7 @@ class AnthropicModel:
                 payload,
                 headers=headers,
                 timeout_s=self._timeout_s,
+                cancel_event=cancel_event,
             ):
                 if not line.startswith("data:"):
                     continue
@@ -1031,7 +1030,7 @@ class AnthropicModel:
                 "streamed": True,
             }
 
-        data = _post_json(f"{self._base_url}/v1/messages", payload, headers=headers, timeout_s=self._timeout_s)
+        data = _post_json(f"{self._base_url}/v1/messages", payload, headers=headers, timeout_s=self._timeout_s, cancel_event=cancel_event)
         text_chunks = []
         thinking_chunks = []
         tool_calls = []

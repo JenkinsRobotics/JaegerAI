@@ -8,6 +8,8 @@ from typing import Any
 
 from jaeger_contracts import ModelPort
 
+from .http_transport import check_cancelled
+
 logger = logging.getLogger(__name__)
 
 
@@ -19,6 +21,7 @@ def complete_model(model: ModelPort, messages: Any, **options: Any) -> Any:
     """
     complete = model.complete
     event = options.pop("cancel_event", None)
+    check_cancelled(event)
     if event is not None:
         try:
             inspect.signature(complete).bind_partial(cancel_event=event)

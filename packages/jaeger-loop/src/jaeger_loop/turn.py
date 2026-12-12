@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, Any
 
+from jaeger_models.http_transport import ModelCallCancelled
+
 from .auto_recovery import RecoveryInterruptedError
 from .backstop import MAX_TOOL_CALLS
 from .convergence import _CODE_EDIT_TOOLS, _VERIFY_TOOLS, TaskConvergenceController
@@ -487,7 +489,7 @@ def execute_turn(
                     mailbox=mailbox,
                     cancel_scope=cancel_scope,
                 )
-            except RecoveryInterruptedError:
+            except (RecoveryInterruptedError, ModelCallCancelled):
                 resp = {}
             if liveness_wd is not None:
                 liveness_wd.touch(label=f"step_{step}_model_done")
