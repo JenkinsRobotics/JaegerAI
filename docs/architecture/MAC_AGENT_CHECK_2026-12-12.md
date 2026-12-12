@@ -2,7 +2,9 @@
 
 **Hold the merge and keep the existing profile.** This is a GitHub source release candidate. The local dispatcher and workbench run together in an isolated installation. An approved cloud specialist and sustained work in the regular Mac app still need acceptance.
 
-**Latest complete Qwen4 run — 24/27 functional and 23/27 strict.** The [complete task table](#rebuilt-candidate) covers one attempt per task on `dff37995a`. The subsequent `70907f8dd` revision corrects a false failure in the billing task and has separate replay evidence below. See the [release checklist](MAIN_READINESS.md) for outstanding work.
+The [later installed check](MAC_STOP_CHECK_2026-12-12.md) covers `4201fec6e`, the full 27 tasks, browser checks and separate follow-ups.
+
+**Earlier complete Qwen4 run — 24/27 functional and 23/27 strict.** The [complete task table](#rebuilt-candidate) covers one attempt per task on `dff37995a`. The subsequent `70907f8dd` revision corrects a false failure in the billing task and has separate replay evidence below. See the [release checklist](MAIN_READINESS.md) for outstanding work.
 
 ## Which build ran
 

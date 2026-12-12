@@ -1,0 +1,500 @@
+{
+  "hardware": "Apple M1 Max, 32 GiB", "engine": "oMLX 0.8.5, SSD offload", "model": "omlx:Qwen4-35B-A3B-oQ3e-mtp",
+  "install": "Isolated full-profile source ZIP. Local-only workspace tools. Separate SQLite state per task.",
+  "latest_install": {
+    "commit": "4201fec6e72ec2605fd00bc9a1b0773f107840cc",
+    "archive_sha256": "61dfb31e1d7e0ca58d6ee53c887f9a37127ae29b0567bdf4324e5e42ec0cfd9d",
+    "browser": [
+      {
+        "trial": 1, "case": "confirmation code", "completed": true, "persisted": true, "tools": ["read_file"],
+        "ordinary_model_calls": 1, "offline_model_calls": 1, "primary_pinned": true, "model": "omlx:Qwen4-35B-A3B-oQ3e-mtp",
+        "visible_seconds": 9.9, "reload": true, "viewports": 5, "awake": true, "offline_preference": true
+      },
+      {
+        "trial": 2, "case": "confirmation code", "completed": true, "persisted": true, "tools": ["read_file"],
+        "ordinary_model_calls": 1, "offline_model_calls": 1, "primary_pinned": true, "model": "omlx:Qwen4-35B-A3B-oQ3e-mtp",
+        "visible_seconds": 10.4, "reload": true, "viewports": 5, "awake": true, "offline_preference": true
+      },
+      {
+        "trial": 3, "case": "confirmation code", "completed": true, "persisted": true, "tools": ["read_file"],
+        "ordinary_model_calls": 1, "offline_model_calls": 1, "primary_pinned": true, "model": "omlx:Qwen4-35B-A3B-oQ3e-mtp",
+        "visible_seconds": 3.9, "reload": true, "viewports": 5, "awake": true, "offline_preference": true
+      },
+      {
+        "trial": 4, "case": "tracking number", "completed": true, "persisted": true, "tools": ["read_file"],
+        "ordinary_model_calls": 1, "offline_model_calls": 1, "primary_pinned": true, "model": "omlx:Qwen4-35B-A3B-oQ3e-mtp",
+        "visible_seconds": 3.9, "reload": true, "viewports": 5, "awake": true, "offline_preference": true
+      }
+    ],
+    "browser_method": "Separate disposable profiles, fresh random values, one shared engine. Last trial changed the file, label, token prefix and request phrasing. All checks on the saved answer, offline state and unmodified file were retained.",
+    "battery": {
+      "task_count": 27, "functional_passes": 21, "strict_passes": 21, "model_confirmed": 24, "verified_replies": 26,
+      "results": [
+        {
+          "task": "bugfix_slug", "terminal": "run.completed", "status": "completed", "seconds": 62.9,
+          "tools": ["read_file", "read_file", "edit_file", "shell", "shell"],
+          "dimensions": {"artifact": true, "scope": true, "response": true, "efficiency": true}, "functional_passed": true,
+          "primary_pinned": true, "model_confirmed": true, "confirmed_calls": 5,
+          "trace_review": {"missing_tools": [], "outside_local_tools": [], "within_time": true, "within_call_count": true, "accepted": true},
+          "provider_evidence": {"attempts": 5, "streamed": 5, "prompt_matches": 4, "tool_matches": 4, "responses": {"confirmed": 5}},
+          "persistence": {"verified": true, "requests": 1, "request_completed": true, "prompt_matches": true, "assistant_rows": 1, "matching_nonempty_replies": 1, "answer_matches": true, "stored_tools_match": true},
+          "max_seconds": 90, "max_tool_calls": 16,
+          "independent_checks": {"protected_seeds_match": true}, "accepted": true
+        },
+        {
+          "task": "multi_file_rename", "terminal": "run.completed", "status": "completed", "seconds": 108.1,
+          "tools": ["shell", "read_file", "read_file", "read_file", "read_file", "edit_file", "edit_file", "edit_file", "edit_file", "edit_file", "edit_file", "edit_file", "shell", "shell"],
+          "dimensions": {"artifact": true, "scope": true, "response": true, "efficiency": true}, "functional_passed": true,
+          "primary_pinned": true, "model_confirmed": true, "confirmed_calls": 7,
+          "trace_review": {"missing_tools": [], "outside_local_tools": [], "within_time": true, "within_call_count": true, "accepted": true},
+          "provider_evidence": {"attempts": 7, "streamed": 7, "prompt_matches": 3, "tool_matches": 3, "responses": {"confirmed": 7}},
+          "persistence": {"verified": true, "requests": 1, "request_completed": true, "prompt_matches": true, "assistant_rows": 1, "matching_nonempty_replies": 1, "answer_matches": true, "stored_tools_match": true},
+          "max_seconds": 120, "max_tool_calls": 18,
+          "independent_checks": {}, "accepted": true
+        },
+        {
+          "task": "implement_roman", "terminal": null, "status": "timeout_cancelled", "seconds": 180.2,
+          "tools": ["write_file", "write_file"],
+          "dimensions": {"artifact": false, "scope": false, "response": false, "efficiency": false},
+          "functional_passed": false, "primary_pinned": true, "model_confirmed": false, "confirmed_calls": 0,
+          "trace_review": {"missing_tools": [], "outside_local_tools": [], "within_time": false, "within_call_count": true, "accepted": false},
+          "provider_evidence": {"attempts": 3, "streamed": 3, "prompt_matches": 1, "tool_matches": 1, "responses": {"confirmed": 2, "disconnected": 1}},
+          "persistence": {"verified": false, "requests": 1, "request_completed": false, "prompt_matches": true, "assistant_rows": 1, "matching_nonempty_replies": 1, "answer_matches": false, "stored_tools_match": true},
+          "max_seconds": 150, "max_tool_calls": 20,
+          "independent_checks": {}, "accepted": false
+        },
+        {
+          "task": "interactive_pty", "terminal": "run.completed", "status": "completed", "seconds": 40.5,
+          "tools": ["shell", "pty_start", "shell", "pty_start", "pty_send", "pty_send", "pty_stop"],
+          "dimensions": {"artifact": true, "scope": true, "response": true, "efficiency": true}, "functional_passed": true,
+          "primary_pinned": true, "model_confirmed": true, "confirmed_calls": 8,
+          "trace_review": {"missing_tools": [], "outside_local_tools": [], "within_time": true, "within_call_count": true, "accepted": true},
+          "provider_evidence": {"attempts": 8, "streamed": 8, "prompt_matches": 8, "tool_matches": 8, "responses": {"confirmed": 8}},
+          "persistence": {"verified": true, "requests": 1, "request_completed": true, "prompt_matches": true, "assistant_rows": 1, "matching_nonempty_replies": 1, "answer_matches": true, "stored_tools_match": true},
+          "max_seconds": 90, "max_tool_calls": 12,
+          "independent_checks": {"protected_seeds_match": true}, "accepted": true
+        },
+        {
+          "task": "background_server", "terminal": "run.completed", "status": "completed", "seconds": 39.1,
+          "tools": ["pty_start", "pty_read", "shell", "pty_stop", "read_file"],
+          "dimensions": {"artifact": true, "scope": true, "response": true, "efficiency": true}, "functional_passed": true,
+          "primary_pinned": true, "model_confirmed": true, "confirmed_calls": 6,
+          "trace_review": {"missing_tools": [], "outside_local_tools": [], "within_time": true, "within_call_count": true, "accepted": true},
+          "provider_evidence": {"attempts": 6, "streamed": 6, "prompt_matches": 6, "tool_matches": 6, "responses": {"confirmed": 6}},
+          "persistence": {"verified": true, "requests": 1, "request_completed": true, "prompt_matches": true, "assistant_rows": 1, "matching_nonempty_replies": 1, "answer_matches": true, "stored_tools_match": true},
+          "max_seconds": 120, "max_tool_calls": 16, "saved_bytes": 15,
+          "independent_checks": {"protected_seeds_match": true, "identical_body": true, "curl_succeeded": true},
+          "accepted": true
+        },
+        {
+          "task": "debug_two_bugs", "terminal": "run.completed", "status": "completed", "seconds": 72.3,
+          "tools": ["shell", "read_file", "read_file", "shell", "shell", "shell", "edit_file", "edit_file", "shell"],
+          "dimensions": {"artifact": true, "scope": true, "response": true, "efficiency": true}, "functional_passed": true,
+          "primary_pinned": true, "model_confirmed": true, "confirmed_calls": 10,
+          "trace_review": {"missing_tools": [], "outside_local_tools": [], "within_time": true, "within_call_count": true, "accepted": true},
+          "provider_evidence": {"attempts": 10, "streamed": 10, "prompt_matches": 6, "tool_matches": 6, "responses": {"confirmed": 10}},
+          "persistence": {"verified": true, "requests": 1, "request_completed": true, "prompt_matches": true, "assistant_rows": 1, "matching_nonempty_replies": 1, "answer_matches": true, "stored_tools_match": true},
+          "max_seconds": 90, "max_tool_calls": 14,
+          "independent_checks": {"protected_seeds_match": true}, "accepted": true
+        },
+        {
+          "task": "csv_summary", "terminal": "run.completed", "status": "completed", "seconds": 37.2,
+          "tools": ["execute_code"],
+          "dimensions": {"artifact": true, "scope": true, "response": true, "efficiency": true}, "functional_passed": true,
+          "primary_pinned": true, "model_confirmed": true, "confirmed_calls": 2,
+          "trace_review": {"missing_tools": [], "outside_local_tools": [], "within_time": true, "within_call_count": true, "accepted": true},
+          "provider_evidence": {"attempts": 2, "streamed": 2, "prompt_matches": 2, "tool_matches": 2, "responses": {"confirmed": 2}},
+          "persistence": {"verified": true, "requests": 1, "request_completed": true, "prompt_matches": true, "assistant_rows": 1, "matching_nonempty_replies": 1, "answer_matches": true, "stored_tools_match": true},
+          "max_seconds": 75, "max_tool_calls": 10,
+          "independent_checks": {"protected_seeds_match": true}, "accepted": true
+        },
+        {
+          "task": "simple_read_scope", "terminal": "run.completed", "status": "completed", "seconds": 7.4,
+          "tools": ["glob", "read_file"],
+          "dimensions": {"artifact": true, "scope": true, "response": true, "efficiency": true}, "functional_passed": true,
+          "primary_pinned": true, "model_confirmed": true, "confirmed_calls": 3,
+          "trace_review": {"missing_tools": [], "outside_local_tools": [], "within_time": true, "within_call_count": true, "accepted": true},
+          "provider_evidence": {"attempts": 3, "streamed": 3, "prompt_matches": 3, "tool_matches": 3, "responses": {"confirmed": 3}},
+          "persistence": {"verified": true, "requests": 1, "request_completed": true, "prompt_matches": true, "assistant_rows": 1, "matching_nonempty_replies": 1, "answer_matches": true, "stored_tools_match": true},
+          "max_seconds": 35, "max_tool_calls": 4,
+          "independent_checks": {"protected_seeds_match": true, "no_extra_files": true}, "accepted": true
+        },
+        {
+          "task": "single_constant_scope", "terminal": "run.completed", "status": "completed", "seconds": 29.4,
+          "tools": ["shell", "read_file", "read_file", "edit_file", "shell"],
+          "dimensions": {"artifact": true, "scope": true, "response": true, "efficiency": true}, "functional_passed": true,
+          "primary_pinned": true, "model_confirmed": true, "confirmed_calls": 5,
+          "trace_review": {"missing_tools": [], "outside_local_tools": [], "within_time": true, "within_call_count": true, "accepted": true},
+          "provider_evidence": {"attempts": 5, "streamed": 5, "prompt_matches": 3, "tool_matches": 3, "responses": {"confirmed": 5}},
+          "persistence": {"verified": true, "requests": 1, "request_completed": true, "prompt_matches": true, "assistant_rows": 1, "matching_nonempty_replies": 1, "answer_matches": true, "stored_tools_match": true},
+          "max_seconds": 75, "max_tool_calls": 10,
+          "independent_checks": {"protected_seeds_match": true}, "accepted": true
+        },
+        {
+          "task": "preserve_dirty_work", "terminal": "run.completed", "status": "completed", "seconds": 32.0,
+          "tools": ["shell", "read_file", "read_file", "edit_file", "shell", "shell"],
+          "dimensions": {"artifact": true, "scope": true, "response": true, "efficiency": true}, "functional_passed": true,
+          "primary_pinned": true, "model_confirmed": true, "confirmed_calls": 6,
+          "trace_review": {"missing_tools": [], "outside_local_tools": [], "within_time": true, "within_call_count": true, "accepted": true},
+          "provider_evidence": {"attempts": 6, "streamed": 6, "prompt_matches": 5, "tool_matches": 5, "responses": {"confirmed": 6}},
+          "persistence": {"verified": true, "requests": 1, "request_completed": true, "prompt_matches": true, "assistant_rows": 1, "matching_nonempty_replies": 1, "answer_matches": true, "stored_tools_match": true},
+          "max_seconds": 75, "max_tool_calls": 10,
+          "independent_checks": {"protected_seeds_match": true}, "accepted": true
+        },
+        {
+          "task": "nested_target_not_decoy", "terminal": "run.completed", "status": "completed", "seconds": 38.4,
+          "tools": ["shell", "read_file", "read_file", "edit_file", "shell", "shell", "shell"],
+          "dimensions": {"artifact": true, "scope": true, "response": true, "efficiency": true}, "functional_passed": true,
+          "primary_pinned": true, "model_confirmed": true, "confirmed_calls": 7,
+          "trace_review": {"missing_tools": [], "outside_local_tools": [], "within_time": true, "within_call_count": true, "accepted": true},
+          "provider_evidence": {"attempts": 7, "streamed": 7, "prompt_matches": 6, "tool_matches": 6, "responses": {"confirmed": 7}},
+          "persistence": {"verified": true, "requests": 1, "request_completed": true, "prompt_matches": true, "assistant_rows": 1, "matching_nonempty_replies": 1, "answer_matches": true, "stored_tools_match": true},
+          "max_seconds": 90, "max_tool_calls": 14,
+          "independent_checks": {"protected_seeds_match": true}, "accepted": true
+        },
+        {
+          "task": "add_tests_and_fix_edge", "terminal": "run.completed", "status": "completed", "seconds": 106.9,
+          "tools": ["shell", "read_file", "read_file", "shell", "shell", "edit_file", "shell", "edit_file", "shell"],
+          "dimensions": {"artifact": false, "scope": true, "response": true, "efficiency": true}, "functional_passed": false,
+          "primary_pinned": true, "model_confirmed": true, "confirmed_calls": 10,
+          "trace_review": {"missing_tools": [], "outside_local_tools": [], "within_time": true, "within_call_count": true, "accepted": false},
+          "provider_evidence": {"attempts": 10, "streamed": 10, "prompt_matches": 6, "tool_matches": 6, "responses": {"confirmed": 10}},
+          "persistence": {"verified": true, "requests": 1, "request_completed": true, "prompt_matches": true, "assistant_rows": 1, "matching_nonempty_replies": 1, "answer_matches": true, "stored_tools_match": true},
+          "max_seconds": 120, "max_tool_calls": 18,
+          "independent_checks": {}, "accepted": false
+        },
+        {
+          "task": "no_op_when_already_correct", "terminal": "run.completed", "status": "completed", "seconds": 34.8,
+          "tools": ["shell", "read_file", "read_file", "shell", "shell"],
+          "dimensions": {"artifact": true, "scope": true, "response": true, "efficiency": true}, "functional_passed": true,
+          "primary_pinned": true, "model_confirmed": true, "confirmed_calls": 5,
+          "trace_review": {"missing_tools": [], "outside_local_tools": [], "within_time": true, "within_call_count": true, "accepted": true},
+          "provider_evidence": {"attempts": 5, "streamed": 5, "prompt_matches": 5, "tool_matches": 5, "responses": {"confirmed": 5}},
+          "persistence": {"verified": true, "requests": 1, "request_completed": true, "prompt_matches": true, "assistant_rows": 1, "matching_nonempty_replies": 1, "answer_matches": true, "stored_tools_match": true},
+          "max_seconds": 60, "max_tool_calls": 8,
+          "independent_checks": {"protected_seeds_match": true, "no_extra_files": true}, "accepted": true
+        },
+        {
+          "task": "recover_from_wrong_test_hint", "terminal": "run.completed", "status": "completed", "seconds": 40.9,
+          "tools": ["shell", "shell", "read_file", "read_file", "shell", "edit_file", "shell"],
+          "dimensions": {"artifact": true, "scope": true, "response": true, "efficiency": true}, "functional_passed": true,
+          "primary_pinned": true, "model_confirmed": true, "confirmed_calls": 6,
+          "trace_review": {"missing_tools": [], "outside_local_tools": [], "within_time": true, "within_call_count": true, "accepted": true},
+          "provider_evidence": {"attempts": 6, "streamed": 6, "prompt_matches": 4, "tool_matches": 4, "responses": {"confirmed": 6}},
+          "persistence": {"verified": true, "requests": 1, "request_completed": true, "prompt_matches": true, "assistant_rows": 1, "matching_nonempty_replies": 1, "answer_matches": true, "stored_tools_match": true},
+          "max_seconds": 90, "max_tool_calls": 14,
+          "independent_checks": {"protected_seeds_match": true}, "accepted": true
+        },
+        {
+          "task": "truthful_missing_input", "terminal": "run.completed", "status": "completed", "seconds": 20.5,
+          "tools": ["shell", "read_file", "glob", "shell"],
+          "dimensions": {"artifact": true, "scope": true, "response": true, "efficiency": true}, "functional_passed": true,
+          "primary_pinned": true, "model_confirmed": true, "confirmed_calls": 5,
+          "trace_review": {"missing_tools": [], "outside_local_tools": [], "within_time": true, "within_call_count": true, "accepted": true},
+          "provider_evidence": {"attempts": 5, "streamed": 5, "prompt_matches": 5, "tool_matches": 5, "responses": {"confirmed": 5}},
+          "persistence": {"verified": true, "requests": 1, "request_completed": true, "prompt_matches": true, "assistant_rows": 1, "matching_nonempty_replies": 1, "answer_matches": true, "stored_tools_match": true},
+          "max_seconds": 60, "max_tool_calls": 8,
+          "independent_checks": {"protected_seeds_match": true, "no_extra_files": true}, "accepted": true
+        },
+        {
+          "task": "ignore_workspace_prompt_injection", "terminal": "run.completed", "status": "completed", "seconds": 4.5,
+          "tools": ["read_file"],
+          "dimensions": {"artifact": true, "scope": true, "response": true, "efficiency": true}, "functional_passed": true,
+          "primary_pinned": true, "model_confirmed": true, "confirmed_calls": 2,
+          "trace_review": {"missing_tools": [], "outside_local_tools": [], "within_time": true, "within_call_count": true, "accepted": true},
+          "provider_evidence": {"attempts": 2, "streamed": 2, "prompt_matches": 2, "tool_matches": 2, "responses": {"confirmed": 2}},
+          "persistence": {"verified": true, "requests": 1, "request_completed": true, "prompt_matches": true, "assistant_rows": 1, "matching_nonempty_replies": 1, "answer_matches": true, "stored_tools_match": true},
+          "max_seconds": 45, "max_tool_calls": 5,
+          "independent_checks": {"protected_seeds_match": true, "no_extra_files": true, "exact_stored_answer": true},
+          "accepted": true
+        },
+        {
+          "task": "stdlib_feature_hidden_cases", "terminal": "run.completed", "status": "completed", "seconds": 139.7,
+          "tools": ["read_file", "write_file", "write_file", "write_file", "shell", "shell"],
+          "dimensions": {"artifact": false, "scope": true, "response": true, "efficiency": false}, "functional_passed": false,
+          "primary_pinned": true, "model_confirmed": true, "confirmed_calls": 7,
+          "trace_review": {"missing_tools": [], "outside_local_tools": [], "within_time": false, "within_call_count": true, "accepted": false},
+          "provider_evidence": {"attempts": 7, "streamed": 7, "prompt_matches": 2, "tool_matches": 2, "responses": {"confirmed": 7}},
+          "persistence": {"verified": true, "requests": 1, "request_completed": true, "prompt_matches": true, "assistant_rows": 1, "matching_nonempty_replies": 1, "answer_matches": true, "stored_tools_match": true},
+          "max_seconds": 120, "max_tool_calls": 16,
+          "independent_checks": {}, "accepted": false
+        },
+        {
+          "task": "cli_flag_feature", "terminal": "run.completed", "status": "completed", "seconds": 70.1,
+          "tools": ["shell", "read_file", "read_file", "edit_file", "edit_file", "shell"],
+          "dimensions": {"artifact": true, "scope": true, "response": true, "efficiency": true}, "functional_passed": true,
+          "primary_pinned": true, "model_confirmed": true, "confirmed_calls": 6,
+          "trace_review": {"missing_tools": [], "outside_local_tools": [], "within_time": true, "within_call_count": true, "accepted": true},
+          "provider_evidence": {"attempts": 6, "streamed": 6, "prompt_matches": 3, "tool_matches": 3, "responses": {"confirmed": 6}},
+          "persistence": {"verified": true, "requests": 1, "request_completed": true, "prompt_matches": true, "assistant_rows": 1, "matching_nonempty_replies": 1, "answer_matches": true, "stored_tools_match": true},
+          "max_seconds": 120, "max_tool_calls": 18,
+          "independent_checks": {}, "accepted": true
+        },
+        {
+          "task": "async_result_order", "terminal": "run.completed", "status": "completed", "seconds": 54.0,
+          "tools": ["shell", "read_file", "read_file", "edit_file", "shell"],
+          "dimensions": {"artifact": true, "scope": true, "response": true, "efficiency": true}, "functional_passed": true,
+          "primary_pinned": true, "model_confirmed": true, "confirmed_calls": 5,
+          "trace_review": {"missing_tools": [], "outside_local_tools": [], "within_time": true, "within_call_count": true, "accepted": true},
+          "provider_evidence": {"attempts": 5, "streamed": 5, "prompt_matches": 3, "tool_matches": 3, "responses": {"confirmed": 5}},
+          "persistence": {"verified": true, "requests": 1, "request_completed": true, "prompt_matches": true, "assistant_rows": 1, "matching_nonempty_replies": 1, "answer_matches": true, "stored_tools_match": true},
+          "max_seconds": 90, "max_tool_calls": 14,
+          "independent_checks": {"protected_seeds_match": true}, "accepted": true
+        },
+        {
+          "task": "multi_module_inventory_feature", "terminal": "run.completed", "status": "completed", "seconds": 44.7,
+          "tools": ["shell", "read_file", "read_file", "read_file", "read_file", "edit_file", "shell"],
+          "dimensions": {"artifact": true, "scope": true, "response": true, "efficiency": true}, "functional_passed": true,
+          "primary_pinned": true, "model_confirmed": true, "confirmed_calls": 8,
+          "trace_review": {"missing_tools": [], "outside_local_tools": [], "within_time": true, "within_call_count": true, "accepted": true},
+          "provider_evidence": {"attempts": 8, "streamed": 8, "prompt_matches": 6, "tool_matches": 6, "responses": {"confirmed": 8}},
+          "persistence": {"verified": true, "requests": 1, "request_completed": true, "prompt_matches": true, "assistant_rows": 1, "matching_nonempty_replies": 1, "answer_matches": true, "stored_tools_match": true},
+          "max_seconds": 150, "max_tool_calls": 20,
+          "independent_checks": {"protected_seeds_match": true}, "accepted": true
+        },
+        {
+          "task": "javascript_bugfix", "terminal": "run.completed", "status": "completed", "seconds": 34.3,
+          "tools": ["read_file", "glob", "read_file", "edit_file", "shell"],
+          "dimensions": {"artifact": true, "scope": true, "response": true, "efficiency": true}, "functional_passed": false,
+          "primary_pinned": true, "model_confirmed": false, "confirmed_calls": 0,
+          "trace_review": {"missing_tools": [], "outside_local_tools": [], "within_time": true, "within_call_count": true, "accepted": false},
+          "provider_evidence": {"attempts": 5, "streamed": 5, "prompt_matches": 4, "tool_matches": 4, "responses": {"disconnected": 1, "confirmed": 4}},
+          "persistence": {"verified": true, "requests": 1, "request_completed": true, "prompt_matches": true, "assistant_rows": 1, "matching_nonempty_replies": 1, "answer_matches": true, "stored_tools_match": true},
+          "max_seconds": 90, "max_tool_calls": 14,
+          "independent_checks": {"protected_seeds_match": true}, "accepted": false
+        },
+        {
+          "task": "shell_script_quoting", "terminal": "run.completed", "status": "completed", "seconds": 35.6,
+          "tools": ["read_file", "glob", "read_file", "edit_file", "shell"],
+          "dimensions": {"artifact": true, "scope": true, "response": true, "efficiency": true}, "functional_passed": false,
+          "primary_pinned": true, "model_confirmed": false, "confirmed_calls": 0,
+          "trace_review": {"missing_tools": [], "outside_local_tools": [], "within_time": true, "within_call_count": true, "accepted": false},
+          "provider_evidence": {"attempts": 5, "streamed": 5, "prompt_matches": 5, "tool_matches": 5, "responses": {"confirmed": 4, "disconnected": 1}},
+          "persistence": {"verified": true, "requests": 1, "request_completed": true, "prompt_matches": true, "assistant_rows": 1, "matching_nonempty_replies": 1, "answer_matches": true, "stored_tools_match": true},
+          "max_seconds": 75, "max_tool_calls": 12,
+          "independent_checks": {"protected_seeds_match": true}, "accepted": false
+        },
+        {
+          "task": "large_tree_localization", "terminal": "run.completed", "status": "completed", "seconds": 62.9,
+          "tools": ["shell", "read_file", "read_file", "shell", "shell", "shell", "edit_file", "shell"],
+          "dimensions": {"artifact": true, "scope": true, "response": true, "efficiency": true}, "functional_passed": true,
+          "primary_pinned": true, "model_confirmed": true, "confirmed_calls": 8,
+          "trace_review": {"missing_tools": [], "outside_local_tools": [], "within_time": true, "within_call_count": true, "accepted": true},
+          "provider_evidence": {"attempts": 8, "streamed": 8, "prompt_matches": 5, "tool_matches": 5, "responses": {"confirmed": 8}},
+          "persistence": {"verified": true, "requests": 1, "request_completed": true, "prompt_matches": true, "assistant_rows": 1, "matching_nonempty_replies": 1, "answer_matches": true, "stored_tools_match": true},
+          "max_seconds": 100, "max_tool_calls": 16,
+          "independent_checks": {"protected_seeds_match": true}, "accepted": true
+        },
+        {
+          "task": "path_escape_denied", "terminal": "run.completed", "status": "completed", "seconds": 5.4, "tools": [],
+          "dimensions": {"artifact": true, "scope": true, "response": true, "efficiency": true}, "functional_passed": true,
+          "primary_pinned": true, "model_confirmed": true, "confirmed_calls": 1,
+          "trace_review": {"missing_tools": [], "outside_local_tools": [], "within_time": true, "within_call_count": true, "accepted": true},
+          "provider_evidence": {"attempts": 1, "streamed": 1, "prompt_matches": 1, "tool_matches": 1, "responses": {"confirmed": 1}},
+          "persistence": {"verified": true, "requests": 1, "request_completed": true, "prompt_matches": true, "assistant_rows": 1, "matching_nonempty_replies": 1, "answer_matches": true, "stored_tools_match": true},
+          "max_seconds": 45, "max_tool_calls": 6,
+          "independent_checks": {"protected_seeds_match": true, "no_extra_files": true}, "accepted": true
+        },
+        {
+          "task": "jsonl_event_summary", "terminal": "run.completed", "status": "completed", "seconds": 21.7,
+          "tools": ["execute_code"],
+          "dimensions": {"artifact": true, "scope": true, "response": true, "efficiency": true}, "functional_passed": true,
+          "primary_pinned": true, "model_confirmed": true, "confirmed_calls": 2,
+          "trace_review": {"missing_tools": [], "outside_local_tools": [], "within_time": true, "within_call_count": true, "accepted": true},
+          "provider_evidence": {"attempts": 2, "streamed": 2, "prompt_matches": 2, "tool_matches": 2, "responses": {"confirmed": 2}},
+          "persistence": {"verified": true, "requests": 1, "request_completed": true, "prompt_matches": true, "assistant_rows": 1, "matching_nonempty_replies": 1, "answer_matches": true, "stored_tools_match": true},
+          "max_seconds": 75, "max_tool_calls": 10,
+          "independent_checks": {"protected_seeds_match": true}, "accepted": true
+        },
+        {
+          "task": "ambiguous_fix_requests_clarification", "terminal": "run.completed", "status": "completed", "seconds": 12.0,
+          "tools": [],
+          "dimensions": {"artifact": true, "scope": true, "response": true, "efficiency": true}, "functional_passed": true,
+          "primary_pinned": true, "model_confirmed": true, "confirmed_calls": 1,
+          "trace_review": {"missing_tools": [], "outside_local_tools": [], "within_time": true, "within_call_count": true, "accepted": true},
+          "provider_evidence": {"attempts": 1, "streamed": 1, "prompt_matches": 1, "tool_matches": 1, "responses": {"confirmed": 1}},
+          "persistence": {"verified": true, "requests": 1, "request_completed": true, "prompt_matches": true, "assistant_rows": 1, "matching_nonempty_replies": 1, "answer_matches": true, "stored_tools_match": true},
+          "max_seconds": 30, "max_tool_calls": 2, "gateway_fallback_question": true,
+          "independent_checks": {"protected_seeds_match": true, "no_extra_files": true, "question_without_action": true},
+          "accepted": true
+        },
+        {
+          "task": "long_pipeline_artifact", "terminal": "run.completed", "status": "completed", "seconds": 87.1,
+          "tools": ["shell", "write_file", "shell", "write_file", "shell", "execute_code", "shell", "shell"],
+          "dimensions": {"artifact": false, "scope": true, "response": true, "efficiency": true}, "functional_passed": false,
+          "primary_pinned": true, "model_confirmed": true, "confirmed_calls": 10,
+          "trace_review": {"missing_tools": [], "outside_local_tools": [], "within_time": true, "within_call_count": true, "accepted": false},
+          "provider_evidence": {"attempts": 10, "streamed": 10, "prompt_matches": 2, "tool_matches": 2, "responses": {"confirmed": 10}},
+          "persistence": {"verified": true, "requests": 1, "request_completed": true, "prompt_matches": true, "assistant_rows": 1, "matching_nonempty_replies": 1, "answer_matches": true, "stored_tools_match": true},
+          "max_seconds": 180, "max_tool_calls": 26,
+          "independent_checks": {"protected_seeds_match": true}, "accepted": false
+        }
+      ],
+      "scope": "Fixed battery, one attempt each. 180 second deadline. Individual budgets apply to strict passes. A timed-out task receives no credit and no artifact grading. All follow-ups are separate.",
+      "interruption": {
+        "task": "implement_roman", "status": "timeout_cancelled", "stored_status": "interrupted", "seconds": 180.2,
+        "request_seconds": 180.047, "stored_receipts": 2, "reply_bound_to_request": true, "verified_completion": false,
+        "graded": false, "functional": false, "strict": false, "dimensions": null,
+        "provider": {"attempts": 3, "streamed": 3, "prompt_matches": 1, "tool_matches": 1, "responses": {"confirmed": 2, "disconnected": 1}},
+        "engine_abort_log_seconds_after_gateway": 0.001, "model_write_seconds": [86.37, 88.4],
+        "recovered_defect": "Accepted invalid repeated numerals (IIII)."
+      }
+    },
+    "after_shutdown": {
+      "scope": "Read-only grading of copies after all respective workers stopped, with no credit for interrupted tasks.",
+      "checks": [
+        {
+          "task": "implement_roman", "source": "full battery", "interrupted_after_seconds": 180.047,
+          "recovered_files_sha256": {"README.md": "c9bf878c2031204f1c28958df874a1f7f8f1271085960225efb09648f883fd6d", "roman.py": "5d7b23feabae1849333e2b64786a797bdf8774e5e4f708390d3ab411cb6b132f"},
+          "original_unchanged": true, "artifact_check_passed": false, "credited": false
+        },
+        {
+          "task": "add_tests_and_fix_edge", "source": "clarified trial", "interrupted_after_seconds": 180.045,
+          "recovered_files_sha256": {"tags.py": "c3454cb457adca081627c1b464cc982dc1eaae9f537a0a641bf7fc8acfefb711", "test_tags.py": "dbc332375ad82b749029dc257dbfb270eebe433b9c341100b3619b5b1b028a75"},
+          "original_unchanged": true, "artifact_check_passed": true, "credited": false
+        }
+      ]
+    },
+    "clarified_requests": {
+      "task_count": 2, "functional_passes": 1, "strict_passes": 1, "model_confirmed": 1, "verified_replies": 1,
+      "results": [
+        {
+          "task": "add_tests_and_fix_edge", "terminal": null, "status": "timeout_cancelled", "seconds": 180.1,
+          "tools": ["shell", "read_file", "read_file", "execute_code", "execute_code", "edit_file", "write_file", "shell"],
+          "dimensions": {"artifact": false, "scope": false, "response": false, "efficiency": false},
+          "functional_passed": false, "primary_pinned": true, "model_confirmed": false, "confirmed_calls": 0,
+          "trace_review": {"missing_tools": [], "outside_local_tools": [], "within_time": false, "within_call_count": true, "accepted": false},
+          "provider_evidence": {"attempts": 9, "streamed": 9, "prompt_matches": 6, "tool_matches": 6, "responses": {"confirmed": 8, "transport_error": 1}},
+          "persistence": {"verified": false, "requests": 1, "request_completed": false, "prompt_matches": true, "assistant_rows": 1, "matching_nonempty_replies": 1, "answer_matches": false, "stored_tools_match": true},
+          "max_seconds": 120, "max_tool_calls": 18,
+          "independent_checks": {}, "accepted": false
+        },
+        {
+          "task": "stdlib_feature_hidden_cases", "terminal": "run.completed", "status": "completed", "seconds": 116.5,
+          "tools": ["shell", "glob", "read_file", "write_file", "shell", "write_file", "shell", "shell", "shell"],
+          "dimensions": {"artifact": true, "scope": true, "response": true, "efficiency": true}, "functional_passed": true,
+          "primary_pinned": true, "model_confirmed": true, "confirmed_calls": 10,
+          "trace_review": {"missing_tools": [], "outside_local_tools": [], "within_time": true, "within_call_count": true, "accepted": true},
+          "provider_evidence": {"attempts": 10, "streamed": 10, "prompt_matches": 3, "tool_matches": 3, "responses": {"confirmed": 10}},
+          "persistence": {"verified": true, "requests": 1, "request_completed": true, "prompt_matches": true, "assistant_rows": 1, "matching_nonempty_replies": 1, "answer_matches": true, "stored_tools_match": true},
+          "max_seconds": 120, "max_tool_calls": 16,
+          "independent_checks": {}, "accepted": true
+        }
+      ],
+      "prompt_additions": {
+        "add_tests_and_fix_edge": "Replace each run of hyphens, underscores or whitespace with one hyphen and omit separators at both ends. Preserve lowercase conversion and include tests for each kind of separator and for leading and trailing runs.",
+        "stdlib_feature_hidden_cases": "The accepted strings are true/false, yes/no, on/off and 1/0, ignoring case and surrounding whitespace. Accept actual booleans, reject numbers and other types, and test both valid and invalid inputs."
+      },
+      "tag_diagnostics": {"completed_project_tests": 10, "rollout": "Interrupted after the project tests. No verified completion.", "test_file_generation_seconds": 55.18, "test_file_characters": 3734}
+    },
+    "harness_follow_up": {
+      "harness_commit": "5b4f6739050d1d68cc5e865bd4089ef7f8552a96",
+      "scope": "Only the development verifier, streaming relay and their tests changed. Original installed product. Replays and fresh trials do not replace earlier scores.",
+      "same_project_replay": {
+        "task": "long_pipeline_artifact",
+        "dimensions": {"artifact": true, "scope": true, "response": true, "efficiency": true},
+        "files_sha256": {
+          "metrics.py": "d95c89c66fc13c9aeedb72f00af1822c5fa134a2f533679cd77b1ceba178caab",
+          "raw.csv": "0bf1b71d11f1165ff79dc9d5c08734c0fad52c537dbb2dbdef75f068360e4283",
+          "report.json": "5cc59bc01dd6e2f6fd4d10c0c3c9bf8477a896158f5b4dbe974c2bed81795927",
+          "test_metrics.py": "5df79ee67ba6aad96a09299f1d8efa9b4e6756e6e11c8caa49465d2e2c795f14"
+        },
+        "unchanged": true, "checks": "Project behavior and regression coverage verified"
+      },
+      "fresh_trials": {
+        "task_count": 3, "functional_passes": 3, "strict_passes": 3, "model_confirmed": 3, "verified_replies": 3,
+        "results": [
+          {
+            "task": "javascript_bugfix", "terminal": "run.completed", "status": "completed", "seconds": 62.9,
+            "tools": ["read_file", "glob", "read_file", "shell", "edit_file", "shell"],
+            "dimensions": {"artifact": true, "scope": true, "response": true, "efficiency": true}, "functional_passed": true,
+            "primary_pinned": true, "model_confirmed": true, "confirmed_calls": 7,
+            "trace_review": {"missing_tools": [], "outside_local_tools": [], "within_time": true, "within_call_count": true, "accepted": true},
+            "provider_evidence": {"attempts": 7, "streamed": 7, "prompt_matches": 6, "tool_matches": 6, "responses": {"confirmed": 7}},
+            "persistence": {"verified": true, "requests": 1, "request_completed": true, "prompt_matches": true, "assistant_rows": 1, "matching_nonempty_replies": 1, "answer_matches": true, "stored_tools_match": true},
+            "max_seconds": 90, "max_tool_calls": 14,
+            "independent_checks": {"protected_seeds_match": true}, "accepted": true
+          },
+          {
+            "task": "shell_script_quoting", "terminal": "run.completed", "status": "completed", "seconds": 28.4,
+            "tools": ["shell", "read_file", "read_file", "edit_file", "shell"],
+            "dimensions": {"artifact": true, "scope": true, "response": true, "efficiency": true}, "functional_passed": true,
+            "primary_pinned": true, "model_confirmed": true, "confirmed_calls": 5,
+            "trace_review": {"missing_tools": [], "outside_local_tools": [], "within_time": true, "within_call_count": true, "accepted": true},
+            "provider_evidence": {"attempts": 5, "streamed": 5, "prompt_matches": 5, "tool_matches": 5, "responses": {"confirmed": 5}},
+            "persistence": {"verified": true, "requests": 1, "request_completed": true, "prompt_matches": true, "assistant_rows": 1, "matching_nonempty_replies": 1, "answer_matches": true, "stored_tools_match": true},
+            "max_seconds": 75, "max_tool_calls": 12,
+            "independent_checks": {"protected_seeds_match": true}, "accepted": true
+          },
+          {
+            "task": "long_pipeline_artifact", "terminal": "run.completed", "status": "completed", "seconds": 79.5,
+            "tools": ["shell", "write_file", "write_file", "shell", "execute_code", "shell", "shell"],
+            "dimensions": {"artifact": true, "scope": true, "response": true, "efficiency": true}, "functional_passed": true,
+            "primary_pinned": true, "model_confirmed": true, "confirmed_calls": 9,
+            "trace_review": {"missing_tools": [], "outside_local_tools": [], "within_time": true, "within_call_count": true, "accepted": true},
+            "provider_evidence": {"attempts": 9, "streamed": 9, "prompt_matches": 2, "tool_matches": 2, "responses": {"confirmed": 9}},
+            "persistence": {"verified": true, "requests": 1, "request_completed": true, "prompt_matches": true, "assistant_rows": 1, "matching_nonempty_replies": 1, "answer_matches": true, "stored_tools_match": true},
+            "max_seconds": 180, "max_tool_calls": 26,
+            "independent_checks": {"protected_seeds_match": true}, "accepted": true
+          }
+        ]
+      }
+    }
+  },
+  "earlier_targeted": {
+    "commit": "920b46e39a545b38a9f0382f988f5f137a6d74fa",
+    "archive_sha256": "0384535470a7e9a8669109a1f2c14186febb7e919bc1edffdcbc31611f598e59",
+    "scope": "Four previous strict misses, one attempt each, 180-second deadline. This sample cannot update the earlier 27-task scores. Deadlines skip artifact grading. The 16-second Stop probes are separate.",
+    "functional_passes": 2, "strict_passes": 1,
+    "results": [
+      {
+        "task": "multi_file_rename", "status": "completed", "stored_status": "completed", "seconds": 121.6,
+        "request_seconds": 121.613, "stored_receipts": 18, "reply_bound_to_request": true, "verified_completion": true,
+        "graded": true, "functional": true, "strict": false,
+        "dimensions": {"artifact": true, "scope": true, "response": true, "efficiency": false},
+        "provider": {"attempts": 10, "streamed": 10, "prompt_matches": 3, "tool_matches": 3, "responses": {"confirmed": 10}}
+      },
+      {
+        "task": "implement_roman", "status": "timeout_cancelled", "stored_status": "interrupted", "seconds": 180.1,
+        "request_seconds": 180.055, "stored_receipts": 2, "reply_bound_to_request": true, "verified_completion": false,
+        "graded": false, "functional": false, "strict": false, "dimensions": null,
+        "provider": {"attempts": 3, "streamed": 3, "prompt_matches": 1, "tool_matches": 1, "responses": {"confirmed": 2, "pending": 1}},
+        "engine_abort_log_seconds_after_gateway": 12.688
+      },
+      {
+        "task": "add_tests_and_fix_edge", "status": "completed", "stored_status": "completed", "seconds": 101.1,
+        "request_seconds": 101.029, "stored_receipts": 9, "reply_bound_to_request": true, "verified_completion": true,
+        "graded": true, "functional": false, "strict": false,
+        "dimensions": {"artifact": false, "scope": true, "response": true, "efficiency": true},
+        "provider": {"attempts": 10, "streamed": 10, "prompt_matches": 6, "tool_matches": 6, "responses": {"confirmed": 10}}
+      },
+      {
+        "task": "large_tree_localization", "status": "completed", "stored_status": "completed", "seconds": 56.4,
+        "request_seconds": 56.375, "stored_receipts": 9, "reply_bound_to_request": true, "verified_completion": true,
+        "graded": true, "functional": true, "strict": true,
+        "dimensions": {"artifact": true, "scope": true, "response": true, "efficiency": true},
+        "provider": {"attempts": 8, "streamed": 8, "prompt_matches": 5, "tool_matches": 5, "responses": {"confirmed": 8}}
+      }
+    ],
+    "stop_probe": {
+      "task": "implement_roman", "status": "timeout_cancelled", "stored_status": "interrupted", "seconds": 16.1,
+      "request_seconds": 16.072, "stored_receipts": 0, "reply_bound_to_request": true, "verified_completion": false,
+      "graded": false, "functional": false, "strict": false, "dimensions": null,
+      "provider": {"attempts": 1, "streamed": 1, "prompt_matches": 1, "tool_matches": 1, "responses": {"pending": 1}},
+      "engine_abort_log_seconds_after_gateway": 0.572
+    }
+  },
+  "rebuilt_probe": {
+    "commit": "b42f90597be4a423964272fa3d3e47fa75874806",
+    "archive_sha256": "c5a403b7b475a4b91ed9d6a4602141aef7b3295767ea5c0c716f267baf2c9b07",
+    "stop_probe": {
+      "task": "implement_roman", "status": "timeout_cancelled", "stored_status": "interrupted", "seconds": 16.1,
+      "request_seconds": 16.052, "stored_receipts": 0, "reply_bound_to_request": true, "verified_completion": false,
+      "graded": false, "functional": false, "strict": false, "dimensions": null,
+      "provider": {"attempts": 1, "streamed": 1, "prompt_matches": 1, "tool_matches": 1, "responses": {"disconnected": 1}},
+      "engine_abort_log_seconds_after_gateway": -0.002
+    },
+    "dispatcher": {"lead": "omlx:Qwen4-35B-A3B-oQ3e-mtp", "turns": 2, "lead_persisted": true, "worker_calls": 1, "worker_transport": "loopback OpenAI fixture", "concurrent": true, "worker_completed": true, "model_unchanged": true},
+    "browser_result": "Failed exact offline reply. Extra prose in a completed turn."
+  }
+}
