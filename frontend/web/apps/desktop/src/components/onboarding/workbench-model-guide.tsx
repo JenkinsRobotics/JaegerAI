@@ -131,23 +131,35 @@ export function WorkbenchModelGuide({ request, finish, suspend }: Props) {
         {ready ? <p role="status" className="rounded-lg bg-muted p-3 text-sm break-words">{model} · Connected{reply && <> · <span>{reply}</span></>}</p>
           : loading ? <p role="status">Looking for chat models…</p>
           : models.length ? (
-            <label className="grid gap-2 text-sm">
-              Model
-              <select className="w-full min-w-0 rounded-md border bg-background p-2" disabled={busy} value={model}
-                onChange={event => { setModel(event.target.value); setError('') }}>
-                <option value="">Select a model</option>
-                {[false, true].map(cloud => {
-                  const group = models.filter(item => Boolean(item.is_cloud) === cloud)
-                  return group.length > 0 && (
-                    <optgroup key={String(cloud)} label={cloud ? 'Configured providers' : 'Local models'}>
-                      {group.map(item => <option key={item.id} value={item.id}>
-                        {[item.provider_label, item.id].filter(Boolean).join(' · ')}{item.id === recommended ? ' (recommended)' : ''}
-                      </option>)}
-                    </optgroup>
-                  )
-                })}
-              </select>
-            </label>
+            <div className="grid gap-2">
+              <label className="grid gap-2 text-sm">
+                Model
+                <select className="w-full min-w-0 rounded-md border bg-background p-2" disabled={busy} value={model}
+                  onChange={event => { setModel(event.target.value); setError('') }}>
+                  <option value="">Select a model</option>
+                  {[false, true].map(cloud => {
+                    const group = models.filter(item => Boolean(item.is_cloud) === cloud)
+                    return group.length > 0 && (
+                      <optgroup key={String(cloud)} label={cloud ? 'Configured providers' : 'Local models'}>
+                        {group.map(item => <option key={item.id} value={item.id}>
+                          {[item.provider_label, item.id].filter(Boolean).join(' · ')}{item.id === recommended ? ' (recommended)' : ''}
+                        </option>)}
+                      </optgroup>
+                    )
+                  })}
+                </select>
+              </label>
+              {selected && (
+                <div data-testid="setup-selected-model" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                  {selected.id === recommended && (
+                    <span className="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 font-medium text-primary">
+                      Recommended local model
+                    </span>
+                  )}
+                  <span className="min-w-0 break-all font-mono">{selected.id}</span>
+                </div>
+              )}
+            </div>
           ) : !error && <p className="text-sm">No chat models found. Start Ollama or oMLX with a chat model, or configure a provider on the Gateway. Then refresh.</p>}
         {ready && !initiated && <>
           <SetupPermissions request={request} busy={busy || editingPermissions} setBusy={setEditingPermissions} />
