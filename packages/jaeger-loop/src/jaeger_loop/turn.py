@@ -216,6 +216,18 @@ class _TurnState:
                 and self.convergence.needs_verification)
         )
 
+    def literal_reply(self) -> str | None:
+        """Only one successful, requested file read may supply a literal reply."""
+        proof = self.convergence.evidence
+        history = self.ctx.tool_history
+        if (
+            proof.answer and proof.answer.literal
+            and len(history) == 1 and history[0]["tool"] == "read_file" and history[0]["ok"]
+            and proof.reads == {proof.answer.path: "read"} and not proof.assessment().get("error")
+        ):
+            return proof.answer.literal
+        return None
+
     def record_batch(self, batch_results) -> str | None:
         loop, ctx, step = self.loop, self.ctx, self.ctx.step
         strategy_hint: str | None = None
@@ -462,11 +474,7 @@ def execute_turn(
                     m.acknowledge()
 
             # Drain Stop and Steer before projecting a verified, single-field read.
-            if (
-                proof.answer and (literal := proof.answer.literal)
-                and len(ctx.tool_history) == 1 and ctx.tool_history[0]["tool"] == "read_file"
-                and proof.reads == {proof.answer.path: "read"} and not proof.assessment().get("error")
-            ):
+            if literal := state.literal_reply():
                 ctx.messages.append({"role": "assistant", "content": literal})
                 return state.finish(literal, step - 1, checkpoint=True)
             ctx.step = step
