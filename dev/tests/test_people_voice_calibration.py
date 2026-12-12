@@ -242,5 +242,3 @@ def test_extract_reply_visuals_mermaid_and_authorized_artifacts():
     assert visuals[0]["fallback_text"]
     assert visuals[1]["kind"] == "artifact"
     assert visuals[1]["url"] == "/v1/library/capture.png"
-
-

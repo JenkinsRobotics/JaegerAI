@@ -106,4 +106,3 @@ it('keeps classic free of the redesign-only Usage and System destinations', () =
   expect(tabs).not.toContain('usage')
   expect(tabs).not.toContain('system')
 })
-

@@ -648,4 +648,3 @@ export function CatalogSheet({
     </Sheet>
   )
 }
-

@@ -75,4 +75,3 @@ const PLATFORM_INTRO: Record<string, string> = {
 
 export const introCopy = (platform: MessagingPlatformInfo, m: Translations['messaging']) =>
   m.platformIntro[platform.id] || PLATFORM_INTRO[platform.id] || platform.description
-

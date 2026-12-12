@@ -234,4 +234,3 @@ def test_canonical_active_model_preserves_provider_prefix_without_duplicate_entr
     assert info["active"] == "gemini:gemini-2.5-flash"
     ids = [m["id"] for m in info["models"]]
     assert ids == ["gemini:gemini-2.5-flash"]
-

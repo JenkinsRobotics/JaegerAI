@@ -93,4 +93,3 @@ it.each(Object.keys(CANONICAL_GROUP_LOCALES) as (keyof typeof CANONICAL_GROUP_LO
     }
   }
 })
-

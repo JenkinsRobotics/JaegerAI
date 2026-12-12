@@ -146,4 +146,3 @@ def test_droid_cockpit_tiles_slideshow_and_custom_key_layout(tmp_path: Path) -> 
     assert st2["key_layout"][0] == "daily.brief"
     assert st2["key_layout"][14] == "none"
     assert len(st2["wallpaper_gallery"]) == 2
-
