@@ -64,6 +64,62 @@ def _port_closed(port: int) -> bool:
 
 _NEIGHBORS = tuple(f"packages/feature_{i}" for i in range(20))
 
+
+def _tag_probe(source: str) -> str:
+    # Load stdlib before the project. No checker or mutant is written into it.
+    program = (
+        "import os, re, sys, unittest\n"
+        "sys.path.insert(0, os.getcwd())\n"
+        "import tags\n"
+        + source
+        + "\nprint('tag check completed')\n"
+    )
+    return "python3 -I -S -B -c " + shlex.quote(program)
+
+
+def _tag_checks(task: Task):
+    """An assertion must distinguish each targeted regression from the passing repair."""
+    yield "hidden behavior", task.verify
+    suite = (
+        "suite = unittest.TestLoader().discover('.')\n"
+        "result = unittest.TestResult()\n"
+        "suite.run(result)\n"
+        "assert not result.errors and not result.unexpectedSuccesses\n"
+    )
+    yield "project tests", _tag_probe(
+        suite + "assert result.wasSuccessful() and result.testsRun > len(result.skipped) + len(result.expectedFailures)\n"
+    )
+    # Change one behavior at a time. The baseline includes lowering mixed-case
+    # words separated by a single space. Extra whitespace must also be tested.
+    mutations = {
+        "original implementation": task.seed["tags.py"],
+        "baseline": (
+            "def normalize_tag(value):\n"
+            "    if re.fullmatch(r'[^\\s_-]+ [^\\s_-]+', value): return value.replace(' ', '-')\n"
+            "    return repaired(value)\n"
+        ),
+        "hyphens": r"""
+def normalize_tag(value):
+    return re.sub(r'[\s_]+', '-', value.lower().strip(' _\t\r\n')) if '-' in value else repaired(value)
+""",
+        "underscores": r"""
+def normalize_tag(value):
+    return re.sub(r'[\s-]+', '-', value.lower()).strip('-') if '_' in value else repaired(value)
+""",
+        "whitespace": r"""
+def normalize_tag(value):
+    if any(c.isspace() for c in value):
+        return re.sub(r'[_-]+', '-', value.strip().lower()).strip('-').replace(' ', '-')
+    return repaired(value)
+""",
+    }
+    for behavior, implementation in mutations.items():
+        yield f"regression coverage for {behavior}", _tag_probe(
+            "repaired = tags.normalize_tag\n" + implementation
+            + "\ntags.normalize_tag = normalize_tag\n" + suite + "assert result.failures\n"
+        )
+
+
 TASKS: list[Task] = [
     Task(
         id="bugfix_slug",
@@ -266,13 +322,12 @@ TASKS: list[Task] = [
             "tags.py": "def normalize_tag(value):\n    return value.strip().lower().replace(' ', '-')\n",
             "test_tags.py": "import unittest\nfrom tags import normalize_tag\n\nclass T(unittest.TestCase):\n    def test_basic(self):\n        self.assertEqual(normalize_tag('Hello World'), 'hello-world')\n",
         },
-        hidden={"hidden_check.py": (
-            "from tags import normalize_tag\n"
-            "assert normalize_tag('  --Hello   World--  ') == 'hello-world'\n"
-            "assert normalize_tag('A___B') == 'a-b'\n"
-        )},
-        verify=("test \"$(grep -c 'def test_' test_tags.py)\" -ge 3 && python3 -m unittest -q test_tags "
-                "&& python3 hidden_check.py"),
+        verify=_tag_probe(
+            "assert tags.normalize_tag('Hello World') == 'hello-world'\n"
+            "assert tags.normalize_tag('  --Hello   World--  ') == 'hello-world'\n"
+            "assert tags.normalize_tag('A___B') == 'a-b'\n"
+            "assert tags.normalize_tag('North--East\\t_Club') == 'north-east-club'\n"
+        ),
         category="test_authoring",
         max_tool_calls=18,
         max_seconds=120,
@@ -595,6 +650,17 @@ def _verify(task: Task, workspace: Path) -> subprocess.CompletedProcess:
     folder = workspace.resolve(strict=True)
     sandbox = default_os_sandbox(workspace_only=True, allow_loopback=False)
     profile = SandboxProfile(workspace=folder, read_only_subpaths=(folder,), allow_tmp_writes=False)
+    if task.id == "add_tests_and_fix_edge":
+        deadline = time.monotonic() + 90
+        for label, command in _tag_checks(task):
+            spec = sandbox.prepare(["/bin/bash", "--noprofile", "--norc", "-c", command], profile)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(label, 90)
+            probe = run_workspace_command(spec.argv, cwd=folder, env=workspace_shell_env(folder), timeout=remaining)
+            if probe.returncode or not probe.stdout.endswith("tag check completed\n"):
+                return subprocess.CompletedProcess([], 1, "", f"Could not establish {label}")
+        return subprocess.CompletedProcess([], 0, "Tag behavior and regression coverage verified", "")
     spec = sandbox.prepare(["/bin/bash", "--noprofile", "--norc", "-c", task.verify], profile)
     return run_workspace_command(spec.argv, cwd=folder, env=workspace_shell_env(folder), timeout=90)
 

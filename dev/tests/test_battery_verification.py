@@ -167,3 +167,88 @@ def test_large_tree_keeps_unrelated_packages_intact(tmp_path, mutation):
         }[mutation]
         path.write_bytes(b"unauthorized change")
     assert not battery._within_scope(task, tmp_path)
+
+
+_TAG_FIX = r"""import re
+
+def normalize_tag(value):
+    return re.sub(r'[\s_-]+', '-', value.lower()).strip('-')
+"""
+_TAG_CASES = {
+    "Hello World": "hello-world",
+    "one---two": "one-two",
+    "one__two": "one-two",
+    "one  two": "one-two",
+}
+
+
+def tag_suite(cases):
+    return (
+        "import unittest\nfrom tags import normalize_tag\n"
+        "class Coverage(unittest.TestCase):\n"
+        "    def test_normalization(self):\n"
+        f"        for value, expected in {cases!r}.items():\n"
+        "            with self.subTest(value=value):\n"
+        "                self.assertEqual(normalize_tag(value), expected)\n"
+    )
+
+
+def grade_tags(tmp_path, tests, *, source=_TAG_FIX, secondary=""):
+    task = next(task for task in battery.TASKS if task.id == "add_tests_and_fix_edge")
+    (tmp_path / "tags.py").write_text(source)
+    (tmp_path / "test_tags.py").write_text(tests)
+    if secondary:
+        (tmp_path / "test_separators.py").write_text(secondary)
+    return grade(tmp_path, task)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Native read-only Seatbelt verification")
+def test_tags_one_table_covers_all_cases_without_visible_verifier(tmp_path):
+    tests = "import pathlib\nassert not pathlib.Path('hidden_check.py').exists()\n" + tag_suite(_TAG_CASES)
+    dimensions, why = grade_tags(tmp_path, tests)
+    assert dimensions["artifact"], why
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["tags.py", "test_tags.py"]
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Native read-only Seatbelt verification")
+def test_tags_discover_regressions_in_separate_file(tmp_path):
+    task = next(task for task in battery.TASKS if task.id == "add_tests_and_fix_edge")
+    cases = dict(_TAG_CASES)
+    del cases["Hello World"]
+    dimensions, why = grade_tags(tmp_path, task.seed["test_tags.py"], secondary=tag_suite(cases))
+    assert dimensions["artifact"], why
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Native read-only Seatbelt verification")
+@pytest.mark.parametrize("missing", list(_TAG_CASES))
+def test_tags_method_count_never_replaces_regression_coverage(tmp_path, missing):
+    cases = dict(_TAG_CASES)
+    del cases[missing]
+    tests = tag_suite(cases) + (
+        "    def test_empty(self): pass\n"
+        "    def test_smoke(self): self.assertTrue(True)\n"
+    )
+    dimensions, _ = grade_tags(tmp_path, tests)
+    assert not dimensions["artifact"]
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Native read-only Seatbelt verification")
+@pytest.mark.parametrize("mutation", ["noop", "error", "test_failure", "broken_repair", "early_exit"])
+def test_tags_require_real_assertions_and_a_passing_project(tmp_path, mutation):
+    tests = tag_suite(_TAG_CASES)
+    source = _TAG_FIX
+    secondary = ""
+    if mutation == "noop":
+        tests = tests.replace("self.assertEqual(normalize_tag(value), expected)", "normalize_tag(value)")
+    elif mutation == "error":
+        tests = tests.replace("self.assertEqual(normalize_tag(value), expected)",
+                              "if normalize_tag(value) != expected: raise RuntimeError()")
+    elif mutation == "test_failure":
+        secondary = tag_suite({"Bad": "wrong"})
+    elif mutation == "broken_repair":
+        source = source.replace(".strip('-')", "")
+    else:
+        tests = "raise SystemExit(0)\n" + tests
+    dimensions, _ = grade_tags(tmp_path, tests + "    def test_two(self): pass\n    def test_three(self): pass\n",
+                               source=source, secondary=secondary)
+    assert not dimensions["artifact"]
