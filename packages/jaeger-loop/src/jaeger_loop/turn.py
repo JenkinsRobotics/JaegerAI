@@ -226,8 +226,9 @@ class _TurnState:
                 t_args if isinstance(t_args, Mapping) else None,
                 ok=res.ok,
                 returncode=res.metadata.get("returncode") if isinstance(res.metadata, Mapping) else None,
+                shell_receipt=res if t_name == res.tool_name == "shell" else None,
                 missing_python=(
-                    t_name == res.tool_name == "shell" and not res.ok
+                    t_name == res.tool_name == "shell" and not res.ok and not res.truncated
                     and isinstance(res.metadata, Mapping) and res.metadata.get("process_diagnostic") is True
                     and bool(re.fullmatch(
                         r"\[stderr\]\n/bin/sh: (?:\d+: |line \d+: )?python: (?:command )?not found",

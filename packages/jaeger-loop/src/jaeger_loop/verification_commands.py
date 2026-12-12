@@ -9,6 +9,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from jaeger_contracts import ToolResult
+
 logger = logging.getLogger(__name__)
 
 _SHELL_TOOLS = frozenset({"shell", "run_shell", "terminal", "bash", "exec_command"})
@@ -20,6 +22,47 @@ _NO_TESTS = frozenset({
 _PYTHON = re.compile(r"python(?:3(?:\.\d+)?)?")
 _SAME_DIRECTORY = re.compile(r"^cd[ \t]+\./?[ \t]*&&[ \t]*")
 _SCRIPT = re.compile(r"(?:test(?:[._-].+)?|.+[._-](?:test|spec))\.(?:py|sh|[cm]?js)")
+_NO_PYTEST = re.compile(
+    r"\[stderr\]\n(?:/(?:[^/:\r\n]+/)*)?python(?:3(?:\.\d+)?)?: No module named pytest"
+)
+_UNITTEST_OK = re.compile(
+    r"(?:^|\n)-{70}\nRan ([1-9]\d{0,8}) tests? in \d+(?:\.\d+)?s\n\n"
+    r"OK(?: \(skipped=(\d{1,9})\))?\Z"
+)
+
+
+def python_suite_file(key: tuple[str, ...], module: str) -> tuple[str, str] | None:
+    """Map only a single, unfiltered Python suite to its file in the command's cwd."""
+    directory, interpreter, *args = key
+    if interpreter not in {"python", "python3"} or args[:2] != ["-m", module]:
+        return None
+    targets = [arg for arg in args[2:] if arg not in {"-v", "-q", "--verbose", "--quiet"}]
+    if len(targets) != 1:
+        return None
+    target = targets[0]
+    if target.endswith(".py"):
+        target = target.removeprefix("./")[:-3]
+    elif module == "unittest":
+        target = target.replace(".", "/")
+    else:
+        return None
+    if not all(part.isidentifier() for part in target.split("/")):
+        return None
+    return directory, target + ".py"
+
+
+def missing_pytest(result: ToolResult) -> bool:
+    """Only Python's sole startup diagnostic qualifies, never an import or collection error."""
+    return (
+        not result.ok and not result.truncated and (result.metadata or {}).get("process_diagnostic") is True
+        and bool(_NO_PYTEST.fullmatch((result.output or "").strip()))
+    )
+
+
+def unittest_ran(result: ToolResult) -> bool:
+    """Exit zero also covers empty suites and all-skipped runs."""
+    summary = _UNITTEST_OK.search((result.output or "").strip())
+    return bool(result.ok and not result.truncated and summary and int(summary[1]) > int(summary[2] or 0))
 
 
 def _project_cwd(raw: str, workspace: Path | None) -> bool:
@@ -69,7 +112,8 @@ def test_command_key(
     name: str, args: Mapping[str, Any], workspace: Path | None,
 ) -> tuple[str, ...] | None:
     """Identify one test in its actual working directory from a shell receipt."""
-    cwd = str(args.get("cwd") or "").strip()
+    # The shell treats whitespace in a directory name literally.
+    cwd = str(args.get("cwd") or "")
     if name not in _SHELL_TOOLS or not _project_cwd(cwd, workspace):
         return None
     command = str(args.get("command") or args.get("cmd") or "").strip()

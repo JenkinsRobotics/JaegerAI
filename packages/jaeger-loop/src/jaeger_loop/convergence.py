@@ -9,8 +9,15 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from jaeger_contracts import ToolResult
+
 from .task_evidence import TaskEvidence
-from .verification_commands import test_command_key
+from .verification_commands import (
+    missing_pytest,
+    python_suite_file,
+    test_command_key,
+    unittest_ran,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -71,11 +78,12 @@ class PostEditVerificationGuard:
         self.last_test_failure: int | None = None
         self._failed_checks: dict[tuple[str, ...], int | None] = {}
         self._unstarted_python: set[tuple[str, ...]] = set()
+        self._unstarted_pytest: set[tuple[str, ...]] = set()
         self.nudges_used: int = 0
 
     @property
     def has_unresolved_check(self) -> bool:
-        return bool(self._failed_checks or self._unstarted_python)
+        return bool(self._failed_checks or self._unstarted_python or self._unstarted_pytest)
 
     def record_tool_result(
         self,
@@ -85,6 +93,7 @@ class PostEditVerificationGuard:
         ok: bool = True,
         returncode: int | None = None,
         missing_python: bool = False,
+        shell_receipt: ToolResult | None = None,
     ) -> None:
         name = (tool_name or "").strip().lower()
         if self.mutated_files and (name in _VERIFY_TOOLS or name == "remote_exec"):
@@ -98,15 +107,29 @@ class PostEditVerificationGuard:
                 directory, runner, *parameters = key
                 if ok and status == 0:
                     self._failed_checks.pop(key, None)
+                    self._unstarted_pytest.discard(key)
                     if runner in {"python", "python3"}:
-                        self._unstarted_python.discard((directory, *parameters))
+                        self._unstarted_python.discard((directory, "python", *parameters))
+                    if (
+                        shell_receipt and (self._unstarted_python or self._unstarted_pytest)
+                        and (target := python_suite_file(key, "unittest")) and unittest_ran(shell_receipt)
+                    ):
+                        # Only startup errors can be resolved by another runner.
+                        # Genuine failures above still require the original command.
+                        for pending in (self._unstarted_python, self._unstarted_pytest):
+                            pending.difference_update({k for k in pending if python_suite_file(k, "pytest") == target})
                 elif not ok and status == 127 and runner == "python" and missing_python:
                     # Shell lookup failed before the suite ran. The same suite may
                     # start under python3, but a real test failure remains binding.
-                    self._unstarted_python.add((directory, *parameters))
+                    self._unstarted_python.add(key)
+                elif (
+                    not ok and status == 1 and shell_receipt
+                    and python_suite_file(key, "pytest") and missing_pytest(shell_receipt)
+                ):
+                    self._unstarted_pytest.add(key)
                 else:
                     self._failed_checks[key] = status or None
-                self.last_test_failure = next(reversed(self._failed_checks.values()), None)
+                self.last_test_failure = next(reversed(self._failed_checks.values()), 1 if self._unstarted_pytest else None)
             self.needs_verification = not key or self.has_unresolved_check
             return
         if not ok or name not in _CODE_EDIT_TOOLS:
@@ -187,6 +210,7 @@ class TaskConvergenceController:
         self._print_probes = 0
         self._data_input = bool(re.search(r"\.(?:csv|tsv|jsonl?|ndjson|xlsx?|ya?ml)\b", prompt, re.IGNORECASE))
         self.evidence = TaskEvidence(prompt, self._workspace)
+        self._allow_runner_change = not self.evidence.command and not re.search(r"\bpytest\b", prompt, re.IGNORECASE)
         self.expected_artifacts = self.evidence.names
         self.stage: str = "localize"
         self.read_calls_since_edit: int = 0
@@ -235,10 +259,12 @@ class TaskConvergenceController:
         has_verify_tool: bool = True,
         verify_edits: bool = False,
         missing_python: bool = False,
+        shell_receipt: ToolResult | None = None,
     ) -> str | None:
         """Record one tool execution and return a strategy-shift hint if a stall alarm trips."""
         self._verify_guard.record_tool_result(
             tool_name, arguments, ok=ok, returncode=returncode, missing_python=missing_python,
+            shell_receipt=shell_receipt if self._allow_runner_change else None,
         )
         name = (tool_name or "").strip().lower()
         group_checks = (
@@ -307,8 +333,8 @@ class TaskConvergenceController:
                     if sys.platform == "darwin" and any(f.endswith(".py") for f in self.mutated_files) else ""
                 )
                 return (
-                    "After the requested edits, group normal and edge cases into one test run. "
-                    "Use existing project tests or, if allowed, add a focused test file with assertions. "
+                    "Use existing tests for minimal fixes. Add tests only if needed and in scope. "
+                    "Group normal and edge cases into one test run. "
                     "Check behavior against project or standard library conventions as well as your own examples. "
                     f"{data_check}{runner}Run the direct test command once. Avoid separate calls to print each input. "
                     "Respect file limits and denied actions."

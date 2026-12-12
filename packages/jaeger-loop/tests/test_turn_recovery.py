@@ -261,6 +261,16 @@ def test_explicit_individual_checks_and_new_edits_keep_their_own_budget(tmp_path
     assert "successful targeted test" in controller.force_synthesis_reason()
 
 
+def test_verification_hint_prefers_existing_tests_for_minimal_edits(tmp_path):
+    from jaeger_loop import TaskConvergenceController
+
+    controller = TaskConvergenceController("Make a minimal fix and run tests.", workspace=tmp_path)
+    hint = controller.record_tool_result("edit_file", {"path": "parser.py"}, verify_edits=True)
+    assert "existing" in hint and "minimal" in hint
+    assert "only if" in hint and "in scope" in hint
+    assert controller.record_tool_result("edit_file", {"path": "parser.py"}, verify_edits=True) is None
+
+
 def test_data_task_reminder_checks_original_reader_values_and_respects_scope(tmp_path):
     from jaeger_loop import TaskConvergenceController
 
