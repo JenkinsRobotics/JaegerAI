@@ -46,6 +46,32 @@ def _closest_region_hint(original: str, target: str) -> str:
 class SearchReplaceEditor:
     """Cascading fault-tolerant editor (aider pattern): exact -> rstrip -> relative indent."""
 
+    @staticmethod
+    def schema() -> dict:
+        return {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "target": {
+                    "type": "string",
+                    "description": "Copy exact text from the file. Include context to make a single match unique.",
+                },
+                "replacement": {
+                    "type": "string",
+                    "description": "New text including any unchanged context. Use an empty string to delete the match.",
+                },
+                "replace_all": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": (
+                        "Set true only when every exact occurrence in this file should change. "
+                        "For a rename, update the import and its uses together so lint passes."
+                    ),
+                },
+            },
+            "required": ["path", "target", "replacement"],
+        }
+
     @property
     def name(self) -> str:
         return "aider_search_replace"
@@ -62,7 +88,9 @@ class SearchReplaceEditor:
             if key in payload and payload.get(key) is not None:
                 replacement = str(payload.get(key))
                 break
-        replace_all = bool(payload.get("replace_all", False))
+        replace_all = payload.get("replace_all", False)
+        if not isinstance(replace_all, bool):
+            return EditOutcome(False, self.name, str(path), "Use a boolean for replace_all (true or false).")
         if not target:
             return EditOutcome(False, self.name, str(path), "Empty search target.")
         if target == replacement:

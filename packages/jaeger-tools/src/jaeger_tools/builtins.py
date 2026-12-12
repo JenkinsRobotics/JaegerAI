@@ -243,16 +243,7 @@ def register_builtin_tools(
     _add(ToolSpec(
         name="edit_file",
         description="Edit a file using fault-tolerant search/replace (`target` -> `replacement`) with automatic syntax/lint rollback. Works on workspace files and any non-secret host repo in full_access mode.",
-        schema={
-            "type": "object",
-            "properties": {
-                "path": {"type": "string"},
-                "target": {"type": "string"},
-                "replacement": {"type": "string"},
-                "replace_all": {"type": "boolean"},
-            },
-            "required": ["path", "target", "replacement"],
-        },
+        schema=SearchReplaceEditor.schema(),
         handler=_edit_file,
         tier="write_local",
         read_only=False,
