@@ -2,6 +2,7 @@ import { useStore } from '@nanostores/react'
 import { useCallback, useId, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
+import { unifiedUI } from '@/lib/unified-ui'
 import { Codicon } from '@/components/ui/codicon'
 import { useI18n } from '@/i18n'
 import { FileText } from '@/lib/icons'
@@ -130,7 +131,7 @@ export function RenameSplash({ reopened }: RenameSplashProps) {
             <Button className="discovery-welcome-action" onClick={() => leave('button', reopened)}>
               {copy.renameSplash.done}
             </Button>
-            {PORTAL_SHELL_RELEASE_ENABLED && (
+            {!unifiedUI && PORTAL_SHELL_RELEASE_ENABLED && (
               <Button
                 className="discovery-welcome-action"
                 onClick={() => {
@@ -191,7 +192,7 @@ export function RenameSplash({ reopened }: RenameSplashProps) {
           >
             {themeCopy.style.action}
           </Button>
-          {PORTAL_SHELL_RELEASE_ENABLED && (
+          {!unifiedUI && PORTAL_SHELL_RELEASE_ENABLED && (
             <Button
               className="discovery-welcome-action"
               onClick={() => {

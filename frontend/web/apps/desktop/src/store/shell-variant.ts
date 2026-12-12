@@ -3,6 +3,7 @@ import { useStore } from '@nanostores/react'
 import { atom, computed } from 'nanostores'
 
 import { persistentAtom } from '@/lib/persisted'
+import { unifiedUI } from '@/lib/unified-ui'
 
 import { DESKTOP_BUTTON_ACTIONS, recordAction, recordFeatureToggle } from './desktop-metrics'
 import { provideClassicRecovery, providePortalPresentation } from './shell-presentation'
@@ -48,7 +49,7 @@ export function resolvePortalPreferred(
  *  choice (gated by `PORTAL_SHELL_RELEASE_ENABLED`). Window-independent apart from that override —
  *  `shell-policy.ts` names each behaviour every window must agree on. */
 export const $portalPreferred = computed([$shellChoice, $shellForced], (choice, forced) =>
-  resolvePortalPreferred(choice, forced)
+  unifiedUI || resolvePortalPreferred(choice, forced)
 )
 
 /** Whether THIS window renders the portal shell for a stored choice. The HUD does: it is the same
@@ -57,7 +58,7 @@ export const $portalPreferred = computed([$shellChoice, $shellForced], (choice, 
 export const rendersPortalShell = (
   choice: boolean | null,
   enabled: boolean = PORTAL_SHELL_RELEASE_ENABLED
-): boolean => resolvePortalPreferred(choice, $shellForced.get(), enabled) && !isBrowserWindow()
+): boolean => unifiedUI || (resolvePortalPreferred(choice, $shellForced.get(), enabled) && !isBrowserWindow())
 
 /** Whether THIS window renders the redesigned (portal) shell — the one presentation read, mirrored
  *  to `<html data-shell="portal">` for CSS. */
@@ -72,6 +73,8 @@ export function usePortalShell(): boolean {
 }
 
 export function setPortalPreferred(enabled: boolean): void {
+  if (unifiedUI) return
+
   const previous = $portalPreferred.get()
   const stored = $shellChoice.get()
 

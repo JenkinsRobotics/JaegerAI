@@ -22,7 +22,7 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
         statusItem.menu = makeStatusMenu()
         self.statusItem = statusItem
         if statusItem.button != nil {
-            log.info("JaegerAI menu bar item installed")
+            log.notice("JaegerAI menu bar item installed")
         }
         showWindow()
     }
@@ -120,7 +120,7 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        log.info("Gateway page loaded at \(self.gateway.absoluteString, privacy: .public)")
+        log.notice("Gateway page loaded at \(self.gateway.absoluteString, privacy: .public)")
     }
 }
 

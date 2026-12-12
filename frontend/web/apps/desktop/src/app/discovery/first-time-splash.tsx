@@ -2,6 +2,7 @@ import { useStore } from '@nanostores/react'
 import { type RefObject, useCallback, useEffect, useId, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
+import { unifiedUI } from '@/lib/unified-ui'
 import { Codicon } from '@/components/ui/codicon'
 import { useI18n } from '@/i18n'
 import {
@@ -167,7 +168,7 @@ function Places({ nextRef, onNext, subtitleId, titleId }: PlacesProps) {
         <Button className="discovery-welcome-action" onClick={onNext} ref={nextRef}>
           {copy.style.action}
         </Button>
-        {PORTAL_SHELL_RELEASE_ENABLED && (
+        {!unifiedUI && PORTAL_SHELL_RELEASE_ENABLED && (
           <Button
             className="discovery-welcome-action"
             onClick={() => {
@@ -245,7 +246,7 @@ function Style({ onBack, reopened, subtitleId, titleId, titleRef }: StyleProps) 
             {copy.start}
           </Button>
         )}
-        {PORTAL_SHELL_RELEASE_ENABLED && (
+        {!unifiedUI && PORTAL_SHELL_RELEASE_ENABLED && (
           <Button
             className="discovery-welcome-action"
             onClick={() => {

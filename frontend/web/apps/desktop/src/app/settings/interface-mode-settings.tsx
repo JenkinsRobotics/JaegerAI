@@ -2,6 +2,7 @@ import { useStore } from '@nanostores/react'
 import { createContext, useContext } from 'react'
 
 import { SegmentedControl } from '@/components/ui/segmented-control'
+import { unifiedUI } from '@/lib/unified-ui'
 import { useI18n } from '@/i18n'
 import { triggerHaptic } from '@/lib/haptics'
 import { $desktopMetricsGate } from '@/store/desktop-metrics'
@@ -25,7 +26,7 @@ export function RedesignedInterfaceToggle() {
   const metricsGate = useStore($desktopMetricsGate)
   const feedback = useContext(InterfaceModeFeedbackContext)
 
-  if (!PORTAL_SHELL_RELEASE_ENABLED) {
+  if (unifiedUI || !PORTAL_SHELL_RELEASE_ENABLED) {
     return null
   }
 

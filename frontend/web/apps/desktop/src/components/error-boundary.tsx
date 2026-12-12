@@ -1,6 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react'
 
 import { Button } from '@/components/ui/button'
+import { unifiedUI } from '@/lib/unified-ui'
 import { ErrorState } from '@/components/ui/error-state'
 import { useI18n } from '@/i18n'
 import { requestSendDiagnostics } from '@/store/send-diagnostics'
@@ -184,7 +185,7 @@ function RootErrorFallback({ error, reset }: ErrorBoundaryFallbackProps) {
         <Button className="font-semibold" onClick={reset} size="lg">
           {t.common.retry}
         </Button>
-        {portalShell && (
+        {portalShell && !unifiedUI && (
           <Button
             onClick={() => {
               // Through the shared preference store (writeKey + outbox), never a raw

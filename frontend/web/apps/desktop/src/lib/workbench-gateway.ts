@@ -115,7 +115,6 @@ export function installWorkbenchGateway() {
       'hermes.desktop.guidance.v1': JSON.stringify({ renameSplash: 'not_applicable', firstTimeSplash: 'seen',
         usageStatsOffer: 'cleared', developerViewOffer: 'accepted' }),
       'hermes-desktop-onboarded-v1': '1',
-      'hermes.desktop.agentShell.v1': 'true',
       'hermes.desktop.portalStatusBar.v1': 'true'
     }
     for (const [key, value] of Object.entries(defaults)) {

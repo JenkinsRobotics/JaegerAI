@@ -143,6 +143,7 @@ function rendererAssets(command: string) {
 
 export default defineConfig(({ command, mode }) => ({
   base: './',
+  define: { __JAEGER_UNIFIED_UI__: 'true' },
   ...rendererAssets(command),
   css: {
     // Pin an explicit (empty) PostCSS config. Tailwind is handled entirely by
