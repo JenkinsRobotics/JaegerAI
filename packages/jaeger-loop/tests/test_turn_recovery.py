@@ -150,3 +150,55 @@ def test_generic_post_edit_candidate_is_held_until_verified(project, tmp_path):
     ).run_turn("Fix the module.")
     assert flags == [False, True, True, False]
     assert result["content"] == "Verified."
+
+
+@pytest.mark.parametrize("answer", [
+    "Done. All tests passed.",
+    "Let me verify:<tool_call>\n<function=execute_code>\n<parameter=code>pass</parameter></function></tool_call>",
+])
+def test_no_success_for_unverified_edit_after_final_reminder(project, tmp_path, answer):
+    (tmp_path / "app.py").write_text("value = 0\n")
+    model = ReplayModel([
+        call("write_file", path="app.py", content="value = 1"),
+        {"content": "Done."}, {"content": answer},
+    ])
+    out = AgentLoop(
+        tools=project[0], model=model, workspace=tmp_path, verify_after_edit=True,
+    ).run_turn("Fix app.py and run tests.")
+    assert out["verdict"] == "incomplete" and out["ok"] is False
+    assert out["verification"]["artifacts"][0]["path"] == "app.py"
+    assert out["verification"]["issues"] and "passing" in out["error"]
+    assert out["content"] == out["messages"][-1]["content"] == out["error"]
+    assert "<tool_call>" not in out["content"] and len(model.calls) == 3
+    assert project[1] == ["app.py"]
+
+
+def test_user_can_ask_for_a_code_change_without_running_tests(project, tmp_path):
+    (tmp_path / "app.py").write_text("value = 0\n")
+    model = ReplayModel([
+        call("write_file", path="app.py", content="value = 1"),
+        {"content": "Edited app.py. Tests were skipped."},
+    ])
+    out = AgentLoop(
+        tools=project[0], model=model, workspace=tmp_path, verify_after_edit=True,
+    ).run_turn("Edit app.py. Do not run tests.")
+    assert out["verdict"] == "complete" and len(model.calls) == 2
+    assert [action["tool"] for action in out["tool_calls"]] == ["write_file"]
+
+
+def test_tool_free_recovery_cannot_print_an_action_as_a_completed_answer(project, tmp_path):
+    model = ReplayModel([
+        call("write_file", path="report.json"), {},
+        {"content": "Verifying:<tool_call>\n<function=shell>\n<parameter=command>ls"},
+    ])
+    out = AgentLoop(tools=project[0], model=model, workspace=tmp_path).run_turn("Write report.json.")
+    assert out["verdict"] == "incomplete" and out["ok"] is False
+    assert "did not run" in out["content"] and "<tool_call>" not in out["content"]
+    assert len(out["tool_calls"]) == 1 and len(model.calls) == 3
+
+
+def test_documentation_sample_is_still_text(project):
+    text = "Example\n```xml\n<tool_call><function=shell></function></tool_call>\n```"
+    model = ReplayModel([{"content": text}])
+    out = AgentLoop(tools=project[0], model=model).run_turn("Explain the XML format.")
+    assert out["verdict"] == "complete" and out["content"] == text

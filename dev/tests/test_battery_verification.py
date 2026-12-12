@@ -1,5 +1,6 @@
 """The benchmark must independently and safely grade model-authored files."""
 
+import json
 import sys
 from pathlib import Path
 
@@ -73,3 +74,23 @@ def test_inventory_prompt_documents_exception_contract():
         and "except ValueError" in task.hidden["hidden_inventory.py"]
     )
     assert "remaining" in task.prompt
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Read-only Seatbelt verification")
+@pytest.mark.parametrize("average", [90, 91])
+def test_pipeline_checks_report_in_a_read_only_sandbox(tmp_path, average):
+    task = next(t for t in battery.TASKS if t.id == "long_pipeline_artifact")
+    (tmp_path / "raw.csv").write_text(task.seed["raw.csv"])
+    (tmp_path / "metrics.py").write_text(
+        "def average_score(rows):\n"
+        "    return sum(float(row['score']) for row in rows) / len(rows) if rows else 0.0\n"
+    )
+    (tmp_path / "test_metrics.py").write_text(
+        "import unittest\nfrom metrics import average_score\n"
+        "class Tests(unittest.TestCase):\n"
+        "    def test_empty(self): self.assertEqual(average_score([]), 0.0)\n"
+        "    def test_one(self): self.assertEqual(average_score([{'score':'4'}]), 4.0)\n"
+    )
+    (tmp_path / "report.json").write_text(json.dumps({"count": 4, "average": average}))
+    result, reason = grade(tmp_path, task)
+    assert result["artifact"] == (average == 90), reason

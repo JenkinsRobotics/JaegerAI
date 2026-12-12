@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import logging
 import os
 import threading
 import time
@@ -17,10 +18,15 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
-from typing import Any, Callable, Iterator, Mapping, Sequence
+from typing import Any
 
 from jaeger_contracts import ModelProfile
+
+from .chat_stream import chat_frames, validate_chat_frame
+
+logger = logging.getLogger(__name__)
 
 StreamSink = Callable[[str, str], None]
 _stream_sink_var: ContextVar[StreamSink | None] = ContextVar("jaeger_model_stream_sink", default=None)
@@ -85,8 +91,8 @@ def _emit_delta(kind: str, delta: str) -> None:
     if sink is not None:
         try:
             sink(kind, delta)
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Stream callback failed (%s)", type(exc).__name__)
 
 
 _LOOPBACK_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -574,7 +580,9 @@ class OllamaModel:
             } - {""}
             if ollama_tool_names:
                 try:
-                    from jaeger_reliability.tool_repair import repair_plain_text_tool_calls
+                    from jaeger_reliability.tool_repair import (
+                        repair_plain_text_tool_calls,
+                    )
                     repaired, scrubbed = repair_plain_text_tool_calls(content, allowed_tool_names=ollama_tool_names)
                     if repaired:
                         content = scrubbed
@@ -586,8 +594,8 @@ class OllamaModel:
                                 "name": str(rfn.get("name") or ""),
                                 "arguments": json.loads(rargs) if isinstance(rargs, str) else dict(rargs),
                             })
-                except Exception:  # noqa: BLE001
-                    pass
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("Provider response normalization failed (%s)", type(exc).__name__)
 
         if content and "<think>" in content and "</think>" in content:
             try:
@@ -600,8 +608,8 @@ class OllamaModel:
                         if m:
                             thinking = m.group(1).strip()
                     content = cleaned
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Provider response normalization failed (%s)", type(exc).__name__)
 
         return {
             "content": content,
@@ -674,20 +682,25 @@ class OpenAICompatModel:
             } - {""}
             # Apply provider-specific schema sanitizers (Moonshot/Kimi & Gemini)
             try:
-                from jaeger_reliability.moonshot_schema import is_moonshot_model, sanitize_moonshot_tools
+                from jaeger_reliability.moonshot_schema import (
+                    is_moonshot_model,
+                    sanitize_moonshot_tools,
+                )
                 if is_moonshot_model(self._model):
                     oai_tools = sanitize_moonshot_tools(oai_tools)
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Optional tool schema normalization failed (%s)", type(exc).__name__)
             if "gemini" in self._model.lower():
                 try:
-                    from jaeger_reliability.gemini_schema import prepare_gemini_tool_parameters
+                    from jaeger_reliability.gemini_schema import (
+                        prepare_gemini_tool_parameters,
+                    )
                     for t in oai_tools:
                         fn = t.get("function")
                         if isinstance(fn, dict) and isinstance(fn.get("parameters"), dict):
                             fn["parameters"] = prepare_gemini_tool_parameters(fn["parameters"])
-                except Exception:  # noqa: BLE001
-                    pass
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("Optional tool schema normalization failed (%s)", type(exc).__name__)
             payload["tools"] = oai_tools
         if "api.openai.com" in self._base_url:
             sys_prefix = "".join(str(m.get("content") or "") for m in messages if m.get("role") == "system")
@@ -700,18 +713,13 @@ class OpenAICompatModel:
             thinking_parts: list[str] = []
             tc_acc: dict[int, dict[str, Any]] = {}
             usage: dict[str, Any] = {}
-            for line in _post_stream_lines(
+            lines = _post_stream_lines(
                 f"{self._base_url}/chat/completions",
                 payload,
                 headers=headers,
                 timeout_s=self._timeout_s,
-            ):
-                if not line.startswith("data:"):
-                    continue
-                body = line[5:].strip()
-                if not body or body == "[DONE]":
-                    continue
-                chunk = json.loads(body)
+            )
+            for chunk in chat_frames(lines):
                 if chunk.get("usage"):
                     usage = chunk["usage"]
                 choices = chunk.get("choices") or []
@@ -752,7 +760,9 @@ class OpenAICompatModel:
             final_text = "".join(content_parts)
             if not tool_calls and allowed_tool_names and final_text:
                 try:
-                    from jaeger_reliability.tool_repair import repair_plain_text_tool_calls
+                    from jaeger_reliability.tool_repair import (
+                        repair_plain_text_tool_calls,
+                    )
                     repaired, scrubbed = repair_plain_text_tool_calls(final_text, allowed_tool_names=allowed_tool_names)
                     if repaired:
                         final_text = scrubbed
@@ -764,8 +774,8 @@ class OpenAICompatModel:
                                 "name": str(rfn.get("name") or ""),
                                 "arguments": json.loads(rargs) if isinstance(rargs, str) else dict(rargs),
                             })
-                except Exception:  # noqa: BLE001
-                    pass
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("Provider response normalization failed (%s)", type(exc).__name__)
             return {
                 "content": final_text,
                 "thinking": "".join(thinking_parts),
@@ -785,7 +795,10 @@ class OpenAICompatModel:
             headers=headers,
             timeout_s=self._timeout_s,
         )
-        choice = (data.get("choices") or [{}])[0]
+        validate_chat_frame(data)
+        if not data.get("choices"):
+            raise RuntimeError("The model response contained no choices.")
+        choice = data["choices"][0]
         msg = choice.get("message") or {}
         content = str(msg.get("content") or "")
         thinking = str(msg.get("reasoning_content") or "")
@@ -816,8 +829,8 @@ class OpenAICompatModel:
                             "name": str(rfn.get("name") or ""),
                             "arguments": json.loads(rargs) if isinstance(rargs, str) else dict(rargs),
                         })
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Provider response normalization failed (%s)", type(exc).__name__)
         usage = data.get("usage") or {}
         return {
             "content": content,
@@ -1067,9 +1080,7 @@ def is_cloud_model_id(model_id: str, *, size_bytes: int | None = None) -> bool:
         return True
     if low.endswith((":cloud", "-cloud")) or ":cloud" in low or "-cloud" in low:
         return True
-    if size_bytes is not None and 0 < size_bytes < 50_000:
-        return True
-    return False
+    return size_bytes is not None and 0 < size_bytes < 50_000
 
 
 def build_default_model(

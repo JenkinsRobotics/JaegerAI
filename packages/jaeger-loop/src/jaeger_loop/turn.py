@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
@@ -20,6 +21,12 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+_TOOL_TEXT = re.compile(r"<(?:ai:)?tool_call>\s*(?:<function=|<function_name>|\{)", re.IGNORECASE)
+
+
+def _unexecuted_action(text: str) -> bool:
+    # An example inside a fenced block or inline code is ordinary documentation.
+    return any(_TOOL_TEXT.search(part) for part in text.split("`")[::2])
 
 
 class TurnVerdict(str, Enum):
@@ -89,6 +96,16 @@ class _TurnState:
     def finish(self, content: str, step: int, *, budget=False, checkpoint=False) -> dict[str, Any]:
         loop, ctx = self.loop, self.ctx
         outcome = self.convergence.evidence.assessment()
+        if not outcome.get("error"):
+            issue = ""
+            if loop._verify_after_edit and self.convergence.missing_test_result(content):
+                issue = "I changed the code but couldn't confirm a passing test after the last edit."
+            elif _unexecuted_action(content):
+                issue = "The model printed a tool request as text. That action did not run."
+            if issue:
+                proof = outcome.setdefault("verification", {"artifacts": [], "runs": [], "issues": []})
+                proof["issues"].append(issue)
+                outcome.update(verdict="incomplete", ok=False, content=issue, error=issue)
         if not content.strip() and not outcome.get("error"):
             error = "The model returned no usable final answer."
             if ctx.tool_history:

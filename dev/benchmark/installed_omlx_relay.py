@@ -7,6 +7,7 @@ import json
 import re
 import secrets
 import threading
+from collections import Counter
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -27,8 +28,8 @@ def ollama_preflight() -> bool:
         return True
 
 
-def confirmed_response(body: bytes, model: str, *, streaming: bool) -> bool:
-    """Require provider evidence, including stream termination and no mixed IDs."""
+def response_status(body: bytes, model: str, *, streaming: bool) -> str:
+    """Classify only transport evidence. Never return provider text or model IDs."""
     try:
         if streaming:
             events = [
@@ -37,21 +38,61 @@ def confirmed_response(body: bytes, model: str, *, streaming: bool) -> bool:
                 if line.startswith(b"data:")
             ]
             if not events or events.pop() != b"[DONE]":
-                return False
+                return "truncated"
             frames = [json.loads(event) for event in events]
         else:
             frames = [json.loads(body)]
-        return (
-            all(isinstance(frame, dict) and "error" not in frame for frame in frames)
-            and {frame["model"] for frame in frames if "model" in frame} == {model}
-            and any(frame.get("choices") for frame in frames)
-        )
-    except (TypeError, ValueError):
-        return False
+    except ValueError:
+        return "malformed"
+    if any(not isinstance(frame, dict) for frame in frames):
+        return "malformed"
+    # oMLX can report a mid-stream abort inside an HTTP 200, then emit [DONE].
+    if any("error" in frame for frame in frames):
+        return "provider_error"
+    if not any("model" in frame for frame in frames):
+        return "missing_model"
+    if any(frame.get("model", model) != model for frame in frames):
+        return "model_mismatch"
+    output = False
+    for frame in frames:
+        choices = frame.get("choices", [])
+        if not isinstance(choices, list):
+            return "malformed"
+        for choice in choices:
+            if not isinstance(choice, dict):
+                return "malformed"
+            if choice.get("finish_reason") in (
+                "abort",
+                "aborted",
+                "cancelled",
+                "canceled",
+                "error",
+                "failed",
+            ):
+                return "abort"
+            if not streaming:
+                output = True
+                continue
+            delta = choice.get("delta", {})
+            if not isinstance(delta, dict):
+                return "malformed"
+            # Opening role and prefill keepalives already carry the requested
+            # model name. They alone cannot establish that it supplied a reply.
+            if delta.get("content") or delta.get("tool_calls"):
+                if frame.get("model") != model:
+                    return "missing_model"
+                output = True
+    return "confirmed" if output else "keepalive_only"
+
+
+def confirmed_response(body: bytes, model: str, *, streaming: bool) -> bool:
+    return response_status(body, model, streaming=streaming) == "confirmed"
 
 
 class OmlxRelay(ThreadingHTTPServer):
     """Keep the real key in this process. No prompts, results or headers in traces."""
+
+    require_tools = False
 
     def __init__(self, model: str, key: str, *, port: int = 8000):
         self.upstream_port = self.validate_port(port)
@@ -92,20 +133,41 @@ class OmlxRelay(ThreadingHTTPServer):
             # Do not credit a setup probe or a prompt from earlier in the conversation.
             attempt = {
                 "matched": bool(users and self._prompt in str(users[-1])),
-                "served": False,
+                "tools": bool(payload.get("tools")),
+                "stream": bool(payload.get("stream")),
+                "status": "pending",
             }
             self._attempts.append(attempt)
             return attempt
 
+    def finish(self, attempt, status):
+        if attempt is not None:
+            with self._lock:
+                attempt["status"] = status
+
+    def evidence(self):
+        """Return safe aggregate diagnostics, including failed attempts."""
+        with self._lock:
+            return {
+                "attempts": len(self._attempts),
+                "streamed": sum(a["stream"] for a in self._attempts),
+                "prompt_matches": sum(a["matched"] for a in self._attempts),
+                "tool_matches": sum(
+                    a["matched"] and a["tools"] for a in self._attempts
+                ),
+                "responses": dict(Counter(a["status"] for a in self._attempts)),
+            }
+
     def verify(self):
         with self._lock:
-            if not any(row["matched"] for row in self._attempts) or not all(
-                row["served"] for row in self._attempts
-            ):
+            self._prompt = None
+            if not any(
+                a["matched"] and (a["tools"] or not self.require_tools)
+                for a in self._attempts
+            ) or not all(a["status"] == "confirmed" for a in self._attempts):
                 raise RuntimeError(
                     "Missing independent oMLX evidence for this user turn"
                 )
-            self._prompt = None
             return len(self._attempts)
 
 
@@ -165,6 +227,7 @@ class _Handler(BaseHTTPRequestHandler):
                 conn.request(self.command, self.path, body=body, headers=headers)
                 response = conn.getresponse()
                 if response.status != 200:
+                    self.server.finish(attempt, "http_error")
                     # Do not forward redirects, error bodies or authentication headers.
                     self.send_error(502)
                     return
@@ -184,13 +247,13 @@ class _Handler(BaseHTTPRequestHandler):
                     if attempt is not None:
                         received.extend(chunk)
                 if attempt is not None:
-                    served = confirmed_response(
+                    status = response_status(
                         received,
                         self.server.model,
                         streaming=bool(payload.get("stream")),
                     )
-                    with self.server._lock:
-                        attempt["served"] = served
+                    self.server.finish(attempt, status)
             except (OSError, http.client.HTTPException):
+                self.server.finish(attempt, "transport_error")
                 if not started:
                     self.send_error(502)

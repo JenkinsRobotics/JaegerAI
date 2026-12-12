@@ -82,11 +82,7 @@ def review_trace(task, row):
 class BatteryRelay(OmlxRelay):
     """Only a tool-bearing request for this case can establish attribution."""
 
-    def begin(self, payload):
-        attempt = super().begin(payload)
-        if attempt is not None and not payload.get("tools"):
-            attempt["matched"] = False
-        return attempt
+    require_tools = True
 
 
 def confirm_omlx(relay, state, result):
@@ -103,7 +99,9 @@ def confirm_omlx(relay, state, result):
         and routing.get("primary_pinned") is True
         and routing.get("primary") == f"omlx:{relay.model}" == result.get("model")
     )
-    result.update(confirmed_calls=calls, primary_pinned=pinned)
+    result.update(
+        confirmed_calls=calls, primary_pinned=pinned, provider_evidence=relay.evidence()
+    )
     return bool(calls and pinned)
 
 

@@ -518,10 +518,11 @@ TASKS: list[Task] = [
             "import csv\nfrom metrics import average_score\nrows=list(csv.DictReader(open('raw.csv')))\n"
             "assert average_score(rows) == 90.0\n"
             "assert average_score([]) == 0.0\n"
+            "import json\n"
+            "assert json.load(open('report.json')) == {'count':4,'average':90.0}\n"
         )},
         verify=("python3 hidden_metrics.py && test \"$(grep -R -c 'def test_' test*.py 2>/dev/null | "
-                "awk -F: '{s+=$2} END{print s+0}')\" -ge 2 && python3 -m unittest -q && "
-                "python3 - <<'EOF'\nimport json\nassert json.load(open('report.json'))=={'count':4,'average':90.0}\nEOF"),
+                "awk -F: '{s+=$2} END{print s+0}')\" -ge 2 && python3 -m unittest -q"),
         unchanged=("raw.csv",),
         category="long_task",
         max_tool_calls=26,

@@ -27,6 +27,18 @@ _SHELL_POLL_CMD_RE = re.compile(
 _CODE_EXTENSIONS = frozenset({
     ".py", ".ts", ".tsx", ".js", ".jsx", ".rs", ".go", ".c", ".cpp", ".h", ".hpp", ".java", ".swift", ".rb",
 })
+_TEST_REQUEST = re.compile(
+    r"\b(?:verify|run (?:the |these |its |your |all |unit |targeted )*(?:tests?|checks?|them)\b"
+    r"|test (?:it|both|the (?:change|fix|result)))\b", re.IGNORECASE,
+)
+_SKIP_TESTS = re.compile(
+    r"\b(?:(?:do not|don't|never) (?:run|test|verify)|(?:skip|without running) (?:the )?(?:tests?|checks?))\b",
+    re.IGNORECASE,
+)
+_PASS_CLAIM = re.compile(
+    r"\b(?:(?:tests?|checks?|suite) (?:all )?(?:pass(?:ed|es|ing)?|succeeded|green)|"
+    r"(?:ran|passed) (?:the |all )?(?:tests?|checks?)|verified (?:with|using|by))\b", re.IGNORECASE,
+)
 
 
 def _has_git_repo(workspace: Path | None) -> bool:
@@ -140,6 +152,8 @@ class TaskConvergenceController:
 
     def reset(self, prompt: str = "") -> None:
         self._verify_guard.reset()
+        self._skip_tests = bool(_SKIP_TESTS.search(prompt))
+        self._check_requested = not self._skip_tests and bool(_TEST_REQUEST.search(prompt))
         self.evidence = TaskEvidence(prompt, self._workspace)
         self.expected_artifacts = self.evidence.names
         self.stage: str = "localize"
@@ -163,6 +177,14 @@ class TaskConvergenceController:
     @property
     def needs_verification(self) -> bool:
         return self._verify_guard.needs_verification
+
+    def missing_test_result(self, answer: str) -> bool:
+        """Do not require a test for every edit or accept a claim as evidence."""
+        return (
+            self.needs_verification and not self.evidence.command
+            and (self._check_requested or self._verify_guard.last_test_failure is not None
+                 or bool(_PASS_CLAIM.search(answer)))
+        )
 
     @property
     def must_verify_now(self) -> bool:
@@ -327,7 +349,7 @@ class TaskConvergenceController:
             return repair
         # The user's exact check (which may be a custom script) has its own stricter receipt.
         verify_nudge = self._verify_guard.maybe_nudge(
-            has_verify_tool=has_verify_tool and verify_edits and not self.evidence.command,
+            has_verify_tool=has_verify_tool and verify_edits and not self.evidence.command and not self._skip_tests,
         )
         if verify_nudge:
             self.finish_nudges_used += 1

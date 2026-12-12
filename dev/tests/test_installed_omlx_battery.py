@@ -100,10 +100,25 @@ def trial(monkeypatch, tmp_path):
                     {"model": served, "choices": [{"delta": {"content": "ok"}}]}
                 )
                 self.body = f"data: {chunk}\n\ndata: [DONE]\n\n".encode()
+                if len(state.calls) % 2 == 0:
+                    if state.fault == "provider_error":
+                        self.body = f'data: {chunk}\n\ndata: {{"error":{{"message":"private abort reason"}}}}\n\ndata: [DONE]\n\n'.encode()
+                    elif state.fault == "truncated":
+                        self.body = f"data: {chunk}\n\n".encode()
+                    elif state.fault == "keepalive_only":
+                        self.body = self.body.replace(
+                            b'"content": "ok"', b'"role": "assistant", "content": ""'
+                        )
+                    elif state.fault == "abort":
+                        self.body = self.body.replace(
+                            b'"delta":', b'"finish_reason": "abort", "delta":'
+                        )
+                    elif state.fault == "http_error":
+                        self.status = 503
 
         def getresponse(self):
             data = io.BytesIO(self.body)
-            data.status = 200
+            data.status = getattr(self, "status", 200)
             return data
 
         def close(self):
@@ -124,7 +139,13 @@ def trial(monkeypatch, tmp_path):
         data = json.dumps(
             {
                 "model": MODEL,
-                "messages": [{"role": "user", "content": prompt}],
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": "<system-reminder>\nfixture\n</system-reminder>\n\n"
+                        + prompt,
+                    }
+                ],
                 "tools": [] if state.fault == "no_tools" else [{"type": "function"}],
                 "stream": True,
             }
@@ -178,8 +199,18 @@ def test_attribution_is_per_task_and_cannot_borrow_a_previous_success(
     for i, row in enumerate(rows):
         expected = not fault or (fault == "stale" and i == 0)
         assert row["model_confirmed"] == row["trace_review"]["accepted"] == expected
+        evidence = row["provider_evidence"]
         if expected:
             assert row["confirmed_calls"] == 2
+            assert evidence["responses"] == {"confirmed": 2}
+        elif fault == "mixed":
+            assert evidence["responses"] == {"confirmed": 1, "model_mismatch": 1}
+        elif fault == "no_tools":
+            assert evidence["prompt_matches"] == 2 and evidence["tool_matches"] == 0
+        elif fault == "wrong_task":
+            assert evidence["prompt_matches"] == 0
+        elif fault == "stale":
+            assert evidence["attempts"] == 0
         assert trial.launches[i]["OMLX_API_KEY"] not in text + public
 
 
@@ -203,3 +234,57 @@ def test_invalid_or_other_service_port_rejected_before_probe(trial, port):
     with pytest.raises(SystemExit):
         installed.main()
     assert trial.preflights == 0 and not trial.calls
+
+
+@pytest.mark.parametrize(
+    "fault", ["provider_error", "truncated", "keepalive_only", "abort", "http_error"]
+)
+def test_rejected_provider_attempts_are_counted_without_sensitive_details(
+    trial, fault, capsys
+):
+    trial.fault = fault
+    assert installed.main() == 1
+    text = (trial.folder / "trials.jsonl").read_text()
+    assert "private abort reason" not in text + capsys.readouterr().out
+    for line in text.splitlines():
+        row = json.loads(line)
+        assert row["confirmed_calls"] == 0
+        assert not row["trace_review"]["accepted"]
+        assert row["provider_evidence"] == {
+            "attempts": 2,
+            "streamed": 2,
+            "prompt_matches": 2,
+            "tool_matches": 2,
+            "responses": {"confirmed": 1, fault: 1},
+        }
+
+
+def test_omlx_prefill_keepalive_and_tool_only_completion_are_distinct():
+    opening = {
+        "model": MODEL,
+        "choices": [{"delta": {"role": "assistant", "content": ""}}],
+    }
+    action = {
+        "model": MODEL,
+        "choices": [
+            {
+                "delta": {
+                    "tool_calls": [
+                        {
+                            "index": 0,
+                            "function": {"name": "read_file", "arguments": "{}"},
+                        }
+                    ]
+                }
+            }
+        ],
+    }
+    finish = {"model": MODEL, "choices": [{"delta": {}, "finish_reason": "tool_calls"}]}
+    usage = {"model": MODEL, "choices": [], "usage": {"prompt_tokens": 10}}
+    frames = [opening, action, finish, usage]
+    stream = (
+        b": keep-alive\n\n"
+        + b"".join(f"data: {json.dumps(f)}\n\n".encode() for f in frames)
+        + b"data: [DONE]\n\n"
+    )
+    assert relay.confirmed_response(stream, MODEL, streaming=True)
