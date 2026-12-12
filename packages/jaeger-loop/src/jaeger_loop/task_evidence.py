@@ -21,6 +21,7 @@ from jaeger_tools.workspace_receipts import check_file
 from .exact_download import ExactDownload
 from .field_answer import FieldAnswer
 from .request_scope import after_scope
+from .verification_commands import test_output_confirmed
 
 logger = logging.getLogger(__name__)
 
@@ -135,6 +136,14 @@ def _empty_source(root: Path, name: str) -> bool:
     return stat.S_ISREG(info.st_mode) and info.st_size == 0
 
 
+def unchanged_write(name: str, result: ToolResult) -> bool:
+    """Only the write handler can confirm equality. Arguments are untrusted."""
+    return (
+        name == result.tool_name == "write_file" and result.ok
+        and isinstance(result.metadata, Mapping) and result.metadata.get("changed") is False
+    )
+
+
 class TaskEvidence:
     def __init__(self, request: str, workspace: Path | None) -> None:
         self.names = extract_requested_artifacts(request)
@@ -153,6 +162,7 @@ class TaskEvidence:
         self.original_script = None
         self.rejected = 0
         self.needs_rerun = False
+        self._missing_test_output = False
         self.requires_failure = False
         request = request.strip()
         if not self.root or "```" in request or re.match(
@@ -378,8 +388,11 @@ class TaskEvidence:
                 self.rejected += 1
             else:
                 self.runs.append({"command": self.command, "exit_code": code})
-                self.needs_rerun = code != 0 or not result.ok
-        elif self.command and result.ok and not reading:
+                self._missing_test_output = (
+                    code == 0 and result.ok and not test_output_confirmed(tuple(self.command.split()), result)
+                )
+                self.needs_rerun = code != 0 or not result.ok or self._missing_test_output
+        elif self.command and result.ok and not reading and not unchanged_write(tool_name, result):
             self.needs_rerun = True
         return result
 
@@ -431,7 +444,9 @@ class TaskEvidence:
             issues.append(f"missing, invalid or unchanged output ({', '.join(outputs)})")
         if self.requires_failure and self.runs and self.runs[0]["exit_code"] == 0:
             issues.append(f"the first run of {self.command} did not reproduce the requested failure")
-        if self.command and (not self.runs or self.needs_rerun):
+        if self._missing_test_output:
+            issues.append(f"{self.command} exited successfully but no non-skipped test was confirmed")
+        elif self.command and (not self.runs or self.needs_rerun):
             issues.append(f"no confirmed successful run of {self.command} after the last change")
         if self.original_script and _receipt(self.root, self.script) != self.original_script:
             issues.append(f"the original check changed ({self.script})")

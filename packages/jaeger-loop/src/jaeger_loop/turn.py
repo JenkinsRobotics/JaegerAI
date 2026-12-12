@@ -16,6 +16,7 @@ from .auto_recovery import RecoveryInterruptedError
 from .backstop import MAX_TOOL_CALLS
 from .convergence import _CODE_EDIT_TOOLS, _VERIFY_TOOLS, TaskConvergenceController
 from .liveness import TurnLivenessWatchdog
+from .task_evidence import unchanged_write
 from .tool_calls import normalize_tool_calls
 
 if TYPE_CHECKING:
@@ -239,6 +240,11 @@ class _TurnState:
                 t_name,
                 t_args if isinstance(t_args, Mapping) else None,
                 ok=res.ok,
+                unchanged=unchanged_write(t_name, res),
+                verified_write=(
+                    t_name == res.tool_name == "write_file" and res.ok
+                    and isinstance(res.metadata, Mapping) and res.metadata.get("write_verified") is True
+                ),
                 returncode=res.metadata.get("returncode") if isinstance(res.metadata, Mapping) else None,
                 shell_receipt=res if t_name == res.tool_name == "shell" else None,
                 missing_python=(

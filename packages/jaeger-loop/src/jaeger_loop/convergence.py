@@ -16,6 +16,7 @@ from .verification_commands import (
     missing_pytest,
     python_suite_file,
     test_command_key,
+    test_output_confirmed,
     unittest_ran,
 )
 
@@ -94,6 +95,7 @@ class PostEditVerificationGuard:
         returncode: int | None = None,
         missing_python: bool = False,
         shell_receipt: ToolResult | None = None,
+        allow_runner_change: bool = True,
     ) -> None:
         name = (tool_name or "").strip().lower()
         if self.mutated_files and (name in _VERIFY_TOOLS or name == "remote_exec"):
@@ -105,13 +107,16 @@ class PostEditVerificationGuard:
             status = returncode if type(returncode) is int else None
             if key:
                 directory, runner, *parameters = key
-                if ok and status == 0:
+                if ok and status == 0 and shell_receipt and not test_output_confirmed(key[1:], shell_receipt):
+                    # A skipped suite may exit successfully. Do not clear a prior failure.
+                    self._failed_checks.setdefault(key, None)
+                elif ok and status == 0:
                     self._failed_checks.pop(key, None)
                     self._unstarted_pytest.discard(key)
                     if runner in {"python", "python3"}:
                         self._unstarted_python.discard((directory, "python", *parameters))
                     if (
-                        shell_receipt and (self._unstarted_python or self._unstarted_pytest)
+                        allow_runner_change and shell_receipt and (self._unstarted_python or self._unstarted_pytest)
                         and (target := python_suite_file(key, "unittest")) and unittest_ran(shell_receipt)
                     ):
                         # Only startup errors can be resolved by another runner.
@@ -123,7 +128,7 @@ class PostEditVerificationGuard:
                     # start under python3, but a real test failure remains binding.
                     self._unstarted_python.add(key)
                 elif (
-                    not ok and status == 1 and shell_receipt
+                    allow_runner_change and not ok and status == 1 and shell_receipt
                     and python_suite_file(key, "pytest") and missing_pytest(shell_receipt)
                 ):
                     self._unstarted_pytest.add(key)
@@ -255,6 +260,8 @@ class TaskConvergenceController:
         ok: bool = True,
         returncode: int | None = None,
         read_only: bool | None = None,
+        unchanged: bool = False,
+        verified_write: bool = False,
         has_edit_tool: bool = True,
         has_verify_tool: bool = True,
         verify_edits: bool = False,
@@ -262,9 +269,13 @@ class TaskConvergenceController:
         shell_receipt: ToolResult | None = None,
     ) -> str | None:
         """Record one tool execution and return a strategy-shift hint if a stall alarm trips."""
+        if unchanged:
+            # Keep the call and authorization in the transcript, without
+            # invalidating an earlier check or counting an additional edit.
+            return None
         self._verify_guard.record_tool_result(
             tool_name, arguments, ok=ok, returncode=returncode, missing_python=missing_python,
-            shell_receipt=shell_receipt if self._allow_runner_change else None,
+            shell_receipt=shell_receipt, allow_runner_change=self._allow_runner_change,
         )
         name = (tool_name or "").strip().lower()
         group_checks = (
@@ -323,6 +334,11 @@ class TaskConvergenceController:
                 )
             if group_checks and not self._check_plan_given:
                 self._check_plan_given = True
+                saved = (
+                    "The requested source is already saved. Test it before rewriting it. "
+                    if verified_write and self._workspace and self.evidence.names
+                    and not self.missing_artifacts(self._workspace) else ""
+                )
                 data_check = (
                     "For supplied data, test the public function directly with records from the actual reader. "
                     "Check field types before any conversion in a caller. Verify outputs against the input. "
@@ -333,6 +349,7 @@ class TaskConvergenceController:
                     if sys.platform == "darwin" and any(f.endswith(".py") for f in self.mutated_files) else ""
                 )
                 return (
+                    f"{saved}"
                     "Use existing tests for minimal fixes. Add tests only if needed and in scope. "
                     "Group normal and edge cases into one test run. "
                     "Check behavior against project or standard library conventions as well as your own examples. "

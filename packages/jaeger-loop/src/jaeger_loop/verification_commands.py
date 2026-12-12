@@ -66,6 +66,20 @@ def unittest_ran(result: ToolResult) -> bool:
     return bool(result.ok and not result.truncated and summary and int(summary[1]) > int(summary[2] or 0))
 
 
+def test_output_confirmed(argv: tuple[str, ...], result: ToolResult) -> bool:
+    """For a unittest run, require the runner's summary as well as a zero exit."""
+    if argv[:2] == ("uv", "run"):
+        argv = argv[2:]
+    if not argv or not _PYTHON.fullmatch(Path(argv[0]).name):
+        return True
+    args = argv[1:]
+    while args and args[0] in {"-B", "-u", "-I"}:
+        args = args[1:]
+    if args[:2] != ("-m", "unittest"):
+        return True
+    return result.tool_name == "shell" and unittest_ran(result)
+
+
 def _project_cwd(raw: str, workspace: Path | None) -> bool:
     if raw in {"", ".", "./"}:
         return True

@@ -13,9 +13,6 @@ All tools respect PolicyPort + SandboxPort gating and zero upward dependencies:
 from __future__ import annotations
 
 import json
-from contextlib import contextmanager
-from contextvars import ContextVar
-from difflib import unified_diff
 import os
 import platform
 import re
@@ -23,19 +20,21 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+from collections.abc import Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
-from jaeger_authority import redact_text
 from jaeger_contracts import AutonomyMode, SandboxProfile, ToolResult
 
 from .arg_coercion import extract_tool_call
 from .editors import ApplyPatchEditor, SearchReplaceEditor, lint_guarded_edit
+from .file_changes import change_snapshot, file_change, write_text_file
 from .process_feedback import failed_process
 from .registry import ToolRegistry, ToolSpec, run_workspace_command, workspace_shell_env
 from .repomap import build_repo_map
 from .web_search import web_search as run_web_search
-
 
 _WIN_DRIVE_PATH_RE = re.compile(r"^[A-Za-z]:[\\/]")
 _tool_session: ContextVar[str | None] = ContextVar("jaeger_builtin_tool_session", default=None)
@@ -79,51 +78,6 @@ def _first_arg(args: Mapping[str, Any], *keys: str) -> str:
         if val is not None and str(val).strip():
             return str(val).strip()
     return ""
-
-
-def _change_snapshot(path: Path, workspace: Path) -> tuple[bool, str] | None:
-    """Best-effort bounded capture for local workspace text edits."""
-    if not path.is_relative_to(workspace):
-        return None
-    try:
-        if not path.exists():
-            return False, ""
-        if not path.is_file():
-            return None
-        with path.open("rb") as stream:
-            raw = stream.read(65_537)
-        if len(raw) <= 65_536 and b"\0" not in raw:
-            return True, raw.decode("utf-8")
-    except (OSError, UnicodeError):
-        pass
-    return None
-
-
-def _file_change(path: Path, workspace: Path, baseline: tuple[bool, str] | None) -> dict[str, Any]:
-    if baseline is None:
-        return {}
-    current = _change_snapshot(path, workspace)
-    if current is None or baseline == current:
-        return {}
-    existed, before = baseline
-    exists, after = current
-    name = path.relative_to(workspace).as_posix()
-    lines = list(unified_diff(
-        before.splitlines(keepends=True), after.splitlines(keepends=True),
-        fromfile=f"a/{name}" if existed else "/dev/null",
-        tofile=f"b/{name}" if exists else "/dev/null", n=0,
-    ))
-    diff = "".join(line if line.endswith("\n") else line + "\n" for line in lines)
-    # A partial hunk cannot safely show a line removed from a private key block.
-    sensitive = any("PRIVATE KEY-----" in text or redact_text(text) != text for text in (before, after))
-    limit = 12_000
-    return {"file_change": {
-        "path": name,
-        "added": sum(line.startswith("+") for line in lines[2:]),
-        "removed": sum(line.startswith("-") for line in lines[2:]),
-        "diff": "" if sensitive else diff[:limit],
-        "truncated": not sensitive and len(diff) > limit,
-    }}
 
 
 def register_builtin_tools(
@@ -194,19 +148,14 @@ def register_builtin_tools(
     # 3. write_file
     def _write_file(args: Mapping[str, Any]) -> ToolResult:
         raw = _first_arg(args, "path", "file_path", "TargetFile")
-        content = str(args.get("content") if "content" in args else args.get("text", ""))
         if not raw:
             return ToolResult("write_file", False, error="path is required")
+        supplied = args.get("content", args.get("text"))
+        if supplied is None:
+            return ToolResult("write_file", False, error="content is required")
+        content = str(supplied)
         target = _safe_resolve(ws, raw, allow_outside_workspace=_full_access())
-        before = _change_snapshot(target, ws)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8")
-        try:
-            display = str(target.relative_to(ws))
-        except ValueError:
-            display = str(target)
-        return ToolResult("write_file", True, output=f"Wrote {len(content)} chars to {display}",
-                          metadata=_file_change(target, ws, before))
+        return write_text_file(target, ws, content)
 
     _add(ToolSpec(
         name="write_file",
@@ -228,7 +177,7 @@ def register_builtin_tools(
         if not raw:
             return ToolResult("edit_file", False, error="path is required")
         target = _safe_resolve(ws, raw, allow_outside_workspace=_full_access())
-        before = _change_snapshot(target, ws)
+        before = change_snapshot(target, ws)
         edit_payload = dict(args)
         outcome = lint_guarded_edit(
             target,
@@ -238,7 +187,7 @@ def register_builtin_tools(
         )
         return ToolResult("edit_file", outcome.ok, output=outcome.message if outcome.ok else "",
                           error=None if outcome.ok else outcome.message,
-                          metadata=_file_change(target, ws, before) if outcome.ok else {})
+                          metadata=file_change(target, ws, before) if outcome.ok else {})
 
     _add(ToolSpec(
         name="edit_file",
@@ -256,7 +205,7 @@ def register_builtin_tools(
         if not raw:
             return ToolResult("apply_patch", False, error="path is required")
         target = _safe_resolve(ws, raw, allow_outside_workspace=_full_access())
-        before = _change_snapshot(target, ws)
+        before = change_snapshot(target, ws)
         outcome = lint_guarded_edit(
             target,
             ApplyPatchEditor(),
@@ -265,7 +214,7 @@ def register_builtin_tools(
         )
         return ToolResult("apply_patch", outcome.ok, output=outcome.message if outcome.ok else "",
                           error=None if outcome.ok else outcome.message,
-                          metadata=_file_change(target, ws, before) if outcome.ok else {})
+                          metadata=file_change(target, ws, before) if outcome.ok else {})
 
     _add(ToolSpec(
         name="apply_patch",
