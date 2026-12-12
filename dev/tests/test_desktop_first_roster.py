@@ -106,7 +106,10 @@ def test_setup_recommendation_is_discovered_local_chat_only(
 
     monkeypatch.setenv("JAEGER_SETUP_PREFERRED_MODEL", hint)
     monkeypatch.setenv("HOME", str(tmp_path))
-    for key in ("JAEGER_MODEL", "JAEGER_GATEWAY_OLLAMA_MODEL", "JAEGER_ROUTING_MODE"):
+    for key in (
+        "JAEGER_MODEL", "JAEGER_GATEWAY_OLLAMA_MODEL", "JAEGER_ROUTING_MODE",
+        "OLLAMA_HOST", "OMLX_BASE_URL", "OMLX_HOST",
+    ):
         monkeypatch.delenv(key, raising=False)
     ollama = SimpleNamespace(
         list_models=lambda: [{"id": "qwen3.5:9b"}, {"id": "cloud-test:cloud"}],

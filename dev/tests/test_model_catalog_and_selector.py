@@ -6,13 +6,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import pytest
+from jaeger_gateway.client_controls import offline_model
 from jaeger_gateway.runtime_modules import model_catalog_service
 from jaeger_gateway.runtime_modules.model_catalog_service import (
     is_chat_capable_model_id,
     models_info,
     select_model,
 )
-from jaeger_models import HybridRoutingStore
+from jaeger_models import HybridRoutingStore, OllamaModel, build_default_model
+from jaeger_models.omlx import OmlxLocalModel
 
 
 class _FakeModel:
@@ -71,6 +74,8 @@ def test_is_chat_capable_model_id_filters_tts_stt_and_embeddings() -> None:
 
 
 def test_models_info_adds_provider_label_residency_and_chat_capable(monkeypatch, tmp_path: Path) -> None:
+    for key in ("OMLX_HOST", "OMLX_BASE_URL", "OLLAMA_HOST"):
+        monkeypatch.delenv(key, raising=False)
     routing = HybridRoutingStore(tmp_path)
     routing.update(primary="mistral-large-4:cloud")
     rt = _FakeRuntime(
@@ -147,6 +152,81 @@ def test_models_info_adds_provider_label_residency_and_chat_capable(monkeypatch,
     assert by_id["gemini:gemini-2.5-flash"]["residency"] == "cloud"
     assert by_id["gemini:gemini-2.5-flash"]["provider_label"] == "Google Gemini"
     assert by_id["gemini:gemini-2.5-flash"]["chat_capable"] is True
+
+
+@pytest.mark.parametrize(
+    ("hint", "settings", "explicit_url", "label", "local"),
+    [
+        ("demo:7b", {}, None, "Ollama (Local)", True),
+        ("demo:7b", {"OLLAMA_HOST": "http://[::1]:11434"}, None, "Ollama (Local)", True),
+        ("demo:7b", {"OLLAMA_HOST": "https://models.invalid"}, None, "Ollama (Remote)", False),
+        ("demo:7b", {}, "https://127.0.0.1.example.invalid", "Ollama (Remote)", False),
+        ("demo:7b", {"OLLAMA_HOST": "http://[broken"}, None, "Ollama (Remote)", False),
+        ("demo:7b", {}, "http://localhost:invalid", "Ollama (Remote)", False),
+        ("demo:7b", {}, "http://127.0.0.1@models.invalid", "Ollama (Remote)", False),
+        ("demo:cloud", {}, None, "Ollama Cloud", False),
+        ("demo:cloud", {"OLLAMA_HOST": "https://models.invalid"}, None, "Ollama Cloud", False),
+        ("omlx:demo", {"OMLX_BASE_URL": "http://localhost:8000/v1"}, None, "oMLX (Local)", True),
+        ("omlx:demo", {"OMLX_HOST": "https://models.invalid/v1"}, None, "oMLX (Remote)", False),
+        ("omlx:demo", {"OMLX_BASE_URL": "https://models.invalid"}, None, "oMLX (Remote)", False),
+        ("omlx:demo", {}, "https://models.invalid", "oMLX (Remote)", False),
+    ],
+)
+def test_setup_and_offline_use_the_actual_endpoint(
+    monkeypatch, tmp_path, hint, settings, explicit_url, label, local,
+):
+    for key in ("OMLX_HOST", "OMLX_BASE_URL", "OMLX_API_KEY", "OLLAMA_HOST"):
+        monkeypatch.delenv(key, raising=False)
+    for key, value in settings.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setenv("JAEGER_SETUP_PREFERRED_MODEL", hint)
+    if hint.startswith("omlx:"):
+        model = OmlxLocalModel(hint, base_url=explicit_url)
+    else:
+        model = build_default_model(model=hint, ollama_url=explicit_url)
+    rt = _FakeRuntime(tmp_path, HybridRoutingStore(tmp_path), _FakeProviderConfig([]), model, [])
+    monkeypatch.setattr(OllamaModel, "list_models", lambda _: [
+        {"id": "demo:7b", "provider": "ollama"}, {"id": "demo:cloud", "provider": "ollama_cloud"},
+    ])
+    monkeypatch.setattr(OllamaModel, "list_running", lambda _: [])
+    monkeypatch.setattr(model_catalog_service, "list_omlx_models", lambda: [
+        {"id": "omlx:demo", "provider": "omlx_local", "is_cloud": False},
+    ])
+    monkeypatch.setattr(model_catalog_service, "list_resident_omlx_models", list)
+    monkeypatch.setattr(model_catalog_service, "discover_local_models", lambda _: [])
+
+    data = models_info(rt)
+    option = next(item for item in data["models"] if item["id"] == hint)
+    assert option["recommended"] is local
+    assert option["is_cloud"] is not local
+    assert option["provider_label"] == label
+    assert option["residency"] == ("local" if local else "cloud")
+    assert (option["pricing"]["data_residency"] == "local_on_device") is local
+    assert (option["pricing"]["pricing_source"] == "local_free") is local
+    assert "models.invalid" not in str(option)
+    assert offline_model(model) is local
+    assert not rt.routing.load().primary
+
+
+@pytest.mark.parametrize(("hint", "provider"), [("omlx:custom", "omlx"), ("custom:7b", "ollama")])
+def test_pinned_remote_model_is_not_a_local_setup_candidate(monkeypatch, tmp_path, hint, provider):
+    monkeypatch.setenv("OLLAMA_HOST", "https://models.invalid")
+    monkeypatch.setenv("OMLX_BASE_URL", "https://models.invalid")
+    monkeypatch.setenv("JAEGER_SETUP_PREFERRED_MODEL", hint)
+    monkeypatch.setattr(model_catalog_service, "list_omlx_models", list)
+    monkeypatch.setattr(model_catalog_service, "list_resident_omlx_models", list)
+    monkeypatch.setattr(model_catalog_service, "ollama_client", lambda _: _FakeOllama([]))
+    monkeypatch.setattr(model_catalog_service, "discover_local_models", lambda _: [
+        {"id": "gguf:demo", "provider": "local_gguf"},
+    ])
+    providers = _FakeProviderConfig([{
+        "id": hint, "provider": provider, "pinned": True, "provider_configured": True,
+    }])
+    rt = _FakeRuntime(tmp_path, HybridRoutingStore(tmp_path), providers, _FakeModel(hint), [])
+    entries = {entry["id"]: entry for entry in models_info(rt)["models"]}
+    assert entries[hint]["is_cloud"] and not entries[hint]["recommended"]
+    assert entries[hint]["provider_label"].endswith("(Remote)")
+    assert not entries["gguf:demo"]["is_cloud"]
 
 
 def test_select_model_updates_active_model_jev_slot_and_aligned_coding_model(tmp_path: Path) -> None:

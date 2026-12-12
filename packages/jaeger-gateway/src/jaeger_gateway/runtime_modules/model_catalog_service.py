@@ -17,6 +17,7 @@ from jaeger_models import (
     ModelEvalSuite,
     ModelRoundtable,
     OllamaModel,
+    OmlxLocalModel,
     ResidencyProbeError,
     RoundtableParticipant,
     build_default_model,
@@ -32,10 +33,12 @@ from jaeger_models import (
     list_resident_omlx_models,
     on_device_runtime_info,
     recommend_models,
+    resolve_omlx_base_url,
 )
 
 from jaeger_models.route_readiness import check_model_route
 
+from ..client_controls import local_model_endpoint
 from .subagent_loop_builder import guard_local_model_port
 from .turn_model_router import UnconfiguredModel, base_model, jev_engine_status
 
@@ -58,6 +61,8 @@ _PROVIDER_LABELS: dict[str, str] = {
     "ollama": "Ollama (Local)",
     "ollama_local": "Ollama (Local)",
     "omlx_local": "oMLX (Local)",
+    "omlx_remote": "oMLX (Remote)",
+    "ollama_remote": "Ollama (Remote)",
     "local_gguf": "On-Device GGUF",
     "local_mlx": "On-Device MLX",
     "ollama_cloud": "Ollama Cloud",
@@ -154,8 +159,14 @@ def models_info(rt: Any) -> dict[str, Any]:
     base = base_model(rt)
     ollama_models: list[dict[str, Any]] = []
     running_models: list[dict[str, Any]] = []
+    # Discovery and the currently selected model can use different endpoints.
+    # Only suggest a model as on-device when both its routes are local.
+    local_omlx = local_model_endpoint(resolve_omlx_base_url())
+    local_ollama = local_model_endpoint(os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434"))
     if isinstance(base, OllamaModel) or hasattr(base, "model_id"):
         om = ollama_client(rt)
+        if isinstance(om, OllamaModel):
+            local_ollama = local_ollama and local_model_endpoint(om._base_url)
         ollama_models = om.list_models()
         running_models = om.list_running()
     routing_cfg = rt.routing.load()
@@ -174,6 +185,18 @@ def models_info(rt: Any) -> dict[str, Any]:
         size_b = entry.get("size") if isinstance(entry.get("size"), int) else None
         prov = str(entry.get("provider") or "")
         pricing = estimate_model_pricing(mid, provider=prov, size_bytes=size_b).to_dict()
+        if mid.startswith("omlx:") or prov in {"omlx", "omlx_local"}:
+            local = local_omlx
+            if isinstance(base, OmlxLocalModel) and base.model_id == mid:
+                local = local and local_model_endpoint(base.server_root)
+            remote_provider = "" if local else "omlx_remote"
+        elif prov in {"", "ollama", "ollama_local"} or mid.startswith("ollama:"):
+            remote_provider = "" if local_ollama else "ollama_remote"
+        else:
+            remote_provider = ""
+        if remote_provider and pricing["data_residency"] == "local_on_device":
+            # The provider protocol alone cannot prove local residency or free usage.
+            pricing.update(provider=remote_provider, data_residency="cloud_standard", pricing_source="unknown")
         norm_provider = str(pricing["provider"] or prov or "ollama")
         is_cloud = pricing["data_residency"] != "local_on_device"
         chat_capable = is_chat_capable_model_id(mid)

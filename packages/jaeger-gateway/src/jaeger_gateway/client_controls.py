@@ -75,10 +75,28 @@ def offline_tools(rt, workspace, scope: str, *, session_id: str = ""):
     return registry
 
 
+def local_model_endpoint(url: str) -> bool:
+    """Keep setup recommendations and offline admission on the same loopback boundary."""
+    from urllib.parse import urlsplit
+
+    from jaeger_models.http_transport import is_loopback
+
+    try:
+        endpoint = urlsplit(url)
+        return (
+            endpoint.scheme in {"http", "https"}
+            and endpoint.username is None
+            and endpoint.port != 0
+            and is_loopback(url)
+        )
+    except ValueError:
+        logging.getLogger(__name__).warning("Invalid inference endpoint. Declining on-device classification.")
+        return False
+
+
 def offline_model(model) -> bool:
     """A user-selected name alone is not evidence of an on-device route."""
     from pathlib import Path
-    from urllib.parse import urlsplit
 
     from jaeger_models import OllamaModel, OpenAICompatModel, ReplayModel, is_cloud_model_id
     from jaeger_models.local_engine import LlamaCppChatModel, MlxLocalModel, resolve_mlx_source
@@ -93,12 +111,7 @@ def offline_model(model) -> bool:
         source = resolve_mlx_source(model.model_id, model._state_dir)
         return (Path(source) / "config.json").is_file()
     if isinstance(model, (OllamaModel, OpenAICompatModel)) and not is_cloud_model_id(model.model_id):
-        try:
-            endpoint = urlsplit(model._base_url)
-        except ValueError:
-            logging.getLogger(__name__).warning("Invalid inference endpoint. Declining offline request.")
-            return False
-        return endpoint.scheme in {"http", "https"} and endpoint.hostname in {"127.0.0.1", "::1", "localhost"}
+        return local_model_endpoint(model._base_url)
     return False
 
 
