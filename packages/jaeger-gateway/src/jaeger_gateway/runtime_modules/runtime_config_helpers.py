@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import asyncio
-from importlib.metadata import PackageNotFoundError, version
+from importlib.metadata import PackageNotFoundError, distribution, version
 from importlib.util import find_spec
 import inspect
 import logging
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -18,6 +19,28 @@ from typing import Any, Callable
 from jaeger_models import clear_llamacpp_scorer_cache
 
 logger = logging.getLogger(__name__)
+
+_COMMIT_SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
+_BUILD_COMMIT_ASSIGN_RE = re.compile(r"""BUILD_COMMIT\s*=\s*["']([0-9a-fA-F]{7,40})["']""")
+
+
+def _valid_git_commit(raw: str | None) -> str | None:
+    text = str(raw or "").strip()
+    if _COMMIT_SHA_RE.fullmatch(text):
+        return text.lower()
+    return None
+
+
+def _read_build_commit_file(path: Path) -> str | None:
+    if not path.is_file():
+        return None
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        logger.debug("Could not read build commit file %s: %s", path, exc)
+        return None
+    match = _BUILD_COMMIT_ASSIGN_RE.search(text)
+    return _valid_git_commit(match.group(1)) if match else None
 
 
 def _env_truthy(name: str, default: bool = False) -> bool:
@@ -48,31 +71,50 @@ def installed_app_version() -> str | None:
     try:
         return version("jaeger-ai")
     except PackageNotFoundError:
+        env_ver = str(os.environ.get("JAEGER_APP_VERSION") or "").strip()
+        return env_ver or None
+
+
+def installed_git_commit() -> str | None:
+    """Return the build commit from installed jaeger-ai wheel metadata or env."""
+    env_sha = _valid_git_commit(os.environ.get("JAEGER_GIT_COMMIT"))
+    if env_sha:
+        return env_sha
+    try:
+        dist = distribution("jaeger-ai")
+    except PackageNotFoundError as exc:
+        logger.debug("jaeger-ai distribution metadata unavailable: %s", exc)
         return None
+    try:
+        located = Path(str(dist.locate_file("jaeger_ai/_build_info.py")))
+    except (OSError, TypeError, ValueError) as exc:
+        logger.debug("Could not locate jaeger_ai/_build_info.py in wheel metadata: %s", exc)
+        return None
+    return _read_build_commit_file(located)
 
 
 def probe_git_commit(workspace: Path) -> str | None:
-    """Return current HEAD commit SHA of workspace if it is a git repo."""
-    if not (workspace / ".git").exists():
-        return None
-    try:
-        proc = subprocess.run(
-            ["git", "-C", str(workspace), "rev-parse", "HEAD"],
-            capture_output=True,
-            text=True,
-            timeout=3.0,
-            check=False,
-        )
-        if proc.returncode == 0:
-            sha = proc.stdout.strip()
-            return sha or None
-    except Exception:  # noqa: BLE001
-        pass
-    return None
+    """Return current HEAD commit SHA of workspace, or embedded archive build commit."""
+    if (workspace / ".git").exists():
+        try:
+            proc = subprocess.run(
+                ["git", "-C", str(workspace), "rev-parse", "HEAD"],
+                capture_output=True,
+                text=True,
+                timeout=3.0,
+                check=False,
+            )
+            if proc.returncode == 0:
+                sha = _valid_git_commit(proc.stdout)
+                if sha:
+                    return sha
+        except Exception:  # noqa: BLE001
+            pass
+    return _read_build_commit_file(workspace / "jaeger_ai" / "_build_info.py")
 
 
 def probe_app_version(workspace: Path) -> str | None:
-    """Return the booted JaegerAI release version from jaeger.toml or git tags."""
+    """Return the booted JaegerAI release version from jaeger.toml, git tags, or metadata."""
     manifest = workspace / "jaeger.toml"
     if manifest.is_file():
         try:
@@ -93,10 +135,11 @@ def probe_app_version(workspace: Path) -> str | None:
             )
             if proc.returncode == 0:
                 tag = proc.stdout.strip().lstrip("v")
-                return tag or None
+                if tag:
+                    return tag
         except Exception:  # noqa: BLE001
             pass
-    return None
+    return installed_app_version()
 
 
 def refresh_device_registry(rt: Any) -> dict[str, Any]:

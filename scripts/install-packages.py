@@ -21,6 +21,46 @@ IGNORED = shutil.ignore_patterns(
 )
 
 
+ROOT_PACKAGE_FILES = ('pyproject.toml', 'README.md', 'MANIFEST.in')
+
+
+def _stamp_staged_build_commit(source: Path, staged: Path) -> None:
+    """Stamp Git HEAD into temporary wheel staging when `_build_info.py` is unexpanded."""
+    info_path = staged / 'jaeger_ai' / '_build_info.py'
+    if not info_path.is_file() or not (source / '.git').exists():
+        return
+    text = info_path.read_text(encoding='utf-8')
+    if '$Format:%H$' not in text:
+        return
+    try:
+        proc = subprocess.run(
+            ['git', '-C', str(source), 'rev-parse', 'HEAD'],
+            capture_output=True,
+            text=True,
+            timeout=3.0,
+            check=False,
+        )
+    except OSError:
+        return
+    sha = proc.stdout.strip() if proc.returncode == 0 else ''
+    if len(sha) >= 7:
+        info_path.write_text(text.replace('$Format:%H$', sha, 1), encoding='utf-8')
+
+
+def _stage_package_source(source: Path, staged: Path) -> None:
+    """Copy a package source tree into temp staging without mutating the checkout."""
+    if (source / 'jaeger_ai' / '__init__.py').is_file() and (source / 'packages').is_dir():
+        staged.mkdir(parents=True, exist_ok=True)
+        for name in ROOT_PACKAGE_FILES:
+            src_file = source / name
+            if src_file.is_file():
+                shutil.copy2(src_file, staged / name)
+        shutil.copytree(source / 'jaeger_ai', staged / 'jaeger_ai', symlinks=True, ignore=IGNORED)
+        _stamp_staged_build_commit(source, staged)
+        return
+    shutil.copytree(source, staged, symlinks=True, ignore=IGNORED)
+
+
 def install_package(spec: str, *, python: str, wheel_dir: Path | None = None,
                     install: bool = True, sdist: bool = False,
                     build_isolation: bool = True) -> Path | None:
@@ -36,7 +76,7 @@ def install_package(spec: str, *, python: str, wheel_dir: Path | None = None,
     with tempfile.TemporaryDirectory(prefix='jaeger-package-') as temporary:
         scratch = Path(temporary)
         staged = scratch / 'source'
-        shutil.copytree(source, staged, symlinks=True, ignore=IGNORED)
+        _stage_package_source(source, staged)
         wheels = scratch / 'wheels'
         isolation = [] if build_isolation else ['--no-build-isolation']
         subprocess.run([python, '-m', 'pip', 'wheel', '--no-deps', *isolation,

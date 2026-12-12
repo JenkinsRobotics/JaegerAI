@@ -128,6 +128,7 @@ from .proactive_agenda import autonomous_agenda_step
 from .runtime_config_helpers import (
     _env_truthy,
     installed_app_version,
+    installed_git_commit,
     probe_app_version,
     probe_git_commit,
     runtime_source_root,
@@ -175,8 +176,12 @@ def _init_core_stores(rt: Any, *, state_dir: Path | None, workspace: Path | None
     rt.tool_workspace = ToolWorkspace(rt.workspace)
     rt._started_at = time.time()
     rt._runtime_source_root = runtime_source_root()
-    rt._boot_git_commit = probe_git_commit(rt._runtime_source_root) if rt._runtime_source_root else None
-    rt._boot_app_version = probe_app_version(rt._runtime_source_root) if rt._runtime_source_root else installed_app_version()
+    rt._boot_git_commit = (
+        probe_git_commit(rt._runtime_source_root) if rt._runtime_source_root else None
+    ) or installed_git_commit()
+    rt._boot_app_version = (
+        probe_app_version(rt._runtime_source_root) if rt._runtime_source_root else None
+    ) or installed_app_version()
     rt.events = EventBus()
     rt.global_bus = GlobalEventBus()
     _bridged_loop_events = frozenset({

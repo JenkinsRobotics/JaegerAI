@@ -140,3 +140,37 @@ async def test_gateway_reports_its_loaded_source_with_a_separate_git_workspace(t
             assert Path(health["workspace"]) == workspace.resolve()
     finally:
         rt.close()
+
+
+@pytest.mark.asyncio
+async def test_gateway_health_reports_version_and_commit_from_installed_wheel_metadata(tmp_path, monkeypatch):
+    from jaeger_gateway.runtime import ModularGatewayRuntime
+    from jaeger_gateway.runtime_modules import runtime_bootstrap, runtime_config_helpers
+
+    archive = tmp_path / "archive"
+    info_file = archive / "jaeger_ai" / "_build_info.py"
+    info_file.parent.mkdir(parents=True)
+    commit = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+    info_file.write_text(f'BUILD_COMMIT = "{commit}"\n', encoding="utf-8")
+
+    class FakeDist:
+        def locate_file(self, rel: str) -> Path:
+            return archive / rel
+
+    # 1. Source archive without .git resolves embedded build commit directly.
+    assert runtime_config_helpers.probe_git_commit(archive) == commit
+
+    # 2. Installed wheel (runtime_source_root() is None) resolves both version and commit.
+    monkeypatch.delenv("JAEGER_GIT_COMMIT", raising=False)
+    monkeypatch.delenv("JAEGER_APP_VERSION", raising=False)
+    monkeypatch.setattr(runtime_bootstrap, "runtime_source_root", lambda: None)
+    monkeypatch.setattr(runtime_config_helpers, "version", lambda name: "0.0.8" if name == "jaeger-ai" else "")
+    monkeypatch.setattr(runtime_config_helpers, "distribution", lambda name: FakeDist())
+    rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path)
+    try:
+        async with TestClient(TestServer(rt.build_app())) as client:
+            health = await (await client.get("/health")).json()
+            assert health["version"] == "0.0.8"
+            assert health["git_commit"] == commit
+    finally:
+        rt.close()

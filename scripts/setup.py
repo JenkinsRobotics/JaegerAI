@@ -151,8 +151,8 @@ def main(argv: list[str] | None = None) -> int:
         check=True,
         env=env,
     )
-    print(f"[jaeger-setup] Installing {len(selected)} standalone packages...")
-    package_dirs = [str(REPO_ROOT / "packages" / pkg) for pkg in selected]
+    print(f"[jaeger-setup] Installing {len(selected)} standalone packages + jaeger-ai...")
+    package_dirs = [str(REPO_ROOT / "packages" / pkg) for pkg in selected] + [str(REPO_ROOT)]
     with tempfile.TemporaryDirectory(prefix="jaeger-setup-wheels-") as temp:
         subprocess.run(
             [str(py_bin), "-B", str(REPO_ROOT / "scripts" / "install-packages.py"), "--no-install",

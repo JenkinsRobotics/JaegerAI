@@ -155,21 +155,24 @@ def _user_domain() -> str:
 
 
 def _current_git_commit() -> str | None:
-    try:
-        proc = subprocess.run(
-            ["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"],
-            capture_output=True,
-            text=True,
-            timeout=3.0,
-            check=False,
-        )
-        if proc.returncode == 0:
-            sha = proc.stdout.strip()
-            if sha:
-                return sha
-    except Exception:  # noqa: BLE001
-        pass
-    return None
+    if (REPO_ROOT / ".git").exists():
+        try:
+            proc = subprocess.run(
+                ["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"],
+                capture_output=True,
+                text=True,
+                timeout=3.0,
+                check=False,
+            )
+            if proc.returncode == 0:
+                sha = proc.stdout.strip()
+                if sha:
+                    return sha
+        except OSError:
+            return None
+    from ._build_info import build_commit
+
+    return build_commit()
 
 
 def _launchctl(args: list[str], *, timeout: float = 15.0) -> subprocess.CompletedProcess[str]:

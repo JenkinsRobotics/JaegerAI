@@ -873,7 +873,14 @@ def main(argv: list[str] | None = None) -> int:
     if cmd in ("start", "core"):
         from jaeger_gateway import serve_modular_gateway
 
+        from . import __version__
+        from .stack import _current_git_commit
         from .webui import installed_webui
+
+        os.environ.setdefault("JAEGER_APP_VERSION", __version__)
+        commit = _current_git_commit()
+        if commit:
+            os.environ.setdefault("JAEGER_GIT_COMMIT", commit)
 
         try:
             ui_root = installed_webui() if cmd == "start" else None

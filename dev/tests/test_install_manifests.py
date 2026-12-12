@@ -62,3 +62,25 @@ def test_profile_dependencies_and_shell_parity():
             )
             assert dry_run.split("Would install: ")[1].split() == expected
     assert not issues, issues
+
+
+def test_release_version_surfaces_stay_aligned():
+    import json
+
+    init_tree = ast.parse((ROOT / "jaeger_ai/__init__.py").read_text(encoding="utf-8"))
+    pkg_version = next(
+        ast.literal_eval(n.value)
+        for n in init_tree.body
+        if isinstance(n, ast.Assign)
+        and any(isinstance(t, ast.Name) and t.id == "__version__" for t in n.targets)
+    )
+    toml_version = tomllib.loads((ROOT / "jaeger.toml").read_text(encoding="utf-8"))["app"]["version"]
+    desktop_version = json.loads(
+        (ROOT / "frontend/web/apps/desktop/package.json").read_text(encoding="utf-8")
+    )["version"]
+    ws_text = (ROOT / "packages/jaeger-gateway/src/jaeger_gateway/routes_canonical_ws.py").read_text(
+        encoding="utf-8"
+    )
+    assert toml_version == pkg_version
+    assert desktop_version == pkg_version
+    assert f'gateway_version: str = "{pkg_version}"' in ws_text

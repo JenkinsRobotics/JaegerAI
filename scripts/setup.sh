@@ -110,7 +110,8 @@ for pkg in "${SELECTED[@]}"; do
   pkg_dir="${REPO_ROOT}/packages/${pkg}"
   PACKAGE_DIRS+=("${pkg_dir}")
 done
-echo "[jaeger-setup] Installing ${#SELECTED[@]} standalone packages..."
+PACKAGE_DIRS+=("${REPO_ROOT}")
+echo "[jaeger-setup] Installing ${#SELECTED[@]} standalone packages + jaeger-ai..."
 WHEEL_DIR="$(mktemp -d)"
 trap 'rm -rf "${WHEEL_DIR}"' EXIT
 "${PY}" -B "${REPO_ROOT}/scripts/install-packages.py" --no-install --no-build-isolation --wheel-dir "${WHEEL_DIR}" "${PACKAGE_DIRS[@]}"

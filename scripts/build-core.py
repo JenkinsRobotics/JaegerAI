@@ -52,11 +52,34 @@ def stage_tracked_sources(repo: Path, stage: Path) -> None:
         shutil.copy2(src, dest)
 
 
+def _stamp_staged_build_commit(repo: Path, stage: Path) -> None:
+    info_path = stage / "jaeger_ai" / "_build_info.py"
+    if not info_path.is_file() or not (repo / ".git").exists():
+        return
+    text = info_path.read_text(encoding="utf-8")
+    if "$Format:%H$" not in text:
+        return
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=3.0,
+            check=False,
+        )
+    except OSError:
+        return
+    sha = proc.stdout.strip() if proc.returncode == 0 else ""
+    if len(sha) >= 7:
+        info_path.write_text(text.replace("$Format:%H$", sha, 1), encoding="utf-8")
+
+
 def build(output: Path) -> Path:
     with tempfile.TemporaryDirectory(prefix="jaeger-core-build-") as temp:
         scratch = Path(temp)
         stage = scratch / "source"
         stage_tracked_sources(REPO, stage)
+        _stamp_staged_build_commit(REPO, stage)
         for path in CORE_NOTICES:
             if not (stage / path).is_file() or not (stage / path).read_bytes().strip():
                 raise ValueError(f"Missing or empty tracked release notice: {path}")
