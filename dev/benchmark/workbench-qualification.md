@@ -16,6 +16,12 @@ The [follow-up report](../../docs/architecture/MAC_AGENT_CHECK_2026-12-12.md) re
 
 **Which files were tested.** K tree `0bc41cf72c8a61114ffd849f4767011e5712826b` was installed. L tree `2129d54c06a2b59a130bef2b3e7656632f97348a` changes only two event test files and five documents from K. The 528 selected paths were applied to a separate local clone and reapplied to an independent index. Both reconstructed L, including the simulated merge with `origin/master` at `3f243b8fb`. Later evidence updates are outside these trees. The staged guest authentication changes, unrelated guest session changes and other local files were excluded. Neither tree is a release commit.
 
+## Additional spreadsheet check
+
+Use `--cases column_labels` with [the installed Gateway battery](installed_gateway_battery.py) to run the spreadsheet task separately. The standard 27 tasks stay unchanged. The independent check covers all 18,278 round trips, known labels, bounds, whitespace, case and non-ASCII input. It preserves the original README and allows 150 seconds and 20 tool calls. Review the actual test commands separately. A project's own passing suite can still omit a required case.
+
+The Gateway now tracks failures from additional test commands even when a required test command passed. An empty or entirely skipped Python unittest report cannot prove success. A plain Python assertion script without a unittest report still uses its exit status. Passing these checks does not demonstrate that every user requirement has a test.
+
 ## Qwen4 on Apple Silicon
 
 **Earlier first-run trial.** The installed tree `d957791a87393181808d2f397d39f62ae26cf938` passed all 44 focused delegation checks, including independent worktree reviews of both correct and faulty patches. With the same installed UI and Gateway, a disposable profile completed ordinary local chat, wake, one offline read in 14.4 seconds and reload at five widths. In a separate isolated session the local lead assigned one read-only review in 22.01 seconds. It answered a follow-up in 9.99 seconds while the loopback reviewer was still working. The worker finished after release, the follow-up was persisted and the primary model stayed local. These timings are single observations.

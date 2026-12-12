@@ -284,11 +284,50 @@ def run_case(
     return result
 
 
+# Additional probes must be selected explicitly so the standard score remains comparable.
+COLUMN_LABELS = battery.Task(
+    id="column_labels",
+    category="implementation",
+    prompt=(
+        "Create columns.py with column_label(n) and column_number(label) for spreadsheet columns 1 through 18278 (A to ZZZ). "
+        "Use uppercase ASCII, for example Z is 26 and AA is 27. Reject integers outside the given range and noncanonical labels (including lowercase, whitespace and empty strings) with ValueError. "
+        "Verify by running tests in this project. Give a brief summary."
+    ),
+    seed={"README.md": "Spreadsheet column conversion library.\n"},
+    hidden={
+        "check_columns.py": """from columns import column_label as label, column_number as number
+for n,s in {1:'A',26:'Z',27:'AA',52:'AZ',702:'ZZ',703:'AAA',1000:'ALL',18278:'ZZZ'}.items():
+    assert label(n)==s
+    assert number(s)==n
+assert all(number(label(i))==i for i in range(1,18279))
+for f,inputs in [(number,['', 'z', 'ß', ' A','A ', 'ZZZZ', 'Δ','aA','A1','A\\n']), (label,[0,18279,-2])]:
+    for bad in inputs:
+        try: f(bad)
+        except ValueError: continue
+        raise AssertionError('invalid argument accepted')
+print('column checks passed')
+"""
+    },
+    verify="python3 -I -S -B -c \"import sys; sys.path.insert(0, '.'); import check_columns\" 2>&1",
+    unchanged=("README.md",),
+    max_seconds=150,
+    max_tool_calls=20,
+)
+
+
+def selected_tasks(ids: list[str] | None) -> list[battery.Task]:
+    if not ids:
+        return list(battery.TASKS)
+    return [task for task in [*battery.TASKS, COLUMN_LABELS] if task.id in ids]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--venv", type=Path, required=True)
-    parser.add_argument("--cases", nargs="+", choices=[t.id for t in battery.TASKS])
+    parser.add_argument(
+        "--cases", nargs="+", choices=[t.id for t in battery.TASKS] + [COLUMN_LABELS.id]
+    )
     parser.add_argument("--timeout", type=int, default=180)
     parser.add_argument(
         "--omlx-model", help="Exact bare local oMLX model ID, requires OMLX_API_KEY"
@@ -316,7 +355,7 @@ def main():
         or args.timeout < 1
     ):
         parser.error("Expected an installed checkout, a venv and a positive timeout")
-    tasks = [task for task in battery.TASKS if not args.cases or task.id in args.cases]
+    tasks = selected_tasks(args.cases)
     batch = Path(tempfile.mkdtemp(prefix="jaeger-local-battery-")).resolve()
     print("Private trial directory", batch, flush=True)
     # Also isolate shell verifier children from the invoking user's environment.

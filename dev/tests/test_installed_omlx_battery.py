@@ -18,6 +18,41 @@ MODEL = "Qwen4-35B-A3B-oQ3e-mtp"
 KEY = "synthetic-test-credential"
 
 
+def test_column_probe_is_opt_in():
+    defaults = installed.selected_tasks(None)
+    assert defaults == installed.battery.TASKS
+    assert all(task.id != "column_labels" for task in defaults)
+    (column,) = installed.selected_tasks(["column_labels"])
+    assert column.max_seconds == 150 and column.max_tool_calls == 20
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Needs native macOS sandbox")
+@pytest.mark.parametrize("accept_unicode", [False, True])
+def test_column_probe_distinguishes_ascii_from_uppercase_unicode(
+    tmp_path, accept_unicode
+):
+    (task,) = installed.selected_tasks(["column_labels"])
+    (tmp_path / "README.md").write_text(task.seed["README.md"])
+    (tmp_path / "columns.py").write_text(
+        "from itertools import product\n"
+        "from string import ascii_uppercase\n"
+        "names = [''.join(parts) for n in (1, 2, 3) for parts in product(ascii_uppercase, repeat=n)]\n"
+        "lookup = {s:i for i,s in enumerate(names, 1)}\n"
+        "def column_label(n):\n"
+        "    if not 1 <= n <= len(names): raise ValueError\n"
+        "    return names[n - 1]\n"
+        "def column_number(s):\n"
+        f"    if {accept_unicode} and s == 'Δ': return 852\n"
+        "    if s not in lookup: raise ValueError\n"
+        "    return lookup[s]\n"
+    )
+    checks, _ = installed.battery.grade(
+        task, tmp_path, answer="Checked.", tools=["shell"], elapsed_s=1
+    )
+    assert checks["artifact"] is not accept_unicode
+    assert checks["scope"]
+
+
 def save_receipt(db, prompt, *, tools=("read_file", "shell"), field="tool_calls"):
     with closing(sqlite3.connect(db)) as conn:
         conn.executescript("""
