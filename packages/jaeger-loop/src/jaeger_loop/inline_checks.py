@@ -162,12 +162,16 @@ def inline_check(
         return None
     if marker is None:
         return None
-    raw = (marker + "\n").encode()
+    raw_candidates = ((marker + "\n").encode(), (marker + "\r\n").encode())
     passed = (
         result.ok and meta["returncode"] == 0 and not result.truncated
         and not meta.get("stderr") and not meta.get("stderr_size")
-        and result.output.strip() == marker and meta.get("stdout_size") == len(raw)
-        and meta.get("stdout_sha256") == hashlib.sha256(raw).hexdigest()
+        and result.output.strip() == marker
+        and any(
+            meta.get("stdout_size") == len(raw)
+            and meta.get("stdout_sha256") == hashlib.sha256(raw).hexdigest()
+            for raw in raw_candidates
+        )
     )
     key = (str(cwd), "python-inline", hashlib.sha256(code.encode()).hexdigest())
     return InlineCheck(key, label + " (inline assertions)", passed)

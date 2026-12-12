@@ -347,6 +347,8 @@ class ToolRegistry:
                 # A fallback or whitespace normalization can send a write to a different checkout.
                 if not isinstance(raw_cwd, str):
                     return ToolResult("shell", False, error="Working directory must be a path. Command did not run.")
+                if raw_cwd != raw_cwd.strip():
+                    return ToolResult("shell", False, error="Working directory contains leading or trailing whitespace. Command did not run.")
                 try:
                     cand = (self._workspace / Path(raw_cwd).expanduser()).resolve()
                 except (OSError, RuntimeError, ValueError):

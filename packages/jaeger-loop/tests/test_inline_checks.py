@@ -1,6 +1,8 @@
 """An inline check needs an actual assertion against the last edit and a matching process."""
 
 from dataclasses import replace
+import os
+import sys
 
 import pytest
 from jaeger_authority import PolicyEngine, UnconfinedSandbox
@@ -45,8 +47,15 @@ INLINE = call("execute_code", code=CHECK)
 
 @pytest.fixture
 def run(tmp_path, monkeypatch):
-    for key in ("PYTHONPATH", "PYTHONOPTIMIZE", "PYTHONSAFEPATH", "PYTHONPYCACHEPREFIX", "ENV", "BASH_ENV"):
+    for key in (
+        "PYTHONPATH", "PYTHONOPTIMIZE", "PYTHONSAFEPATH", "PYTHONPYCACHEPREFIX",
+        "PYTHONUSERBASE", "PYTHONSTARTUP", "PYTHONINSPECT",
+        "ENV", "BASH_ENV", "SHELLOPTS", "BASHOPTS", "LD_PRELOAD", "LD_LIBRARY_PATH",
+    ):
         monkeypatch.delenv(key, raising=False)
+    for key in list(os.environ):
+        if key.startswith(("BASH_FUNC_", "DYLD_")):
+            monkeypatch.delenv(key, raising=False)
     tools = ToolRegistry(workspace=tmp_path, policy=PolicyEngine(), sandbox=UnconfinedSandbox())
     register_builtin_tools(tools, workspace=tmp_path, include_macos=False, include_process_tools=True)
     tools.register_shell_tool()
@@ -67,7 +76,11 @@ def run(tmp_path, monkeypatch):
 ])
 @pytest.mark.parametrize("step,label", [
     (INLINE, "execute_code"),
-    (call("shell", command=f'python3 -c "{BATCH}"'), "python3 -c"),
+    pytest.param(
+        call("shell", command=f'python3 -c "{BATCH}"'),
+        "python3 -c",
+        marks=pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell inline check"),
+    ),
 ])
 def test_inline_checks_finish_once_with_bounded_receipt(run, prompt, step, label):
     result = run(EDIT, step, prompt=prompt)
@@ -96,6 +109,7 @@ def test_zero_exit_without_direct_checks_is_incomplete(run, source):
     assert not result["verification"]["runs"]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell syntax")
 @pytest.mark.parametrize("command", [
     f'python3 -O -c "{CHECK}"',
     f'python3 -c "{CHECK}" || true',

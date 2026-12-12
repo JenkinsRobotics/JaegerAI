@@ -67,11 +67,17 @@ def _eligible_python(original: Sequence[str], env: Mapping[str, str]) -> bool:
     if not executable or not os.path.isabs(executable):
         return False
     location = Path(executable)
-    return location == Path(sys.executable) or (
-        location.name in {"python", "python3"}
-        and (
-            str(location.parent) in _SYSTEM_BINS
-            or location.parent == Path(sys.executable).parent
+    resolved_sys = Path(sys.executable).resolve()
+    return (
+        location == Path(sys.executable)
+        or location.resolve() == resolved_sys
+        or (
+            location.name in {"python", "python3"}
+            and (
+                str(location.parent) in _SYSTEM_BINS
+                or location.parent == Path(sys.executable).parent
+                or location.parent.resolve() == resolved_sys.parent
+            )
         )
     )
 

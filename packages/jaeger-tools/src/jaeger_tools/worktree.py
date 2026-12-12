@@ -217,7 +217,7 @@ class WorktreeManager:
         wt.parent.mkdir(parents=True, exist_ok=True)
         _git(["worktree", "add", "--no-track", "-b", branch, str(wt), commit], cwd=repo)
         admin = repo / ".git" / "worktrees" / wt_id
-        if admin.resolve() != admin or _metadata(admin / "gitdir") != str(wt / ".git"):
+        if admin.resolve() != admin or Path(_metadata(admin / "gitdir")) != (wt / ".git"):
             raise RuntimeError(
                 "Unexpected Git worktree registration. Retained checkout for review."
             )
@@ -244,7 +244,7 @@ class WorktreeManager:
             raise ValueError("This worker belongs to a different project.")
         if repo_path is None:
             repo = _repo(repo)
-        if repo.name != wt.parent.name or _metadata(admin / "gitdir") != str(
+        if repo.name != wt.parent.name or Path(_metadata(admin / "gitdir")) != (
             wt / ".git"
         ):
             raise ValueError("Mismatched worker checkout and Git registration.")

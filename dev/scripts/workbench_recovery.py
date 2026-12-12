@@ -22,7 +22,7 @@ def activate(page, dialog, name, *, key="Enter", backwards=False):
     controls = dialog.locator(
         "button,input,select,textarea,a[href],summary,[tabindex],[contenteditable=true]"
     )
-    for _ in range(min(128, controls.count() + 3)):
+    for _ in range(min(128, controls.count() * 2 + 16)):
         if target.evaluate("button => button === document.activeElement"):
             expect(target).to_be_in_viewport()
             page.keyboard.press(key)

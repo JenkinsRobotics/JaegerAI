@@ -1,6 +1,7 @@
 """A repeated write must still be authorized, without overwriting identical bytes."""
 
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -132,6 +133,7 @@ def test_mismatched_readback_is_a_failed_write(tmp_path, monkeypatch, replacemen
     assert (tmp_path / "note.txt").read_bytes() == replacement
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows locks open files against os.replace")
 @pytest.mark.parametrize("request_text", ["old", "new"])
 def test_replace_during_comparison_never_overwrites_the_concurrent_edit(
     tmp_path, monkeypatch, request_text
