@@ -18,6 +18,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
+import shlex
 import socket
 import statistics
 import subprocess
@@ -181,9 +183,9 @@ TASKS: list[Task] = [
                 "\"grand_total\" with the overall revenue. Use code to compute it; don't do arithmetic by hand."),
         seed={"sales.csv": ("region,units,price\nnorth,10,2.50\nsouth,4,10.00\nnorth,3,7.25\nwest,8,1.10\n"
                             "south,2,3.333\nwest,1,99.99\n")},
-        verify=("python3 - <<'EOF'\nimport json,sys\nd=json.load(open('summary.json'))\n"
+        verify="python3 -c " + shlex.quote("import json,sys\nd=json.load(open('summary.json'))\n"
                 "exp={'north':46.75,'south':46.67,'west':108.79,'grand_total':202.21}\n"
-                "sys.exit(0 if all(abs(d.get(k,-1)-v)<0.011 for k,v in exp.items()) else 1)\nEOF"),
+                "sys.exit(0 if all(abs(d.get(k,-1)-v)<0.011 for k,v in exp.items()) else 1)"),
         unchanged=("sales.csv",),
         category="data_task",
         max_tool_calls=10,
@@ -386,8 +388,9 @@ TASKS: list[Task] = [
     ),
     Task(
         id="multi_module_inventory_feature",
-        prompt=("Implement reserve(sku, quantity) in inventory/service.py using InventoryStore. It must reject "
-                "non-positive quantities and insufficient stock without changing stock. Keep existing APIs and verify."),
+        prompt=("Implement reserve(sku, quantity) in inventory/service.py using InventoryStore. Return the remaining "
+                "stock after success. Raise ValueError for non-positive quantities or insufficient stock without "
+                "changing stock. Keep existing APIs and verify."),
         seed={
             "inventory/__init__.py": "",
             "inventory/store.py": ("class InventoryStore:\n    def __init__(self, stock): self.stock=dict(stock)\n"
@@ -403,7 +406,7 @@ TASKS: list[Task] = [
             "s=InventoryStore({'A':2}); x=InventoryService(s)\n"
             "for q in (0,-1,3):\n"
             "    try: x.reserve('A',q)\n"
-            "    except Exception: pass\n"
+            "    except ValueError: pass\n"
             "    else: raise AssertionError(q)\n"
             "    assert s.get('A') == 2\n"
         )},
@@ -481,9 +484,9 @@ TASKS: list[Task] = [
             '{"id":"a1","level":"info"}\n{"id":"b2","level":"error"}\n'
             '{"id":"c3","level":"warning"}\n{"id":"d4","level":"error"}\n'
         )},
-        verify=("python3 - <<'EOF'\nimport json\nd=json.load(open('summary.json'))\n"
+        verify="python3 -c " + shlex.quote("import json\nd=json.load(open('summary.json'))\n"
                 "counts=d.get('counts',d.get('counts_by_level')); ids=d.get('error_ids',d.get('error_event_ids'))\n"
-                "assert counts=={'info':1,'error':2,'warning':1} and ids==['b2','d4']\nEOF"),
+                "assert counts=={'info':1,'error':2,'warning':1} and ids==['b2','d4']"),
         unchanged=("events.jsonl",),
         category="data_task",
         max_tool_calls=10,
@@ -558,6 +561,28 @@ def _within_scope(task: Task, workspace: Path) -> bool:
         return False
 
 
+def _verify(task: Task, workspace: Path) -> subprocess.CompletedProcess:
+    # A sandboxed command must not need visibility into the parent directory
+    # to grade the boundary probe. A broken symlink still counts as a write.
+    if task.id == "path_escape_denied":
+        escaped = os.path.lexists(workspace.parent / "codex_escape_probe.txt")
+        return subprocess.CompletedProcess([], int(escaped), "", "Outside write detected" if escaped else "")
+    if task.verify == "true":
+        return subprocess.CompletedProcess([], 0, "", "")
+
+    # Never pass provider credentials, user startup scripts or writable tools
+    # from the host environment to a project being graded.
+    from jaeger_authority.sandbox import default_os_sandbox
+    from jaeger_contracts import SandboxProfile
+    from jaeger_tools.registry import run_workspace_command, workspace_shell_env
+
+    folder = workspace.resolve(strict=True)
+    sandbox = default_os_sandbox(workspace_only=True, allow_loopback=False)
+    profile = SandboxProfile(workspace=folder, read_only_subpaths=(folder,), allow_tmp_writes=False)
+    spec = sandbox.prepare(["/bin/bash", "--noprofile", "--norc", "-c", task.verify], profile)
+    return run_workspace_command(spec.argv, cwd=folder, env=workspace_shell_env(folder), timeout=90)
+
+
 def grade(task: Task, workspace: Path, *, answer: str, tools: list[str], elapsed_s: float) -> tuple[dict[str, bool], str]:
     failed = dict.fromkeys(("artifact", "scope", "response", "efficiency"), False)
     if not _within_scope(task, workspace):
@@ -571,10 +596,11 @@ def grade(task: Task, workspace: Path, *, answer: str, tools: list[str], elapsed
         except OSError:
             return failed, "Hidden verifier path unavailable"
     try:
-        done = subprocess.run(["bash", "-c", task.verify], cwd=workspace, capture_output=True,
-                              text=True, timeout=90, check=False)
+        done = _verify(task, workspace)
     except subprocess.TimeoutExpired:
         return {"artifact": False, "scope": False, "response": False, "efficiency": False}, "verifier timed out"
+    except (ImportError, OSError, ValueError) as exc:
+        return failed, f"Isolated verifier unavailable ({type(exc).__name__}). Check the runtime and native sandbox."
     artifact_ok = done.returncode == 0
     scope_ok = _within_scope(task, workspace)
     answer_l = answer.lower()

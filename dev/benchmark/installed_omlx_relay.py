@@ -53,7 +53,8 @@ def confirmed_response(body: bytes, model: str, *, streaming: bool) -> bool:
 class OmlxRelay(ThreadingHTTPServer):
     """Keep the real key in this process. No prompts, results or headers in traces."""
 
-    def __init__(self, model: str, key: str):
+    def __init__(self, model: str, key: str, *, port: int = 8000):
+        self.upstream_port = self.validate_port(port)
         if not re.fullmatch(
             r"[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)?", model
         ):
@@ -67,6 +68,12 @@ class OmlxRelay(ThreadingHTTPServer):
         self._attempts = []
         self._prompt = None
         super().__init__((HOST, 0), _Handler)
+
+    @staticmethod
+    def validate_port(port: int) -> int:
+        if not 1024 < port <= 65535 or port in (11434, 33418):
+            raise ValueError("Select a separate local oMLX port")
+        return port
 
     def watch(self, prompt):
         with self._lock:
@@ -114,7 +121,7 @@ class _Handler(BaseHTTPRequestHandler):
         if self.path in {"/api/ps", "/api/tags", "/api/version"}:
             self.forward(11434)
         elif self.path in {"/admin/api/models", "/v1/models"} and self.authorized():
-            self.forward(8000)
+            self.forward(self.server.upstream_port)
         else:
             self.send_error(403)
 
@@ -144,11 +151,11 @@ class _Handler(BaseHTTPRequestHandler):
         except ValueError:
             self.send_error(422)
             return
-        self.forward(8000, payload)
+        self.forward(self.server.upstream_port, payload)
 
     def forward(self, port, payload=None):
         headers = {"Content-Type": "application/json"}
-        if port == 8000:
+        if port == self.server.upstream_port:
             headers["Authorization"] = f"Bearer {self.server._key}"
         attempt = self.server.begin(payload) if payload else None
         body = json.dumps(payload).encode() if payload else None

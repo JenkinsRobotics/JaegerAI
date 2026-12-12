@@ -1,0 +1,205 @@
+"""Installed battery provider attribution, without real processes, ports or credentials."""
+
+import io
+import json
+import os
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from dev.benchmark import installed_gateway_battery as installed
+from dev.benchmark import installed_omlx_relay as relay
+
+MODEL = "Qwen4-35B-A3B-oQ3e-mtp"
+KEY = "synthetic-test-credential"
+
+
+@pytest.fixture
+def trial(monkeypatch, tmp_path):
+    task_ids = [
+        "stdlib_feature_hidden_cases",
+        "cli_flag_feature",
+        "long_pipeline_artifact",
+    ]
+    (tmp_path / "jaeger").touch()
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin/python").touch()
+    folder = tmp_path / "trial"
+    folder.mkdir()
+    state = SimpleNamespace(
+        fault="", launches=[], calls=[], folder=folder, preflights=0
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "battery",
+            "--root",
+            str(tmp_path),
+            "--venv",
+            str(tmp_path),
+            "--omlx-model",
+            MODEL,
+            "--cases",
+            *task_ids,
+        ],
+    )
+    monkeypatch.setenv("OMLX_API_KEY", KEY)
+    monkeypatch.setenv("OMLX_BASE_URL", "https://ignored.invalid")
+    monkeypatch.setattr(installed.tempfile, "mkdtemp", lambda **_: str(folder))
+    monkeypatch.setattr(installed.socket.socket, "bind", lambda *_: None)
+    monkeypatch.setattr(
+        installed.socket.socket, "getsockname", lambda *_: ("127.0.0.1", 15432)
+    )
+    monkeypatch.setattr(relay.OmlxRelay, "server_activate", lambda self: None)
+    monkeypatch.setattr(relay.OmlxRelay, "serve_forever", lambda self: None)
+    monkeypatch.setattr(relay.OmlxRelay, "shutdown", lambda self: None)
+
+    def bind(server):
+        server.server_port = 13245
+        state.server = server
+
+    def launch(*args, env, **kwargs):
+        assert KEY not in str(env)
+        assert env["OMLX_API_KEY"] == state.server.token
+        assert env["OMLX_BASE_URL"] == "http://127.0.0.1:13245"
+        assert env["OLLAMA_HOST"] == env["OMLX_BASE_URL"]
+        assert env["JAEGER_MODEL"] == f"omlx:{MODEL}"
+        state.launches.append(env)
+        return SimpleNamespace(poll=lambda: 0)
+
+    class Endpoint:
+        def __init__(self, host, port, timeout):
+            assert host == "127.0.0.1"
+            self.port = port
+
+        def request(self, method, path, headers=None, body=None):
+            if self.port == 11434:
+                assert method == "GET" and path == "/api/ps" and not headers
+                state.preflights += 1
+                self.body = json.dumps(
+                    {"models": [1] if state.fault == "busy" else []}
+                ).encode()
+            else:
+                assert (
+                    self.port == getattr(state, "port", 8000)
+                    and method == "POST"
+                    and path == relay.CHAT
+                )
+                assert headers["Authorization"] == f"Bearer {KEY}"
+                assert json.loads(body)["model"] == MODEL
+                state.calls.append(path)
+                served = (
+                    "other"
+                    if state.fault == "mixed" and len(state.calls) % 2 == 0
+                    else MODEL
+                )
+                chunk = json.dumps(
+                    {"model": served, "choices": [{"delta": {"content": "ok"}}]}
+                )
+                self.body = f"data: {chunk}\n\ndata: [DONE]\n\n".encode()
+
+        def getresponse(self):
+            data = io.BytesIO(self.body)
+            data.status = 200
+            return data
+
+        def close(self):
+            return
+
+    def run_one(origin, model, provider, task, approve, offline_only):
+        assert not approve and offline_only
+        assert "OMLX_API_KEY" not in os.environ
+        assert model == f"omlx:{MODEL}" and not provider
+        env = state.launches[-1]
+        path = Path(env["JAEGER_STATE_DIR"])
+        path.mkdir()
+        (path / "model_routing.json").write_text(
+            json.dumps({"primary": model, "primary_pinned": state.fault != "unpinned"})
+        )
+        server = state.server
+        prompt = "unrelated" if state.fault == "wrong_task" else task.prompt
+        data = json.dumps(
+            {
+                "model": MODEL,
+                "messages": [{"role": "user", "content": prompt}],
+                "tools": [] if state.fault == "no_tools" else [{"type": "function"}],
+                "stream": True,
+            }
+        ).encode()
+        raw = (
+            f"POST {relay.CHAT} HTTP/1.0\r\nAuthorization: Bearer {server.token}\r\nContent-Length: {len(data)}\r\n\r\n".encode()
+            + data
+        )
+        if state.fault != "stale" or len(state.launches) == 1:
+            for _ in range(2):
+                client = SimpleNamespace(
+                    makefile=lambda *_: io.BytesIO(raw), sendall=lambda _: None
+                )
+                server.RequestHandlerClass(client, ("127.0.0.1", 1), server)
+        return {
+            "task": task.id,
+            "model": model,
+            "tools": list(task.required_tools),
+            "passed": True,
+            "functional_passed": True,
+            "seconds": 1,
+        }
+
+    monkeypatch.setattr(relay.OmlxRelay, "server_bind", bind)
+    monkeypatch.setattr(relay.http.client, "HTTPConnection", Endpoint)
+    monkeypatch.setattr(installed.subprocess, "Popen", launch)
+    monkeypatch.setattr(installed.comparison, "wait_for_gateway", lambda *_: None)
+    monkeypatch.setattr(
+        installed.comparison, "require_offline_controls", lambda *_: None
+    )
+    monkeypatch.setattr(installed.battery, "BENCH_ROOT", None)
+    monkeypatch.setattr(installed.battery, "run_one", run_one)
+    return state
+
+
+@pytest.mark.parametrize(
+    "fault", ["", "mixed", "no_tools", "wrong_task", "stale", "unpinned"]
+)
+def test_attribution_is_per_task_and_cannot_borrow_a_previous_success(
+    trial, fault, capsys
+):
+    trial.fault = fault
+    assert installed.main() == int(bool(fault))
+    text = (trial.folder / "trials.jsonl").read_text()
+    public = capsys.readouterr().out
+    assert KEY not in text + public
+    assert len({env["OMLX_API_KEY"] for env in trial.launches}) == 3
+    assert trial.preflights == 3
+    rows = [json.loads(line) for line in text.splitlines()]
+    assert len(rows) == 3
+    for i, row in enumerate(rows):
+        expected = not fault or (fault == "stale" and i == 0)
+        assert row["model_confirmed"] == row["trace_review"]["accepted"] == expected
+        if expected:
+            assert row["confirmed_calls"] == 2
+        assert trial.launches[i]["OMLX_API_KEY"] not in text + public
+
+
+def test_busy_ollama_blocks_before_a_gateway_is_launched(trial):
+    trial.fault = "busy"
+    with pytest.raises(RuntimeError, match="resident"):
+        installed.main()
+    assert not trial.launches and not trial.calls
+
+
+def test_isolated_omlx_port_leaves_default_server_alone(trial):
+    trial.port = 18290
+    sys.argv.extend(["--omlx-port", str(trial.port)])
+    assert installed.main() == 0
+    assert len(trial.calls) == 6
+
+
+@pytest.mark.parametrize("port", [0, 11434, 33418, 65536])
+def test_invalid_or_other_service_port_rejected_before_probe(trial, port):
+    sys.argv.extend(["--omlx-port", str(port)])
+    with pytest.raises(SystemExit):
+        installed.main()
+    assert trial.preflights == 0 and not trial.calls
