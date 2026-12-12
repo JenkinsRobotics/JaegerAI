@@ -12,10 +12,12 @@ import argparse
 import json
 import os
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import threading
+from contextlib import closing
 from dataclasses import replace
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -54,6 +56,85 @@ LOCAL_TOOLS = frozenset(
         "tool_call",
     }
 )
+
+
+def check_persistence(database: Path, prompt: str, row: dict) -> dict[str, bool | int]:
+    """Bind the one disposable turn to its durable reply, without emitting content."""
+    proof = {
+        "verified": False,
+        "requests": 0,
+        "request_completed": False,
+        "prompt_matches": False,
+        "assistant_rows": 0,
+        "matching_nonempty_replies": 0,
+        "answer_matches": False,
+        "stored_tools_match": False,
+    }
+    try:
+        # The Gateway has exited. Immutable reads avoid creating a WAL or SHM;
+        # never trust a stale main file if recovery or checkpointing is pending.
+        if (
+            database.is_symlink()
+            or database.parent.is_symlink()
+            or not database.is_file()
+        ):
+            return proof
+        for suffix in ("-wal", "-journal"):
+            sidecar = database.with_name(database.name + suffix)
+            if sidecar.exists() and sidecar.stat().st_size:
+                return proof
+        uri = database.resolve().as_uri() + "?mode=ro&immutable=1"
+        with closing(sqlite3.connect(uri, uri=True)) as conn:
+            requests = conn.execute(
+                "SELECT request_id, session_id, status, admitted_prompt, result_json FROM requests"
+            ).fetchall()
+            proof["requests"] = len(requests)
+            if len(requests) != 1:
+                return proof
+            request, session, status, admitted, raw = requests[0]
+            proof["request_completed"] = status == "completed"
+            proof["prompt_matches"] = admitted == prompt
+            if not request or not session:
+                return proof
+            replies = conn.execute(
+                "SELECT metadata_json, content FROM messages WHERE session_id=? AND role='assistant'",
+                (session,),
+            ).fetchall()
+        proof["assistant_rows"] = len(replies)
+        for metadata, content in replies:
+            meta = json.loads(metadata)
+            if (
+                isinstance(meta, dict)
+                and meta.get("request_id") == request
+                and isinstance(content, str)
+                and content.strip()
+            ):
+                proof["matching_nonempty_replies"] += 1
+                # gateway_battery.run_one retains only this prefix of its request-bound reply.
+                proof["answer_matches"] = row.get("answer") == content[:300]
+        result = json.loads(raw)
+        if not isinstance(result, dict):
+            return proof
+        receipts = result.get("tool_calls") or result.get("tool_receipts", [])
+        if isinstance(receipts, list) and all(
+            isinstance(item, dict) and isinstance(item.get("tool"), str)
+            for item in receipts
+        ):
+            proof["stored_tools_match"] = [
+                item["tool"] for item in receipts
+            ] == row.get("tools")
+        proof["verified"] = (
+            row.get("status") == "completed"
+            and proof["request_completed"]
+            and proof["prompt_matches"]
+            and proof["assistant_rows"] == proof["matching_nonempty_replies"] == 1
+            and proof["answer_matches"]
+            and proof["stored_tools_match"]
+        )
+    except (OSError, sqlite3.Error, ValueError, TypeError):
+        # No exception text, stored user data or local paths in the scorecard.
+        return proof
+    return proof
 
 
 def review_trace(task, row):
@@ -185,9 +266,6 @@ def run_case(
                     "jaeger", comparison.TRACE[start:]
                 )
         result["model_confirmed"] = confirmed
-        result["passed"] &= confirmed
-        result["functional_passed"] &= confirmed
-        return result
     finally:
         if process.poll() is None:
             process.terminate()
@@ -196,6 +274,14 @@ def run_case(
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait(timeout=5)
+
+    proof = check_persistence(
+        folder / "state" / "modular_gateway.sqlite3", case.prompt, result
+    )
+    result["persistence"] = proof
+    result["passed"] &= confirmed and proof["verified"]
+    result["functional_passed"] &= confirmed and proof["verified"]
+    return result
 
 
 def main():

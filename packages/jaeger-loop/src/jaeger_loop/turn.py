@@ -215,6 +215,7 @@ class _TurnState:
                 read_only=loop._is_read_only(t_name),
                 has_edit_tool=self.has_edit_tool,
                 has_verify_tool=self.has_verify_tool,
+                verify_edits=loop._verify_after_edit,
             )
             if hint:
                 strategy_hint = hint

@@ -3,7 +3,9 @@
 import io
 import json
 import os
+import sqlite3
 import sys
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -14,6 +16,24 @@ from dev.benchmark import installed_omlx_relay as relay
 
 MODEL = "Qwen4-35B-A3B-oQ3e-mtp"
 KEY = "synthetic-test-credential"
+
+
+def save_receipt(db, prompt, *, tools=("read_file", "shell"), field="tool_calls"):
+    with closing(sqlite3.connect(db)) as conn:
+        conn.executescript("""
+            CREATE TABLE requests (request_id, session_id, status, admitted_prompt, result_json);
+            CREATE TABLE messages (session_id, role, content, metadata_json);
+        """)
+        result = {"content": "saved answer", field: [{"tool": name} for name in tools]}
+        conn.execute(
+            "INSERT INTO requests VALUES ('request-1','sid','completed',?,?)",
+            (prompt, json.dumps(result)),
+        )
+        conn.execute(
+            "INSERT INTO messages VALUES ('sid','assistant','saved answer',?)",
+            (json.dumps({"request_id": "request-1"}),),
+        )
+        conn.commit()
 
 
 @pytest.fixture
@@ -68,7 +88,17 @@ def trial(monkeypatch, tmp_path):
         assert env["OLLAMA_HOST"] == env["OMLX_BASE_URL"]
         assert env["JAEGER_MODEL"] == f"omlx:{MODEL}"
         state.launches.append(env)
-        return SimpleNamespace(poll=lambda: 0)
+
+        def wait(timeout):
+            if state.fault != "missing_receipt":
+                save_receipt(
+                    Path(env["JAEGER_STATE_DIR"]) / "modular_gateway.sqlite3",
+                    state.prompt,
+                    tools=state.tools,
+                )
+            return 0
+
+        return SimpleNamespace(poll=lambda: None, terminate=lambda: None, wait=wait)
 
     class Endpoint:
         def __init__(self, host, port, timeout):
@@ -134,6 +164,8 @@ def trial(monkeypatch, tmp_path):
         (path / "model_routing.json").write_text(
             json.dumps({"primary": model, "primary_pinned": state.fault != "unpinned"})
         )
+        state.prompt = task.prompt
+        state.tools = list(task.required_tools)
         server = state.server
         prompt = "unrelated" if state.fault == "wrong_task" else task.prompt
         data = json.dumps(
@@ -162,6 +194,8 @@ def trial(monkeypatch, tmp_path):
                 server.RequestHandlerClass(client, ("127.0.0.1", 1), server)
         return {
             "task": task.id,
+            "status": "completed",
+            "answer": "saved answer",
             "model": model,
             "tools": list(task.required_tools),
             "passed": True,
@@ -288,3 +322,115 @@ def test_omlx_prefill_keepalive_and_tool_only_completion_are_distinct():
         + b"data: [DONE]\n\n"
     )
     assert relay.confirmed_response(stream, MODEL, streaming=True)
+
+
+def test_verified_provider_cannot_compensate_for_missing_shutdown_receipt(trial):
+    trial.fault = "missing_receipt"
+    assert installed.main() == 1
+    for line in (trial.folder / "trials.jsonl").read_text().splitlines():
+        row = json.loads(line)
+        assert row["model_confirmed"] and not row["persistence"]["verified"]
+        assert not row["trace_review"]["accepted"] and not row["functional_passed"]
+
+
+@pytest.mark.parametrize("field", ["tool_calls", "tool_receipts"])
+def test_stored_receipt_is_read_only_and_safe_to_publish(tmp_path, field):
+    db = tmp_path / "scratch ?#1.sqlite3"
+    save_receipt(db, "private prompt", field=field)
+    before = db.read_bytes()
+    proof = installed.check_persistence(
+        db,
+        "private prompt",
+        {
+            "status": "completed",
+            "answer": "saved answer",
+            "tools": ["read_file", "shell"],
+        },
+    )
+    assert proof["verified"] and proof["stored_tools_match"]
+    assert (
+        proof["request_completed"]
+        and proof["assistant_rows"] == proof["matching_nonempty_replies"] == 1
+    )
+    assert all(type(value) in {bool, int} for value in proof.values())
+    assert db.read_bytes() == before and list(tmp_path.iterdir()) == [db]
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "UPDATE messages SET content='  '",
+        "UPDATE messages SET content='different'",
+        "UPDATE messages SET metadata_json='{}'",
+        "UPDATE messages SET metadata_json='malformed'",
+        "UPDATE messages SET session_id='other'",
+        "INSERT INTO messages SELECT * FROM messages",
+        "INSERT INTO requests SELECT * FROM requests",
+        "UPDATE requests SET request_id='different'",
+        "UPDATE requests SET status='failed'",
+        "UPDATE requests SET admitted_prompt='other'",
+        "UPDATE requests SET result_json='{}'",
+        "UPDATE requests SET result_json='bad'",
+        "UPDATE requests SET result_json='[]'",
+        "UPDATE requests SET result_json=json_set(result_json,'$.tool_calls[0].tool','shell')",
+    ],
+)
+def test_duplicate_or_misattributed_receipt_fails_closed(tmp_path, sql):
+    db = tmp_path / "trial.sqlite3"
+    save_receipt(db, "private prompt")
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute(sql)
+        conn.commit()
+    assert not installed.check_persistence(
+        db,
+        "private prompt",
+        {
+            "status": "completed",
+            "answer": "saved answer",
+            "tools": ["read_file", "shell"],
+        },
+    )["verified"]
+
+
+def test_stale_main_database_is_not_credited_while_a_journal_is_pending(tmp_path):
+    db = tmp_path / "trial.sqlite3"
+    save_receipt(db, "private prompt")
+    wal = tmp_path / "trial.sqlite3-wal"
+    wal.write_bytes(b"pending")
+    proof = installed.check_persistence(
+        db,
+        "private prompt",
+        {
+            "status": "completed",
+            "answer": "saved answer",
+            "tools": ["read_file", "shell"],
+        },
+    )
+    assert not proof["verified"] and wal.read_bytes() == b"pending"
+
+
+def test_answer_preview_and_observed_tool_order_are_both_verified(tmp_path):
+    db = tmp_path / "trial.sqlite3"
+    save_receipt(db, "private prompt")
+    content = "long fixture " * 50
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute("UPDATE messages SET content=?", (content,))
+        conn.execute(
+            "UPDATE requests SET result_json=json_set(result_json,'$.content',?)",
+            (content,),
+        )
+        conn.commit()
+    row = {
+        "status": "completed",
+        "answer": content[:300],
+        "tools": ["read_file", "shell"],
+    }
+    assert installed.check_persistence(db, "private prompt", row)["verified"]
+    for mismatch in (
+        {"tools": ["shell", "read_file"]},
+        {"answer": "different"},
+        {"status": "unconfirmed"},
+    ):
+        assert not installed.check_persistence(
+            db, "private prompt", {**row, **mismatch}
+        )["verified"]

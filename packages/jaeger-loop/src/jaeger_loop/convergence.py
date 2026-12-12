@@ -39,6 +39,7 @@ _PASS_CLAIM = re.compile(
     r"\b(?:(?:tests?|checks?|suite) (?:all )?(?:pass(?:ed|es|ing)?|succeeded|green)|"
     r"(?:ran|passed) (?:the |all )?(?:tests?|checks?)|verified (?:with|using|by))\b", re.IGNORECASE,
 )
+_PRINT_PROBE = re.compile(r"^\s*(?:\S+/)?python(?:3(?:\.\d+)?)?\s+-c\s+.*\bprint\s*\(", re.DOTALL)
 
 
 def _has_git_repo(workspace: Path | None) -> bool:
@@ -154,6 +155,12 @@ class TaskConvergenceController:
         self._verify_guard.reset()
         self._skip_tests = bool(_SKIP_TESTS.search(prompt))
         self._check_requested = not self._skip_tests and bool(_TEST_REQUEST.search(prompt))
+        self._individual_checks = bool(re.search(
+            r"\b(?:one at a time|individually|separately|one by one|separate commands)\b", prompt, re.IGNORECASE,
+        ))
+        self._check_plan_given = False
+        self._print_probes = 0
+        self._data_input = bool(re.search(r"\.(?:csv|tsv|jsonl?|ndjson|xlsx?|ya?ml)\b", prompt, re.IGNORECASE))
         self.evidence = TaskEvidence(prompt, self._workspace)
         self.expected_artifacts = self.evidence.names
         self.stage: str = "localize"
@@ -201,10 +208,27 @@ class TaskConvergenceController:
         read_only: bool | None = None,
         has_edit_tool: bool = True,
         has_verify_tool: bool = True,
+        verify_edits: bool = False,
     ) -> str | None:
         """Record one tool execution and return a strategy-shift hint if a stall alarm trips."""
         self._verify_guard.record_tool_result(tool_name, arguments, ok=ok, returncode=returncode)
         name = (tool_name or "").strip().lower()
+        group_checks = (
+            verify_edits and self._check_requested and self.needs_verification
+            and not self._individual_checks and has_verify_tool and not self.evidence.command
+        )
+        # Consecutive prints of individual sample values do not establish a test result.
+        # A change, new inspection, failed command or real test ends this streak.
+        command = str((arguments or {}).get("command") or (arguments or {}).get("cmd") or "")
+        if group_checks and ok and name == "shell" and _PRINT_PROBE.match(command):
+            self._print_probes += 1
+            if self._print_probes == 3:
+                return (
+                    "Stop printing individual examples. Group the remaining cases into a single test "
+                    "with assertions and run it directly if permitted. Otherwise report the verification gap."
+                )
+        else:
+            self._print_probes = 0
 
         if self.check_back_scheduled:
             self.calls_after_check_back += 1
@@ -233,7 +257,7 @@ class TaskConvergenceController:
             self.shell_failures_in_row = 0
             self._shell_alarm_fired = False
             if (
-                has_verify_tool
+                has_verify_tool and not self._skip_tests
                 and not self._edit_alarm_fired
                 and self.edits_since_verify >= self._max_untested_edits
             ):
@@ -242,6 +266,19 @@ class TaskConvergenceController:
                     f"STRATEGY SHIFT (edit -> verify): You made {self.edits_since_verify} code edits "
                     "without running a test/verification check. Pause editing, inspect `git diff`, "
                     "and run the narrowest targeted test now."
+                )
+            if group_checks and not self._check_plan_given:
+                self._check_plan_given = True
+                data_check = (
+                    "For supplied data, test the public function directly with records from the actual reader. "
+                    "Check field types before any conversion in a caller. Verify outputs against the input. "
+                    if self._data_input else ""
+                )
+                return (
+                    "After the requested edits, group normal and edge cases into one test run. "
+                    "Use existing project tests or, if allowed, add a focused test file with assertions. "
+                    f"{data_check}Run the direct test command once. Avoid separate calls to print each input. "
+                    "Respect file limits and denied actions."
                 )
             return None
 
@@ -308,6 +345,8 @@ class TaskConvergenceController:
 
     def force_synthesis_reason(self, workspace: Path | str | None = None) -> str | None:
         """Stop after verified completion, scheduled check-back yield, or polling/exploration stall."""
+        if self._print_probes >= 6:
+            return "repeated individual print commands after a reminder, without a confirmed passing test"
         if self.duplicate_check_back or (self.check_back_scheduled and self.calls_after_check_back >= 2):
             return "a check_back is already scheduled for this turn; stop foreground polling and hand control back to the user"
         if self.poll_calls_in_row >= 5:
