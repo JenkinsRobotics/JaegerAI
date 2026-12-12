@@ -3,14 +3,20 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Mapping
+from collections.abc import Mapping
+from functools import wraps
+from typing import Any
 
 from aiohttp import web
-
 from jaeger_orchestration import RoutineError, collapse_consecutive_exchanges
 
 from .live_pages import LivePageStore
-from .routes_helpers import emit_global, is_owner_actor, optional_json_body, strict_json_object
+from .routes_helpers import (
+    emit_global,
+    has_owner_access,
+    optional_json_body,
+    strict_json_object,
+)
 
 
 def _err_resp(exc: Exception) -> web.Response:
@@ -36,7 +42,19 @@ def register_grokbot_routes(
     routine_runner = ctx.get("run_routine_now")
     bot_messenger = ctx.get("send_async_bot_message")
 
+    # These stores hold private work, including messages, revision history
+    # and bot badges. Webhooks retain their separate per-routine token.
+    def owner_required(handler):
+        @wraps(handler)
+        async def checked(request: web.Request) -> web.Response:
+            if not has_owner_access(request):
+                return web.json_response({"ok": False, "error": "Owner authentication required"}, status=403)
+            return await handler(request)
+
+        return checked
+
     # ── Per-Bot Routines + Progress Notes ────────────────────────────────────
+    @owner_required
     async def list_routines_route(request: web.Request) -> web.Response:
         if routines is None:
             return web.json_response({"ok": False, "error": "Routines store unavailable"}, status=503)
@@ -45,9 +63,8 @@ def register_grokbot_routes(
         items = [r.to_dict() for r in routines.list_routines(bot_id=bot_id, enabled_only=enabled_only)]
         return web.json_response({"ok": True, "routines": items, "count": len(items)})
 
+    @owner_required
     async def save_routine_route(request: web.Request) -> web.Response:
-        if not is_owner_actor(request):
-            return web.json_response({"ok": False, "error": "Owner authentication required"}, status=403)
         if routines is None:
             return web.json_response({"ok": False, "error": "Routines store unavailable"}, status=503)
         body = await strict_json_object(request)
@@ -78,9 +95,8 @@ def register_grokbot_routes(
         except Exception as exc:  # noqa: BLE001
             return _err_resp(exc)
 
+    @owner_required
     async def patch_routine_route(request: web.Request) -> web.Response:
-        if not is_owner_actor(request):
-            return web.json_response({"ok": False, "error": "Owner authentication required"}, status=403)
         if routines is None:
             return web.json_response({"ok": False, "error": "Routines store unavailable"}, status=503)
         rid = request.match_info["routine_id"]
@@ -96,9 +112,8 @@ def register_grokbot_routes(
         except Exception as exc:  # noqa: BLE001
             return _err_resp(exc)
 
+    @owner_required
     async def delete_routine_route(request: web.Request) -> web.Response:
-        if not is_owner_actor(request):
-            return web.json_response({"ok": False, "error": "Owner authentication required"}, status=403)
         if routines is None:
             return web.json_response({"ok": False, "error": "Routines store unavailable"}, status=503)
         rid = request.match_info["routine_id"]
@@ -111,6 +126,7 @@ def register_grokbot_routes(
         except Exception as exc:  # noqa: BLE001
             return _err_resp(exc)
 
+    @owner_required
     async def progress_route(request: web.Request) -> web.Response:
         if routines is None:
             return web.json_response({"ok": False, "error": "Routines store unavailable"}, status=503)
@@ -121,8 +137,6 @@ def register_grokbot_routes(
                 if r is None:
                     return web.json_response({"ok": False, "error": "Routine not found"}, status=404)
                 return web.json_response({"ok": True, "routine_id": rid, "bot_id": r.bot_id, "content": r.progress_note})
-            if not is_owner_actor(request):
-                return web.json_response({"ok": False, "error": "Owner authentication required"}, status=403)
             body = await strict_json_object(request)
             if isinstance(body, web.Response):
                 return body
@@ -147,9 +161,8 @@ def register_grokbot_routes(
         except Exception as exc:  # noqa: BLE001
             return _err_resp(exc)
 
+    @owner_required
     async def run_routine_now_route(request: web.Request) -> web.Response:
-        if not is_owner_actor(request):
-            return web.json_response({"ok": False, "error": "Owner authentication required"}, status=403)
         if routine_runner is None:
             return web.json_response({"ok": False, "error": "Routine runner unavailable"}, status=503)
         rid = request.match_info["routine_id"]
@@ -161,6 +174,7 @@ def register_grokbot_routes(
             return _err_resp(exc)
 
     # ── Follow-Ups ───────────────────────────────────────────────────────────
+    @owner_required
     async def list_follow_ups_route(request: web.Request) -> web.Response:
         if follow_ups is None:
             return web.json_response({"ok": False, "error": "Follow-up store unavailable"}, status=503)
@@ -168,9 +182,8 @@ def register_grokbot_routes(
         items = [f.to_dict() for f in follow_ups.list_pending(bot_id=bot_id)]
         return web.json_response({"ok": True, "follow_ups": items, "count": len(items)})
 
+    @owner_required
     async def create_follow_up_route(request: web.Request) -> web.Response:
-        if not is_owner_actor(request):
-            return web.json_response({"ok": False, "error": "Owner authentication required"}, status=403)
         if follow_ups is None:
             return web.json_response({"ok": False, "error": "Follow-up store unavailable"}, status=503)
         body = await strict_json_object(request)
@@ -188,9 +201,8 @@ def register_grokbot_routes(
         except Exception as exc:  # noqa: BLE001
             return _err_resp(exc)
 
+    @owner_required
     async def cancel_follow_up_route(request: web.Request) -> web.Response:
-        if not is_owner_actor(request):
-            return web.json_response({"ok": False, "error": "Owner authentication required"}, status=403)
         if follow_ups is None:
             return web.json_response({"ok": False, "error": "Follow-up store unavailable"}, status=503)
         fid = request.match_info["follow_up_id"]
@@ -200,6 +212,7 @@ def register_grokbot_routes(
         return web.json_response({"ok": True, "cancelled": True, "follow_up_id": fid})
 
     # ── Async Bot-to-Bot Exchanges ───────────────────────────────────────────
+    @owner_required
     async def pair_exchanges_route(request: web.Request) -> web.Response:
         if bot_exchanges is None:
             return web.json_response({"ok": False, "error": "Bot exchange store unavailable"}, status=503)
@@ -210,9 +223,8 @@ def register_grokbot_routes(
         collapsed = collapse_consecutive_exchanges(bot_a, rows)
         return web.json_response({"ok": True, "exchanges": rows, "collapsed": collapsed, "count": len(rows)})
 
+    @owner_required
     async def message_bot_route(request: web.Request) -> web.Response:
-        if not is_owner_actor(request):
-            return web.json_response({"ok": False, "error": "Owner authentication required"}, status=403)
         if bot_messenger is None:
             return web.json_response({"ok": False, "error": "Bot messaging unavailable"}, status=503)
         body = await strict_json_object(request)
@@ -236,6 +248,7 @@ def register_grokbot_routes(
             return _err_resp(exc)
 
     # ── Live Pages (Versioned Markdown / Sandboxed HTML) ─────────────────────
+    @owner_required
     async def list_pages_route(request: web.Request) -> web.Response:
         if live_pages is None:
             return web.json_response({"ok": False, "error": "Live Pages unavailable"}, status=503)
@@ -244,9 +257,8 @@ def register_grokbot_routes(
         pages = [p.to_dict() for p in live_pages.list_pages(bot_id=bot_id, limit=limit)]
         return web.json_response({"ok": True, "pages": pages, "count": len(pages)})
 
+    @owner_required
     async def upsert_page_route(request: web.Request) -> web.Response:
-        if not is_owner_actor(request):
-            return web.json_response({"ok": False, "error": "Owner authentication required"}, status=403)
         if live_pages is None:
             return web.json_response({"ok": False, "error": "Live Pages unavailable"}, status=503)
         body = await strict_json_object(request)
@@ -267,6 +279,7 @@ def register_grokbot_routes(
         except Exception as exc:  # noqa: BLE001
             return _err_resp(exc)
 
+    @owner_required
     async def get_page_route(request: web.Request) -> web.Response:
         if live_pages is None:
             return web.json_response({"ok": False, "error": "Live Pages unavailable"}, status=503)
@@ -275,9 +288,8 @@ def register_grokbot_routes(
             return web.json_response({"ok": False, "error": "Page not found"}, status=404)
         return web.json_response({"ok": True, "page": page.to_dict()})
 
+    @owner_required
     async def delete_page_route(request: web.Request) -> web.Response:
-        if not is_owner_actor(request):
-            return web.json_response({"ok": False, "error": "Owner authentication required"}, status=403)
         if live_pages is None:
             return web.json_response({"ok": False, "error": "Live Pages unavailable"}, status=503)
         slug = request.match_info["slug"]
@@ -286,6 +298,7 @@ def register_grokbot_routes(
         emit_global(global_bus, "page.deleted", {"slug": slug})
         return web.json_response({"ok": True, "deleted": True, "slug": slug})
 
+    @owner_required
     async def render_page_route(request: web.Request) -> web.Response:
         if live_pages is None:
             return web.json_response({"ok": False, "error": "Live Pages unavailable"}, status=503)
@@ -295,6 +308,7 @@ def register_grokbot_routes(
         ctype = "text/html" if page.format == "html" else "text/markdown"
         return web.Response(text=page.content, content_type=ctype, headers=LivePageStore.safe_render_headers())
 
+    @owner_required
     async def page_revisions_route(request: web.Request) -> web.Response:
         if live_pages is None:
             return web.json_response({"ok": False, "error": "Live Pages unavailable"}, status=503)
@@ -305,11 +319,13 @@ def register_grokbot_routes(
         return web.json_response({"ok": True, "page_id": page.page_id, "slug": page.slug, "revisions": revs})
 
     # ── Monotonic Rev Sync Badges & Shared Provider Rests ────────────────────
+    @owner_required
     async def sync_badges_route(_request: web.Request) -> web.Response:
         if global_bus is None:
             return web.json_response({"ok": True, "rev": 0, "badges": {}})
         return web.json_response({"ok": True, "rev": global_bus.latest_seq(), "badges": global_bus.all_badges()})
 
+    @owner_required
     async def sync_read_route(request: web.Request) -> web.Response:
         if global_bus is None:
             return web.json_response({"ok": False, "error": "Global event bus unavailable"}, status=503)

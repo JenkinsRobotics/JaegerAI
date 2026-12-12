@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Callable, Mapping
+from collections.abc import Callable, Mapping
+from typing import Any
 
 from aiohttp import web
 from jaeger_mcp import list_mcp_presets
+
+from .routes_helpers import has_owner_access
 
 
 def register_mcp_and_bot_routes(
@@ -28,7 +31,14 @@ def register_mcp_and_bot_routes(
 ) -> None:
     """Register `/v1/bots*` and `/v1/mcp*` routes cleanly on the Gateway aiohttp app."""
 
+    def can_manage_private_settings(request: web.Request) -> bool:
+        # Roster entries include DM previews. Configured servers and OAuth
+        # state are also private. Preserve any narrower host restriction.
+        return has_owner_access(request) and is_owner_actor(request)
+
     async def list_bots_route(request: web.Request) -> web.Response:
+        if not can_manage_private_settings(request):
+            return web.json_response({"ok": False, "error": "Viewing bots requires owner access."}, status=403)
         if bots_status_getter is None:
             return web.json_response({"ok": True, "bots": [], "count": 0})
         include_disabled = (request.query.get("include_disabled") or "").strip().lower() in ("1", "true", "yes")
@@ -44,7 +54,7 @@ def register_mcp_and_bot_routes(
         return web.json_response(await asyncio.to_thread(_fetch))
 
     async def upsert_bot_route(request: web.Request) -> web.Response:
-        if not is_owner_actor(request):
+        if not can_manage_private_settings(request):
             return web.json_response({"ok": False, "error": "Updating bots requires owner access."}, status=403)
         if bot_upserter is None:
             return web.json_response({"ok": False, "error": "bot upsert unavailable"}, status=501)
@@ -59,7 +69,7 @@ def register_mcp_and_bot_routes(
         return web.json_response(res, status=status)
 
     async def delete_bot_route(request: web.Request) -> web.Response:
-        if not is_owner_actor(request):
+        if not can_manage_private_settings(request):
             return web.json_response({"ok": False, "error": "Deleting bots requires owner access."}, status=403)
         if bot_deleter is None:
             return web.json_response({"ok": False, "error": "bot delete unavailable"}, status=501)
@@ -69,6 +79,8 @@ def register_mcp_and_bot_routes(
         return web.json_response(res, status=status)
 
     async def get_bot_messages_route(request: web.Request) -> web.Response:
+        if not can_manage_private_settings(request):
+            return web.json_response({"ok": False, "error": "Bot DMs require owner access."}, status=403)
         if bot_messages_getter is None:
             return web.json_response({"ok": False, "error": "bot messages unavailable"}, status=501)
         bot_id = request.match_info["bot_id"]
@@ -80,7 +92,7 @@ def register_mcp_and_bot_routes(
         return web.json_response(res, status=200 if res.get("ok") else 404)
 
     async def send_bot_dm_route(request: web.Request) -> web.Response:
-        if not is_owner_actor(request):
+        if not can_manage_private_settings(request):
             return web.json_response({"ok": False, "error": "Bot DMs require owner access."}, status=403)
         if bot_dm_sender is None:
             return web.json_response({"ok": False, "error": "bot dm unavailable"}, status=501)
@@ -92,7 +104,9 @@ def register_mcp_and_bot_routes(
         res = await asyncio.to_thread(bot_dm_sender, bot_id, body if isinstance(body, Mapping) else {})
         return web.json_response(res, status=200 if res.get("ok") else 400)
 
-    async def list_mcp_servers(_request: web.Request) -> web.Response:
+    async def list_mcp_servers(request: web.Request) -> web.Response:
+        if not can_manage_private_settings(request):
+            return web.json_response({"ok": False, "error": "MCP settings require owner access."}, status=403)
         items = (await asyncio.to_thread(mcp_provider)) if mcp_provider is not None else []
         return web.json_response({"ok": True, "servers": items, "count": len(items), "presets": list_mcp_presets()})
 
@@ -101,6 +115,8 @@ def register_mcp_and_bot_routes(
         return web.json_response({"ok": True, "presets": presets, "count": len(presets)})
 
     async def upsert_mcp_server(request: web.Request) -> web.Response:
+        if not can_manage_private_settings(request):
+            return web.json_response({"ok": False, "error": "MCP settings require owner access."}, status=403)
         if mcp_upsert is None:
             return web.json_response({"ok": False, "error": "mcp upsert unavailable"}, status=501)
         body = await request.json()
@@ -111,6 +127,8 @@ def register_mcp_and_bot_routes(
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
     async def delete_mcp_server(request: web.Request) -> web.Response:
+        if not can_manage_private_settings(request):
+            return web.json_response({"ok": False, "error": "MCP settings require owner access."}, status=403)
         if mcp_delete is None:
             return web.json_response({"ok": False, "error": "mcp delete unavailable"}, status=501)
         try:
@@ -119,7 +137,9 @@ def register_mcp_and_bot_routes(
         except Exception as exc:  # noqa: BLE001
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
-    async def reload_mcp_servers(_request: web.Request) -> web.Response:
+    async def reload_mcp_servers(request: web.Request) -> web.Response:
+        if not can_manage_private_settings(request):
+            return web.json_response({"ok": False, "error": "MCP settings require owner access."}, status=403)
         if mcp_reload is None:
             return web.json_response({"ok": False, "error": "mcp reload unavailable"}, status=501)
         try:
@@ -129,7 +149,7 @@ def register_mcp_and_bot_routes(
             return web.json_response({"ok": False, "error": str(exc)}, status=502)
 
     async def start_mcp_oauth(request: web.Request) -> web.Response:
-        if not is_owner_actor(request):
+        if not can_manage_private_settings(request):
             return web.json_response({"ok": False, "error": "MCP OAuth requires owner access."}, status=403)
         if mcp_oauth_start is None:
             return web.json_response({"ok": False, "error": "mcp oauth unavailable"}, status=501)
@@ -144,6 +164,8 @@ def register_mcp_and_bot_routes(
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
     async def get_mcp_oauth_status(request: web.Request) -> web.Response:
+        if not can_manage_private_settings(request):
+            return web.json_response({"ok": False, "error": "MCP settings require owner access."}, status=403)
         if mcp_oauth_status is None:
             return web.json_response({"ok": True, "flows": [], "tokens": {}})
         flow_id = str(request.query.get("flow_id") or "").strip()
@@ -154,7 +176,7 @@ def register_mcp_and_bot_routes(
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
     async def refresh_mcp_oauth(request: web.Request) -> web.Response:
-        if not is_owner_actor(request):
+        if not can_manage_private_settings(request):
             return web.json_response({"ok": False, "error": "MCP OAuth refresh requires owner access."}, status=403)
         if mcp_oauth_refresh is None:
             return web.json_response({"ok": False, "error": "mcp oauth refresh unavailable"}, status=501)
