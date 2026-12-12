@@ -141,3 +141,104 @@ def test_other_requested_work_is_preserved(tmp_path, prompt):
     ])
     assert "already saved" not in model.calls[1]["messages"][-1]["content"]
     assert "write_file" in {t["name"] for t in model.calls[1]["kwargs"]["tools"]}
+
+
+@pytest.mark.parametrize("script,confirmed", [
+    (SKIP + "\nunittest.main()\n", False),
+    ("import unittest\nunittest.TextTestRunner().run(unittest.TestSuite())\n", False),
+    (TEST + "\nunittest.main()\n", True),
+    ("assert 2 + 3 == 5\n", True),
+])
+def test_direct_python_script_checks_reported_unittest_outcomes(tmp_path, script, confirmed):
+    (tmp_path / "test_ledger.py").write_text(script)
+    _, result = run(tmp_path, "Create ledger.py and verify it.", [
+        call("write_file", path="ledger.py", content="balance = 2\n"),
+        call("shell", command="python3 -B test_ledger.py"),
+    ])
+    assert all(call["ok"] for call in result["tool_calls"])
+    assert result["verdict"] == ("complete" if confirmed else "incomplete")
+
+
+@pytest.mark.parametrize("reverse", [True, False])
+def test_direct_python_runner_cannot_hide_one_failed_suite_behind_another(tmp_path, reverse):
+    suites = ["unittest.FunctionTestCase(lambda: None)", "unittest.FunctionTestCase(fail)"]
+    if reverse:
+        suites.reverse()
+    (tmp_path / "test_ledger.py").write_text(
+        "import unittest\ndef fail(): raise AssertionError('unresolved')\n"
+        + "".join(f"unittest.TextTestRunner().run({case})\n" for case in suites)
+    )
+    _, result = run(tmp_path, "Create ledger.py and verify it.", [
+        call("write_file", path="ledger.py", content="balance = 2\n"),
+        call("shell", command="python3 test_ledger.py"),
+    ])
+    assert result["tool_calls"][-1]["ok"] is True
+    assert result["verdict"] == "incomplete"
+
+
+@pytest.mark.parametrize("failure_first", [True, False])
+@pytest.mark.parametrize("recovery", ["none", "other", "both"])
+def test_required_check_and_another_failing_target_each_need_a_pass(tmp_path, failure_first, recovery):
+    (tmp_path / "ledger.py").write_text("balance = 0\n")
+    (tmp_path / "test_required.py").write_text(TEST)
+    (tmp_path / "test_balance.py").write_text(
+        "import unittest, ledger\nclass Suite(unittest.TestCase):\n"
+        "    def test_balance(self): self.assertEqual(ledger.balance, 2)\n"
+    )
+    required = call("shell", command="python3 -m unittest -q test_required")["tool_calls"][0]
+    other = call("shell", command="python3 -m unittest -q test_balance")["tool_calls"][0]
+    steps = [
+        call("write_file", path="ledger.py", content="balance = 1\n"),
+        {"tool_calls": [other, required] if failure_first else [required, other]},
+    ]
+    if recovery != "none":
+        steps += [call("write_file", path="ledger.py", content="balance = 2\n"),
+                  {"tool_calls": [required, other] if recovery == "both" else [other]}]
+    _, result = run(tmp_path, "Fix ledger.py. Run python3 -m unittest -q test_required.", steps)
+    assert [t["ok"] for t in result["tool_calls"]][1:3] == [not failure_first, failure_first]
+    assert result["verdict"] == ("complete" if recovery == "both" else "incomplete")
+
+
+def test_failed_probe_is_not_an_additional_test_obligation(tmp_path):
+    (tmp_path / "test_required.py").write_text(TEST)
+    required = call("shell", command="python3 -m unittest -q test_required")["tool_calls"][0]
+    probe = call("shell", command="python3 -c 'raise SystemExit(1)'")["tool_calls"][0]
+    _, result = run(tmp_path, "Fix the module. Run python3 -m unittest -q test_required.", [
+        call("write_file", path="ledger.py", content="balance = 2\n"),
+        {"tool_calls": [required, probe]},
+    ])
+    assert [t["ok"] for t in result["tool_calls"]] == [True, True, False]
+    assert result["verdict"] == "complete"
+
+
+def test_unconfirmed_attempt_cannot_reuse_previous_required_pass(tmp_path):
+    proof = TaskEvidence("Fix the module. Run python3 -m unittest -q.", tmp_path)
+    args = {"command": proof.command}
+    passed = ToolResult("shell", True, "-" * 70 + "\nRan 1 test in 0.001s\n\nOK", metadata={"returncode": 0})
+    proof.on_tool_call(None, "shell", args, lambda *_: passed)
+    proof.on_tool_call(None, "shell", args, lambda *_: ToolResult("shell", False, error="Timed out"))
+    assert proof.assessment()["verdict"] == "incomplete"
+    proof.on_tool_call(None, "shell", args, lambda *_: passed)
+    assert not proof.assessment().get("error")
+
+
+def test_rerunning_only_the_failed_target_recovers_when_no_further_edit(tmp_path):
+    (tmp_path / "test_required.py").write_text(TEST)
+    (tmp_path / "test_retry.py").write_text(
+        "import unittest\nfrom pathlib import Path\n"
+        "class Retry(unittest.TestCase):\n"
+        "    def test_retry(self):\n"
+        "        seen = Path('first_attempt')\n"
+        "        if not seen.exists():\n"
+        "            seen.touch()\n"
+        "            self.fail('first attempt')\n"
+    )
+    required = call("shell", command="python3 -m unittest -q test_required")
+    retry = call("shell", command="python3 -m unittest -q test_retry")
+    _, result = run(tmp_path, "Fix the module. Run python3 -m unittest -q test_required.", [
+        call("write_file", path="ledger.py", content="balance = 2\n"),
+        {"tool_calls": required["tool_calls"] + retry["tool_calls"]},
+        retry,
+    ])
+    assert [t["ok"] for t in result["tool_calls"]] == [True, True, False, True]
+    assert result["verdict"] == "complete"

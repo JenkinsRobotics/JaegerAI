@@ -21,7 +21,7 @@ from jaeger_tools.workspace_receipts import check_file
 from .exact_download import ExactDownload
 from .field_answer import FieldAnswer
 from .request_scope import after_scope
-from .verification_commands import test_output_confirmed
+from .verification_commands import direct_test_command, test_output_confirmed
 
 logger = logging.getLogger(__name__)
 
@@ -386,13 +386,19 @@ class TaskEvidence:
             code = (result.metadata or {}).get("returncode")
             if type(code) is not int:
                 self.rejected += 1
+                self.needs_rerun = True
             else:
                 self.runs.append({"command": self.command, "exit_code": code})
                 self._missing_test_output = (
                     code == 0 and result.ok and not test_output_confirmed(tuple(self.command.split()), result)
                 )
                 self.needs_rerun = code != 0 or not result.ok or self._missing_test_output
-        elif self.command and result.ok and not reading and not unchanged_write(tool_name, result):
+        elif (
+            self.command and result.ok and not reading and not unchanged_write(tool_name, result)
+            # A separate direct test neither satisfies nor invalidates a
+            # named suite. Preserve the stricter custom script run order.
+            and not (not self.script and tool_name == "shell" and direct_test_command(tool_name, arguments, self.root))
+        ):
             self.needs_rerun = True
         return result
 

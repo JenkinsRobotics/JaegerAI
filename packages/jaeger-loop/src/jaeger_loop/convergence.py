@@ -240,11 +240,10 @@ class TaskConvergenceController:
         return self._verify_guard.needs_verification
 
     def missing_test_result(self, answer: str) -> bool:
-        """Do not require a test for every edit or accept a claim as evidence."""
-        return (
+        """A passing requested command cannot clear another target's failure."""
+        return self._verify_guard.has_unresolved_check or (
             self.needs_verification and not self.evidence.command
-            and (self._check_requested or self._verify_guard.has_unresolved_check
-                 or bool(_PASS_CLAIM.search(answer)))
+            and (self._check_requested or bool(_PASS_CLAIM.search(answer)))
         )
 
     @property

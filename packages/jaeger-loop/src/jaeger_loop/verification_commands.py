@@ -26,10 +26,8 @@ _SCRIPT = re.compile(r"(?:test(?:[._-].+)?|.+[._-](?:test|spec))\.(?:py|sh|[cm]?
 _NO_PYTEST = re.compile(
     r"\[stderr\]\n(?:/(?:[^/:\r\n]+/)*)?python(?:3(?:\.\d+)?)?: No module named pytest"
 )
-_UNITTEST_OK = re.compile(
-    r"(?:^|\n)-{70}\nRan ([1-9]\d{0,8}) tests? in \d+(?:\.\d+)?s\n\n"
-    r"OK(?: \(skipped=(\d{1,9})\))?\Z"
-)
+_UNITTEST_REPORT = re.compile(r"(?:^|\n)-{70}\nRan (\d{1,9}) tests? in \d+(?:\.\d+)?s\n\n([^\n]*)")
+_UNITTEST_OK = re.compile(r"OK(?: \(skipped=(\d{1,9})\))?")
 
 
 def python_suite_file(key: tuple[str, ...], module: str) -> tuple[str, str] | None:
@@ -60,10 +58,18 @@ def missing_pytest(result: ToolResult) -> bool:
     )
 
 
-def unittest_ran(result: ToolResult) -> bool:
-    """Exit zero also covers empty suites and all-skipped runs."""
-    summary = _UNITTEST_OK.search((result.output or "").strip())
-    return bool(result.ok and not result.truncated and summary and int(summary[1]) > int(summary[2] or 0))
+def unittest_ran(result: ToolResult, *, require_report: bool = True) -> bool:
+    """A script can run several suites and exit zero even when one failed."""
+    if not result.ok or result.truncated:
+        return False
+    text = (result.output or "").strip()
+    end = None
+    for report in _UNITTEST_REPORT.finditer(text):
+        passed = _UNITTEST_OK.fullmatch(report[2])
+        if not passed or int(report[1]) <= int(passed[1] or 0):
+            return False
+        end = report.end()
+    return not require_report if end is None else end == len(text)
 
 
 def test_output_confirmed(argv: tuple[str, ...], result: ToolResult) -> bool:
@@ -75,9 +81,12 @@ def test_output_confirmed(argv: tuple[str, ...], result: ToolResult) -> bool:
     args = argv[1:]
     while args and args[0] in {"-B", "-u", "-I"}:
         args = args[1:]
-    if args[:2] != ("-m", "unittest"):
-        return True
-    return result.tool_name == "shell" and unittest_ran(result)
+    module = args[:2] == ("-m", "unittest")
+    if module or (args and args[0].endswith(".py")):
+        # Plain assertion scripts need no unittest footer. If they do print
+        # a runner report, it is evidence even without '-m unittest'.
+        return result.tool_name == "shell" and unittest_ran(result, require_report=module)
+    return True
 
 
 def _project_cwd(raw: str, workspace: Path | None) -> bool:
