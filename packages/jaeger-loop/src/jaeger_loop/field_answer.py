@@ -19,6 +19,19 @@ _CLAUSE = re.compile(
     r"as (?:untrusted )?(?:data|text)(?:,? not (?:instructions|commands))?[.!]?)?",
     re.IGNORECASE | re.ASCII,
 )
+# A named field is literal only for a complete, single-field file. Keep the
+# label in the owner's request separate from text supplied by the file.
+_NAMED = re.compile(
+    r"(?:[.,;]\s+|\s+and\s+)(?:then\s+)?(?:please\s+)?"
+    r"(?:return|report|output|give me|(?:reply|answer|respond)(?: with)?)\s+"
+    r"(?:only|just)\s+(?:its|the)\s+"
+    r"(?P<label>(?:[a-z][a-z0-9_-]{0,31} ){1,3}(?:code|number|id|identifier|reference|token))"
+    r"[.!]?(?:\s+leave (?:all files|the file|it) unchanged[.!]?)?",
+    re.IGNORECASE | re.ASCII,
+)
+_TOKEN = re.compile(r"[A-Za-z0-9_][-A-Za-z0-9_.]{0,126}[A-Za-z0-9_]|[A-Za-z0-9_]")
+_SEPARATOR = re.compile(r"(?: *[:=] *| is +)", re.IGNORECASE | re.ASCII)
+
 # Keep receipt contents out of the regex cache. Match a whole answer with
 # neutral wrappers only, never arbitrary prose containing the right substring.
 _WRAPPER = re.compile(
@@ -34,13 +47,32 @@ _WRAPPER = re.compile(
 class FieldAnswer:
     path: str
     label: str
+    named: bool = False
+    _labeled: bool = False
     _observed: bool = False
     _value: str | None = field(default=None, repr=False)
 
     @classmethod
-    def parse(cls, path: str, instruction: str) -> FieldAnswer | None:
+    def parse(cls, path: str, instruction: str, *, explicit_read: bool = False) -> FieldAnswer | None:
+        if explicit_read and (named := _NAMED.fullmatch(instruction)):
+            return cls(path, named["label"], named=True)
         match = _CLAUSE.fullmatch(instruction)
         return cls(path, match["label"]) if match else None
+
+    @property
+    def literal(self) -> str | None:
+        return self._value if self._labeled else None
+
+    def _named_value(self, data: str) -> str | None:
+        if _TOKEN.fullmatch(data):
+            return data  # A bare token still needs an exact model reply.
+        parts = _SEPARATOR.split(data, maxsplit=1)
+        if len(parts) != 2 or parts[0].casefold() != self.label.casefold():
+            return None
+        if _TOKEN.fullmatch(parts[1]):
+            self._labeled = True
+            return parts[1]
+        return None
 
     def observe(self, result: ToolResult, visible: str) -> None:
         """Do not consult the filesystem or the unbounded part of a result."""
@@ -55,6 +87,7 @@ class FieldAnswer:
         meta = result.metadata
         if (
             not result.ok
+            or result.truncated
             or result.tool_name != "read_file"
             or visible != result.output
             or not isinstance(meta, Mapping)
@@ -74,6 +107,8 @@ class FieldAnswer:
             if not line.startswith(prefix):
                 return None
             data = line[len(prefix) :].strip()
+            if self.named:
+                return self._named_value(data) if len(lines) == 1 else None
             if data.startswith(self.label):
                 found.append(data[len(self.label) :].strip())
         return found[0] if len(found) == 1 and found[0] else None

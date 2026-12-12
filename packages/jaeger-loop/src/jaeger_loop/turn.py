@@ -461,6 +461,14 @@ def execute_turn(
                     state.apply_steer(m.content)
                     m.acknowledge()
 
+            # Drain Stop and Steer before projecting a verified, single-field read.
+            if (
+                proof.answer and (literal := proof.answer.literal)
+                and len(ctx.tool_history) == 1 and ctx.tool_history[0]["tool"] == "read_file"
+                and proof.reads == {proof.answer.path: "read"} and not proof.assessment().get("error")
+            ):
+                ctx.messages.append({"role": "assistant", "content": literal})
+                return state.finish(literal, step - 1, checkpoint=True)
             ctx.step = step
             ctx.messages = loop._compact(ctx.messages)
 

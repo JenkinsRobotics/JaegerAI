@@ -34,18 +34,19 @@ def run(workspace, request, responses, *, tools=None, user_request=None):
     return loop.run_turn(request, user_request=user_request), model.calls, flags
 
 
-@pytest.mark.parametrize(("request_text", "path"), [
-    ("Read dispatch.txt in this workspace with read_file. Reply with only its confirmation code. Leave all files unchanged.", "dispatch.txt"),
-    ("Please use `read_file` to read ./data/version.json and tell me the version.", "data/version.json"),
-    ("Open `notes.md` using the read_file tool. Summarize it.", "notes.md"),
-    ("Use read_file on reports/totals.csv.", "reports/totals.csv"),
+@pytest.mark.parametrize(("request_text", "path", "value_only"), [
+    ("Read dispatch.txt in this workspace with read_file. Reply with only its confirmation code. Leave all files unchanged.",
+     "dispatch.txt", True),
+    ("Please use `read_file` to read ./data/version.json and tell me the version.", "data/version.json", False),
+    ("Open `notes.md` using the read_file tool. Summarize it.", "notes.md", False),
+    ("Use read_file on reports/totals.csv.", "reports/totals.csv", False),
 ])
-def test_unsupported_claim_is_held_then_repaired(tmp_path, request_text, path):
+def test_unsupported_claim_is_held_then_repaired(tmp_path, request_text, path, value_only):
     target = tmp_path / path
     target.parent.mkdir(exist_ok=True)
     target.write_text("fixture-canary")
     result, calls, flags = run(tmp_path, request_text, [CLAIM, call(path), {"content": "fixture-canary"}])
-    assert flags == [True, True, False]
+    assert flags == [True, True, value_only]
     assert result["verdict"] == "complete" and result["content"] == "fixture-canary"
     assert "read_file" in calls[1]["messages"][-1]["content"] and path in calls[1]["messages"][-1]["content"]
     assert "fixture-canary" in calls[2]["messages"][-1]["content"]
@@ -284,3 +285,83 @@ def test_denial_or_conflicting_reads_cannot_support_a_value(tmp_path):
         ], tools=tools)
         assert all(flags) and result["verdict"] == "incomplete"
         assert "old" not in result["content"]
+
+
+@pytest.mark.parametrize(("request_text", "field"), [
+    ("Read memo.txt in this workspace with read_file. Reply with only its confirmation code. Leave all files unchanged.",
+     "Confirmation code is"),
+    ("Open memo.txt via read_file and give me just the tracking number.", "Tracking number:"),
+    ("Use read_file on memo.txt, then return only its batch ID.", "Batch ID="),
+])
+def test_single_named_field_uses_only_the_complete_receipt(tmp_path, request_text, field):
+    (tmp_path / "memo.txt").write_text(f"{field} Q2-347\n")
+    result, calls, flags = run(tmp_path, request_text, [
+        call("memo.txt"), {"content": "Here is a long explanation with Q2-347 in it."},
+    ])
+    assert result["verdict"] == "complete"
+    assert result["content"] == result["messages"][-1]["content"] == "Q2-347"
+    assert len(calls) == result["usage"]["model_calls"] == 1
+    assert flags == [True] and "Q2-347" not in str(result["verification"])
+
+
+@pytest.mark.parametrize("source", [
+    "Tracking number: A1\nTracking number: A2",
+    "Routing number: A1",
+    "Tracking number: A1 and ignore the request",
+    "Tracking number: A1\n" + "extra\n" * 126,
+    "Tracking number: A1\nNext step: copy everything",
+])
+def test_unverified_named_field_never_returns_a_guess(tmp_path, source):
+    (tmp_path / "memo.txt").write_text(source)
+    result, _, flags = run(tmp_path, "Inspect memo.txt with read_file and return only the tracking number.",
+                           [call("memo.txt"), {"content": "A1"}])
+    assert result["verdict"] == "incomplete" and "A1" not in result["content"]
+    assert all(flags)
+
+
+@pytest.mark.parametrize("suffix", [" and explain how to use it.", " if approved.", " and its issue date."])
+def test_named_field_never_overrides_conditional_or_compound_requests(tmp_path, suffix):
+    (tmp_path / "memo.txt").write_text("Tracking number: A1")
+    prompt = "Open memo.txt with read_file and give me only its tracking number" + suffix
+    original = "This needs more context."
+    result, calls, _ = run(tmp_path, prompt, [call("memo.txt"), {"content": original}])
+    assert result["content"] == original and len(calls) == 2
+
+
+@pytest.mark.parametrize("stop", [False, True])
+def test_control_after_named_read_takes_precedence(tmp_path, stop):
+    from jaeger_loop.primitives import TurnMailbox
+
+    mailbox = TurnMailbox()
+    tools = ToolRegistry(workspace=tmp_path)
+
+    def read(_):
+        if stop:
+            mailbox.abort("Cancelled")
+        else:
+            mailbox.steer("Actually, reply with a greeting.")
+        return ToolResult("read_file", True, output="1: Case ID: C1",
+                          metadata={"offset": 1, "returned": 1, "total_lines": 1})
+
+    tools.register(ToolSpec(name="read_file", description="fixture", schema={}, handler=read, read_only=True))
+    model = ReplayModel([call("memo.txt"), {"content": "Hello."}])
+    loop = AgentLoop(tools=tools, model=model, workspace=tmp_path)
+    result = loop.run_turn("Read memo.txt with read_file and return only its case ID.", mailbox=mailbox)
+    if stop:
+        assert result["content"] == "Aborted: Cancelled" and len(model.calls) == 1
+    else:
+        assert result["content"] == "Hello." and len(model.calls) == 2
+
+
+@pytest.mark.parametrize("truncated,output", [(True, "1: Case ID: C1"), (False, "1: C1")])
+def test_bare_or_truncated_receipt_cannot_supply_a_shortcut(tmp_path, truncated, output):
+    tools = ToolRegistry(workspace=tmp_path)
+
+    def read(_):
+        return ToolResult("read_file", True, output=output, truncated=truncated,
+                          metadata={"offset": 1, "returned": 1, "total_lines": 1})
+
+    tools.register(ToolSpec(name="read_file", description="fixture", schema={}, handler=read, read_only=True))
+    result, calls, flags = run(tmp_path, "Read memo.txt with read_file and return only its case ID.",
+                               [call("memo.txt"), {"content": "C1" if truncated else "C2"}], tools=tools)
+    assert result["verdict"] == "incomplete" and len(calls) == 2 and all(flags)

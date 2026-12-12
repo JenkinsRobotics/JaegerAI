@@ -177,7 +177,7 @@ class TaskEvidence:
         if source := _READ.match(instruction) or _FIELD_SOURCE.match(instruction):
             path = source[1] or source[2]
             if _safe_name(path):
-                self.answer = FieldAnswer.parse(path, instruction[source.end():])
+                self.answer = FieldAnswer.parse(path, instruction[source.end():], explicit_read=path in self.reads)
                 if self.answer and path not in self.reads:
                     self._inferred_read = True
                     self.reads[path] = "unconfirmed"
@@ -384,7 +384,7 @@ class TaskEvidence:
         return result
 
     def repair_hint(self, workspace, can_edit, can_run) -> str | None:
-        if not self.answer and not self.awaiting_run and (hint := self.read_hint()):
+        if (not self.answer or self.answer.named) and not self.awaiting_run and (hint := self.read_hint()):
             return hint
         missing = self.missing(workspace)
         edits = [name for name in missing if name in self.edits]
