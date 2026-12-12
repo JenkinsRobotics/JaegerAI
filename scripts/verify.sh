@@ -7,12 +7,16 @@ export PYTHONPYCACHEPREFIX="${HOME}/.cache/jaeger/pycache"
 STANDALONE_SRC_PATHS="${REPO_ROOT}/packages/jaeger-contracts/src:${REPO_ROOT}/packages/jaeger-models/src:${REPO_ROOT}/packages/jaeger-tools/src:${REPO_ROOT}/packages/jaeger-loop/src:${REPO_ROOT}/packages/jaeger-memory/src:${REPO_ROOT}/packages/jaeger-authority/src:${REPO_ROOT}/packages/jaeger-orchestration/src:${REPO_ROOT}/packages/jaeger-reliability/src:${REPO_ROOT}/packages/jaeger-events/src:${REPO_ROOT}/packages/jaeger-gateway/src:${REPO_ROOT}/packages/jaeger-acp/src:${REPO_ROOT}/packages/jaeger-rooms/src:${REPO_ROOT}/packages/jaeger-mcp/src:${REPO_ROOT}/packages/jaeger-macos/src:${REPO_ROOT}/packages/jaeger-lsp/src:${REPO_ROOT}/packages/jaeger-checkpoints/src:${REPO_ROOT}/packages/jaeger-skills/src:${REPO_ROOT}/packages/jaeger-cognition/src:${REPO_ROOT}/packages/jaeger-avatar/src:${REPO_ROOT}/packages/jaeger-business/src:${REPO_ROOT}/packages/jaeger-youtube/src:${REPO_ROOT}/packages/jaeger-channels/src:${REPO_ROOT}/packages/jaeger-embodiment-minecraft/src:${REPO_ROOT}/packages/jaeger-hardware/src:${REPO_ROOT}/packages/jaeger-droid/src:${REPO_ROOT}/packages/jaeger-wake/src:${REPO_ROOT}/packages/jaeger-choreography/src:${REPO_ROOT}/packages/jaeger-satellite/src:${REPO_ROOT}/packages/jaeger-realtime/src:${REPO_ROOT}/packages/jaeger-vision/src:${REPO_ROOT}/packages/jaeger-evals/src:${REPO_ROOT}/packages/jaeger-protocols/src"
 export PYTHONPATH="${STANDALONE_SRC_PATHS}:${REPO_ROOT}${PYTHONPATH:+:${PYTHONPATH}}"
 
-VENV_PY="${JAEGER_VENV:-${HOME}/.jaeger/venv}/bin/python"
+VENV_DIR="${JAEGER_VENV:-${HOME}/.jaeger/venv}"
+[[ "$VENV_DIR" == /* ]] || VENV_DIR="$PWD/$VENV_DIR"
+VENV_PY="$VENV_DIR/bin/python"
 DEVTOOLS_DIR="${JAEGER_DEVTOOLS_DIR:-${REPO_ROOT}/../jaeger-devtools}"
+[[ "$DEVTOOLS_DIR" == /* ]] || DEVTOOLS_DIR="$PWD/$DEVTOOLS_DIR"
 RAW_TARGET="${1:-all}"
 TARGET="${RAW_TARGET#--}"
 
 run_evals() {
+  cd "$REPO_ROOT"
   echo "=== [EVALS & FITNESS] Behavioral Consistency (60 cases) + Architecture Fitness + Stage 0 Gates + Layering + Hygiene ==="
   "${VENV_PY}" -B "${REPO_ROOT}/scripts/check_health.py"
   "${VENV_PY}" -B "${REPO_ROOT}/scripts/gen_gateway_contracts.py" --check
@@ -26,12 +30,13 @@ run_evals() {
     dev/tests/test_package_layering.py \
     dev/tests/test_personal_data_hygiene.py \
     dev/tests/test_ci_hygiene.py
-  if [[ -x "${JAEGER_VENV:-${HOME}/.jaeger/venv}/bin/ruff" ]]; then
-    "${JAEGER_VENV:-${HOME}/.jaeger/venv}/bin/ruff" check --no-cache --select E9,F63,F7,F82 "${REPO_ROOT}"
+  if [[ -x "$VENV_DIR/bin/ruff" ]]; then
+    "$VENV_DIR/bin/ruff" check --no-cache --select E9,F63,F7,F82 "${REPO_ROOT}"
   fi
 }
 
 run_backend() {
+  cd "$REPO_ROOT"
   echo "=== [BACKEND] Standalone Python Packages + E2E + Layering + Hygiene ==="
   "${VENV_PY}" -B -m pytest -q --no-header -p no:cacheprovider \
     packages/jaeger-contracts/tests \
@@ -71,6 +76,7 @@ run_backend() {
 }
 
 run_voice_contracts() {
+  cd "$REPO_ROOT"
   local voice_src="${REPO_ROOT}/packages/jaeger-kokoro-tts:${REPO_ROOT}/packages/jaeger-whisper-stt"
   PYTHONPATH="${voice_src}:${PYTHONPATH}" "${VENV_PY}" -B -m pytest -q --no-header -p no:cacheprovider --import-mode=importlib \
     packages/jaeger-kokoro-tts/jaeger_kokoro_tts/tests/test_module_contract.py \
@@ -79,7 +85,8 @@ run_voice_contracts() {
 
 uses_retired_frontend() {
   local script="$1" referenced
-  local retired='jaeger_ai/interfaces/(studio|nexus)/|https?://(127\.0\.0\.1|localhost):879[89]/'
+  # The old Playwright swarm builds routes by appending paths to a bare origin.
+  local retired='jaeger_ai/interfaces/(studio|nexus)([^[:alnum:]_]|$)|https?://(127\.0\.0\.1|localhost|\[::1\]):879[89]([^[:digit:]]|$)'
   if grep -Eq "$retired" "$script"; then return 0; fi
   # Some versions of hard_prod_test.sh embed the legacy check indirectly.
   for referenced in verify_event_contract.py tab_a11y_audit.mjs ui_ux_torture_swarm.mjs; do
@@ -130,7 +137,7 @@ run_devtools() {
 run_installed_workbench() {
   : "${JAEGER_VERIFY_UI_CACHE:?Set JAEGER_VERIFY_UI_CACHE to the isolated installed web cache}"
   "${VENV_PY}" -B "${REPO_ROOT}/dev/scripts/check_workbench_chat.py" \
-    --root "${REPO_ROOT}" --venv "${JAEGER_VENV:-${HOME}/.jaeger/venv}" --cache "${JAEGER_VERIFY_UI_CACHE}"
+    --root "${REPO_ROOT}" --venv "$VENV_DIR" --cache "${JAEGER_VERIFY_UI_CACHE}"
 }
 
 case "${TARGET}" in
@@ -138,8 +145,7 @@ case "${TARGET}" in
   backend)  run_backend ;;
   voice)    run_voice_contracts ;;
   frontend)
-    (cd "${REPO_ROOT}/frontend/web"; bun run typecheck && bun run test)
-    "${VENV_PY}" -B "${REPO_ROOT}/scripts/build-webui.py"
+    "${VENV_PY}" -B "${REPO_ROOT}/scripts/build-webui.py" --verify
     ;;
   devtools) run_devtools ;;
   external-devtools) run_external_devtools explicit ;;

@@ -4,17 +4,17 @@ from __future__ import annotations
 
 import argparse
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import uuid
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from jaeger_ai.webui import webui_cache  # noqa: E402
+from jaeger_ai.webui import webui_cache
 
 
 def write_notices(source: Path, dist: Path) -> None:
@@ -28,7 +28,7 @@ def write_notices(source: Path, dist: Path) -> None:
     (dist / "THIRD-PARTY-NOTICES.txt").write_text(text + "\n", encoding="utf-8")
 
 
-def build() -> Path:
+def build(*, verify: bool = False) -> Path:
     cache = webui_cache().resolve()
     if cache == ROOT or ROOT in cache.parents:
         raise ValueError("Jaeger WebUI builds must use a cache outside the checkout.")
@@ -43,9 +43,18 @@ def build() -> Path:
             "node_modules", "dist", ".git", "coverage", "test-results", "playwright-report",
         ))
         env = {**os.environ, "BUN_INSTALL_CACHE_DIR": str(cache / "bun-cache")}
-        subprocess.run([bun, "install", "--frozen-lockfile", "--ignore-scripts"], cwd=source, env=env, check=True)
+
+        def run(*args: str) -> None:
+            subprocess.run([bun, *args], cwd=source, env=env, check=True)
+
+        run("install", "--frozen-lockfile", "--ignore-scripts")
+        if verify:
+            run("run", "typecheck")
+            # Keep one CI shard in memory at a time on developer machines.
+            for shard in range(1, 5):
+                run("run", "test", f"--shard={shard}/4", "--maxWorkers=3")
         dist = stage / "dist"
-        subprocess.run([bun, "run", "build", "--outDir", str(dist)], cwd=source, env=env, check=True)
+        run("run", "build", "--outDir", str(dist))
         if not (dist / "index.html").is_file():
             raise ValueError("The WebUI build did not produce an index.")
         write_notices(source, dist)
@@ -59,9 +68,14 @@ def build() -> Path:
 
 
 def main() -> int:
-    argparse.ArgumentParser(description=__doc__).parse_args()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--verify", action="store_true",
+        help="Run typechecking and tests in the clean staging tree before building and activating.",
+    )
+    args = parser.parse_args()
     try:
-        print(build())
+        print(build(verify=args.verify))
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         print(f"Jaeger WebUI build failed: {error}", file=sys.stderr)
         return 1

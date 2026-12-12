@@ -24,6 +24,7 @@ def test_isolation_drops_local_overrides(tmp_path, monkeypatch):
         assert Path(env[name]).is_relative_to(tmp_path)
     assert env["JAEGER_GATEWAY_HOST"] == "127.0.0.1"
     assert env["OLLAMA_HOST"] == "http://127.0.0.1:52888"
+    assert env["OMLX_BASE_URL"] == env["OLLAMA_HOST"]
 
 
 def test_does_not_attach_to_an_existing_gateway(tmp_path):
@@ -65,6 +66,23 @@ def test_waits_for_cold_diagnostics_only_with_owned_pid(tmp_path, monkeypatch):
     monkeypatch.setattr(smoke, "get", lambda port, path: json.dumps(next(replies)))
     monkeypatch.setattr(smoke.time, "sleep", lambda seconds: None)
     smoke.wait_for_gateway(proc, env)
+    with pytest.raises(RuntimeError, match="pid"):
+        smoke.wait_for_gateway(proc, env)
+
+
+def test_retry_cold_gateway_disconnect_and_timeout_without_accepting_a_foreign_pid(tmp_path, monkeypatch):
+    env = smoke.environment(tmp_path, 52777, 52888)
+    proc = SimpleNamespace(pid=1234, poll=lambda: None)
+    responses = iter([ConnectionResetError(), TimeoutError(), {"pid": 9999, "degraded_probe": True}])
+
+    def fetch(port, path):
+        reply = next(responses)
+        if isinstance(reply, Exception):
+            raise reply
+        return json.dumps(reply)
+
+    monkeypatch.setattr(smoke, "get", fetch)
+    monkeypatch.setattr(smoke.time, "sleep", lambda seconds: None)
     with pytest.raises(RuntimeError, match="pid"):
         smoke.wait_for_gateway(proc, env)
 

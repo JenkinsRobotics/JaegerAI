@@ -55,6 +55,7 @@ def environment(root: Path, port: int, offline_port: int) -> dict[str, str]:
         "JAEGER_DISABLE_INTEGRATIONS": "1",
         "JAEGER_DISABLE_EMBODIMENT": "1",
         "OLLAMA_HOST": f"http://{HOST}:{offline_port}",
+        "OMLX_BASE_URL": f"http://{HOST}:{offline_port}",
     }
 
 
@@ -230,7 +231,8 @@ def wait_for_gateway(gateway: subprocess.Popen, env: dict[str, str]) -> None:
     while gateway.poll() is None:
         try:
             health = json.loads(get(port, "/health"))
-        except ConnectionRefusedError:
+        except (ConnectionRefusedError, ConnectionResetError, TimeoutError):
+            # The port can start accepting connections before a cold Gateway can reply.
             health = None
         # A cold provider probe can briefly omit workspace and state while HTTP is live.
         # Reject any foreign listener immediately, even during this warmup.
@@ -363,7 +365,7 @@ def main(argv: list[str] | None = None) -> None:
         tempfile.TemporaryDirectory(prefix="jaeger-workbench-") as folder,
         socket.socket() as offline,
     ):
-        # Keep this port bound but not listening. Probes fail locally without touching Ollama.
+        # Keep both local model providers on a reserved port with no listener.
         offline.bind((HOST, 0))
         with socket.socket() as reservation:
             reservation.bind((HOST, 0))

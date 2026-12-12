@@ -16,7 +16,7 @@ def checks(tmp_path):
     python = tmp_path / "env/bin/python"
     python.parent.mkdir(parents=True)
     python.write_text(
-        '#!/bin/sh\necho "$@"\ncase "$*" in *check_workbench_events.py*) exit "${PROBE_STATUS:-0}";; esac\n'
+        '#!/bin/sh\necho "$PWD $@"\ncase "$*" in *check_workbench_events.py*) exit "${PROBE_STATUS:-0}";; esac\n'
     )
     python.chmod(0o700)
 
@@ -96,3 +96,26 @@ def test_workbench_ui_needs_an_explicit_cache(checks, tmp_path):
         "check_workbench_chat.py" in result.stdout
         and str(tmp_path / "ui") in result.stdout
     )
+
+
+@pytest.mark.parametrize("target", ["voice", "backend", "evals"])
+def test_verification_uses_checkout_paths_when_launched_elsewhere(checks, target):
+    _, invoke = checks
+    result = invoke(target)
+    assert result.returncode == 0, result.stderr
+    assert f"{VERIFY.parents[1]} -B -m pytest" in result.stdout
+
+
+@pytest.mark.parametrize("origin", ["http://127.0.0.1:8798", "http://localhost:8799", "http://[::1]:8798"])
+def test_retired_origin_constants_are_skipped_even_without_a_trailing_slash(checks, origin):
+    scripts, invoke = checks
+    audit = scripts / "ui_ux_torture_swarm.mjs"
+    audit.write_text(f"const BASE = '{origin}'")
+    suite = scripts / "hard_prod_test.sh"
+    suite.write_text("# calls ui_ux_torture_swarm.mjs\necho unexpected-legacy-target\n")
+    result = invoke()
+    assert result.returncode == 0 and "unexpected-legacy-target" not in result.stdout
+    assert "retired" in result.stdout and "External QA remains unverified" in result.stdout
+    audit.write_text("const BASE = 'http://localhost:33418'")
+    suite.write_text("# calls ui_ux_torture_swarm.mjs\nexit 39\n")
+    assert invoke().returncode == 39
