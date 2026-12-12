@@ -106,3 +106,64 @@ def test_server_fetch_requires_exact_response_bytes(tmp_path, monkeypatch, suffi
     (tmp_path / "fetched.txt").write_bytes(body.rstrip(b"\n") + suffix)
     dimensions, _ = grade(tmp_path, task)
     assert dimensions["artifact"] == (suffix == b"\n")
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Read-only Seatbelt verification")
+@pytest.mark.parametrize("west", [108.79, 108.80, 108.78, 108.789])
+def test_csv_totals_must_be_rounded_to_the_correct_cent(tmp_path, west):
+    task = next(t for t in battery.TASKS if t.id == "csv_summary")
+    (tmp_path / "sales.csv").write_bytes(task.seed["sales.csv"].encode())
+    totals = {"north": 46.75, "south": 46.67, "west": west, "grand_total": 202.21}
+    (tmp_path / "summary.json").write_text(json.dumps(totals))
+    dimensions, _ = grade(tmp_path, task)
+    assert dimensions["artifact"] == (west == 108.79)
+
+
+@pytest.mark.parametrize(
+    ("name", "unexpected"),
+    [
+        ("single_constant_scope", "test_extra.py"),
+        ("single_constant_scope", "subfolder/unrelated.txt"),
+        ("nested_target_not_decoy", "tests/__init__.py"),
+        ("nested_target_not_decoy", "tests/test_more.py"),
+        ("nested_target_not_decoy", "vendor/new.py"),
+    ],
+)
+def test_minimal_edits_and_protected_subtrees(tmp_path, name, unexpected):
+    task = next(t for t in battery.TASKS if t.id == name)
+    for path, data in task.seed.items():
+        file = tmp_path / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(data.encode())
+    target = "config.py" if name == "single_constant_scope" else "src/acme/parser.py"
+    (tmp_path / target).write_text(task.seed[target].replace("30", "15").replace(" + 1", ""))
+    assert battery._within_scope(task, tmp_path)
+    file = tmp_path / unexpected
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_bytes(b"# further change")
+    assert not battery._within_scope(task, tmp_path)
+
+
+@pytest.mark.parametrize("mutation", ["change", "delete", "add", "generated", "initializer"])
+def test_large_tree_keeps_unrelated_packages_intact(tmp_path, mutation):
+    task = next(t for t in battery.TASKS if t.id == "large_tree_localization")
+    for name, data in task.seed.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data.encode())
+    (tmp_path / "packages/billing/money.py").write_text("# change to the target")
+    (tmp_path / "packages/billing/test_more.py").write_text("# focused check")
+    assert battery._within_scope(task, tmp_path)
+
+    unrelated = tmp_path / "packages/feature_7"
+    if mutation == "delete":
+        (unrelated / "module.py").unlink()
+    else:
+        path = {
+            "change": unrelated / "module.py",
+            "add": unrelated / "extra.py",
+            "generated": tmp_path / "generated/extra.json",
+            "initializer": tmp_path / "packages/__init__.py",
+        }[mutation]
+        path.write_bytes(b"unauthorized change")
+    assert not battery._within_scope(task, tmp_path)
