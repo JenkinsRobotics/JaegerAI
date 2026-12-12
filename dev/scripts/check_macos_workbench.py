@@ -313,6 +313,7 @@ def verify_controls(env: dict[str, str]) -> None:
     scripts = ROOT / "dev/scripts"
     for argv in (
         [sys.executable, "-B", str(scripts / "check_installed_menu.py"), *workbench],
+        [sys.executable, "-B", str(scripts / "check_installed_awake.py"), *workbench],
         [
             sys.executable,
             "-B",

@@ -170,11 +170,12 @@ def test_control_checks_use_isolated_clients_and_installed_mcp(tmp_path, monkeyp
         smoke.subprocess, "run", lambda argv, **opts: calls.append((argv, opts))
     )
     smoke.verify_controls(env)
-    menu, workers, extensions = [argv for argv, _ in calls]
+    menu, awake, workers, extensions = [argv for argv, _ in calls]
     assert Path(menu[2]).name == "check_installed_menu.py"
+    assert Path(awake[2]).name == "check_installed_awake.py"
     assert Path(workers[2]).name == "check_workbench_chat.py"
     assert "--workers" in workers
-    for action in (menu, workers):
+    for action in (menu, awake, workers):
         assert action[-4:] == [
             "--venv",
             env["JAEGER_VENV"],
