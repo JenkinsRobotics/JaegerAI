@@ -24,7 +24,7 @@ from typing import Any
 
 from jaeger_contracts import ModelProfile
 
-from .chat_stream import chat_frames, validate_chat_frame
+from .chat_stream import chat_frames, chat_tool_arguments, validate_chat_frame
 
 logger = logging.getLogger(__name__)
 
@@ -742,16 +742,15 @@ class OpenAICompatModel:
                     fn = tc.get("function") or {}
                     if fn.get("name"):
                         slot["name"] += str(fn["name"])
-                    if fn.get("arguments"):
-                        slot["arguments"].append(str(fn["arguments"]))
+                    if "arguments" in fn:
+                        fragment = fn["arguments"]
+                        if not isinstance(fragment, str):
+                            raise RuntimeError("The provider returned invalid streamed tool arguments.")
+                        slot["arguments"].append(fragment)
             tool_calls: list[dict[str, Any]] = []
             for idx in sorted(tc_acc):
                 slot = tc_acc[idx]
-                raw_args = "".join(slot["arguments"]) or "{}"
-                try:
-                    args = json.loads(raw_args)
-                except json.JSONDecodeError:
-                    args = {"_raw": raw_args}
+                args = chat_tool_arguments("".join(slot["arguments"]) or "{}")
                 tool_calls.append({
                     "id": slot["id"] or f"call_{uuid.uuid4().hex[:8]}_{idx}",
                     "name": slot["name"],
@@ -805,11 +804,7 @@ class OpenAICompatModel:
         tool_calls = []
         for tc in msg.get("tool_calls") or []:
             fn = tc.get("function") or {}
-            raw_args = fn.get("arguments") or "{}"
-            try:
-                args = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args)
-            except json.JSONDecodeError:
-                args = {"_raw": raw_args}
+            args = chat_tool_arguments(fn.get("arguments", {}))
             tool_calls.append({
                 "id": str(tc.get("id") or f"call_{uuid.uuid4().hex[:8]}"),
                 "name": str(fn.get("name") or ""),

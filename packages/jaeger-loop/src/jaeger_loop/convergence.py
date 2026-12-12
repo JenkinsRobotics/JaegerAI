@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from .task_evidence import TaskEvidence
-from .verification_commands import direct_test_command
+from .verification_commands import test_command_key
 
 logger = logging.getLogger(__name__)
 
@@ -68,7 +68,12 @@ class PostEditVerificationGuard:
         self.mutated_files: list[str] = []
         self.needs_verification: bool = False
         self.last_test_failure: int | None = None
+        self._failed_checks: dict[tuple[str, ...], int | None] = {}
         self.nudges_used: int = 0
+
+    @property
+    def has_unresolved_check(self) -> bool:
+        return bool(self._failed_checks)
 
     def record_tool_result(
         self,
@@ -80,11 +85,19 @@ class PostEditVerificationGuard:
     ) -> None:
         name = (tool_name or "").strip().lower()
         if self.mutated_files and (name in _VERIFY_TOOLS or name == "remote_exec"):
-            direct = direct_test_command(name, arguments or {}, self._workspace)
+            args = arguments or {}
+            command = str(args.get("command") or args.get("cmd") or "").strip()
+            if name == "shell" and command in {"git diff", "git diff --stat", "git status", "git status --short"}:
+                return
+            key = test_command_key(name, args, self._workspace)
             status = returncode if type(returncode) is int else None
-            self.needs_verification = not (direct and ok and status == 0)
-            if direct and status is not None:
-                self.last_test_failure = status or None
+            if key:
+                if ok and status == 0:
+                    self._failed_checks.pop(key, None)
+                else:
+                    self._failed_checks[key] = status or None
+                self.last_test_failure = next(reversed(self._failed_checks.values()), None)
+            self.needs_verification = not key or bool(self._failed_checks)
             return
         if not ok or name not in _CODE_EDIT_TOOLS:
             return
@@ -189,7 +202,7 @@ class TaskConvergenceController:
         """Do not require a test for every edit or accept a claim as evidence."""
         return (
             self.needs_verification and not self.evidence.command
-            and (self._check_requested or self._verify_guard.last_test_failure is not None
+            and (self._check_requested or self._verify_guard.has_unresolved_check
                  or bool(_PASS_CLAIM.search(answer)))
         )
 
@@ -352,7 +365,7 @@ class TaskConvergenceController:
         if self.poll_calls_in_row >= 5:
             return f"made {self.poll_calls_in_row} consecutive shell/remote polling calls without advancing or answering"
         if (
-            self.mutated_files and not self.needs_verification
+            self.mutated_files and not self.needs_verification and not self._individual_checks
             and not self.missing_artifacts(workspace)
             and not (self.evidence.command and self.evidence.assessment().get("error"))
         ):

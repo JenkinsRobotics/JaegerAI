@@ -49,3 +49,33 @@ def test_non_streaming_error_is_not_blank_text(monkeypatch):
     monkeypatch.setattr(providers, "_post_json", lambda *a, **kw: MEMORY)
     with pytest.raises(RuntimeError, match="memory"):
         providers.OpenAICompatModel("local").complete([])
+
+
+@pytest.mark.parametrize("failure", ["error", "response.failed", "response.incomplete"])
+def test_named_error_never_releases_buffered_calls(monkeypatch, failure):
+    with pytest.raises(RuntimeError, match="error"):
+        complete(monkeypatch, [CALL, f"event: {failure}", event({"message": "failed"}), "data: [DONE]"])
+
+
+@pytest.mark.parametrize("arguments", [
+    '{"path":"demo.py","content":"half"', '["bad"]', '{"_raw":"{}"}', 'null', 'false',
+])
+def test_corrupt_argument_payload_cannot_be_repaired_into_a_write(monkeypatch, arguments):
+    function = {"name": "write_file", "arguments": arguments}
+    chunk = event({"choices": [{"delta": {"tool_calls": [{"index": 1, "function": function}]}}]})
+    with pytest.raises(RuntimeError, match="arguments"):
+        complete(monkeypatch, [CALL, chunk, "data: [DONE]"])
+    reply = {"choices": [{"message": {"tool_calls": [{"function": function}]}}]}
+    monkeypatch.setattr(providers, "_post_json", lambda *a, **kw: reply)
+    with pytest.raises(RuntimeError, match="arguments"):
+        providers.OpenAICompatModel("local").complete([])
+
+
+def test_split_valid_argument_json_is_assembled_before_validation(monkeypatch):
+    parts = [
+        {"name": "write_file", "arguments": '{"path":"demo.py","content":"half'},
+        {"arguments": ' and half"}'},
+    ]
+    frames = [event({"choices": [{"delta": {"tool_calls": [{"index": 0, "function": fn}]}}]}) for fn in parts]
+    out = complete(monkeypatch, ["event: message", *frames, "data: [DONE]"])
+    assert out["tool_calls"][0]["arguments"]["content"] == "half and half"

@@ -61,14 +61,24 @@ def _test_runner(argv: list[str]) -> bool:
 
 
 def direct_test_command(name: str, args: Mapping[str, Any], workspace: Path | None) -> bool:
+    return test_command_key(name, args, workspace) is not None
+
+
+def test_command_key(
+    name: str, args: Mapping[str, Any], workspace: Path | None,
+) -> tuple[str, ...] | None:
     """The shell reports one overall exit code. Never assign it to a command in a chain."""
-    if name not in _SHELL_TOOLS or not _project_cwd(str(args.get("cwd") or "").strip(), workspace):
-        return False
+    cwd = str(args.get("cwd") or "").strip()
+    if name not in _SHELL_TOOLS or not _project_cwd(cwd, workspace):
+        return None
     command = str(args.get("command") or args.get("cmd") or "").strip()
     if not command or any(char in command for char in "\n\r;&|<>()`$"):
-        return False
+        return None
     try:
-        return _test_runner(shlex.split(command))
-    except ValueError:
+        argv = shlex.split(command)
+        if not _test_runner(argv):
+            return None
+        return (str((workspace / cwd).resolve()) if workspace else ".", *argv)
+    except (OSError, RuntimeError, ValueError):
         logger.debug("Cannot attribute a malformed test command")
-        return False
+        return None

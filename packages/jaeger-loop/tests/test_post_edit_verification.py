@@ -70,6 +70,46 @@ def test_diagnostics_after_failure_do_not_erase_it(tmp_path):
     assert guard.needs_verification and not guard.force_synthesis_reason()
 
 
+def test_an_unrelated_passing_check_cannot_clear_a_failure(tmp_path):
+    guard = edited(tmp_path)
+    guard.record_tool_result("shell", {"command": "pytest test_a.py"}, ok=False, returncode=1)
+    guard.record_tool_result("shell", {"command": "pytest test_b.py"}, ok=True, returncode=0)
+    assert guard.needs_verification and not guard.force_synthesis_reason()
+    assert guard.missing_test_result("All passed.")
+    assert "exit code 1" in guard.maybe_finish_nudge()
+    guard.record_tool_result("shell", {"command": "pytest test_a.py"}, ok=True, returncode=0)
+    assert not guard.needs_verification and guard.force_synthesis_reason()
+
+
+def test_test_rerun_is_bound_to_the_working_directory(tmp_path):
+    guard = edited(tmp_path)
+    for folder in ("first", "second"):
+        (tmp_path / folder).mkdir()
+    guard.record_tool_result("shell", {"command": "pytest", "cwd": "first"}, ok=False, returncode=2)
+    guard.record_tool_result("shell", {"command": "pytest", "cwd": "second"}, ok=True, returncode=0)
+    assert guard.needs_verification
+    guard.record_tool_result("shell", {"command": "pytest", "cwd": "./first"}, ok=True, returncode=0)
+    assert not guard.needs_verification
+
+
+def test_showing_a_diff_does_not_undo_a_passing_check(tmp_path):
+    guard = edited(tmp_path)
+    guard.record_tool_result("shell", {"command": "pytest"}, ok=True, returncode=0)
+    guard.record_tool_result("shell", {"command": "git diff --stat"}, ok=True, returncode=0)
+    assert not guard.needs_verification
+    guard.record_tool_result("shell", {"command": "git diff --stat; touch app.py"}, ok=True, returncode=0)
+    assert guard.needs_verification
+
+
+def test_individual_checks_do_not_force_a_final_answer_after_one_pass(tmp_path):
+    guard = TaskConvergenceController("Run tests separately for each module.", workspace=tmp_path)
+    guard.record_tool_result("edit_file", {"path": "app.py"})
+    guard.record_tool_result("shell", {"command": "pytest test_a.py"}, ok=True, returncode=0)
+    assert not guard.force_synthesis_reason()
+    guard.record_tool_result("shell", {"command": "pytest test_b.py"}, ok=True, returncode=0)
+    assert not guard.needs_verification
+
+
 def test_prose_edits_do_not_restrict_available_tools(tmp_path):
     guard = TaskConvergenceController(workspace=tmp_path)
     for path in ("README.md", "notes.txt", "guide.md"):

@@ -7,6 +7,18 @@ from collections.abc import Iterable, Iterator
 from typing import Any
 
 
+def chat_tool_arguments(raw: Any) -> dict[str, Any]:
+    """Decode only complete objects. A partial write must never enter argument repair."""
+    try:
+        args = json.loads(raw) if isinstance(raw, str) else raw
+        if isinstance(args, dict) and "_raw" not in args:
+            json.dumps(args, allow_nan=False)
+            return args
+    except (TypeError, ValueError):
+        raise RuntimeError("The provider returned invalid tool arguments.") from None
+    raise RuntimeError("The provider returned invalid tool arguments.")
+
+
 def validate_chat_frame(frame: Any) -> None:
     """An HTTP 200 can still contain an error, including after partial output."""
     if not isinstance(frame, dict):
@@ -36,6 +48,10 @@ def chat_frames(lines: Iterable[str]) -> Iterator[dict[str, Any]]:
     """Keep live deltas but never return an accumulated tool call from a broken stream."""
     choices_seen = False
     for line in lines:
+        if line.startswith("event:") and line[6:].strip().lower() in (
+            "error", "failed", "response.error", "response.failed", "response.incomplete",
+        ):
+            raise RuntimeError("The model stream reported an error.")
         if not line.startswith("data:"):
             continue
         body = line[5:].strip()
