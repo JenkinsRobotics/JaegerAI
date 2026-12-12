@@ -21,6 +21,7 @@ def _identical_write(path: Path, content: str) -> bool:
     try:
         before = path.stat(follow_symlinks=False)
     except FileNotFoundError:
+        logger.debug("No existing file for write comparison")
         return False
     if not stat.S_ISREG(before.st_mode) or not len(content) <= before.st_size <= 4 * len(content):
         return False
@@ -30,6 +31,7 @@ def _identical_write(path: Path, content: str) -> bool:
     try:
         fd = os.open(path, flags)
     except PermissionError:
+        logger.debug("No read-write access for comparison, checking normal write access")
         return False
     with os.fdopen(fd, "rb") as stream:
         if not os.path.samestat(before, os.fstat(fd)):

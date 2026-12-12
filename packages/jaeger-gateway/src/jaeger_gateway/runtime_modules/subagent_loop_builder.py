@@ -269,6 +269,19 @@ def _worker_identity(
     return role, worker_specialist(rt, role, admission=meta)
 
 
+def _worker_model(
+    rt: Any, bot: SpecialistBot | None, inherited_route: Any, *, admitted: bool, is_autonomous: bool,
+) -> Any:
+    """An admitted delegate must never fall through to a newly selected route."""
+    if bot is not None and (override := bot.model_override.strip()):
+        return build_default_model(model=override)
+    if inherited_route is not None:
+        return inherited_route.launch(rt)
+    if admitted:
+        raise ValueError("Missing admitted worker route. Dispatch again.")
+    return rt._background_model(is_autonomous=is_autonomous)
+
+
 def build_subagent_loop(
     rt: Any,
     child_id: str,
@@ -464,15 +477,9 @@ def build_subagent_loop(
         if bot is not None and bot.instructions
         else f"You are a focused {role} worker subagent ({child_id}) working for Jaeger."
     )
-    bot_override = bot.model_override.strip() if bot is not None else ""
-    if bot_override:
-        model = build_default_model(model=bot_override)
-    elif inherited_route is not None:
-        model = inherited_route.launch(rt)
-    elif "specialist_binding" in meta:
-        raise ValueError("Missing admitted worker route. Dispatch again.")
-    else:
-        model = rt._background_model(is_autonomous=is_autonomous)
+    model = _worker_model(
+        rt, bot, inherited_route, admitted="specialist_binding" in meta, is_autonomous=is_autonomous,
+    )
     primary_model = getattr(model, "active_model", getattr(model, "primary", model))
     resolved_mid = str(getattr(primary_model, "model_id", getattr(primary_model, "name", "")))
     if child_id in rt._subagent_meta:
