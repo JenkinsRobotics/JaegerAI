@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import shlex
 from dataclasses import dataclass
 
 from jaeger_contracts import ToolResult
+
+logger = logging.getLogger(__name__)
 
 _SAVE = re.compile(
     r"(?:^|[.!;]\s+|\band\s+)(?:then\s+)?(?:please\s+)?(?:save|write|store)\s+"
@@ -61,6 +64,7 @@ class ExactDownload:
         try:
             argv = shlex.split(command)
         except ValueError:
+            logger.debug("Cannot verify a malformed download command")
             return ""
         if not argv or argv.pop(0) not in {"curl", "/usr/bin/curl"}:
             return ""
