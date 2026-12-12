@@ -214,17 +214,22 @@ def add_test_team(page, port):
 
 def exercise(page, port, provider, evidence, *, usage_home: Path | None = None):
     from playwright.sync_api import expect
+    from workbench_recovery import activate
 
     errors = []
     page.on("pageerror", lambda exc: errors.append(str(exc)[:180]))
     page.goto(f"http://{smoke.HOST}:{port}", wait_until="domcontentloaded")
-    dialog = page.get_by_role("dialog").filter(has_text="Choose a chat model")
-    dialog.locator("select").select_option(value=MODEL, timeout=25000)
+    dialog = page.get_by_role("dialog", name="Choose a chat model")
+    dialog.get_by_role("combobox", name="Model", exact=True).select_option(
+        value=MODEL, timeout=25000
+    )
     verify_solo(page, port)
     if evidence:
         page.screenshot(path=str(evidence / "first-setup.png"))
-    dialog.get_by_role("button", name="Verify and use model").click()
-    page.get_by_role("button", name="Open chat").click()
+    activate(page, dialog, "Verify and use model")
+    verified = page.get_by_role("dialog", name="First reply verified")
+    activate(page, verified, "Open chat")
+    expect(verified).to_have_count(0)
     expect(dialog).to_have_count(0)
     expect(page.locator("body")).to_contain_text("Qwen3.5:9B")
     if usage_home is not None:
@@ -233,18 +238,25 @@ def exercise(page, port, provider, evidence, *, usage_home: Path | None = None):
         verify_usage(page, usage_home, evidence)
     page.get_by_role("button", name="Wake Up", exact=True).first.click()
     scene = page.get_by_role("dialog", name="Sands of Time")
-    scene.get_by_role("button", name="Wake Up").click()
+    expect(scene.get_by_role("button", name="Close Awake")).to_be_focused()
+    activate(page, scene, "Wake Up", key="Space")
     scene.get_by_role("button", name="Sleep").wait_for()
     awake = json.loads(smoke.get(port, "/v1/awake"))
     if not awake["engine_running"]:
         raise RuntimeError(
             "The standard installed workbench did not start the life loop"
         )
-    scene.get_by_role("button", name="Activity", exact=True).click()
+    activate(page, scene, "Activity")
+    expect(scene.get_by_role("button", name="Activity", exact=True)).to_have_attribute(
+        "aria-pressed", "true"
+    )
     expect(scene.get_by_text("No eligible goal to review.")).to_be_visible(
         timeout=12000
     )
-    scene.get_by_role("button", name="Settings", exact=True).click()
+    activate(page, scene, "Settings", backwards=True)
+    expect(scene.get_by_role("button", name="Settings", exact=True)).to_have_attribute(
+        "aria-pressed", "true"
+    )
     scene.get_by_role("button", name="Custom", exact=True).click()
     profile = scene.get_by_role("combobox", name="Intelligence profile", exact=True)
     expect(profile).to_have_value("power_saving")
@@ -288,10 +300,22 @@ def exercise(page, port, provider, evidence, *, usage_home: Path | None = None):
         raise RuntimeError(
             f"Unexpected model requests or browser errors: {provider.requests}, {errors}"
         )
+    return prompt
+
+
+def stop_gateway(gateway):
+    if gateway.poll() is None:
+        gateway.terminate()
+        try:
+            gateway.wait(timeout=12)
+        except subprocess.TimeoutExpired:
+            gateway.kill()
+            gateway.wait(timeout=5)
 
 
 def main():
     from playwright.sync_api import sync_playwright
+    from workbench_recovery import recovery_check
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=smoke.ROOT)
@@ -337,17 +361,27 @@ def main():
         gateway = subprocess.Popen(["./jaeger", "start"], cwd=args.root, env=env)
         try:
             smoke.wait_for_gateway(gateway, env)
-            print("Bundle", smoke.verify_assets(args.cache, port), flush=True)
+            bundle = smoke.verify_assets(args.cache, port)
+            print("Bundle", bundle, flush=True)
             with sync_playwright() as client:
                 browser = client.chromium.launch(headless=True)
                 page = browser.new_page(viewport={"width": 1380, "height": 900})
-                exercise(
+                prompt = exercise(
                     page,
                     port,
                     model,
                     args.evidence,
                     usage_home=Path(folder) if args.switching else None,
                 )
+                if not args.workers:
+                    with recovery_check(page, env, model, MODEL, prompt):
+                        stop_gateway(gateway)
+                        gateway = subprocess.Popen(
+                            ["./jaeger", "start"], cwd=args.root, env=env
+                        )
+                        smoke.wait_for_gateway(gateway, env)
+                        if smoke.verify_assets(args.cache, port) != bundle:
+                            raise RuntimeError("The installed bundle changed during restart")
                 if args.workers or args.switching:
                     add_test_team(page, port)
                     check_layout(page, model.nonce, None, with_team=True)
@@ -367,16 +401,10 @@ def main():
                     verify_switching(page, port, model, env, MODEL, args.evidence)
                 browser.close()
             print(
-                "Passed setup, Awake, chat, reload and five viewport checks with a test provider."
+                "Passed keyboard setup, Awake, chat, reload and five viewport checks with a test provider."
             )
         finally:
-            if gateway.poll() is None:
-                gateway.terminate()
-                try:
-                    gateway.wait(timeout=12)
-                except subprocess.TimeoutExpired:
-                    gateway.kill()
-                    gateway.wait(timeout=5)
+            stop_gateway(gateway)
             model.shutdown()
 
 

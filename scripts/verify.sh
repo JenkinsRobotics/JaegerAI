@@ -159,13 +159,18 @@ run_devtools() {
   (cd "${REPO_ROOT}"; "${VENV_PY}" -B -m pytest -q --no-header -p no:cacheprovider \
     packages/jaeger-gateway/tests/test_canonical_ws.py packages/jaeger-gateway/tests/test_event_audience.py)
   "${VENV_PY}" -B "${REPO_ROOT}/dev/scripts/check_workbench_events.py"
+  if [[ -n "${JAEGER_VERIFY_UI_CACHE:-}" ]]; then
+    run_installed_workbench
+  else
+    echo "[verify] Installed keyboard and restart checks not run. Set JAEGER_VERIFY_UI_CACHE to the isolated web cache and JAEGER_VERIFY_INSTALL_VENV to the matching runtime."
+  fi
   run_external_devtools compatible
 }
 
 run_installed_workbench() {
   : "${JAEGER_VERIFY_UI_CACHE:?Set JAEGER_VERIFY_UI_CACHE to the isolated installed web cache}"
   "${VENV_PY}" -B "${REPO_ROOT}/dev/scripts/check_workbench_chat.py" \
-    --root "${REPO_ROOT}" --venv "$VENV_DIR" --cache "${JAEGER_VERIFY_UI_CACHE}"
+    --root "${REPO_ROOT}" --venv "${JAEGER_VERIFY_INSTALL_VENV:-$VENV_DIR}" --cache "${JAEGER_VERIFY_UI_CACHE}"
 }
 
 case "${TARGET}" in

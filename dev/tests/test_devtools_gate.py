@@ -18,7 +18,9 @@ def checks(tmp_path):
     python = tmp_path / "env/bin/python"
     python.parent.mkdir(parents=True)
     python.write_text(
-        '#!/bin/sh\necho "$PWD $@"\ncase "$*" in *check_workbench_events.py*) exit "${PROBE_STATUS:-0}";; esac\n'
+        '#!/bin/sh\necho "$PWD $@"\ncase "$*" in\n'
+        '  *check_workbench_events.py*) exit "${PROBE_STATUS:-0}";;\n'
+        '  *check_workbench_chat.py*) exit "${BROWSER_STATUS:-0}";;\nesac\n'
     )
     python.chmod(0o700)
 
@@ -35,6 +37,8 @@ def checks(tmp_path):
                 "JAEGER_DEVTOOLS_DIR": str(scripts.parent),
                 "JAEGER_VENV": str(tmp_path / "env"),
                 "JAEGER_VERIFY_SKIP_TORTURE": "0",
+                "JAEGER_VERIFY_UI_CACHE": "",
+                "JAEGER_VERIFY_INSTALL_VENV": "",
                 **extra,
             },
         )
@@ -54,6 +58,27 @@ def test_local_event_proof_is_required_without_external_tools(checks):
         assert expected in result.stdout
     assert invoke(PROBE_STATUS="17").returncode == 17
     assert invoke("external-devtools").returncode != 0
+    assert "check_workbench_chat.py" not in result.stdout
+    assert "JAEGER_VERIFY_UI_CACHE" in result.stdout and "not run" in result.stdout
+
+
+@pytest.mark.parametrize("target", ["devtools", "full"])
+def test_current_ui_gate_is_enforced_with_an_explicit_install(checks, tmp_path, target):
+    scripts, invoke = checks
+    (scripts / "hard_prod_test.sh").write_text("echo current-load-test\n")
+    cache = tmp_path / "installed cache"
+    runtime = tmp_path / "installed runtime"
+    config = {
+        "JAEGER_VERIFY_UI_CACHE": str(cache),
+        "JAEGER_VERIFY_INSTALL_VENV": str(runtime),
+    }
+    result = invoke(target, **config)
+    assert result.returncode == 0, result.stderr
+    assert "check_workbench_events.py" in result.stdout
+    assert result.stdout.count("check_workbench_chat.py") == 1
+    assert f"--venv {runtime} --cache {cache}" in result.stdout
+    assert "current-load-test" in result.stdout
+    assert invoke(target, **config, BROWSER_STATUS="45").returncode == 45
 
 
 def test_only_retired_external_checks_are_skipped_and_can_be_explicitly_requested(
