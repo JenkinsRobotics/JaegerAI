@@ -60,6 +60,7 @@ export class WorkbenchHttp {
       case 'setup.runtime_check':
       case 'setup.models':
       case 'setup.verify_model':
+      case 'setup.wake':
       case 'onboarding.set_run':
       case 'onboarding.state': return workbenchSetup(this.api, method, params)
       case 'billing.state':

@@ -30,10 +30,35 @@ extension JaegerApp {
             try await waitFor(title) { menu.item(withTitle: title)?.action != nil }
         }
         let ready = "!!document.querySelector('.ja-awake-rail')"
-        try await waitFor("WebKit workbench", seconds: 35) { await js(ready) }
-        try await waitForAction("Wake Up")
-        try perform(menu, "Wake Up")
+        let wakeButton = """
+            Array.from(document.querySelectorAll('[role="dialog"] button')).find(button =>
+                button.textContent.trim() === 'Wake Up Jaeger' && !button.disabled && button.getClientRects().length)
+            """
+        try await waitForAction("Finish Setup…")
+        guard menu.item(withTitle: "Wake Up") == nil else { throw failure("Premature menu Wake Up") }
+        window.close()
+        guard !window.isVisible else { throw failure("Close did not hide setup") }
+        try perform(menu, "Finish Setup…")
+        try await waitFor("WebKit setup", seconds: 35) {
+            guard window.isVisible else { return false }
+            return await js("document.body.innerText.includes('Ready to wake Jaeger') && !!(\(wakeButton))")
+        }
+        try mark("setup-visible")
+        try await waitFor("Gateway confirmation before first Wake") {
+            FileManager.default.fileExists(atPath: "setup-confirmed")
+        }
+        guard menu.item(withTitle: "Finish Setup…") != nil,
+              await js("(\(wakeButton)).click(); true") else { throw failure("Missing first Wake") }
         try await waitForAction("Sleep")
+        try await waitFor("fresh first chat") {
+            await js("""
+                \(ready) && !document.querySelector('dialog.ja-awake[open]') &&
+                !document.body.innerText.includes('Ready to wake Jaeger') &&
+                !!document.querySelector('[role=textbox][contenteditable=true]') &&
+                !document.querySelector('[data-slot="aui_user-message-root"], [data-role="assistant"]')
+                """)
+        }
+        print("PASS Finish Setup opened WebKit and Wake Up Jaeger entered a fresh chat")
         try perform(menu, "Awake Settings and Journal…")
         let panel = "document.querySelector('dialog.ja-awake')"
         try await waitFor("awake settings") {
@@ -111,7 +136,12 @@ extension JaegerApp {
         try perform(menu, "Sleep")
         try await waitForAction("Wake Up")
         guard !window.isVisible else { throw failure("Sleeping reopened workspace") }
-        print("PASS actual assignment, stop and sleep with closed window")
+        try perform(menu, "Wake Up")
+        try await waitForAction("Sleep")
+        guard !window.isVisible else { throw failure("Waking reopened workspace") }
+        try perform(menu, "Sleep")
+        try await waitForAction("Wake Up")
+        print("PASS actual assignment, stop and sleep/wake with closed window")
     }
 }
 

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { WorkbenchModelGuide } from './workbench-model-guide'
@@ -28,8 +28,31 @@ it('refreshes an empty catalog and waits for an explicit check before showing th
   fireEvent.click(screen.getByRole('button', { name: 'Verify and use model' }))
   expect(await screen.findByText('OK from fixture')).toBeTruthy()
   expect(request).toHaveBeenLastCalledWith('setup.verify_model', { model: 'openai:fixture' }, 60000)
-  fireEvent.click(screen.getByRole('button', { name: 'Open chat' }))
-  expect(finish).toHaveBeenCalledOnce()
+  expect(screen.queryByRole('button', { name: 'Open chat' })).toBeNull()
+  request.mockResolvedValueOnce({ first_wake: 101 })
+  fireEvent.click(screen.getByRole('button', { name: 'Wake Up Jaeger' }))
+  expect(request).toHaveBeenLastCalledWith('setup.wake', { model: 'openai:fixture' })
+  await waitFor(() => expect(finish).toHaveBeenCalledOnce())
+})
+
+it('resumes pending setup without another model call and stays open after a declined wake', async () => {
+  const request = vi.fn()
+    .mockResolvedValueOnce({ models: [{ id: 'local' }], readyToWake: 'local' })
+    .mockRejectedValueOnce(new Error('Refresh the current settings.'))
+    .mockResolvedValueOnce({ first_wake: 102 })
+  const finish = vi.fn()
+  const suspend = vi.fn()
+  render(<WorkbenchModelGuide request={request} finish={finish} suspend={suspend} />)
+  const wake = await screen.findByRole('button', { name: 'Wake Up Jaeger' })
+  fireEvent.keyDown(wake, { key: 'Escape' })
+  expect(suspend).not.toHaveBeenCalled()
+  expect(screen.queryByRole('button', { name: 'Later' })).toBeNull()
+  fireEvent.click(wake)
+  await screen.findByText('Refresh the current settings.')
+  expect(finish).not.toHaveBeenCalled()
+  fireEvent.click(wake)
+  await waitFor(() => expect(finish).toHaveBeenCalledOnce())
+  expect(request.mock.calls.map(row => row[0])).toEqual(['setup.models', 'setup.wake', 'setup.wake'])
 })
 
 it('preselects one recommended local model on discovery and refresh, without sending anything', async () => {

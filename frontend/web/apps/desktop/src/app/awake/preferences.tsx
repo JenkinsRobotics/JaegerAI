@@ -89,8 +89,7 @@ export function AwakePreferences({ data, change }: { data: AwakeState; change: R
     <>
       <fieldset disabled={change.isPending}>
         <legend>Awake preferences</legend>
-        <p>Opening chat leaves Awake unchanged. Choose Wake Up to start the lifetime clock and selected scenes.
-          Settings and first wake time stay on this device. Scenes use no model. Journaling saves links only when enabled.</p>
+        <p>Your settings and first wake time stay on this device. Scenes use no model. Journaling saves links only when enabled.</p>
         <div className="ja-awake-tabs">
           <button aria-pressed={!custom} onClick={() => {
             setConfirm(undefined)
@@ -143,7 +142,7 @@ export function SetupPreferences() {
   const change = useAwakeChange()
   return (
     <section className="ja-awake ja-awake-setup" aria-label="Optional companion setup">
-      {isError ? <p>Awake settings unavailable. You can continue and configure them later in Settings.</p>
+      {isError ? <p>Could not load Awake preferences. Check the Gateway and try again.</p>
         : data ? <AwakePreferences data={data} change={change} /> : <p>Checking Awake settings…</p>}
       {change.error && <p role="alert">{change.error.message}</p>}
     </section>

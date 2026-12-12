@@ -103,7 +103,8 @@ def shell_matches(args: Mapping[str, Any], workspace: Path | None, result: ToolR
         cwd = workspace / Path(str(args.get("cwd") or ".")).expanduser()
         command = str(args.get("command") or args.get("cmd") or "")
         return result.metadata["process_input_sha256"] == process_input_sha256(cwd, command)
-    except (ValueError, RuntimeError, OSError):
+    except (ValueError, RuntimeError, OSError) as exc:
+        logger.debug("Could not match shell receipt to workspace (%s)", type(exc).__name__)
         return False
 
 

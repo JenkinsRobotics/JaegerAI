@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import logging
 import re
 import sys
 from collections.abc import Mapping
@@ -13,6 +14,8 @@ from typing import Any
 
 from jaeger_contracts import ToolResult
 from jaeger_tools.process_evidence import process_input_sha256
+
+logger = logging.getLogger(__name__)
 
 # No shell expansion, environment overrides, redirections, or extra commands.
 _LITERAL = re.compile(
@@ -154,7 +157,8 @@ def inline_check(
         ):
             return None
         marker = _marker(body[1:], module, names)
-    except (OSError, RuntimeError, SyntaxError, ValueError, OverflowError):
+    except (OSError, RuntimeError, SyntaxError, ValueError, OverflowError) as exc:
+        logger.debug("Inline check could not be attributed (%s)", type(exc).__name__)
         return None
     if marker is None:
         return None

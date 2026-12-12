@@ -12,6 +12,7 @@ export type SetupModel = {
 }
 
 type Catalog = { default_configured?: boolean; active?: string; models: SetupModel[]; candidate_check?: boolean }
+type WakeState = { first_wake: number | null; revision: number }
 type Check = {
   mode: string
   routes: { model_id: string; verified: boolean; status?: string; provider?: string; reason?: string }[]
@@ -33,10 +34,28 @@ export async function workbenchSetup(api: GatewayApi, method: string, params: Fi
   const models = catalog.models.filter(item => item.id && item.chat_capable !== false && item.available !== false)
   const active = models.find(item => item.id === catalog.active)
   const ready = Boolean(active) && catalog.default_configured !== false
-  if (method === 'setup.models') return { models }
-  if (method === 'onboarding.state' || method === 'onboarding.set_run') {
-    const run = method === 'onboarding.set_run' ? params.run === true : !ready
-    return { run, started: run, eligible: true, step: 'model', needed: !ready, completed: ready, status: ready ? 'done' : 'model' }
+  // Personal activity may sleep later. Only the Gateway's first wake marks initial setup complete.
+  if (method === 'setup.wake' || method === 'setup.models' || method.startsWith('onboarding.')) {
+    const state = await api<WakeState>('/v1/awake')
+    const initiated = typeof state.first_wake === 'number' && state.first_wake > 0
+    if (method === 'setup.models') {
+      return { models, initiated, readyToWake: ready && !initiated ? active?.id : undefined }
+    }
+    if (method === 'setup.wake') {
+      if (!ready || params.model !== active?.id) {
+        throw new WorkbenchRequestError('The selected model changed. Choose your model again.', 409)
+      }
+      const saved = initiated ? state : await api<WakeState>('/v1/awake', 'POST', {
+        action: 'wake', revision: state.revision, operation_id: crypto.randomUUID()
+      })
+      if (typeof saved.first_wake !== 'number' || saved.first_wake <= 0) {
+        throw new WorkbenchRequestError('The Gateway did not confirm first wake. Try again.', 409)
+      }
+      return { first_wake: saved.first_wake }
+    }
+    const completed = ready && initiated
+    const run = !completed || (method === 'onboarding.set_run' && params.run === true)
+    return { run, started: run, eligible: true, step: 'model', needed: !completed, completed, status: completed ? 'done' : 'model' }
   }
   if (method === 'setup.verify_model') {
     const model = models.find(item => item.id === params.model)?.id

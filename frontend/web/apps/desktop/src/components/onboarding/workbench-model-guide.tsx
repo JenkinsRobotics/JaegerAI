@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { SetupPreferences } from '@/app/awake/preferences'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
+import { queryClient } from '@/lib/query-client'
 import type { SetupModel } from '@/lib/workbench-setup'
 import type { OnboardingRequest } from '@/store/setup-guide'
 
@@ -22,6 +23,8 @@ export function WorkbenchModelGuide({ request, finish, suspend }: Props) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [reply, setReply] = useState('')
+  const [initiated, setInitiated] = useState(false)
+  const [ready, setReady] = useState(false)
   const selected = models.find(item => item.id === model)
   const recommended = recommendedModel(models)
 
@@ -31,10 +34,12 @@ export function WorkbenchModelGuide({ request, finish, suspend }: Props) {
     setError('')
     setModel('')
     setModels([])
-    void request<{ models: SetupModel[] }>('setup.models').then(result => {
+    void request<{ models: SetupModel[]; initiated?: boolean; readyToWake?: string }>('setup.models').then(result => {
       if (!live) return
       setModels(result.models)
-      setModel(recommendedModel(result.models))
+      setInitiated(Boolean(result.initiated))
+      setReady(Boolean(result.readyToWake))
+      setModel(result.readyToWake || recommendedModel(result.models))
     }, () => {
       if (live) setError('Could not load models. Check the Gateway and refresh.')
     }).finally(() => {
@@ -47,11 +52,16 @@ export function WorkbenchModelGuide({ request, finish, suspend }: Props) {
     setBusy(true)
     setError('')
     try {
-      if (reply) {
+      if (ready) {
+        if (!initiated) {
+          await request('setup.wake', { model })
+          await queryClient.invalidateQueries({ queryKey: ['jaeger', 'awake'] })
+        }
         await finish()
       } else {
         const result = await request<{ reply: string }>('setup.verify_model', { model }, 60000)
         setReply(result.reply)
+        setReady(true)
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not complete setup. Try again.')
@@ -61,13 +71,15 @@ export function WorkbenchModelGuide({ request, finish, suspend }: Props) {
   }
 
   return (
-    <Dialog open onOpenChange={open => { if (!open && !busy) suspend() }}>
+    <Dialog open onOpenChange={open => { if (!open && !busy && initiated) suspend() }}>
       <DialogContent showCloseButton={false} bodyClassName="grid gap-4 p-6">
-        <DialogTitle>{reply ? 'First reply verified' : 'Choose a chat model'}</DialogTitle>
+        <DialogTitle>{ready ? initiated ? 'Model connected' : 'Ready to wake Jaeger' : 'Choose a chat model'}</DialogTitle>
         <DialogDescription>
-          {reply ? model + ' is now the default for new chats.' : 'Jaeger will send “Reply with OK.” to the model you select and save it only if it answers.'}
+          {ready ? initiated ? model + ' is now the default for new chats.'
+            : 'Choose your preferences. Wake Up Jaeger starts his lifetime clock and opens your first chat.'
+            : 'Check your connection with a short test message. Your first chat starts after setup.'}
         </DialogDescription>
-        {reply ? <blockquote role="status" className="rounded-lg bg-muted p-3 break-words">{reply}</blockquote>
+        {ready ? <p role="status" className="rounded-lg bg-muted p-3 text-sm break-words">{model} · Connected{reply && <> · <span>{reply}</span></>}</p>
           : loading ? <p role="status">Looking for chat models…</p>
           : models.length ? (
             <label className="grid gap-2 text-sm">
@@ -88,16 +100,22 @@ export function WorkbenchModelGuide({ request, finish, suspend }: Props) {
               </select>
             </label>
           ) : !error && <p className="text-sm">No chat models found. Start Ollama or oMLX with a chat model, or configure a provider on the Gateway. Then refresh.</p>}
-        {reply && <SetupPreferences />}
-        {selected?.is_cloud && !reply && <p className="text-sm">This check sends the test prompt to the provider. Usage charges may apply.</p>}
+        {ready && !initiated && <SetupPreferences />}
+        {selected?.is_cloud && !ready && <p className="text-sm">This check sends the test prompt to the provider. Usage charges may apply.</p>}
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <div className="flex flex-wrap justify-end gap-2">
-          {!reply && <>
-            <Button variant="ghost" onClick={suspend} disabled={busy}>Later</Button>
+          {ready && !initiated && <Button variant="outline" disabled={busy} onClick={() => {
+            setReady(false)
+            setReply('')
+            setError('')
+          }}>Change model</Button>}
+          {!ready && <>
+            {initiated && <Button variant="ghost" onClick={suspend} disabled={busy}>Later</Button>}
             <Button variant="outline" onClick={() => setRefresh(n => n + 1)} disabled={busy || loading}>Refresh</Button>
           </>}
           <Button disabled={!selected || busy} onClick={() => void proceed()}>
-            {reply ? 'Open chat' : busy ? 'Checking reply…' : 'Verify and use model'}
+            {ready ? initiated ? 'Open chat' : busy ? 'Waking Jaeger…' : 'Wake Up Jaeger'
+              : busy ? 'Checking reply…' : 'Verify and use model'}
           </Button>
         </div>
       </DialogContent>

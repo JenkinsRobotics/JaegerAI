@@ -151,6 +151,7 @@ final class CompanionMenu: NSObject, NSMenuDelegate {
     private let model = NSMenuItem()
     private let work = NSMenuItem()
     private let wake = NSMenuItem()
+    var onSetup: (() -> Void)?
 
     init(gateway: URL, navigate: @escaping (String?) -> Void) {
         endpoint = gateway.appendingPathComponent("v1/awake")
@@ -210,7 +211,10 @@ final class CompanionMenu: NSObject, NSMenuDelegate {
         scene.display(nil, visible: false)
     }
 
-    @objc private func changeState() { send(nil) }
+    @objc private func changeState() {
+        if latest?.first_wake == nil { onSetup?(); return }
+        send(nil)
+    }
 
     private func send(_ settings: [String: Bool]?) {
         guard let state = latest, !pending else { return }
@@ -308,7 +312,7 @@ final class CompanionMenu: NSObject, NSMenuDelegate {
         model.isHidden = state == nil
         work.title = state.map { "\($0.running) working · \($0.queued) queued · \($0.approvals) waiting" } ?? ""
         work.isHidden = state == nil
-        wake.title = awake ? "Sleep" : "Wake Up"
+        wake.title = state?.first_wake == nil ? "Finish Setup…" : (awake ? "Sleep" : "Wake Up")
         wake.action = state == nil || pending ? nil : #selector(changeState)
         views.update(pending ? nil : state?.settings)
         let icon: String

@@ -68,6 +68,7 @@ def _run_batch(total: int, per_step: int):
     summary = f"processed {total} items"
     task = f"Process all {total} IDs in groups of {per_step}. Verify the batches before reporting."
     dispatched = {}
+    calls_per_step = []
 
     def lead(messages, _options):
         receipts = [m for m in messages if m["role"] == "tool"]
@@ -81,11 +82,12 @@ def _run_batch(total: int, per_step: int):
         return {"content": "Assigned"}
 
     def worker(messages, _options):
-        # Each real tool receipt advances the worker one batch. A successful
-        # final test triggers tool-free synthesis within the fifth loop step.
+        # Five action batches. The final batch writes its part and the check,
+        # then runs the check. The worker reads that receipt in a separate reply.
         receipts = [m for m in messages if m["role"] == "tool"]
         if receipts and receipts[-1]["name"] == "shell":
             assert f"checked {total}" in receipts[-1]["content"]
+            calls_per_step.append(0)
             return {"content": summary}
         batch = len(receipts)
         start = batch * per_step
@@ -111,6 +113,7 @@ def _run_batch(total: int, per_step: int):
                     _call("verify", "shell", command="python3 -B test_batch.py"),
                 ]
             )
+        calls_per_step.append(len(calls))
         return {"content": "", "tool_calls": calls}
 
     with _gateway() as rt:
@@ -128,7 +131,8 @@ def _run_batch(total: int, per_step: int):
             result
         )
         assert not result.get("delivery_failures")
-        assert result["steps"] == 5
+        assert calls_per_step == [1, 1, 1, 1, 3, 0]
+        assert result["steps"] == len(calls_per_step)
         assert result["content"] == summary
         calls = result["tool_calls"]
         assert [call["tool"] for call in calls] == ["write_file"] * 6 + ["shell"]
@@ -143,7 +147,7 @@ def _run_batch(total: int, per_step: int):
             m for m in transcript if m["metadata"].get("source") == "subagent_handoff"
         ]
         assert handoff["metadata"]["agent_id"] == aid
-        assert handoff["metadata"]["steps"] == 5
+        assert handoff["metadata"]["steps"] == result["steps"]
         assert handoff["content"].endswith(summary)
         assert "part-" not in json.dumps(transcript)
         assert "write_file" not in json.dumps(transcript)
@@ -160,4 +164,6 @@ def test_twenty_item_dispatch_summary():
 if __name__ == "__main__":
     test_fifty_item_worker_loop()
     test_twenty_item_dispatch_summary()
-    print("ok: 50-item and 20-item Gateway workers completed in five steps")
+    print(
+        "ok: 50-item and 20-item Gateway workers each ran five batches and one summary"
+    )

@@ -28,7 +28,7 @@ If you already have a Gateway running, confirm which checkout, profile and works
 A fresh desktop profile starts with **Jaeger** as its only agent. Add specialists from **Agents**. This workbench supports creating specialists and choosing their models. Renaming or deleting a specialist through the desktop profile controls is unavailable in this beta. An existing profile keeps its saved team and chats. To try first use separately, use a fresh Mac account or an isolated home, workspace and Gateway port.
 
 1. Start Ollama with an installed chat model, such as `qwen3.5:9b` if available on your machine, or start an oMLX server with a chat model. Installing Jaeger alone does not supply model weights.
-2. Choose a model in chat. If **Choose a chat model** appears, use **Refresh** after starting the provider, then **Verify and use model**. This sends a short test prompt. After the reply, choose **Open chat**.
+2. Choose a model in chat. If **Choose a chat model** appears, use **Refresh** after starting the provider, then **Verify and use model**. This sends a short test prompt. Choose **Default** or **Custom**, then **Wake Up Jaeger** to start the lifetime clock and open your first chat.
 3. Send a message, reload the page and reopen the conversation. Check that your message and the answer survived. For a separate single-turn CLI check, run `./jaeger ask "Reply with OK."`.
 
 The [provider registry](packages/jaeger-models/src/jaeger_models/provider_config.py) also includes Ollama Cloud, OpenAI, Anthropic, OpenRouter and Google Gemini. These require provider configuration and access to the chosen model. Cloud prompts leave your machine and may incur charges. Check the endpoint and routing settings before using private material. Availability, tool calling and context limits depend on the model and provider.
@@ -49,7 +49,7 @@ This setting leaves already running work, independently scheduled jobs and remot
 
 ## Wake Up and Sleep
 
-Opening chat leaves the companion asleep. Select **Wake Up** in the sidebar, then confirm it in **Sands of Time**. The lifetime clock starts once. The default personal check looks for a goal to review on wake or a perception event. It uses no model and posts no messages. Look under **Activity** for recent decisions.
+The first wake completes setup once. After setup, use **Sands of Time** to pause or resume personal activity. Sleeping preserves the lifetime clock and keeps chat available. The default personal check looks for a goal to review on wake or a perception event. It uses no model and posts no messages. Look under **Activity** for recent decisions.
 
 Choose **Custom** for periodic checks, a rolling hourly cap, optional journal links and independent scenes. **Sleep** and **Pause personal activity** prevent new personal checks. Work already in progress keeps its own controls. Choosing **Default** preserves your saved Custom settings and turns journal capture off.
 

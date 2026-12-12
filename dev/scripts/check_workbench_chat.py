@@ -212,6 +212,84 @@ def add_test_team(page, port):
     page.reload(wait_until="domcontentloaded")
 
 
+def finish_first_setup(page, port, calls, evidence, *, keyboard=False, timeout=15000):
+    """Resume after model verification. First chat must wait for a durable Wake."""
+    from playwright.sync_api import expect
+    from workbench_recovery import activate
+
+    choose = page.get_by_role("dialog", name="Choose a chat model")
+    ready = page.get_by_role("dialog", name="Ready to wake Jaeger", exact=True)
+    editor = page.get_by_role("textbox", name="Message Jaeger")
+    start = calls()
+    if keyboard:
+        activate(page, choose, "Verify and use model")
+    else:
+        choose.get_by_role("button", name="Verify and use model").click()
+    expect(ready).to_be_visible(timeout=timeout)
+    before = json.loads(smoke.get(port, "/v1/awake"))
+    if before["first_wake"] is not None or before["state"] != "asleep" or calls() != start + 1:
+        raise RuntimeError("Model setup must verify once without starting the lifetime")
+    page.reload(wait_until="domcontentloaded")
+    expect(ready).to_be_visible(timeout=25000)
+    expect(choose).to_have_count(0)
+    if evidence:
+        page.screenshot(path=str(evidence / "ready-to-wake.png"))
+    resumed = json.loads(smoke.get(port, "/v1/awake"))
+    if resumed["first_wake"] is not None or calls() != start + 1:
+        raise RuntimeError("Resuming setup woke Jaeger or repeated model verification")
+
+    receipts = []
+
+    def observe_wake(route):
+        request = route.request
+        if request.method != "POST" or request.post_data_json.get("action") != "wake":
+            route.continue_()
+            return
+        response = route.fetch(max_redirects=0)
+        # Withhold the real response until we know the dialog still blocks chat.
+        saved = json.loads(smoke.get(port, "/v1/awake"))
+        receipts.append((response.status, response.json(), saved, ready.is_visible()))
+        route.fulfill(response=response)
+
+    endpoint = f"http://{smoke.HOST}:{port}/v1/awake"
+    page.route(endpoint, observe_wake)
+    try:
+        if keyboard:
+            activate(page, ready, "Wake Up Jaeger", key="Space")
+        else:
+            ready.get_by_role("button", name="Wake Up Jaeger", exact=True).click()
+        expect(ready).to_have_count(0, timeout=15000)
+        editor.click(trial=True, timeout=15000)
+    finally:
+        page.unroute(endpoint, observe_wake)
+    if len(receipts) != 1 or calls() != start + 1:
+        raise RuntimeError("Expected one Wake and no second model call")
+    status, receipt, saved, blocked = receipts[0]
+    if (
+        not blocked or status != 200 or not saved["first_wake"]
+        or receipt.get("first_wake") != saved["first_wake"]
+        or saved["state"] != "awake" or not saved["engine_running"]
+        or saved["revision"] != resumed["revision"] + 1
+    ):
+        raise RuntimeError("First chat did not wait for one persisted Wake")
+    expect(editor).to_have_text("")
+    expect(page.locator('[data-slot="aui_user-message-root"], [data-role="assistant"]')).to_have_count(0)
+    expect(page.get_by_role("dialog", name="Sands of Time")).to_have_count(0)
+    expect(page.get_by_role("button", name="Awake", exact=True).first).to_be_visible()
+    return saved
+
+
+def verify_lifetime(port, previous):
+    current = json.loads(smoke.get(port, "/v1/awake"))
+    if (
+        current["first_wake"] != previous["first_wake"]
+        or current["lifetime_s"] < previous["lifetime_s"]
+        or current["revision"] != previous["revision"]
+        or current["state"] != previous["state"]
+    ):
+        raise RuntimeError("Reload or restart changed the lifetime or replayed Wake")
+
+
 def exercise(page, port, provider, evidence, *, usage_home: Path | None = None):
     from playwright.sync_api import expect
     from workbench_recovery import activate
@@ -226,26 +304,19 @@ def exercise(page, port, provider, evidence, *, usage_home: Path | None = None):
     verify_solo(page, port)
     if evidence:
         page.screenshot(path=str(evidence / "first-setup.png"))
-    activate(page, dialog, "Verify and use model")
-    verified = page.get_by_role("dialog", name="First reply verified")
-    activate(page, verified, "Open chat")
-    expect(verified).to_have_count(0)
+    awake = finish_first_setup(
+        page, port, lambda: len(provider.requests), evidence, keyboard=True
+    )
     expect(dialog).to_have_count(0)
     expect(page.locator("body")).to_contain_text("Qwen3.5:9B")
     if usage_home is not None:
         from workbench_usage import verify_usage
 
         verify_usage(page, usage_home, evidence)
-    page.get_by_role("button", name="Wake Up", exact=True).first.click()
+    page.get_by_role("button", name="Awake", exact=True).first.click()
     scene = page.get_by_role("dialog", name="Sands of Time")
     expect(scene.get_by_role("button", name="Close Awake")).to_be_focused()
-    activate(page, scene, "Wake Up", key="Space")
     scene.get_by_role("button", name="Sleep").wait_for()
-    awake = json.loads(smoke.get(port, "/v1/awake"))
-    if not awake["engine_running"]:
-        raise RuntimeError(
-            "The standard installed workbench did not start the life loop"
-        )
     activate(page, scene, "Activity")
     expect(scene.get_by_role("button", name="Activity", exact=True)).to_have_attribute(
         "aria-pressed", "true"
@@ -265,7 +336,7 @@ def exercise(page, port, provider, evidence, *, usage_home: Path | None = None):
     expect(pause).to_be_checked()
     expect(scene.get_by_text("Personal activity paused", exact=True)).to_be_visible()
     scene.get_by_role("button", name="Sleep", exact=True).click()
-    scene.get_by_role("button", name="Wake Up", exact=True).click()
+    activate(page, scene, "Wake Up", key="Space")
     expect(scene.get_by_text("Personal activity paused", exact=True)).to_be_visible()
     pause.click()
     expect(pause).not_to_be_checked()
@@ -288,13 +359,9 @@ def exercise(page, port, provider, evidence, *, usage_home: Path | None = None):
     verify_solo(page, port)
     expect(page.get_by_role("textbox", name="Message Jaeger")).to_be_visible()
     expect(dialog).to_have_count(0)
-    current = json.loads(smoke.get(port, "/v1/awake"))
-    if (
-        not awake["first_wake"]
-        or current["first_wake"] != awake["first_wake"]
-        or current["lifetime_s"] < awake["lifetime_s"]
-    ):
-        raise RuntimeError("First wake or lifetime did not survive reload")
+    if updated["first_wake"] != awake["first_wake"]:
+        raise RuntimeError("Sleep and Wake reset the original lifetime")
+    verify_lifetime(port, updated)
     check_layout(page, provider.nonce, evidence, prompts=(prompt,))
     if len(provider.requests) < 2 or set(provider.requests) != {MODEL} or errors:
         raise RuntimeError(
@@ -374,6 +441,7 @@ def main():
                     usage_home=Path(folder) if args.switching else None,
                 )
                 if not args.workers:
+                    before_restart = json.loads(smoke.get(port, "/v1/awake"))
                     with recovery_check(page, env, model, MODEL, prompt):
                         stop_gateway(gateway)
                         gateway = subprocess.Popen(
@@ -382,6 +450,7 @@ def main():
                         smoke.wait_for_gateway(gateway, env)
                         if smoke.verify_assets(args.cache, port) != bundle:
                             raise RuntimeError("The installed bundle changed during restart")
+                    verify_lifetime(port, before_restart)
                 if args.workers or args.switching:
                     add_test_team(page, port)
                     check_layout(page, model.nonce, None, with_team=True)

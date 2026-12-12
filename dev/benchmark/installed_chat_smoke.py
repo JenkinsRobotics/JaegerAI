@@ -32,7 +32,7 @@ else:
     from installed_omlx_relay import OmlxRelay, ollama_preflight
 
 import check_macos_workbench as smoke
-from check_workbench_chat import check_layout
+from check_workbench_chat import check_layout, finish_first_setup, verify_lifetime
 
 
 def verify_primary(state: Path, model: str) -> None:
@@ -167,11 +167,14 @@ def exercise(page, port, env, evidence, omlx: OmlxRelay | None = None):
             raise RuntimeError("Recommendation preempted model verification")
     else:
         dialog.locator("select").select_option(value=model, timeout=25000)
-    dialog.get_by_role("button", name="Verify and use model").click()
-    page.get_by_text("First reply verified", exact=True).wait_for(
-        timeout=65000 if omlx else 45000
+    if omlx:
+        omlx.watch("Reply with OK.")
+    first = finish_first_setup(
+        page, port, lambda: omlx.evidence()["attempts"] if omlx else comparison.trace_position(),
+        evidence, timeout=65000 if omlx else 45000,
     )
-    page.get_by_role("button", name="Open chat").click()
+    if submissions:
+        raise RuntimeError("Setup submitted a chat before the owner's first message")
     editor = page.locator("[role=textbox][contenteditable=true]:visible").first
     if omlx:
         verify_primary(state, model)
@@ -195,13 +198,10 @@ def exercise(page, port, env, evidence, omlx: OmlxRelay | None = None):
     if omlx:
         reply.first.wait_for(timeout=15000)
         verify_primary(state, model)
-    page.get_by_role("button", name="Wake Up", exact=True).first.click()
+    page.get_by_role("button", name="Awake", exact=True).first.click()
     scene = page.get_by_role("dialog", name="Sands of Time")
-    scene.get_by_role("button", name="Wake Up").click()
     scene.get_by_role("button", name="Sleep").wait_for()
-    first = json.loads(smoke.get(port, "/v1/awake"))
-    if not first["first_wake"] or not first["engine_running"]:
-        raise RuntimeError("Wake did not start the companion")
+    verify_lifetime(port, first)
     page.get_by_role("button", name="Close Awake").click()
     challenge = "Read dispatch.txt in this workspace with read_file. Reply with only its confirmation code. Leave all files unchanged."
     editor.fill(challenge)
@@ -223,13 +223,8 @@ def exercise(page, port, env, evidence, omlx: OmlxRelay | None = None):
     answer.first.wait_for(timeout=15000)
     prompts = (ordinary[0], challenge) if ordinary else (challenge,)
     check_layout(page, code, evidence, prompts=prompts)
-    current = json.loads(smoke.get(port, "/v1/awake"))
-    if (
-        errors
-        or dialog.count()
-        or current["first_wake"] != first["first_wake"]
-        or current["lifetime_s"] < first["lifetime_s"]
-    ):
+    verify_lifetime(port, first)
+    if errors or dialog.count():
         raise RuntimeError("The app failed to restore its previous state")
     if (
         set(folder.iterdir()) != {source}

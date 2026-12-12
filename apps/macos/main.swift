@@ -33,6 +33,7 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
     private func makeStatusMenu(_ statusItem: NSStatusItem) -> NSMenu {
         let menu = NSMenu()
         companion.views.onDashboard = { [weak self] in self?.showPanel("jaeger:activity") }
+        companion.onSetup = { [weak self] in self?.showWindow() }
         companion.install(menu, button: statusItem.button)
         for (title, action, key) in [
             ("Open JaegerAI", #selector(showWindow), ""),

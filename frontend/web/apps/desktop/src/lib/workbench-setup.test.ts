@@ -7,6 +7,7 @@ import { WorkbenchHttp } from './workbench-http'
 
 function setup() {
   let active = 'missing'
+  let firstWake: number | null = null
   const models = [
     { id: active, available: false },
     { id: 'embed', chat_capable: false },
@@ -15,6 +16,10 @@ function setup() {
     { id: 'openai:fixture', provider_label: 'OpenAI', is_cloud: true }
   ]
   const api = vi.fn(async (path: string, _method?: string, body?: { model?: string; candidate?: string }): Promise<unknown> => {
+    if (path === '/v1/awake') {
+      if (_method === 'POST') firstWake = 101
+      return { first_wake: firstWake, revision: 2 }
+    }
     if (path.startsWith('/v1/models?') || path === '/v1/models') return { active, models, candidate_check: true }
     if (path === '/v1/models/routing/check') {
       return { mode: 'live', reply: 'OK', routes: [{ verified: true, model_id: body?.candidate }] }
@@ -43,6 +48,15 @@ describe('first use', () => {
     expect(api.mock.calls.filter(([, method]) => method === 'POST')).toEqual([
       ['/v1/models/routing/check', 'POST', { live: true, candidate: model }],
       ['/v1/models/select', 'POST', { model }]
+    ])
+    expect(await open().rpc('onboarding.state', {})).toMatchObject({ run: true, completed: false })
+    expect(await open().rpc('setup.models', {})).toMatchObject({ readyToWake: model })
+    await expect(http.rpc('setup.wake', { model: 'wrong' })).rejects.toThrow(/changed/)
+    for (const tab of [http, open()]) {
+      expect(await tab.rpc('setup.wake', { model })).toMatchObject({ first_wake: 101 })
+    }
+    expect(api.mock.calls.filter(([path, method]) => path === '/v1/awake' && method === 'POST')).toEqual([
+      ['/v1/awake', 'POST', { action: 'wake', revision: 2, operation_id: expect.any(String) }]
     ])
     expect(await open().rpc('onboarding.state', {})).toMatchObject({ run: false, completed: true })
   })

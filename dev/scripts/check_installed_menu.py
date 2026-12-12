@@ -119,11 +119,28 @@ def check(root, scratch, env, port, provider):
                 smoke.verify_assets(Path(env["JAEGER_UI_CACHE"]), port),
                 flush=True,
             )
-            post("/v1/models/select", {"model": MODEL})
+            selected = post("/v1/models/select", {"model": MODEL})
+            routing = selected["routing"]
+            if routing["primary"] != MODEL or routing["primary_pinned"] is not True:
+                raise RuntimeError("Expected an explicitly pinned fixture model")
+            initial = json.loads(smoke.get(port, "/v1/awake"))
+            if initial["first_wake"] is not None or initial["state"] != "asleep":
+                raise RuntimeError("Model selection started the companion before setup")
             rid = uuid.uuid4().hex
             with subprocess.Popen([executable], cwd=scratch, env=env) as app:
                 try:
+                    wait_for(app, scratch / "setup-visible", 65)
+                    if json.loads(smoke.get(port, "/v1/awake"))["first_wake"] is not None:
+                        raise RuntimeError("Finish Setup started the lifetime without approval")
+                    (scratch / "setup-confirmed").touch(exist_ok=False)
                     wait_for(app, scratch / "window-closed", 90)
+                    first = json.loads(smoke.get(port, "/v1/awake"))
+                    if (
+                        not first["first_wake"]
+                        or first["state"] != "awake"
+                        or provider.requests
+                    ):
+                        raise RuntimeError("WebKit must start one lifetime without a model call")
                     created = post(
                         "/v1/sessions",
                         {"title": "Review", "workspace": env["JAEGER_WORKSPACE"]},
@@ -164,8 +181,8 @@ def check(root, scratch, env, port, provider):
                     provider.scenario.release.set()
                     stop(app)
             state = json.loads(smoke.get(port, "/v1/awake"))
-            if not state["first_wake"] or state["state"] != "asleep":
-                raise RuntimeError("Gateway did not confirm Wake Up and Sleep")
+            if state["first_wake"] != first["first_wake"] or state["state"] != "asleep":
+                raise RuntimeError("Menu Sleep and Wake did not preserve the lifetime")
             db = Path(env["JAEGER_STATE_DIR"]) / "modular_gateway.sqlite3"
             with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as conn:
                 rows = conn.execute(
