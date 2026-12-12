@@ -1,12 +1,54 @@
 """Failure cases for the Mac launch proof. No window, installer or model is needed."""
 
 import json
+import plistlib
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from dev.scripts import check_macos_workbench as smoke
+
+
+def test_bundle_version_tracks_package_and_invalidates_cached_build(
+    tmp_path, monkeypatch
+):
+    import jaeger_ai
+    from jaeger_ai import macos_app
+
+    compiled = []
+
+    def build(command, **kwargs):
+        if command[0] == "xcrun":
+            compiled.append(command)
+            Path(command[-1]).touch()
+
+    monkeypatch.setattr(macos_app.subprocess, "run", build)
+    url = "http://127.0.0.1:52777"
+    for version in ("0.0.8", "0.0.9"):
+        monkeypatch.setattr(jaeger_ai, "__version__", version)
+        app = macos_app.build_app(url, tmp_path)
+        info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+        assert info["CFBundleShortVersionString"] == version
+        assert app == macos_app.build_app(url, tmp_path)
+    assert len(compiled) == 2
+
+
+def test_preflight_rejects_mislabeled_bundle(tmp_path, monkeypatch):
+    env = smoke.environment(tmp_path, 52777, 52888)
+    url = "http://127.0.0.1:52777"
+    app = Path(env["HOME"]) / ".cache/jaeger/macos/test/JaegerAI.app/Contents"
+    app.mkdir(parents=True)
+    info = {
+        "JaegerGatewayURL": url,
+        "LSUIElement": True,
+        "CFBundleShortVersionString": "9.9.9",
+    }
+    (app / "Info.plist").write_bytes(plistlib.dumps(info))
+    monkeypatch.setattr(smoke.subprocess, "run", lambda *a, **kw: None)
+    monkeypatch.setattr(smoke.subprocess, "check_output", lambda *a, **kw: "0.0.8\n")
+    with pytest.raises(RuntimeError, match="version"):
+        smoke.verify_native(env, url, False)
 
 
 def test_isolation_drops_local_overrides(tmp_path, monkeypatch):

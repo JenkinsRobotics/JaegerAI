@@ -200,6 +200,20 @@ def verify_native(env: dict[str, str], base: str, launch: bool) -> int | None:
             raise RuntimeError(
                 "Built app has the wrong Gateway URL or menu-bar configuration"
             )
+        version = subprocess.check_output(
+            [
+                str(Path(env["JAEGER_VENV"]) / "bin/python"),
+                "-B",
+                "-c",
+                "from jaeger_ai import __version__; print(__version__)",
+            ],
+            cwd=ROOT,
+            env=env,
+            text=True,
+            timeout=15,
+        ).strip()
+        if not version or info.get("CFBundleShortVersionString") != version:
+            raise RuntimeError("Built app version does not match the Jaeger package")
         subprocess.run(
             ["codesign", "--verify", "--strict", str(app)],
             env=env,

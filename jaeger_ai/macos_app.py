@@ -19,9 +19,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def build_app(gateway_url: str, cache: Path) -> Path:
+    from . import __version__
+
     source = ROOT / "apps" / "macos"
     plist = plistlib.loads((source / "Info.plist").read_bytes())
     plist["JaegerGatewayURL"] = gateway_url
+    plist["CFBundleShortVersionString"] = __version__
     info = plistlib.dumps(plist)
     sources = sorted(source.glob("*.swift"))
     digest = hashlib.sha256(info)
