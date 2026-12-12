@@ -101,7 +101,7 @@ Mocked single-shot unit tests and static `toContainText` assertions DO NOT prove
 4. **Non-Blocking Rapid Tab-Switch Mid-Stream Test:** Start streaming in Tab A → switch to Tab B mid-stream (must NOT be disabled!) → type a draft in Tab B → switch to Settings / Office → switch back to Tab B (draft + scroll preserved!) → switch back to Tab A (stream completed intact with 0 duplicate or dropped tokens!).
 5. **Responsive + Visual + Zero-Flash Sweep:** Verify across `[390, 768, 900, 1024, 1440]` viewports: zero horizontal overflow (`scrollWidth <= innerWidth + 2`), zero hidden-content empty columns, zero dark-mode white flash on tab switch, `CLS < 0.05`, and `@axe-core/playwright` zero serious/critical WCAG 2.2 AA violations.
 6. **External `jaeger-devtools` Quality Gates (for major UI slices):**
-   - `node /Users/matthewjenkins/GitHub/jaeger-devtools/scripts/ui_ux_torture_swarm.mjs` (500 storms, malformed JSON, SSE drops, rapid tab-thrashing)
+   - `node "${JAEGER_DEVTOOLS_DIR:-../jaeger-devtools}/scripts/ui_ux_torture_swarm.mjs"` (500 storms, malformed JSON, SSE drops, rapid tab-thrashing)
    - `impeccable` anti-slop audit & `visual_regression.mjs` screenshot comparison
    - `verify_event_contract.py` (100% backend ↔ frontend SSE/WS contract parity)
 

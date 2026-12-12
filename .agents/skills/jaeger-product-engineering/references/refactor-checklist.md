@@ -18,5 +18,5 @@ Use this checklist for every refactoring phase in JaegerAI so large decompositio
 - [ ] Unit + regression + acceptance tests pass (`PYTHONDONTWRITEBYTECODE=1`).
 - [ ] Behavioral Consistency Eval Suite passes (`>= 95%` across all 3 phrasings per ask) if tools/routing/prompts changed.
 - [ ] `dev/tests/test_package_layering.py`, `test_personal_data_hygiene.py`, and `test_ci_hygiene.py` pass with zero `__pycache__` / `.pytest_cache` left in repo.
-- [ ] If HTTP/WS/SSE events or UI changed: run `tsc --noEmit`, Vite build, and `/Users/matthewjenkins/GitHub/jaeger-devtools/scripts/verify_event_contract.py`.
+- [ ] If HTTP/WS/SSE events or UI changed: run `tsc --noEmit`, Vite build, and `"${JAEGER_DEVTOOLS_DIR:-../jaeger-devtools}/scripts/verify_event_contract.py"`.
 - [ ] Review `git diff --stat` and confirm zero unintended files or leftover compat shims.

@@ -32,11 +32,12 @@ def _tracked_source_files() -> list[Path]:
     )
     out: list[Path] = []
     for rel in proc.stdout.splitlines():
-        if not rel.startswith(SCANNED_PREFIXES):
+        guide = rel.startswith(".agents/") and rel.endswith(".md")
+        if not guide and not rel.startswith(SCANNED_PREFIXES):
             continue
         if "/tests/" in rel or rel.endswith((".test.ts", ".test.tsx", ".spec.ts")):
             continue
-        if not rel.endswith(SCANNED_SUFFIXES):
+        if not guide and not rel.endswith(SCANNED_SUFFIXES):
             continue
         p = REPO_ROOT / rel
         if p.is_file():
@@ -52,5 +53,5 @@ def test_no_hardcoded_personal_data_or_machine_paths_in_platform_code() -> None:
         for label, pattern in FORBIDDEN_PATTERNS:
             for match in pattern.finditer(text):
                 line_no = text.count("\n", 0, match.start()) + 1
-                violations.append(f"{rel}:{line_no} [{label}] {match.group(0)!r}")
+                violations.append(f"{rel}:{line_no} [{label}]")
     assert not violations, "Hardcoded personal data/paths found in platform code:\n" + "\n".join(violations[:25])
