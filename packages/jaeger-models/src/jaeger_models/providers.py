@@ -18,13 +18,13 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from typing import Any
 
 from jaeger_contracts import ModelProfile
 
-from .chat_stream import chat_frames, chat_tool_arguments, validate_chat_frame
+from .chat_stream import chat_tool_arguments, read_chat_deltas, validate_chat_frame
 from .http_transport import ModelCallCancelled, check_cancelled, is_loopback, post_response
 
 logger = logging.getLogger(__name__)
@@ -125,7 +125,7 @@ def _post_stream_lines(
     headers: Mapping[str, str] | None = None,
     timeout_s: float = 180.0,
     cancel_event: threading.Event | None = None,
-) -> Iterator[str]:
+) -> Generator[str, None, None]:
     with post_response(url, payload, headers, timeout_s, cancel_event, _open_http) as resp:
         for raw_line in resp:
             check_cancelled(cancel_event)
@@ -703,10 +703,6 @@ class OpenAICompatModel:
 
         headers = {"Authorization": f"Bearer {self._api_key}"} if self._api_key else {}
         if streaming:
-            content_parts: list[str] = []
-            thinking_parts: list[str] = []
-            tc_acc: dict[int, dict[str, Any]] = {}
-            usage: dict[str, Any] = {}
             lines = _post_stream_lines(
                 f"{self._base_url}/chat/completions",
                 payload,
@@ -714,34 +710,7 @@ class OpenAICompatModel:
                 timeout_s=self._timeout_s,
                 cancel_event=cancel_event,
             )
-            for chunk in chat_frames(lines):
-                if chunk.get("usage"):
-                    usage = chunk["usage"]
-                choices = chunk.get("choices") or []
-                if not choices:
-                    continue
-                delta = choices[0].get("delta") or {}
-                th = str(delta.get("reasoning_content") or "")
-                if th:
-                    thinking_parts.append(th)
-                    _emit_delta("thinking", th)
-                tx = str(delta.get("content") or "")
-                if tx:
-                    content_parts.append(tx)
-                    _emit_delta("text", tx)
-                for tc in delta.get("tool_calls") or []:
-                    idx = int(tc.get("index", 0))
-                    slot = tc_acc.setdefault(idx, {"id": "", "name": "", "arguments": []})
-                    if tc.get("id"):
-                        slot["id"] = str(tc["id"])
-                    fn = tc.get("function") or {}
-                    if fn.get("name"):
-                        slot["name"] += str(fn["name"])
-                    if "arguments" in fn:
-                        fragment = fn["arguments"]
-                        if not isinstance(fragment, str):
-                            raise RuntimeError("The provider returned invalid streamed tool arguments.")
-                        slot["arguments"].append(fragment)
+            content_parts, thinking_parts, tc_acc, usage = read_chat_deltas(lines, _emit_delta)
             tool_calls: list[dict[str, Any]] = []
             for idx in sorted(tc_acc):
                 slot = tc_acc[idx]

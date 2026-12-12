@@ -40,6 +40,12 @@ def stalled_peer(stage):
                     self.wfile.write(
                         b'data: {"choices":[{"delta":{"content":"initial"}}]}\n\n'
                     )
+                if stage == "malformed":
+                    self.wfile.write(b"data: {broken}\n\n")
+                if stage == "bad_tool":
+                    self.wfile.write(
+                        b'data: {"choices":[{"delta":{"tool_calls":[{"function":{"arguments":7}}]}}]}\n\n'
+                    )
                 self.wfile.write(b'{"unfinished":')
                 self.wfile.flush()
             received.set()
@@ -132,6 +138,33 @@ def test_stop_disconnects_a_silent_peer_before_it_replies(kind, stage, stream):
                 assert seen.count("stop") == 1 and not fallback_calls
             finally:
                 release.set()
+
+
+@pytest.mark.parametrize(
+    ("stage", "error"),
+    [
+        ("malformed", ValueError),
+        ("bad_tool", RuntimeError),
+    ],
+)
+def test_failed_stream_closes_even_while_router_keeps_traceback(stage, error):
+    before = {t for t in threading.enumerate() if t.name == "jaeger-http-stop"}
+    with stalled_peer(stage) as (url, _, disconnected, _, _):
+        model = OmlxLocalModel("test", base_url=url, timeout_s=3)
+        with (
+            providers.bind_stream_sink(lambda *_: None),
+            pytest.raises(error) as caught,
+        ):
+            complete_model(
+                model,
+                [{"role": "user", "content": "broken"}],
+                cancel_event=threading.Event(),
+            )
+        assert caught.value.__traceback__ is not None
+        assert disconnected.wait(1), "retained traceback kept a failed request open"
+        assert {
+            t for t in threading.enumerate() if t.name == "jaeger-http-stop"
+        } <= before
 
 
 def test_stop_before_dispatch_cannot_start_a_fallback():

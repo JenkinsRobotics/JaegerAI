@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Generator, Iterable, Iterator
+from contextlib import closing
 from typing import Any
 
 
@@ -66,3 +67,44 @@ def chat_frames(lines: Iterable[str]) -> Iterator[dict[str, Any]]:
         choices_seen = choices_seen or bool(frame.get("choices"))
         yield frame
     raise RuntimeError("The model stream ended before the completion marker.")
+
+
+def read_chat_deltas(
+    lines: Generator[str, None, None],
+    emit: Callable[[str, str], None],
+) -> tuple[list[str], list[str], dict[int, dict[str, Any]], dict[str, Any]]:
+    """Release the connection before a router can retain a failed attempt's traceback."""
+    content_parts: list[str] = []
+    thinking_parts: list[str] = []
+    tc_acc: dict[int, dict[str, Any]] = {}
+    usage: dict[str, Any] = {}
+    with closing(lines):
+        for chunk in chat_frames(lines):
+            if chunk.get("usage"):
+                usage = chunk["usage"]
+            choices = chunk.get("choices") or []
+            if not choices:
+                continue
+            delta = choices[0].get("delta") or {}
+            th = str(delta.get("reasoning_content") or "")
+            if th:
+                thinking_parts.append(th)
+                emit("thinking", th)
+            tx = str(delta.get("content") or "")
+            if tx:
+                content_parts.append(tx)
+                emit("text", tx)
+            for tc in delta.get("tool_calls") or []:
+                idx = int(tc.get("index", 0))
+                slot = tc_acc.setdefault(idx, {"id": "", "name": "", "arguments": []})
+                if tc.get("id"):
+                    slot["id"] = str(tc["id"])
+                fn = tc.get("function") or {}
+                if fn.get("name"):
+                    slot["name"] += str(fn["name"])
+                if "arguments" in fn:
+                    fragment = fn["arguments"]
+                    if not isinstance(fragment, str):
+                        raise RuntimeError("The provider returned invalid streamed tool arguments.")
+                    slot["arguments"].append(fragment)
+    return content_parts, thinking_parts, tc_acc, usage

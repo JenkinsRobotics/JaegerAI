@@ -17,7 +17,7 @@ MEMORY = {"error": {"message": "sensitive backend details", "omlx_code": "prefil
 
 
 def complete(monkeypatch, lines):
-    monkeypatch.setattr(providers, "_post_stream_lines", lambda *a, **kw: iter(lines))
+    monkeypatch.setattr(providers, "_post_stream_lines", lambda *a, **kw: (line for line in lines))
     with providers.bind_stream_sink(lambda *_: None):
         return providers.OpenAICompatModel("local").complete([])
 
