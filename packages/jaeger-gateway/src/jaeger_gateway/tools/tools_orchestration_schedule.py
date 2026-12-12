@@ -109,11 +109,11 @@ def register_orchestration_schedule_tools(runtime: Any, reg: ToolRegFn) -> None:
                 "message": {"type": "string", "description": "Instruction, course correction, or new priority for the worker."},
                 "kind": {"type": "string", "enum": ["steer", "instruction", "abort"], "default": "steer"},
             },
-            "required": ["agent_id", "message"],
+            "required": ["agent_id"],
         },
         lambda args: runtime._message_subagent(
             agent_id=str(args["agent_id"]),
-            message=str(args["message"]),
+            message=str(args.get("message") or ""),
             kind=str(args.get("kind") or "steer"),
         ),
         read_only=False,

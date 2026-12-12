@@ -261,3 +261,19 @@ def test_focus_threads_list_and_delete_preserves_primary_bots_and_jobs(tmp_path:
         assert f2["session_id"] not in remaining
     finally:
         runtime.close()
+
+
+def test_workflow_create_array_items_and_message_subagent_abort_schema(tmp_path: Path) -> None:
+    runtime = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path)
+    try:
+        wf_spec = runtime.tools.get_spec("workflow_create")
+        assert wf_spec is not None
+        assert wf_spec.schema["properties"]["steps"] == {"type": "array", "items": {"type": "object"}}
+
+        msg_spec = runtime.tools.get_spec("message_subagent")
+        assert msg_spec is not None
+        assert msg_spec.schema["required"] == ["agent_id"]
+        res = runtime.tools.execute("message_subagent", {"agent_id": "missing-agent", "kind": "abort"})
+        assert "Missing required argument" not in (res.error or "")
+    finally:
+        runtime.close()

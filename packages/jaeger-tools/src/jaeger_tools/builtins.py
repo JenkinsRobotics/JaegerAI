@@ -681,7 +681,7 @@ def register_builtin_tools(
                 "type": "object",
                 "properties": {
                     "name": {"type": "string"},
-                    "steps": {"type": "array"},
+                    "steps": {"type": "array", "items": {"type": "object"}},
                     "context": {"type": "object"},
                 },
                 "required": ["name", "steps"],
