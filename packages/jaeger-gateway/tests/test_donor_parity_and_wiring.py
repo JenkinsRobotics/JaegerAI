@@ -94,7 +94,11 @@ def test_anthropic_and_openai_prompt_caching_payloads() -> None:
     """Anthropic emits cache_control breakpoints + cache_creation_tokens; OpenAI emits prompt_cache_key."""
     captured: dict[str, Any] = {}
 
-    def fake_post(url: str, payload: dict[str, Any], headers: dict[str, str] | None = None, timeout_s: float = 30.0):
+    stop = threading.Event()
+
+    def fake_post(url: str, payload: dict[str, Any], *, headers=None, timeout_s=30.0, cancel_event=None):
+        assert cancel_event is stop
+        assert "cancel_event" not in payload
         captured["url"] = url
         captured["payload"] = payload
         if "anthropic" in url:
@@ -122,7 +126,7 @@ def test_anthropic_and_openai_prompt_caching_payloads() -> None:
 
     with patch("jaeger_models.providers._post_json", side_effect=fake_post):
         anth = AnthropicModel("claude-sonnet-4-20250514", api_key="test-key")
-        out_a = anth.complete(msgs, tools=tools)
+        out_a = anth.complete(msgs, tools=tools, cancel_event=stop)
         assert isinstance(captured["payload"]["system"], list)
         assert captured["payload"]["system"][0]["cache_control"] == {"type": "ephemeral"}
         assert captured["payload"]["tools"][-1]["cache_control"] == {"type": "ephemeral"}
@@ -131,7 +135,7 @@ def test_anthropic_and_openai_prompt_caching_payloads() -> None:
         assert out_a["usage"]["cache_creation_tokens"] == 500
 
         oai = OpenAICompatModel("gpt-5", base_url="https://api.openai.com/v1", api_key="test-key")
-        out_o = oai.complete(msgs, tools=tools)
+        out_o = oai.complete(msgs, tools=tools, cancel_event=stop)
         assert captured["payload"]["prompt_cache_key"].startswith("jaeger_")
         assert out_o["usage"]["cache_read_tokens"] == 900
 
