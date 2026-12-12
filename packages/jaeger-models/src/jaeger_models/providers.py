@@ -91,7 +91,7 @@ def _emit_delta(kind: str, delta: str) -> None:
     if sink is not None:
         try:
             sink(kind, delta)
-        except Exception as exc:  # noqa: BLE001
+        except (OSError, RuntimeError, ValueError, TypeError) as exc:
             logger.debug("Stream callback failed (%s)", type(exc).__name__)
 
 
@@ -594,7 +594,7 @@ class OllamaModel:
                                 "name": str(rfn.get("name") or ""),
                                 "arguments": json.loads(rargs) if isinstance(rargs, str) else dict(rargs),
                             })
-                except Exception as exc:  # noqa: BLE001
+                except (ImportError, AttributeError, KeyError, TypeError, ValueError) as exc:
                     logger.debug("Provider response normalization failed (%s)", type(exc).__name__)
 
         if content and "<think>" in content and "</think>" in content:
@@ -608,7 +608,7 @@ class OllamaModel:
                         if m:
                             thinking = m.group(1).strip()
                     content = cleaned
-            except Exception as exc:  # noqa: BLE001
+            except (ImportError, TypeError, ValueError) as exc:
                 logger.debug("Provider response normalization failed (%s)", type(exc).__name__)
 
         return {
@@ -688,7 +688,7 @@ class OpenAICompatModel:
                 )
                 if is_moonshot_model(self._model):
                     oai_tools = sanitize_moonshot_tools(oai_tools)
-            except Exception as exc:  # noqa: BLE001
+            except (ImportError, AttributeError, KeyError, TypeError, ValueError) as exc:
                 logger.debug("Optional tool schema normalization failed (%s)", type(exc).__name__)
             if "gemini" in self._model.lower():
                 try:
@@ -699,7 +699,7 @@ class OpenAICompatModel:
                         fn = t.get("function")
                         if isinstance(fn, dict) and isinstance(fn.get("parameters"), dict):
                             fn["parameters"] = prepare_gemini_tool_parameters(fn["parameters"])
-                except Exception as exc:  # noqa: BLE001
+                except (ImportError, AttributeError, KeyError, TypeError, ValueError) as exc:
                     logger.debug("Optional tool schema normalization failed (%s)", type(exc).__name__)
             payload["tools"] = oai_tools
         if "api.openai.com" in self._base_url:
@@ -774,7 +774,7 @@ class OpenAICompatModel:
                                 "name": str(rfn.get("name") or ""),
                                 "arguments": json.loads(rargs) if isinstance(rargs, str) else dict(rargs),
                             })
-                except Exception as exc:  # noqa: BLE001
+                except (ImportError, AttributeError, KeyError, TypeError, ValueError) as exc:
                     logger.debug("Provider response normalization failed (%s)", type(exc).__name__)
             return {
                 "content": final_text,
@@ -829,7 +829,7 @@ class OpenAICompatModel:
                             "name": str(rfn.get("name") or ""),
                             "arguments": json.loads(rargs) if isinstance(rargs, str) else dict(rargs),
                         })
-            except Exception as exc:  # noqa: BLE001
+            except (ImportError, AttributeError, KeyError, TypeError, ValueError) as exc:
                 logger.debug("Provider response normalization failed (%s)", type(exc).__name__)
         usage = data.get("usage") or {}
         return {
