@@ -2,7 +2,9 @@
 
 ## Decision for the first Mac release
 
-**Hold the merge.** A project can be marked complete while independent checks on its files still fail. The latest complete local-model battery on one build passed **16 of 27** strict checks and **19 of 27** functional checks. The later installation fixed specific issues in data access, decision routing, extensions and Stop. Repeat the full battery and complete a working day on real projects before qualifying for main.
+See the [clean branch and ZIP results](../../docs/architecture/MAC_RELEASE_CHECK_2026-12-12.md) for the newer Mac candidate. The [reviewed Qwen4 scorecard](workbench-qwen4-2026-12-12.json) for `8fd6277d6` records **21/27 functional and 19/27 strict**. The follow-up build is separate. The older trials below remain for comparison.
+
+**Hold the merge.** A project can be marked complete while independent checks on its files still fail. The older J build passed **16 of 27** strict checks and **19 of 27** functional checks on Qwen3.5 9B. The later installation fixed specific issues in data access, decision routing, extensions and Stop. Repeat the full battery and complete a working day on real projects before qualifying for main.
 
 | Test | What the evidence supports | What remains open |
 | --- | --- | --- |
@@ -15,6 +17,10 @@
 **Which files were tested.** K tree `0bc41cf72c8a61114ffd849f4767011e5712826b` was installed. L tree `2129d54c06a2b59a130bef2b3e7656632f97348a` changes only two event test files and five documents from K. The 528 selected paths were applied to a separate local clone and reapplied to an independent index. Both reconstructed L, including the simulated merge with `origin/master` at `3f243b8fb`. Later evidence updates are outside these trees. The staged guest authentication changes, unrelated guest session changes and other local files were excluded. Neither tree is a release commit.
 
 ## Qwen4 on Apple Silicon
+
+**Earlier first-run trial.** The installed tree `d957791a87393181808d2f397d39f62ae26cf938` passed all 44 focused delegation checks, including independent worktree reviews of both correct and faulty patches. With the same installed UI and Gateway, a disposable profile completed ordinary local chat, wake, one offline read in 14.4 seconds and reload at five widths. In a separate isolated session the local lead assigned one read-only review in 22.01 seconds. It answered a follow-up in 9.99 seconds while the loopback reviewer was still working. The worker finished after release, the follow-up was persisted and the primary model stayed local. These timings are single observations.
+
+The instrumented native menu and scripted workbench checks on this installation passed two-worker steering and Stop, project and model switches, draft recovery, and interruption with the window closed. The local verification command passed 29 evaluation checks, 1,369 backend tests with two deprecation warnings, 8 voice contracts, 22 event tests and a browser check covering 11 event types. Suites overlap. External QA did not run. The earlier desktop suite passed 19,945 tests with two skipped and four marked todo. After the final memory-error message change, TypeScript and the five setup tests passed. The remaining UI suite was not repeated for that change.
 
 The 32 GB trial paired oMLX 0.8.5 with `Qwen4-35B-A3B-oQ3e-mtp` at model revision `95e250a45e26d247056b33964ccea908bc3ac1cf`. It used one concurrent request, a 16,384-token context ceiling, SSD N-gram offload and 75% expert residency. The engine reported 13.52 GB of loaded weights. Peak system memory and sustained long-context performance need separate measurements.
 
@@ -179,4 +185,24 @@ python3 -B dev/benchmark/installed_agent_comparison.py --installed-only --only j
 python3 -B dev/benchmark/installed_agent_comparison.py --installed-only --only jaeger --variant changed --cases reconcile recover resume bugfix
 ```
 
-The browser smoke needs the Playwright Python package and Chromium. Its deterministic provider tests UI behavior. The two comparison commands require the real local model. Keep each evidence directory and run the same matrix on every candidate proposed for release.
+The browser smoke needs Playwright for Python and Chromium. The workbench drivers use controlled provider replies. The installed chat, battery and comparison commands use local inference. Keep raw trial directories private. They contain messages and temporary project paths.
+
+For Qwen4 on a local oMLX instance, set `OMLX_API_KEY` in the environment. The following command uses the default loopback port 8000. Pass `--omlx-port` to the battery for a separate test instance. Keep other heavy models unloaded.
+
+```sh
+"$HOME/.jaeger/venv/bin/python" -B dev/benchmark/installed_gateway_battery.py \
+  --root "$PWD" --venv "$HOME/.jaeger/venv" \
+  --omlx-model Qwen4-35B-A3B-oQ3e-mtp --timeout 180
+```
+
+The 27 cases each get a new Gateway and project. The managed HTTP case requires loopback and an unused local port 8931. The other 26 run with strict offline controls. Count timeouts and missing replies as failures. A nominal 180-second client deadline can be exceeded while waiting for a stream frame. Per-task time and tool limits are independent.
+
+### Benchmark checks
+
+Local backend verification and the backend CI job include the tests under `dev/benchmark`. The two batch tests exercise the real Gateway and worker with scripted models. Each writes five batches, checks the IDs on disk and delivers a single summary. No cloud account is required. Run just this directory with the development environment active.
+
+```sh
+python -B -m pytest -q -p no:cacheprovider dev/benchmark
+```
+
+After the December 12 trials, the exact-answer case compares the whole response after trimming surrounding whitespace. A turn with no terminal event leaves hidden tests outside the project. The local server case compares the entire saved file, including trailing newlines. The Codex reference driver keeps its answer in a temporary directory outside the working files and checks the process exit, terminal events and nonempty answer. The reference-driver tests use a simulated CLI. They carry no live Codex score.
