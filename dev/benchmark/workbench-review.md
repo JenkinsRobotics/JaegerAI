@@ -24,7 +24,7 @@ The comparison ran the installed Hermes Agent 1.0.0 Desktop Webapp and an isolat
 6. Run the independent four-case battery from the repository root with Hermes on PATH, Ollama running locally and the Jaeger virtual environment selected. Both agents may execute code. Disposable directories provide no OS-level sandbox.
 
 ```sh
-python3 -B dev/benchmark/installed_agent_comparison.py --installed-only
+"${JAEGER_VENV:-$HOME/.jaeger/venv}/bin/python" -B dev/benchmark/installed_agent_comparison.py --installed-only
 ```
 
 | Case | Hermes | Jaeger |

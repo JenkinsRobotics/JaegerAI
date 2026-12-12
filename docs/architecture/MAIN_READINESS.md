@@ -215,13 +215,13 @@ Run this as one continuous scenario in the native Mac app. Retain the state acro
 
 The [workbench comparison](../../dev/benchmark/workbench-review.md) records earlier UI trials. The [installed comparison](../../dev/benchmark/installed_agent_comparison.py) grades the four tasks. The [Gateway battery](../../dev/benchmark/gateway_battery.py) has the broader cases. The [Hermes module audit](HERMES_V1_MODULAR_AUDIT.md) is a historical inventory. Revalidate its claims against the chosen versions.
 
-Review the [workbench HTTP adapter](../../frontend/web/apps/desktop/src/lib/workbench-http.ts), [chat adapter](../../frontend/web/apps/desktop/src/lib/workbench-chat.ts), [Mac host](../../apps/macos/main.swift), [native companion](../../apps/macos/Awake.swift), [Awake store](../../packages/jaeger-gateway/src/jaeger_gateway/awake.py), [verification script](../../scripts/verify.sh) and [CI workflow](../../.github/workflows/ci.yml). The commands below are separate checks. Run model comparisons with isolated data and local services only.
+Review the [workbench HTTP adapter](../../frontend/web/apps/desktop/src/lib/workbench-http.ts), [chat adapter](../../frontend/web/apps/desktop/src/lib/workbench-chat.ts), [Mac host](../../apps/macos/main.swift), [native companion](../../apps/macos/Awake.swift), [Awake store](../../packages/jaeger-gateway/src/jaeger_gateway/awake.py), [verification script](../../scripts/verify.sh) and [CI workflow](../../.github/workflows/ci.yml). Prepare the separate [development environment](../../README.md#development) before running the checks below. Run model comparisons with isolated data and local services only.
 
 ```sh
-./jaeger verify
-./jaeger verify voice
-./jaeger verify frontend
-python3 -B dev/benchmark/installed_agent_comparison.py --installed-only
+JAEGER_VENV="$HOME/.jaeger/verify-venv" ./jaeger verify
+JAEGER_VENV="$HOME/.jaeger/verify-venv" ./jaeger verify voice
+JAEGER_VENV="$HOME/.jaeger/verify-venv" JAEGER_UI_CACHE="$HOME/.cache/jaeger/verify-web" ./jaeger verify frontend
+"${JAEGER_VENV:-$HOME/.jaeger/venv}/bin/python" -B dev/benchmark/installed_agent_comparison.py --installed-only
 ```
 
 A precompiled Mac download, DMG, release signing, store publication and future Hermes or Codex extensions with shared data are deferred. Standalone robotics, mobile and unrelated add-on launches do not gate this Mac source milestone. Preserve their existing interfaces and regression coverage whenever shared code changes. A new model is optional until promoted to recommended status.

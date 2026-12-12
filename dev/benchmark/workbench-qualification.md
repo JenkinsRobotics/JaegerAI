@@ -166,23 +166,28 @@ The preference defaults off and applies to new local workbench turns. It leaves 
 
 ## Commands
 
-Use a clean checkout and a disposable account or isolated home. The comparison can run real code. Test projects alone do not sandbox that code.
+Use a clean Git checkout on a disposable account or in an isolated home. Follow [Development](../../README.md#development) to prepare the verification environment, including Playwright and Chromium. Keep the runtime environment separate. Model comparisons execute real code, so isolate the account as well as the projects.
 
 ```sh
+unset JAEGER_VENV
 ./install.sh --profile full
 ./jaeger doctor
-bash scripts/verify.sh full
-bash scripts/verify.sh frontend
-python3 -B dev/scripts/check_macos_workbench.py --preflight
-python3 -B dev/scripts/check_installed_menu.py --root "$PWD" --venv "$HOME/.jaeger/venv" --cache "$HOME/.cache/jaeger/web"
-"$HOME/.jaeger/venv/bin/python" -I -B dev/scripts/check_workbench_extensions.py
-python3 -B dev/scripts/check_workbench_chat.py --venv "$HOME/.jaeger/venv" --cache "$HOME/.cache/jaeger/web"
-python3 -B dev/scripts/check_workbench_chat.py --workers --venv "$HOME/.jaeger/venv" --cache "$HOME/.cache/jaeger/web"
-python3 -B dev/scripts/check_workbench_chat.py --switching --venv "$HOME/.jaeger/venv" --cache "$HOME/.cache/jaeger/web"
-python3 -B dev/benchmark/installed_chat_smoke.py --root "$PWD" --venv "$HOME/.jaeger/venv" --cache "$HOME/.cache/jaeger/web"
-python3 -B dev/benchmark/installed_gateway_battery.py --root "$PWD" --venv "$HOME/.jaeger/venv"
-python3 -B dev/benchmark/installed_agent_comparison.py --installed-only --only jaeger --variant base --cases reconcile recover resume bugfix
-python3 -B dev/benchmark/installed_agent_comparison.py --installed-only --only jaeger --variant changed --cases reconcile recover resume bugfix
+checks="$HOME/.jaeger/verify-venv"
+app="$HOME/.jaeger/venv"
+cache="$HOME/.cache/jaeger/web"
+JAEGER_VENV="$checks" ./jaeger verify full
+JAEGER_VENV="$checks" JAEGER_UI_CACHE="$HOME/.cache/jaeger/verify-web" ./jaeger verify frontend
+"$checks/bin/python" -B dev/scripts/check_macos_workbench.py --preflight
+"$checks/bin/python" -B dev/scripts/check_installed_menu.py --root "$PWD" --venv "$app" --cache "$cache"
+"$checks/bin/python" -B dev/scripts/check_installed_awake.py --root "$PWD" --venv "$app" --cache "$cache"
+"$app/bin/python" -I -B dev/scripts/check_workbench_extensions.py
+"$checks/bin/python" -B dev/scripts/check_workbench_chat.py --venv "$app" --cache "$cache"
+"$checks/bin/python" -B dev/scripts/check_workbench_chat.py --workers --venv "$app" --cache "$cache"
+"$checks/bin/python" -B dev/scripts/check_workbench_chat.py --switching --venv "$app" --cache "$cache"
+"$checks/bin/python" -B dev/benchmark/installed_chat_smoke.py --root "$PWD" --venv "$app" --cache "$cache"
+"$app/bin/python" -B dev/benchmark/installed_gateway_battery.py --root "$PWD" --venv "$app"
+"$app/bin/python" -B dev/benchmark/installed_agent_comparison.py --installed-only --only jaeger --variant base --cases reconcile recover resume bugfix
+"$app/bin/python" -B dev/benchmark/installed_agent_comparison.py --installed-only --only jaeger --variant changed --cases reconcile recover resume bugfix
 ```
 
 The browser smoke needs Playwright for Python and Chromium. The workbench drivers use controlled provider replies. The installed chat, battery and comparison commands use local inference. Keep raw trial directories private. They contain messages and temporary project paths.
@@ -195,7 +200,7 @@ For Qwen4 on a local oMLX instance, set `OMLX_API_KEY` in the environment. The f
   --omlx-model Qwen4-35B-A3B-oQ3e-mtp --timeout 180
 ```
 
-The 27 cases each get a new Gateway and project. The managed HTTP case requires loopback and an unused local port 8931. The other 26 run with strict offline controls. Count timeouts and missing replies as failures. A nominal 180-second client deadline can be exceeded while waiting for a stream frame. Per-task time and tool limits are independent.
+The 27 cases each get a new Gateway and project. The managed HTTP case requires loopback and an unused local port 8931. The other 26 run with strict offline controls. Count timeouts and missing replies as failures. The driver applies the turn deadline from run admission through saved-reply verification, including stalled streams. Allow up to three additional seconds to verify cancellation. A timed out command without a matching cancellation receipt remains unconfirmed. Setup, teardown and independent grading are outside that deadline. Per-task time and tool limits are independent.
 
 ### Benchmark checks
 
