@@ -97,6 +97,46 @@ def test_pipeline_checks_report_in_a_read_only_sandbox(tmp_path, average):
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="Read-only Seatbelt verification")
+@pytest.mark.parametrize(
+    "case", ["combined", "empty_only", "normal_only", "no_assertions", "constant", "failed", "exit"]
+)
+def test_pipeline_requires_behavioral_coverage(tmp_path, case):
+    task = next(t for t in battery.TASKS if t.id == "long_pipeline_artifact")
+    (tmp_path / "raw.csv").write_text(task.seed["raw.csv"])
+    (tmp_path / "report.json").write_text('{"count":4,"average":90}')
+    source = (
+        "def average_score(rows):\n"
+        "    return sum(float(r['score']) for r in rows) / len(rows) if rows else 0.0\n"
+    )
+    if case == "constant":
+        source = "def average_score(rows): return 90.0 if rows else 0.0\n"
+    (tmp_path / "metrics.py").write_text(source)
+    tests = (
+        "import unittest\nfrom metrics import average_score\n"
+        "class Tests(unittest.TestCase):\n"
+        "    def test_scores(self):\n"
+        "        self.assertEqual(average_score([]), 0.0)\n"
+        "        self.assertEqual(average_score([{'score':'90'}]), 90.0)\n"
+    )
+    if case != "combined":
+        tests += "    def test_more(self): pass\n"
+    if case == "empty_only":
+        tests = tests.replace("average_score([{'score':'90'}])", "90.0")
+    elif case == "normal_only":
+        tests = tests.replace("average_score([])", "0.0")
+    elif case == "no_assertions":
+        tests = tests.replace("self.assertEqual", "")
+    elif case == "failed":
+        tests += "    def test_bad(self): self.fail()\n"
+    elif case == "exit":
+        tests = "raise SystemExit(0)\n" + tests
+    (tmp_path / "test_metrics.py").write_text(tests)
+    dimensions, reason = grade(tmp_path, task)
+    assert dimensions["artifact"] == (case == "combined"), reason
+    assert not (tmp_path / "hidden_metrics.py").exists()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Read-only Seatbelt verification")
 @pytest.mark.parametrize("suffix", [b"", b"\n", b"\n\n", b"\r\n"])
 def test_server_fetch_requires_exact_response_bytes(tmp_path, monkeypatch, suffix):
     task = next(t for t in battery.TASKS if t.id == "background_server")
