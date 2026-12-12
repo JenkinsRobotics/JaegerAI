@@ -253,6 +253,21 @@ class _Handler(BaseHTTPRequestHandler):
             return
         self.forward(self.server.upstream_port, payload)
 
+    def _finish_stream(self, attempt, received, disconnected):
+        # A client may close immediately after reading the SSE terminator.
+        # Only bytes already forwarded successfully are eligible as proof.
+        if disconnected and not (
+            attempt["stream"]
+            and received.endswith(b"\n")
+            and received.rstrip().endswith(b"[DONE]")
+        ):
+            self.server.finish(attempt, "disconnected")
+            return
+        status = response_status(
+            received, self.server.model, streaming=attempt["stream"]
+        )
+        self.server.finish(attempt, status)
+
     def forward(self, port, payload=None):
         headers = {"Content-Type": "application/json"}
         if port == self.server.upstream_port:
@@ -261,6 +276,7 @@ class _Handler(BaseHTTPRequestHandler):
         body = json.dumps(payload).encode() if payload else None
         started = False
         disconnected = threading.Event()
+        received = bytearray()
         with (
             closing(http.client.HTTPConnection(HOST, port, timeout=180)) as conn,
             ExitStack() as scope,
@@ -286,24 +302,17 @@ class _Handler(BaseHTTPRequestHandler):
                 )
                 self.end_headers()
                 started = True
-                received = bytearray()
                 while chunk := response.read1(8192):
                     self.wfile.write(chunk)
                     self.wfile.flush()
                     if attempt is not None:
                         received.extend(chunk)
                 if attempt is not None:
-                    status = response_status(
-                        received,
-                        self.server.model,
-                        streaming=bool(payload.get("stream")),
-                    )
-                    self.server.finish(
-                        attempt, "disconnected" if disconnected.is_set() else status
-                    )
+                    self._finish_stream(attempt, received, disconnected.is_set())
             except (OSError, http.client.HTTPException):
                 if disconnected.is_set():
-                    self.server.finish(attempt, "disconnected")
+                    if attempt is not None:
+                        self._finish_stream(attempt, received, True)
                     return
                 self.server.finish(attempt, "transport_error")
                 if not started:
