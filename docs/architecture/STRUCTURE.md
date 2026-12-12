@@ -1,9 +1,6 @@
-# JaegerAI repo map
+# JaegerAI repo map (Historical 2026-11-17 Snapshot)
 
-What lives where, as of 2026-11-17. If a folder is not listed here, it is not
-part of the product. Code that was cut is on the Desktop under
-`Jaeger-removed-features-2026-11-16/` (each folder has a README and a row in
-`INDEX.md`), not in this repo.
+> **Historical archive:** This document describes the pre-modularization layout from 2026-11-17. The legacy `jaeger_ai/core/gateway/`, `jaeger_ai/interfaces/ui/`, `jaeger_ai/interfaces/macos-shell/`, and `packages/jaeger-agent/` trees were retired in favor of standalone `packages/jaeger-*`, `frontend/web/`, and `apps/macos/`. See [`AGENTS.md`](../../AGENTS.md), [`README.md`](../../README.md), and [`docs/architecture/MAC_CHECKOUT_REVIEW.md`](MAC_CHECKOUT_REVIEW.md) for the current checkout layout.
 
 ## The running stack
 

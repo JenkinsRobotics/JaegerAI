@@ -1,6 +1,8 @@
-# DESIGN.md: Jaeger
+# DESIGN.md: Jaeger (Historical Legacy UI Spec)
 
-The format follows [awesome-design-md](https://github.com/VoltAgent/awesome-design-md). Written 2026-10-31 from the live unified UI code (`jaeger_ai/interfaces/ui/src/shell/tokens.jaeger.css`, `src/unified/design.css`, `src/unified/ui.tsx`) and the approved Design & Style specs (`~/Documents/Jaeger-Design-Specs/`: `family/RESPONSIVE-SYSTEM.md`, `SPEC-00-shared-tokens.md`, `tabs/*`, `tabs/widgets/WIDGETS-SPEC.md`). Where this file and an approved tab spec disagree, the tab spec wins. Agents must read this file before any UI work.
+> **Historical note:** This document describes the retired legacy unified UI CSS tokens (`jaeger_ai/interfaces/ui/`). The active browser workbench lives in [`frontend/web/`](frontend/web/README.md) (React + Vite + Tailwind + Radix, adapted from Hermes Agent) alongside the native Swift menu bar host in [`apps/macos/`](apps/macos/).
+
+The format follows [awesome-design-md](https://github.com/VoltAgent/awesome-design-md). Written 2026-10-31 for the former unified UI design system.
 
 ## 1. Visual theme and atmosphere
 A quiet, native-feeling Apple workspace for running agents: calm neutral surfaces, one blue accent, translucent "materials" for chrome, and dense but readable information. It should feel like a macOS app (Finder/Xcode/Settings) and the Grok/ChatGPT desktop apps, not a marketing site. Live data only: no fake numbers or placeholder content. When a backend is missing, show a disabled control with a setup note.

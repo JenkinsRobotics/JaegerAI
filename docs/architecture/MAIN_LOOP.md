@@ -1,5 +1,6 @@
-> **Classification:** CURRENT AUTHORITATIVE.
-> **Current product definition: [`docs/PRODUCT.md`](docs/PRODUCT.md).
+> **Classification:** HISTORICAL ARCHIVE (pre-modularization snapshot).
+> The active runtime lives in `packages/jaeger-gateway/`, `packages/jaeger-loop/`, and `frontend/web/`.
+> See [`AGENTS.md`](../../AGENTS.md), [`docs/architecture/WORKBENCH_AND_AWAKE.md`](WORKBENCH_AND_AWAKE.md), and [`docs/architecture/MAC_CHECKOUT_REVIEW.md`](MAC_CHECKOUT_REVIEW.md) for the current architecture.
 
 # The main loop
 

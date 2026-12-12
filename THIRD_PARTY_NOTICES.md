@@ -4,7 +4,7 @@ JaegerAI is licensed under the Apache License, Version 2.0.
 
 ## Mac workbench
 
-The browser UI derives from [Hermes Agent](https://github.com/NousResearch/hermes-agent/tree/2e0157dd930767521e3f9ed1a7f61a7b59a0576d/apps/desktop). Keep the [UI MIT license](frontend/web/LICENSE) and the [Bots MIT license](frontend/web/apps/desktop/src/plugins/hermes-bots/LICENSE) with the workbench. The same upstream revision supplies the test corpus from `tests/fixtures/identifier_speech_corpus.json`, the Bot Relay parameter names from `tui_gateway/contracts/canonical_projections.py` and the adapted guest preview from `hermes_cli/webapp_previews.py`.
+The browser UI (`frontend/web/apps/desktop` and `frontend/web/apps/shared`) derives from [Hermes Agent](https://github.com/NousResearch/hermes-agent/tree/2e0157dd930767521e3f9ed1a7f61a7b59a0576d/apps/desktop). Keep the [UI MIT license](frontend/web/LICENSE) and the [Bots MIT license](frontend/web/apps/desktop/src/plugins/hermes-bots/LICENSE) with the workbench. The same upstream revision supplies the test corpus from `tests/fixtures/identifier_speech_corpus.json`, the Bot Relay parameter names from `tui_gateway/contracts/canonical_projections.py` and the adapted guest preview from `hermes_cli/webapp_previews.py`.
 
 The bundled fonts carry the SIL Open Font License 1.1. Their notices cover [Mona Sans](frontend/web/apps/desktop/src/fonts/MonaSans-OFL.txt), [Oswald](frontend/web/apps/desktop/src/fonts/Oswald-OFL.txt) and [JetBrains Mono](frontend/web/apps/desktop/src/fonts/JetBrainsMono-OFL.txt). The installer includes these five texts in `THIRD-PARTY-NOTICES.txt` at the root of each production WebUI build.
 
@@ -44,5 +44,6 @@ This repository incorporates adapted modular components, specifications, and ref
 | **Tongyi DeepResearch** (`Alibaba-NLP/DeepResearch`) | Apache-2.0 | Multi-step query planning, source extraction, and cited synthesis pipeline patterns (`jaeger-orchestration/deep_research.py`) |
 | **Browser Use** (`browser-use/browser-use`) | MIT | Domain allow/block & IP guard, domain-scoped `<secret:name>` vault, post-run judge & reusable site gotchas (`jaeger-tools/browser_guard.py`) |
 | **REA** (`morluto/rea`) | MIT | Retained evidence handle & paginated view pattern for large tool outputs (`jaeger-tools/evidence.py`) and MCP server preset |
+| **OpenMausBot** (`OpenMausBot`) | MIT | Approval-level precedence, Chief flow-down, and specialist coordination patterns (`jaeger-gateway/runtime_modules/approval_policy.py`, `approval_coordinator.py`, `assignment_coordinator.py`) |
 
 Full upstream license texts are preserved in each donor module's header or `LICENSE` attribution block when extracted.
