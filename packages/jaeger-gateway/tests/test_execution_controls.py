@@ -125,7 +125,11 @@ async def test_real_file_and_shell_operations_follow_selector_and_rule_revocatio
         assert not (await other).ok
         assert await asyncio.to_thread(target.read_text) == "after"
         await set_mode(client, "auto_accept_edits")
-        assert (await execute(rt.tools, "write_file", {**args, "content": "edited"})).ok
+        assert (await execute(rt.tools, "write_file", {**args, "content": "edited\n"})).ok
+        change = await execute(rt.tools, "edit_file", {**args, "target": "edited", "replacement": "updated"})
+        assert change.ok, change.error
+        patch = await execute(rt.tools, "apply_patch", {**args, "patch": "@@ -1,1 +1,1 @@\n-updated\n+patched\n"})
+        assert patch.ok and (await asyncio.to_thread(target.read_text)).strip() == "patched", patch.error
         command = {"command": "printf verified"}
         shell = execute(rt.tools, "shell", command)
         row = await pending(client, shell, "shell")

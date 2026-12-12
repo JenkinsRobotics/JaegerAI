@@ -12,9 +12,9 @@ function reportStartupFailure(error: unknown) {
   document.getElementById('root')?.replaceChildren(message, reload)
 }
 
-void Promise.all([import('./lib/workbench-gateway'), import('./lib/ui-preferences/boot')])
-  .then(([gateway, boot]) => {
-    gateway.installWorkbenchGateway()
+void Promise.all([import('./lib/workbench-gateway'), import('./lib/ui-preferences/boot'), import('./lib/query-client')])
+  .then(([gateway, boot, { queryClient }]) => {
+    gateway.installWorkbenchGateway(queryClient)
     return boot.bootRenderer(() => import('./main'))
   })
   .catch(reportStartupFailure)

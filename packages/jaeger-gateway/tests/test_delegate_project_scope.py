@@ -1,10 +1,12 @@
 """Exercise the real delegation tool and filesystem in disposable projects."""
 
+import sqlite3
 import subprocess
 from pathlib import Path
 
 import pytest
 from jaeger_gateway.runtime import ModularGatewayRuntime
+from jaeger_gateway.runtime_modules.worker_activity import worker_activity
 from jaeger_gateway.sse_middleware import _TRUSTED_SUPERVISED_SESSION
 from jaeger_models import ReplayModel
 
@@ -50,6 +52,53 @@ def test_worker_uses_project_from_originating_chat(projects):
     rt._delegate_task(task="Write proof.txt", wait=True)
     assert not (rt.workspace / "proof.txt").exists()
     assert (project / "proof.txt").read_text() == "child"
+
+
+@pytest.mark.parametrize("fault", ["before", "after", "persistent", "rebound"])
+def test_retry_only_delivery_to_the_original_chat(projects, fault, monkeypatch):
+    rt, project, model = projects
+    sid = _TRUSTED_SUPERVISED_SESSION.get()
+    append = rt.store.append_message
+    attempts = []
+
+    def flaky(session, role, content, **options):
+        if session == sid and options.get("metadata", {}).get("source") == "subagent_handoff":
+            attempts.append(session)
+            if fault == "persistent" or (fault == "before" and len(attempts) == 1):
+                raise sqlite3.OperationalError("database is locked")
+            if fault == "rebound":
+                rt.store.update_session_preferences(sid, model=None, workspace=str(rt.workspace))
+            if fault == "after" and len(attempts) == 1:
+                append(session, role, content, **options)
+                raise sqlite3.OperationalError("lost commit acknowledgement")
+        return append(session, role, content, **options)
+
+    monkeypatch.setattr(rt.store, "append_message", flaky)
+    handle = rt._delegate_task(task="Write proof.txt")
+    aid = handle["agent_id"]
+    result = rt.subagents.await_result(aid, timeout=10)
+    assert result["status"] == "completed"
+    assert len(model.calls) == 2 and (project / "proof.txt").read_text() == "child"
+    messages = [m for m in rt.store.list_messages(sid) if m["metadata"].get("agent_id") == aid]
+    row = next(agent for agent in worker_activity(rt)["subagents"] if agent["agent_id"] == aid)
+    if fault in {"before", "after"}:
+        assert len(messages) == 1
+        assert not row.get("delivery_incomplete") and not result.get("delivery_failures")
+    else:
+        assert not messages
+        assert row["delivery_incomplete"] and result["delivery_failures"] == ["callback"]
+        assert not any(e["payload"].get("agent_id") == aid for e in rt.hub.replay_after(sid))
+    assert len(attempts) == (1 if fault == "rebound" else 2)
+
+
+@pytest.mark.parametrize("task", ["Write proof.txt", "Create proof.txt.", "Please save proof.txt."])
+def test_dispatch_receipt_tells_the_lead_to_yield_without_polling(projects, task):
+    rt, _, _ = projects
+    handle = rt._delegate_task(task=task)
+    rt.subagents.await_result(handle["agent_id"], timeout=10)
+    note = handle["message"].lower()
+    assert "end your turn" in note and "do not poll" in note
+    assert "delegate_status" not in note
 
 
 def test_direct_turn_stops_if_its_project_moves(projects):

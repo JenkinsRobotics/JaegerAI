@@ -200,10 +200,13 @@ const SCOPED_CONFIG_KEYS = new Set(['reasoning', 'yolo'])
 // The one guard between a Desktop producer and the owner's closed contracts: translate a legacy
 // shape the owner has a canonical form for, refuse by name what it does not serve.
 function canonicalProducerFrame(method: string, params: Record<string, unknown>): Record<string, unknown> {
-  // Any other key, or a scope on a key without one: refuse before the wire, like Ink, instead of a
-  // bare invalid_params.
-  if (method === 'config.set' && (!CANONICAL_CONFIG_KEYS.has(String(params.key)) || ('scope' in params && !SCOPED_CONFIG_KEYS.has(String(params.key))))) {
-    throw new Error(`Changing ${params.key}${'scope' in params ? ` (${params.scope})` : ''} is not available on the shared gateway yet`)
+  if (method === 'config.set') {
+    const key = String(params.key)
+    // The local workbench owns one approval mode across chats. Remote profiles omit scope.
+    const gatewayMode = key === 'approvals.mode' && params.scope === 'gateway'
+    if (!CANONICAL_CONFIG_KEYS.has(key) || ('scope' in params && !gatewayMode && !SCOPED_CONFIG_KEYS.has(key))) {
+      throw new Error(`Changing ${key}${'scope' in params ? ` (${params.scope})` : ''} is not available on the shared gateway yet`)
+    }
   }
 
   const sessionConnector =

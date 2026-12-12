@@ -85,7 +85,7 @@ def test_forced_summary_gets_only_one_tool_free_retry(project, tmp_path, reply):
         call("write_file", path="test_app.py", content="import unittest\nclass T(unittest.TestCase):\n def test_ok(self): pass"),
         call("shell", command="python3 -m unittest -q test_app"), {}, {"content": reply},
     ])
-    result = AgentLoop(tools=tools, model=model, workspace=tmp_path).run_turn("Fix the module.")
+    result = AgentLoop(tools=tools, model=model, workspace=tmp_path, verify_after_edit=True).run_turn("Fix the module.")
     assert result["verdict"] == ("complete" if reply else "incomplete")
     if reply:
         assert result["content"] == reply

@@ -1,9 +1,10 @@
 import { gatewayApi, type Fields, jsonResponse, WorkbenchRequestError } from './workbench-backend'
 import { WorkbenchChat } from './workbench-chat'
 import { WorkbenchHttp } from './workbench-http'
+import type { RosterScope } from './workbench-roster'
 
 /** Adapt the workbench's existing browser transport to the one Gateway authority. */
-export function installWorkbenchGateway() {
+export function installWorkbenchGateway(queries?: RosterScope['queries']) {
   const fetcher = window.fetch.bind(window)
   const NativeWebSocket = window.WebSocket
   const api = gatewayApi(fetcher)
@@ -17,6 +18,7 @@ export function installWorkbenchGateway() {
   const http = new WorkbenchHttp(api, chat)
 
   class WorkbenchSocket extends EventTarget {
+    private rosterScope?: RosterScope
     readonly CONNECTING = 0
     readonly OPEN = 1
     readonly CLOSING = 2
@@ -35,6 +37,7 @@ export function installWorkbenchGateway() {
       super()
       void chat.gateway.request('runtime.describe', {}).then(runtime => {
         if (this.readyState !== this.CONNECTING) return
+        if (queries) this.rosterScope = { queries, instance_id: runtime.instance_id, authority_epoch: runtime.authority_epoch }
         this.readyState = this.OPEN
         sockets.add(this)
         const open = new Event('open')
@@ -74,7 +77,7 @@ export function installWorkbenchGateway() {
       }
       const method = frame.method
       const params = frame.params ?? {}
-      void chat.rpc(method, params, this.profile).then(result => result === undefined ? http.rpc(method, params) : result).then(
+      void chat.rpc(method, params, this.profile, this.rosterScope).then(result => result === undefined ? http.rpc(method, params) : result).then(
         result => {
           if (frame.id !== undefined) this.message({ jsonrpc: '2.0', id: frame.id, result })
         }, error => {

@@ -77,13 +77,13 @@ def get_execution_mode(rt: Any) -> dict[str, Any]:
             },
             {
                 "id": AutonomyMode.AUTO_ACCEPT_EDITS.value,
-                "label": "Auto-accept edits",
+                "label": "Auto-approve edits",
                 "description": "Approve workspace file edits automatically; ask for shell commands and external actions",
             },
             {
                 "id": AutonomyMode.WORKSPACE_SANDBOX.value,
-                "label": "Approve for me",
-                "description": "Auto-approve routine work and use local JEV review; ask when off-task, tainted, or destructive",
+                "label": "Auto-approve workspace",
+                "description": "Allow routine edits and commands in the workspace sandbox. Ask when needed.",
             },
             {
                 "id": AutonomyMode.FULL_ACCESS.value,

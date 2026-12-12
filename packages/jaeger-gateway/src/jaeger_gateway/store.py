@@ -272,8 +272,11 @@ class GatewayStore:
 
     def append_message(
         self, session_id: str, role: str, content: str, *, metadata: Mapping[str, Any] | None = None,
+        handoff_target: tuple[float, str] | None = None,
     ) -> int:
-        return self._sessions.append_message(session_id, role, content, metadata=metadata)
+        return self._sessions.append_message(
+            session_id, role, content, metadata=metadata, handoff_target=handoff_target,
+        )
 
     def list_chat_topics(
         self, query: str = "", *, limit: int = 100, include_external: bool = True, visibility: SessionVisibility = FULL_JOURNAL,

@@ -11,7 +11,7 @@ from jaeger_gateway.runtime_modules import subagent_loop_builder
 from jaeger_gateway.runtime_modules.autonomy_http_service import autonomy_subagents_http
 from jaeger_gateway.runtime_modules.model_catalog_service import select_model
 from jaeger_gateway.runtime_modules.subagent_delegator import capture_worker_route
-from jaeger_models import ReplayModel, omlx, providers
+from jaeger_models import CallableModel, ReplayModel, omlx, providers
 
 LOCAL = "mlx-community/Qwen4-35B-A3B-oQ3e-mtp"
 CLOUD = "gpt-fixture-reviewer"
@@ -162,6 +162,110 @@ def test_local_chat_while_specialist_is_in_flight(
     assert result["verdict"] == "complete" and CLOUD in result["content"]
     assert [model for _, model in calls] == [LOCAL, LOCAL, LOCAL, CLOUD]
     assert rt.routing.load() == before
+
+
+@pytest.mark.parametrize("desktop", ["approved"], indirect=True)
+@pytest.mark.parametrize(
+    "nested_dispatch,nested_status,settled",
+    [
+        (False, False, False),
+        (True, False, False),
+        (False, True, False),
+        (True, True, True),
+    ],
+)
+def test_model_wait_defers_only_own_inflight_dispatch_this_turn(
+    desktop, monkeypatch, nested_dispatch, nested_status, settled
+):
+    rt, _ = desktop
+    specialist(rt)
+    sid = rt.store.create_session(workspace=str(rt.workspace))["session_id"]
+    started, release = Event(), Event()
+    complete = providers._post_json
+    seen = []
+
+    def reviewer(url, payload, **kwargs):
+        started.set()
+        assert release.wait(15)
+        return complete(url, payload, **kwargs)
+
+    def tool(name, nested, **args):
+        if nested:
+            name, args = "tool_call", {"name": name, "arguments": args}
+        return {
+            "tool_calls": [{"id": f"call-{len(seen)}", "name": name, "arguments": args}]
+        }
+
+    def lead(messages, _options):
+        if not any(m["role"] == "tool" for m in messages):
+            return tool(
+                "delegate_task",
+                nested_dispatch,
+                task="Review a title",
+                role="editor",
+                read_only=True,
+            )
+        reply = next(m["content"] for m in reversed(messages) if m["role"] == "tool")
+        seen.append(json.loads(reply) if reply.startswith("{") else {"error": reply})
+        aid = seen[0]["agent_id"]
+        if len(seen) == 1:
+            assert started.wait(5)
+            return tool(
+                "delegate_status", nested_status, agent_id=aid, drain_inbox=False
+            )
+        if len(seen) == 2:
+            if settled:
+                release.set()
+                rt.subagents.await_result(aid, timeout=5)
+            return tool(
+                "delegate_status", nested_status, agent_id=aid, wait=True, timeout_s=1
+            )
+        return {"content": "Assigned."}
+
+    monkeypatch.setattr(providers, "_post_json", reviewer)
+    rt.model = CallableModel("local/proof", lead)
+    try:
+        _, first = rt.coordinator.submit(sid, "Delegate a review to the editor.")
+        result = first.result(timeout=8)
+        assert result["content"] == "Assigned.", result
+        spawned, snapshot, status = seen
+        aid = spawned["agent_id"]
+        assert snapshot["status"] == "running" and "wait_deferred" not in snapshot
+        if settled:
+            assert status["status"] == "completed" and CLOUD in status["content"]
+        else:
+            assert status.get("wait_deferred") is True and status["agent_id"] == aid, (
+                status
+            )
+            assert (
+                status["status"] == "running" and "finish" in status["message"].lower()
+            )
+            assert rt.subagents.get_agent(aid)["status"] == "running"
+    finally:
+        release.set()
+    rt.subagents.await_result(aid, timeout=5)
+    handoffs = [
+        m
+        for m in rt.store.list_messages(sid)
+        if m.get("metadata", {}).get("source") == "subagent_handoff"
+    ]
+    assert len(handoffs) == 1 and CLOUD in handoffs[0]["content"]
+    assert handoffs[0]["metadata"]["agent_id"] == aid
+
+
+@pytest.mark.parametrize("desktop", ["approved"], indirect=True)
+def test_direct_registry_can_join_background_worker(desktop):
+    rt, _ = desktop
+    specialist(rt)
+    launched = rt.tools.execute(
+        "delegate_task", {"task": "Review a title", "role": "editor"}
+    )
+    assert launched.ok, launched.error
+    aid = json.loads(launched.output)["agent_id"]
+    joined = rt.tools.execute("delegate_status", {"agent_id": aid, "wait": True})
+    assert joined.ok, joined.error
+    status = json.loads(joined.output)
+    assert status["status"] == "completed" and CLOUD in status["content"]
 
 
 def test_cloud_override_limited_to_explicit_background_specialist(desktop):

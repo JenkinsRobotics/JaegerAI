@@ -568,7 +568,6 @@ def execute_turn(
                 ProviderBoundary(),
             ],
             session_id=session_id,
-            verify_after_edit=True,
             progressive_tools=progressive_enabled,
             toolset_router=turn_toolset_router,
             max_active_tools=24,

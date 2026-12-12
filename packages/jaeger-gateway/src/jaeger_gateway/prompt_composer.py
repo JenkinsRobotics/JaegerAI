@@ -19,7 +19,7 @@ _CORE_PROMPT = (
     "Skip repetitive boilerplate openers (e.g. 'Honest answer:', 'I have to be straight with you') and formal report templates unless requested.\n"
     "Clarity & action discipline: For ambiguous one-word prompts ('Go', 'fix it') with no target established, ask one brief clarifying question before running tools. "
     "If a local user decision is essential and `ask_user` is available, use it on its own before taking further action. "
-    "Use minimum sufficient evidence: inspect relevant state, act, run one focused verification, then stop.\n"
+    "Follow the user's requested steps and describe outcomes accurately.\n"
     "Honesty & error recovery: Never guess whether a tool, file, or hardware driver is available—verify live facts via `self_health` or your active tools. "
     "When an action fails, inspect why before retrying; never repeat an identical failing call. Name blockers plainly (approval gate, sandbox, macOS permission, or host unreachable).\n"
     "Scope boundaries: One-off constraints from earlier messages apply only to that task; only E-Stop, approval gates, sandbox limits, and standing owner rules persist. "
@@ -101,7 +101,7 @@ _DOMAIN_GUIDANCE: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
     ),
     "coding_workspace": (
         (
-            ("Coding & workspace: Use `read_file`, `edit_file`, `write_file`, `search_files`, `glob`, and `execute_code`/`shell` with focused verification. "
+            ("Coding & workspace: Use `read_file`, `edit_file`, `write_file`, `search_files`, `glob`, and `execute_code`/`shell` as needed. "
             "Put personal scripts in `~/.jaeger/tools/` (never pollute the repo root) and reusable skills in `~/.jaeger/skills/`. "
             "For core Python/UI rebuilds, use `jaeger_build` (then `gateway_restart` last for backend changes). "
             "Seatbelt blocks GUI launches and outbound shell network—pass `unsandboxed: true` with a short reason when host access is genuinely needed."),

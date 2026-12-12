@@ -287,7 +287,7 @@ class TaskConvergenceController:
         verified_write: bool = False,
         has_edit_tool: bool = True,
         has_verify_tool: bool = True,
-        verify_edits: bool = False,
+        verify_edits: bool = True,
         missing_python: bool = False,
         shell_receipt: ToolResult | None = None,
     ) -> str | None:
@@ -296,10 +296,13 @@ class TaskConvergenceController:
             # Keep the call and authorization in the transcript, without
             # invalidating an earlier check or counting an additional edit.
             return None
-        self._verify_guard.record_tool_result(
-            tool_name, arguments, ok=ok, returncode=returncode, missing_python=missing_python,
-            shell_receipt=shell_receipt, allow_runner_change=self._allow_runner_change,
-        )
+        # The loop opts in explicitly. In ordinary chat a successful test is just
+        # another tool result, so subsequent edits and follow-up steps stay available.
+        if verify_edits:
+            self._verify_guard.record_tool_result(
+                tool_name, arguments, ok=ok, returncode=returncode, missing_python=missing_python,
+                shell_receipt=shell_receipt, allow_runner_change=self._allow_runner_change,
+            )
         name = (tool_name or "").strip().lower()
         group_checks = (
             verify_edits and self._check_requested and self.needs_verification

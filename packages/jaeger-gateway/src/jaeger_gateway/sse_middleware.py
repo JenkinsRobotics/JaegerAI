@@ -20,6 +20,7 @@ from .stream import SessionEventHub
 _TRUSTED_SUPERVISED_SESSION: ContextVar[str | None] = ContextVar(
     "jaeger_trusted_supervised_session", default=None
 )
+_TURN_WORKERS: ContextVar[set[str] | None] = ContextVar("jaeger_turn_workers", default=None)
 
 
 class _StoppedStream(asyncio.CancelledError):
@@ -45,6 +46,9 @@ class _SseLoopMiddleware:
         self._mailbox = mailbox
         self._model = model
         self._announced_route = False
+        # One middleware instance per submitted turn, including all recovery steps.
+        # Bind on each call because parallel status reads run on separate threads.
+        self._turn_workers: set[str] = set()
 
     def on_model_call(self, ctx: TurnContext, call_next: Any) -> Mapping[str, Any]:
         streamed_any = False
@@ -169,9 +173,11 @@ class _SseLoopMiddleware:
             "manage_scheduled_job",
         }:
             token = _TRUSTED_SUPERVISED_SESSION.set(self._session_id)
+            workers_token = _TURN_WORKERS.set(self._turn_workers)
             try:
                 res = call_next(tool_name, arguments)
             finally:
+                _TURN_WORKERS.reset(workers_token)
                 _TRUSTED_SUPERVISED_SESSION.reset(token)
         else:
             res = call_next(tool_name, arguments)

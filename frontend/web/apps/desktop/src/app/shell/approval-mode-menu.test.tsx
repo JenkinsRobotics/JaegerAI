@@ -70,9 +70,11 @@ describe('approval mode statusbar item', () => {
     }))
     render(<Harness profile="specialist" requestGateway={request} />)
     const open = async () => {
-      fireEvent.pointerDown(await screen.findByRole('button', { name: 'Allow edits' }), { button: 0 })
+      fireEvent.pointerDown(await screen.findByRole('button', { name: 'Auto-approve edits' }), { button: 0 })
       expect(await screen.findByText(/Applies to this Gateway across chats/)).toBeTruthy()
       expect(screen.getAllByRole('menuitemradio')).toHaveLength(4)
+      expect(screen.getByRole('menuitemradio', { name: /^Auto-approve edits/ }).getAttribute('aria-checked')).toBe('true')
+      expect(screen.getByRole('menuitemradio', { name: /^Auto-approve workspace/ })).toBeTruthy()
       fireEvent.click(screen.getByRole('menuitemradio', { name: /Full access/i }))
       await waitFor(() => expect($confirmRequest.get()?.confirmLabel).toBe('Enable full access'))
       expect(request).toHaveBeenCalledTimes(1)

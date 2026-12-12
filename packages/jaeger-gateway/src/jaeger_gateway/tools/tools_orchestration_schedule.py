@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from ..sse_middleware import _TRUSTED_SUPERVISED_SESSION
+from ..sse_middleware import _TRUSTED_SUPERVISED_SESSION, _TURN_WORKERS
 from . import ToolRegFn
 
 
@@ -14,6 +14,39 @@ def _dispatch_wait(args: Mapping[str, Any]) -> dict[str, Any]:
     if _TRUSTED_SUPERVISED_SESSION.get() is not None:
         return {"wait": False}
     return {"wait": bool(args.get("wait", False)), "timeout_s": float(args.get("timeout_s") or 90.0)}
+
+
+def _remember_dispatch(result: dict[str, Any]) -> dict[str, Any]:
+    """Record actual admitted IDs, never the model's proposed arguments."""
+    workers = _TURN_WORKERS.get()
+    if workers is not None and result.get("agent_id"):
+        workers.add(str(result["agent_id"]))
+    return result
+
+
+def _worker_status(runtime: Any, args: Mapping[str, Any]) -> dict[str, Any]:
+    """OpenMausBot's delegatedThisTurn guard, with immediate joins for settled workers."""
+    agent_id = str(args["agent_id"]) if args.get("agent_id") else None
+    wait = bool(agent_id and args.get("wait", False))
+    if wait and agent_id in (_TURN_WORKERS.get() or ()) and not runtime.subagents.result_ready(agent_id):
+        # Recheck chat and project visibility without consuming anyone's inbox.
+        snapshot = runtime._delegate_status(agent_id=agent_id, wait=False, drain_inbox=False)
+        if snapshot.get("ok") is False:
+            return snapshot
+        return {
+            **snapshot,
+            "wait_deferred": True,
+            "message": (
+                "You assigned this worker this turn. Finish your response now. "
+                "Its report will arrive in this chat automatically."
+            ),
+        }
+    return runtime._delegate_status(
+        agent_id=agent_id,
+        wait=wait,
+        timeout_s=float(args.get("timeout_s") or 30.0),
+        drain_inbox=bool(args.get("drain_inbox", True)),
+    )
 
 
 def register_orchestration_schedule_tools(runtime: Any, reg: ToolRegFn) -> None:
@@ -40,7 +73,7 @@ def register_orchestration_schedule_tools(runtime: Any, reg: ToolRegFn) -> None:
             },
             "required": ["task"],
         },
-        lambda args: runtime._delegate_task(
+        lambda args: _remember_dispatch(runtime._delegate_task(
             task=str(args["task"]),
             role=str(args.get("role") or ""),
             read_only=bool(args.get("read_only", False)),
@@ -48,7 +81,7 @@ def register_orchestration_schedule_tools(runtime: Any, reg: ToolRegFn) -> None:
             max_steps=int(args.get("max_steps") or 28),
             goal_id=str(args.get("goal_id") or ""),
             isolate_worktree=bool(args.get("isolate_worktree", False)),
-        ),
+        )),
         read_only=False,
         source="jaeger-orchestration",
     )
@@ -62,14 +95,7 @@ def register_orchestration_schedule_tools(runtime: Any, reg: ToolRegFn) -> None:
                 "drain_inbox": {"type": "boolean", "default": True},
             },
         },
-        lambda args: runtime._delegate_status(
-            agent_id=str(args["agent_id"]) if args.get("agent_id") else None,
-            # A saved review workflow may explicitly join a particular worker
-            # for its full result. Ordinary status checks remain nonblocking.
-            wait=bool(args.get("agent_id") and args.get("wait", False)),
-            timeout_s=float(args.get("timeout_s") or 30.0),
-            drain_inbox=bool(args.get("drain_inbox", True)),
-        ),
+        lambda args: _worker_status(runtime, args),
         read_only=True,
         source="jaeger-orchestration",
     )
@@ -106,13 +132,13 @@ def register_orchestration_schedule_tools(runtime: Any, reg: ToolRegFn) -> None:
                 "role": {"type": "string", "default": "autonomous_worker"},
             },
         },
-        lambda args: runtime._dispatch_autonomous_work(
+        lambda args: _remember_dispatch(runtime._dispatch_autonomous_work(
             task=str(args.get("task") or ""),
             goal_id=str(args.get("goal_id") or ""),
             card_id=str(args.get("card_id") or ""),
             priority=int(args.get("priority") or 1),
             role=str(args.get("role") or ""),
-        ),
+        )),
         read_only=False,
         source="jaeger-orchestration",
     )

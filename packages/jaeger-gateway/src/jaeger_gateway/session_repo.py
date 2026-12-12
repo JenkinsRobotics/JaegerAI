@@ -251,9 +251,29 @@ class SessionRepository:
         content: str,
         *,
         metadata: Mapping[str, Any] | None = None,
+        handoff_target: tuple[float, str] | None = None,
     ) -> int:
         now = time.time()
         with self._db._lock, self._db.connect() as conn:
+            if handoff_target is not None:
+                # Serialize the owner check, receipt lookup and insert across connections.
+                delivery_id = (metadata or {}).get("handoff_id")
+                if not delivery_id or role != "assistant" or (metadata or {}).get("source") != "subagent_handoff":
+                    raise ValueError("Invalid worker handoff.")
+                conn.execute("BEGIN IMMEDIATE")
+                if not conn.execute(
+                    "SELECT 1 FROM sessions WHERE session_id=? AND created_at=? AND workspace=?",
+                    (session_id, *handoff_target),
+                ).fetchone():
+                    raise ValueError("The worker's original conversation or project changed.")
+                prior = conn.execute(
+                    """SELECT id FROM messages WHERE session_id=? AND role='assistant'
+                       AND json_extract(metadata_json, '$.source')='subagent_handoff'
+                       AND json_extract(metadata_json, '$.handoff_id')=? LIMIT 1""",
+                    (session_id, delivery_id),
+                ).fetchone()
+                if prior:
+                    return int(prior["id"])
             cur = conn.execute(
                 "INSERT INTO messages(session_id, role, content, metadata_json, created_at) VALUES (?, ?, ?, ?, ?)",
                 (session_id, role, content, json.dumps(dict(metadata or {}), default=str), now),

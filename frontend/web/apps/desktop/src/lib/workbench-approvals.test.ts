@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { CanonicalDesktopProtocol } from '@/api/canonical-protocol'
 import { $localApprovals, setApprovalModeForProfile, syncApprovalModeForProfile } from '@/store/approval-mode'
 import { $confirmRequest, settleConfirm } from '@/store/confirm'
 import type { GatewayApi } from './workbench-backend'
@@ -15,8 +16,11 @@ function workbench(initial = 'ask_on_write') {
   })
   const chat = new WorkbenchChat(WebSocket, api as GatewayApi, vi.fn(), vi.fn())
   const http = new WorkbenchHttp(api as GatewayApi, chat)
-  const request = async (method: string, params: Record<string, unknown> = {}) =>
-    (await chat.rpc(method, params)) ?? http.rpc(method, params)
+  const protocol = new CanonicalDesktopProtocol()
+  const request = async (method: string, params: Record<string, unknown> = {}) => {
+    const frame = protocol.prepare(method, params)
+    return (await chat.rpc(method, frame)) ?? http.rpc(method, frame)
+  }
   return { api, request }
 }
 

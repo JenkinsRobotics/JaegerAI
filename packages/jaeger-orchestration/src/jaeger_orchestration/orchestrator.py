@@ -494,6 +494,12 @@ class SubagentOrchestrator:
         items.sort(key=lambda a: float(a.get("started_at") or 0.0), reverse=True)
         return items[: max(1, int(limit))]
 
+    def result_ready(self, agent_id: str) -> bool:
+        """The final result can be read without waiting for the handoff callback."""
+        with self._lock:
+            future = self._futures.get(agent_id)
+            return future is not None and future.done()
+
     def await_result(self, agent_id: str, *, timeout: float = 30.0) -> Mapping[str, Any]:
         with self._lock:
             fut = self._futures.get(agent_id)

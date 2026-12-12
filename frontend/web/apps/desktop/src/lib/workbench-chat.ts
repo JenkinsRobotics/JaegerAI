@@ -6,6 +6,7 @@ import { JaegerGatewayChat, type ChatGatewayEvent } from './jaeger-gateway-chat'
 import type { PendingPromptEntry, SessionHandle, SessionSnapshotResult } from './jaeger-gateway-contract.generated'
 import { type Fields, type GatewayApi, stringField, unsupported, WorkbenchRequestError } from './workbench-backend'
 import { guardLeadModel, modelOptions, modelProvider } from './workbench-models'
+import { workerRoster, type RosterScope } from './workbench-roster'
 import { defaultProfile, sessionInfo, sessionRow, sessionSnapshot, toolPreview } from './workbench-sessions'
 
 export class WorkbenchChat {
@@ -198,7 +199,7 @@ export class WorkbenchChat {
     }
   }
 
-  async rpc(method: string, params: Fields, socketProfile?: string | null): Promise<unknown> {
+  async rpc(method: string, params: Fields, socketProfile?: string | null, scope?: RosterScope): Promise<unknown> {
     guardLocalTranscript(method, params)
     const sid = stringField(params.session_id) || ''
     const handle = this.sessions.get(sid)
@@ -211,6 +212,11 @@ export class WorkbenchChat {
         return { ok: true, replay_epoch: String(runtime.authority_epoch), per_session_replay: [], session_authority: true }
       }
       case 'session.list': return { sessions: await this.list(params.include_archived === true) }
+      case 'subagent.roster': {
+        const profile = socketProfile || defaultProfile
+        if (!scope || (params.profile !== undefined && params.profile !== profile)) return { sessions: [] }
+        return workerRoster(this.api, this.sessions, profile, scope)
+      }
       case 'session.create': {
         const profile = stringField(params.profile)?.trim()
         // A fresh specialist tab can omit cwd. Freeze the Gateway's project at

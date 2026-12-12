@@ -230,8 +230,12 @@ def test_worker_reviews_actual_patch_in_separate_checkout(gateway, defective):
                 + report["diff"]
                 + "\nEND PATCH",
             )
-        if step == 4:
-            jobs["checker"] = json.loads(latest(messages, "delegate_task"))
+        assert step == 4
+        jobs["checker"] = json.loads(latest(messages, "delegate_task"))
+        return {"content": "Assigned the repair and independent review."}
+
+    def compare(step, messages):
+        if step == 1:
             return tool(
                 "check",
                 "delegate_status",
@@ -239,7 +243,7 @@ def test_worker_reviews_actual_patch_in_separate_checkout(gateway, defective):
                 wait=True,
                 drain_inbox=False,
             )
-        if step == 5:
+        if step == 2:
             proof["checker"] = json.loads(latest(messages, "delegate_status"))
             return tool(
                 "edit-status",
@@ -248,7 +252,7 @@ def test_worker_reviews_actual_patch_in_separate_checkout(gateway, defective):
                 wait=True,
                 drain_inbox=False,
             )
-        assert step == 6
+        assert step == 3
         proof["editor"] = json.loads(latest(messages, "delegate_status"))
         summary = proof["checker"]["content"]
         conclusion = (
@@ -267,6 +271,16 @@ def test_worker_reviews_actual_patch_in_separate_checkout(gateway, defective):
         _, turn = rt.coordinator.submit(
             sid,
             "Arrange a repair and independent review.",
+            owner_schedule_proposal_allowed=True,
+        )
+        dispatch = turn.result(timeout=35)
+        assert dispatch["verdict"] == "complete", (dispatch, proof)
+        assert dispatch["content"] == "Assigned the repair and independent review."
+        assert len(jobs) == 2, (dispatch, proof)
+        rt.model = provider("lead", compare)
+        _, turn = rt.coordinator.submit(
+            sid,
+            "Compare both reports and give your verdict.",
             owner_schedule_proposal_allowed=True,
         )
         result = turn.result(timeout=35)

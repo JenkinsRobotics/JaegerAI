@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import re
+import sqlite3
 import time
+import uuid
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -105,6 +107,9 @@ def delegate_task(
     parent_id = AGENT_SESSION_ID
     supervised = _TRUSTED_SUPERVISED_SESSION.get()
     origin_session = supervised or MAIN_CHAT_SESSION_ID
+    destination = rt.store.get_session(origin_session) if not wait else None
+    handoff_target = (destination["created_at"], destination["workspace"]) if destination else None
+    handoff_id = uuid.uuid4().hex
     allow_net = not bool(read_only)
     task_title = title or clean_task.splitlines()[0][:140]
     target_workspace = workspace_for_session(rt, supervised, require_bound=True) if supervised else rt.workspace
@@ -202,25 +207,27 @@ def delegate_task(
                 pass
         same_chat = origin is None or origin.matches(rt)
         if not wait and origin_session and same_chat and summary:
-            try:
-                handoff_text = f"**@{clean_role} handoff ({verdict} · {steps} steps — {task_title})**\n\n{summary[:3000]}"
-                rt.store.append_message(
-                    origin_session,
-                    "assistant",
-                    handoff_text,
-                    metadata={
-                        "source": "subagent_handoff",
-                        "status": status,
-                        **evidence,
-                        "agent_id": aid,
-                        "role": clean_role,
-                        "goal_id": goal_id,
-                        "verdict": verdict,
-                        "steps": steps,
-                    },
-                )
-            except Exception:  # noqa: BLE001
-                pass
+            # Like OpenClaw's detached completion, retry delivery only. The orchestrator
+            # has already settled the work and reports a failed callback in Activity.
+            if handoff_target is None:
+                raise RuntimeError("The worker's original chat is unavailable.")
+            handoff_text = f"**@{clean_role} handoff ({verdict} · {steps} steps — {task_title})**\n\n{summary[:3000]}"
+            metadata = {
+                "source": "subagent_handoff", "handoff_id": handoff_id, "status": status, **evidence,
+                "agent_id": aid, "role": clean_role, "goal_id": goal_id, "verdict": verdict, "steps": steps,
+            }
+            for attempt in range(2):
+                if attempt and origin is not None and not origin.matches(rt):
+                    raise RuntimeError("The worker's original project changed.")
+                try:
+                    rt.store.append_message(
+                        origin_session, "assistant", handoff_text, metadata=metadata, handoff_target=handoff_target,
+                    )
+                    break
+                except sqlite3.OperationalError:
+                    if attempt:
+                        raise
+                    time.sleep(0.05)
         done_payload = {
             "agent_id": aid,
             "role": clean_role,
@@ -234,7 +241,7 @@ def delegate_task(
             "ts": time.time(),
         }
         # The orchestration bus already bridges the terminal event to the global bus.
-        if origin_session and same_chat and rt.hub is not None:
+        if origin_session and same_chat and rt.hub is not None and (origin is None or origin.matches(rt)):
             try:
                 rt.hub.publish(origin_session, f"subagent.{status}", done_payload)
             except Exception:  # noqa: BLE001
@@ -300,7 +307,11 @@ def delegate_task(
             "goal_id": goal_id,
             "status": "running",
             **({"worktree": dict(worktree_info)} if worktree_info else {}),
-            "message": f"Background worker {agent_id} spawned. Use message_subagent to steer it or delegate_status to check/receive its updates.",
+            "message": (
+                f"Background worker {agent_id} accepted the assignment. Its report will appear in this chat. "
+                "Finish any independent work, give a brief status and end your turn. "
+                "Do not poll or repeat the assignment. Use message_subagent for corrections."
+            ),
         }
     res = rt.subagents.await_result(agent_id, timeout=max(1.0, min(float(timeout_s), 180.0)))
     return {

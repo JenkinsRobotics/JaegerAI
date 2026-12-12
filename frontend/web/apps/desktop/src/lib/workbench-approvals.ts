@@ -6,12 +6,12 @@ export const gatewayApprovalModes = {
     description: 'Ask before edits and commands unless an existing rule allows them.'
   },
   edits: {
-    id: 'auto_accept_edits', label: 'Allow edits',
-    description: 'Allow file edits automatically. Ask before other commands without a grant.'
+    id: 'auto_accept_edits', label: 'Auto-approve edits',
+    description: 'Allow workspace file edits. Ask before commands without a grant.'
   },
   smart: {
-    id: 'workspace_sandbox', label: 'Workspace',
-    description: 'Allow routine local work under the Gateway’s workspace and sandbox rules.'
+    id: 'workspace_sandbox', label: 'Auto-approve workspace',
+    description: 'Allow routine edits and commands in the workspace sandbox. Ask when needed.'
   },
   off: {
     id: 'full_access', label: 'Full access',

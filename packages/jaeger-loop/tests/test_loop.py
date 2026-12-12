@@ -526,7 +526,7 @@ def test_agent_loop_stops_tool_use_after_successful_targeted_test(tmp_path: Path
         {"content": "Verified and complete."},
         {"content": "", "tool_calls": [{"id": "w", "name": "shell", "arguments": {"command": "find ."}}]},
     ])
-    loop = AgentLoop(model=model, tools=tools, events=bus, session_id="s-verified")
+    loop = AgentLoop(model=model, tools=tools, events=bus, session_id="s-verified", verify_after_edit=True)
 
     out = loop.run_turn("Fix the failing Python test", max_steps=12)
 
@@ -537,6 +537,9 @@ def test_agent_loop_stops_tool_use_after_successful_targeted_test(tmp_path: Path
 
 
 def test_agent_loop_restricts_repeated_untested_edits_to_verification_tools(tmp_path: Path) -> None:
+    (tmp_path / "test_verified.py").write_text(
+        "import unittest\nclass T(unittest.TestCase):\n    def test_ok(self): self.assertTrue(True)\n"
+    )
     tools = ToolRegistry(workspace=tmp_path, policy=PolicyEngine(), sandbox=UnconfinedSandbox())
     tools.register_shell_tool()
     tools.register(ToolSpec(
@@ -550,7 +553,7 @@ def test_agent_loop_restricts_repeated_untested_edits_to_verification_tools(tmp_
         {"content": "", "tool_calls": [{"id": "t", "name": "shell", "arguments": {"command": "python3 -m unittest -q"}}]},
         {"content": "Verified."},
     ])
-    loop = AgentLoop(model=model, tools=tools, session_id="s-restrict")
+    loop = AgentLoop(model=model, tools=tools, session_id="s-restrict", verify_after_edit=True)
 
     out = loop.run_turn("Fix the Python tests", max_steps=12)
 
