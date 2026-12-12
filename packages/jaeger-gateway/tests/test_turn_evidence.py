@@ -71,3 +71,56 @@ def test_exhausted_or_halted_work_never_publishes_success(tmp_path):
             assert "run.failed" in events and "run.completed" not in events
         finally:
             owner.close()
+
+
+def test_value_only_stream_checkpoint_and_replay_agree(tmp_path):
+    from jaeger_gateway.sse_middleware import _SseLoopMiddleware
+    from jaeger_memory import SqliteStateMemory
+    from jaeger_models import CallableModel
+    from jaeger_models.providers import _emit_delta
+    from jaeger_tools import register_builtin_tools
+
+    store = GatewayStore(tmp_path / "state.sqlite3")
+    memory = SqliteStateMemory(tmp_path / "memory")
+    tools = ToolRegistry(workspace=tmp_path)
+    register_builtin_tools(tools, workspace=tmp_path, include_macos=False)
+    hub = SessionEventHub()
+    sid = store.create_session(title="Receipt")["session_id"]
+    (tmp_path / "release.txt").write_text("Tag: QX-347\n")
+    request = "Read release.txt. Respond with only the value after Tag:."
+    calls = []
+
+    def provider(messages, _options):
+        calls.append(messages[-1]["role"])
+        if len(calls) == 1:
+            return {"tool_calls": [{"name": "read_file", "arguments": {"path": "release.txt"}}]}
+        _emit_delta("text", "The value is ")
+        _emit_delta("text", "**QX-347**")
+        return {"content": "The value is **QX-347**", "streamed": True}
+
+    def execute(session_id, prompt, gen, events):
+        loop = AgentLoop(
+            tools=tools, model=CallableModel("fixture/value", provider), memory=memory,
+            session_id=session_id, workspace=tmp_path,
+            middlewares=[_SseLoopMiddleware(session_id, gen, events)],
+        )
+        return loop.run_turn(prompt)
+
+    coordinator = RunCoordinator(store=store, hub=hub, executor=execute)
+    try:
+        rid, future = coordinator.submit(sid, request)
+        result = future.result(timeout=5)
+        assert result["verdict"] == "complete" and result["content"] == "QX-347"
+        assert memory.load_checkpoint(result["checkpoint_id"])["messages"][-1]["content"] == "QX-347"
+        events = hub.replay_after(sid)
+        names = [e["event"] for e in events]
+        assert "text.delta" not in names
+        assert names.index("tool.started") < names.index("tool.completed") < names.index("run.completed")
+        assert events[names.index("run.completed")]["payload"]["content"] == "QX-347"
+        assistant = store.list_messages(sid)[-1]
+        assert assistant["content"] == "QX-347" and "The value is" not in str(assistant)
+        _, replay = coordinator.submit(sid, request, request_id=rid)
+        assert replay.result(timeout=5)["content"] == "QX-347"
+        assert calls == ["user", "tool"]
+    finally:
+        coordinator.close()

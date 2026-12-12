@@ -18,6 +18,9 @@ from jaeger_contracts import ToolResult
 from jaeger_contracts.completion import normalize_completion
 from jaeger_tools.workspace_receipts import check_file
 
+from .field_answer import FieldAnswer
+from .request_scope import after_scope
+
 logger = logging.getLogger(__name__)
 
 # Only direct instructions in the original request. Do not infer work from
@@ -48,6 +51,9 @@ _CONDITIONAL = re.compile(
 # in the request, an attachment, or a discussion of tools is not a request to read it.
 _READ_PATH = r"[\x60'\"]?(?:\./)?([A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,12})[\x60'\"]?"
 _READER = r"(?:the\s+)?[\x60'\"]?read_file[\x60'\"]?(?:\s+tool)?"
+_FIELD_SOURCE = re.compile(
+    r"(?:please\s+)?(?:read|open|inspect)\s+(?:the\s+file\s+)?" + _READ_PATH, re.IGNORECASE,
+)
 _READ = re.compile(
     r"(?:^|[.!;]\s+)(?:then\s+)?(?:please\s+)?(?:"
     r"(?:read|open|inspect)\s+(?:the\s+file\s+)?" + _READ_PATH
@@ -136,6 +142,8 @@ class TaskEvidence:
         self.edits: set[str] = set()
         self._blocked_edits: set[str] = set()
         self.reads: dict[str, str] = {}
+        self.answer: FieldAnswer | None = None
+        self._inferred_read = False
         self.allow_absence = False
         self.runs: list[dict[str, Any]] = []
         self.command = ""
@@ -156,6 +164,14 @@ class TaskEvidence:
                 self.reads[name] = "unconfirmed"
             if len(self.reads) == 4:
                 break
+        instruction = after_scope(request)
+        if source := _READ.match(instruction) or _FIELD_SOURCE.match(instruction):
+            path = source[1] or source[2]
+            if _safe_name(path):
+                self.answer = FieldAnswer.parse(path, instruction[source.end():])
+                if self.answer and path not in self.reads:
+                    self._inferred_read = True
+                    self.reads[path] = "unconfirmed"
         self.allow_absence = len(self.reads) == 1 and bool(_REPORT_ABSENCE.search(request))
         match = _ORDER.search(request)
         if match and self.root:
@@ -168,6 +184,12 @@ class TaskEvidence:
                     self.original_script = _receipt(self.root, script)
         elif _REPAIR.search(request) and (check := _CHECK.search(request)):
             self.command = check[1]
+
+    def drop_answer_constraint(self) -> None:
+        """Steering supersedes an answer shape, never an explicitly named tool obligation."""
+        if self.answer and self._inferred_read and self.reads.get(self.answer.path) in {"unconfirmed", "unavailable"}:
+            self.reads.pop(self.answer.path, None)
+        self.answer = None
 
     def _record_edit_targets(self, request: str) -> None:
         if not self.root or _CONDITIONAL.search(request):
@@ -209,14 +231,22 @@ class TaskEvidence:
             f'To check the requested file, call read_file with {{"path":"{pending[0]}"}}. '
             "File tools already start inside the workspace. Use the actual result before reporting "
             "whether the file exists or what it contains. Respect any denied actions."
+            + (" Reply with the requested value alone, without a label, explanation or Markdown." if self.answer else "")
         )
 
-    def _read_file(self, args: Mapping[str, Any], call_next) -> ToolResult:
+    def _read_path(self, args: Mapping[str, Any]) -> tuple[str, str]:
         raw = str(args.get("path") or args.get("file_path") or args.get("TargetFile") or "").strip()
         path = Path(raw)
         if path.is_absolute() and path.is_relative_to(self.root):
             path = path.relative_to(self.root)
-        name = str(path)
+        return raw, str(path)
+
+    def record_visible_read(self, args: Mapping[str, Any], result: ToolResult, visible: str) -> None:
+        if self.answer and self._read_path(args)[1] == self.answer.path:
+            self.answer.observe(result, visible)
+
+    def _read_file(self, args: Mapping[str, Any], call_next) -> ToolResult:
+        raw, name = self._read_path(args)
         if name not in self.reads:
             return call_next("read_file", args)
         if self.reads[name] == "unavailable":
@@ -329,7 +359,7 @@ class TaskEvidence:
         return result
 
     def repair_hint(self, workspace, can_edit, can_run) -> str | None:
-        if not self.awaiting_run and (hint := self.read_hint()):
+        if not self.answer and not self.awaiting_run and (hint := self.read_hint()):
             return hint
         missing = self.missing(workspace)
         edits = [name for name in missing if name in self.edits]

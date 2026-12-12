@@ -95,13 +95,20 @@ class _TurnState:
 
     def finish(self, content: str, step: int, *, budget=False, checkpoint=False) -> dict[str, Any]:
         loop, ctx = self.loop, self.ctx
-        outcome = self.convergence.evidence.assessment()
+        evidence = self.convergence.evidence
+        outcome = evidence.assessment()
         if not outcome.get("error"):
             issue = ""
             if loop._verify_after_edit and self.convergence.missing_test_result(content):
                 issue = "I changed the code but couldn't confirm a passing test after the last edit."
             elif _unexecuted_action(content):
                 issue = "The model printed a tool request as text. That action did not run."
+            elif evidence.answer and content.strip() and not budget:
+                checked = evidence.answer.checked_answer(content)
+                if checked is None:
+                    issue = "I couldn't confirm a single matching value in the file and the reply."
+                else:
+                    content = checked
             if issue:
                 proof = outcome.setdefault("verification", {"artifacts": [], "runs": [], "issues": []})
                 proof["issues"].append(issue)
@@ -195,7 +202,7 @@ class _TurnState:
     def update_verification(self) -> None:
         proof = self.convergence.evidence
         self.ctx.metadata["_pending_verification"] = bool(
-            proof.assessment().get("error")
+            proof.answer or proof.assessment().get("error")
             or (not proof.command and self.loop._verify_after_edit and self.has_verify_tool
                 and self.convergence.needs_verification)
         )
@@ -245,6 +252,8 @@ class _TurnState:
                 raw_tool_text += "\n" + res.output
             if len(raw_tool_text) > 12_000:
                 raw_tool_text = _bounded_output(loop, t_name, raw_tool_text)
+            if t_name == "read_file" and isinstance(t_args, Mapping):
+                self.convergence.evidence.record_visible_read(t_args, res, raw_tool_text)
             ctx.messages.append({
                 "role": "tool",
                 "name": t_name,
@@ -439,6 +448,9 @@ def execute_turn(
                             "messages": ctx.messages,
                             "usage": dict(state.usage),
                         }
+                    ctx.metadata["steered"] = True
+                    proof.drop_answer_constraint()
+                    state.update_verification()
                     ctx.messages.append({"role": "user", "content": f"[STEER] {m.content}"})
                     m.acknowledge()
 
@@ -484,6 +496,9 @@ def execute_turn(
                         loop._emit("turn.aborted", {"step": step, "reason": message.content})
                         return {"verdict": TurnVerdict.LOOP_HALTED.value, "content": f"Aborted: {message.content}",
                                 "steps": step, "messages": ctx.messages, "usage": dict(state.usage)}
+                    ctx.metadata["steered"] = True
+                    proof.drop_answer_constraint()
+                    state.update_verification()
                     ctx.messages.append({"role": "user", "content": f"[STEER] {message.content}"})
                     if step < total_steps:
                         message.acknowledge()
