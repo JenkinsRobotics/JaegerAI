@@ -59,10 +59,15 @@ class ExactDownload:
         if args.get("cwd") not in (None, "", ".", "./", str(root), f"{root}/"):
             return ""
         command = str(args.get("command") or args.get("cmd") or "")
-        if any(char in command for char in "\n\r`$|;&<"):
+        if any(char in command for char in "\n\r`$|;<"):
             return ""
         try:
-            argv = shlex.split(command)
+            # Keep a quoted & in the literal URL. Shell operators such as
+            # & and && become separate words rejected by the allowlist below.
+            lexer = shlex.shlex(command, posix=True, punctuation_chars="&")
+            lexer.whitespace_split = True
+            lexer.commenters = ""
+            argv = list(lexer)
         except ValueError:
             logger.debug("Cannot verify a malformed download command")
             return ""

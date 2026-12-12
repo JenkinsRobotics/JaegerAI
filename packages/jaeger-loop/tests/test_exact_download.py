@@ -112,8 +112,28 @@ def test_no_inferred_download_when_scope_or_intent_is_unclear(tmp_path, prompt):
     assert TaskEvidence(prompt, tmp_path).names == ()
 
 
+@pytest.mark.parametrize("quote", ["'", '"', ""])
+def test_query_separators_must_be_literal_data(tmp_path, quote):
+    url = URL + "?type=raw&item=3"
+    proof = TaskEvidence(PROMPTS[1].replace(URL, url), tmp_path)
+    report(proof, f"curl -fsS {quote}{url}{quote} -o result.txt", save=b"test\n")
+    if quote:
+        assert proof.assessment()["verification"]["issues"] == []
+    else:
+        assert proof.assessment()["verdict"] == "incomplete"
+
+
+@pytest.mark.parametrize("suffix", [" &", " && true", "&echo ok", " || true"])
+def test_quoted_query_does_not_authorize_shell_operators(tmp_path, suffix):
+    url = URL + "?user=1&item=2"
+    proof = TaskEvidence(PROMPTS[1].replace(URL, url), tmp_path)
+    report(proof, f"curl -fsS '{url}' -o result.txt{suffix}", save=b"test\n")
+    assert proof.assessment()["verdict"] == "incomplete"
+
+
 @pytest.mark.parametrize("direct", [True, False])
-def test_real_shell_transfer_and_trimmed_copy(tmp_path, direct):
+@pytest.mark.parametrize("query", ["", "?type=raw&item=3"])
+def test_real_shell_transfer_and_trimmed_copy(tmp_path, direct, query):
     import shutil
     import sys
     import threading
@@ -129,14 +149,17 @@ def test_real_shell_transfer_and_trimmed_copy(tmp_path, direct):
 
     class Fixture(BaseHTTPRequestHandler):
         def do_GET(self):
+            if self.path != "/sample" + query:
+                self.send_error(404)
+                return
             self.send_response(200)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
 
     with HTTPServer(("127.0.0.1", 0), Fixture) as server:
-        url = f"http://127.0.0.1:{server.server_port}/sample"
-        command = f"curl -fsS {url}" + (" --output result.txt" if direct else "")
+        url = f"http://127.0.0.1:{server.server_port}/sample{query}"
+        command = f"curl -fsS '{url}'" + (" --output result.txt" if direct else "")
         replies = [
             {"tool_calls": [{"name": "shell", "arguments": {"command": command}}]}
         ]
