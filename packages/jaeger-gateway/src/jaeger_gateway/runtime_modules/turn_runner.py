@@ -6,8 +6,10 @@ import os
 import re
 import time
 import uuid
+from collections.abc import Mapping
+from contextlib import suppress
 from dataclasses import replace
-from typing import Any, Mapping
+from typing import Any
 
 from jaeger_checkpoints import TurnDiffTracker
 from jaeger_cognition import (
@@ -26,7 +28,6 @@ from jaeger_loop import (
 )
 from jaeger_loop.toolsets import DomainToolsetRouter
 from jaeger_models import (
-    OllamaModel,
     build_default_model,
     estimate_local_model_gb,
     infer_local_model_backend,
@@ -57,9 +58,13 @@ from ..stream import SessionEventHub
 from ..visuals import INLINE_VISUALS_PROMPT_GUIDE
 from . import _ACTIVE_TURN_CONTEXT
 from .awareness_onboarding_service import awareness_brief
-from .character_catalog_service import CharacterUnavailable, resolve_run_character_and_agent
+from .character_catalog_service import (
+    CharacterUnavailable,
+    resolve_run_character_and_agent,
+)
 from .execution_mode_service import get_effective_session_mode
 from .memory_wiki_service import memory_snapshot_block
+from .target_clarification import ClarifyTarget, missing_target
 from .tool_dispatcher import tools_for_workspace, workspace_for_session
 from .turn_context_builder import (
     authorized_mode_prompt_note,
@@ -69,7 +74,11 @@ from .turn_context_builder import (
     try_slash_command,
     volatile_turn_tail,
 )
-from .turn_model_router import UnconfiguredModel, record_turn_telemetry, resolve_turn_model
+from .turn_model_router import (
+    UnconfiguredModel,
+    record_turn_telemetry,
+    resolve_turn_model,
+)
 from .vision_inference_service import describe_images
 
 try:
@@ -357,10 +366,9 @@ def execute_turn(
     might_use_local = needs_local_slot or hasattr(turn_model, "local_model")
     rt.governor.begin_owner_work(reason=f"session:{session_id}")
     if getattr(rt, "droid", None) is not None:
-        try:
+        # Optional reflex telemetry must never interrupt the owner turn.
+        with suppress(Exception):
             rt.droid.reflex.touch(f"owner_turn:{session_id}")
-        except Exception:  # noqa: BLE001
-            pass
     acquired = False
     turn_tools = None
     try:
@@ -458,6 +466,11 @@ def execute_turn(
         turn_tools = offline_tools(rt, turn_workspace, offline, session_id=session_id) if offline else tools_for_workspace(rt, turn_workspace)
         if not guest:
             effective_prompt, _expanded_mentions = expand_file_mentions(effective_prompt, turn_workspace)
+        needs_target = (
+            share_owner_context and not active_char and not client_controls.system_prompt
+            and not (images or saved_imgs or recent_verbatim_newest or digest_prompt_note)
+            and effective_prompt == prompt and missing_target(prompt)
+        )
         session_mode = get_effective_session_mode(rt, session_id)
         available_tool_names = [
             str(t.get("name") or "")
@@ -499,7 +512,7 @@ def execute_turn(
         # Only load repo AGENTS.md / project instructions on coding/workspace turns (saves ~1,800 chars on personal chat)
         project_context_block = (
             compile_project_context_block(turn_workspace)
-            if not guest and "coding_workspace" in turn_tool_plan.domains
+            if not guest and not needs_target and "coding_workspace" in turn_tool_plan.domains
             else ""
         )
         domain_guidance_block = compose_domain_prompt(
@@ -549,6 +562,7 @@ def execute_turn(
                 ),
                 hook_mw,
                 checkpoint_mw,
+                *([ClarifyTarget()] if needs_target else []),
                 _SseLoopMiddleware(session_id, generation, hub, global_bus=rt.global_bus,
                                    mailbox=rt.coordinator.get_active_mailbox(session_id), model=turn_model),
                 ProviderBoundary(),
@@ -573,6 +587,8 @@ def execute_turn(
                 + ("\n" + PROFILE_DIRECTIVE if share_owner_context else "")
                 + effective_owner_profile_context
                 + digest_prompt_note
+                + ("\nNo target has been specified. Ask one short question about the goal before using tools."
+                   if needs_target else "")
                 + (("\n" + PLAN_MODE_SYSTEM_NOTE) if session_mode == AgentMode.PLAN else "")
                 + (authorized_mode_prompt_note(rt) if share_owner_context else "")
             ),
