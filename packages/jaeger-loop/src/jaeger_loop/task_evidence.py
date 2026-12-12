@@ -18,6 +18,7 @@ from jaeger_contracts import ToolResult
 from jaeger_contracts.completion import normalize_completion
 from jaeger_tools.workspace_receipts import check_file
 
+from .exact_download import ExactDownload
 from .field_answer import FieldAnswer
 from .request_scope import after_scope
 
@@ -142,6 +143,7 @@ class TaskEvidence:
         self.edits: set[str] = set()
         self._blocked_edits: set[str] = set()
         self.reads: dict[str, str] = {}
+        self.download: ExactDownload | None = None
         self.answer: FieldAnswer | None = None
         self._inferred_read = False
         self.allow_absence = False
@@ -157,6 +159,14 @@ class TaskEvidence:
             r"(?:how|why|explain|describe|show me|do not|don't)\b", request, re.IGNORECASE,
         ):
             return
+        instruction = after_scope(request)
+        if (
+            len(self.before) < 4 and not _CONDITIONAL.search(request)
+            and (download := ExactDownload.parse(instruction)) and _safe_name(download.path)
+        ):
+            self.download = download
+            self.before[download.path] = _receipt(self.root, download.path)
+            self.names = tuple(self.before)
         self._record_edit_targets(request)
         for read in _READ.finditer(request):
             name = read[1] or read[2]
@@ -164,7 +174,6 @@ class TaskEvidence:
                 self.reads[name] = "unconfirmed"
             if len(self.reads) == 4:
                 break
-        instruction = after_scope(request)
         if source := _READ.match(instruction) or _FIELD_SOURCE.match(instruction):
             path = source[1] or source[2]
             if _safe_name(path):
@@ -213,6 +222,8 @@ class TaskEvidence:
         self.names = tuple(self.before)
 
     def path_hint(self) -> str:
+        if self.download:
+            return self.download.hint()
         if not self.edits:
             return "File tools already start inside the project. Use these exact output paths: " + ", ".join(self.names)
         return (
@@ -272,7 +283,11 @@ class TaskEvidence:
         if workspace:
             for name in self.names:
                 receipt = _receipt(Path(workspace), name, json=name.lower().endswith(".json"))
-                if name in self._blocked_edits or receipt is None or receipt["sha256"] == (self.before.get(name) or {}).get("sha256"):
+                if (
+                    name in self._blocked_edits or receipt is None
+                    or receipt["sha256"] == (self.before.get(name) or {}).get("sha256")
+                    or (self.download and self.download.path == name and not self.download.matches(receipt))
+                ):
                     missing.append(name)
                 else:
                     files.append(receipt)
@@ -339,14 +354,24 @@ class TaskEvidence:
             error = self._output_error(arguments)
             if error:
                 return ToolResult(tool_name, False, error=error)
-        if not self.command:
+        if not self.command and not self.download:
             return call_next(tool_name, arguments)
-        direct_run = self._matches(tool_name, arguments)
+        direct_run = self.command and self._matches(tool_name, arguments)
         reading = tool_name in {"read_file", "read_many_files", "search_files", "glob", "repo_map", "ask_user"}
         if self.awaiting_run and not (direct_run or reading):
             self.rejected += 1
             return ToolResult(tool_name, False, error=self._run_hint())
+        mode = ""
+        if tool_name == "shell" and self.download:
+            mode = self.download.capture_mode(arguments, self.root)
+            if mode == "file" and _linked(self.root, self.download.path):
+                return ToolResult("shell", False, error="The download destination contains a symbolic link.")
+        prior = _receipt(self.root, self.download.path) if mode == "file" else None
         result = call_next(tool_name, arguments)
+        if mode:
+            receipt = _receipt(self.root, self.download.path) if mode == "file" else None
+            if mode != "file" or receipt != prior:
+                self.download.observe(mode, result, receipt)
         if direct_run:
             code = (result.metadata or {}).get("returncode")
             if type(code) is not int:
@@ -354,7 +379,7 @@ class TaskEvidence:
             else:
                 self.runs.append({"command": self.command, "exit_code": code})
                 self.needs_rerun = code != 0 or not result.ok
-        elif result.ok and not reading:
+        elif self.command and result.ok and not reading:
             self.needs_rerun = True
         return result
 
@@ -373,6 +398,10 @@ class TaskEvidence:
             )
         if self.command and can_run and (not self.runs or self.needs_rerun):
             return self._run_hint()
+        if self.download and self.download.path in missing:
+            if not can_run or _linked(self.root, self.download.path):
+                return None
+            return "The saved bytes are unverified. " + self.download.hint()
         if missing and can_edit:
             return (
                 f"Requested output missing, invalid or unchanged: {', '.join(missing)}. "
@@ -395,6 +424,9 @@ class TaskEvidence:
                 issues.append(f"No confirmed read_file result for {name} ({status})")
         if edits := [name for name in missing if name in self.edits]:
             issues.append(f"The requested change to {', '.join(edits)} remains unverified")
+        if self.download and self.download.path in missing:
+            issues.append(f"could not confirm an exact byte match for {self.download.path}")
+            missing.remove(self.download.path)
         if outputs := [name for name in missing if name not in self.edits]:
             issues.append(f"missing, invalid or unchanged output ({', '.join(outputs)})")
         if self.requires_failure and self.runs and self.runs[0]["exit_code"] == 0:
