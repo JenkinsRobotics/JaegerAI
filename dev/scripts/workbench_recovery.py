@@ -17,7 +17,12 @@ def activate(page, dialog, name, *, key="Enter", backwards=False):
     target = dialog.get_by_role("button", name=name, exact=True)
     expect(target).to_be_visible(timeout=15000)
     expect(target).to_be_enabled()
-    for _ in range(24):
+    # Sleep briefly disables the focused button and may move the Tab start
+    # past it. A Custom panel has more controls than the default setup dialog.
+    controls = dialog.locator(
+        "button,input,select,textarea,a[href],summary,[tabindex],[contenteditable=true]"
+    )
+    for _ in range(min(128, controls.count() + 3)):
         if target.evaluate("button => button === document.activeElement"):
             expect(target).to_be_in_viewport()
             page.keyboard.press(key)
@@ -84,10 +89,22 @@ def recovery_check(page, env, provider, model, prompt):
     editor = page.get_by_role("textbox", name="Message Jaeger")
     editor.fill(draft)
     expect(editor).to_have_text(draft)
+    send = page.get_by_role("button", name="Send", exact=True)
+    expect(send).to_be_enabled()
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)[:180]))
-    yield
 
+    def verify_disconnected():
+        expect(send).to_be_disabled(timeout=15000)
+        editor.press("Enter")
+        expect(editor).to_have_text(draft)
+        print("Offline Enter preserved the draft while Send was disabled.")
+
+    yield verify_disconnected
+
+    # The editor can accept typing before the chat is ready to submit.
+    expect(send).to_be_visible(timeout=20000)
+    expect(send).to_be_enabled(timeout=20000)
     editor.click(trial=True, timeout=20000)
     expect(editor).to_have_text(draft)
     expect(page.get_by_text(provider.nonce, exact=True)).to_be_visible()

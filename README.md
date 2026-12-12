@@ -29,7 +29,7 @@ A fresh desktop profile starts with **Jaeger** as its only agent. Add specialist
 
 1. Start Ollama with an installed chat model, such as `qwen3.5:9b` if available on your machine, or start an oMLX server with a chat model. Installing Jaeger alone does not supply model weights.
 2. In **Choose a chat model**, select your model and click **Verify and use model**. This sends a short test prompt. If your local model is missing, start the provider and select **Refresh**.
-3. Choose **Default** or **Custom** settings. Select **Wake Up Jaeger** to start his lifetime and open your first chat. You can close setup and return to this step without repeating the model check. After the first wake, **Sleep** pauses personal activity while the lifetime clock keeps counting.
+3. Review **Permissions** and choose **Default** or **Custom** settings. Select **Wake Up Jaeger** to start his lifetime and open your first chat. You can close setup and return to this step without repeating the model check. After the first wake, **Sleep** pauses personal activity while the lifetime clock keeps counting.
 4. Send a message, reload the page and reopen the conversation. Check that your message and the answer survived. For a separate single-turn CLI check, run `./jaeger ask "Reply with OK."`.
 
 The [provider registry](packages/jaeger-models/src/jaeger_models/provider_config.py) also includes Ollama Cloud, OpenAI, Anthropic, OpenRouter and Google Gemini. These require provider configuration and access to the chosen model. Cloud prompts leave your machine and may incur charges. Check the endpoint and routing settings before using private material. Availability, tool calling and context limits depend on the model and provider.

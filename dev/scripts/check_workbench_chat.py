@@ -212,6 +212,15 @@ def add_test_team(page, port):
     page.reload(wait_until="domcontentloaded")
 
 
+def capture_setup(page, button, path):
+    # The CONNECTING overlay ignores pointer hits during its exit animation.
+    page.locator('[data-glass-opaque][class*="--z-connecting"]').wait_for(
+        state="detached", timeout=15000
+    )
+    button.click(trial=True, timeout=15000)
+    page.screenshot(path=str(path))
+
+
 def finish_first_setup(page, port, calls, evidence, *, keyboard=False, timeout=15000):
     """Resume after model verification. First chat must wait for a durable Wake."""
     from playwright.sync_api import expect
@@ -230,14 +239,35 @@ def finish_first_setup(page, port, calls, evidence, *, keyboard=False, timeout=1
         page.evaluate("name => window.dispatchEvent(new CustomEvent(name, {cancelable: true}))", action)
         expect(page.locator("dialog.ja-awake[open]")).to_have_count(0)
         expect(ready).to_be_visible()
+    permissions = ready.get_by_role("combobox", name="Permissions", exact=True)
+    expect(permissions).to_be_enabled(timeout=15000)
+    if keyboard:
+        # The test Gateway has its own disposable state. Exercise both the
+        # permission confirmation and the persisted value before first Wake.
+        initial = permissions.input_value()
+        choice, expected = ("manual", "ask_on_write") if initial != "manual" else ("edits", "auto_accept_edits")
+        permissions.select_option(choice)
+        page.get_by_role("button", name="Apply permissions", exact=True).click(timeout=10000)
+        expect(permissions).to_have_value(choice)
+        if json.loads(smoke.get(port, "/v1/execution-mode"))["autonomy_mode"] != expected:
+            raise RuntimeError("Setup permission change did not reach the Gateway")
     before = json.loads(smoke.get(port, "/v1/awake"))
     if before["first_wake"] is not None or before["state"] != "asleep" or calls() != start + 1:
         raise RuntimeError("Model setup must verify once without starting the lifetime")
     page.reload(wait_until="domcontentloaded")
     expect(ready).to_be_visible(timeout=25000)
     expect(choose).to_have_count(0)
+    if keyboard:
+        expect(permissions).to_have_value(choice)
+        permissions.select_option(initial)
+        confirm = "Enable full access" if initial == "off" else "Apply permissions"
+        page.get_by_role("button", name=confirm, exact=True).click(timeout=10000)
+        expect(permissions).to_have_value(initial)
     if evidence:
-        page.screenshot(path=str(evidence / "ready-to-wake.png"))
+        capture_setup(
+            page, ready.get_by_role("button", name="Wake Up Jaeger", exact=True),
+            evidence / "ready-to-wake.png",
+        )
     resumed = json.loads(smoke.get(port, "/v1/awake"))
     if resumed["first_wake"] is not None or calls() != start + 1:
         raise RuntimeError("Resuming setup woke Jaeger or repeated model verification")
@@ -307,7 +337,10 @@ def exercise(page, port, provider, evidence, *, usage_home: Path | None = None):
     )
     verify_solo(page, port)
     if evidence:
-        page.screenshot(path=str(evidence / "first-setup.png"))
+        capture_setup(
+            page, dialog.get_by_role("button", name="Verify and use model", exact=True),
+            evidence / "first-setup.png",
+        )
     awake = finish_first_setup(
         page, port, lambda: len(provider.requests), evidence, keyboard=True
     )
@@ -446,8 +479,9 @@ def main():
                 )
                 if not args.workers:
                     before_restart = json.loads(smoke.get(port, "/v1/awake"))
-                    with recovery_check(page, env, model, MODEL, prompt):
+                    with recovery_check(page, env, model, MODEL, prompt) as verify_disconnected:
                         stop_gateway(gateway)
+                        verify_disconnected()
                         gateway = subprocess.Popen(
                             ["./jaeger", "start"], cwd=args.root, env=env
                         )
