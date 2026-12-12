@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 from pathlib import Path
 import plistlib
@@ -16,6 +17,55 @@ from .stack import stack_up
 from .webui import installed_webui
 
 ROOT = Path(__file__).resolve().parents[1]
+_LSREGISTER = Path(
+    "/System/Library/Frameworks/CoreServices.framework/Frameworks/"
+    "LaunchServices.framework/Support/lsregister"
+)
+_LOG = logging.getLogger(__name__)
+
+
+def _cached_binary_running(executable: Path) -> bool:
+    if sys.platform != "darwin" or not shutil.which("pgrep"):
+        return False
+    try:
+        proc = subprocess.run(
+            ["pgrep", "-f", str(executable)],
+            capture_output=True,
+            text=True,
+            timeout=2.0,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        _LOG.debug("Could not check running cached macOS app %s: %s", executable, exc)
+        return False
+    return getattr(proc, "returncode", 1) == 0
+
+
+def _prune_stale_cached_apps(cache: Path, keep_revision: str) -> None:
+    """Unregister and remove superseded cached JaegerAI.app bundles sharing the bundle ID."""
+    if not cache.is_dir():
+        return
+    for sibling in sorted(cache.iterdir()):
+        if sibling.name == keep_revision or sibling.name.startswith(".") or not sibling.is_dir():
+            continue
+        stale_app = sibling / "JaegerAI.app"
+        if not stale_app.is_dir():
+            continue
+        executable = stale_app / "Contents" / "MacOS" / "JaegerAI"
+        if _cached_binary_running(executable):
+            continue
+        if sys.platform == "darwin" and _LSREGISTER.is_file():
+            try:
+                subprocess.run(
+                    [str(_LSREGISTER), "-u", str(stale_app)],
+                    capture_output=True,
+                    text=True,
+                    timeout=5.0,
+                    check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                _LOG.debug("LaunchServices unregister skipped for %s: %s", stale_app, exc)
+        shutil.rmtree(sibling, ignore_errors=True)
 
 
 def build_app(gateway_url: str, cache: Path) -> Path:
@@ -35,6 +85,7 @@ def build_app(gateway_url: str, cache: Path) -> Path:
     destination = cache / revision
     app = destination / "JaegerAI.app"
     if (app / "Contents" / "MacOS" / "JaegerAI").is_file():
+        _prune_stale_cached_apps(cache, revision)
         return app
 
     cache.mkdir(parents=True, exist_ok=True)
@@ -43,14 +94,15 @@ def build_app(gateway_url: str, cache: Path) -> Path:
         executable = staged / "Contents" / "MacOS" / "JaegerAI"
         executable.parent.mkdir(parents=True)
         (staged / "Contents" / "Info.plist").write_bytes(info)
-        subprocess.run(["xcrun", "swiftc", "-O", *map(str, sources), "-o", str(executable)], check=True)
-        subprocess.run(["codesign", "--sign", "-", str(staged)], check=True)
+        subprocess.run(["xcrun", "swiftc", "-O", *map(str, sources), "-o", str(executable)], check=True, timeout=180.0)
+        subprocess.run(["codesign", "--sign", "-", str(staged)], check=True, timeout=60.0)
         destination.mkdir(exist_ok=True)
         try:
             staged.rename(app)
         except OSError:
             if not (app / "Contents" / "MacOS" / "JaegerAI").is_file():
                 raise
+    _prune_stale_cached_apps(cache, revision)
     return app
 
 

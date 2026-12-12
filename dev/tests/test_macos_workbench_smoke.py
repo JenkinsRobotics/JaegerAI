@@ -25,13 +25,17 @@ def test_bundle_version_tracks_package_and_invalidates_cached_build(
 
     monkeypatch.setattr(macos_app.subprocess, "run", build)
     url = "http://127.0.0.1:52777"
+    apps = []
     for version in ("0.0.8", "0.0.9"):
         monkeypatch.setattr(jaeger_ai, "__version__", version)
         app = macos_app.build_app(url, tmp_path)
         info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
         assert info["CFBundleShortVersionString"] == version
         assert app == macos_app.build_app(url, tmp_path)
+        apps.append(app)
     assert len(compiled) == 2
+    assert list(tmp_path.glob("*/JaegerAI.app")) == [apps[-1]]
+    assert not apps[0].exists()
 
 
 def test_preflight_rejects_mislabeled_bundle(tmp_path, monkeypatch):
