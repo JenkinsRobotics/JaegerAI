@@ -72,7 +72,7 @@ export function WorkbenchModelGuide({ request, finish, suspend }: Props) {
 
   return (
     <Dialog open onOpenChange={open => { if (!open && !busy && initiated) suspend() }}>
-      <DialogContent showCloseButton={false} bodyClassName="grid gap-4 p-6">
+      <DialogContent data-workbench-setup="" showCloseButton={false} bodyClassName="grid gap-4 p-6">
         <DialogTitle>{ready ? initiated ? 'Model connected' : 'Ready to wake Jaeger' : 'Choose a chat model'}</DialogTitle>
         <DialogDescription>
           {ready ? initiated ? model + ' is now the default for new chats.'

@@ -43,6 +43,10 @@ extension JaegerApp {
             guard window.isVisible else { return false }
             return await js("document.body.innerText.includes('Ready to wake Jaeger') && !!(\(wakeButton))")
         }
+        try perform(menu, "Awake Settings and Journal…")
+        try perform(views, "Activity Dashboard…")
+        guard await js("!document.querySelector('dialog.ja-awake[open]') && !!(\(wakeButton))")
+        else { throw failure("Menu bypassed first wake setup") }
         try mark("setup-visible")
         try await waitFor("Gateway confirmation before first Wake") {
             FileManager.default.fileExists(atPath: "setup-confirmed")

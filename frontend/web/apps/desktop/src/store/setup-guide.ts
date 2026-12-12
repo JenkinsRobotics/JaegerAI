@@ -2,6 +2,8 @@ import type { OnboardingRunStateResult } from '@jaeger/shared'
 import { atom, computed } from 'nanostores'
 
 import { isMissingRpcMethod, isOutOfSyncRpcParams } from '@/lib/gateway-rpc'
+import { withTimeout } from '@/lib/with-timeout'
+import { usesLocalWorkbench } from '@/lib/workbench-backend'
 import type { GatewayRequester } from '@/lib/yolo-session'
 
 import { activeGateway, requestGatewayForAgent } from './gateway'
@@ -33,6 +35,7 @@ export const $guideSuspended = atom(false)
 export const $guideRecovery = atom<{
   message: string
   upgradeRequired: boolean
+  blocking?: boolean
   scope: OnboardingScope
   retry: () => Promise<unknown>
 } | null>(null)
@@ -235,12 +238,15 @@ export async function finishOnboarding(outcome: 'done' | 'skipped'): Promise<boo
   }
 
   const current = ++generation
-  await request('onboarding.set_run', { run: false, mark_profile_offered: true })
+  const result = await request<OnboardingRunStateResult>('onboarding.set_run', { run: false, mark_profile_offered: true })
 
   if (current !== generation || !$setupGuideOnboarding.get()) {
     return false
   }
 
+  if (usesLocalWorkbench($guideScope.get()?.connectionId) && result?.run !== false) {
+    throw new Error('The Gateway could not confirm setup. Check the model and retry.')
+  }
   settleGuide(outcome)
 
   return true
@@ -287,13 +293,14 @@ async function readAndStart(request: OnboardingRequest, scope = captureOnboardin
   resetOnboardingDecided()
   const current = ++generation
   const pinned = pinRequest(request, scope)
+  const local = usesLocalWorkbench(scope.connectionId)
   let released = false
   let timer: ReturnType<typeof setTimeout> | undefined
 
   const unlisten = $gatewayReadyAt.subscribe(at => {
     clearTimeout(timer)
 
-    if (at !== null) {
+    if (!local && at !== null) {
       timer = setTimeout(
         () =>
           $decideExit.set(() => {
@@ -307,12 +314,15 @@ async function readAndStart(request: OnboardingRequest, scope = captureOnboardin
   })
 
   try {
-    const state = await pinned<OnboardingRunStateResult>(
+    const read = pinned<OnboardingRunStateResult>(
       'onboarding.state',
       window.jaegerDesktop?.assumeFreshInstall ? { assume_fresh: true } : {},
       0
     )
 
+    // The local catalog and lifetime must both be known before exposing chat.
+    // Bound only the read. A late response must not overwrite a successful retry.
+    const state = local ? await withTimeout(read, ONBOARDING_DECIDE_OFFER_MS, 'Setup check timed out') : await read
     if (released || current !== generation || !$setupGuideOnboarding.get()) {
       return
     }
@@ -342,7 +352,16 @@ async function readAndStart(request: OnboardingRequest, scope = captureOnboardin
   } catch (error) {
     const live = () => !released && current === generation && $setupGuideOnboarding.get()
 
-    if (live()) {
+    if (local && live()) {
+      $guideOfferDismissed.set(false)
+      $guideRecovery.set({
+        blocking: true,
+        message: 'Could not check setup',
+        upgradeRequired: false,
+        scope,
+        retry: () => readAndStart(request, scope)
+      })
+    } else if (live()) {
       await handleReadFailure(error, request, scope, live)
     }
   } finally {

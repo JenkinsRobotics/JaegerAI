@@ -91,7 +91,7 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
 
     private func showPanel(_ event: String, action: String = "", sessionID: String = "") {
         showWindow()
-        guard let view = webView else { return }
+        guard !companion.needsSetup, let view = webView else { return }
         let arguments = ["eventName": event, "action": action, "sessionId": sessionID]
         Task { @MainActor in
             // On a cold open the workbench may still be mounting. Only retry

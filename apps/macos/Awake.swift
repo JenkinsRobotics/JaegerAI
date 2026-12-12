@@ -152,6 +152,7 @@ final class CompanionMenu: NSObject, NSMenuDelegate {
     private let work = NSMenuItem()
     private let wake = NSMenuItem()
     var onSetup: (() -> Void)?
+    var needsSetup: Bool { latest != nil && latest?.first_wake == nil }
 
     init(gateway: URL, navigate: @escaping (String?) -> Void) {
         endpoint = gateway.appendingPathComponent("v1/awake")
@@ -212,7 +213,7 @@ final class CompanionMenu: NSObject, NSMenuDelegate {
     }
 
     @objc private func changeState() {
-        if latest?.first_wake == nil { onSetup?(); return }
+        if needsSetup { onSetup?(); return }
         send(nil)
     }
 
@@ -306,7 +307,7 @@ final class CompanionMenu: NSObject, NSMenuDelegate {
     private func render(_ state: CompanionSnapshot?) {
         latest = state
         let awake = state?.state == "awake"
-        status.title = state.map { "JaegerAI · " + $0.state.capitalized } ?? "Gateway disconnected"
+        status.title = state.map { "JaegerAI · " + ($0.first_wake == nil ? "Setup" : $0.state.capitalized) } ?? "Gateway disconnected"
         actions.render(state?.assignments)
         model.title = state?.model.map { "Selected · " + String($0.prefix(54)) } ?? "No model selected"
         model.isHidden = state == nil

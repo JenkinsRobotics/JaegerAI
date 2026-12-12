@@ -54,6 +54,7 @@ function Controls({ activity, setActivity }: { activity: boolean; setActivity: (
   const change = useAwakeChange()
   if (isError) return <p role="alert">Gateway unavailable. <button onClick={() => void refetch()} type="button">Retry</button></p>
   if (!data) return <p>Checking Gateway…</p>
+  if (data.first_wake == null) return <p>Finish setup to wake Jaeger and start his lifetime.</p>
   const active = data.state === 'awake'
   const seconds = Math.floor(data.lifetime_s)
   const elapsed = seconds < 60 ? 'First minute' : seconds < 3600 ? Math.floor(seconds / 60) + ' min' :
@@ -64,8 +65,8 @@ function Controls({ activity, setActivity }: { activity: boolean; setActivity: (
     <>
       <div className="ja-sands ja-awake-hero">
         <div>
-          <strong>{data.first_wake === null ? 'First wake' : active ? 'Awake' : 'Asleep'}</strong>
-          <p>{data.first_wake === null ? 'Your clock starts when you choose.' : elapsed + ' since first wake'}</p>
+          <strong>{active ? 'Awake' : 'Asleep'}</strong>
+          <p>{elapsed + ' since first wake'}</p>
           <p>{data.pause_reason ? reason[data.pause_reason as keyof typeof reason] : data.model || 'No model selected'}</p>
         </div>
       </div>
@@ -94,6 +95,7 @@ export function AwakeDialog() {
   useEffect(() => {
     function show(event: Event) {
       event.preventDefault()
+      if (document.querySelector('[data-workbench-setup]')) return
       void queryClient.invalidateQueries({ queryKey: ['jaeger', 'awake'] })
       setActivity(event.type === activityEvent)
       setOpen(true)

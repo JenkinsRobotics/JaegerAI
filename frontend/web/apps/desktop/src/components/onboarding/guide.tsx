@@ -35,7 +35,7 @@ import type { FreeTierStatus } from '@/types/hermes'
 import { setupFailureCopy } from './free-tier-setup-notice'
 import { GatewayAutostartCheckbox, useGatewayAutostartOffer } from './gateway-autostart-offer'
 
-/** A standing offer, not a modal: settings must stay usable during recovery or handoff. */
+/** Local first use requires confirmation. Other recoveries leave settings accessible. */
 export function SetupGuideOffer() {
   const { t } = useI18n()
   const recovery = useStore($guideRecovery)
@@ -56,6 +56,18 @@ export function SetupGuideOffer() {
     } finally {
       setBusy(false)
     }
+  }
+
+  if (recovery?.blocking) {
+    return (
+      <Dialog open>
+        <DialogContent data-workbench-setup="" showCloseButton={false} bodyClassName="grid gap-4 p-6">
+          <DialogTitle>Could not check setup</DialogTitle>
+          <DialogDescription>Check the local Gateway connection, then retry to open Jaeger.</DialogDescription>
+          <Button disabled={busy} onClick={retry} type="button">{busy ? 'Checking…' : 'Retry'}</Button>
+        </DialogContent>
+      </Dialog>
+    )
   }
 
   if (dismissed) {

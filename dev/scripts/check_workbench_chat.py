@@ -226,6 +226,10 @@ def finish_first_setup(page, port, calls, evidence, *, keyboard=False, timeout=1
     else:
         choose.get_by_role("button", name="Verify and use model").click()
     expect(ready).to_be_visible(timeout=timeout)
+    for action in ("jaeger:awake", "jaeger:activity"):
+        page.evaluate("name => window.dispatchEvent(new CustomEvent(name, {cancelable: true}))", action)
+        expect(page.locator("dialog.ja-awake[open]")).to_have_count(0)
+        expect(ready).to_be_visible()
     before = json.loads(smoke.get(port, "/v1/awake"))
     if before["first_wake"] is not None or before["state"] != "asleep" or calls() != start + 1:
         raise RuntimeError("Model setup must verify once without starting the lifetime")
