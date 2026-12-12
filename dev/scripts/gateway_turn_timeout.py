@@ -19,6 +19,16 @@ async def _rpc(ws, method, params):
             return frame.get("result") or {}
 
 
+def _belongs_to_request(message, rid):
+    if message.get("role") != "user":
+        return False
+    if message.get("request_id") is not None:
+        return message["request_id"] == rid
+    # Applied corrections are user rows without a request ID of their own.
+    metadata = message.get("metadata") or {}
+    return metadata.get("steered") is True and metadata.get("parent_request_id") == rid
+
+
 async def _stop_active(client, base, sid, rid):
     # Never POST /cancel: it targets whichever turn is active when it arrives.
     async with client.ws_connect(base + "/v1/rpc/ws") as ws:
@@ -40,8 +50,7 @@ async def _stop_active(client, base, sid, rid):
             or type(gen) is not int
             or gen < 1
             or not messages
-            or messages[-1].get("role") != "user"
-            or messages[-1].get("request_id") != rid
+            or not _belongs_to_request(messages[-1], rid)
         ):
             return False
         # Check the active ID *after* sampling the generation. The coordinator
@@ -87,12 +96,24 @@ async def _stop(base, sid, rid, headers):
         current = await status()
         if current == "queued":
             async with client.delete(
-                f"{path}/queue/{rid}", allow_redirects=False
+                f"{path}/queue/{rid}", allow_redirects=False, raise_for_status=False
             ) as response:
-                reply = await response.json()
-            if reply.get("cancelled") != rid or reply.get("ok") is not True:
-                return False
-        elif current != "running" or not await _stop_active(client, base, sid, rid):
+                popped = response.status == 404
+                if not popped:
+                    response.raise_for_status()
+                    reply = await response.json()
+                    if reply.get("cancelled") != rid or reply.get("ok") is not True:
+                        return False
+            if popped:
+                # A worker can claim the item before DELETE and persist "running"
+                # afterwards. Recheck this request under the original grace period.
+                while (current := await status()) == "queued":
+                    await asyncio.sleep(0.05)
+                if current != "running":
+                    return current in ("interrupted", "cancelled")
+        elif current != "running":
+            return False
+        if current == "running" and not await _stop_active(client, base, sid, rid):
             return False
 
         # prompt.stop acknowledges a mailbox signal, not a settled request.

@@ -74,11 +74,68 @@ def test_only_the_managed_server_fixture_needs_loopback():
     }
 
 
+@pytest.mark.asyncio
+async def test_cleanup_recognizes_applied_steer_on_gateway_wire(tmp_path):
+    """Use the actual resume serializer, request store, queue, and Stop endpoint."""
+    import asyncio
+    import threading
+
+    from aiohttp.test_utils import TestServer
+    from jaeger_gateway import (
+        GatewayStore,
+        RunCoordinator,
+        SessionEventHub,
+        create_gateway_app,
+    )
+
+    store = GatewayStore(tmp_path / "gateway.sqlite3")
+    hub = SessionEventHub()
+    ready = threading.Event()
+
+    def execute(sid, _prompt, generation, _hub):
+        mailbox = coordinator.get_active_mailbox(sid)
+        assert coordinator.steer(
+            sid, "narrow the task", existing_only=True, expected_generation=generation
+        )["steered"]
+        (correction,) = mailbox.drain()
+        correction.acknowledge()
+        ready.set()
+        mailbox.abort_event.wait(4)
+        return {"ok": True, "content": "late response"}
+
+    sid = store.create_session(title="Cleanup")["session_id"]
+    coordinator = RunCoordinator(store=store, hub=hub, executor=execute)
+    try:
+        app = create_gateway_app(store=store, coordinator=coordinator, hub=hub)
+        async with TestServer(app) as server:
+            rid, _ = coordinator.submit(sid, "inspect")
+            assert await asyncio.to_thread(ready.wait, 2)
+            assert await asyncio.to_thread(
+                gateway.stop_timed_out,
+                str(server.make_url("/")).rstrip("/"),
+                sid,
+                rid,
+                {},
+                2,
+            )
+            assert store.get_request(rid)["status"] == "interrupted"
+    finally:
+        coordinator.cancel_active(sid)
+        coordinator.close()
+
+
 @pytest.mark.parametrize(
     "mode",
     [
         "stalled",
         "queued",
+        "promoted",
+        "promoted_switched",
+        "promotion_stalled",
+        "dequeue_forbidden",
+        "other_steer",
+        "unmarked_parent",
+        "conflicting_parent",
         "switched",
         "stale",
         "denied",
@@ -98,7 +155,9 @@ def test_elapsed_deadline_fences_only_this_request(tmp_path, mode, monkeypatch):
 
     from aiohttp import web
 
-    state = {"calls": [], "status": "queued" if mode == "queued" else "running"}
+    promotion = mode in {"promoted", "promoted_switched", "promotion_stalled"}
+    queued = promotion or mode in {"queued", "dequeue_forbidden"}
+    state = {"calls": [], "status": "queued" if queued else "running"}
     base = "/v1/sessions/sid"
 
     async def trickle(request, body):
@@ -160,6 +219,11 @@ def test_elapsed_deadline_fences_only_this_request(tmp_path, mode, monkeypatch):
         assert request.match_info["rid"] == state["rid"]
         if mode == "late":
             state["status"] = "completed"
+        if "reads_after_pop" in state:
+            # The coordinator pops from memory before it persists "running".
+            state["reads_after_pop"] += 1
+            if state["reads_after_pop"] == 2 and mode != "promotion_stalled":
+                state["status"] = "running"
         return web.json_response(
             {
                 "ok": True,
@@ -177,7 +241,7 @@ def test_elapsed_deadline_fences_only_this_request(tmp_path, mode, monkeypatch):
                 "session_id": "sid",
                 "active": True,
                 "active_request_id": "another"
-                if mode in {"queued", "switched"}
+                if mode in {"queued", "switched", "promoted_switched"}
                 else state["rid"],
                 "queue": [{"request_id": state["rid"]}] if mode == "queued" else [],
             }
@@ -185,6 +249,12 @@ def test_elapsed_deadline_fences_only_this_request(tmp_path, mode, monkeypatch):
 
     async def dequeue(request):
         state["calls"].append(("dequeue", request.match_info["rid"]))
+        if promotion:
+            state["reads_after_pop"] = 0
+            raise web.HTTPNotFound()
+        if mode == "dequeue_forbidden":
+            state["status"] = "running"
+            raise web.HTTPForbidden()
         state["status"] = "cancelled"
         return web.json_response({"ok": True, "cancelled": state["rid"]})
 
@@ -214,9 +284,24 @@ def test_elapsed_deadline_fences_only_this_request(tmp_path, mode, monkeypatch):
                         }
                     ],
                 }
+                if mode in {"other_steer", "unmarked_parent", "conflicting_parent"}:
+                    result["messages"] = [
+                        {
+                            "role": "user",
+                            "request_id": "other"
+                            if mode == "conflicting_parent"
+                            else None,
+                            "metadata": {
+                                "steered": mode != "unmarked_parent",
+                                "parent_request_id": "other"
+                                if mode == "other_steer"
+                                else state["rid"],
+                            },
+                        }
+                    ]
             else:
                 state["calls"].append((msg["method"], args["execution_generation"]))
-                if mode in {"stalled", "admission_slow", "approval_slow"}:
+                if mode in {"stalled", "admission_slow", "approval_slow", "promoted"}:
                     state["status"] = "interrupted"
                 result = {
                     "ok": mode != "stale",
@@ -289,6 +374,10 @@ def test_elapsed_deadline_fences_only_this_request(tmp_path, mode, monkeypatch):
     result = asyncio.run(scenario())
     expected = {
         "queued": [("dequeue", state["rid"])],
+        "promoted": [("dequeue", state["rid"]), ("prompt.stop", 3)],
+        "promoted_switched": [("dequeue", state["rid"])],
+        "promotion_stalled": [("dequeue", state["rid"])],
+        "dequeue_forbidden": [("dequeue", state["rid"])],
         "approval_slow": [("approve", "own"), ("prompt.stop", 3)],
         "admission_slow": [("prompt.stop", 3)],
         "stalled": [("prompt.stop", 3)],
@@ -296,6 +385,8 @@ def test_elapsed_deadline_fences_only_this_request(tmp_path, mode, monkeypatch):
         "unsettled": [("prompt.stop", 3)],
     }
     assert state["calls"] == expected.get(mode, [])
+    if promotion:
+        assert state["reads_after_pop"] >= 2
     assert result["approvals"] == int(mode == "approval_slow")
     if mode == "saved_slow":
         assert result["terminal"] == "run.completed"
@@ -306,7 +397,7 @@ def test_elapsed_deadline_fences_only_this_request(tmp_path, mode, monkeypatch):
         return
     assert result["status"] == (
         "timeout_cancelled"
-        if mode in {"stalled", "queued", "admission_slow", "approval_slow"}
+        if mode in {"stalled", "queued", "promoted", "admission_slow", "approval_slow"}
         else "timeout_unconfirmed"
     )
     assert result["tools"] == ([] if mode == "admission_slow" else ["read_file"])
