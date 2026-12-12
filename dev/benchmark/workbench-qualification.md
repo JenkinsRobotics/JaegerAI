@@ -2,7 +2,7 @@
 
 ## Decision for the first Mac release
 
-See the [clean branch and ZIP results](../../docs/architecture/MAC_RELEASE_CHECK_2026-12-12.md) for the newer Mac candidate. The [reviewed Qwen4 scorecard](workbench-qwen4-2026-12-12.json) for `8fd6277d6` records **21/27 functional and 19/27 strict**. The follow-up build is separate. The older trials below remain for comparison.
+The [follow-up report](../../docs/architecture/MAC_AGENT_CHECK_2026-12-12.md) records [23/27 functional and 20/27 strict](workbench-qwen4-followup-2026-12-12.json) on `ac3e326a3`. The subsequent complete battery on `dff37995a` includes the five targeted retests once each. `70907f8dd` corrected one false failure in a separate replay. The [earlier ZIP results](../../docs/architecture/MAC_RELEASE_CHECK_2026-12-12.md) and [earlier Qwen4 scorecard](workbench-qwen4-2026-12-12.json) describe `8fd6277d6`.
 
 **Hold the merge.** A project can be marked complete while independent checks on its files still fail. The older J build passed **16 of 27** strict checks and **19 of 27** functional checks on Qwen3.5 9B. The later installation fixed specific issues in data access, decision routing, extensions and Stop. Repeat the full battery and complete a working day on real projects before qualifying for main.
 
