@@ -192,7 +192,8 @@ def test_explicit_custom_check_receipt_supersedes_generic_reminder(tmp_path):
     assert guard.maybe_finish_nudge() is None
 
 
-def test_masked_failure_in_a_real_shell_does_not_preempt_repair(tmp_path):
+@pytest.mark.parametrize("suffix", ["", " 2>&1"])
+def test_masked_failure_in_a_real_shell_does_not_preempt_repair(tmp_path, suffix):
     (tmp_path / "test_app.py").write_text(
         "import unittest, app\nclass T(unittest.TestCase):\n"
         "    def test_version(self): self.assertEqual(app.version, 2)\n"
@@ -215,7 +216,7 @@ def test_masked_failure_in_a_real_shell_does_not_preempt_repair(tmp_path):
         call("shell", command=check + " 2>&1 | tail -n 4"),
         {"content": "All tests passed."},
         call("write_file", path="app.py", content="version = 2"),
-        call("shell", command=check),
+        call("shell", command=check + suffix),
         {"content": "Checked the repaired version."},
     ])
     out = AgentLoop(workspace=tmp_path, tools=tools, model=model, verify_after_edit=True).run_turn("Fix the module.")
@@ -239,10 +240,30 @@ def test_noop_cd_keeps_the_same_test_identity(tmp_path, prefix):
     assert not guard.needs_verification
 
 
+@pytest.mark.parametrize("test", [
+    "cd . && python3 -m unittest packages.billing.test_money -v",
+    "pytest -q test_cost.py",
+    "node --test",
+])
+def test_trailing_stderr_merge_preserves_the_same_receipt(tmp_path, test):
+    guard = edited(tmp_path)
+    guard.record_tool_result("shell", {"command": test + " 2>&1"}, ok=False, returncode=1)
+    guard.record_tool_result("shell", {"command": "go test ./..."}, ok=True, returncode=0)
+    assert guard.needs_verification
+    guard.record_tool_result("shell", {"command": test}, ok=True, returncode=0)
+    assert not guard.needs_verification
+    guard.record_tool_result("edit_file", {"path": "app.py"})
+    guard.record_tool_result("shell", {"command": test + "\t2>&1"}, ok=True, returncode=0)
+    assert not guard.needs_verification
+
+
 @pytest.mark.parametrize("command", [
     "cd .. && pytest", "cd ./other && pytest", "cd . || pytest", "cd . ; pytest",
     "cd . && pytest || true", "cd . && pytest && echo ok", "cd . && pytest | head",
     "cd . && echo pytest", "cd . && pytest --collect-only", "cd . &&\npytest",
+    "pytest 2>&1 | tail", "pytest 2>&1 || true", "pytest > result 2>&1",
+    "pytest --version 2>&1", "pytest 2>&1 2>&1", "pytest 2>&1 && echo ok",
+    "pytest '2>&1'", r"pytest\ 2>&1", "pytest -q2>&1", "pytest 2>results",
 ])
 def test_noop_cd_never_credits_other_chains(tmp_path, command):
     guard = edited(tmp_path)

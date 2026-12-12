@@ -21,6 +21,7 @@ _NO_TESTS = frozenset({
 })
 _PYTHON = re.compile(r"python(?:3(?:\.\d+)?)?")
 _SAME_DIRECTORY = re.compile(r"^cd[ \t]+\./?[ \t]*&&[ \t]*")
+_MERGE_STDERR = re.compile(r"(?<!\\)[ \t]+2>&1\Z")
 _SCRIPT = re.compile(r"(?:test(?:[._-].+)?|.+[._-](?:test|spec))\.(?:py|sh|[cm]?js)")
 _NO_PYTEST = re.compile(
     r"\[stderr\]\n(?:/(?:[^/:\r\n]+/)*)?python(?:3(?:\.\d+)?)?: No module named pytest"
@@ -118,9 +119,10 @@ def test_command_key(
         return None
     command = str(args.get("command") or args.get("cmd") or "").strip()
     # A literal 'cd . &&' cannot change the test directory or hide a failed
-    # test behind another command. Strip just this prefix, once, before
-    # rejecting all other shell chains, substitutions and redirects.
+    # test behind another command. A single trailing stderr merge preserves
+    # the command's exit status. Keep rejecting pipelines and file redirects.
     command = _SAME_DIRECTORY.sub("", command, count=1)
+    command = _MERGE_STDERR.sub("", command, count=1)
     if not command or any(char in command for char in "\n\r;&|<>()`$"):
         return None
     try:
