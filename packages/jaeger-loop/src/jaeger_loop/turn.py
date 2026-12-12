@@ -570,7 +570,7 @@ def execute_turn(
                         continue
                 return state.finish(content, step, checkpoint=True)
 
-            batch_results = loop._execute_tool_batch(ctx, tool_calls, cancel_scope=cancel_scope, call_errors=call_errors)
+            batch_results = loop._execute_tool_batch(ctx, tool_calls, cancel_scope=cancel_scope, call_errors=call_errors, mailbox=mailbox)
             tool_calls_made += len(batch_results)
             strategy_hint = state.record_batch(batch_results)
             if proof.awaiting_run and proof.rejected >= 3:

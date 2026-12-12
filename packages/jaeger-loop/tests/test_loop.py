@@ -650,3 +650,37 @@ def test_prune_stale_tool_outputs_keeps_recent_verbatim_and_compacts_older() -> 
         assert pruned[idx]["content"] == msgs[idx]["content"]
 
 
+def test_mailbox_abort_cancels_remaining_tools_in_current_batch(tmp_path: Path) -> None:
+    from jaeger_loop.primitives import MailPriority, TurnMailbox
+
+    executed: list[str] = []
+    mailbox = TurnMailbox()
+    tools = ToolRegistry(workspace=tmp_path, policy=PolicyEngine(), sandbox=UnconfinedSandbox())
+
+    def first_step(_args: dict) -> ToolResult:
+        executed.append("step1")
+        mailbox.post("Stop now", priority=MailPriority.ABORT)
+        return ToolResult("step1", True, "done1")
+
+    def second_step(_args: dict) -> ToolResult:
+        executed.append("step2")
+        return ToolResult("step2", True, "done2")
+
+    tools.register(ToolSpec(name="step1", description="First write.", schema={"properties": {}}, handler=first_step, tier="write_local", read_only=False))
+    tools.register(ToolSpec(name="step2", description="Second write.", schema={"properties": {}}, handler=second_step, tier="write_local", read_only=False))
+    model = ReplayModel([
+        {
+            "content": "",
+            "tool_calls": [
+                {"id": "c1", "name": "step1", "arguments": {}},
+                {"id": "c2", "name": "step2", "arguments": {}},
+            ],
+        },
+        {"content": "Should not reach step 2."},
+    ])
+    loop = AgentLoop(model=model, tools=tools, session_id="s-abort")
+    out = loop.run_turn("Do two writes", mailbox=mailbox)
+    assert out["verdict"] == TurnVerdict.LOOP_HALTED.value
+    assert executed == ["step1"]
+
+

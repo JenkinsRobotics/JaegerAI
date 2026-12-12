@@ -583,9 +583,14 @@ class AgentLoop:
         *,
         cancel_scope: Any = None,
         call_errors: Mapping[str, str] | None = None,
+        mailbox: Any = None,
     ) -> list[tuple[Mapping[str, Any], ToolResult]]:
-        """RW-lock-partitioned execution with cooperative CancelScope checks between tools."""
+        """RW-lock-partitioned execution with cooperative CancelScope and mailbox abort checks."""
         def _is_cancelled() -> bool:
+            if mailbox is not None:
+                has_abort = getattr(mailbox, "has_abort", None)
+                if callable(has_abort) and has_abort():
+                    return True
             if cancel_scope is None:
                 return False
             checker = getattr(cancel_scope, "cancelled", None)
