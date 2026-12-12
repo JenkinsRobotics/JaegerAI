@@ -199,6 +199,13 @@ class _TurnState:
             recovery=True,
         ) or ""
 
+    def apply_steer(self, content: str) -> None:
+        """A correction supersedes response formatting at either mailbox boundary."""
+        self.ctx.metadata["steered"] = True
+        self.convergence.evidence.drop_answer_constraint()
+        self.update_verification()
+        self.ctx.messages.append({"role": "user", "content": f"[STEER] {content}"})
+
     def update_verification(self) -> None:
         proof = self.convergence.evidence
         self.ctx.metadata["_pending_verification"] = bool(
@@ -448,10 +455,7 @@ def execute_turn(
                             "messages": ctx.messages,
                             "usage": dict(state.usage),
                         }
-                    ctx.metadata["steered"] = True
-                    proof.drop_answer_constraint()
-                    state.update_verification()
-                    ctx.messages.append({"role": "user", "content": f"[STEER] {m.content}"})
+                    state.apply_steer(m.content)
                     m.acknowledge()
 
             ctx.step = step
@@ -496,10 +500,7 @@ def execute_turn(
                         loop._emit("turn.aborted", {"step": step, "reason": message.content})
                         return {"verdict": TurnVerdict.LOOP_HALTED.value, "content": f"Aborted: {message.content}",
                                 "steps": step, "messages": ctx.messages, "usage": dict(state.usage)}
-                    ctx.metadata["steered"] = True
-                    proof.drop_answer_constraint()
-                    state.update_verification()
-                    ctx.messages.append({"role": "user", "content": f"[STEER] {message.content}"})
+                    state.apply_steer(message.content)
                     if step < total_steps:
                         message.acknowledge()
                 if incoming:
