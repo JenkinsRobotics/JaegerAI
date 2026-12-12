@@ -7,10 +7,13 @@ from functools import partial
 import json
 import logging
 import os
+from pathlib import Path
 import re
+import sys
 from typing import Any, Mapping
 
-from jaeger_contracts import SandboxProfile, ToolResult
+from jaeger_authority import MacOsSeatbeltSandbox
+from jaeger_contracts import AutonomyMode, SandboxProfile, ToolResult
 from jaeger_loop import AgentLoop
 from jaeger_loop.toolsets import DomainToolsetRouter, ToolsetPlan
 from jaeger_models import (
@@ -23,7 +26,7 @@ from jaeger_models import (
 )
 from jaeger_models.invocation import complete_model
 from jaeger_orchestration import PriorityTier, SpecialistBot
-from jaeger_tools import ToolRegistry, ToolSpec, register_progressive_tool_bridge
+from jaeger_tools import ToolRegistry, ToolSpec, register_builtin_tools, register_progressive_tool_bridge
 
 from ..client_controls import requires_owner_context
 from ..clarifications import clarification_tool_result
@@ -292,6 +295,104 @@ def _worker_model(
     )
 
 
+def _select_child_sandbox(rt: Any, *, child_elevated: bool) -> Any:
+    if rt.portable_core or child_elevated:
+        return rt.sandbox
+    if sys.platform == "darwin":
+        return MacOsSeatbeltSandbox()
+    return rt.sandbox
+
+
+def _register_confined_child_builtins(
+    rt: Any,
+    child_tools: ToolRegistry,
+    *,
+    child_workspace: Path,
+    child_elevated: bool,
+    excluded: frozenset[str],
+    rebound_meta_tools: frozenset[str],
+    read_only_child: bool,
+) -> None:
+    """Register builtins directly on child_tools so file/shell closures bind to child_mode & child_sandbox."""
+    register_builtin_tools(
+        child_tools,
+        workspace=child_workspace,
+        memory=rt.memory,
+        workflows=rt.workflows,
+        extra_read_roots=rt._safe_read_roots,
+        include_macos=not rt.portable_core,
+        include_process_tools=not rt.portable_core,
+        allow_network=child_elevated,
+        shell_timeout_s=120.0 if child_elevated else 45.0,
+    )
+    for name in list(child_tools._tools.keys()):  # noqa: SLF001
+        spec = child_tools._tools[name]  # noqa: SLF001
+        if (
+            name in excluded
+            or name in rebound_meta_tools
+            or requires_owner_context(name)
+            or (read_only_child and not spec.read_only)
+        ):
+            child_tools._tools.pop(name, None)  # noqa: SLF001
+
+
+def _prepare_child_tool_registry(
+    rt: Any,
+    *,
+    child_workspace: Path,
+    child_mode: AutonomyMode,
+    effective_profile: SandboxProfile | None,
+    worker: WorkerDecision | None,
+    bot: SpecialistBot | None,
+    is_autonomous: bool,
+) -> tuple[ToolRegistry, frozenset[str], frozenset[str], bool, bool]:
+    child_elevated = (
+        (not rt.portable_core)
+        and (child_mode == AutonomyMode.FULL_ACCESS)
+        and (effective_profile is None or effective_profile.allow_network)
+    )
+    child_sandbox = _select_child_sandbox(rt, child_elevated=child_elevated)
+    child_tools = ToolRegistry(
+        workspace=child_workspace,
+        policy=rt.policy,
+        sandbox=child_sandbox,
+        autonomy_mode=child_mode,
+        approval_handler=partial(request_tool_approval, rt, worker=worker) if worker else rt._request_tool_approval,
+        proposal_context={"bot_id": bot.bot_id} if bot is not None else None,
+    )
+    read_only_child = bool(effective_profile and effective_profile.read_only_default)
+    base_auto_excluded = AUTONOMOUS_EXCLUDED_TOOLS - {"batch_move_mail", "sweep_mail"}
+    if bot is not None and bot.send_policy == "allow_connected":
+        base_auto_excluded = base_auto_excluded - {"send_email", "mail_send", "channel_send", "send_message"}
+    bot_disabled = frozenset(bot.disabled_tools) if bot is not None else frozenset()
+    excluded = (
+        base_auto_excluded
+        | bot_disabled
+        | {"message_subagent", "dispatch_autonomous_work", "coordinate_bots", "task_board_add", "create_worker"}
+        if is_autonomous
+        else (
+            bot_disabled
+            | frozenset({
+                "delegate_task", "delegate_status", "message_subagent", "dispatch_autonomous_work",
+                "propose_scheduled_job", "propose_work_plan", "coordinate_bots", "task_board_add", "create_worker",
+            })
+        )
+    )
+    rebound_meta_tools = frozenset({"tool_search", "tool_describe", "tool_call"})
+    confined_override = (child_mode != rt._autonomy_mode) or (child_elevated != rt._elevated_mode)
+    if confined_override:
+        _register_confined_child_builtins(
+            rt,
+            child_tools,
+            child_workspace=child_workspace,
+            child_elevated=child_elevated,
+            excluded=excluded,
+            rebound_meta_tools=rebound_meta_tools,
+            read_only_child=read_only_child,
+        )
+    return child_tools, excluded, rebound_meta_tools, read_only_child, confined_override
+
+
 def build_subagent_loop(
     rt: Any,
     child_id: str,
@@ -317,37 +418,23 @@ def build_subagent_loop(
         chief_level=rt._autonomy_mode,
         untrusted=False,
     )
+    if effective_profile is not None and not effective_profile.allow_network and child_mode == AutonomyMode.FULL_ACCESS:
+        child_mode = AutonomyMode.WORKSPACE_SANDBOX
     origin = meta.get("owner_origin")
     worker = WorkerDecision(rt, origin, child_id, role, child_workspace, bot is not None) if origin else None
-    child_tools = ToolRegistry(
-        workspace=child_workspace,
-        policy=rt.policy,
-        sandbox=rt.sandbox,
-        autonomy_mode=child_mode,
-        approval_handler=partial(request_tool_approval, rt, worker=worker) if worker else rt._request_tool_approval,
-        proposal_context={"bot_id": bot.bot_id} if bot is not None else None,
+    child_tools, excluded, rebound_meta_tools, read_only_child, confined_override = _prepare_child_tool_registry(
+        rt,
+        child_workspace=child_workspace,
+        child_mode=child_mode,
+        effective_profile=effective_profile,
+        worker=worker,
+        bot=bot,
+        is_autonomous=is_autonomous,
     )
-    read_only_child = bool(effective_profile and effective_profile.read_only_default)
-    base_auto_excluded = AUTONOMOUS_EXCLUDED_TOOLS - {"batch_move_mail", "sweep_mail"}
-    if bot is not None and bot.send_policy == "allow_connected":
-        base_auto_excluded = base_auto_excluded - {"send_email", "mail_send", "channel_send", "send_message"}
-    bot_disabled = frozenset(bot.disabled_tools) if bot is not None else frozenset()
-    excluded = (
-        base_auto_excluded
-        | bot_disabled
-        | {"message_subagent", "dispatch_autonomous_work", "coordinate_bots", "task_board_add", "create_worker"}
-        if is_autonomous
-        else (
-            bot_disabled
-            | frozenset({
-                "delegate_task", "delegate_status", "message_subagent", "dispatch_autonomous_work",
-                "propose_scheduled_job", "propose_work_plan", "coordinate_bots", "task_board_add", "create_worker",
-            })
-        )
-    )
-    rebound_meta_tools = frozenset({"tool_search", "tool_describe", "tool_call"})
     for name, spec in source_registry._tools.items():  # noqa: SLF001
         if name in excluded or name in rebound_meta_tools or requires_owner_context(name):
+            continue
+        if confined_override and (name in child_tools._tools or name.startswith("pty_")):  # noqa: SLF001
             continue
         if read_only_child and not spec.read_only:
             continue

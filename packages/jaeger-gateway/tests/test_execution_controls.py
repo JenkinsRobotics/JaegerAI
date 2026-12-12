@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import http.client
 import json
+import sys
 from contextlib import asynccontextmanager
 
 import pytest
@@ -429,3 +430,32 @@ async def test_malformed_choices_do_not_change_execution_authority(
         assert (await decide(client, row, "approve", always="false")).status == 400
         assert (await decide(client, row, "deny")).status == 200
         assert not (await write).ok and not rt.permission_rules.list_rules()
+
+
+async def test_restricted_specialist_does_not_inherit_parent_full_access_closures(
+    tmp_path, monkeypatch
+):
+    from jaeger_contracts import SandboxProfile
+
+    outside = tmp_path / "secret_outside.txt"
+    outside.write_text("do-not-read", encoding="utf-8")
+    async with gateway(tmp_path, monkeypatch) as (rt, client):
+        await set_mode(client, "full_access")
+        assert rt.sandbox.name == "unconfined"
+        rt.bot_roster.upsert(
+            bot_id="confined_helper",
+            name="Confined Helper",
+            specialty="Fixture",
+            approval_level="workspace_sandbox",
+        )
+        monkeypatch.setattr(rt, "_background_model", lambda **_: object())
+        profile = SandboxProfile(workspace=rt.workspace, allow_network=False)
+        child = rt._build_subagent_loop("confined-1", "confined_helper", profile)
+        assert child._tools._autonomy_mode.value == "workspace_sandbox"
+        if sys.platform == "darwin":
+            assert child._tools._sandbox.name == "macos_seatbelt"
+        # Builtin read_file must bind to child_tools (workspace_sandbox), not parent FULL_ACCESS.
+        res = await execute(child._tools, "read_file", {"path": str(outside)})
+        assert not res.ok
+        # Unconfined parent PTY tools must not leak into a confined specialist.
+        assert child._tools.get_spec("pty_start") is None
