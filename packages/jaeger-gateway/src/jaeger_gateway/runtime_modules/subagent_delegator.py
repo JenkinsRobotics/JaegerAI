@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 import re
 import time
-from typing import Any, Mapping
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
 
 from jaeger_contracts import SandboxProfile
 from jaeger_orchestration import SpecialistBot
@@ -44,6 +46,29 @@ def worker_specialist(
 def specialist_binding(bot: SpecialistBot | None) -> tuple[str, float, str] | None:
     """Bind the selected provider and roster generation across the thread handoff."""
     return (bot.bot_id, bot.created_at, bot.model_override) if bot else None
+
+
+@dataclass(frozen=True, repr=False)
+class _InheritedRoute:
+    """Private, single-use handoff of the admitted provider or routing policy."""
+
+    background: str
+    model: Any
+    inherits_lead: bool
+
+    @classmethod
+    def capture(cls, rt: Any) -> _InheritedRoute:
+        background = rt.routing.load().background
+        lead = rt.model
+        model = rt._background_model(is_autonomous=False)
+        if lead is not rt.model:
+            raise ValueError("Inherited model selection changed during dispatch. Dispatch again.")
+        return cls(background, model, model is lead)
+
+    def launch(self, rt: Any) -> Any:
+        if self.background != rt.routing.load().background or (self.inherits_lead and self.model is not rt.model):
+            raise ValueError("Inherited model selection changed before launch. Dispatch again.")
+        return self.model
 
 
 def _worker_result(result: Mapping[str, Any]) -> dict[str, Any]:
@@ -93,6 +118,7 @@ def delegate_task(
     allow_net = not bool(read_only)
     task_title = title or clean_task.splitlines()[0][:140]
     target_workspace = workspace_for_session(rt, supervised, require_bound=True) if supervised else rt.workspace
+    route = None if bot and bot.model_override.strip() else _InheritedRoute.capture(rt)
     project = target_workspace
     worktree_info: dict[str, Any] | None = None
     wt_manager: WorktreeManager | None = None
@@ -127,6 +153,8 @@ def delegate_task(
     def _on_done(result: Mapping[str, Any]) -> None:
         res = dict(result or {})
         aid = str(res.get("agent_id") or "")
+        if aid in rt._subagent_meta:
+            rt._subagent_meta[aid].pop("inherited_route", None)
         summary = str(res.get("content") or res.get("error") or "").strip()
         status = res["status"]
         evidence = {"verification": res["verification"]} if res.get("verification") else {}
@@ -233,6 +261,7 @@ def delegate_task(
             "origin_session": origin_session,
             "owner_origin": origin,
             "specialist_binding": binding,
+            "inherited_route": route,
             "implicit_role": not requested,
             "task": clean_task[:240],
             "started_at": time.time(),
@@ -434,6 +463,7 @@ def delegate_status(
         meta = dict(rt._subagent_meta.get(agent_id, {"agent_id": agent_id}))
         meta.pop("owner_origin", None)
         meta.pop("specialist_binding", None)
+        meta.pop("inherited_route", None)
         meta.pop("implicit_role", None)
         if not fut.done():
             return {**meta, "status": "running", "inbox": inbox}

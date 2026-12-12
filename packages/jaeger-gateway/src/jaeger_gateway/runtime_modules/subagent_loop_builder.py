@@ -286,6 +286,7 @@ def build_subagent_loop(
     if not child_workspace.is_dir():
         raise RuntimeError("Delegate workspace is no longer a directory")
     meta = rt._subagent_meta.get(child_id) or {}
+    inherited_route = meta.pop("inherited_route", None)
     role, bot = _worker_identity(rt, child_id, role, meta)
     source_registry = tools_for_workspace(rt, child_workspace)
     child_mode = resolve_effective_approval_level(
@@ -466,6 +467,10 @@ def build_subagent_loop(
     bot_override = bot.model_override.strip() if bot is not None else ""
     if bot_override:
         model = build_default_model(model=bot_override)
+    elif inherited_route is not None:
+        model = inherited_route.launch(rt)
+    elif "specialist_binding" in meta:
+        raise ValueError("Missing admitted worker route. Dispatch again.")
     else:
         model = rt._background_model(is_autonomous=is_autonomous)
     primary_model = getattr(model, "active_model", getattr(model, "primary", model))

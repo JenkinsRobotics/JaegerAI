@@ -239,6 +239,60 @@ def test_queued_worker_never_changes_provider_after_admission(
     assert not calls
 
 
+@pytest.mark.parametrize("role", ["", "reviewer", "editor"])
+@pytest.mark.parametrize("change", ["lead", "background", "remove_background"])
+def test_queued_inherited_worker_rejects_route_changes(
+    desktop, monkeypatch, role, change
+):
+    rt, calls = desktop
+    if role == "editor":
+        rt.bot_roster.upsert(bot_id=role, name="Copy Editor", specialty="Review")
+    if change == "remove_background":
+        select_model(rt, f"openai:{CLOUD}")
+        rt.routing.update(background=f"omlx:{LOCAL}")
+    original = rt.subagents._loop_factory
+
+    def launch(*args):
+        if change == "lead":
+            select_model(rt, f"openai:{CLOUD}")
+        else:
+            rt.routing.update(
+                background="" if change == "remove_background" else f"openai:{CLOUD}"
+            )
+        return original(*args)
+
+    monkeypatch.setattr(rt.subagents, "_loop_factory", launch)
+    spawned = rt._delegate_task(task="Review", role=role, read_only=True)
+    with pytest.raises(ValueError, match="changed.*Dispatch again"):
+        rt.subagents.await_result(spawned["agent_id"], timeout=10)
+    assert rt.subagents.get_agent(spawned["agent_id"])["status"] == "failed"
+    assert "inherited_route" not in rt._subagent_meta[spawned["agent_id"]]
+    assert not calls
+
+
+@pytest.mark.parametrize("pinned", [False, True])
+def test_worker_uses_unchanged_explicit_route_when_lead_changes(
+    desktop, monkeypatch, pinned
+):
+    rt, calls = desktop
+    if pinned:
+        specialist(rt)
+    else:
+        rt.routing.update(background=f"omlx:{LOCAL}")
+    original = rt.subagents._loop_factory
+
+    def launch(*args):
+        select_model(rt, "openai:other-lead")
+        return original(*args)
+
+    monkeypatch.setattr(rt.subagents, "_loop_factory", launch)
+    spawned = rt._delegate_task(task="Review", role="editor" if pinned else "")
+    result = rt.subagents.await_result(spawned["agent_id"], timeout=10)
+    assert result["verdict"] == "complete"
+    assert [model for _, model in calls] == [CLOUD if pinned else LOCAL]
+    assert "inherited_route" not in rt._subagent_meta[spawned["agent_id"]]
+
+
 def test_offline_cannot_dispatch_even_a_configured_specialist(desktop):
     rt, calls = desktop
     specialist(rt)
