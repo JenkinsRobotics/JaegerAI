@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 from .catalog import BUILTIN_PROFILES
 from .fallback_chain import FallbackReason, classify_provider_error
 from .provider_config import PROVIDER_SPECS
+from .providers import ollama_cloud_base_url, resolve_ollama_cloud_key
 
 
 def check_model_route(
@@ -34,12 +35,17 @@ def check_model_route(
         if find_spec(dependency) is None:
             return {**result, "status": "transport_unavailable"}
     else:
-        endpoint_spec = specs["ollama"] if provider == "ollama_cloud" else spec
-        assert endpoint_spec is not None
-        raw_url = os.environ.get(endpoint_spec.base_url_env)
-        if provider == "omlx" and not raw_url:
-            raw_url = os.environ.get("OMLX_HOST")
-        raw_url = raw_url or endpoint_spec.default_base_url
+        # With a saved key the cloud route is served by Ollama's hosted API and does not depend on the local app.
+        direct_cloud = provider == "ollama_cloud" and bool(resolve_ollama_cloud_key())
+        if direct_cloud:
+            raw_url = ollama_cloud_base_url()
+        else:
+            endpoint_spec = specs["ollama"] if provider == "ollama_cloud" else spec
+            assert endpoint_spec is not None
+            raw_url = os.environ.get(endpoint_spec.base_url_env)  # type: ignore[arg-type]
+            if provider == "omlx" and not raw_url:
+                raw_url = os.environ.get("OMLX_HOST")
+            raw_url = raw_url or endpoint_spec.default_base_url
         try:
             url = urlsplit(raw_url)
             valid = url.scheme in ("https", "http") and url.hostname and not url.username and not url.password
@@ -47,7 +53,8 @@ def check_model_route(
             valid = False
         if not valid:
             return {**result, "status": "invalid_endpoint"}
-        if provider not in ("ollama", "ollama_cloud", "omlx") and spec is not None:
+        result["base_url"] = raw_url.rstrip("/")
+        if not direct_cloud and provider not in ("ollama", "ollama_cloud", "omlx") and spec is not None:
             key = os.environ.get(spec.api_key_env) or (os.environ.get("GOOGLE_API_KEY") if provider == "gemini" else "")
             local_compat = provider == "openai" and url.hostname in ("localhost", "127.0.0.1", "::1")
             if not key and not local_compat:

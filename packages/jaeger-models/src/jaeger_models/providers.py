@@ -1032,6 +1032,61 @@ class AnthropicModel:
         }
 
 
+def resolve_ollama_cloud_key() -> str:
+    """Ollama Cloud API key from the environment (the Gateway loads `secrets.env` into it)."""
+    return (os.environ.get("OLLAMA_API_KEY") or "").strip()
+
+
+OLLAMA_CLOUD_DEFAULT_BASE_URL = "https://ollama.com/v1"
+
+
+def ollama_cloud_base_url() -> str:
+    """Hosted OpenAI-compatible endpoint; `OLLAMA_CLOUD_BASE_URL` overrides it."""
+    return (os.environ.get("OLLAMA_CLOUD_BASE_URL") or "").strip().rstrip("/") or OLLAMA_CLOUD_DEFAULT_BASE_URL
+
+
+def cloud_request_name(model_id: str) -> str:
+    """Hosted model name for the direct Ollama Cloud API: the local-proxy marker (`:cloud` / `-cloud`) is dropped."""
+    name = (model_id or "").strip()
+    if name.startswith("ollama_cloud:"):
+        name = name.split(":", 1)[1].strip()
+    for marker in (":cloud", "-cloud"):
+        if name.endswith(marker):
+            return name[: -len(marker)].strip()
+    return name
+
+
+OLLAMA_CLOUD_HOSTED_MODELS_URL = "https://ollama.com/v1/models"
+
+
+def cloud_tag_name(hosted_name: str) -> str:
+    """Catalog id in the proxy-marker convention the runtime and UI already recognise (`glm-5.4:cloud`, `gpt-oss:120b-cloud`)."""
+    name = (hosted_name or "").strip()
+    if not name or name.endswith((":cloud", "-cloud")):
+        return name
+    return f"{name}-cloud" if ":" in name else f"{name}:cloud"
+
+
+def list_hosted_ollama_cloud_models(
+    fetch: Callable[..., Any] | None = None, *, timeout_s: float = 2.0
+) -> list[dict[str, Any]]:
+    """Ollama Cloud catalog from the hosted API (listing needs no credentials), so cloud entries do not depend on the Ollama app."""
+    getter = fetch or _get_json
+    try:
+        data = getter(OLLAMA_CLOUD_HOSTED_MODELS_URL, timeout_s=timeout_s)
+    except Exception:  # noqa: BLE001 - offline, blocked or slow: callers handle an empty catalog
+        return []
+    items = data.get("data") if isinstance(data, Mapping) else None
+    out: list[dict[str, Any]] = []
+    for item in items or []:
+        hosted = str(item.get("id") or "").strip() if isinstance(item, Mapping) else ""
+        if hosted:
+            out.append(
+                {"id": cloud_tag_name(hosted), "provider": "ollama_cloud", "size": None, "modified_at": None, "hosted_name": hosted}
+            )
+    return out
+
+
 def is_cloud_model_id(model_id: str, *, size_bytes: int | None = None) -> bool:
     """Return True if a model identifier targets a cloud provider or Ollama Cloud stub."""
     low = (model_id or "").strip().lower()
@@ -1111,6 +1166,16 @@ def build_default_model(
     declared_cloud = chosen.startswith("ollama_cloud:")
     if chosen.startswith(("ollama:", "ollama_cloud:")):
         chosen = chosen.split(":", 1)[1]
+    cloud_key = resolve_ollama_cloud_key()
+    if cloud_key and (declared_cloud or is_cloud_model_id(chosen)):
+        # Hosted route (hermes-agent ollama-cloud pattern): does not need the local Ollama app to be running.
+        return OpenAICompatModel(
+            cloud_request_name(chosen),
+            api_key=cloud_key,
+            base_url=ollama_cloud_base_url(),
+            require_api_key=True,
+            **http_timeout,
+        )
     return OllamaModel(
         model=chosen,
         declared_cloud=declared_cloud,

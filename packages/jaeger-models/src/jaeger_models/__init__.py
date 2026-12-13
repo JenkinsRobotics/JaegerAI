@@ -121,6 +121,8 @@ from .providers import (
     bind_stream_sink,
     build_default_model,
     is_cloud_model_id,
+    list_hosted_ollama_cloud_models,
+    resolve_ollama_cloud_key,
 )
 from .reasoning_tags import remove_reasoning_content, replace_reasoning_tags
 from .llama_server import (
@@ -237,6 +239,7 @@ __all__ = [
     "is_local_heavy_model",
     "is_network_reachable",
     "is_quiet_hour",
+    "list_hosted_ollama_cloud_models",
     "list_omlx_models",
     "list_resident_local_models",
     "list_resident_ollama_models",
@@ -257,6 +260,7 @@ __all__ = [
     "resolve_gguf_path",
     "resolve_mlx_source",
     "resolve_ollama_base_url",
+    "resolve_ollama_cloud_key",
     "resolve_omlx_base_url",
     "safe_local_context_window",
     "unload_omlx_model",

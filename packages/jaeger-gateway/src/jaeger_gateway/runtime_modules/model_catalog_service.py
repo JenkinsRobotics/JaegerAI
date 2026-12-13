@@ -28,11 +28,13 @@ from jaeger_models import (
     fetch_openrouter_telemetry,
     install_local_model,
     is_cloud_model_id,
+    list_hosted_ollama_cloud_models,
     list_omlx_models,
     list_resident_local_models,
     list_resident_omlx_models,
     on_device_runtime_info,
     recommend_models,
+    resolve_ollama_cloud_key,
     resolve_omlx_base_url,
 )
 
@@ -169,6 +171,10 @@ def models_info(rt: Any) -> dict[str, Any]:
             local_ollama = local_ollama and local_model_endpoint(om._base_url)
         ollama_models = om.list_models()
         running_models = om.list_running()
+        if resolve_ollama_cloud_key():
+            # With a saved key, cloud entries must not disappear with the Ollama app: the hosted catalog lists without credentials.
+            known_ids = {str(m.get("id") or "") for m in ollama_models}
+            ollama_models = [*ollama_models, *(m for m in list_hosted_ollama_cloud_models() if m["id"] not in known_ids)]
     routing_cfg = rt.routing.load()
     active = _canonical_active_model_id(rt, routing_cfg)
 

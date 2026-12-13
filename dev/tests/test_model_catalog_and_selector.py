@@ -314,3 +314,35 @@ def test_canonical_active_model_preserves_provider_prefix_without_duplicate_entr
     assert info["active"] == "gemini:gemini-2.5-flash"
     ids = [m["id"] for m in info["models"]]
     assert ids == ["gemini:gemini-2.5-flash"]
+
+
+def test_models_info_keeps_cloud_models_when_the_ollama_app_is_closed(monkeypatch, tmp_path: Path) -> None:
+    for key in ("OMLX_HOST", "OMLX_BASE_URL", "OLLAMA_HOST", "OLLAMA_CLOUD_BASE_URL"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("OLLAMA_API_KEY", "fixture-key")
+    routing = HybridRoutingStore(tmp_path)
+    routing.update(primary="mistral-large-4:cloud")
+    rt = _FakeRuntime(
+        state_dir=tmp_path,
+        routing=routing,
+        provider_config=_FakeProviderConfig([]),
+        model=_FakeModel("mistral-large-4:cloud"),
+        rebuilt_ids=[],
+    )
+    monkeypatch.setattr(model_catalog_service, "discover_local_models", lambda _sd: [])
+    monkeypatch.setattr(model_catalog_service, "list_omlx_models", list)
+    monkeypatch.setattr(model_catalog_service, "list_resident_omlx_models", list)
+    monkeypatch.setattr(model_catalog_service, "list_resident_local_models", list)
+    # The Ollama app is closed: the app-backed server returns nothing.
+    monkeypatch.setattr(model_catalog_service, "ollama_client", lambda _rt: _FakeOllama([]))
+    hosted = [{"id": "glm-5.4:cloud", "provider": "ollama_cloud", "size": None, "hosted_name": "glm-5.4"}]
+    monkeypatch.setattr(model_catalog_service, "list_hosted_ollama_cloud_models", lambda: hosted)
+
+    info = models_info(rt)
+    by_id = {row["id"]: row for row in info["models"]}
+    assert by_id["glm-5.4:cloud"]["residency"] == "cloud"
+
+    # Without a key the local app is the only cloud route, so hosted-only entries are not advertised.
+    monkeypatch.delenv("OLLAMA_API_KEY", raising=False)
+    info = models_info(rt)
+    assert "glm-5.4:cloud" not in {row["id"] for row in info["models"]}
