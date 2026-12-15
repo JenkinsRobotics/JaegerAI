@@ -86,6 +86,10 @@ CREATE TABLE IF NOT EXISTS event_routines (
     metadata_json TEXT NOT NULL DEFAULT '{}',
     enabled INTEGER NOT NULL CHECK(enabled IN (0, 1))
 );
+CREATE TABLE IF NOT EXISTS nexus_preferences (
+    id INTEGER PRIMARY KEY CHECK(id = 1),
+    payload TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS sessions (
     session_id TEXT PRIMARY KEY,
     title TEXT NOT NULL,

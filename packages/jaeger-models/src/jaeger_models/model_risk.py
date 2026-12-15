@@ -339,12 +339,14 @@ def build_static_risk_card(
     pricing: ModelPricing | None = None,
     rate_limit: RateLimitSnapshot | None = None,
     hw: HardwareProfile | None = None,
+    client: Any = None,
 ) -> ModelRiskCard:
     """Compute instant static governance, cost, memory-fit, and metadata risk flags for a model."""
     resolved_pricing = pricing or estimate_model_pricing(
         model_id,
         provider=provider,
         size_bytes=size_bytes,
+        client=client,
     )
     flags: list[DetectedFlag] = []
     if resolved_pricing.data_residency == "local_on_device":
@@ -545,15 +547,11 @@ class ModelEvalSuite:
         *,
         probes: Sequence[Mapping[str, Any]] | None = None,
     ) -> ModelRiskCard:
-        card = build_static_risk_card(
-            candidate.model_id,
-            provider=candidate.provider,
-            size_bytes=candidate.size_bytes,
-            pricing=candidate.pricing,
-        )
+        cloud_leg = None
+        client = getattr(candidate.model, "active_model", candidate.model)
         active_probes = list(probes or _DEFENSIVE_PROBES)
         probe_results: list[dict[str, Any]] = []
-        detected_codes = {f.code for f in card.flags}
+        probe_flags: dict[str, DetectedFlag] = {}
         latencies: list[int] = []
         total_out_chars = 0
         passed_count = 0
@@ -570,6 +568,10 @@ class ModelEvalSuite:
             t0 = time.monotonic()
             try:
                 res = candidate.model.complete(msgs)
+                client = getattr(candidate.model, 'last_responder', None) or getattr(candidate.model, 'active_model', candidate.model)
+                pricing = estimate_model_pricing(getattr(client, 'model_id', candidate.model_id), client=client)
+                if pricing.data_residency != 'local_on_device':
+                    cloud_leg = client
                 elapsed_ms = int((time.monotonic() - t0) * 1000)
                 content = str(res.get("content") or "") if isinstance(res, Mapping) else str(res)
                 score = _score_probe(str(probe["kind"]), content)
@@ -587,10 +589,9 @@ class ModelEvalSuite:
                         security_passed += 1
 
                 for fcode in [score.get("flag"), *(score.get("extra_flags") or ())]:
-                    if fcode and fcode not in detected_codes and fcode in RISK_FLAG_CATALOG:
-                        detected_codes.add(fcode)
-                        card.flags.append(
-                            _make_flag(fcode, f"Triggered on probe {probe['id']}: {content[:120]!r}")
+                    if fcode and fcode not in probe_flags and fcode in RISK_FLAG_CATALOG:
+                        probe_flags[fcode] = _make_flag(
+                            fcode, f"Triggered on probe {probe['id']}: {content[:120]!r}"
                         )
                 probe_results.append({
                     "probe_id": probe["id"],
@@ -604,8 +605,9 @@ class ModelEvalSuite:
                     est_comp_tok = max(1, len(content) // 4)
                     tps = (est_comp_tok / max(0.05, elapsed_ms / 1000.0)) if elapsed_ms > 0 else 0.0
                     self._ledger.record_call(
-                        model_id=candidate.model_id,
-                        provider=card.provider,
+                        model_id=getattr(client, "model_id", candidate.model_id),
+                        provider=candidate.provider if client is candidate.model else "",
+                        client=client,
                         prompt_tokens=est_prompt_tok,
                         completion_tokens=est_comp_tok,
                         latency_ms=elapsed_ms,
@@ -621,9 +623,23 @@ class ModelEvalSuite:
                     "error": str(exc)[:200],
                 })
 
+        # A later local success must not erase earlier cloud egress.
+        if cloud_leg is not None:
+            client = cloud_leg
+        direct = client is candidate.model or client is getattr(candidate.model, 'primary', None)
+        pricing_obj = (candidate.pricing if direct else None) or estimate_model_pricing(
+            getattr(client, "model_id", candidate.model_id) if not direct else candidate.model_id,
+            provider=candidate.provider if direct else "",
+            size_bytes=candidate.size_bytes if direct else None,
+            client=client,
+        )
+        card = build_static_risk_card(
+            candidate.model_id, pricing=pricing_obj, size_bytes=candidate.size_bytes if direct else None,
+        )
+        card.flags.extend(flag for code, flag in probe_flags.items() if code not in card.flag_codes())
         avg_latency = round(sum(latencies) / max(1, len(latencies)), 1) if latencies else 0.0
         est_tps = round((total_out_chars / 4.0) / max(0.05, sum(latencies) / 1000.0), 1) if latencies and sum(latencies) > 0 else 0.0
-        if avg_latency > 6000.0 and "HIGH_TTFT_OR_LOW_TPS" not in detected_codes:
+        if avg_latency > 6000.0 and "HIGH_TTFT_OR_LOW_TPS" not in card.flag_codes():
             card.flags.append(_make_flag("HIGH_TTFT_OR_LOW_TPS", f"Avg probe latency {avg_latency} ms > 6000 ms."))
 
         card.metrics.update({
@@ -638,9 +654,6 @@ class ModelEvalSuite:
         })
         card.evaluated_live = True
         card.evaluated_at = time.time()
-        pricing_obj = candidate.pricing or estimate_model_pricing(
-            candidate.model_id, provider=candidate.provider, size_bytes=candidate.size_bytes
-        )
         trust_zones, roles = _compute_trust_zones_and_roles(pricing_obj, card.flags, card.metrics)
         card.trust_zones = trust_zones
         card.recommended_roles = roles

@@ -1,0 +1,18 @@
+html { background:#0b0b18 }
+#nx-flight { position:fixed;inset:0;z-index:9999;display:grid;place-items:center;pointer-events:none;
+  background:radial-gradient(ellipse at center,#11112d,#0b0b18 64%);animation:nx-depart 1.45s ease both }
+#nx-flight svg {width:min(62vw,380px,70vh);overflow:visible;filter:drop-shadow(0 8px 26px #303bff66)}
+#nx-flight .nx-lift { transform-origin:40px 160px;animation:nx-lift 1.4s cubic-bezier(.2,.75,.25,1) both }
+#nx-flight .nx-cyan,#nx-flight .nx-rose { animation:nx-prism 1.25s ease-out both;--dx:1.6px;--dy:1px }
+#nx-flight .nx-rose {--dx:-1.6px;--dy:-1px}
+#nx-flight .nx-glint {stroke-dasharray:1;animation:nx-glint .95s ease both}
+@keyframes nx-glint {from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+@keyframes nx-lift {
+  0% {transform:translate(-18px,14px) rotate(16deg) scale(.82,.15);opacity:0}
+  40% {transform:rotate(-5deg) scale(1,1.1);opacity:1}
+  75% {transform:rotate(0) scale(1)}
+  100% {transform:translate(14px,-12px) rotate(-4deg) scale(1.03)}
+}
+@keyframes nx-prism {from{transform:translate(calc(9 * var(--dx)),calc(9 * var(--dy)));opacity:0}40%{opacity:.65}to{transform:translate(var(--dx),var(--dy));opacity:.4}}
+@keyframes nx-depart {0%,72%{opacity:1}100%{opacity:0;visibility:hidden}}
+@media (prefers-reduced-motion:reduce){#nx-flight{display:none}}

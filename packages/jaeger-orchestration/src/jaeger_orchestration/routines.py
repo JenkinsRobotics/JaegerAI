@@ -267,7 +267,13 @@ class RoutineStore:
                        deliver_to=excluded.deliver_to, folder=excluded.folder, event_source=excluded.event_source,
                        event_filter=excluded.event_filter, webhook_token=excluded.webhook_token,
                        timeout_s=excluded.timeout_s, enabled=excluded.enabled,
-                       next_run_at=excluded.next_run_at, updated_at=excluded.updated_at""",
+                       next_run_at=CASE WHEN bot_routines.trigger_type IS excluded.trigger_type
+                           AND bot_routines.interval_s IS excluded.interval_s
+                           AND bot_routines.cron_expr IS excluded.cron_expr
+                           AND bot_routines.timezone IS excluded.timezone
+                           AND bot_routines.enabled IS excluded.enabled
+                           THEN bot_routines.next_run_at ELSE excluded.next_run_at END,
+                       updated_at=excluded.updated_at""",
                 (
                     rid, bid, clean_name, clean_instr, trig, clean_cron, clean_int,
                     clean_tz, clean_deliver, str(folder or "").strip()[:400],

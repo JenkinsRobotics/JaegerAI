@@ -1,6 +1,6 @@
 # JaegerAI repo map (Historical 2026-11-17 Snapshot)
 
-> **Historical archive:** This document describes the pre-modularization layout from 2026-11-17. The legacy `jaeger_ai/core/gateway/`, `jaeger_ai/interfaces/ui/`, `jaeger_ai/interfaces/macos-shell/`, and `packages/jaeger-agent/` trees were retired in favor of standalone `packages/jaeger-*`, `frontend/web/`, and `apps/macos/`. See [`AGENTS.md`](../../AGENTS.md), [`README.md`](../../README.md), and [`docs/architecture/MAC_CHECKOUT_REVIEW.md`](MAC_CHECKOUT_REVIEW.md) for the current checkout layout.
+> **Historical archive:** This document describes the pre-modularization layout from 2026-11-17. The legacy `jaeger_ai/core/gateway/`, `jaeger_ai/interfaces/ui/`, `jaeger_ai/interfaces/macos-shell/`, and `packages/jaeger-agent/` trees were retired in favor of standalone `packages/jaeger-*`, `frontend/web/`, and `apps/macos/`. Since 0.0.8 the only web UI is `frontend/nexus/`; `frontend/web/` was removed. See [`AGENTS.md`](../../AGENTS.md), [`README.md`](../../README.md), and [`docs/architecture/MAC_CHECKOUT_REVIEW.md`](MAC_CHECKOUT_REVIEW.md) for the current checkout layout.
 
 ## The running stack
 

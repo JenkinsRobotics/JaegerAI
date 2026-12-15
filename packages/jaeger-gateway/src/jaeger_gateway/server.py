@@ -34,10 +34,14 @@ from .routes_mcp_and_bots import register_mcp_and_bot_routes
 from .routes_memory_research import register_memory_research_routes
 from .routes_models import register_models_routes
 from .routes_nexus_compat import register_nexus_compat_routes
+from .routes_nexus_ui import register_nexus_ui_routes
 from .routes_office_avatar import register_office_avatar_routes
 from .routes_rooms_acp import register_rooms_acp_routes
 from .routes_runs_ws import register_runs_ws_routes
 from .routes_sessions import register_session_routes
+from .routes_settings import register_settings_routes
+from .routes_navigation import register_navigation_routes
+from .routes_market_sidebar import register_market_sidebar_routes
 from .routes_sessions_ext import register_session_ext_routes
 from .routes_system_admin import register_system_admin_routes
 from .routes_terminal import TERMINAL_PATH, register_terminal_routes
@@ -117,6 +121,7 @@ def create_gateway_app(
     character_vrm_attacher: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
     character_portrait_attacher: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
     avatar_performer: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    navigation_runtime: Any = None,
     specialist_agents_getter: Callable[[], dict[str, Any]] | None = None,
     office_agent_upserter: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     office_agent_deleter: Callable[[str], dict[str, Any]] | None = None,
@@ -289,6 +294,25 @@ def create_gateway_app(
     if business_store_provider is None:
         business_store_provider = lambda: business_store
     register_extension_routes(app, extensions)
+    register_settings_routes(app, store)
+    from functools import partial
+    from .inbox_delivery import inbox_for
+    from .navigation_agents import read_agents
+    from .navigation_connections import read_connections
+    from .navigation_routines import read_routines
+    from .routes_agent_profiles import register_agent_profile_routes
+    inbox = inbox_for(store) if navigation_runtime is not None else None
+    if inbox is not None:
+        inbox.initialize()
+    register_agent_profile_routes(app, store)
+    from .navigation_market import read_market
+    register_navigation_routes(app, store, inbox=inbox, readers={
+        'market': partial(read_market, extensions=extensions),
+        'agents': partial(read_agents, runtime=navigation_runtime),
+        'connections': partial(read_connections, runtime=navigation_runtime),
+        'routines': partial(read_routines, runtime=navigation_runtime),
+    })
+    register_market_sidebar_routes(app, store)
     register_awake_routes(app, store.awake, coordinator, routing_provider, governor, cognition_loop)
     ext_guard = lambda req, sid: external_session_guard(store, req, sid)
     transcribe_fn = lambda *a, **kw: transcribe_clip(*a, **kw)
@@ -464,7 +488,9 @@ def create_gateway_app(
         app.on_startup.append(_start_subsystems)
         app.on_cleanup.append(_stop_subsystems)
 
-    if static_ui_dir is not None and static_ui_dir.is_dir():
+    # Nexus is the only web UI: when its build exists it owns "/" and the SPA fallback
+    # (last registered, so API routes, /health, assets and WebSocket endpoints keep winning).
+    if register_nexus_ui_routes(app) is None and static_ui_dir is not None and static_ui_dir.is_dir():
         ui_root = static_ui_dir.resolve()
         assets_dir = ui_root / "assets"
         if assets_dir.is_dir():

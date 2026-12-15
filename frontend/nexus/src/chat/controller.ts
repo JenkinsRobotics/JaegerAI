@@ -1,0 +1,320 @@
+// The chat controller: the one place the chat module talks to the gateway client. It subscribes to events, feeds them to
+// the pure reducer, and exposes the actions the screen needs (send, stop, retry, sessions, models, routing, health).
+// Components read `getState()` through useSyncExternalStore and call these methods; they never call the gateway directly.
+import type { Gateway, GatewayEvent, ModelInfo, RoutingInfo, SessionSummary } from '../gateway/index.ts';
+import { emptyState, reduce, retryPrompt, type ChatAction, type ChatState } from './state.ts';
+
+export type ChatListener = (state: ChatState) => void;
+export type ChatControllerOptions = { startBlank?: boolean; initialSessionId?: string; healthIntervalMs?: number; now?: () => number };
+
+const errorMessage = (e: unknown): string => (e instanceof Error ? e.message : typeof e === 'string' ? e : e ? String(e) : 'Unknown error');
+
+export class ChatController {
+  readonly gateway: Gateway;
+  private readonly options: ChatControllerOptions;
+  private state: ChatState = emptyState();
+  private listeners = new Set<ChatListener>();
+  private unsubscribe: (() => void) | null = null;
+  private healthTimer: ReturnType<typeof setInterval> | null = null;
+  private sessionSeq = 0; // only the latest openSession result may become the transcript
+  private localSeq = 0;
+  private started = false;
+  private startPromise: Promise<void> | null = null;
+
+  constructor(gateway: Gateway, options: ChatControllerOptions = {}) {
+    this.gateway = gateway;
+    this.options = options;
+    this.state = { ...this.state, sessionId: options.initialSessionId ?? null };
+  }
+
+  getState = (): ChatState => this.state;
+
+  subscribe = (listener: ChatListener): (() => void) => {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  };
+
+  private dispatch(action: ChatAction): void {
+    const next = reduce(this.state, action);
+    if (next === this.state) return;
+    this.state = next;
+    for (const listener of this.listeners) listener(next);
+  }
+
+  /** Connect, load sessions, models and routing, and open the selected (or most recent) session. Safe to call twice. */
+  start(): Promise<void> {
+    if (this.startPromise) return this.startPromise;
+    this.startPromise = this.open().catch(() => undefined);
+    return this.startPromise;
+  }
+
+  private async open(): Promise<void> {
+    this.started = true;
+    this.unsubscribe = this.gateway.onEvent((event) => this.onGatewayEvent(event));
+    this.dispatch({ type: 'connection', state: 'connecting' });
+    this.gateway.connect().then(
+      () => this.dispatch({ type: 'connection', state: 'open' }),
+      () => this.dispatch({ type: 'connection', state: 'closed' }),
+    );
+    await Promise.all([this.refreshHealth(), this.refreshSessions(), this.refreshModels(), this.refreshRouting()]);
+    const interval = this.options.healthIntervalMs ?? 15_000;
+    if (interval > 0) this.healthTimer = setInterval(() => void this.refreshHealth(), interval);
+
+    if (this.options.startBlank && !this.state.sessionId) return;
+    const current = this.state.sessionId;
+    if (current) { await this.selectSession(current); return; } // a session id given by the host is trusted even if the list has not caught up
+    const latest = [...this.state.sessions].sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    if (latest) { await this.selectSession(latest.sessionId); return; }
+    if (this.state.sessionsLoaded) await this.newSession(); // an empty account: start a first conversation
+  }
+
+  /** Gateway events carry the session when the client knows it; otherwise they belong to the open session. */
+  private onGatewayEvent(event: GatewayEvent): void {
+    const tagged = event as GatewayEvent & { sessionId?: string };
+    this.dispatch({ ...tagged, sessionId: tagged.sessionId ?? this.state.sessionId ?? undefined } as ChatAction);
+  }
+
+  async dispose(): Promise<void> {
+    this.started = false;
+    this.unsubscribe?.();
+    this.unsubscribe = null;
+    if (this.healthTimer) clearInterval(this.healthTimer);
+    this.healthTimer = null;
+    this.sessionSeq++;
+  }
+
+  /** Ask the gateway to reconnect; the connection event that follows updates the banner. */
+  async reconnect(): Promise<void> {
+    this.dispatch({ type: 'connection', state: 'connecting' });
+    try {
+      await this.gateway.connect();
+      this.dispatch({ type: 'connection', state: 'open' });
+      await this.refreshHealth();
+    } catch (e) {
+      this.dispatch({ type: 'connection', state: 'closed' });
+      this.dispatch({ type: 'error', message: `Could not reconnect: ${errorMessage(e)}` });
+    }
+  }
+
+  async refreshHealth(): Promise<void> {
+    try {
+      const health = await this.gateway.health();
+      this.dispatch({ type: 'health.checked', health });
+    } catch {
+      this.dispatch({ type: 'health.checked', health: null });
+    }
+  }
+
+  async refreshSessions(): Promise<void> {
+    try {
+      const sessions = await this.gateway.listSessions();
+      this.dispatch({ type: 'sessions.loaded', sessions });
+    } catch {
+      // the list keeps its last value; the offline banner covers an unreachable gateway
+    }
+  }
+
+  async refreshModels(strict=false): Promise<void> {
+    try {
+      this.dispatch({ type: 'models.loaded', models: await this.gateway.listModels(strict) });
+    } catch {
+      if(strict)throw new Error('Could not refresh models.');
+      // the picker shows the routing's model until the list loads
+    }
+  }
+
+  async followDefault():Promise<boolean>{
+    const sid=this.state.sessionId;
+    const routing=await this.gateway.composer?.followDefault?.(sid);
+    if(!routing||this.state.sessionId!==sid)return false;
+    this.dispatch({type:'routing.set',routing});
+    return true;
+  }
+
+  async refreshRouting(): Promise<void> {
+    try {
+      this.dispatch({ type: 'routing.set', routing: await this.gateway.getRouting() });
+    } catch {
+      // keep the last known routing
+    }
+  }
+
+  /** Make a model the primary one; the gateway's answer is the new routing. */
+  async setPrimary(modelId: string): Promise<RoutingInfo | null> {
+    try {
+      const sid=this.state.sessionId;
+      const provider=this.state.models.find(m=>m.id===modelId)?.provider??'Custom';
+      let routing:RoutingInfo;
+      if(this.state.routing?.session_selection===true){
+        if(!this.gateway.composer?.selectModel)throw Error('Chat selection unavailable');
+        routing=await this.gateway.composer.selectModel(sid,provider,modelId);
+        if(sid!==this.state.sessionId)return null;
+      }else routing=await this.gateway.setRouting({primary:modelId});
+      this.dispatch({ type: 'routing.set', routing });
+      return routing;
+    } catch (e) {
+      this.dispatch({ type: 'error', message: `Could not switch model: ${errorMessage(e)}` });
+      return null;
+    }
+  }
+
+  async openSession(sessionId: string): Promise<void> {
+    if (this.state.sessionId !== sessionId) return;
+    const seq = ++this.sessionSeq;
+    try {
+      const messages = await this.gateway.openSession(sessionId);
+      if (seq !== this.sessionSeq || this.state.sessionId !== sessionId) return; // a slower reply for a session we left
+      this.dispatch({ type: 'history', messages, sessionId });
+    } catch (e) {
+      if (seq !== this.sessionSeq) return;
+      this.dispatch({ type: 'error', message: `Could not open the conversation: ${errorMessage(e)}`, sessionId });
+    }
+  }
+
+  /** Switch to a session: the transcript is cleared at once and filled when its history arrives. */
+  async selectSession(sessionId: string): Promise<void> {
+    if (!sessionId) return;
+    this.dispatch({ type: 'session.selected', sessionId });
+    await this.openSession(sessionId);
+  }
+
+  async newSession(title?: string): Promise<SessionSummary | null> {
+    try {
+      const session = await this.gateway.createSession(title);
+      this.dispatch({ type: 'session.added', session });
+      this.dispatch({ type: 'session.selected', sessionId: session.sessionId });
+      this.dispatch({ type: 'history', messages: [], sessionId: session.sessionId });
+      await this.refreshSessions();
+      return session;
+    } catch (e) {
+      this.dispatch({ type: 'error', message: `Could not start a new chat: ${errorMessage(e)}` });
+      return null;
+    }
+  }
+
+  async startWithAgent(agentIds:string[],title?:string){
+    const nav=this.gateway.navigation;
+    if(!nav||this.state.pending)throw Error('Chat unavailable');
+    const session=title?await nav.createGroup(title,agentIds):await nav.chat(agentIds[0]);
+    this.dispatch({type:'session.added',session});
+    await this.selectSession(session.sessionId);
+  }
+  async pinChat(sessionId:string,pinned:boolean){
+    if(!this.gateway.pinChat)return false;
+    try{
+      await this.gateway.pinChat(sessionId,pinned);
+      this.dispatch({type:'session.patch',sessionId,patch:{pinned}});
+      return true;
+    }catch{return false;}
+  }
+
+  async renameSession(sessionId: string, title: string): Promise<void> {
+    const clean = title.trim();
+    if (!clean) return;
+    try {
+      await this.gateway.renameSession(sessionId, clean);
+      this.dispatch({ type: 'session.patch', sessionId, patch: { title: clean } });
+    } catch (e) {
+      this.dispatch({ type: 'error', message: `Could not rename: ${errorMessage(e)}` });
+    }
+  }
+
+  /** Delete a conversation. If it was the open one, the most recent remaining conversation opens, or a new one starts. */
+  async deleteSession(sessionId: string): Promise<void> {
+    const wasOpen = this.state.sessionId === sessionId;
+    try {
+      await this.gateway.deleteSession(sessionId);
+    } catch (e) {
+      this.dispatch({ type: 'error', message: `Could not delete: ${errorMessage(e)}` });
+      return;
+    }
+    this.dispatch({ type: 'session.removed', sessionId });
+    if (!wasOpen) return;
+    const latest = [...this.state.sessions].sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    if (latest) await this.selectSession(latest.sessionId);
+    else { this.dispatch({ type: 'session.selected', sessionId: '' }); await this.newSession(); }
+  }
+
+  private async ensureSession(): Promise<string | null> {
+    if (this.state.sessionId) return this.state.sessionId;
+    const session = await this.newSession();
+    return session?.sessionId ?? null;
+  }
+
+  /** Send a message. The user's row appears at once; if the gateway never takes it, the row becomes a retryable failure. */
+  async send(text: string, images?: string[]): Promise<boolean> {
+    const prompt = text.trim();
+    if (!prompt) return false;
+    const sessionId = await this.ensureSession();
+    if (!sessionId) return false;
+    const id = `local-${++this.localSeq}`;
+    this.dispatch({ type: 'sent', sessionId, id, text: prompt, images: images?.length ? images : undefined });
+    try {
+      await this.gateway.send(sessionId, prompt, images?.length ? images : undefined);
+      return true;
+    } catch (e) {
+      this.dispatch({ type: 'send.failed', sessionId, id, message: errorMessage(e) || 'The message did not reach the gateway.' });
+      return false;
+    }
+  }
+
+  /** Resend a failed row's prompt without adding another user row, as a regenerate of the same turn. */
+  async retry(rowId: string): Promise<boolean> {
+    const prompt = retryPrompt(this.state, rowId);
+    if (!prompt) return false;
+    return this.resend(prompt);
+  }
+
+  private async resend(prompt: string): Promise<boolean> {
+    const sessionId = await this.ensureSession();
+    if (!sessionId) return false;
+    try {
+      await this.gateway.send(sessionId, prompt);
+      return true;
+    } catch (e) {
+      this.dispatch({ type: 'resend.failed', sessionId, message: errorMessage(e) || 'The message did not reach the gateway.', prompt });
+      return false;
+    }
+  }
+
+  /** Stop the reply in progress. The draft is closed at once; a late final message still lands in its row. */
+  async stop(): Promise<void> {
+    const sessionId = this.state.sessionId;
+    if (!sessionId || !this.state.pending) return;
+    try {
+      await this.gateway.stop(sessionId);
+    } catch (e) {
+      this.dispatch({ type: 'error', message: `Could not stop: ${errorMessage(e)}` });
+    }
+    this.dispatch({ type: 'stopped', sessionId });
+  }
+
+  /** Answer an approval or question the agent raised. */
+  async respond(requestId: string, decision: 'approve' | 'deny' | 'answer', value?: string): Promise<void> {
+    try {
+      await this.gateway.respond(requestId, decision, value);
+      this.dispatch({ type: 'request.answered', requestId });
+    } catch (e) {
+      this.dispatch({ type: 'error', message: `Could not send the decision: ${errorMessage(e)}` });
+    }
+  }
+
+  /** The models for the picker, loading them once on demand. */
+  async models(): Promise<ModelInfo[]> {
+    if (!this.state.models.length) await this.refreshModels();
+    return this.state.models;
+  }
+  /** Change the thinking effort through the gateway and report whether it saved. */
+  async setEffort(effort: 'low' | 'medium' | 'high'): Promise<boolean> {
+    try {
+      const routing = await this.gateway.setRouting({ reasoning_effort: effort });
+      // Count it as saved only when the gateway echoes the chosen value back.
+      const saved = (routing as { reasoning_effort?: unknown } | null)?.reasoning_effort === effort;
+      if (saved) this.dispatch({ type: 'routing.set', routing });
+      return saved;
+    } catch {
+      return false;
+    }
+  }
+
+}

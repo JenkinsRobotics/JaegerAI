@@ -1,0 +1,64 @@
+/* Round 1 toward the Hermes layout, measured at 1440x900 against the Hermes interface. */
+
+/* Sidebar: Hermes width, flat items, soft-grey selection. */
+.nx-app { --nx-sidebar-w: 200px; }
+.nx-app .nx-sidebar { padding: 10px 8px 8px; }
+.nx-app .nx-sections { gap: 4px; }
+.nx-app .nx-section + .nx-section { padding-top: 8px; border-top: 0; }
+.nx-app .nx-caption { display: none; }
+.nx-app .nx-row { height: 36px; min-height: 36px; font-size: 14px; border-radius: 8px; padding: 0 10px; color: rgba(242, 242, 242, 0.78); }
+.nx-app .nx-row .nx-icon { width: 16px; height: 16px; opacity: 0.9; }
+.nx-app .nx-row[aria-current="page"], .nx-app .nx-row[aria-current="page"]:hover { background: rgba(242, 242, 242, 0.1) !important; color: rgba(242, 242, 242, 0.92) !important; }
+.nx-app .nx-row:hover:not(:disabled):not([aria-current="page"]) { background: rgba(242, 242, 242, 0.05); }
+.nx-app .nx-brand { font-size: 16px; }
+.nx-app .nx-settings { margin-top: auto; border-bottom: 0; padding-bottom: 4px; }
+.nx-app .nx-profile { border-top: 1px solid rgba(242, 242, 242, 0.08); padding-top: 10px; }
+
+/* Top bar of the conversation: only the right-hand panel control remains on the chat screen. */
+.nx-workspace .workspace-topbar { min-height: 44px; padding: 4px 10px; justify-content: flex-end; border-bottom: 1px solid rgba(242, 242, 242, 0.06); }
+.nx-workspace .workspace-topbar > :not(.browser-toggle) { display: none; }
+
+/* Chats column: like Hermes's list column. */
+.nx-chat-rail { width: 300px; padding: 10px 8px; border-right: 1px solid rgba(242, 242, 242, 0.06); }
+.nx-chat-rail-head { padding: 4px 6px 10px; }
+.nx-chat-new { justify-content: flex-start !important; border-radius: 8px; height: 36px; font-size: 14px; }
+.nx-chat-rail-item { border-radius: 8px; }
+.nx-chat-rail-title { font-size: 14px; }
+
+/* Conversation header. */
+.nx-chat-bar { min-height: 44px; padding: 0 16px; border-bottom: 1px solid rgba(242, 242, 242, 0.06); }
+.nx-chat-title { font-size: 15px; font-family: "Mona Sans", ui-sans-serif, sans-serif; font-weight: 500; }
+.nx-chat-status { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 12px; }
+
+/* Welcome line, in the spirit of Hermes's greeting. */
+.nx-chat-empty { font-family: "Oswald", "Mona Sans", sans-serif; font-size: 34px; font-weight: 400; color: rgba(242, 242, 242, 0.86); letter-spacing: 0.01em; }
+
+/* Message bar: a wide rounded bar with a round send button. */
+.nx-chat-composer { padding: 12px 24px 16px; }
+.nx-chat-composer-row { min-height: 48px; border-radius: 16px; padding: 6px 8px 6px 16px; background: rgba(242, 242, 242, 0.04); border: 1px solid rgba(242, 242, 242, 0.12); }
+.nx-chat-composer-row textarea { background: transparent; font-size: 15px; }
+.nx-chat-send { width: 38px; height: 38px; min-width: 38px; border-radius: 50%; background: var(--aether-color-accent); color: #f2f2f2; }
+
+/* Status chips sit at the right, as in Hermes. */
+.nx-status-chips { justify-content: flex-end; }
+
+/* Jaeger Market and screens still being rebuilt. */
+.nx-market, .nx-coming { padding: 32px 40px; }
+.nx-market h1, .nx-coming h1 { font-family: "Oswald", "Mona Sans", sans-serif; font-size: 30px; font-weight: 400; margin: 0 0 8px; }
+.nx-market-note { color: rgba(242, 242, 242, 0.6); margin: 0 0 24px; }
+.nx-market-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
+.nx-market-card { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; padding: 18px; border-radius: 12px; border: 1px solid rgba(242, 242, 242, 0.1); background: rgba(242, 242, 242, 0.04); color: rgba(242, 242, 242, 0.9); font: inherit; cursor: pointer; text-align: left; }
+.nx-market-card:hover { background: rgba(242, 242, 242, 0.08); }
+.nx-market-icon { display: inline-flex; }
+
+/* Round 1 follow-up (seen in the browser): the chat module's own rules were still winning. */
+.nx-app .nx-row[aria-current="page"] { box-shadow: none !important; border-color: transparent !important; outline-color: transparent !important; }
+.nx-chat-empty, .nx-chat-empty p { font-family: "Oswald", "Mona Sans", sans-serif !important; font-size: 34px !important; font-weight: 400 !important; color: rgba(242, 242, 242, 0.86) !important; }
+.nx-chat .nx-chat-send { width: 38px !important; height: 38px !important; min-width: 38px !important; border-radius: 50% !important; background: var(--nx-chat-accent, #2323f0) !important; color: #f2f2f2 !important; border: 0 !important; }
+.nx-chat .nx-chat-send:disabled { background: rgba(242, 242, 242, 0.08) !important; color: rgba(242, 242, 242, 0.4) !important; }
+.nx-chat-rail-heading { font-family: "Oswald", "Mona Sans", sans-serif; font-size: 26px; font-weight: 400; margin: 0 0 8px; color: rgba(242, 242, 242, 0.9); }
+
+.nx-app .nx-row[aria-current="page"] .nx-icon { color: inherit !important; }
+.nx-chat .nx-chat-input { resize: none !important; }
+.nx-chat .nx-chat-input { overflow-y: hidden !important; scrollbar-width: none; }
+.nx-chat .nx-chat-input::-webkit-scrollbar { display: none; }

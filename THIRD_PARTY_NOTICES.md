@@ -4,9 +4,7 @@ JaegerAI is licensed under the Apache License, Version 2.0.
 
 ## Mac workbench
 
-The browser UI (`frontend/web/apps/desktop` and `frontend/web/apps/shared`) derives from [Hermes Agent](https://github.com/NousResearch/hermes-agent/tree/2e0157dd930767521e3f9ed1a7f61a7b59a0576d/apps/desktop). Keep the [UI MIT license](frontend/web/LICENSE) and the [Bots MIT license](frontend/web/apps/desktop/src/plugins/hermes-bots/LICENSE) with the workbench. The same upstream revision supplies the test corpus from `tests/fixtures/identifier_speech_corpus.json`, the Bot Relay parameter names from `tui_gateway/contracts/canonical_projections.py` and the adapted guest preview from `hermes_cli/webapp_previews.py`.
-
-The bundled fonts carry the SIL Open Font License 1.1. Their notices cover [Mona Sans](frontend/web/apps/desktop/src/fonts/MonaSans-OFL.txt), [Oswald](frontend/web/apps/desktop/src/fonts/Oswald-OFL.txt) and [JetBrains Mono](frontend/web/apps/desktop/src/fonts/JetBrainsMono-OFL.txt). The installer includes these five texts in `THIRD-PARTY-NOTICES.txt` at the root of each production WebUI build.
+The Hermes-derived browser workbench (`frontend/web`) and its bundled fonts left the 0.0.8 release. Nexus (`frontend/nexus`) is the only web UI and carries no Hermes Agent code. The [Hermes Agent MIT text](licenses/Hermes-Agent-MIT.txt) stays with the release because the backend modules listed below derive from that project. The same upstream revision once supplied the test corpus from `tests/fixtures/identifier_speech_corpus.json`, the Bot Relay parameter names from `tui_gateway/contracts/canonical_projections.py` and the adapted guest preview from `hermes_cli/webapp_previews.py`.
 
 ## Other components
 

@@ -1,0 +1,72 @@
+.nx-browser .browser-strip {
+  padding: 2px 8px 2px 0;
+  background: var(--aether-color-bg-shell);
+  border-bottom: 1px solid var(--aether-color-border);
+}
+
+.browser-strip nav { flex: 1; min-width: 0; }
+.browser-strip .browser-tab { flex: 0 0 auto; border: 1px solid transparent; }
+.browser-strip .browser-tab[data-current="true"] {
+  border-color: var(--aether-color-border);
+  background: var(--aether-color-bg-panel);
+}
+.browser-strip .browser-tab button:first-child {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 9px;
+}
+.browser-tab svg, .browser-search svg { flex: 0 0 auto; color: var(--aether-color-text-dim); }
+.browser-tab span { overflow: hidden; text-overflow: ellipsis; }
+
+.browser-start {
+  height: 100%;
+  overflow: auto;
+  box-sizing: border-box;
+  display: flex;
+  padding: clamp(16px, 5%, 38px);
+  container-type: inline-size;
+}
+.browser-launcher { width: min(100%, 580px); margin: auto; padding-block: 12px; }
+.nx-browser .browser-search {
+  gap: 10px;
+  padding: 5px 13px;
+  border: 1px solid var(--aether-color-border-control);
+  border-radius: 16px;
+  background: var(--aether-color-bg-shell);
+}
+.nx-browser .browser-search:focus-within { border-color: var(--aether-color-border-focus); }
+.nx-browser .browser-search input { border: 0; background: transparent; padding: 9px 0; outline: 0; }
+.browser-launcher h2 {
+  color: var(--aether-color-text-dim);
+  font-size: .81rem;
+  font-weight: 600;
+  margin: 24px 0 9px;
+}
+.browser-shortcuts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.nx-browser .browser-shortcuts button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 82px;
+  padding: 11px;
+  text-align: left;
+  background: var(--aether-color-bg-inset);
+  border: 1px solid var(--aether-color-border);
+}
+.browser-shortcuts svg { width: 17px; height: 17px; }
+.browser-shortcuts small { font-size: .68rem; color: var(--aether-color-text-dim); }
+.nx-browser .browser-shortcuts button:disabled { opacity: 1; color: var(--aether-color-text-dim); cursor: default; }
+.nx-browser .browser-shortcuts button:disabled:hover { background: var(--aether-color-bg-inset); }
+.nx-browser button:focus-visible { outline: 2px solid var(--aether-color-border-focus); outline-offset: -2px; }
+.browser-file-list button { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+.browser-file-list svg { flex: 0 0 auto; }
+.browser-file-list p, .browser-error { padding-inline: 10px; }
+.browser-file-view { width: 100%; min-width: 0; }
+.browser-file-view h2, .browser-file-view pre { overflow-wrap: anywhere; }
+.browser-file-view pre { white-space: pre-wrap; }
+
+@container (max-width: 390px) {
+  .browser-shortcuts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

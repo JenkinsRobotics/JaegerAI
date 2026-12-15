@@ -1,0 +1,36 @@
+/* Layout pass: bring Nexus's frame in line with Hermes Agent's.
+   Loaded after app.css and app-shell.css, so these rules win. Scoped to the app shell. */
+
+/* Page and main panel: Hermes keeps the conversation inside a rounded panel with a margin. */
+.nx-app { --nx-sidebar-w: 300px; --nx-panel-gap: 8px; --nx-panel-radius: 18px; padding: 0; gap: 0 var(--nx-panel-gap); }
+.nx-app .nx-main {
+  margin: var(--nx-panel-gap) var(--nx-panel-gap) var(--nx-panel-gap) 0;
+  border-radius: var(--nx-panel-radius);
+  overflow: hidden;
+  border: 1px solid var(--aether-color-border-subtle, rgb(41, 41, 47));
+  background: var(--aether-color-bg-panel);
+}
+
+/* Sidebar: closer to Hermes's width and row rhythm. */
+.nx-app .nx-sidebar { width: var(--nx-sidebar-w); padding: 10px 10px 8px; gap: 10px; border-right: 0; --nx-row: 40px; }
+.nx-app .nx-sidebar.nx-collapsed { width: 72px; }
+.nx-app .nx-sections { gap: 16px; }
+
+/* Status bar: one row, room for the chips, never over the composer. */
+.nx-app .nx-status { height: auto; min-height: 36px; padding: 4px 14px; gap: 12px; flex-wrap: nowrap; }
+.nx-app .nx-status-message { overflow: hidden; }
+.nx-status-chips { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; justify-content: center; gap: 6px; }
+.nx-status-chips::-webkit-scrollbar { display: none; }
+.nx-status-chips .nx-chip { flex: none; height: 22px; }
+@media (max-width: 1100px) { .nx-status-chips { justify-content: flex-start; } .nx-status-chips .nx-chip-label { display: none; } }
+
+/* Top controls: keep every control inside the panel. */
+.nx-workspace .workspace-topbar { min-height: 52px; height: auto; padding: 6px 10px 6px 14px; overflow: visible; align-items: center; }
+.nx-workspace .workspace-topbar > * { flex: none; }
+.nx-workspace .workspace-chat-identity { min-width: 0; }
+
+/* Chat column: a readable rail and a composer with side gutters, like Hermes. */
+.nx-chat-rail { width: 260px; min-width: 200px; }
+.nx-chat-composer { padding: 10px 16px 14px; }
+.nx-chat-bar { padding-inline: 14px; }
+@media (max-width: 900px) { .nx-chat-rail { width: 200px; } }

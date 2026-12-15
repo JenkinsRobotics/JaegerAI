@@ -1,0 +1,184 @@
+// Adapted from Hermes Desktop app/routines (Nous Research, MIT; notice in routines.css).
+import {useEffect, useRef, useState} from 'react';
+import {ChevronRight, Pause, Pencil, Play, Plus, RefreshCw, X} from 'lucide-react';
+import type {Routine} from '../gateway/types';
+import type {PageProps} from './shared';
+import './routines.css';
+
+// Optional gateway extension: read('routines') => {routines: Info[], templates?: Template[]}.
+// Only UI-safe strings, no raw logs/config. action('routines', run|stop|edit, {id,...draft})
+// must return {ok:true}; edit replaces only name, instruction and local cron.
+type Draft = {name:string; instruction:string; cron:string};
+type Template = Draft & {category:string};
+type Info = Partial<Draft> & {id:string; agent?:string; schedule?:string; delivery?:string;
+  last?:string; next?:string; status?:'failed'|'delivery'|'overdue'|'running'|'finished';
+  actions?:string[]; runs?:{when:string; duration?:string; outcome:string; sid?:string}[]};
+type Extra = {destinations?:{
+  read(id:string):Promise<Record<string,unknown>>;
+  action(id:string,action:string,input:Record<string,unknown>):Promise<Record<string,unknown>>;
+}};
+const labels = {failed:'Failed', delivery:'Not delivered', overdue:'Overdue', running:'Running', finished:'Finished'};
+const groups = ['Needs attention','Scheduled','Paused','Finished'];
+const description = 'Let an agent do something on its own at the times you choose, and send you the results.';
+const unavailable = 'Unavailable';
+function group(row:Routine, info?:Info) {
+  if (info?.status === 'finished') return 3;
+  if (info?.status && info.status !== 'running') return 0;
+  return row.enabled ? 1 : 2;
+}
+function matches(query:string, text:string) {
+  return query.toLowerCase().trim().split(/\s+/).every(word=>text.toLowerCase().includes(word));
+}
+
+export default function Page({gateway,go,back}:PageProps) {
+  const api = (gateway as PageProps['gateway'] & Extra).destinations;
+  const [rows,setRows] = useState<Routine[]|null>(null);
+  const [infos,setInfos] = useState(new Map<string,Info>());
+  const [templates,setTemplates] = useState<Template[]>([]);
+  const [id,select] = useState('');
+  const [query,search] = useState('');
+  const [sheet,open] = useState<'new'|'edit'|null>(null);
+  const [busy,setBusy] = useState(true);
+  const [error,setError] = useState('');
+  const [revision,reload] = useState(0);
+  const refresh = () => {setBusy(true); setError(''); reload(x=>x+1)};
+  useEffect(()=>{
+    let active=true;
+    setBusy(true);
+    setInfos(new Map()); setTemplates([]);
+    async function load() {
+      try {
+        const list=await gateway.listRoutines?.();
+        if (!Array.isArray(list)) throw Error();
+        if (!active) return;
+        setRows(list);
+        select(prev=>list.some(row=>row.id===prev)?prev:'');
+        setError('');
+      } catch {
+        if(active) setError('Could not load routines.');
+        return;
+      } finally { if(active) setBusy(false); }
+      try {
+        const data=await api?.read('routines');
+        if(!active) return;
+        if(Array.isArray(data?.routines)) setInfos(new Map(data.routines.filter(x=>typeof x?.id==='string').map(x=>[x.id,x])));
+        if(Array.isArray(data?.templates)) setTemplates(data.templates.filter(t=>t && [t.name,t.instruction,t.cron,t.category].every(v=>typeof v==='string')));
+      } catch { /* Base list and enable controls work without extended metadata. */ }
+    }
+    void load(); return ()=>{active=false};
+  },[gateway,api,revision]);
+  async function change(work:()=>Promise<void>) {
+    if(busy) return;
+    setBusy(true); setError('');
+    try { await work(); open(null); refresh(); }
+    catch {setBusy(false); setError('Change not confirmed. Refresh before trying again.');}
+  }
+  const row=rows?.find(x=>x.id===id);
+  const info=infos.get(id);
+  const allow=(action:string)=>!!api?.action && info?.actions?.includes(action);
+  const act=(action:string,draft?:Draft)=>change(async()=>{
+    if(!allow(action) || (await api!.action('routines',action,{id,...draft})).ok!==true) throw Error();
+  });
+  const run=info?.status==='running'?'stop':'run';
+  const toggle=row?.enabled?'Pause':'Resume';
+  const edit=allow('edit') && info?.instruction && info.cron;
+  const create=<button className="primary" disabled={busy||!gateway.createRoutine} title={!gateway.createRoutine?'Creation unavailable':undefined} onClick={()=>{setError('');open('new')}}><Plus size={16}/>New routine</button>;
+  const retry=<button aria-label="Refresh routines" title="Refresh routines" disabled={busy} onClick={refresh}><RefreshCw size={15}/></button>;
+  const searching=(rows?.length??0)>=9;
+  const visible=rows?.filter(x=>!searching || matches(query,[x.name,infos.get(x.id)?.agent,infos.get(x.id)?.schedule,infos.get(x.id)?.cron].join(' ')));
+  return <div className="nd-routines" onKeyDown={e=>{
+    if(e.key!=='Escape'||sheet||e.defaultPrevented) return;
+    e.stopPropagation(); if(id) select(''); else if(query) search(''); else back();
+  }}>
+    <div className="stage" key={row?.id??'list'}>
+      {row && <nav><button onClick={()=>select('')}>Routines</button> / <span>{row.name}</span></nav>}
+      <header><div><div className="title"><h1>{row?.name??'Routines'}</h1>
+        {row && <span className="chip">{info?.status?labels[info.status]:row.enabled?'On':'Paused'}</span>}</div>
+        {!row && !!rows?.length && <p>{description}</p>}</div>
+        <div className="actions">{row ? <>
+          <button className="primary" disabled={busy||!allow(run)} title={allow(run)?'Control this run':'Run control unavailable'} onClick={()=>void act(run)}>{run==='stop'?'Stop':row.enabled?'Run now':'Run routine'}</button>
+          {info?.status!=='finished' && <button disabled={busy||!gateway.enableRoutine} title={gateway.enableRoutine?toggle:'Scheduling unavailable'} aria-label={toggle} onClick={()=>void change(()=>gateway.enableRoutine!(row.id,!row.enabled))}>{row.enabled?<Pause size={16}/>:<Play size={16}/>}</button>}
+          <button aria-label="Edit" title={edit?'Edit':'Editing unavailable'} disabled={busy||!edit} onClick={()=>{setError('');open('edit')}}><Pencil size={16}/></button>
+        </> : !!rows?.length && create}{rows && retry}</div>
+      </header>
+      {!sheet && error && <div role="alert">{error} <button disabled={busy} onClick={refresh}>Retry</button></div>}
+      {row ? <Detail info={info} row={row} go={go} retry={allow('run')&&!busy?()=>void act('run'):undefined}/> :
+       !rows ? busy && <div className="card skeleton" role="status" aria-label="Loading routines">{[0,1,2,3].map(i=><i key={i}/>)}</div> :
+       !rows.length ? <div className="empty"><h2>No routines yet</h2><p>{description}</p>{create}</div> :
+       <div className="sections">
+        {searching && <input type="search" aria-label="Search routines" placeholder="Search routines" value={query} onChange={e=>search(e.target.value)}/>}
+        {!visible?.length && <p>No routines match your search.</p>}
+        {groups.map((name,index)=>{
+          const items=visible?.filter(x=>group(x,infos.get(x.id))===index);
+          return items?.length ? <section key={name}><h2>{name}<small>{items.length}</small></h2><div className="card">
+            {items.map(x=>{
+              const meta=infos.get(x.id);
+              return <button key={x.id} className="row" onClick={()=>select(x.id)}>
+                <span className="copy"><span>{x.name}</span><small>{meta?.schedule||meta?.cron||'Schedule unavailable'}</small></span>
+                {meta?.status && index!==3 && <span className="chip">{labels[meta.status]}</span>}
+                {meta?.agent && <code>{meta.agent}</code>}<ChevronRight size={16}/>
+              </button>
+            })}
+          </div></section>:null;
+        })}
+       </div>}
+    </div>
+    {sheet && <Sheet initial={sheet==='edit' && row?{name:row.name,instruction:info!.instruction!,cron:info!.cron!}:undefined}
+      templates={templates} busy={busy} error={error} close={()=>{open(null);setError('')}}
+      save={draft=>sheet==='edit'?void act('edit',draft):void change(()=>gateway.createRoutine!(draft.name,draft.instruction,draft.cron))}/>}
+  </div>;
+}
+
+function Detail({row,info,go,retry}:{row:Routine;info?:Info;go:PageProps['go'];retry?:()=>void}) {
+  const [expanded,expand]=useState(false);
+  const text=info?.instruction||unavailable;
+  const long=text.length>640||text.split('\n').length>8;
+  const facts=[['Frequency',info?.schedule||info?.cron],['Last ran',info?.last],['Next run',row.enabled?info?.next:'Paused'],['Send results to',info?.delivery]];
+  return <div className="sections">
+    {group(row,info)===0 && <div role="alert">{labels[info!.status!]} {retry && <button onClick={retry}>Retry</button>}</div>}
+    <section className="card summary"><div><h2>Instruction</h2><p className={long&&!expanded?'fold':''}>{text}</p>
+      {long && <button aria-expanded={expanded} onClick={()=>expand(!expanded)}>{expanded?'Collapse':'Expand'}</button>}</div>
+      <dl>{facts.map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value||unavailable}</dd></div>)}</dl>
+    </section>
+    <section><h2>Run history</h2><div className="card history">
+      {!Array.isArray(info?.runs)?<p>Run history unavailable.</p>:!info.runs.length?<p>No runs yet.</p>:
+       <table><thead><tr><th>When</th><th>Duration</th><th>Outcome</th></tr></thead><tbody>
+        {info.runs.map((run,i)=><tr key={i}><td>{run.sid?<button onClick={()=>go('chat',run.sid)}>{run.when}<ChevronRight size={14}/></button>:run.when}</td><td>{run.duration||'—'}</td><td>{run.outcome}</td></tr>)}
+       </tbody></table>}
+    </div></section>
+  </div>;
+}
+
+function Sheet({initial,templates,busy,error,close,save}:{initial?:Draft;templates:Template[];busy:boolean;error:string;close:()=>void;save:(draft:Draft)=>void}) {
+  const dialog=useRef<HTMLDialogElement>(null);
+  const [draft,set]=useState(initial);
+  const [query,search]=useState('');
+  const [frequency,choose]=useState(initial?'Custom':'Daily');
+  const [time,at]=useState('09:00');
+  const [day,on]=useState('1');
+  useEffect(()=>{const el=dialog.current!;el.showModal();return ()=>el.close()},[]);
+  const [hour,minute]=time.split(':').map(Number);
+  const cron=frequency==='Custom'?draft?.cron.trim():`${minute} ${frequency==='Hourly'?'*':hour} ${frequency==='Monthly'?day:'*'} * ${frequency==='Weekly'?day:frequency==='Weekdays'?'1-5':'*'}`;
+  const choices=templates.filter(t=>matches(query,t.name+' '+t.category));
+  return <dialog ref={dialog} aria-label={initial?'Edit routine':'New routine'} onCancel={e=>{e.preventDefault();if(!busy)close()}} onClick={e=>{if(e.target===dialog.current&&!busy)close()}}>
+    <form onSubmit={e=>{e.preventDefault();if(draft && cron && !busy)save({name:draft.name.trim(),instruction:draft.instruction.trim(),cron})}}>
+      <h2>{initial?'Edit routine':'New routine'}<button type="button" aria-label="Close" disabled={busy} onClick={close}><X size={16}/></button></h2>
+      {!draft ? <><p>Start from</p><button type="button" onClick={()=>set({name:'',instruction:'',cron:''})}>Blank routine<ChevronRight size={16}/></button>
+        {templates.length ? <><input type="search" aria-label="Search templates" placeholder="Search templates" value={query} onChange={e=>search(e.target.value)}/>
+          {!choices.length && <p>No matching templates.</p>}
+          {choices.map((t,i)=><button type="button" key={i} onClick={()=>{set(t);choose('Custom')}}>{t.name} · {t.category}</button>)}</>:<p>Templates unavailable.</p>}</> : <>
+        <label>Name<input required value={draft.name} onChange={e=>set({...draft,name:e.target.value})}/></label>
+        <label>Instruction<textarea rows={5} required value={draft.instruction} onChange={e=>set({...draft,instruction:e.target.value})}/></label>
+        <label>Frequency (local time)<select value={frequency} onChange={e=>{choose(e.target.value);on('1')}}>{['Hourly','Daily','Weekdays','Weekly','Monthly','Custom'].map(f=><option key={f}>{f}</option>)}</select></label>
+        {frequency==='Custom'?<label>Cron expression<input required placeholder="0 9 * * 1" value={draft.cron} onChange={e=>set({...draft,cron:e.target.value})}/></label>:<>
+          {frequency==='Weekly' && <label>On<select value={day} onChange={e=>on(e.target.value)}>{['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'].map((s,i)=><option key={s} value={i}>{s}</option>)}</select></label>}
+          {frequency==='Monthly' && <label>Day of month<input required type="number" min={1} max={31} value={day} onChange={e=>on(e.target.value)}/></label>}
+          {frequency==='Hourly'?<label>Minute of each hour<input type="number" min={0} max={59} required value={time.split(':')[1]} onChange={e=>at('09:'+e.target.value)}/></label>:<label>At<input type="time" required value={time} onChange={e=>at(e.target.value)}/></label>}
+        </>}
+        {!initial && <p>Created paused. Results go to the bot’s direct messages.</p>}
+        {error && <p role="alert">{error}</p>}
+        <footer><button type="button" disabled={busy} onClick={close}>Cancel</button><button className="primary" disabled={busy||!draft.name.trim()||!draft.instruction.trim()||!cron}>{initial?'Save changes':'Create routine'}</button></footer>
+      </>}
+    </form>
+  </dialog>;
+}

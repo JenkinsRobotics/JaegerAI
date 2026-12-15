@@ -1,0 +1,205 @@
+/* The message bar, copied from Hermes's composer (measured at a 1440 px window): a 52 px rounded bar; a plus button; the
+   text; the model name; the effort (Low / Med / High) with a chevron; a microphone with a chevron; a round 44 px send button
+   in near-white with a dark icon; and a thin coloured underline along the bottom edge.
+   Imported from Composer.tsx. Every selector carries `.nx-chat .nx-chat-composer` so these rules win over the layout rounds
+   (round1.css, round2.css) whatever the load order; the round1 rules that use !important are answered with !important. */
+
+/* ---------- the bar ---------- */
+
+.nx-chat .nx-chat-composer .nx-chat-composer-row {
+  position: relative;
+  display: flex; /* the layout rounds lay the row out as a four-column grid; the bar now has six controls */
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  min-height: 52px;
+  padding: 3px 4px 3px 6px;
+  border-radius: 16px;
+  background: rgba(242, 242, 242, 0.04);
+  border: 1px solid rgba(242, 242, 242, 0.12);
+}
+/* The underline: 2 px, the brand blue through the spectrum to the warm end, quiet at rest and stronger while the bar has focus. */
+.nx-chat .nx-chat-composer .nx-chat-composer-row::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 0 0 16px 16px;
+  pointer-events: none;
+  background: linear-gradient(to right, #0000f2, #aa1515 84.135%, #ddd61c);
+  opacity: 0.4;
+}
+.nx-chat .nx-chat-composer .nx-chat-composer-row:focus-within::after { opacity: 0.8; }
+
+/* ---------- plus button (attach or add) ---------- */
+
+.nx-chat .nx-chat-composer .nx-chat-composer-add {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: rgba(242, 242, 242, 0.7);
+}
+.nx-chat .nx-chat-composer .nx-chat-composer-add:hover:not(:disabled) { background: rgba(242, 242, 242, 0.08); color: #f2f2f2; }
+.nx-chat .nx-chat-composer .nx-chat-composer-add:disabled { opacity: 0.5; }
+
+/* ---------- the text: never below 160 px; the model name gives way first ---------- */
+
+.nx-chat .nx-chat-composer .nx-chat-input {
+  flex: 1 0 160px; /* grows into the free space, never shrinks below its 160 px basis */
+  width: auto;
+  min-width: 160px;
+  margin: 0;
+  padding: 10px 4px;
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.4;
+  color: rgba(242, 242, 242, 0.9);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  resize: none;
+  max-height: 220px;
+}
+.nx-chat .nx-chat-composer .nx-chat-input::placeholder { color: rgba(242, 242, 242, 0.64); }
+.nx-chat .nx-chat-composer .nx-chat-input:focus { border: 0; outline: none; }
+.nx-chat .nx-chat-composer .nx-chat-input:disabled { opacity: 0.6; }
+
+/* ---------- model name: a quiet pill that truncates with an ellipsis first ---------- */
+
+.nx-chat .nx-chat-composer .nx-chat-model {
+  flex: 0 1 auto; /* shrinks before the text does */
+  min-width: 0;
+  max-width: 260px;
+}
+.nx-chat .nx-chat-composer .nx-chat-model-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: rgba(242, 242, 242, 0.9);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  max-width: 100%;
+  white-space: nowrap;
+}
+.nx-chat .nx-chat-composer .nx-chat-model-pill > svg { flex: none; color: rgba(242, 242, 242, 0.6); }
+.nx-chat .nx-chat-composer .nx-chat-model-pill:hover:not(:disabled) { background: rgba(242, 242, 242, 0.08); }
+.nx-chat .nx-chat-composer .nx-chat-model-pill:disabled { opacity: 0.5; }
+.nx-chat .nx-chat-composer .nx-chat-model-pill-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- effort (Low / Med / High) and voice: small buttons with a chevron, each with a small menu above ---------- */
+
+.nx-chat .nx-chat-composer .nx-chat-composer-menu-wrap { position: relative; flex: none; display: inline-flex; }
+.nx-chat .nx-chat-composer .nx-chat-composer-effort {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 32px;
+  padding: 0 7px 0 9px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: rgba(242, 242, 242, 0.7);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.nx-chat .nx-chat-composer .nx-chat-composer-effort > svg { color: rgba(242, 242, 242, 0.6); }
+.nx-chat .nx-chat-composer .nx-chat-composer-effort:hover:not(:disabled),
+.nx-chat .nx-chat-composer .nx-chat-composer-effort[aria-expanded="true"] { background: rgba(242, 242, 242, 0.08); color: #f2f2f2; }
+.nx-chat .nx-chat-composer .nx-chat-composer-effort:disabled { opacity: 0.5; }
+
+.nx-chat .nx-chat-composer .nx-chat-composer-voice {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  height: 36px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: rgba(242, 242, 242, 0.7);
+}
+.nx-chat .nx-chat-composer .nx-chat-composer-voice > svg:last-child { color: rgba(242, 242, 242, 0.6); }
+.nx-chat .nx-chat-composer .nx-chat-composer-voice:hover,
+.nx-chat .nx-chat-composer .nx-chat-composer-voice[aria-expanded="true"] { background: rgba(242, 242, 242, 0.08); color: #f2f2f2; }
+
+.nx-chat .nx-chat-composer .nx-chat-composer-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 10;
+  min-width: 168px;
+  padding: 6px;
+  border-radius: 10px;
+  background: var(--nx-chat-control);
+  border: 1px solid var(--aether-color-border-control, #46596f);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.nx-chat .nx-chat-composer .nx-chat-composer-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: rgba(242, 242, 242, 0.75);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.nx-chat .nx-chat-composer .nx-chat-composer-menu-item:hover:not(:disabled) { background: rgba(242, 242, 242, 0.08); color: #f2f2f2; }
+.nx-chat .nx-chat-composer .nx-chat-composer-menu-item[aria-selected="true"] { color: #f2f2f2; font-weight: 600; }
+.nx-chat .nx-chat-composer .nx-chat-composer-menu-item:disabled { color: rgba(242, 242, 242, 0.45); cursor: default; }
+
+/* ---------- send: round 44 px, near-white, dark icon; Stop keeps the error colour ---------- */
+
+.nx-chat .nx-chat-composer .nx-chat-send {
+  flex: none;
+  width: 44px !important;
+  height: 44px !important;
+  min-width: 44px !important;
+  padding: 0;
+  border-radius: 50% !important;
+  background: #f2f2f2 !important;
+  color: #171730 !important;
+  border: 0 !important;
+  box-shadow: none;
+  cursor: pointer;
+}
+.nx-chat .nx-chat-composer .nx-chat-send:hover:not(:disabled) { background: rgba(255, 255, 255, 0.96) !important; }
+.nx-chat .nx-chat-composer .nx-chat-send:disabled {
+  background: rgba(242, 242, 242, 0.08) !important;
+  color: rgba(242, 242, 242, 0.4) !important;
+  opacity: 1 !important;
+  cursor: default;
+}
+.nx-chat .nx-chat-composer .nx-chat-send.nx-chat-stop,
+.nx-chat .nx-chat-composer .nx-chat-send.nx-chat-stop:hover {
+  background: var(--nx-chat-error) !important;
+  color: #fff !important;
+  animation: nx-chat-pulse 1.2s ease-in-out infinite;
+}

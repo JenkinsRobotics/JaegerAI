@@ -55,7 +55,7 @@ def test_missing_python_has_recovery_before_reading_manifest(isolated_tools):
 
 
 @posix
-def test_missing_bun_does_not_create_partial_venv(tmp_path, isolated_tools):
+def test_missing_npm_does_not_create_partial_venv(tmp_path, isolated_tools):
     env = {**isolated_tools, "JAEGER_BOOTSTRAP_PYTHON": sys.executable}
     for command in (["./install.sh"], [sys.executable, "-B", "scripts/setup.py"]):
         failed = subprocess.run(
@@ -68,7 +68,7 @@ def test_missing_bun_does_not_create_partial_venv(tmp_path, isolated_tools):
             timeout=25,
         )
         assert failed.returncode != 0
-        assert "Bun" in failed.stderr and "--skip-ui" in failed.stderr
+        assert "npm" in failed.stderr and "--skip-ui" in failed.stderr
         assert not (tmp_path / ".jaeger").exists()
 
 
@@ -79,7 +79,7 @@ def test_retry_after_interrupted_venv_and_build(tmp_path, isolated_tools):
     venv = tmp_path / ".jaeger/venv/bin"
     venv.mkdir(parents=True)
     (tmp_path / ".jaeger/identity.json").write_text("{}")
-    (tmp_path / "bin/bun").symlink_to(sys.executable)
+    (tmp_path / "bin/npm").symlink_to(sys.executable)
     py = venv / "python"
     py.write_text(
         """#!/bin/bash
@@ -152,7 +152,7 @@ def test_missing_apple_tools_keeps_webui_available(monkeypatch):
     assert not doctor.mac_toolchain_recovery()
 
 
-def test_native_launcher_missing_bun_has_nonrecursive_recovery(tmp_path, monkeypatch, capsys):
+def test_native_launcher_missing_npm_has_nonrecursive_recovery(tmp_path, monkeypatch, capsys):
     from jaeger_ai import macos_app
 
     monkeypatch.setattr(macos_app.sys, "platform", "darwin")
@@ -161,7 +161,7 @@ def test_native_launcher_missing_bun_has_nonrecursive_recovery(tmp_path, monkeyp
     monkeypatch.setattr(macos_app.shutil, "which", lambda name: None)
     assert macos_app.launch("http://127.0.0.1:52777") == 1
     error = capsys.readouterr().err
-    assert "https://bun.sh" in error and "./jaeger app" in error
+    assert "https://nodejs.org" in error and "./jaeger app" in error
 
 
 def test_portable_upgrade_refuses_an_existing_non_venv_python(tmp_path):

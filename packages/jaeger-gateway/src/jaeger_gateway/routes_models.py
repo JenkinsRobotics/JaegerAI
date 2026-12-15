@@ -74,6 +74,11 @@ def register_models_routes(
         raw_models = list(info.get("models") or [])
         openai_data: list[dict[str, Any]] = [{"id": "jaeger", "object": "model", "owned_by": "jaeger", "default": True}]
         seen_ids = {"jaeger"}
+        # Additive: Nexus reads a display `label` for every model; entries without one fall back to name/id.
+        catalog_models = [
+            {**m, "label": m.get("name") or m.get("id")} if isinstance(m, dict) and not m.get("label") else m
+            for m in raw_models
+        ]
         for m in raw_models:
             mid = str(m.get("id") or "").strip() if isinstance(m, dict) else ""
             if mid and mid not in seen_ids:
@@ -84,7 +89,7 @@ def register_models_routes(
                     "owned_by": str(m.get("provider") or "local"),
                     "default": mid == active,
                 })
-        return web.json_response({"ok": True, "object": "list", "data": openai_data, "default": "jaeger", "candidate_check": routing_checker is not None, **info})
+        return web.json_response({"ok": True, "object": "list", "data": openai_data, "default": "jaeger", "candidate_check": routing_checker is not None, **info, "models": catalog_models})
 
     async def select_model(request: web.Request) -> web.Response:
         return await _select_model(request, model_selector, models_cache)

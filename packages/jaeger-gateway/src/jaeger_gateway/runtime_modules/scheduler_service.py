@@ -331,6 +331,11 @@ def dispatch_due_scheduled_job(rt: Any) -> None:
 
     def publish_delivery(delivery: dict[str, Any]) -> None:
         rt.hub.publish_scheduled_result(**delivery)
+        try:
+            from ..inbox_delivery import deliver_completed_job
+            deliver_completed_job(rt.store, delivery)
+        except Exception:
+            logger.warning('Scheduler inbox mirror failed; original chat delivery retained')
 
     job = rt.store.claim_due_job(on_delivery=publish_delivery)
     if job is None:

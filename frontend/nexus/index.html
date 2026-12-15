@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Jaeger</title>
+  <link rel="stylesheet" href="./src/launch.css">
+</head>
+<body>
+  <div id="nx-flight" aria-hidden="true">
+    <svg viewBox="0 0 320 184" fill="none">
+      <defs>
+        <linearGradient id="nx-ice" x1="0" y1="1" x2="0.82" y2="0">
+          <stop stop-color="#2836ff"/><stop offset=".38" stop-color="#5565ff"/><stop offset=".76" stop-color="#afbaff"/><stop offset="1" stop-color="#f4ffff"/>
+        </linearGradient>
+        <g id="nx-feathers">
+          <path d="M38 163 Q56 86 118 74 C174 64 239 54 298 14 Q270 52 208 70 L111 91 Q68 99 38 163Z"/>
+          <path d="M58 151 Q76 102 118 94 L252 64 Q226 88 183 95 L112 107 Q78 114 58 151Z"/>
+          <path d="M74 153 Q89 115 123 110 L201 97 Q182 117 147 120 L111 125 Q91 130 74 153Z"/>
+          <path d="M88 159 Q101 130 123 128 L159 124 Q141 142 117 144 Q100 145 88 159Z"/>
+          <path d="M108 158 L131 147 Q122 163 102 168Z"/>
+        </g>
+      </defs>
+      <g class="nx-lift">
+        <use href="#nx-feathers" fill="#00ffdf" class="nx-cyan"/>
+        <use href="#nx-feathers" fill="#ff428e" class="nx-rose"/>
+        <use href="#nx-feathers" fill="url(#nx-ice)"/>
+        <path d="M38 163 Q56 86 118 74 C174 64 239 54 298 14" stroke="white" stroke-width="1.6" pathLength="1" class="nx-glint"/>
+      </g>
+    </svg>
+  </div>
+  <script>
+    // Paint before the application bundle. Never hold up boot or hide a startup error.
+    const flight = document.getElementById('nx-flight');
+    if (location.hash === '#pill' || matchMedia('(prefers-reduced-motion: reduce)').matches) flight.remove();
+    else {
+      const finish = () => flight.remove();
+      flight.onanimationend = e => { if (e.target === flight) finish(); };
+      setTimeout(finish, 1900);
+    }
+  </script>
+  <div id="root"></div><script type="module" src="./src/main.tsx"></script>
+</body>
+</html>

@@ -1,0 +1,64 @@
+/* Round 2: copied from Hermes's composition at the same window size. */
+
+/* The conversation area runs to the window edge, as Hermes's does. */
+.nx-app.nx-app .nx-main { margin: 0; border-radius: 0; border: 0; border-left: 1px solid rgba(242, 242, 242, 0.06); }
+
+/* Chats column: Hermes's share of the width. */
+.nx-chat-rail { width: clamp(260px, 25vw, 380px); }
+.nx-chat-main .nx-chat-bar { min-height: 44px; }
+.nx-chat-main .nx-chat-title { flex: none; max-width: 60%; font-size: 15px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nx-chat-main .nx-chat-status { margin-left: auto; }
+
+/* Empty chat: greeting block, then the message bar underneath (not pinned to the bottom). */
+.nx-chat-main-empty { display: flex; flex-direction: column; }
+.nx-chat-main-empty .nx-chat-welcome { margin: auto 0 0; padding: 6vh 48px 24px; max-width: 1040px; width: 100%; box-sizing: border-box; }
+.nx-chat-main-empty .nx-chat-composer { margin: 0 auto; padding: 12px 48px 9vh; width: 100%; max-width: 1040px; box-sizing: border-box; }
+.nx-chat-main-empty .nx-chat-transcript { display: none; }
+.nx-chat-welcome-eyebrow { margin: 0 0 22px; font: 13px "JetBrains Mono", ui-monospace, monospace; letter-spacing: 0.18em; text-transform: uppercase; color: rgba(242, 242, 242, 0.6); }
+.nx-chat-welcome-title { margin: 0 0 14px; font-family: "Oswald", "Mona Sans", ui-sans-serif, sans-serif; font-weight: 400; font-size: clamp(34px, 4.6vw, 62px); line-height: 1.05; letter-spacing: 0.005em; color: rgba(242, 242, 242, 0.94); }
+.nx-chat-welcome-sub { margin: 0 0 34px; font-size: 17px; color: rgba(242, 242, 242, 0.72); }
+.nx-chat-welcome-card { border-radius: 22px; background: rgba(242, 242, 242, 0.035); padding: 8px 34px 8px; }
+.nx-chat-welcome-row { display: flex; align-items: center; gap: 18px; padding: 22px 0; border-bottom: 1px solid rgba(242, 242, 242, 0.08); }
+.nx-chat-welcome-row:last-child { border-bottom: 0; }
+.nx-chat-welcome-text { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; }
+.nx-chat-welcome-text b { font-size: 19px; font-weight: 500; color: rgba(242, 242, 242, 0.94); }
+.nx-chat-welcome-text span { font: 15px "JetBrains Mono", ui-monospace, monospace; color: rgba(242, 242, 242, 0.6); }
+.nx-chat-welcome-try { flex: none; border: 0; background: transparent; color: rgba(242, 242, 242, 0.85); font: 15px "JetBrains Mono", ui-monospace, monospace; cursor: pointer; padding: 6px 8px; }
+.nx-chat-welcome-try:hover { color: #f2f2f2; }
+
+/* Message bar: never collapses; the model name gives way first. */
+.nx-chat .nx-chat-composer-row { display: grid; grid-template-columns: auto minmax(120px, 1fr) minmax(0, auto) auto; align-items: center; gap: 8px; min-height: 52px; }
+.nx-chat .nx-chat-input { grid-column: 2; width: 100%; min-width: 0; background: transparent; border: 0; padding: 12px 0; font-size: 16px; }
+.nx-chat .nx-chat-model { min-width: 0; max-width: 260px; }
+.nx-chat .nx-chat-model-pill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nx-chat .nx-chat-send { justify-self: end; }
+
+/* Status bar: one row, never wrapping over the bar above it. */
+.nx-status-chips { flex-wrap: nowrap !important; }
+.nx-app .nx-status { min-height: 40px; padding: 6px 14px; }
+.nx-status-chips .nx-chip { height: 26px; padding: 0 11px; font-size: 12px; }
+.nx-chip-label { display: none; }
+.nx-chat .nx-chat-main { background: #0d0d23 !important; }
+
+/* Conversation header, like Hermes: the title sits in a field at the left, controls at the right. */
+.nx-chat .nx-chat-title-field { flex: none; max-width: 50%; padding: 7px 14px; border-radius: 10px; background: rgba(242, 242, 242, 0.06); font-size: 15px; font-weight: 500; color: rgba(242, 242, 242, 0.92); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: default; }
+.nx-chat-more { position: relative; }
+.nx-chat-more-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; min-width: 180px; padding: 6px; border-radius: 10px; border: 1px solid rgba(242, 242, 242, 0.12); background: #12122b; display: flex; flex-direction: column; }
+.nx-chat-more-menu button { border: 0; background: transparent; color: rgba(242, 242, 242, 0.86); font: 14px "Mona Sans", ui-sans-serif, sans-serif; text-align: left; padding: 8px 10px; border-radius: 6px; cursor: pointer; }
+.nx-chat-more-menu button:hover { background: rgba(242, 242, 242, 0.08); }
+
+/* Narrow windows: the chat list gives way to the conversation, as in Hermes. */
+.nx-chat .nx-chat-rail { flex: 0 0 clamp(260px, 25vw, 380px) !important; width: auto !important; }
+@media (max-width: 1100px) {
+  .nx-chat .nx-chat-rail { display: none; }
+  .nx-chat-main-empty .nx-chat-welcome { padding-inline: 28px; }
+  .nx-chat-main-empty .nx-chat-composer { padding-inline: 20px; }
+}
+
+/* One header line on the chat screen: the old top strip and the duplicate brand switch are hidden. */
+.nx-workspace[data-page="chat"] .workspace-topbar { display: none; }
+.nx-app .nx-nav-switch.inside { display: none; }
+/* The chat fills the workspace height whether or not the welcome area is shown. */
+.nx-workspace[data-page="chat"] { grid-template-rows: minmax(0, 1fr); }
+.nx-workspace[data-page="chat"] > .pane { min-height: 0; height: 100%; }
+.nx-workspace[data-page="chat"] .nx-chat { height: 100%; min-height: 0; }

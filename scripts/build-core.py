@@ -15,11 +15,12 @@ from zipfile import ZIP_DEFLATED, ZipFile
 REPO = Path(__file__).resolve().parents[1]
 # Core contains Hermes-derived backend modules. Ship the notices alongside
 # the wheels without collecting any browser code, installed assets or caches.
+# The Hermes MIT text moved to licenses/ when the Hermes-derived workbench
+# (frontend/web) left the release; its Bots plugin notice left with it.
 CORE_NOTICES = {
     "LICENSE": "LICENSE",
     "THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
-    "frontend/web/LICENSE": "licenses/Hermes-Agent-MIT.txt",
-    "frontend/web/apps/desktop/src/plugins/hermes-bots/LICENSE": "licenses/Hermes-Bots-MIT.txt",
+    "licenses/Hermes-Agent-MIT.txt": "licenses/Hermes-Agent-MIT.txt",
 }
 SOURCE_PATHS = ("pyproject.toml", "README.md", "MANIFEST.in", "jaeger_ai", "packages", *CORE_NOTICES)
 PRIVATE_NAMES = {

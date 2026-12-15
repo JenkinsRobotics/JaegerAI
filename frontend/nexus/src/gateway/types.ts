@@ -1,0 +1,317 @@
+// The one contract between Nexus and the Jaeger gateway. Every screen imports the gateway from
+// `src/gateway`; nothing else may open a socket or call the backend.
+//
+// Two wire shapes live behind this file and are translated inside the package:
+//  - JSON-RPC 2.0 over the WebSocket at `/v1/rpc/ws` (`jaeger-gateway-v1`, see
+//    `packages/jaeger-gateway/src/jaeger_gateway/contracts/{base,canonical,events}.py`).
+//  - Plain HTTP JSON routes (`routes_sessions.py`, `routes_models.py`, `routes_system_admin.py`).
+
+export type HistoryMessage = {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  createdAt: number; // epoch milliseconds
+  error?: string;
+  thinking?: string;
+};
+
+export type SessionSummary = { sessionId: string; title: string; updatedAt: number; pinned?:boolean; status?: string };
+
+export type ModelOptions = { effort?:string; fast?:boolean; service_tier?:string; extended_context?:boolean };
+export type ModelInfo = {
+  providerLabel?:string;
+  usage?:{remaining_percent:number;resets_at?:string};
+  capabilities?:{fast?:boolean;reasoning_efforts?:string[];service_tiers?:string[];context_tokens?:number};
+  options?:ModelOptions;
+  scores?:{coding?:number;everyday?:number};
+  id: string; label: string; provider?: string; isCloud?: boolean };
+
+export type RoutingInfo = { primary: string; fallback: string; primaryPinned: boolean; [k: string]: unknown };
+
+export type GatewayEvent =
+  | { type: 'connection'; state: 'connecting' | 'open' | 'closed' }
+  | { type: 'history'; messages: HistoryMessage[] }
+  | { type: 'message.delta'; channel: 'answer' | 'reasoning'; delta: string; requestId: string }
+  | { type: 'tool.start' | 'tool.complete'; callId: string; tool: string; args?: unknown; output?: string; error?: string }
+  | { type: 'request.open'; requestId: string; kind: string; prompt?: string }
+  | { type: 'message.complete'; requestId: string; content: string }
+  | { type: 'turn.state'; state: string }
+  | { type: 'error'; message: string; requestId?: string };
+
+export type Routine = { id: string; name: string; enabled: boolean };
+export type ApprovalChoice='manual'|'smart'|'off';
+export type VersionTarget='client'|'backend';
+export type TrayNotice={id:string;title:string;body:string;unread:boolean};
+export interface FooterAPI {
+  notifications():Promise<TrayNotice[]>;
+  markRead(ids:string[]):Promise<void>;
+  dismiss(id:string):Promise<void>;
+  signIn():Promise<string>;
+  projects():Promise<{name:string;path:string}[]>;
+  change(sid:string|null,path:string):Promise<string>;
+  reveal(path:string):Promise<void>;
+  approval(mode:ApprovalChoice):Promise<void>;
+  updates(target:VersionTarget):Promise<{latest:string;notes:string;available:boolean}>;
+  apply(target:VersionTarget,version:string):Promise<void>;
+}
+export interface DestinationsAPI {
+  read(id: string, params?: Record<string, unknown>): Promise<Record<string, unknown>>;
+  action(id: string, action: string, input?: Record<string, unknown>): Promise<Record<string, unknown>>;
+}
+
+export interface Gateway {
+  destinations?: DestinationsAPI;
+  settings?: {
+    read(tab: string): Promise<Record<string, unknown>>;
+    save(tab: string, patch: Record<string, unknown>): Promise<Record<string, unknown>>;
+    action(tab: string, action: string, input?: Record<string, unknown>): Promise<Record<string, unknown>>;
+  };
+  navigation?:{
+    status():Promise<{inbox?:number;routineAlert?:boolean}>;
+    createAgent(name:string):Promise<{id:string;name:string}>;
+    createGroup(title:string,agentIds:string[]):Promise<SessionSummary>;
+    agents():Promise<{id:string;name:string}[]>;
+    chat(agentId:string):Promise<SessionSummary>;
+  };
+  sidebarTabs?: { list():Promise<string[]>; set(id:string,added:boolean):Promise<void> };
+  pinChat?:(id:string,pinned:boolean)=>Promise<void>;
+  footer?:FooterAPI;
+  composer?: {
+    selectModel?(sid:string|null,provider:string,id:string):Promise<RoutingInfo>;
+    modelOptions?(provider:string,id:string,patch:ModelOptions):Promise<void>;
+    followDefault?(sid:string|null):Promise<RoutingInfo>;
+    transcribe(clip:Blob,signal:AbortSignal):Promise<string>;
+    steer(sid:string,prompt:string):Promise<void>;
+  };
+  workspace?: {
+    defaultCwd?():Promise<string>;
+    list(path:string,showIgnored?:boolean):Promise<{name:string;path:string;directory:boolean}[]>;
+    read(path:string):Promise<string>;
+    diff(sid:string):Promise<string>;
+    terminal(sid:string,cols:number,rows:number):Promise<WebSocket>;
+  };
+  listRoutines?(): Promise<Routine[]>;
+  enableRoutine?(id: string, enabled: boolean): Promise<void>;
+  createRoutine?(name: string, instruction: string, cron: string): Promise<void>;
+  connect(): Promise<void>;
+  close(): void;
+  openSession(sessionId: string): Promise<HistoryMessage[]>;
+  send(sessionId: string, prompt: string, images?: string[]): Promise<string>; // returns requestId
+  stop(sessionId: string): Promise<void>;
+  respond(requestId: string, decision: 'approve' | 'deny' | 'answer', value?: string): Promise<void>;
+  listSessions(): Promise<SessionSummary[]>;
+  createSession(title?: string): Promise<SessionSummary>;
+  renameSession(sessionId: string, title: string): Promise<void>;
+  deleteSession(sessionId: string): Promise<void>;
+  listModels(refresh?:boolean): Promise<ModelInfo[]>;
+  getRouting(): Promise<RoutingInfo>;
+  setRouting(patch: Record<string, unknown>): Promise<RoutingInfo>;
+  health(): Promise<{ ok: boolean; version: string; model: string; autonomyMode?: string; sandbox?: string; unreadNotifications?:number; workspaceCwd?:string; approvalMode?:string; statusMetrics?:Record<string,string>; accountName?:string }>;
+  systemMonitor(): Promise<SystemSnapshot | null>;
+  /** Approvals waiting for the user (`GET /v1/approvals`). */
+  pendingApprovals(): Promise<number>;
+  onEvent(handler: (event: GatewayEvent) => void): () => void;
+}
+
+/** Options for `createGateway`. Only `url` is part of the fixed contract; the rest tune tests. */
+export type GatewayOptions = {
+  /** Origin of the gateway, e.g. `http://127.0.0.1:33418`. Default: the page origin, or `http://127.0.0.1:33418` outside a browser. */
+  url?: string;
+  /** Reconnect with growing delays after a drop. Default: true. */
+  reconnect?: boolean;
+  /** Delays between reconnect attempts; the last value repeats. Default: 250ms doubling to 8s. */
+  reconnectDelaysMs?: number[];
+  /** Time a JSON-RPC call may wait for its reply. Default: 15000ms. */
+  requestTimeoutMs?: number;
+};
+
+/** A JSON-RPC error object returned by the gateway, carried on `Error`. */
+export class GatewayRpcError extends Error {
+  readonly code: number | string | undefined;
+  readonly fieldPath: string | undefined;
+  constructor(message: string, code?: number | string, fieldPath?: string) {
+    super(message);
+    this.name = 'GatewayRpcError';
+    this.code = code;
+    this.fieldPath = fieldPath;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Wire shapes (gateway names). Kept loose: the gateway validates its own contract.
+// ---------------------------------------------------------------------------
+
+/** A frame pushed by the gateway with `method: "event"` (`canonical_ws_events.session_event`). */
+export type WireEvent = {
+  event: string;
+  seq: number;
+  session_id?: string;
+  authority_epoch?: number;
+  execution_generation?: number;
+  timestamp_ms?: number;
+  payload: Record<string, unknown>;
+};
+
+/** `StoredMessageRecord` from `session.resume` (`contracts/canonical.py`). */
+export type StoredMessage = {
+  id: number;
+  role: string;
+  content: string;
+  created_at: number;
+  request_id?: string | null;
+  metadata?: Record<string, unknown>;
+};
+
+/** `PendingPromptEntry` (`contracts/server_requests.py`): an approval or a clarification. */
+export type PendingPrompt = {
+  kind: 'approval' | 'clarify';
+  prompt_id: string;
+  session_id: string;
+  execution_generation: number;
+  created_at?: number;
+  approval?: { tool_name?: string; summary?: string; command?: string | null; arguments?: Record<string, unknown> } | null;
+  clarify?: { question?: string; options?: unknown[]; allow_freeform?: boolean } | null;
+};
+
+/** `SessionSnapshotResult` from `session.create` / `session.resume`. */
+export type SessionSnapshot = {
+  handle: {
+    session_id: string;
+    revision?: number;
+    execution_generation?: number;
+    execution_state?: string;
+    title?: string;
+    model?: string | null;
+  };
+  latest_seq: number;
+  messages: StoredMessage[];
+  queued?: unknown[];
+  open_requests?: PendingPrompt[];
+};
+
+/** `PromptAdmissionResult` from `prompt.submit`. */
+export type PromptAdmission = {
+  admitted: boolean;
+  session_id: string;
+  input_id: string;
+  request_id: string;
+  execution_generation: number;
+  queued?: boolean;
+  queue_position?: number;
+  replayed?: boolean;
+  refusal_reason?: string | null;
+};
+
+/** `PromptControlResult` from `prompt.stop`. */
+export type PromptControl = { ok: boolean; session_id: string; execution_generation: number; detail?: string };
+
+/** `RequestRespondResult` from `request.respond`. */
+export type RequestRespondResult = { ok: boolean; prompt_id: string; status: string };
+
+type JsonRecord = Record<string, unknown>;
+
+function record(value: unknown): JsonRecord {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as JsonRecord) : {};
+}
+
+function str(value: unknown, fallback = ''): string {
+  return typeof value === 'string' ? value : typeof value === 'number' && Number.isFinite(value) ? String(value) : fallback;
+}
+
+function num(value: unknown, fallback = 0): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : typeof value === 'string' && value.trim() && Number.isFinite(Number(value)) ? Number(value) : fallback;
+}
+
+/** Narrow an unknown JSON-RPC result into a `WireEvent`; returns null for anything else. */
+export function asWireEvent(params: unknown): WireEvent | null {
+  const p = record(params);
+  if (typeof p.event !== 'string' || typeof p.seq !== 'number') return null;
+  return {
+    event: p.event,
+    seq: p.seq,
+    session_id: typeof p.session_id === 'string' ? p.session_id : undefined,
+    authority_epoch: num(p.authority_epoch, 0) || undefined,
+    execution_generation: num(p.execution_generation, 0) || undefined,
+    timestamp_ms: num(p.timestamp_ms, 0) || undefined,
+    payload: record(p.payload),
+  };
+}
+
+export function asStoredMessage(value: unknown): StoredMessage {
+  const m = record(value);
+  const metadata = record(m.metadata);
+  return {
+    id: num(m.id, 0),
+    role: str(m.role, 'assistant'),
+    content: str(m.content),
+    created_at: num(m.created_at, 0),
+    request_id: typeof m.request_id === 'string' ? m.request_id : null,
+    metadata,
+  };
+}
+
+export function asPendingPrompt(value: unknown): PendingPrompt | null {
+  const p = record(value);
+  if (typeof p.prompt_id !== 'string' || !p.prompt_id) return null;
+  return {
+    kind: p.kind === 'clarify' ? 'clarify' : 'approval',
+    prompt_id: p.prompt_id,
+    session_id: str(p.session_id),
+    execution_generation: num(p.execution_generation, 1),
+    created_at: num(p.created_at, 0),
+    approval: p.approval ? (record(p.approval) as PendingPrompt['approval']) : null,
+    clarify: p.clarify ? (record(p.clarify) as PendingPrompt['clarify']) : null,
+  };
+}
+
+export function asSessionSnapshot(value: unknown): SessionSnapshot {
+  const s = record(value);
+  const handle = record(s.handle);
+  return {
+    handle: {
+      session_id: str(handle.session_id),
+      revision: num(handle.revision, 0) || undefined,
+      execution_generation: num(handle.execution_generation, 0) || undefined,
+      execution_state: typeof handle.execution_state === 'string' ? handle.execution_state : undefined,
+      title: str(handle.title),
+      model: typeof handle.model === 'string' ? handle.model : null,
+    },
+    latest_seq: num(s.latest_seq, 0),
+    messages: Array.isArray(s.messages) ? s.messages.map(asStoredMessage) : [],
+    queued: Array.isArray(s.queued) ? s.queued : undefined,
+    open_requests: Array.isArray(s.open_requests) ? s.open_requests.map(asPendingPrompt).filter((p): p is PendingPrompt => p !== null) : undefined,
+  };
+}
+
+export function asPromptAdmission(value: unknown): PromptAdmission {
+  const a = record(value);
+  return {
+    admitted: a.admitted === true,
+    session_id: str(a.session_id),
+    input_id: str(a.input_id),
+    request_id: str(a.request_id),
+    execution_generation: num(a.execution_generation, 0),
+    queued: a.queued === true,
+    queue_position: num(a.queue_position, 0),
+    replayed: a.replayed === true,
+    refusal_reason: typeof a.refusal_reason === 'string' ? a.refusal_reason : null,
+  };
+}
+
+export function asPromptControl(value: unknown): PromptControl {
+  const p = record(value);
+  return {
+    ok: p.ok === true,
+    session_id: str(p.session_id),
+    execution_generation: num(p.execution_generation, 0),
+    detail: str(p.detail) || undefined,
+  };
+}
+
+export function asRequestRespondResult(value: unknown): RequestRespondResult {
+  const r = record(value);
+  return { ok: r.ok === true, prompt_id: str(r.prompt_id), status: str(r.status) };
+}
+
+/** Machine and gateway load as reported by `/v1/system/monitor`; null when not reported. */
+export type SystemSnapshot = { cpuPct: number | null; gpuPct: number | null; ramPct: number | null; swapGb: number | null; pressure: string | null; cores: number | null };

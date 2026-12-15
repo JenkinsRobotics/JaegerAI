@@ -24,37 +24,38 @@ env:
   RUFF_CACHE_DIR: /tmp/jaeger-ci-ruff
 
 jobs:
-  desktop:
-    name: Desktop (${{ matrix.check }})
+  nexus:
+    name: Nexus WebUI (npm ci, test, production build)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        check: [typecheck, "1/4", "2/4", "3/4", "4/4"]
+    timeout-minutes: 20
     defaults:
       run:
-        working-directory: frontend/web
+        working-directory: frontend/nexus
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
-          node-version: "24"
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: "1.3.14"
-      - run: bun install --frozen-lockfile --ignore-scripts
-      - if: matrix.check == 'typecheck'
-        run: bun run typecheck
-      - if: matrix.check != 'typecheck'
-        run: bun run test --shard=${{ matrix.check }}
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/nexus/package-lock.json
+      # Nexus is the only web UI. Lockfile install, the node test runner, then tsc + vite build.
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm test
+      - run: npm run build
+      - name: Production WebUI build through the installer script (clean external cache)
+        working-directory: .
+        run: |
+          JAEGER_UI_CACHE="$RUNNER_TEMP/web" python -B scripts/build-webui.py
+          test -f frontend/nexus/dist/index.html
+          test -z "$(find frontend/nexus/dist -type l)"
+          test ! -e frontend/web
 
-  mac-workbench:
-    name: Clean full install, production WebUI and native Mac launch
+  mac-app:
+    name: Clean Nexus WebUI build and native Mac menu checks
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
         with:
@@ -65,16 +66,11 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "24"
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: "1.3.14"
-      # The full installer stages and builds frontend/web in an empty external cache.
-      - name: Install the browser test driver outside the Jaeger environment
+      # The installer script stages frontend/nexus in an empty external cache and publishes dist.
+      - name: Build the production WebUI into an isolated cache
         run: |
-          python -m pip install playwright==1.64.1
-          python -m playwright install chromium --only-shell
-      - name: Install from source, launch twice and verify menu, workers and extensions
-        run: python -B dev/scripts/check_macos_workbench.py --launch --browser --controls
+          JAEGER_UI_CACHE="$RUNNER_TEMP/web" python -B scripts/build-webui.py
+          test -f frontend/nexus/dist/index.html
       - name: Verify native menu navigation and run selection
         run: |
           xcrun swiftc apps/macos/WorkMenu.swift dev/tests/macos/WorkMenuTest.swift -o "$RUNNER_TEMP/WorkMenuTest"
@@ -151,15 +147,13 @@ jobs:
             dev/tests dev/benchmark
       - name: Test optional voice module contracts without hardware
         run: JAEGER_VENV="$(dirname "$(dirname "$(command -v python)")")" bash scripts/verify.sh voice
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v7
         if: matrix.python == '3.12'
         with:
-          bun-version: "1.3.14"
-      - name: Verify workbench events, reconnection and concurrent turns
+          node-version: "22"
+      - name: Verify the Nexus WebUI build gate and canonical Gateway events
         if: matrix.python == '3.12'
         run: |
-          python -m pip install playwright==1.64.1
-          python -m playwright install --with-deps chromium --only-shell
           JAEGER_VENV="$(dirname "$(dirname "$(command -v python)")")" bash scripts/verify.sh devtools
       - name: Check shell scripts and zero runtime junk
         run: |

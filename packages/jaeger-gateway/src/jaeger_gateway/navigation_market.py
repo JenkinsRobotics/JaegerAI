@@ -1,0 +1,31 @@
+from pathlib import Path
+
+from jaeger_skills import STARTER_SKILLS, parse_frontmatter
+
+
+def read_market(store, params, *, extensions=None):
+    if set(params) != {'kind'}:
+        raise ValueError
+    if params['kind'] == 'plugins' and extensions is not None:
+        return {'scope': 'gateway_extensions', 'items': [
+            dict(id=row['id'], label=row['label'], description=row['description'],
+                 installed=row['installed'], installable=False)
+            for row in extensions.snapshot()]}
+    if params['kind'] != 'skills':
+        raise NotImplementedError
+    root = Path(store.db_path).parent / 'skills'
+    if root.is_symlink() or not root.is_dir():
+        raise NotImplementedError
+    items = []
+    for name, source in sorted(STARTER_SKILLS.items()):
+        path = root / name / 'SKILL.md'
+        if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
+            continue
+        from jaeger_skills import validate_skill_markdown
+        expected = validate_skill_markdown(name, source).encode()
+        with path.open('rb') as stream:
+            if stream.read(len(expected) + 1) != expected:
+                continue
+        items.append(dict(id=name, label=name.replace('-', ' ').title(),
+                          description=parse_frontmatter(source)['description'], installed=True, installable=False))
+    return dict(scope='installed_starter_skills', catalog_available=False, items=items)

@@ -1,0 +1,117 @@
+/* Adapted from Hermes Agent desktop app/inbox and redesign/portal-page-header.css.
+   Copyright (c) 2025 Nous Research. MIT license reproduced in inbox.tsx. */
+.nd-inbox {
+  --ib-muted: #999;
+  --ib-card: var(--ui-bg-card, #ffffff0e);
+  --ib-hover: var(--chrome-action-hover, #ffffff0d);
+  position: relative;
+  display: flex;
+  height: 100%;
+  min-width: 0;
+  flex-direction: column;
+  overflow: hidden;
+  container-type: inline-size;
+}
+.nd-inbox .inbox-stage, .nd-inbox .inbox-body {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+.nd-inbox .inbox-stage {
+  box-sizing: border-box;
+  width: min(100%, 1028px);
+  padding: 48px 24px 32px;
+  margin: 0 auto;
+}
+.nd-inbox header {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  align-items: center;
+  gap: 0 16px;
+  margin-bottom: 24px;
+}
+.nd-inbox h1 {
+  margin: 0;
+  font: 400 40px/1.1 Oswald, 'Mona Sans', sans-serif;
+  letter-spacing: -1px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.nd-inbox p { margin: 0; color: #aaa; font-size: 14px; line-height: 1.5; }
+.nd-inbox header p { grid-column: 1/-1; margin-top: 6px; }
+.nd-inbox [role=alert] { color: #ffbf88; margin-bottom: 10px; }
+.nd-inbox button {
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid #ffffff29;
+  border-radius: 8px;
+  padding: 6px 12px;
+}
+.nd-inbox button:disabled { cursor: default; opacity: .55; }
+.nd-inbox button:not(:disabled):is(:hover,:focus-visible) { background-image: linear-gradient(var(--ib-hover),var(--ib-hover)); }
+.nd-inbox button:focus-visible { outline: 2px solid #ffffff70; }
+.nd-inbox .ib-refresh, .nd-inbox .ib-back {
+  color: var(--ib-muted);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px;
+  border: none;
+}
+.nd-inbox .ib-back { grid-column: 1/-1; justify-self: start; margin: 0 0 8px -6px; }
+.nd-inbox header button:hover { color: inherit; }
+.nd-inbox .ib-scroll, .nd-inbox article { overflow-y: auto; scrollbar-gutter: stable; }
+.nd-inbox ul, .nd-inbox article {
+  box-sizing: border-box;
+  display: flex;
+  width: 100%;
+  max-width: 768px;
+  margin: 0 auto;
+  padding: 4px 12px 12px;
+  list-style: none;
+  flex-direction: column;
+  gap: 8px;
+}
+.nd-inbox .ib-row {
+  display: flex;
+  width: 100%;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 16px;
+  border: none;
+  border-radius: 15px;
+  background-color: var(--ib-card);
+  text-align: left;
+  line-height: 1.5;
+}
+.nd-inbox .ib-dot { flex: none; width: 6px; height: 6px; margin-top: 6px; border-radius: 50%; }
+.nd-inbox [data-unread=true] .ib-dot { background: var(--ui-success, #55cd8b); }
+.nd-inbox .ib-copy { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 2px; }
+.nd-inbox .ib-line { display: flex; align-items: center; gap: 8px; }
+.nd-inbox .ib-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; color: #bbb; }
+.nd-inbox [data-unread=true] .ib-name { color: inherit; font-weight: 600; }
+.nd-inbox .ib-running { font-size: 11px; color: #efbc6a; background: #efbc6a1a; border-radius: 6px; padding: 1px 6px; }
+.nd-inbox time { margin-left: auto; flex: none; font-size: 11px; color: var(--ib-muted); font-variant-numeric: tabular-nums; }
+.nd-inbox .ib-preview {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: var(--ib-muted);
+  font-size: 12px;
+  line-height: 1.625;
+}
+.nd-inbox .ib-state { margin: auto; display: grid; justify-items: center; gap: 12px; text-align: center; max-width: 400px; overflow: auto; }
+.nd-inbox .ib-state strong { font-size: 16px; }
+.nd-inbox article { gap: 16px; align-items: flex-start; }
+.nd-inbox article div { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; user-select: text; width: 100%; }
+@container (max-width: 640px) {
+  .nd-inbox .inbox-stage { padding: 24px 16px; }
+  .nd-inbox h1 { font-size: 30px; }
+  .nd-inbox ul { padding-inline: 3px; }
+}

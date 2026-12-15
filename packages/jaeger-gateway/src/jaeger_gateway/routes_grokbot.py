@@ -71,6 +71,19 @@ def register_grokbot_routes(
         if isinstance(body, web.Response):
             return body
         try:
+            if "enabled" in body and not isinstance(body["enabled"], bool):
+                return web.json_response({"ok": False, "error": "enabled must be a boolean"}, status=400)
+            # The store upserts full definitions. Only an omitted ID means create.
+            if "routine_id" in body:
+                rid = body["routine_id"]
+                if not isinstance(rid, str) or not rid.strip():
+                    return web.json_response({"ok": False, "error": "Invalid routine_id"}, status=400)
+                existing = routines.get(rid)
+                if existing is None:
+                    return web.json_response({"ok": False, "error": "Routine not found"}, status=404)
+                if str(body.get("bot_id", existing.bot_id)).strip().lower() != existing.bot_id:
+                    return web.json_response({"ok": False, "error": "Routine bot mismatch"}, status=403)
+                body = {**existing.to_dict(), **body}
             r = routines.save_routine(
                 bot_id=str(body.get("bot_id") or "chief"),
                 name=str(body.get("name") or ""),
@@ -84,7 +97,7 @@ def register_grokbot_routes(
                 event_source=str(body.get("event_source") or ""),
                 event_filter=str(body.get("event_filter") or ""),
                 timeout_s=float(body.get("timeout_s") or 900.0),
-                enabled=bool(body.get("enabled", True)),
+                enabled=body.get("enabled", False),
                 routine_id=str(body.get("routine_id") or ""),
             )
             emit_global(global_bus, "routine.updated", {"routine_id": r.routine_id, "bot_id": r.bot_id})
@@ -104,9 +117,9 @@ def register_grokbot_routes(
         if isinstance(body, web.Response):
             return body
         try:
-            if "enabled" not in body:
+            if not isinstance(body.get("enabled"), bool):
                 return web.json_response({"ok": False, "error": "enabled boolean is required"}, status=400)
-            r = routines.set_enabled(rid, bool(body["enabled"]), bot_id=str(body.get("bot_id") or ""))
+            r = routines.set_enabled(rid, body["enabled"], bot_id=str(body.get("bot_id") or ""))
             emit_global(global_bus, "routine.updated", {"routine_id": r.routine_id, "enabled": r.enabled})
             return web.json_response({"ok": True, "routine": r.to_dict()})
         except Exception as exc:  # noqa: BLE001

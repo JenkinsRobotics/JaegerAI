@@ -1,0 +1,80 @@
+import {useEffect,useLayoutEffect,useRef,useState} from 'react';
+import {Pin, X} from 'lucide-react';
+import type {ChatController} from './controller.ts';
+import type {ChatState} from './state.ts';
+
+// Tabs are local views. Closing a tab must never delete its session.
+export function ChatTabs({state,controller,chats,agent}:{state:ChatState;controller:ChatController;chats:()=>void;agent:()=>void}){
+  const id=state.sessionId||'';
+  const [opened,setOpened]=useState<string[]>([]);
+  const [mode,setMode]=useState<'actions'|'rename'|'delete'>('actions');
+  const [message,report]=useState('');
+  const pop=useRef<HTMLDivElement>(null),strip=useRef<HTMLDivElement>(null);
+  const tabs=Array.from(new Set([...opened.filter(k=>state.sessions.some(s=>s.sessionId===k)),id]));
+  const current=state.sessions.find(s=>s.sessionId===id);
+  const active=()=>strip.current?.querySelector<HTMLElement>('[aria-selected=true]');
+  const close=()=>pop.current?.hidePopover();
+  useLayoutEffect(()=>{
+    pop.current?.setAttribute('popover','auto');
+    close();setOpened(prev=>id&&!prev.includes(id)?[...prev,id]:prev);
+    active()?.scrollIntoView({block:'nearest',inline:'nearest'});
+  },[id]);
+  useEffect(()=>{
+    const escape=(e:KeyboardEvent)=>{if(e.key==='Escape'&&pop.current?.matches(':popover-open')){
+      e.preventDefault();e.stopImmediatePropagation();close();active()?.focus();
+    }};
+    window.addEventListener('keydown',escape,true);window.addEventListener('resize',close);
+    return()=>{window.removeEventListener('keydown',escape,true);window.removeEventListener('resize',close);};
+  },[]);
+  function actions(){
+    const el=pop.current,b=active()?.getBoundingClientRect();if(!el||!b)return;
+    setMode('actions');report('');el.style.left=Math.max(6,Math.min(b.left,innerWidth-238))+'px';el.style.top=b.bottom+6+'px';
+    el.showPopover();requestAnimationFrame(()=>el.querySelector('button')?.focus());
+  }
+  function select(key:string){
+    if(key===id){actions();return;}
+    if(key&&!state.pending)void controller.selectSession(key);
+  }
+  function remove(key:string){
+    if(key===id){
+      const next=tabs.find(k=>k&&k!==key);if(!next||state.pending)return;
+      void controller.selectSession(next);
+    }
+    setOpened(prev=>prev.filter(k=>k!==key));
+  }
+  return <div className="nx-session-tabs" data-zone-tabstrip="">
+    <div ref={strip} role="tablist" aria-label="Chat tabs">{tabs.map((key,i)=>{
+      const session=state.sessions.find(s=>s.sessionId===key);
+      const title=session?.title||'New chat';
+      return <div key={key} role="tab" title={title} aria-label={title} aria-selected={key===id} tabIndex={key===id?0:-1}
+        onClick={()=>select(key)} onContextMenu={e=>{if(key===id){e.preventDefault();actions();}}}
+        onKeyDown={e=>{
+          if(e.key==='Enter'||e.key===' '){e.preventDefault();select(key);}
+          if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key)&&tabs.length>1){
+            e.preventDefault();const pos=e.key==='Home'?0:e.key==='End'?tabs.length-1:(i+(e.key==='ArrowLeft'?-1:1)+tabs.length)%tabs.length;
+            if(pos!==i&&!state.pending){select(tabs[pos]);requestAnimationFrame(()=>active()?.focus());}
+          }
+        }}>
+        {session?.pinned&&<Pin size={13}/>}<span>{title}</span>
+        {tabs.length>1&&key&&<button type="button" aria-label={'Close tab '+title} disabled={!!state.pending&&key===id}
+          onKeyDown={e=>e.stopPropagation()} onClick={e=>{e.stopPropagation();remove(key);}}><X size={14}/></button>}
+      </div>;
+    })}</div>
+    <div ref={pop} className="nx-chat-tab-menu" role="dialog" aria-label="Chat actions" onKeyDown={e=>e.stopPropagation()}>
+      {mode==='actions'&&<>
+        <button disabled={!!state.pending} onClick={()=>{close();void controller.newSession();}}>New chat</button>
+        <button onClick={()=>{close();chats();}}>Open chat list</button>
+        <button onClick={()=>{close();agent();}}>Agent details</button>
+        {id&&<><button onClick={()=>setMode('rename')}>Rename chat</button>
+          <button onClick={async()=>{if(await controller.pinChat(id,!current?.pinned))close();else report('Chat pinning is unavailable on this gateway.');}}>{current?.pinned?'Unpin chat':'Pin chat'}</button>
+          <button onClick={async()=>{try{await navigator.clipboard.writeText(id);close();}catch{report('Clipboard unavailable.');}}}>Copy session ID</button>
+          <button disabled={!!state.pending} onClick={()=>setMode('delete')}>Delete chat…</button></>}
+        {message&&<p role="status">{message}</p>}
+      </>}
+      {mode==='rename'&&<form onSubmit={e=>{e.preventDefault();const value=String(new FormData(e.currentTarget).get('title')).trim();if(value){close();void controller.renameSession(id,value);}}}>
+        <input name="title" aria-label="Chat title" required autoFocus defaultValue={current?.title} onFocus={e=>e.target.select()}/><button>Save</button></form>}
+      {mode==='delete'&&<><p>Delete “{current?.title}” permanently?</p><button disabled={!!state.pending} onClick={()=>{close();void controller.deleteSession(id);}}>Delete chat</button></>}
+      {mode!=='actions'&&<button onClick={close}>Cancel</button>}
+    </div>
+  </div>;
+}

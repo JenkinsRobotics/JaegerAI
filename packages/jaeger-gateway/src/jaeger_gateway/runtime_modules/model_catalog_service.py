@@ -324,7 +324,9 @@ def check_routing(rt: Any, *, live: bool, candidate: str | None = None) -> dict[
         selected = build_default_model(model=model_id, timeout_s=45.0 if cold_local else 10.0)
         options = {"think": False} if isinstance(selected, OllamaModel) else {}
         model = guard_local_model_port(selected, governor=rt.governor, owner_tag="model-readiness")
-        response = model.complete([{"role": "user", "content": "Reply with OK."}], tools=[], max_tokens=32, **options)
+        # Hosted GLMs can spend the entire short probe on reasoning before visible output.
+        limit = 1024 if model_id in {"glm-5.4:cloud", "glm-5.3-flash:cloud"} else 32
+        response = model.complete([{"role": "user", "content": "Reply with OK."}], tools=[], max_tokens=limit, **options)
         if candidate is not None and isinstance(response.get("content"), str):
             reply = response["content"].strip()[:256]
         return response

@@ -1,0 +1,455 @@
+// Plain HTTP layer of the gateway client: sessions, models, routing and health.
+//
+// Shapes read from the gateway source (`packages/jaeger-gateway/src/jaeger_gateway/`):
+//  - `GET  /v1/sessions`               -> `{ok, sessions: [{session_id, title, status, created_at, updated_at, ...}]}`
+//                                        (`routes_sessions.py:50-66`, row shape `session_repo.py:91-96`)
+//  - `POST /v1/sessions {title}`       -> 201 `{ok, session}` (`routes_sessions.py:68-88`)
+//  - `PATCH /v1/sessions/{id} {title}` -> `{ok, session}`; only `title` is accepted (`routes_sessions.py:90-104`)
+//  - `DELETE /v1/sessions/{id}`        -> `{ok, deleted}` (`routes_sessions.py:106-115`)
+//  - `GET  /v1/models`                 -> `{ok, active, models: [{id, label, provider, is_cloud, chat_capable, ...}]}`
+//                                        (`routes_models.py:64-87`, `runtime_modules/model_catalog_service.py:209-222`)
+//  - `GET  /v1/models/routing`         -> `{ok, active, routing: {primary, fallback, primary_pinned, ...}}`
+//                                        (`routes_models.py:235-238`, `model_catalog_service.py:292-306`)
+//  - `PUT  /v1/models/routing {patch}` -> same shape (`routes_models.py:240-257`)
+//  - `GET  /health`                    -> `{ok, status, version, model, ...runtime_info}` (`routes_system_admin.py:58-81`)
+
+import { supportsPreferences, validPreferences, validBackup } from './settings.ts';
+import type { DestinationsAPI, FooterAPI, ModelOptions, ModelInfo, RoutingInfo, SessionSummary, SystemSnapshot } from './types.ts';
+
+export interface RestClientOptions {
+  /** Origin of the gateway, e.g. `http://127.0.0.1:33418`. */
+  baseUrl: string;
+  fetchImpl?: typeof fetch;
+}
+
+export class GatewayHttpError extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'GatewayHttpError';
+    this.status = status;
+  }
+}
+
+export class DestinationUnsupportedError extends GatewayHttpError {
+  constructor(status: number) {
+    super('This gateway does not support the requested destination operation.', status);
+    this.name = 'DestinationUnsupportedError';
+  }
+}
+
+type Json = Record<string, unknown>;
+
+function isRecord(value: unknown): value is Json {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function num(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function text(value: unknown, fallback = ''): string {
+  return typeof value === 'string' ? value : typeof value === 'number' && Number.isFinite(value) ? String(value) : fallback;
+}
+
+function secondsToMs(value: unknown): number {
+  const n = typeof value === 'number' && Number.isFinite(value) ? value : typeof value === 'string' && Number.isFinite(Number(value)) ? Number(value) : 0;
+  return Math.round(n * 1000);
+}
+
+function bool(value: unknown, fallback = false): boolean {
+  return typeof value === 'boolean' ? value : fallback;
+}
+
+/** `session_repo` row -> the contract's `SessionSummary`. */
+export function toSessionSummary(row: unknown): SessionSummary | null {
+  if (!isRecord(row)) return null;
+  const sessionId = text(row.session_id);
+  if (!sessionId) return null;
+  const summary: SessionSummary = {
+    sessionId,
+    title: text(row.title) || 'Untitled',
+    updatedAt: secondsToMs(row.updated_at ?? row.created_at),
+  };
+  const status = text(row.status);
+  if (status) summary.status = status;
+  if(typeof row.pinned==='boolean')summary.pinned=row.pinned;
+  return summary;
+}
+
+const TRANSLATED = new Set(['primary', 'fallback', 'primary_pinned']);
+
+/** `routing_cfg.to_dict()` (`jaeger_models/hybrid_routing.py`) -> the contract's `RoutingInfo`. */
+export function toRoutingInfo(body: unknown): RoutingInfo {
+  const b = isRecord(body) ? body : {};
+  const routing = isRecord(b.routing) ? b.routing : {};
+  const info: RoutingInfo = {
+    primary: text(routing.primary, text(b.active)),
+    fallback: text(routing.fallback),
+    primaryPinned: bool(routing.primary_pinned, bool(b.primary_pinned)),
+  };
+  // The translated slots are not repeated under their wire names.
+  for (const [key, value] of Object.entries(routing)) {
+    if (!TRANSLATED.has(key)) info[key] = value;
+  }
+  return info;
+}
+
+/** One `models[]` entry of `GET /v1/models` -> the contract's `ModelInfo`. */
+export function toModelInfo(entry: unknown): ModelInfo | null {
+  if (!isRecord(entry)) return null;
+  const id = text(entry.id) || text(entry.name);
+  if (!id) return null;
+  const model: ModelInfo = { id, label: text(entry.label, text(entry.name, id)) };
+  const provider = text(entry.provider);
+  if (provider) model.provider = provider;
+  if(text(entry.provider_label)) model.providerLabel=text(entry.provider_label);
+  const u=entry.provider_usage;
+  if(isRecord(u)&&typeof u.remaining_percent==='number'&&u.remaining_percent>=0&&u.remaining_percent<=100){
+    model.usage={remaining_percent:u.remaining_percent};
+    if(text(u.resets_at)) model.usage.resets_at=text(u.resets_at);
+  }
+  const c=entry.capabilities;
+  const strings=(v:unknown)=>Array.isArray(v)?v.filter((s):s is string=>typeof s==='string'):undefined;
+  if(isRecord(c))model.capabilities={fast:c.fast===true,reasoning_efforts:strings(c.reasoning_efforts),service_tiers:strings(c.service_tiers),context_tokens:typeof c.context_tokens==='number'?c.context_tokens:undefined};
+  const o=entry.options;
+  if(isRecord(o))model.options={effort:text(o.effort),fast:o.fast===true,service_tier:text(o.service_tier),extended_context:o.extended_context===true};
+  const scores=entry.scores;
+  if(isRecord(scores))model.scores={coding:typeof scores.coding==='number'?scores.coding:undefined,everyday:typeof scores.everyday==='number'?scores.everyday:undefined};
+  if (typeof entry.is_cloud === 'boolean') model.isCloud = entry.is_cloud;
+  return model;
+}
+
+export class RestClient {
+  private readonly fetchImpl: typeof fetch;
+  private readonly base: string;
+
+  constructor(opts: RestClientOptions) {
+    this.base = opts.baseUrl.replace(/\/+$/, '');
+    // Bind the native fetch: calling it as `this.fetchImpl(...)` would pass the client as `this`,
+    // which browsers reject with "Illegal invocation" (Node does not, so unit tests cannot catch it).
+    this.fetchImpl = opts.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
+  }
+
+  private async call<T extends Json>(method: string, path: string, body?: unknown): Promise<T> {
+    const response = await this.fetchImpl(this.base + path, {
+      method,
+      // Never replay profile creation on a redirected route (307/308).
+      ...(path === '/v1/agent-profiles' ? {redirect: 'error' as const} : {}),
+      headers: body === undefined ? { Accept: 'application/json' } : { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    let parsed: unknown = null;
+    try {
+      parsed = await response.json();
+    } catch {
+      parsed = null;
+    }
+    const data = isRecord(parsed) ? parsed : {};
+    // Deferred navigation routes must not treat an empty 2xx or HTML fallback as confirmation.
+    if (path === '/v1/navigation/read' || path === '/v1/navigation/action') {
+      if ([404, 405, 501].includes(response.status) || data.supported === false ||
+          data.unsupported === true || data.error === 'unsupported' || data.code === 'unsupported') {
+        throw new DestinationUnsupportedError(response.status);
+      }
+      if (!response.ok || data.ok !== true || data.error) {
+        throw new GatewayHttpError('Destination request failed or was not confirmed.', response.status);
+      }
+    }
+    if (!response.ok) {
+      throw new GatewayHttpError(text(data.error, `Gateway HTTP ${response.status}`) || `Gateway HTTP ${response.status}`, response.status);
+    }
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error, 'Gateway refused the request'), response.status);
+    }
+    return data as T;
+  }
+
+  async listSessions(): Promise<SessionSummary[]> {
+    const data = await this.call<Json>('GET', '/v1/sessions?limit=100');
+    const rows = Array.isArray(data.sessions) ? data.sessions : [];
+    return rows.map(toSessionSummary).filter((s): s is SessionSummary => s !== null);
+  }
+
+  async createSession(title?: string): Promise<SessionSummary> {
+    const data = await this.call<Json>('POST', '/v1/sessions', { title: title?.trim() || 'New Session' });
+    const summary = toSessionSummary(data.session);
+    if (!summary) throw new GatewayHttpError('Gateway created a session without an id', 500);
+    return summary;
+  }
+
+  async renameSession(sessionId: string, title: string): Promise<void> {
+    await this.call<Json>('PATCH', `/v1/sessions/${encodeURIComponent(sessionId)}`, { title });
+  }
+
+  async deleteSession(sessionId: string): Promise<void> {
+    await this.call<Json>('DELETE', `/v1/sessions/${encodeURIComponent(sessionId)}`);
+  }
+
+  /** Live machine and gateway load from `GET /v1/system/monitor` (null values when the gateway does not report them). */
+  async listRoutines() {
+    const data = await this.call<Json>('GET', '/v1/routines');
+    if (!Array.isArray(data.routines)) throw new Error('Routines unavailable');
+    return data.routines.filter(isRecord).flatMap(r => {
+      const id = text(r.routine_id);
+      return id && typeof r.enabled === 'boolean' ? [{id, name: text(r.name) || id, enabled: r.enabled}] : [];
+    });
+  }
+
+  async enableRoutine(id: string, enabled: boolean) {
+    const {routine} = await this.call<Json>('PATCH', `/v1/routines/${encodeURIComponent(id)}`, {enabled});
+    if (!isRecord(routine) || routine.enabled !== enabled) throw new Error('Change not confirmed');
+  }
+
+  async createRoutine(name: string, instruction: string, cron: string) {
+    const {routine} = await this.call<Json>('POST', '/v1/routines', {
+      name, instruction, bot_id: 'chief', trigger_type: 'cron', cron_expr: cron,
+      timezone: 'local', deliver_to: 'bot_dm', enabled: false,
+    });
+    if (!isRecord(routine) || !routine.routine_id) throw new Error('Creation not confirmed');
+  }
+
+  async pendingApprovals(): Promise<number> {
+    try {
+      const data = await this.call<Json>('GET', '/v1/approvals');
+      return Array.isArray(data.approvals) ? data.approvals.length : 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  private async settingsRequest(operation: string, body: Json): Promise<Json> {
+    // Validate the actual JSON snapshot so custom serializers cannot add fields later.
+    const payload: Json = JSON.parse(JSON.stringify(body));
+    const tab = payload.tab;
+    if (typeof tab !== 'string') throw new Error('Invalid settings tab');
+    if (operation === 'action') {
+      const input = payload.input;
+      if (tab !== 'backup' || (payload.action !== 'import' && payload.action !== 'export')) {
+        throw new Error('Unsupported settings action');
+      }
+      if (payload.action === 'import' ? !validBackup(input) :
+          !isRecord(input) || Object.keys(input).length !== 0) {
+        throw new Error('Invalid backup data');
+      }
+    } else {
+      if (!supportsPreferences(tab)) throw new Error('Unsupported settings tab');
+      if (operation === 'save' && !validPreferences(tab, payload.patch, true)) {
+        throw new Error('Invalid settings patch');
+      }
+    }
+    const data = await this.call<Json>('POST', `/v1/settings/${operation}`, payload);
+    if (data.ok !== true || !isRecord(data.result) ||
+        !(tab === 'backup' ? validBackup(data.result) : validPreferences(tab, data.result))) {
+      throw new GatewayHttpError('Settings response was not confirmed', 502);
+    }
+    return data.result;
+  }
+
+  readonly settings = {
+    read: (tab: string) => this.settingsRequest('read', {tab}),
+    save: (tab: string, patch: Json) => this.settingsRequest('save', {tab, patch}),
+    action: (tab: string, action: string, input: Json = {}) =>
+      this.settingsRequest('action', {tab, action, input}),
+  };
+
+  readonly navigation={
+    status:async()=>{
+      const r=await this.call<Json>('GET','/v1/navigation/status');
+      const count=r.inbox_unread;
+      return {...(typeof count==='number'&&Number.isSafeInteger(count)&&count>=0?{inbox:count}:{}),
+        ...(typeof r.routine_alert==='boolean'?{routineAlert:r.routine_alert}:{})};
+    },
+    agents:async()=>{
+      const r=await this.call<Json>('GET','/v1/agents');
+      if(!Array.isArray(r.agents))throw Error('Agent list unavailable');
+      return r.agents.filter(isRecord).map(x=>({id:text(x.agent_id)||text(x.id),name:text(x.name)})).filter(a=>a.name&&a.id);
+    },
+    createAgent:async(name:string)=>{
+      const result=await this.call<Json>('POST','/v1/agent-profiles',{name});
+      const {agent}=result;
+      if(result.ok!==true||result.error||result.supported===false||result.unsupported===true||
+         result.code==='unsupported'||'role' in result||!isRecord(agent)||agent.name!==name||
+         typeof agent.agent_id!=='string'||!agent.agent_id.trim())throw Error('Agent profile not confirmed');
+      return {id:agent.agent_id,name};
+    },
+    createGroup:async(title:string,agentIds:string[])=>{
+      const r=await this.call<Json>('POST','/v1/sessions/groups',{title,agent_ids:agentIds});
+      const session=toSessionSummary(r.session);if(!session)throw Error('Group not confirmed');return session;
+    },
+    chat:async(agentId:string)=>{
+      const r=await this.call<Json>('POST','/v1/sessions/with-agent',{agent_id:agentId});
+      const session=toSessionSummary(r.session);
+      if(!session||!isRecord(r.session)||r.session.agent_id!==agentId)throw Error('Agent not confirmed');return session;
+    },
+  };
+  readonly destinations: DestinationsAPI = {
+    read: (id, params = {}) => this.call<Json>('POST', '/v1/navigation/read', { id, params }),
+    action: (id, action, input = {}) => this.call<Json>('POST', '/v1/navigation/action', { id, action, input }),
+  };
+
+  readonly sidebarTabs={
+    list:async()=>{
+      const {ids}=await this.call<Json>('GET','/v1/market/sidebar');
+      if(!Array.isArray(ids)||!ids.every(id=>typeof id==='string'))throw Error('Sidebar sync unavailable');
+      return ids as string[];
+    },
+    set:async(id:string,added:boolean)=>{
+      const result=await this.call<Json>('PUT','/v1/market/sidebar',{id,added});
+      if(result.id!==id||result.added!==added)throw Error('Sidebar change not confirmed');
+    },
+  };
+  async pinChat(id:string,pinned:boolean){
+    const result=await this.call<Json>('PUT',`/v1/sessions/${encodeURIComponent(id)}/pin`,{pinned});
+    if(result.pinned!==pinned)throw Error('Pin not confirmed');
+  }
+  readonly footer:FooterAPI={
+    notifications:async()=>{
+      const {items}=await this.call<Json>('GET','/v1/notifications');
+      if(!Array.isArray(items))throw Error('No notification feed');
+      return items.filter(isRecord).filter(n=>text(n.id)&&text(n.title)).map(n=>({id:text(n.id),title:text(n.title),body:text(n.body),unread:n.unread===true}));
+    },
+    markRead:async ids=>{const r=await this.call<Json>('POST','/v1/notifications/read',{ids});if(r.ok!==true)throw Error();},
+    dismiss:async id=>{const r=await this.call<Json>('POST','/v1/notifications/dismiss',{id});if(r.ok!==true)throw Error();},
+    signIn:async()=>{
+      const r=await this.call<Json>('POST','/v1/account/sign-in',{return_to:'/'});
+      const path=text(r.path);
+      if(!path.startsWith('/v1/account/')||/[\\\s]/.test(path)||!new URL(path,'https://localhost').pathname.startsWith('/v1/account/'))throw Error('Invalid sign-in path');
+      return path;
+    },
+    projects:async()=>{
+      const {repos}=await this.call<Json>('GET','/v1/workspace/projects');
+      return Array.isArray(repos)?repos.filter(isRecord).filter(r=>text(r.root)).map(r=>({name:text(r.label),path:text(r.root)})):[];
+    },
+    change:async(session_id,path)=>{
+      const r=await this.call<Json>('PUT','/v1/workspace/cwd',{session_id,path});
+      if(r.session_id!==session_id||!text(r.cwd))throw Error();return text(r.cwd);
+    },
+    reveal:async path=>{const r=await this.call<Json>('POST','/v1/workspace/reveal',{path});if(r.ok!==true)throw Error();},
+    approval:async mode=>{
+      const r=await this.call<Json>('PUT','/v1/approvals/mode',{mode});
+      if(r.mode!==mode||(await this.health()).approvalMode!==mode)throw Error('Mode not confirmed');
+    },
+    updates:async target=>{
+      const r=await this.call<Json>('GET','/v1/updates/'+target);
+      if(typeof r.available!=='boolean'||!text(r.latest))throw Error();
+      return {latest:text(r.latest),notes:text(r.notes),available:r.available};
+    },
+    apply:async(target,version)=>{const r=await this.call<Json>('POST','/v1/updates/'+target+'/apply',{version});if(r.accepted!==true)throw Error();},
+  };
+
+  readonly composer = {
+    selectModel:async(sid:string|null,provider:string,id:string)=>{
+      const data=await this.call<Json>('PUT','/v1/models/selection',{session_id:sid,provider,model:id});
+      const routing=toRoutingInfo(data);
+      if(data.session_id!==sid||data.provider!==provider||routing.primary!==id)throw new Error('Unconfirmed chat model');
+      return routing;
+    },
+    modelOptions:async(provider:string,id:string,patch:ModelOptions)=>{
+      const result=await this.call<Json>('PUT','/v1/models/options',{provider,model:id,patch});
+      const saved=result.options;
+      if(result.model!==id||result.provider!==provider||!isRecord(saved)||!Object.entries(patch).every(([k,v])=>saved[k]===v))throw new Error('Unconfirmed model options');
+    },
+    followDefault:async(sid:string|null)=>{
+      const result=await this.call<Json>('POST','/v1/models/follow-default',{session_id:sid});
+      const route=toRoutingInfo(result);
+      if(result.follow_default!==true||!route.primary)throw new Error('Unconfirmed default');
+      return route;
+    },
+    transcribe:async (clip:Blob,signal:AbortSignal)=>{
+      if(!clip.size||clip.size>2097152)throw new Error('Record a shorter, audible clip.');
+      const response=await this.fetchImpl(this.base+'/v1/voice/transcribe',{method:'POST',body:clip,signal});
+      const result=await response.json();
+      if(!response.ok||!result.transcript?.trim())throw new Error(result.error||result.notice||'No speech detected.');
+      return String(result.transcript).trim();
+    },
+    steer:async (sid:string,prompt:string)=>{
+      const result=await this.call<Json>('POST',`/v1/sessions/${encodeURIComponent(sid)}/steer`,{prompt,existing_only:true});
+      if(result.steered!==true)throw new Error('Reply no longer accepts steering.');
+    }
+  };
+  readonly workspace = {
+    defaultCwd: async()=>text((await this.call<Json>('GET','/v1/workspace/fs/default-cwd')).cwd),
+    list: async (path:string,showIgnored=false) => {
+      if(!path){
+        const {repos}=await this.call<Json>('GET','/v1/workspace/projects');
+        const projects=Array.isArray(repos)?repos.filter(isRecord).map(r=>({name:text(r.label),path:text(r.root),directory:true})):[];
+        if(projects.length) return projects;
+        path=text((await this.call<Json>('GET','/v1/workspace/fs/default-cwd')).cwd);
+        if(!path) return [];
+      }
+      const {entries,show_ignored}=await this.call<Json>('GET','/v1/workspace/fs/list?path='+encodeURIComponent(path)+(showIgnored?'&show_ignored=true':''));
+      if(showIgnored&&show_ignored!==true)throw Error('This gateway does not support showing ignored files.');
+      return Array.isArray(entries)?entries.filter(isRecord).map(e=>({name:text(e.name),path:path+'/'+text(e.name),directory:e.isDirectory===true})):[];
+    },
+    read: async (path:string) => {
+      const file=await this.call<Json>('GET','/v1/workspace/fs/read-text?path='+encodeURIComponent(path));
+      return file.binary ? 'Binary file' : text(file.text);
+    },
+    diff: async (sid:string) => {
+      const data=await this.call<Json>('GET',`/v1/sessions/${encodeURIComponent(sid)}/diff`);
+      return text(data.unified_diff) || (Array.isArray(data.changed_files)?data.changed_files.map(x=>isRecord(x)?text(x.path):text(x)).join('\n'):'');
+    },
+    terminal: async (sid:string,cols:number,rows:number) => {
+      const url=new URL('/v1/workspace/terminal',this.base);
+      if(url.origin!==location.origin) throw new Error('Open the local Jaeger gateway to use Terminal.');
+      const {ticket}=await this.call<Json>('POST',url.pathname+'/ticket',{session_id:sid,cwd:''});
+      if(typeof ticket!=='string'||!ticket) throw new Error('Terminal not authorized.');
+      url.protocol=url.protocol==='https:'?'wss:':'ws:';
+      url.search=new URLSearchParams({ticket,cols:String(cols),rows:String(rows)}).toString();
+      return new WebSocket(url);
+    }
+  };
+
+  async systemMonitor(): Promise<SystemSnapshot | null> {
+    try {
+      const data = await this.call<Json>('GET', '/v1/system/monitor');
+      const c = isRecord(data.current) ? data.current : {};
+      return {
+        cpuPct: num(c.cpu_pct),
+        gpuPct: num(c.gpu_utilization_pct),
+        ramPct: num(c.ram_used_pct),
+        swapGb: num(c.swap_used_gb),
+        pressure: text(c.pressure_level) || null,
+        cores: num(c.cpu_cores),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  async listModels(refresh=false): Promise<ModelInfo[]> {
+    const data = await this.call<Json>('GET', refresh?'/v1/models?refresh=1':'/v1/models');
+    const entries = Array.isArray(data.models) ? data.models : Array.isArray(data.data) ? data.data : [];
+    // Only chat-capable models belong in a chat picker (`chat_capable`, `model_catalog_service.py:208`);
+    // entries without the flag (the OpenAI-style list) are kept.
+    const chat = entries.filter((entry) => !isRecord(entry) || entry.chat_capable !== false);
+    return chat.map(toModelInfo).filter((m): m is ModelInfo => m !== null);
+  }
+
+  async getRouting(): Promise<RoutingInfo> {
+    return toRoutingInfo(await this.call<Json>('GET', '/v1/models/routing'));
+  }
+
+  async setRouting(patch: Record<string, unknown>): Promise<RoutingInfo> {
+    return toRoutingInfo(await this.call<Json>('PUT', '/v1/models/routing', patch));
+  }
+
+  async health(): Promise<{ ok: boolean; version: string; model: string; autonomyMode?: string; sandbox?: string; unreadNotifications?:number; workspaceCwd?:string; approvalMode?:string; statusMetrics?:Record<string,string>; accountName?:string }> {
+    const data = await this.call<Json>('GET', '/health');
+    const out: { ok: boolean; version: string; model: string; autonomyMode?: string; sandbox?: string; unreadNotifications?:number; workspaceCwd?:string; approvalMode?:string; statusMetrics?:Record<string,string>; accountName?:string } = {
+      ok: text(data.status, 'ok') !== 'error' && data.ok !== false,
+      version: text(data.version),
+      model: text(data.model),
+    };
+    // Optional facts are added only when the gateway reports them, so existing callers see the old shape.
+    if(text(data.approval_mode))out.approvalMode=text(data.approval_mode);
+    if(text(data.account_name))out.accountName=text(data.account_name);
+    if(isRecord(data.status_metrics))out.statusMetrics=Object.fromEntries(Object.entries(data.status_metrics).filter((entry):entry is [string,string]=>typeof entry[1]==='string'));
+    if (text(data.autonomy_mode)) out.autonomyMode = text(data.autonomy_mode);
+    if (typeof data.unread_notifications==='number'&&Number.isSafeInteger(data.unread_notifications)&&data.unread_notifications>=0) out.unreadNotifications=data.unread_notifications;
+    if (text(data.workspace_cwd)) out.workspaceCwd=text(data.workspace_cwd);
+    if (text(data.sandbox)) out.sandbox = text(data.sandbox);
+    return out;
+  }
+}

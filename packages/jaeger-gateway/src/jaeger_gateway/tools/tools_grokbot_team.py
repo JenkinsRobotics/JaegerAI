@@ -4,10 +4,9 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
-from ..runtime_modules.grokbot_rooms_service import import_team_pack_markdown, post_room_message
+from ..runtime_modules.grokbot_rooms_service import post_room_message
 from ..runtime_modules.grokbot_team_service import (
     get_active_bot_hop_chain,
-    run_routine_now,
     send_async_bot_message,
 )
 
@@ -16,6 +15,10 @@ def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
     """Register Wave 1 & Wave 2 team/routine/page tools onto runtime.tools."""
 
     def _save_routine(args: Mapping[str, Any]) -> dict[str, Any]:
+        if args.get('enabled', False) is not False or 'routine_id' in args:
+            return {'ok': False, 'error': 'Owner review required for activation or edits'}
+        if args.get('deliver_to', 'bot_dm') not in ('main_chat', 'bot_dm', 'silent'):
+            return {'ok': False, 'error': 'Unsupported delivery'}
         r = runtime.routines.save_routine(
             bot_id=str(args.get("bot_id") or "chief"),
             name=str(args.get("name") or ""),
@@ -24,9 +27,9 @@ def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
             cron_expr=str(args.get("cron_expr") or ""),
             interval_s=args.get("interval_s"),
             timezone=str(args.get("timezone") or "local"),
-            deliver_to=str(args.get("deliver_to") or "main_chat"),
+            deliver_to=args.get("deliver_to", "bot_dm"),
             folder=str(args.get("folder") or ""),
-            enabled=bool(args.get("enabled", True)),
+            enabled=False,
             routine_id=str(args.get("routine_id") or ""),
         )
         return {"ok": True, "routine": r.to_dict()}
@@ -37,7 +40,7 @@ def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
         return {"ok": True, "routines": items, "count": len(items)}
 
     def _run_routine_now(args: Mapping[str, Any]) -> dict[str, Any]:
-        return run_routine_now(runtime, str(args.get("routine_id") or ""))
+        return {"ok": False, "error": "Immediate execution requires owner review in Routines."}
 
     def _save_progress(args: Mapping[str, Any]) -> dict[str, Any]:
         return runtime.routines.save_progress(
@@ -114,7 +117,7 @@ def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
         )
 
     def _import_team_pack(args: Mapping[str, Any]) -> dict[str, Any]:
-        return import_team_pack_markdown(runtime, str(args.get("markdown") or ""))
+        return {'ok': False, 'error': 'Team pack import requires owner review in the gateway'}
 
     def _acp_agents_list(_args: Mapping[str, Any]) -> dict[str, Any]:
         bridge = getattr(runtime, "acp_bridge", None)
@@ -149,7 +152,7 @@ def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
 
     reg(
         "save_routine",
-        "Create or update a per-bot recurring routine (cron, interval, webhook, or event) with durable progress note.",
+        "Propose a new paused per-bot routine for owner review (cron, interval, webhook, or event) with durable progress note.",
         {
             "type": "object",
             "properties": {
@@ -159,9 +162,8 @@ def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
                 "trigger_type": {"type": "string", "enum": ["cron", "interval", "webhook", "event"]},
                 "cron_expr": {"type": "string"},
                 "interval_s": {"type": "number"},
-                "deliver_to": {"type": "string", "enum": ["main_chat", "bot_dm", "silent"], "default": "main_chat"},
+                "deliver_to": {"type": "string", "enum": ["main_chat", "bot_dm", "silent"], "default": "bot_dm"},
                 "folder": {"type": "string"},
-                "routine_id": {"type": "string"},
             },
             "required": ["name", "instruction"],
         },
@@ -176,7 +178,7 @@ def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
     )
     reg(
         "run_routine_now",
-        "Trigger a stateful per-bot routine immediately for testing or on-demand execution without altering its cron schedule.",
+        "Unavailable to agents. Ask the owner to review and run the routine from Routines.",
         {"type": "object", "properties": {"routine_id": {"type": "string"}}, "required": ["routine_id"]},
         _run_routine_now,
     )
@@ -291,7 +293,7 @@ def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
     )
     reg(
         "import_team_pack",
-        "Import a 1-file TEAM.md pack to install specialist bots, rooms, routines, and pages.",
+        "Team pack import is unavailable to agents; owner review required.",
         {"type": "object", "properties": {"markdown": {"type": "string"}}, "required": ["markdown"]},
         _import_team_pack,
     )

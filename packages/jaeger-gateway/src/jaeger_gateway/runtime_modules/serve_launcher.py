@@ -119,6 +119,7 @@ def build_runtime_app(
         rt.extensions = ExtensionRegistry(rt.store, probes={"kanban": lambda: rt.board.summary()})
     return create_gateway_app(
         store=rt.store,
+        navigation_runtime=rt,
         coordinator=rt.coordinator,
         hub=rt.hub,
         auth=auth or rt.auth,

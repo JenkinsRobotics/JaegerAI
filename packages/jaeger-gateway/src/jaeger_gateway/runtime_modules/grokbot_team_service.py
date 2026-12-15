@@ -40,6 +40,14 @@ def _bot_sandbox_profile(rt: Any, folder: str = "") -> SandboxProfile:
     return SandboxProfile(workspace=ws, allow_network=True, read_only_default=False)
 
 
+def _routine_profile(rt: Any, folder: str) -> SandboxProfile:
+    root = Path(rt.workspace).resolve(strict=True)
+    target = (root / Path(folder).expanduser()).resolve()
+    if not target.is_relative_to(root) or not target.is_dir():
+        raise ValueError('Invalid routine workspace')
+    return SandboxProfile(workspace=target, allow_network=False, read_only_default=True)
+
+
 def dispatch_routine_run(rt: Any, routine: BotRoutine, *, trigger_payload: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Spawn an asynchronous subagent run for a due or webhook-triggered BotRoutine."""
     if rt.governor.snapshot().get("estop_active"):
@@ -49,7 +57,13 @@ def dispatch_routine_run(rt: Any, routine: BotRoutine, *, trigger_payload: Mappi
     prompt = rt.routines.render_run_prompt(routine)
     if trigger_payload:
         prompt += f"\n\n[Trigger payload]\n{str(dict(trigger_payload))[:1500]}"
-    profile = _bot_sandbox_profile(rt, routine.folder)
+    try:
+        profile = _routine_profile(rt, routine.folder or '')
+        if routine.deliver_to not in ('main_chat', 'bot_dm', 'silent'):
+            raise ValueError
+    except (ValueError, OSError, RuntimeError):
+        rt.routines.record_outcome(routine.routine_id, 'blocked_scope')
+        return {'ok': False, 'error': 'invalid_routine_scope'}
     sid = ensure_bot_dm_session(rt, routine.bot_id)
     t0 = time.monotonic()
 

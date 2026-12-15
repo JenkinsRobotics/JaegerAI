@@ -1,0 +1,127 @@
+/* The sidebar as the Hermes interface draws it (measured at a 1440 px window, then the shared brief's numbers):
+   200 px wide, 12 px side padding, a brand row (mark, name in the heading font, a 28 px Search button at the right),
+   rows 36 px tall with 14 px text, 18 px icons and 8 px corners, the current row white at 10 % with near-white ink,
+   counts as plain 12 px figures at the right (nothing at 0), a separated "Jaeger" entry under a top border, then
+   Notifications (bell, with its count), Settings, and the account row at the very bottom.
+
+   Loaded after app-shell.css and before the layout files main.tsx imports (hermes-layout, hermes-skin, round1, round2),
+   which also style these rows: every rule here carries `.nx-app.nx-app` so it wins regardless of order. */
+
+.nx-app.nx-app .nx-sidebar {
+  --nx-row: 36px; --nx-icon: 18px;
+  width: 200px; padding: 20px 12px 12px; gap: 8px;
+  border-right: 1px solid var(--aether-color-border-subtle, rgba(242, 242, 242, 0.06));
+  background: var(--aether-color-bg-rail); color: rgba(242, 242, 242, 0.72);
+}
+.nx-app.nx-app .nx-sidebar.nx-collapsed { width: 72px; padding-inline: 8px; }
+.nx-app.nx-app .nx-sidebar-body { gap: 0; overflow: hidden auto; }
+.nx-app.nx-app .nx-sections { gap: 0; }
+.nx-app.nx-app .nx-section + .nx-section { padding-top: 8px; border-top: 1px solid var(--aether-color-border-subtle, rgba(242, 242, 242, 0.06)); }
+.nx-app.nx-app .nx-section-items { gap: 2px; }
+.nx-app.nx-app .nx-sidebar-footer { margin-top: auto; gap: 2px; }
+
+/* The brand row: the mark, the product name in the heading font at 20 px, Search at the right. */
+.nx-app.nx-app .nx-brand {
+  display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; min-height: 32px; flex: none; margin: 0 0 4px; padding: 0 0 0 6px; box-sizing: border-box;
+  border: 0; border-radius: 8px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: default;
+}
+.nx-app.nx-app .nx-mark { width: 28px; height: 28px; }
+.nx-app.nx-app .nx-mark > img, .nx-app.nx-app .nx-mark > svg { width: 28px; height: 28px; border-radius: 6px; object-fit: contain; }
+.nx-app.nx-app .nx-wordmark { flex: 1 1 0; min-width: 0; gap: 5px; font-family: var(--aether-font-display, "Oswald", "Mona Sans", ui-sans-serif, sans-serif);
+  font-size: 20px; font-weight: 400; letter-spacing: -0.02em; line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nx-app.nx-app .nx-wordmark b { font-weight: 400; color: rgba(242, 242, 242, 0.96); }
+.nx-app.nx-app .nx-wordmark i { font-style: normal; font-weight: 400; background: none; -webkit-background-clip: unset; background-clip: unset; color: rgba(242, 242, 242, 0.6); }
+.nx-app.nx-app .nx-search-toggle {
+  display: grid; place-items: center; width: 28px; height: 28px; flex: none; padding: 0; border: 0; border-radius: 4px;
+  background: transparent; color: rgba(242, 242, 242, 0.72); cursor: pointer;
+}
+.nx-app.nx-app .nx-search-toggle .nx-icon, .nx-app.nx-app .nx-search-toggle .nx-icon svg { width: 16px; height: 16px; }
+.nx-app.nx-app .nx-search-toggle:hover, .nx-app.nx-app .nx-search-toggle[aria-expanded="true"] { background: rgba(242, 242, 242, 0.1); color: rgba(242, 242, 242, 0.96); }
+.nx-app.nx-app .nx-search-toggle:focus-visible { outline: 2px solid var(--aether-color-border-focus, rgba(60, 60, 255, 0.6)); outline-offset: -2px; }
+
+/* The search field under the brand: one row, a clear button at its right. Escape clears, then closes. */
+.nx-app.nx-app .nx-search {
+  display: flex; align-items: center; gap: 6px; flex: none; height: 32px; margin: -4px 0 4px; padding: 0 8px; box-sizing: border-box;
+  border: 1px solid var(--aether-color-border-control, rgba(242, 242, 242, 0.14)); border-radius: 8px;
+  background: var(--aether-color-bg-control, rgba(242, 242, 242, 0.06)); color: rgba(242, 242, 242, 0.72);
+}
+.nx-app.nx-app .nx-search:focus-within { border-color: var(--aether-color-border-control-hover, rgba(242, 242, 242, 0.24)); }
+.nx-app.nx-app .nx-search .nx-icon { width: 16px; height: 16px; }
+.nx-app.nx-app .nx-search .nx-icon svg { width: 16px; height: 16px; }
+.nx-app.nx-app .nx-search input {
+  flex: 1 1 0; min-width: 0; height: 100%; margin: 0; padding: 0; border: 0; outline: 0; background: transparent;
+  color: rgba(242, 242, 242, 0.9); font: 400 14px var(--aether-font-family, inherit);
+}
+.nx-app.nx-app .nx-search input::-webkit-search-cancel-button { display: none; }
+.nx-app.nx-app .nx-search input::placeholder { color: rgba(242, 242, 242, 0.45); }
+.nx-app.nx-app .nx-search-clear {
+  display: grid; place-items: center; width: 20px; height: 20px; flex: none; padding: 0; border: 0; border-radius: 4px;
+  background: transparent; color: rgba(242, 242, 242, 0.6); cursor: pointer;
+}
+.nx-app.nx-app .nx-search-clear .nx-icon, .nx-app.nx-app .nx-search-clear .nx-icon svg { width: 14px; height: 14px; }
+.nx-app.nx-app .nx-search-clear:hover { background: rgba(242, 242, 242, 0.1); color: rgba(242, 242, 242, 0.9); }
+.nx-app.nx-app .nx-search-empty { margin: 8px 0 0; padding: 0 8px; color: rgba(242, 242, 242, 0.45); font-size: 12px; }
+
+/* Rows: 36 px tall, 14 px text, 18 px icons, 8 px corners; the current row white at 10 % with near-white ink, no accent. */
+.nx-app.nx-app .nx-row {
+  display: flex; align-items: center; gap: 10px; width: 100%; height: var(--nx-row); min-height: var(--nx-row); box-sizing: border-box; margin: 0; padding: 0 8px;
+  border: 0; border-radius: 8px; background: transparent; box-shadow: none;
+  color: rgba(242, 242, 242, 0.72); font: 500 14px/1.4 var(--aether-font-family, inherit); letter-spacing: 0;
+  text-align: left; text-decoration: none; cursor: pointer;
+  transition: background-color var(--aether-motion-fast, .12s) var(--aether-motion-ease, ease), color var(--aether-motion-fast, .12s) var(--aether-motion-ease, ease);
+}
+.nx-app.nx-app .nx-row:hover:not(:disabled):not([aria-current="page"]) { background: rgba(242, 242, 242, 0.05); color: rgba(242, 242, 242, 0.9); }
+.nx-app.nx-app .nx-row[aria-current="page"], .nx-app.nx-app .nx-row[aria-current="page"]:hover {
+  background: rgba(242, 242, 242, 0.1) !important; color: rgba(242, 242, 242, 0.9) !important; font-weight: 600; outline: none !important; box-shadow: none !important; border-color: transparent !important;
+}
+.nx-app.nx-app .nx-row[aria-current="page"] .nx-icon, .nx-app.nx-app .nx-row[aria-current="page"] .nx-count { color: inherit !important; }
+.nx-app.nx-app .nx-row[aria-pressed="true"] { background: rgba(242, 242, 242, 0.05); }
+.nx-app.nx-app .nx-row:disabled { opacity: .5; cursor: default; }
+.nx-app.nx-app .nx-row:focus-visible { outline: 2px solid var(--aether-color-border-focus, rgba(60, 60, 255, 0.6)); outline-offset: -2px; }
+.nx-app.nx-app .nx-row .nx-icon { width: var(--nx-icon); height: var(--nx-icon); opacity: 1; color: inherit; }
+.nx-app.nx-app .nx-row .nx-icon svg { width: var(--nx-icon); height: var(--nx-icon); }
+.nx-app.nx-app .nx-label { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Counts (Inbox unread, Notifications): plain figures in the text font at 12 px, dim, tabular; nothing at 0. */
+.nx-app.nx-app .nx-count {
+  flex: none; min-width: 0; margin-left: auto; padding: 0; border-radius: 0; background: none;
+  color: rgba(242, 242, 242, 0.6); font: 500 12px/1.4 var(--aether-font-family, inherit); font-variant-numeric: tabular-nums; text-align: right;
+}
+/* A string badge (a short label, not a count) keeps Aether's pill look. */
+.nx-app.nx-app .nx-row .nx-badge { flex: none; min-width: 20px; padding: 1px 6px; box-sizing: border-box; border-radius: 999px; text-align: center; font-size: 10px; font-weight: 500;
+  background: rgba(242, 242, 242, 0.12); color: rgba(242, 242, 242, 0.75); }
+.nx-app.nx-app .nx-row[aria-current="page"] .nx-badge { background: rgba(242, 242, 242, 0.18); color: inherit; }
+
+/* The separated "Jaeger" entry: under the main list, after a top border. */
+/* The top border is a hairline drawn by a pseudo-element just above the row, so it survives the layout
+   files' `box-shadow: none !important` on current rows and stays clear of the row's own 8 px corners. */
+.nx-app.nx-app .nx-jaeger { position: relative; width: 100%; flex: none; margin: 8px 0 0; border: 0; box-shadow: none; }
+.nx-app.nx-app .nx-jaeger::before { content: ""; position: absolute; inset: -8px 0 auto 0; height: 1px; background: var(--aether-color-border, rgba(242, 242, 242, 0.1)); pointer-events: none; }
+
+/* The foot: Notifications above Settings (the bottom group), then the account row. */
+.nx-app.nx-app .nx-notifications { font-weight: 500; }
+.nx-app.nx-app .nx-tools { display: flex; flex-direction: column; gap: 2px; margin: 0 0 2px; }
+.nx-app.nx-app .nx-settings { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; border: 0; }
+/* The account row, as Hermes's: the name in normal weight and one short detail line. */
+.nx-app.nx-app .nx-profile {
+  display: flex; align-items: center; gap: 10px; min-height: 44px; margin: 4px 0 0; padding: 8px 6px 0; border-top: 1px solid var(--aether-color-border-subtle, rgba(242, 242, 242, 0.06));
+}
+.nx-app.nx-app .nx-avatar { width: 28px; height: 28px; border-radius: 8px; background: rgba(242, 242, 242, 0.08); color: rgba(242, 242, 242, 0.9); font-size: 12px; font-weight: 500; }
+.nx-app.nx-app .nx-avatar > img, .nx-app.nx-app .nx-avatar > svg { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+.nx-app.nx-app .nx-profile-text { display: flex; flex-direction: column; min-width: 0; gap: 0; line-height: 1.3; }
+.nx-app.nx-app .nx-profile-text b { font-size: 13px; font-weight: 500; color: rgba(242, 242, 242, 0.92); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nx-app.nx-app .nx-profile-text span { font-size: 12px; color: rgba(242, 242, 242, 0.55); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nx-app.nx-app .nx-profile-text span .nx-dot { margin-right: 5px; }
+
+/* The icon rail (the brand's close control folds the sidebar to icons only). */
+.nx-app.nx-app .nx-collapsed .nx-wordmark, .nx-app.nx-app .nx-collapsed .nx-label, .nx-app.nx-app .nx-collapsed .nx-count, .nx-app.nx-app .nx-collapsed .nx-badge,
+.nx-app.nx-app .nx-collapsed .nx-caption, .nx-app.nx-app .nx-collapsed .nx-profile-text, .nx-app.nx-app .nx-collapsed .nx-search-toggle { display: none; }
+.nx-app.nx-app .nx-collapsed .nx-brand, .nx-app.nx-app .nx-collapsed .nx-row { justify-content: center; padding: 0; }
+.nx-app.nx-app .nx-collapsed .nx-mark { width: 32px; height: 32px; }
+.nx-app.nx-app .nx-collapsed .nx-brand { padding: 0; }
+.nx-app.nx-app .nx-collapsed .nx-search { display: none; }
+.nx-app.nx-app .nx-collapsed .nx-section-items[hidden] { display: flex !important; }
+.nx-app.nx-app .nx-collapsed .nx-profile { justify-content: center; padding: 0; }
+
+@media (max-width: 680px) { .nx-app.nx-app .nx-sidebar { width: min(200px, 65vw); } }
+@media (forced-colors: active) { .nx-app.nx-app .nx-row[aria-current="page"] { outline: 1px solid Highlight; outline-offset: -1px; } }

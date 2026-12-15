@@ -1,0 +1,1293 @@
+/*! Adapted from Hermes Agent desktop app/library (v1.0.3) for Jaeger Nexus.
+MIT License
+
+Copyright (c) 2025 Nous Research
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+import './library.css'
+import { createContext, memo, useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState,
+  type ComponentProps, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { Check, ChevronLeft, ChevronRight, Copy, Download, Image, Loader, MessageSquare, RefreshCw, Search, X, ZoomIn, ZoomOut } from 'lucide-react'
+import { parseMarkdown, type MdInline } from '../chat/markdown'
+import type { PageProps } from './shared'
+
+// destinations.read('library') => {items: ArtifactRecord[]} newest first, authorized
+// for the current account. IDs are owner-scoped; sessionId must be routable by go.
+// label/value are safe display strings (no credentials or signed URLs); timestamp in ms.
+// read('library',{id,sessionId,preview:'image'|'thumbnail'|'markdown'}) => {src: raster data URL} or {text:string}.
+// action('library','open'|'download',{id,sessionId}) => {ok:true} after the owning
+// client handles a checked file/link or save dialog. Never execute a supplied path here.
+const ARTIFACT_FILTERS = ['all','image','file','link'] as const
+type ArtifactFilter = typeof ARTIFACT_FILTERS[number]
+type ArtifactRecord = {
+  id:string; kind:Exclude<ArtifactFilter,'all'>; label:string; value:string
+  sessionId:string; sessionTitle:string; timestamp:number
+}
+type API = PageProps['gateway']['destinations']
+const LibraryAPI = createContext<API>(undefined)
+function validItem(x:unknown): x is ArtifactRecord {
+  const row = x as ArtifactRecord
+  return !!row && ['image','file','link'].includes(row.kind) &&
+    [row.id,row.label,row.value,row.sessionId].every(v => typeof v === 'string' && !!v.trim()) &&
+    typeof row.sessionTitle === 'string' && Number.isFinite(row.timestamp) && Number.isFinite(new Date(row.timestamp).getTime())
+}
+function useItemIndex(api: API) {
+  const [items,setItems] = useState<ArtifactRecord[]>([])
+  const [refreshing,setRefreshing] = useState(true)
+  const [error,setError] = useState(false)
+  const [revision,reload] = useState(0)
+  useEffect(() => { setItems([]) }, [api])
+  useEffect(() => {
+    let active = true
+    setRefreshing(true)
+    setError(false)
+    async function load() {
+      const result = await api?.read('library')
+      const rows = result?.items
+      if (result?.error || result?.ok === false || !Array.isArray(rows) || !rows.every(validItem) ||
+          new Set(rows.map(row => row.id)).size !== rows.length) throw Error()
+      if (active) setItems(rows)
+    }
+    load().catch(() => active && setError(true)).finally(() => active && setRefreshing(false))
+    return () => { active = false }
+  }, [api,revision])
+  return {items, refreshing, error, refresh: () => reload(r => r+1)}
+}
+function usePreview(item: ArtifactRecord, preview:'image'|'thumbnail'|'markdown') {
+  const api = useContext(LibraryAPI)
+  const {id, sessionId} = item
+  const [revision,reload] = useState(0)
+  const [state,set] = useState<{id:string; data:string|null}>()
+  useEffect(() => {
+    let active = true
+    set(undefined)
+    async function load() {
+      const data = await api?.read('library',{id,sessionId,preview})
+      const value = preview === 'markdown' ? data?.text : data?.src
+      if (data?.error || data?.ok === false || typeof value !== 'string' ||
+          (preview !== 'markdown' && !/^data:image\/(png|jpe?g|webp|gif|avif);base64,[a-z0-9+/=\s]+$/i.test(value))) throw Error()
+      if (active) set({id,data:value})
+    }
+    load().catch(() => active && set({id,data:null}))
+    return () => { active = false }
+  }, [api,id,sessionId,preview,revision])
+  const data = state?.id === id ? state.data : undefined
+  return {src:data ?? '', failed:data === null, loading:data === undefined, retry:()=>reload(r=>r+1), fail:()=>set({id,data:null})}
+}
+const fmtDateTime = new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short'})
+const fmtDayTime = new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})
+function Button({variant='primary',size='normal',className='',...props}: ComponentProps<'button'> & {variant?:string; size?:string}) {
+  return <button type="button" title={props['aria-label']} className={`lib-btn ${className}`} data-size={size} data-variant={variant} {...props}/>
+}
+function CopyButton({label,text}:{label:string;text:string}) {
+  const [status,set] = useState('')
+  useEffect(()=>{const timer=setTimeout(()=>set(''),2000);return ()=>clearTimeout(timer)},[status,text])
+  async function copy(){try {await navigator.clipboard.writeText(text);set('Copied')}catch{set('Copy failed')}}
+  return <Button size="icon-sm" variant="ghost" onClick={copy} aria-label={status || label}>
+    {status === 'Copied' ? <Check/> : status ? '!' : <Copy/>}
+  </Button>
+}
+function EmptyState({title,description,action}:{title:string;description:string;action?:ReactNode}) {
+  return <div className="lib-empty"><strong>{title}</strong><p>{description}</p>{action}</div>
+}
+function inline(nodes:MdInline[]): ReactNode {
+  return nodes.map((v,j) => {
+    switch (v.type) {
+      case 'text':return v.text
+      case 'code':return <code key={j}>{v.text}</code>
+      case 'break':return <br key={j}/>
+      case 'image':return v.alt || '[Image]'
+      case 'link':return <span key={j} title={v.href}>{inline(v.children)}</span>
+      case 'em':return <em key={j}>{inline(v.children)}</em>
+      case 'strong':return <strong key={j}>{inline(v.children)}</strong>
+    }
+  })
+}
+function MarkdownPreview({text}:{text:string}) {
+  return <>{parseMarkdown(text).map((v,j)=>{
+    switch (v.type) {
+      case 'paragraph':return <p key={j}>{inline(v.children)}</p>
+      case 'heading':return <div key={j} role="heading" aria-level={v.level}>{inline(v.children)}</div>
+      case 'code':return <pre key={j}><code>{v.code}</code></pre>
+      case 'image':return <p key={j}>{v.alt || '[Image]'}</p>
+      case 'list':{
+        const Tag = v.ordered ? 'ol' : 'ul'
+        return <Tag key={j} start={v.ordered?v.start:undefined}>{v.items.map((row,k)=><li key={k}>{inline(row)}</li>)}</Tag>
+      }
+    }
+  })}</>
+}
+interface LibraryCopy {
+  summary: (items: number, time: null | string) => string
+  tabs: Record<ArtifactFilter, string>
+  search: Record<ArtifactFilter, string>
+  refresh: string
+  refreshing: string
+  viewAll: string
+  columns: { name: string; location: string; path: string; url: string; chat: string }
+  range: (start: number, end: number, total: number, tab: ArtifactFilter) => string
+  pages: string
+  page: (page: number) => string
+  previousPage: string
+  nextPage: string
+  position: (index: number, total: number) => string
+  previousImage: string
+  nextImage: string
+  meta: { chat: string; created: string; path: string }
+  copyPath: string
+  download: string
+  openChat: string
+  close: string
+  zoomIn: string
+  zoomOut: string
+  fit: string
+  enlarge: string
+  imageSource: (type: string, chat: string, when: string) => string
+  thumbnails: string
+  emptyTitle: string
+  emptyDescription: string
+  noMatchesTitle: string
+  noMatchesDescription: (query: string) => string
+  errorTitle: string
+  errorDescription: string
+  retry: string
+  loading: string
+  imageUnavailable: string
+}
+
+const en: LibraryCopy = {
+  summary: (items, time) => `${items} ${items === 1 ? 'item' : 'items'}${time ? ` · Updated ${time}` : ''}`,
+  tabs: { all: 'All', image: 'Images', file: 'Files', link: 'Links' },
+  search: { all: 'Search library', image: 'Search images', file: 'Search files', link: 'Search links' },
+  refresh: 'Refresh',
+  refreshing: 'Refreshing',
+  viewAll: 'View all',
+  columns: { name: 'Name', location: 'Location', path: 'Path', url: 'URL', chat: 'Chat' },
+  range: (start, end, total, tab) =>
+    `${start}–${end} of ${total} ${{ all: 'items', image: 'images', file: 'files', link: 'links' }[tab]}`,
+  pages: 'Pages',
+  page: page => `Page ${page}`,
+  previousPage: 'Previous page',
+  nextPage: 'Next page',
+  position: (index, total) => `${index} of ${total}`,
+  previousImage: 'Previous image',
+  nextImage: 'Next image',
+  meta: { chat: 'Chat', created: 'Created', path: 'Path' },
+  copyPath: 'Copy path',
+  download: 'Download',
+  openChat: 'Open chat',
+  close: 'Close',
+  zoomIn: 'Zoom in',
+  zoomOut: 'Zoom out',
+  fit: 'Fit',
+  enlarge: 'Open full size',
+  imageSource: (type, chat, when) => `${type} · From “${chat}” · ${when}`,
+  thumbnails: 'Images',
+  emptyTitle: 'Nothing here yet',
+  emptyDescription: 'Images, files and links from your recent chats show up here.',
+  noMatchesTitle: 'No matches',
+  noMatchesDescription: query => `Nothing here matches “${query}”.`,
+  errorTitle: 'The library could not load',
+  errorDescription: 'Jaeger could not check your chats.',
+  retry: 'Try again',
+  loading: 'Loading the library',
+  imageUnavailable: 'Image unavailable'
+}
+
+function useRefreshHotkey(onRefresh: () => void, enabled = true) {
+  const ref = useRef(onRefresh)
+  ref.current = onRefresh
+
+  useEffect(() => {
+    if (!enabled) {
+      return
+    }
+
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'r' && event.key !== 'R') {
+        return
+      }
+
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.repeat) {
+        return
+      }
+
+      const target = event.target as HTMLElement | null
+
+      if (
+        target?.isContentEditable ||
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement
+      ) {
+        return
+      }
+
+      event.preventDefault()
+      ref.current()
+    }
+
+    window.addEventListener('keydown', onKeyDown)
+
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [enabled])
+}
+
+function paginationItems(page: number, pageCount: number): Array<number | 'ellipsis'> {
+  if (pageCount <= 7) {
+    return Array.from({ length: pageCount }, (_, index) => index + 1)
+  }
+
+  const pages: Array<number | 'ellipsis'> = [1]
+  const start = Math.max(2, page - 1)
+  const end = Math.min(pageCount - 1, page + 1)
+
+  if (start > 2) {
+    pages.push('ellipsis')
+  }
+
+  for (let nextPage = start; nextPage <= end; nextPage += 1) {
+    pages.push(nextPage)
+  }
+
+  if (end < pageCount - 1) {
+    pages.push('ellipsis')
+  }
+
+  pages.push(pageCount)
+
+  return pages
+}
+const formatItemTime = (timestamp: number) => fmtDayTime.format(new Date(timestamp))
+
+/** The short type tag a row wears (LINK, MD, PNG): the extension, else the kind. */
+function itemTypeTag(item: ArtifactRecord): string {
+  if (item.kind === 'link') {
+    return 'link'
+  }
+
+  const name = item.value.split(/[?#]/)[0] ?? ''
+  const ext = /\.([a-z0-9]{1,5})$/i.exec(name)?.[1]
+
+  return ext ?? (item.value.startsWith('data:image/') ? item.value.slice(11).split(/[;,]/)[0] || 'image' : item.kind)
+}
+
+interface ThumbProps {
+  item: ArtifactRecord
+  className?: string
+}
+
+/** An image as a cover-cropped thumbnail; a source that cannot be shown says so in place. */
+const ItemThumb = memo(function ItemThumb({ className, item }: ThumbProps) {
+  const { failed, src } = usePreview(item,'thumbnail')
+  const [broken, setBroken] = useState(false)
+  const copy = en
+
+  return (
+    <span className={className} data-slot="library-thumb">
+      {failed || broken ? (
+        <span className="library-thumb-missing">
+          <Image/>
+          <span className="sr-only">{copy.imageUnavailable}</span>
+        </span>
+      ) : (
+        src && (
+          <img alt="" decoding="async" draggable={false} loading="lazy" onError={() => setBroken(true)} src={src} />
+        )
+      )}
+    </span>
+  )
+})
+
+interface ImageCardProps {
+  item: ArtifactRecord
+  onOpen: (item: ArtifactRecord) => void
+}
+
+/** 1163:18113: the thumbnail, the file name, then "chat · date". */
+const ImageCard = memo(function ImageCard({ item, onOpen }: ImageCardProps) {
+  return (
+    <button className="library-card" onClick={() => onOpen(item)} type="button">
+      <ItemThumb className="library-card-thumb" item={item} />
+      <span className="library-card-meta">
+        <span className="library-card-name">{item.label}</span>
+        <span className="library-card-sub">
+          {item.sessionTitle} · {formatItemTime(item.timestamp)}
+        </span>
+      </span>
+    </button>
+  )
+})
+
+interface ImageGridProps {
+  items: readonly ArtifactRecord[]
+  onOpen: (item: ArtifactRecord) => void
+}
+
+function ImageGrid({ items, onOpen }: ImageGridProps) {
+  return (
+    <div className="library-grid">
+      {items.map(item => (
+        <ImageCard item={item} key={item.id} onOpen={onOpen} />
+      ))}
+    </div>
+  )
+}
+
+const locationHeader = (filter: ArtifactFilter, copy: LibraryCopy) =>
+  filter === 'file' ? copy.columns.path : filter === 'link' ? copy.columns.url : copy.columns.location
+
+interface ItemTableProps {
+  items: readonly ArtifactRecord[]
+  filter: ArtifactFilter
+  onOpen: (item: ArtifactRecord) => void
+  onOpenChat: (item: ArtifactRecord) => void
+}
+
+/** 1163:18155: type tag, name, location (path or URL), then the chat and its date. The name opens
+ *  the item (a link through the app's link rules, a file with `onOpen`); the chat cell its chat. */
+interface ItemTableRowProps {
+  item: ArtifactRecord
+  copyPathLabel: string
+  onOpen: (item: ArtifactRecord) => void
+  onOpenChat: (item: ArtifactRecord) => void
+}
+
+const ItemTableRow = memo(function ItemTableRow({ copyPathLabel, item, onOpen, onOpenChat }: ItemTableRowProps) {
+  const link = item.kind === 'link'
+
+  return (
+    <tr>
+      <td className="library-col-tag">
+        <span className="library-tag">{itemTypeTag(item)}</span>
+      </td>
+      <td className="library-col-name">
+        <button className="library-row-open" title={item.value} onClick={() => onOpen(item)} type="button">
+          {item.label}
+        </button>
+      </td>
+      <td className="library-col-location">
+        <div className="lib-location">
+          {link ? <button className="library-url" title={item.value} onClick={()=>onOpen(item)}>{item.value.replace(/^https?:\/\//i,'')}</button>
+            : <span title={item.value}>{item.value}</span>}
+          <CopyButton label={link ? 'Copy URL' : copyPathLabel} text={item.value}/>
+        </div>
+      </td>
+      <td className="library-col-chat">
+        <button className="library-chat-cell" onClick={() => onOpenChat(item)} type="button">
+          <span className="library-chat-title">{item.sessionTitle}</span>
+          <span className="library-chat-date">{formatItemTime(item.timestamp)}</span>
+        </button>
+      </td>
+    </tr>
+  )
+})
+
+function ItemTable({ filter, items, onOpen, onOpenChat }: ItemTableProps) {
+  const copy = en
+
+  return (
+    <div className="library-table-card">
+      <table className="library-table">
+        <thead>
+          <tr>
+            <th aria-label={copy.columns.name} className="library-col-tag" />
+            <th className="library-col-name">{copy.columns.name}</th>
+            <th className="library-col-location">{locationHeader(filter, copy)}</th>
+            <th className="library-col-chat">{copy.columns.chat}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map(item => (
+            <ItemTableRow
+              copyPathLabel={copy.copyPath}
+              item={item}
+              key={item.id}
+              onOpen={onOpen}
+              onOpenChat={onOpenChat}
+            />
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+interface PagerProps {
+  filter: ArtifactFilter
+  page: number
+  pageSize: number
+  total: number
+  onPage: (page: number) => void
+}
+
+/** "1–24 of 161 images ‹ 1 2 3 … 7 ›" (1163:18242). */
+function Pager({ filter, onPage, page, pageSize, total }: PagerProps) {
+  const copy = en
+  const pageCount = Math.max(1, Math.ceil(total / pageSize))
+  const start = total ? (page - 1) * pageSize + 1 : 0
+  const end = Math.min(total, page * pageSize)
+
+  return (
+    <nav aria-label={copy.pages} className="library-pager">
+      <span className="library-pager-range">{copy.range(start, end, total, filter)}</span>
+      {pageCount > 1 && (
+        <>
+          <button aria-label={copy.previousPage} disabled={page <= 1} onClick={() => onPage(page - 1)} type="button">
+            <ChevronLeft/>
+          </button>
+          {paginationItems(page, pageCount).map((entry, index) =>
+            entry === 'ellipsis' ? (
+              <span aria-hidden className="library-pager-gap" key={`gap-${index}`}>
+                …
+              </span>
+            ) : (
+              <button
+                aria-current={entry === page ? 'page' : undefined}
+                aria-label={copy.page(entry)}
+                key={entry}
+                onClick={() => onPage(entry)}
+                type="button"
+              >
+                {entry}
+              </button>
+            )
+          )}
+          <button
+            aria-label={copy.nextPage}
+            disabled={page >= pageCount}
+            onClick={() => onPage(page + 1)}
+            type="button"
+          >
+            <ChevronRight/>
+          </button>
+        </>
+      )}
+    </nav>
+  )
+}
+/** Neighbours either side of the open image in the filmstrip. */
+const FILMSTRIP_REACH = 5
+
+const ZOOM_STEPS = [0.5, 0.75, 1, 1.5, 2, 3]
+
+interface ImageViewProps {
+  items: readonly ArtifactRecord[]
+  index: number
+  onIndex: (index: number) => void
+  onOpenChat: (item: ArtifactRecord) => void
+  onDownload: (item: ArtifactRecord) => void
+}
+
+/** Left/right step through the images; the caller owns what Escape does. */
+function stepKeys(event: KeyboardEvent, { index, items, onIndex }: ImageViewProps) {
+  const rtl = getComputedStyle(event.currentTarget).direction === 'rtl'
+  const step = { ArrowLeft: rtl ? 1 : -1, ArrowRight: rtl ? -1 : 1 }[event.key]
+
+  if (!step || (event.target as HTMLElement).closest('input, textarea')) {
+    return
+  }
+
+  const next = index + step
+
+  if (next >= 0 && next < items.length) {
+    event.preventDefault()
+    onIndex(next)
+  }
+}
+
+function StepButtons({ copy, props }: { copy: LibraryCopy; props: ImageViewProps }) {
+  return (
+    <>
+
+        <Button
+          aria-label={copy.previousImage}
+          disabled={props.index <= 0}
+          onClick={() => props.onIndex(props.index - 1)}
+          size="icon"
+          variant="secondary"
+        >
+          <ChevronLeft/>
+        </Button>
+
+
+        <Button
+          aria-label={copy.nextImage}
+          disabled={props.index >= props.items.length - 1}
+          onClick={() => props.onIndex(props.index + 1)}
+          size="icon"
+          variant="secondary"
+        >
+          <ChevronRight/>
+        </Button>
+
+    </>
+  )
+}
+
+interface ImagePreviewProps extends ImageViewProps {
+  /** The image button, which the full-window view gives focus back to. */
+  enlargeRef: RefObject<HTMLButtonElement>
+  backLabel: string
+  onBack: () => void
+  onEnlarge: () => void
+}
+
+/** 1170:8636 "Image preview": the image on the stage with zoom, its chat / created / path, the
+ *  actions, and a filmstrip of its neighbours. Escape goes back to the list. */
+function ImagePreview(props: ImagePreviewProps) {
+  const { backLabel, enlargeRef, index, items, onBack, onDownload, onEnlarge, onIndex, onOpenChat } = props
+  const copy = en
+  const item = items[index]!
+  const { failed, src, fail } = usePreview(item,'image')
+  const [zoom, setZoom] = useState<null | number>(null)
+  const titleRef = useRef<HTMLHeadingElement>(null)
+
+  useEffect(() => setZoom(null), [item.id])
+  useEffect(() => titleRef.current?.focus({ preventScroll: true }), [])
+
+  const zoomBy = (direction: 1 | -1) => {
+    const current = zoom ?? 1
+    const next = direction > 0 ? ZOOM_STEPS.find(step => step > current) : [...ZOOM_STEPS].reverse().find(step => step < current)
+
+    setZoom(next ?? current)
+  }
+
+  const first = Math.max(0, index - FILMSTRIP_REACH)
+  const strip = items.slice(first, index + FILMSTRIP_REACH + 1)
+
+  return (
+    <div
+      className="library-preview"
+      onKeyDown={event => {
+        if (event.key === 'Escape' && !event.defaultPrevented) {
+          event.preventDefault()
+          onBack()
+        } else {
+          stepKeys(event, props)
+        }
+      }}
+      tabIndex={-1}
+    >
+      <div className="library-preview-head">
+        <Button className="library-back" onClick={onBack} size="sm" variant="secondary">
+          <ChevronLeft/>
+          {backLabel}
+        </Button>
+        <div className="library-preview-title">
+          <h1 className="library-preview-name" ref={titleRef} tabIndex={-1}>
+            {item.label}
+          </h1>
+          <p>{copy.position(index + 1, items.length)}</p>
+        </div>
+        <div className="library-preview-steps">
+          <StepButtons copy={copy} props={props} />
+        </div>
+      </div>
+
+      <div className="library-preview-stage">
+        {failed ? (
+          <p className="library-preview-missing">{copy.imageUnavailable}</p>
+        ) : (
+          <button
+            aria-label={copy.enlarge}
+            className="library-preview-image"
+            onClick={onEnlarge}
+            ref={enlargeRef}
+            type="button"
+          >
+            {src && (
+              <img
+                alt={item.label}
+                onError={fail} src={src}
+                style={zoom === null ? undefined : { width: `${zoom * 100}%`, maxWidth: 'none', maxHeight: 'none' }}
+              />
+            )}
+          </button>
+        )}
+        <div className="library-zoom">
+          <Button aria-label={copy.zoomOut} onClick={() => zoomBy(-1)} size="icon-sm" variant="ghost">
+            <ZoomOut/>
+          </Button>
+          <Button aria-pressed={zoom === null} onClick={() => setZoom(null)} size="sm" variant="ghost">
+            {zoom === null ? copy.fit : `${Math.round(zoom * 100)}%`}
+          </Button>
+          <Button aria-label={copy.zoomIn} onClick={() => zoomBy(1)} size="icon-sm" variant="ghost">
+            <ZoomIn/>
+          </Button>
+        </div>
+      </div>
+
+      <div className="library-preview-meta">
+        <dl>
+          <div>
+            <dt>{copy.meta.chat}</dt>
+            <dd>{item.sessionTitle}</dd>
+          </div>
+          <div>
+            <dt>{copy.meta.created}</dt>
+            <dd>{fmtDateTime.format(new Date(item.timestamp))}</dd>
+          </div>
+          <div className="library-preview-path">
+            <dt>{copy.meta.path}</dt>
+            <dd>{item.value.startsWith('data:') ? itemTypeTag(item) : <span title={item.value}>{item.value}</span>}</dd>
+          </div>
+        </dl>
+        <div className="library-preview-actions">
+          <CopyButton label={copy.copyPath} text={item.value}/>
+
+            <Button aria-label={copy.download} onClick={() => onDownload(item)} size="icon" variant="ghost">
+              <Download/>
+            </Button>
+
+          <Button onClick={() => onOpenChat(item)}>{copy.openChat}</Button>
+        </div>
+      </div>
+
+      <div aria-label={copy.thumbnails} className="library-filmstrip" role="group">
+        {strip.map((entry, offset) => (
+          <button
+            aria-current={first + offset === index ? 'true' : undefined}
+            aria-label={entry.label}
+            key={entry.id}
+            onClick={() => onIndex(first + offset)}
+            type="button"
+          >
+            <ItemThumb className="library-filmstrip-thumb" item={entry} />
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+interface ImageLightboxProps extends ImageViewProps {
+  onClose: () => void
+  /** Where focus goes when it closes (the control that opened it). */
+  returnFocus: RefObject<HTMLElement>
+}
+
+/** 1192:8764 "Image open": the image over the whole window with its name and source, Open chat,
+ *  Download, previous / next and "1 of 161". A modal dialog: focus stays inside, Escape closes, and
+ *  focus returns to what opened it. */
+function ImageLightbox(props: ImageLightboxProps) {
+  const { index, items, onClose, onDownload, onOpenChat, returnFocus } = props
+  const copy = en
+  const item = items[index]!
+  const { failed, src, fail } = usePreview(item,'image')
+
+  const dialog = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const node = dialog.current!
+    node.showModal()
+    node.focus()
+    return () => { node.close(); returnFocus.current?.focus() }
+  }, [returnFocus])
+  return (
+    <dialog ref={dialog} aria-label={item.label} className="library-lightbox"
+      onCancel={event => { event.preventDefault(); onClose() }}
+      onKeyDown={event => stepKeys(event,props)}>
+          <div className="library-lightbox-head">
+            <div className="library-lightbox-title">
+              <h2>{item.label}</h2>
+              <p>
+                {copy.imageSource(
+                  itemTypeTag(item).toUpperCase(),
+                  item.sessionTitle,
+                  formatItemTime(item.timestamp)
+                )}
+              </p>
+            </div>
+            <Button onClick={() => onOpenChat(item)} size="sm">
+              <MessageSquare/>
+              {copy.openChat}
+            </Button>
+            <Button onClick={() => onDownload(item)} size="sm" variant="secondary">
+              <Download/>
+              {copy.download}
+            </Button>
+
+              <Button onClick={onClose} aria-label={copy.close} size="icon" variant="ghost">
+                <X/>
+              </Button>
+
+          </div>
+          <div className="library-lightbox-body">
+            <span className="library-lightbox-step">
+              <Button
+                aria-label={copy.previousImage}
+                disabled={index <= 0}
+                onClick={() => props.onIndex(index - 1)}
+                size="icon"
+                variant="secondary"
+              >
+                <ChevronLeft/>
+              </Button>
+            </span>
+            {failed ? (
+              <p className="library-preview-missing">{copy.imageUnavailable}</p>
+            ) : (
+              src && <img alt={item.label} onError={fail} src={src} />
+            )}
+            <span className="library-lightbox-step">
+              <Button
+                aria-label={copy.nextImage}
+                disabled={index >= items.length - 1}
+                onClick={() => props.onIndex(index + 1)}
+                size="icon"
+                variant="secondary"
+              >
+                <ChevronRight/>
+              </Button>
+            </span>
+          </div>
+          <p aria-live="polite" className="library-lightbox-position">
+            {copy.position(index + 1, items.length)}
+          </p>
+        </dialog>
+  )
+}
+
+type MarkdownViewMode = 'rendered' | 'source'
+
+interface MarkdownPreviewViewProps {
+  item: ArtifactRecord
+  backLabel: string
+  onBack: () => void
+  onDownload: (item: ArtifactRecord) => void
+  onOpenChat: (item: ArtifactRecord) => void
+  onOpenExternal: (item: ArtifactRecord) => void
+}
+
+/** Markdown preview uses the Nexus parser without loading remote media. */
+function MarkdownPreviewView({
+  backLabel,
+  item,
+  onBack,
+  onDownload,
+  onOpenChat,
+  onOpenExternal
+}: MarkdownPreviewViewProps) {
+  const copy = en
+  const titleRef = useRef<HTMLHeadingElement>(null)
+  const [mode,setMode] = useState<MarkdownViewMode>('rendered')
+  const state = usePreview(item,'markdown')
+  useEffect(()=>titleRef.current?.focus({preventScroll:true}),[])
+  return (
+    <div
+      className="library-preview"
+      data-slot="library-markdown-preview"
+      onKeyDown={event => {
+        if (event.key === 'Escape' && !event.defaultPrevented) {
+          event.preventDefault()
+          onBack()
+        }
+      }}
+      tabIndex={-1}
+    >
+      <div className="library-preview-head">
+        <Button className="library-back" onClick={onBack} size="sm" variant="secondary">
+          <ChevronLeft/>
+          {backLabel}
+        </Button>
+        <div className="library-preview-title">
+          <h1 className="library-preview-name" ref={titleRef} tabIndex={-1}>
+            {item.label}
+          </h1>
+          <p>Markdown</p>
+        </div>
+        <div className="library-preview-steps">
+          {(['rendered','source'] as const).map(value=>
+            <Button key={value} size="sm" variant="secondary" aria-pressed={value===mode} onClick={()=>setMode(value)}>
+              {value==='source'?'Source':'Preview'}
+            </Button>)}
+        </div>
+      </div>
+
+      <div className="library-markdown-stage">
+        {state.loading ? (
+          <div aria-busy="true" className="library-markdown-skeleton" role="status">
+            <span className="lib-skeleton h-5 w-2/5" />
+            <span className="lib-skeleton h-3 w-full" />
+            <span className="lib-skeleton h-3 w-5/6" />
+            <span className="lib-skeleton h-3 w-3/4" />
+          </div>
+        ) : state.failed ? (
+          <div className="library-markdown-error" role="alert">
+            <p>Markdown preview unavailable</p>
+            <div className="flex items-center gap-2">
+              <Button onClick={state.retry} size="sm" variant="secondary">
+                Retry
+              </Button>
+              <Button onClick={() => onOpenExternal(item)} size="sm" variant="ghost">
+                Open file
+              </Button>
+            </div>
+          </div>
+        ) : mode === 'rendered' ? (
+          <div className="library-markdown-body">
+            <MarkdownPreview text={state.src} />
+          </div>
+        ) : (
+          <pre className="library-markdown-source">
+            <code>{state.src}</code>
+          </pre>
+        )}
+      </div>
+
+      <div className="library-preview-meta">
+        <dl>
+          <div>
+            <dt>{copy.meta.chat}</dt>
+            <dd>{item.sessionTitle}</dd>
+          </div>
+          <div>
+            <dt>{copy.meta.created}</dt>
+            <dd>{fmtDateTime.format(new Date(item.timestamp))}</dd>
+          </div>
+          <div className="library-preview-path">
+            <dt>{copy.meta.path}</dt>
+            <dd>
+              <span title={item.value}>{item.value}</span>
+            </dd>
+          </div>
+        </dl>
+        <div className="library-preview-actions">
+          <CopyButton label={copy.copyPath} text={item.value}/>
+
+            <Button aria-label={copy.download} onClick={() => onDownload(item)} size="icon" variant="ghost">
+              <Download/>
+            </Button>
+
+          <Button onClick={() => onOpenExternal(item)} size="sm" variant="secondary">
+            Open file
+          </Button>
+          <Button onClick={() => onOpenChat(item)}>{copy.openChat}</Button>
+        </div>
+      </div>
+    </div>
+  )
+}
+const IMAGE_PAGE = 24
+const TABLE_PAGE = 100
+/** The All view's strips (1163:17585): one row of images, a short table. */
+const ALL_IMAGES = 4
+const ALL_ROWS = 6
+/** All's table strips, each the head of its own tab. */
+const TABLE_KINDS = ['file', 'link'] as const
+
+// Filter tabs now render horizontally via Foundations 03.1 PageTabs (HADESK-265 §6).
+
+function matches(item: ArtifactRecord, query: string): boolean {
+  return (
+    !query ||
+    item.label.toLowerCase().includes(query) ||
+    item.value.toLowerCase().includes(query) ||
+    (item.sessionTitle).toLowerCase().includes(query)
+  )
+}
+
+const isMarkdownItem = (item: ArtifactRecord) => item.kind === 'file' && /\.(md|markdown|mdown|mkd)(?:[?#]|$)/i.test(item.value)
+
+function findPreviewMarkdown(
+  preview: null | string,
+  previewIndex: number,
+  rows: readonly ArtifactRecord[]
+): ArtifactRecord | null {
+  if (preview === null || previewIndex >= 0) {
+    return null
+  }
+
+  return rows.find(item => item.id === preview && isMarkdownItem(item)) ?? null
+}
+
+const isPreviewMissing = (preview: null | string, previewIndex: number, previewMarkdown: ArtifactRecord | null) =>
+  preview !== null && previewIndex < 0 && previewMarkdown === null
+
+function LibrarySkeleton({ label }: { label: string }) {
+  return (
+    <div aria-busy="true" aria-label={label} className="library-skeleton" role="status">
+      <div className="library-grid">
+        {Array.from({ length: ALL_IMAGES }, (_, index) => (
+          <span className="lib-skeleton library-skeleton-card" key={index} />
+        ))}
+      </div>
+      <div className="library-table-card">
+        {Array.from({ length: ALL_ROWS }, (_, index) => (
+          <div className="library-skeleton-row" key={index}>
+            <span className="lib-skeleton h-3 w-1/3" />
+            <span className="lib-skeleton ml-auto h-3 w-24" />
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function SectionHead({ count, label, onViewAll }: { count: number; label: string; onViewAll: () => void }) {
+  const copy = en
+
+  return (
+    <div className="lib-section-head">
+      <h2>{label}<span className="library-section-count">{count}</span></h2>
+      <Button aria-label={`${copy.viewAll}: ${label}`} onClick={onViewAll} size="sm" variant="secondary">
+        {copy.viewAll}<ChevronRight/>
+      </Button>
+    </div>
+  )
+}
+
+interface LibraryBodyProps {
+  tab: ArtifactFilter
+  images: ArtifactRecord[]
+  rows: ArtifactRecord[]
+  page: number
+  onPage: (page: number) => void
+  onTab: (tab: ArtifactFilter) => void
+  onOpenImage: (item: ArtifactRecord) => void
+  onOpenItem: (item: ArtifactRecord) => void
+  onOpenChat: (item: ArtifactRecord) => void
+}
+
+/** The stage under the header: All's two strips, the Images grid, or the Files / Links table. */
+function LibraryBody({
+  images,
+  onOpenChat,
+  onOpenImage,
+  onOpenItem,
+  onPage,
+  onTab,
+  page,
+  rows,
+  tab
+}: LibraryBodyProps) {
+  const copy = en
+
+  const table = (items: ArtifactRecord[], filter: ArtifactFilter = tab) => (
+    <ItemTable filter={filter} items={items} onOpen={onOpenItem} onOpenChat={onOpenChat} />
+  )
+
+  if (tab === 'all') {
+    return (
+      <>
+        {images.length > 0 && (
+          <section className="library-section">
+            <SectionHead count={images.length} label={copy.tabs.image} onViewAll={() => onTab('image')} />
+            <ImageGrid items={images.slice(0, ALL_IMAGES)} onOpen={onOpenImage} />
+          </section>
+        )}
+        {TABLE_KINDS.map(kind => {
+          const kept = rows.filter(item => item.kind === kind)
+
+          return (
+            kept.length > 0 && (
+              <section className="library-section" key={kind}>
+                <SectionHead count={kept.length} label={copy.tabs[kind]} onViewAll={() => onTab(kind)} />
+                {table(kept.slice(0, ALL_ROWS), kind)}
+              </section>
+            )
+          )
+        })}
+      </>
+    )
+  }
+
+  const list = tab === 'image' ? images : rows
+  const size = tab === 'image' ? IMAGE_PAGE : TABLE_PAGE
+  const shown = list.slice((page - 1) * size, page * size)
+
+  return (
+    <section className="library-section">
+      <Pager filter={tab} onPage={onPage} page={page} pageSize={size} total={list.length} />
+      {tab === 'image' ? <ImageGrid items={shown} onOpen={onOpenImage} /> : table(shown)}
+    </section>
+  )
+}
+
+interface LibraryStateProps {
+  body: ReactNode
+  error: unknown
+  loading: boolean
+  /** The search that found nothing ('' when none is typed). */
+  noMatches: string
+  shown: number
+  onRetry: () => void
+}
+
+/** What the stage shows under its header: the error (over whatever was found before), the first
+ *  load's skeleton, an empty or no-match state, or the items. */
+function LibraryState({ body, error, loading, noMatches, onRetry, shown }: LibraryStateProps) {
+  const copy = en
+
+  return (
+    <>
+      {Boolean(error) && (
+        <div role="alert">
+          <EmptyState
+            action={
+              <Button onClick={onRetry} variant="secondary">
+                {copy.retry}
+              </Button>
+            }
+            description={copy.errorDescription}
+            title={copy.errorTitle}
+          />
+        </div>
+      )}
+      {loading ? (
+        <LibrarySkeleton label={copy.loading} />
+      ) : shown > 0 ? (
+        body
+      ) : (
+        !error &&
+        (noMatches ? (
+          <EmptyState description={copy.noMatchesDescription(noMatches)} title={copy.noMatchesTitle} />
+        ) : (
+          <EmptyState description={copy.emptyDescription} title={copy.emptyTitle} />
+        ))
+      )}
+    </>
+  )
+}
+
+export default function Page({gateway,go,back}:PageProps) {
+  const copy = en
+  const api = gateway.destinations
+  const index = useItemIndex(api)
+  const [notice,setNotice] = useState('')
+  const [tab,setTab] = useState<ArtifactFilter>('all')
+  const [queries, setQueries] = useState<Record<ArtifactFilter, string>>({ all: '', image: '', file: '', link: '' })
+  const [pages, setPages] = useState<Record<ArtifactFilter, number>>({ all: 1, image: 1, file: 1, link: 1 })
+  const [preview, setPreview] = useState<null | string>(null)
+  const [lightbox, setLightbox] = useState(false)
+  const [scrollNode, setScrollNode] = useState<HTMLDivElement | null>(null)
+  const [stickyPinned,setPinned] = useState(false)
+  const searchRef = useRef<HTMLInputElement>(null)
+  const enlargeRef = useRef<HTMLButtonElement>(null)
+  // What opened the preview: its focus returns there when the preview closes.
+  const openerRef = useRef<HTMLElement | null>(null)
+  const { items } = index
+
+  useRefreshHotkey(() => void index.refresh())
+
+  const deferredQuery = useDeferredValue(queries[tab])
+  const query = deferredQuery.trim().toLowerCase()
+
+  const { images, rows } = useMemo(() => {
+    const kept = items.filter(
+      item => (tab === 'all' || item.kind === tab) && matches(item, query)
+    )
+
+    return { images: kept.filter(item => item.kind === 'image'), rows: kept.filter(item => item.kind !== 'image') }
+  }, [items, query, tab])
+
+  const counts = useMemo(() => {
+    const count = (kind: ArtifactFilter) =>
+      kind === 'all' ? items.length : items.filter(item => item.kind === kind).length
+
+    return Object.fromEntries(ARTIFACT_FILTERS.map(kind => [kind, count(kind)])) as Record<ArtifactFilter, number>
+  }, [items])
+
+  const pageCount = Math.max(
+    1,
+    Math.ceil((tab === 'image' ? images : rows).length / (tab === 'image' ? IMAGE_PAGE : TABLE_PAGE))
+  )
+
+  const page = Math.min(pages[tab], pageCount)
+  const previewIndex = preview ? images.findIndex(item => item.id === preview) : -1
+
+  // The full-window view lives inside a preview: closing the preview closes it too.
+  const closePreview = useCallback(() => {
+    setPreview(null)
+    setLightbox(false)
+    const opener = openerRef.current
+    openerRef.current = null
+
+    // The row that opened it is gone with the preview: the search field is the page's fallback.
+    requestAnimationFrame(() => {
+      if (opener?.isConnected) {
+        opener.focus()
+
+        return
+      }
+
+      searchRef.current?.focus()
+    })
+  }, [])
+
+  const openPreview = useCallback((item: ArtifactRecord) => {
+    openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    setPreview(item.id)
+  }, [])
+
+  const previewMarkdown = findPreviewMarkdown(preview, previewIndex, rows)
+
+  // The previewed item left the list (a refresh dropped its chat): close it here, so neither view
+  // reopens by itself should the item come back.
+  useEffect(() => {
+    if (isPreviewMissing(preview, previewIndex, previewMarkdown)) closePreview()
+  }, [preview,previewIndex,previewMarkdown,closePreview])
+  useEffect(()=>{scrollNode?.scrollTo(0,0)},[scrollNode,tab,page,!!preview])
+  useEffect(()=>{setNotice('')},[preview,tab])
+  const selectTab = useCallback(
+    (next: ArtifactFilter) => {
+      closePreview()
+      setTab(next)
+    },
+    [closePreview, setTab]
+  )
+
+  const openChat = useCallback((item:ArtifactRecord)=>go('chat',item.sessionId),[go])
+  const perform = useCallback(async (action:'open'|'download',{id,sessionId}:ArtifactRecord) => {
+    setNotice('')
+    try {
+      const result = await api?.action('library',action,{id,sessionId})
+      if (result?.ok !== true || result.error) throw Error()
+    } catch {
+      setLightbox(false)
+      setNotice(action==='open'?'This item could not be opened.':'Download unavailable.')
+    }
+  },[api])
+  const download = (item:ArtifactRecord) => void perform('download',item)
+  const openFileExternal = (item:ArtifactRecord) => void perform('open',item)
+  const openItem = (item:ArtifactRecord) => isMarkdownItem(item) ? openPreview(item) : openFileExternal(item)
+  const loading = items.length === 0 && index.refreshing && !index.error
+  const refresh = (
+
+      <Button
+        aria-label={index.refreshing ? copy.refreshing : copy.refresh}
+        className="library-refresh"
+        data-busy={index.refreshing || undefined}
+        disabled={index.refreshing}
+        onClick={() => void index.refresh()}
+        size="icon"
+        variant="secondary"
+      >
+        {index.refreshing ? <Loader/> : <RefreshCw/>}
+      </Button>
+
+  )
+
+  const search = <label className="library-search">
+    <Search size={15}/>
+    <input type="search" aria-label={copy.search[tab]} ref={searchRef} placeholder={copy.search[tab]}
+      value={queries[tab]} onChange={event=>{
+        const value = event.target.value
+        setQueries(current=>({...current,[tab]:value}))
+        setPages(current=>({...current,[tab]:1}))
+      }} onKeyDown={event=>{
+        if(event.key==='Escape' && queries[tab]) {
+          event.preventDefault();event.stopPropagation()
+          setQueries(current=>({...current,[tab]:''}))
+          setPages(current=>({...current,[tab]:1}))
+        }
+      }}/>
+  </label>
+
+  const body = (
+    <LibraryBody
+      images={images}
+      onOpenChat={openChat}
+      onOpenImage={openPreview}
+      onOpenItem={openItem}
+      onPage={next => setPages(current => ({ ...current, [tab]: next }))}
+      onTab={selectTab}
+      page={page}
+      rows={rows}
+      tab={tab}
+    />
+  )
+
+  const viewImage =
+    previewIndex >= 0 ? { index: previewIndex, items: images, onDownload: download, onOpenChat: openChat } : null
+
+  const tabItems = useMemo(
+    () =>
+      ARTIFACT_FILTERS.map(kind => ({
+        id: kind,
+        label: copy.tabs[kind],
+        meta: loading || (index.error && !items.length) ? null : counts[kind]
+      })),
+    [copy.tabs, counts, loading]
+  )
+
+  return (
+    <LibraryAPI.Provider value={api}>
+    <section aria-label="Library" className="nd-library library-page">
+      {notice && <div className="lib-alert" role="alert">{notice}<Button variant="ghost" aria-label="Dismiss" onClick={()=>setNotice('')}><X/></Button></div>}
+      <div className="library-stage page-stage" ref={setScrollNode} onScroll={e=>setPinned(e.currentTarget.scrollTop>100)}>
+        {viewImage ? (
+          <ImagePreview
+            {...viewImage}
+            backLabel={copy.tabs[tab]}
+            enlargeRef={enlargeRef}
+            onBack={closePreview}
+            onEnlarge={() => setLightbox(true)}
+            onIndex={next => setPreview(images[next]?.id ?? null)}
+          />
+        ) : previewMarkdown ? (
+          <MarkdownPreviewView
+            backLabel={copy.tabs[tab]}
+            item={previewMarkdown}
+            key={previewMarkdown.id}
+            onBack={closePreview}
+            onDownload={download}
+            onOpenChat={openChat}
+            onOpenExternal={openFileExternal}
+          />
+        ) : (
+          <>
+            <header className="portal-page-header">
+              <h1><Button size="icon" variant="ghost" aria-label="Back" onClick={back}><ChevronLeft/></Button>Library</h1>
+              <p>Images, files and links your agents made or saved, all in one place.</p>
+            </header>
+            <div className="portal-page-sticky-bar">
+              {stickyPinned && <strong>Library</strong>}
+              <nav aria-label="Library">
+                {tabItems.map(({id,label,meta})=><button key={id} aria-pressed={id===tab} onClick={()=>selectTab(id)}>
+                  {label} {meta !== null && <span>{meta}</span>}
+                </button>)}
+              </nav>
+              <div className="lib-tools">{search}{refresh}</div>
+            </div>
+            <LibraryState
+              body={body}
+              error={index.error}
+              loading={loading}
+              noMatches={query ? queries[tab] : ''}
+              onRetry={() => void index.refresh()}
+              shown={images.length + rows.length}
+            />
+          </>
+        )}
+      </div>
+
+      {viewImage && lightbox && (
+        <ImageLightbox
+          {...viewImage}
+          onClose={() => setLightbox(false)}
+          onIndex={next => setPreview(images[next]?.id ?? null)}
+          returnFocus={enlargeRef}
+        />
+      )}
+    </section>
+    </LibraryAPI.Provider>
+  )
+}

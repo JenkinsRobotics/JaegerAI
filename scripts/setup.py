@@ -125,8 +125,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[jaeger-setup] Would install: {' '.join(selected)}")
         return 0
 
-    if args.profile == "full" and not args.skip_ui and not shutil.which("bun"):
-        parser.error("Install Bun (https://bun.sh), put bun on PATH and retry, or pass --skip-ui for the backend only.")
+    if args.profile == "full" and not args.skip_ui and not shutil.which("npm"):
+        parser.error("Install Node.js and npm (https://nodejs.org), put npm on PATH and retry, or pass --skip-ui for the backend only.")
 
     py_bin, _ = venv_binaries(venv_dir)
     if not py_bin.is_file():

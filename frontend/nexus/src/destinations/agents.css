@@ -1,0 +1,247 @@
+/*! Adapted from Hermes Agent desktop app/agent-settings/agent-settings.css
+MIT License
+
+Copyright (c) 2025 Nous Research
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+
+.nd-agents {height:100%; color:inherit; color-scheme:dark; font-size:14px}
+.nd-agents * {box-sizing:border-box}
+.nd-agents .frame {width:min(100%, 896px); margin:0 auto; padding:24px clamp(18px,5%,64px) 56px}
+.nd-agents :where(button,input,select) {font:inherit;color:inherit;background:transparent;border:0;padding:0}
+.nd-agents button,.nd-agents summary,.nd-agents select {cursor:pointer}
+.nd-agents button:disabled {opacity:.48;cursor:default}
+.nd-agents :focus-visible {outline:2px solid #9bc8ff;outline-offset:3px}
+.nd-agents header,.nd-agents footer {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.nd-agents header {margin:18px 0 32px}
+.nd-agents header>:first-child {flex:1 1 200px;min-width:0}
+.nd-agents footer {justify-content:flex-end}
+.nd-agents h1,.nd-agents h2 {margin:0;font-weight:600;letter-spacing:-.025em}
+.nd-agents h1 {font-size:26px}
+.nd-agents select {max-width:100%;text-overflow:ellipsis}
+.nd-agents h2 {font-size:17px;margin-bottom:10px}
+.nd-agents summary {padding-block:12px;font-weight:500}
+.nd-agents p,.nd-agents small,.nd-agents .crumb,.nd-agents [role=status] {color:#ffffffa8}
+.nd-agents p {margin:6px 0 12px;line-height:1.5}
+.nd-agents small {margin-left:6px;font-weight:400}
+.nd-agents [role=alert] {color:#ffae9d}
+.nd-agents :is(header,footer,p,[role=status])>button:not(.agent-directory-settings-link,.agent-open-chat) {border-radius:9px;background:#ffffff10;padding:0 14px;height:36px;font-weight:500}
+.nd-agents :is(header,footer,p,[role=status])>button:not(.agent-directory-settings-link,.agent-open-chat):hover {background:#ffffff20}
+.nd-agents .orb {display:grid;place-items:center;flex:none;width:50px;height:50px;border-radius:50%;font-size:20px;font-weight:600;text-transform:uppercase;background:radial-gradient(circle at 32% 20%,#689bb8,#33445c 62%,#18212d);box-shadow:inset 0 0 0 1px #ffffff18}
+.nd-agents .agent-overview-row {justify-content:space-between}
+.nd-agents dialog {width:min(360px,92%);border:1px solid #ffffff24;background:#202124;color:inherit;border-radius:16px;padding:24px;box-shadow:0 16px 60px #0007}
+.nd-agents dialog::backdrop {background:#0007}
+.nd-agents input {display:block;width:100%;padding:10px 12px;border:1px solid #ffffff26;background:#ffffff06;border-radius:9px;margin-bottom:24px}
+
+.nd-agents.agent-directory-scroll {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable both-edges;
+}
+
+.nd-agents .agent-directory-sections {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2.1875rem;
+  /* Scale the 2-column grid gap with the directory's available content width, not viewport width
+     (HADESK-605). Context menus and dialogs portal to body, so layout containment is inert. */
+  container: agent-directory-sections / inline-size;
+}
+.nd-agents .agent-directory-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: clamp(24px,6cqi,64px);
+  row-gap: 0.25rem;
+}
+
+@container agent-directory-sections (max-width: 639.98px) {
+  .nd-agents .agent-directory-grid {
+    grid-template-columns: minmax(0, 1fr);
+    column-gap: 0;
+  }
+}
+
+.nd-agents .agent-directory-card {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 12px 0;
+  margin: 0;
+  border-radius: 10px;
+  text-align: start;
+  cursor: pointer;
+}
+
+.nd-agents .agent-directory-card::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0.25rem -0.5rem;
+  border-radius: 10px;
+  background: transparent;
+  pointer-events: none;
+  transition: background-color 120ms ease;
+}
+
+.nd-agents .agent-directory-card:hover::before {
+  background-color: #ffffff0d;
+}
+
+.nd-agents .agent-directory-card:focus-visible {
+  outline: 2px solid #9bc8ff;
+  outline-offset: 3px;
+}
+
+.nd-agents .agent-directory-card-copy {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.125rem;
+}
+
+.nd-agents .agent-directory-card-name {
+  overflow: hidden;
+  color: #f2f2f2;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.4286;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nd-agents .agent-directory-card-meta {
+  overflow: hidden;
+  color: #ffffffa8;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.3333;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nd-agents .agent-directory-card-chevron {
+  flex-shrink: 0;
+  color: #ffffff80;
+  font-size: 20px;
+  transition: color 120ms ease;
+}
+
+.nd-agents .agent-directory-card:hover .agent-directory-card-chevron {
+  color: #f2f2f2;
+}
+
+.nd-agents .agent-directory-shared-row {
+  display: flex;
+  min-height: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-block: 12px;
+}
+
+.nd-agents .agent-directory-settings-link {
+  flex-shrink: 0;
+  color: #a6ceff;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4286;
+  cursor: pointer;
+}
+
+.nd-agents .agent-directory-settings-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.1875rem;
+}
+
+.nd-agents .agent-overview-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2.5rem;
+  padding-bottom: 32px;
+}
+
+.nd-agents .agent-overview-row {
+  display: flex;
+  width: 100%;
+  min-height: calc(3.5rem - 2 * var(--portal-row-trim, 0px));
+  align-items: center;
+  gap: 0.75rem;
+  padding: 12px 0;
+  text-align: start;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.nd-agents .agent-overview-row + .agent-overview-row {
+  border-top: 1px solid #ffffff14;
+}
+.nd-agents .agent-overview-row-value {
+  max-width: 50%;
+  flex-shrink: 0;
+  overflow: hidden;
+  color: #ffffffb8;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nd-agents .agent-open-chat {
+  display: inline-flex;
+  height: 2.25rem;
+  white-space: nowrap;
+  align-items: center;
+  padding-inline: 1rem;
+  border: 0;
+  border-radius: 9px;
+  background: #eee;
+  color: #161616;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.nd-agents .agent-open-chat:hover {
+  background: #fff;
+}
+
+.nd-agents .agent-open-chat:active {
+  background: #ccc;
+}
+
+.nd-agents .agent-open-chat:focus-visible {
+  outline: 2px solid #9bc8ff;
+  outline-offset: 3px;
+}

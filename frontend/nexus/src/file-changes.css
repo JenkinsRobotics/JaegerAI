@@ -1,0 +1,41 @@
+.file-change-card {
+  margin-top: 14px;
+  border: 1px solid var(--aether-color-border-subtle);
+  border-radius: 12px;
+  background: var(--aether-color-bg-panel);
+  font-size: 13px;
+}
+.file-change-card header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 12px;
+}
+.file-change-card header svg { flex: none; color: var(--aether-color-accent); }
+.file-change-card header div { flex: 1; }
+.file-change-card small { display: block; color: var(--aether-color-text-dim); }
+.file-change-card button {
+  border: 1px solid var(--aether-color-border-subtle);
+  border-radius: 8px;
+  background: transparent;
+  padding: 4px 8px;
+}
+.file-change-card button:hover { background: var(--aether-color-bg-hover); }
+.file-change-entry { border-top: 1px solid var(--aether-color-border-subtle); }
+.file-change-row { display: flex; justify-content: space-between; gap: 8px; padding: 8px 12px; }
+.file-change-path { min-width: 0; overflow-wrap: anywhere; }
+.file-change-counts { display: inline-flex; gap: 7px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.file-change-added { color: #237447; }
+.file-change-removed { color: #ad3742; }
+:root:not([data-light="true"]) .file-change-added { color: #83d6ab; }
+:root:not([data-light="true"]) .file-change-removed { color: #ff9ba3; }
+.file-change-diff { padding: 0 12px 10px; }
+.file-change-diff pre {
+  margin: 4px 0;
+  padding: 8px;
+  max-height: 18rem;
+  overflow: auto;
+  border-radius: 6px;
+  background: var(--aether-color-bg-inset);
+}

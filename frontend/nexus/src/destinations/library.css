@@ -1,0 +1,835 @@
+/*! Adapted from Hermes Agent desktop app/library (v1.0.3) for Jaeger Nexus.
+MIT License
+
+Copyright (c) 2025 Nous Research
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+.nd-library {
+  --portal-type-section-size: 0.875rem;
+  --portal-type-body-size: 0.875rem;
+  --portal-type-ui-size: 0.875rem;
+  --portal-type-meta-size: 0.75rem;
+  --portal-type-micro-size: 0.75rem;
+  --portal-type-caption-size: 0.75rem;
+  --portal-type-chip-size: 0.75rem;
+  --portal-weight-display: 400;
+  --portal-weight-regular: 500;
+  --portal-weight-medium: 600;
+  --portal-weight-semibold: 600;
+  --portal-tracking-caption: 0.06em;
+  --portal-column-page: 61.25rem;
+  --portal-page-end-space: 2rem;
+  --portal-page-top: 3rem;
+  --portal-settings-row-pad: 0.75rem;
+  --portal-radius-control: 3px;
+  --portal-radius-tile: 12px;
+  --portal-radius-floating: 8px;
+  --portal-radius-round: 999px;
+  --portal-focus-ring-width: 2px;
+  --portal-opacity-disabled: 0.4;
+  --portal-raw-pure-white: #fff;
+  --portal-raw-black: #000;
+  --portal-text-primary: #f2f2f2;
+  --portal-text-secondary: #bbb;
+  --portal-text-tertiary: #aaa;
+  --portal-text-quaternary: #999;
+  --portal-font-body: "Mona Sans",sans-serif;
+  --portal-font-mono: ui-monospace,monospace;
+  --portal-surface-card: #ffffff0a;
+  --portal-surface-row-hover: #ffffff12;
+  --portal-surface-control: #ffffff0d;
+  --portal-surface-control-pressed: #ffffff1a;
+  --portal-surface-elevated: #292929;
+  --portal-surface-brand: #ffbd73;
+  --portal-stroke-divider: #ffffff1a;
+  --portal-focus-ring-color: var(--portal-surface-brand);
+  --portal-focus-ring-offset: 2px;
+  --portal-radius-settings-card: 15px;
+}
+
+.nd-library { container-type:inline-size; background:var(--lib-bg); --lib-bg:#161616; line-height:1.45 }
+.nd-library * { box-sizing:border-box }
+.nd-library :where(button,input) { font:inherit; color:inherit; background:none; border:none; padding:0 }
+.nd-library button {cursor:pointer}
+.nd-library button:disabled {cursor:default; opacity:.4}
+.nd-library button:focus-visible,.nd-library .library-search:focus-within {outline:2px solid var(--portal-focus-ring-color);outline-offset:2px}
+.nd-library svg {width:16px;height:16px;flex-shrink:0}
+.nd-library .lib-btn,.nd-library .library-search {display:inline-flex;align-items:center;justify-content:center;gap:6px;border-radius:var(--portal-radius-control);min-height:32px;padding:0 10px;background:var(--portal-surface-control);font-weight:500;white-space:nowrap}
+.nd-library .lib-btn[data-size^=icon] {padding:0;width:32px;flex-shrink:0}
+.nd-library .lib-btn[data-size$=sm] {min-height:26px;font-size:12px}
+.nd-library .lib-btn[data-size=icon-sm] {width:26px}
+.nd-library .lib-btn[data-variant=ghost] {background:transparent}
+.nd-library .lib-btn:hover,.nd-library .lib-btn[aria-pressed=true] {background:var(--portal-surface-control-pressed)}
+.nd-library .lib-btn[data-variant=primary] {background:var(--portal-surface-brand);color:#171717}
+.nd-library .library-stage {overflow:auto;padding-inline:max(24px, (100% - var(--portal-column-page))/2);scrollbar-gutter:stable both-edges}
+.nd-library .library-stage > * {flex-shrink:0}
+.nd-library .portal-page-header {margin-bottom:24px}
+.nd-library .portal-page-header h1 {display:flex;align-items:center;gap:8px;font-size:26px;font-weight:600;margin:0}
+.nd-library .portal-page-header p,.nd-library .lib-empty p {margin:5px 0;color:var(--portal-text-secondary);font-size:14px}
+.nd-library .portal-page-sticky-bar,.nd-library .lib-section-head,.nd-library .lib-tools,.nd-library .lib-location,.nd-library .lib-alert {display:flex;align-items:center;gap:8px}
+.nd-library .portal-page-sticky-bar {position:sticky;top:0;z-index:2;background:var(--lib-bg);padding-block:8px;flex-wrap:wrap;border-bottom:1px solid var(--portal-stroke-divider)}
+.nd-library .portal-page-sticky-bar nav {display:flex;gap:12px;overflow:auto}
+.nd-library .portal-page-sticky-bar nav button {font-size:14px;font-weight:600;color:var(--portal-text-secondary);padding:5px 0;white-space:nowrap;border-bottom:2px solid transparent}
+.nd-library .portal-page-sticky-bar button[aria-pressed=true] {color:inherit;border-color:var(--portal-surface-brand)}
+.nd-library .portal-page-sticky-bar button span {font-size:12px;color:var(--portal-text-tertiary)}
+.nd-library .lib-tools {margin-left:auto;max-width:100%}
+.nd-library .library-search input {min-width:0;flex:1;outline:0}
+.nd-library .library-section {display:flex;flex-direction:column}
+.nd-library .lib-section-head,.nd-library .lib-alert {justify-content:space-between}
+.nd-library .lib-section-head h2 {margin:0;font-size:14px;font-weight:600}
+.nd-library .library-table-card {background:var(--portal-surface-card);border-radius:15px}
+.nd-library .lib-location > :first-child,.nd-library .library-preview-path dd span {min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:start}
+.nd-library .library-url:hover {text-decoration:underline}
+.nd-library .lib-empty {padding:64px 16px;text-align:center}
+.nd-library .lib-empty strong {font-size:16px}
+.nd-library .lib-empty button {margin-top:12px}
+.nd-library .lib-alert {background:var(--portal-surface-elevated);padding:8px 16px}
+.nd-library .lib-skeleton {background:var(--portal-surface-control);min-height:12px;flex:1}
+.nd-library .sr-only {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+.nd-library dialog.library-lightbox {margin:0;max-height:none;max-width:none;width:100%;height:100%;border:0;background:transparent}
+.nd-library dialog.library-lightbox::backdrop {background:#000b}
+.nd-library .library-markdown-body {overflow-wrap:anywhere}
+.nd-library .library-markdown-body [role=heading] {font-weight:600;font-size:1.25em;margin-block:.8em}
+.nd-library .library-markdown-body pre {overflow:auto}
+@container (max-width: 720px) {
+  .nd-library .lib-tools {width:100%}
+  .nd-library .library-search {flex:1;min-width:0}
+  .nd-library .library-stage {padding:24px 12px}
+  .nd-library .library-preview-meta dl {flex-basis:100%}
+  .nd-library .library-preview-path {flex-basis:100%}
+  .nd-library .library-preview-actions {flex-wrap:wrap}
+}
+
+.nd-library.library-page {
+  position: relative;
+  display: flex;
+  height: 100%;
+  min-width: 0;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* Its column is the page stage contract's (portal-pages.css). The header keeps the page rhythm under
+   it, as on every page; what follows it stacks 20 apart. */
+.nd-library .library-stage {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  padding-block: var(--portal-page-top) var(--portal-page-end-space);
+}
+
+/* The tab bar takes the header's own 24 with no extra top margin (HADESK-387); the first row under
+   the bar, and every row after another, stacks 20 apart. */
+.nd-library .library-stage > .portal-page-sticky-bar + * {
+  margin-top: 1.25rem;
+}
+
+.nd-library .library-stage
+  > :not(.portal-page-header, .portal-page-header-sentinel, .portal-page-sticky-bar)
+  + :not(.portal-page-header-sentinel, .portal-page-sticky-bar) {
+  margin-top: 1.25rem;
+}
+
+.nd-library .library-search {
+  width: 16.25rem;
+  max-width: 100%;
+}
+
+.nd-library .library-refresh[data-busy] svg {
+  /* token-exempt: a spinner's turn is a loop period, not a transition; the motion scale has no loop */
+  animation: nd-library-spin 1s linear infinite;
+}
+
+@keyframes nd-library-spin {
+  to {
+    rotate: 360deg;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nd-library .library-refresh[data-busy] svg {
+    animation: none;
+  }
+}
+
+.nd-library .library-panel-search {
+  flex-shrink: 0;
+}
+
+.nd-library .library-nav-label {
+  min-width: 0;
+  flex: 1;
+  font-weight: var(--portal-weight-semibold);
+}
+
+/* ── Sections (HADESK-379: shared PageSection & PageSectionHeader) ── */
+
+.nd-library .library-section {
+  gap: 0.75rem;
+}
+
+.nd-library .library-section-count {
+  margin-inline-start: 0.5rem;
+  color: var(--portal-text-tertiary);
+  font-family: var(--portal-font-body);
+  font-size: var(--portal-type-micro-size);
+  font-weight: var(--portal-weight-regular);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Image cards (1163:18113): 120px cover thumbnail, name, chat · date ── */
+
+.nd-library .library-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr));
+  gap: 1rem;
+}
+
+.nd-library .library-card {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 0.625rem;
+  padding: 0.5rem 0.5rem 0.75rem;
+  border: 0;
+  border-radius: var(--portal-radius-tile);
+  background: var(--portal-surface-card);
+  text-align: start;
+}
+
+.nd-library .library-card:hover {
+  background:
+    linear-gradient(var(--portal-surface-row-hover), var(--portal-surface-row-hover)),
+    var(--portal-surface-card);
+}
+
+.nd-library .library-card:focus-visible,
+.nd-library .library-row-open:focus-visible,
+.nd-library .library-chat-cell:focus-visible,
+.nd-library .library-filmstrip button:focus-visible,
+.nd-library .library-preview-image:focus-visible,
+.nd-library .library-pager button:focus-visible {
+  outline: var(--portal-focus-ring-width) solid var(--portal-focus-ring-color);
+  outline-offset: var(--portal-focus-ring-offset);
+}
+
+.nd-library [data-slot='library-thumb'] {
+  display: grid;
+  overflow: hidden;
+  place-items: center;
+  border-radius: var(--portal-radius-floating);
+  background: var(--portal-surface-control);
+}
+
+.nd-library [data-slot='library-thumb'] img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.nd-library .library-card-thumb {
+  width: 100%;
+  height: 7.5rem;
+}
+
+.nd-library .library-thumb-missing {
+  color: var(--portal-text-quaternary);
+}
+
+.nd-library .library-card-meta {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 0.1875rem;
+  padding-inline: 0.25rem;
+}
+
+.nd-library .library-card-name,
+.nd-library .library-card-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nd-library .library-card-name {
+  color: var(--portal-text-primary);
+  font-size: var(--portal-type-body-size);
+  font-weight: var(--portal-weight-medium);
+}
+
+.nd-library .library-card-sub {
+  color: var(--portal-text-tertiary);
+  font-family: var(--portal-font-body);
+  font-size: var(--portal-type-micro-size);
+}
+
+/* ── Files & links table (HADESK-379: inherits shared borderless PageCard bleed & inset) ── */
+
+.nd-library .library-table-card {
+  overflow-x: auto;
+}
+
+.nd-library .library-table {
+  width: 100%;
+  min-width: 36rem;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.nd-library .library-table th {
+  padding: 0.75rem 0.375rem 0.5rem;
+  color: var(--portal-text-quaternary);
+  font-family: var(--portal-font-body);
+  font-size: var(--portal-type-caption-size);
+  font-weight: var(--portal-weight-regular);
+  letter-spacing: var(--portal-tracking-caption);
+  text-align: start;
+  text-transform: uppercase;
+}
+
+.nd-library .library-table td {
+  padding: var(--portal-settings-row-pad) 0.375rem;
+  border-top: 1px solid var(--portal-stroke-divider);
+  vertical-align: middle;
+}
+
+.nd-library .library-table :is(th, td):first-child {
+  padding-inline-start: 0;
+}
+
+.nd-library .library-table :is(th, td):last-child {
+  padding-inline-end: 0;
+}
+
+.nd-library .library-col-tag {
+  /* 64px: the 12px of cell padding leaves 52px for the pill, and a five-letter tag
+     like IMAGE (Mona Sans 12px + caption tracking, 4px inline padding) is 50.3px,
+     so no tag spills into the name track. */
+  width: 4rem;
+}
+
+.nd-library .library-col-name {
+  width: 30%;
+}
+
+.nd-library .library-col-location {
+  width: 38%;
+}
+
+.nd-library .library-tag {
+  display: inline-block;
+  padding: 0.1875rem 0.25rem;
+  border-radius: var(--portal-radius-control);
+  background: var(--portal-surface-control-pressed);
+  color: var(--portal-text-secondary);
+  font-family: var(--portal-font-body);
+  font-size: var(--portal-type-chip-size);
+  letter-spacing: var(--portal-tracking-caption);
+  text-transform: uppercase;
+}
+
+.nd-library .library-row-open {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--portal-text-primary);
+  font-size: var(--portal-type-body-size);
+  text-align: start;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nd-library .library-row-open:hover {
+  text-decoration: underline;
+}
+
+.nd-library .library-col-location {
+  color: var(--portal-text-tertiary);
+  font-family: var(--portal-font-mono);
+  font-size: var(--portal-type-meta-size);
+  font-weight: var(--portal-weight-display);
+}
+
+.nd-library .library-col-location [data-slot='path-text'] {
+  max-width: 100%;
+}
+
+.nd-library .library-url {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nd-library .library-chat-cell {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  flex-direction: column;
+  gap: 0.125rem;
+  text-align: start;
+}
+
+.nd-library .library-chat-title,
+.nd-library .library-chat-date {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nd-library .library-chat-title {
+  color: var(--portal-text-secondary);
+  font-size: var(--portal-type-body-size);
+}
+
+.nd-library .library-chat-cell:hover .library-chat-title {
+  color: var(--portal-text-primary);
+  text-decoration: underline;
+}
+
+.nd-library .library-chat-date {
+  color: var(--portal-text-quaternary);
+  font-family: var(--portal-font-body);
+  font-size: var(--portal-type-micro-size);
+}
+
+/* ── Pager (1163:18242): "1–24 of 161 images ‹ 1 2 3 … 7 ›" at the end ── */
+
+.nd-library .library-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.25rem;
+  color: var(--portal-text-tertiary);
+  font-family: var(--portal-font-body);
+  font-size: var(--portal-type-micro-size);
+}
+
+.nd-library .library-pager-range {
+  margin-inline-end: 0.75rem;
+}
+
+.nd-library .library-pager button {
+  display: grid;
+  min-width: 1.5rem;
+  height: 1.5rem;
+  place-items: center;
+  border-radius: var(--portal-radius-control);
+  color: var(--portal-text-secondary);
+}
+
+.nd-library .library-pager button svg {
+  width: 0.75rem;
+  height: 0.75rem;
+}
+
+.nd-library .library-pager button:hover:not(:disabled) {
+  background: var(--portal-surface-row-hover);
+  color: var(--portal-text-primary);
+}
+
+.nd-library .library-pager button[aria-current] {
+  background: var(--portal-surface-control);
+  color: var(--portal-text-primary);
+}
+
+.nd-library .library-pager button:disabled {
+  opacity: var(--portal-opacity-disabled);
+}
+
+/* ── States ── */
+
+.nd-library .library-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.nd-library .library-skeleton-card {
+  height: 10.5rem;
+  border-radius: var(--portal-radius-tile);
+}
+
+.nd-library .library-skeleton-row {
+  display: flex;
+  height: 2.75rem;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+/* ── Image preview (1170:8636) ── */
+
+.nd-library .library-preview {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  gap: 1rem;
+  outline: none;
+}
+
+.nd-library .library-preview-head {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.nd-library .library-preview-title {
+  min-width: 0;
+  flex: 1;
+}
+
+/* Above the page H1 rule (portal-typography.css): the open image is named, not titled. */
+.nd-library .library-preview-title > h1.library-preview-name {
+  margin: 0;
+  font-family: var(--portal-font-body);
+  letter-spacing: normal;
+  line-height: 1.4;
+  text-transform: none;
+  overflow: hidden;
+  color: var(--portal-text-primary);
+  font-size: var(--portal-type-section-size);
+  font-weight: var(--portal-weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nd-library .library-preview-title p {
+  margin: 0;
+  color: var(--portal-text-tertiary);
+  font-family: var(--portal-font-body);
+  font-size: var(--portal-type-micro-size);
+}
+
+.nd-library .library-preview-steps {
+  display: flex;
+  gap: 0.25rem;
+}
+
+.nd-library .library-preview-stage {
+  position: relative;
+  display: grid;
+  min-height: 18rem;
+  height: 26rem;
+  max-height: 60vh;
+  overflow: auto;
+  place-items: center;
+  padding: 0.75rem;
+  border: 0;
+  border-radius: var(--portal-radius-settings-card);
+  background: var(--portal-surface-card);
+}
+
+.nd-library .library-preview-image {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  place-items: center;
+  cursor: zoom-in;
+}
+
+.nd-library .library-preview-image img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.nd-library .library-preview-missing {
+  color: var(--portal-text-tertiary);
+  font-size: var(--portal-type-body-size);
+}
+
+.nd-library .library-zoom {
+  position: absolute;
+  inset-inline-end: 0.75rem;
+  inset-block-end: 0.75rem;
+  display: flex;
+  align-items: center;
+  border-radius: var(--portal-radius-control);
+  background: var(--portal-surface-elevated);
+}
+
+.nd-library .library-preview-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem 2rem;
+  padding: 0.75rem 1rem;
+  border: 0;
+  border-radius: var(--portal-radius-settings-card);
+  background: var(--portal-surface-card);
+}
+
+.nd-library .library-preview-meta dl {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 0.75rem 2rem;
+  margin: 0;
+}
+
+.nd-library .library-preview-meta dl > div {
+  min-width: 0;
+}
+
+.nd-library .library-preview-path {
+  flex: 1;
+}
+
+.nd-library .library-preview-meta dt {
+  color: var(--portal-text-quaternary);
+  font-family: var(--portal-font-body);
+  font-size: var(--portal-type-caption-size);
+  letter-spacing: var(--portal-tracking-caption);
+  text-transform: uppercase;
+}
+
+/* Every value is one line that truncates, so a long chat title or path can never
+   widen the row past the actions and push the copy control onto its own line. */
+.nd-library .library-preview-meta dd {
+  min-width: 0;
+  margin: 0.25rem 0 0;
+  overflow: hidden;
+  color: var(--portal-text-primary);
+  font-size: var(--portal-type-body-size);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The path keeps PathText's own middle elision instead of end-clipping. */
+.nd-library .library-preview-path dd {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.375rem;
+  overflow: hidden;
+  color: var(--portal-text-secondary);
+  font-size: var(--portal-type-meta-size);
+  white-space: normal;
+}
+
+.nd-library .library-preview-path dd [data-slot='path-text'] {
+  min-width: 0;
+}
+
+.nd-library .library-preview-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  /* Stays on the path's row; if a very narrow stage must wrap it, it hangs at the
+     inline end rather than dropping into the card's left padding. */
+  margin-inline-start: auto;
+  gap: 0.375rem;
+}
+
+.nd-library .library-filmstrip {
+  display: flex;
+  gap: 0.5rem;
+  overflow-x: auto;
+  /* HADESK-299: reserve 4px on all sides so the 2px active ring is never clipped top or bottom. */
+  padding: 0.25rem;
+}
+.nd-library .library-filmstrip button {
+  flex-shrink: 0;
+  border-radius: var(--portal-radius-floating);
+  opacity: 0.6;
+}
+
+.nd-library .library-filmstrip button:hover,
+.nd-library .library-filmstrip button[aria-current] {
+  opacity: 1;
+}
+
+.nd-library .library-filmstrip button[aria-current] {
+  box-shadow: 0 0 0 2px var(--portal-surface-brand);
+}
+
+.nd-library .library-filmstrip-thumb {
+  width: 4.5rem;
+  height: 3rem;
+}
+
+/* ── Image open (1192:8764): the whole window ── */
+
+.nd-library .library-lightbox {
+  position: fixed;
+  z-index: 100;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  padding: calc(24px + 0.5rem) 1.5rem 1rem;
+  /* Always sits over the 70% black scrim, so light-theme dark inks must never bleed onto it. */
+  color: var(--portal-raw-pure-white);
+  --portal-text-primary: var(--portal-raw-pure-white);
+  --portal-text-tertiary: color-mix(in srgb, var(--portal-raw-pure-white) 72%, transparent);
+  outline: none;
+}
+
+.nd-library .library-lightbox-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.nd-library .library-lightbox-title {
+  min-width: 0;
+  flex: 1;
+}
+
+.nd-library .library-lightbox-title h2 {
+  margin: 0;
+  overflow: hidden;
+  color: var(--portal-text-primary);
+  font-size: var(--portal-type-body-size);
+  font-weight: var(--portal-weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nd-library .library-lightbox-title p {
+  margin: 0;
+  overflow: hidden;
+  color: var(--portal-text-tertiary);
+  font-family: var(--portal-font-body);
+  font-size: var(--portal-type-micro-size);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nd-library .library-lightbox-body {
+  display: grid;
+  min-height: 0;
+  flex: 1;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 1rem;
+  padding-block: 1.5rem;
+}
+
+.nd-library .library-lightbox-body > img,
+.nd-library .library-lightbox-body > p {
+  justify-self: center;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.nd-library .library-lightbox-step button {
+  border-radius: var(--portal-radius-round);
+}
+
+.nd-library .library-lightbox-position {
+  margin: 0;
+  color: var(--portal-text-tertiary);
+  font-family: var(--portal-font-body);
+  font-size: var(--portal-type-micro-size);
+  text-align: center;
+}
+
+@container (max-width: 640px) {
+  /* Compact (breakpoints.ts): search and refresh share one row; the table keeps name, chat and
+     tag, its location in each row's tooltip; previews stack. */
+  .nd-library .library-stage .portal-page-header-actions {
+    flex-wrap: nowrap;
+  }
+
+  .nd-library .library-search {
+    width: auto;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .nd-library .library-table {
+    min-width: 0;
+  }
+
+  .nd-library .library-table .library-col-location {
+    display: none;
+  }
+
+  .nd-library .library-preview-head {
+    flex-wrap: wrap;
+  }
+
+  .nd-library .library-lightbox {
+    padding-inline: 0.75rem;
+  }
+
+  .nd-library .library-lightbox-head {
+    flex-wrap: wrap;
+  }
+
+  .nd-library .library-lightbox-body {
+    gap: 0.25rem;
+  }
+}
+
+/* ── Markdown preview (HADESK-96) ──────────────────────────────────────────────────────────── */
+
+.nd-library .library-markdown-stage {
+  min-height: 18rem;
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: 1.5rem;
+  border: 0;
+  border-radius: var(--portal-radius-settings-card);
+  background: var(--portal-surface-card);
+}
+
+.nd-library .library-markdown-skeleton {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.nd-library .library-markdown-error {
+  display: grid;
+  justify-items: start;
+  gap: 0.75rem;
+  color: var(--portal-text-secondary);
+  font-size: var(--portal-type-ui-size);
+}
+
+.nd-library .library-markdown-error p {
+  margin: 0;
+}
+
+.nd-library .library-markdown-body {
+  color: var(--portal-text-primary);
+  font-family: var(--portal-font-body);
+  font-size: var(--portal-type-body-size);
+  line-height: 1.6;
+}
+
+.nd-library .library-markdown-source {
+  margin: 0;
+  overflow-x: auto;
+  color: var(--portal-text-primary);
+  font-family: var(--portal-font-mono);
+  font-size: var(--portal-type-meta-size);
+  font-weight: var(--portal-weight-display);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

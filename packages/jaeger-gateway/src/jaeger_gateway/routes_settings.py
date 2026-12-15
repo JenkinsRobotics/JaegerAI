@@ -1,0 +1,112 @@
+"""Owner-only Nexus preferences; no runtime configuration or credential storage."""
+from __future__ import annotations
+
+import asyncio
+import json
+import sqlite3
+
+from aiohttp import web
+
+from .routes_helpers import SCOPES_KEY, is_owner_actor
+from .store import GatewayStore
+
+# First allowed value is the default. Exact type checks keep bool distinct from int.
+OPTIONS = {
+    "appearance": {"theme": ("system", "dark", "light"), "font_size": (14, 12, 13, 15, 16, 17, 18, 19, 20),
+                   "reduced_motion": (False, True)},
+    "sessions": {"archive_days": (0, 30, 60, 90), "start_view": ("new", "last")},
+    "notifications": {"sound": (False, True), "desktop": (False, True)},
+}
+
+
+def _valid(tab, patch, *, complete=False):
+    fields = OPTIONS[tab]
+    if not isinstance(patch, dict) or not patch or not patch.keys() <= fields.keys():
+        return False
+    if complete and patch.keys() != fields.keys():
+        return False
+    return all(type(value) is type(fields[key][0]) and value in fields[key]
+               for key, value in patch.items())
+
+
+def _preferences(store: GatewayStore, changes: dict) -> dict:
+    with store._connect() as conn:
+        if changes:
+            conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT payload FROM nexus_preferences WHERE id=1").fetchone()
+        if row:
+            prefs = json.loads(row[0])
+            if not _snapshot(prefs):
+                raise ValueError("Invalid stored preferences")
+        else:
+            prefs = {tab: {key: choices[0] for key, choices in fields.items()}
+                     for tab, fields in OPTIONS.items()}
+        if changes:
+            for tab, patch in changes.items():
+                prefs[tab].update(patch)
+            conn.execute("INSERT OR REPLACE INTO nexus_preferences(id,payload) VALUES(1,?)",
+                         (json.dumps(prefs),))
+        return prefs
+
+
+def _snapshot(value):
+    return (isinstance(value, dict) and value.keys() == OPTIONS.keys()
+            and all(_valid(tab, fields, complete=True) for tab, fields in value.items()))
+
+
+def _error(message, status=400):
+    return web.json_response({"ok": False, "error": message}, status=status)
+
+
+def _unique(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("Duplicate key")
+    return obj
+
+
+def register_settings_routes(app: web.Application, store: GatewayStore) -> None:
+    async def settings(request: web.Request) -> web.Response:
+        if not is_owner_actor(request) or "*" not in request.get(SCOPES_KEY, ()):
+            return _error("Owner access required", 403)
+        if request.content_type != "application/json":
+            return _error("Expected JSON", 415)
+        try:
+            raw = await request.read()
+            if len(raw) > 8192:
+                return _error("Settings payload too large", 413)
+            body = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique)
+        except (ValueError, RecursionError):
+            return _error("Invalid settings JSON")
+        if not isinstance(body, dict) or not isinstance(body.get("tab"), str):
+            return _error("Expected settings tab")
+        tab = body["tab"]
+        op = request.match_info["operation"]
+        changes = {}
+        if tab in OPTIONS and op == "save":
+            if set(body) != {"tab", "patch"} or not _valid(tab, body["patch"]):
+                return _error("Invalid settings patch")
+            changes = {tab: body["patch"]}
+        elif tab in OPTIONS and op == "read":
+            if set(body) != {"tab"}:
+                return _error("Invalid settings read")
+        elif tab == "backup" and op == "action":
+            if set(body) != {"tab", "action", "input"}:
+                return _error("Unsupported backup request")
+            data = body["input"]
+            if body["action"] == "import":
+                if not isinstance(data, dict) or set(data) != {"preferences"} or not _snapshot(data["preferences"]):
+                    return _error("Expected a complete Nexus preferences backup")
+                changes = data["preferences"]
+            elif body["action"] != "export" or data != {}:
+                return _error("Unsupported backup action or input")
+        else:
+            return _error("Unsupported settings tab or action", 400)
+        try:
+            prefs = await asyncio.to_thread(_preferences, store, changes)
+        except (sqlite3.Error, ValueError, RecursionError):
+            return _error("Preference storage unavailable", 503)
+        result = {"preferences": prefs} if tab == "backup" else prefs[tab]
+        return web.json_response({"ok": True, "result": result})
+
+    app.router.add_post("/v1/settings/{operation}", settings)

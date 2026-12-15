@@ -8,6 +8,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PROFILE="full"
 DRY_RUN=0
 SKIP_UI=0
+PRODUCT=0
 VENV_DIR="${JAEGER_VENV:-}"
 
 while [[ $# -gt 0 ]]; do
@@ -24,12 +25,17 @@ while [[ $# -gt 0 ]]; do
       SKIP_UI=1
       shift
       ;;
+    --product)
+      # End-user install (scripts/install.sh passes it): the release app, not the dev shell.
+      PRODUCT=1
+      shift
+      ;;
     --dry-run)
       DRY_RUN=1
       shift
       ;;
     -h|--help)
-      echo "Usage: $0 [--profile core|business|companion|droid|full] [--venv PATH] [--skip-ui] [--dry-run]"
+      echo "Usage: $0 [--profile core|business|companion|droid|full] [--product] [--venv PATH] [--skip-ui] [--dry-run]"
       exit 0
       ;;
     *)
@@ -67,6 +73,7 @@ read -r -a SELECTED <<< "${PKG_NAMES}"
 
 echo "[jaeger-setup] Repo:    ${REPO_ROOT}"
 echo "[jaeger-setup] Profile: ${PROFILE} (${#SELECTED[@]} modular packages)"
+[[ "${PRODUCT}" == 1 ]] && echo "[jaeger-setup] Product install: Nexus WebUI build is included (full profile)"
 echo "[jaeger-setup] Venv:    ${VENV_DIR}"
 
 if [[ "${DRY_RUN}" -eq 1 ]]; then
@@ -74,8 +81,8 @@ if [[ "${DRY_RUN}" -eq 1 ]]; then
   exit 0
 fi
 
-if [[ "$PROFILE" == full && "$SKIP_UI" == 0 ]] && ! command -v bun >/dev/null 2>&1; then
-  echo "Install Bun (https://bun.sh), put bun on PATH and retry, or pass --skip-ui for the backend only." >&2
+if [[ "$PROFILE" == full && "$SKIP_UI" == 0 ]] && ! command -v npm >/dev/null 2>&1; then
+  echo "Install Node.js and npm (https://nodejs.org), put npm on PATH and retry, or pass --skip-ui for the backend only." >&2
   exit 1
 fi
 
@@ -238,7 +245,9 @@ if [[ "${PROFILE}" == "droid" ]]; then
   provision_droid_ptz || echo "[jaeger-setup] droid-ptz provisioning skipped (best-effort, non-fatal)."
 fi
 
-if [[ "${PROFILE}" == "full" && "${SKIP_UI}" == "0" ]]; then
+# Nexus is the only web UI: scripts/build-webui.py stages frontend/nexus in the
+# external JAEGER_UI_CACHE, runs npm ci + npm run build and publishes dist.
+if [[ "$PROFILE" == "full" && "$SKIP_UI" == "0" ]]; then
   "${PY}" -B "${REPO_ROOT}/scripts/build-webui.py"
 fi
 

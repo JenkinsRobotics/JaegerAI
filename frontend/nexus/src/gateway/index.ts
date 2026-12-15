@@ -1,0 +1,320 @@
+// The one gateway client for Nexus. Implements the contract in `types.ts` on top of the JSON-RPC
+// WebSocket (`ws.ts`) and the plain HTTP routes (`rest.ts`), and translates the gateway's own
+// event names into `GatewayEvent`s.
+//
+// Event names on the wire (`contracts/events.py`, mapping in `canonical_ws_helpers.translate_hub_event`):
+//   message.delta   {session_id, request_id, execution_generation, delta, channel: answer|reasoning}
+//   tool.start      {session_id, request_id, execution_generation, call_id, tool_name, step, summary, arguments}
+//   tool.complete   {..., call_id, tool_name, ok, output_preview, error, duration_ms}
+//   message.complete{session_id, request_id, execution_generation, message_id, content, verdict, error}
+//   turn.state      {session_id, request_id, execution_generation, state: idle|running|waiting_approval|recovering|error, phase, queued_count}
+//   request.open    {prompt: PendingPromptEntry}      request.cancel {session_id, prompt_id, execution_generation, reason}
+//   turn.recovery_wait, session.updated, scheduled.result, gateway.ready  -> not part of the contract, dropped.
+//
+// Only events for the open session are emitted; the gateway keeps delivering events for every session
+// the socket ever subscribed to, so others are dropped here.
+
+import { RestClient } from './rest.ts';
+import { RpcSocket, toWebSocketUrl } from './ws.ts';
+import {
+  asPromptAdmission,
+  asPromptControl,
+  asRequestRespondResult,
+  asSessionSnapshot,
+  type Gateway,
+  type GatewayEvent,
+  type GatewayOptions,
+  type HistoryMessage,
+  type PendingPrompt,
+  type SessionSummary,
+  type WireEvent,
+} from './types.ts';
+
+export * from './types.ts';
+export { DestinationUnsupportedError, GatewayHttpError } from './rest.ts';
+
+const DEFAULT_ORIGIN = 'http://127.0.0.1:33418';
+const HISTORY_LIMIT = 200;
+
+function defaultOrigin(): string {
+  const location = (globalThis as { location?: { origin?: string } }).location;
+  return location?.origin && /^https?:/i.test(location.origin) ? location.origin : DEFAULT_ORIGIN;
+}
+
+function newClientId(): string {
+  const cryptoApi = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
+  if (cryptoApi?.randomUUID) return cryptoApi.randomUUID();
+  return `nexus-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function text(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+/** `StoredMessageRecord` -> `HistoryMessage`. System and tool rows and internal bookkeeping rows are skipped. */
+export function toHistoryMessage(row: unknown): HistoryMessage | null {
+  if (!isRecord(row)) return null;
+  const role = row.role === 'user' ? 'user' : row.role === 'assistant' ? 'assistant' : null;
+  if (!role) return null;
+  const metadata = isRecord(row.metadata) ? row.metadata : {};
+  if (metadata.internal === true) return null;
+  const presentation = Array.isArray(metadata.presentation) ? metadata.presentation : [];
+  const thinking = presentation
+    .filter((part) => isRecord(part) && part.type === 'thinking' && typeof part.text === 'string')
+    .map((part) => text(part.text))
+    .join('');
+  const created = typeof row.created_at === 'number' ? row.created_at : 0;
+  const message: HistoryMessage = {
+    id: String(row.id ?? ''),
+    role,
+    content: text(row.content),
+    createdAt: Math.round(created * 1000),
+  };
+  if (typeof metadata.error === 'string' && metadata.error) message.error = metadata.error;
+  if (thinking) message.thinking = thinking;
+  return message;
+}
+
+/** The text a pending prompt shows to the user. */
+export function pendingPromptText(prompt: PendingPrompt): string | undefined {
+  if (prompt.kind === 'clarify') return text(prompt.clarify?.question) || undefined;
+  return text(prompt.approval?.summary) || text(prompt.approval?.command) || undefined;
+}
+
+/** Translates one wire event of the open session into contract events (possibly none). */
+export function translateEvent(event: WireEvent, drafts: Map<string, { answer: string; reasoning: string }>): GatewayEvent[] {
+  const p = event.payload;
+  const requestId = text(p.request_id);
+  switch (event.event) {
+    case 'message.delta': {
+      const delta = text(p.delta);
+      const channel = p.channel === 'reasoning' ? 'reasoning' : 'answer';
+      const draft = drafts.get(requestId) ?? { answer: '', reasoning: '' };
+      draft[channel] += delta;
+      drafts.set(requestId, draft);
+      return delta ? [{ type: 'message.delta', channel, delta, requestId }] : [];
+    }
+    case 'message.complete': {
+      const draft = drafts.get(requestId);
+      drafts.delete(requestId);
+      // A cancelled or failed turn may seal with empty content; the streamed text is then the message.
+      const content = text(p.content) || draft?.answer || '';
+      const out: GatewayEvent[] = [{ type: 'message.complete', requestId, content }];
+      if (text(p.error)) out.push({ type: 'error', message: text(p.error), requestId });
+      return out;
+    }
+    case 'tool.start':
+      return [{ type: 'tool.start', callId: text(p.call_id), tool: text(p.tool_name) || 'tool', args: p.arguments ?? undefined }];
+    case 'tool.complete': {
+      const error = text(p.error) || (p.ok === false ? 'tool failed' : undefined);
+      return [{ type: 'tool.complete', callId: text(p.call_id), tool: text(p.tool_name) || 'tool', output: text(p.output_preview) || undefined, error }];
+    }
+    case 'turn.state':
+      return [{ type: 'turn.state', state: text(p.state) }];
+    case 'turn.recovery_wait':
+      // A visible backoff is the gateway's `recovering` state (`ExecutionState`, `contracts/events.py:18`).
+      return [{ type: 'turn.state', state: 'recovering' }];
+    default:
+      return [];
+  }
+}
+
+export function createGateway(options: GatewayOptions = {}): Gateway {
+  const origin = (options.url ?? defaultOrigin()).replace(/\/+$/, '');
+  const rest = new RestClient({ baseUrl: origin });
+  const handlers = new Set<(event: GatewayEvent) => void>();
+  const drafts = new Map<string, { answer: string; reasoning: string }>();
+  const openRequests = new Map<string, PendingPrompt>();
+  const generations = new Map<string, number>();
+  let activeSessionId: string | null = null;
+  let resuming: Promise<HistoryMessage[]> | null = null;
+
+  const emit = (event: GatewayEvent) => {
+    // Keys with an undefined value are dropped so listeners can compare events with deepEqual.
+    const compact: GatewayEvent = Object.fromEntries(Object.entries(event).filter(([, value]) => value !== undefined)) as GatewayEvent;
+    for (const handler of handlers) {
+      try {
+        handler(compact);
+      } catch (error) {
+        // A broken listener must not take the transport down.
+        console.error('[gateway] event handler failed', error);
+      }
+    }
+  };
+
+  const socket = new RpcSocket({
+    url: toWebSocketUrl(origin),
+    clientId: newClientId(),
+    reconnect: options.reconnect,
+    reconnectDelaysMs: options.reconnectDelaysMs,
+    requestTimeoutMs: options.requestTimeoutMs,
+    onState: (state) => emit({ type: 'connection', state }),
+    onEvent: (event) => {
+      if (event.event === 'gateway.ready') return;
+      if (event.session_id && event.session_id !== activeSessionId) return; // another session: drop
+      if (typeof event.execution_generation === 'number' && event.execution_generation > 0 && event.session_id) {
+        generations.set(event.session_id, event.execution_generation);
+      }
+      if (event.event === 'request.open') {
+        const prompt = isRecord(event.payload.prompt) ? (event.payload.prompt as unknown as PendingPrompt) : null;
+        if (prompt && typeof prompt.prompt_id === 'string') {
+          openRequests.set(prompt.prompt_id, prompt);
+          emit({ type: 'request.open', requestId: prompt.prompt_id, kind: text(prompt.kind) || 'approval', prompt: pendingPromptText(prompt) });
+        }
+        return;
+      }
+      if (event.event === 'request.cancel') {
+        const promptId = text(event.payload.prompt_id);
+        if (promptId) openRequests.delete(promptId);
+        return;
+      }
+      for (const translated of translateEvent(event, drafts)) emit(translated);
+    },
+    onResumed: () => {
+      if (activeSessionId) void open(activeSessionId, true).catch((error: unknown) => emit({ type: 'error', message: error instanceof Error ? error.message : String(error) }));
+    },
+  });
+
+  const open = (sessionId: string, isResume: boolean): Promise<HistoryMessage[]> => {
+    if (resuming) return resuming.then(() => open(sessionId, isResume));
+    resuming = (async () => {
+      await socket.connect();
+      drafts.clear();
+      openRequests.clear();
+      const snapshot = await socket.request('session.resume', {
+        session_id: sessionId,
+        after_seq: 0, // 0 = replay the active run from its first event (`stream.py history_cursor`)
+        subscribe: true,
+        include_messages: true,
+        message_limit: HISTORY_LIMIT,
+      }).then(asSessionSnapshot);
+      activeSessionId = sessionId;
+      if (typeof snapshot.handle.execution_generation === 'number' && snapshot.handle.execution_generation > 0) {
+        generations.set(sessionId, snapshot.handle.execution_generation);
+      }
+      const messages = snapshot.messages.map(toHistoryMessage).filter((m): m is HistoryMessage => m !== null);
+      for (const prompt of snapshot.open_requests ?? []) {
+        openRequests.set(prompt.prompt_id, prompt);
+        emit({ type: 'request.open', requestId: prompt.prompt_id, kind: prompt.kind, prompt: pendingPromptText(prompt) });
+      }
+      emit({ type: 'history', messages });
+      if (!isResume && snapshot.handle.execution_state) emit({ type: 'turn.state', state: snapshot.handle.execution_state });
+      return messages;
+    })().finally(() => {
+      resuming = null;
+    });
+    return resuming;
+  };
+
+  const ensureGeneration = (sessionId: string): number => generations.get(sessionId) ?? 0;
+
+  return {
+    connect: () => socket.connect(),
+    close: () => socket.close(),
+
+    async openSession(sessionId: string): Promise<HistoryMessage[]> {
+      return open(sessionId, false);
+    },
+
+    async send(sessionId: string, prompt: string, images?: string[]): Promise<string> {
+      await socket.connect();
+      const inputId = newClientId();
+      // `PromptSubmitParams` (`contracts/canonical.py:226-232`); `input_id` is the idempotency key.
+      const admission = await socket
+        .request('prompt.submit', {
+          session_id: sessionId,
+          input_id: inputId,
+          prompt,
+          attachments: [],
+          images: images ?? [],
+        })
+        .then(asPromptAdmission);
+      activeSessionId = sessionId; // the conversation being sent to is the one whose events we keep
+      if (admission.execution_generation > 0) generations.set(sessionId, admission.execution_generation);
+      if (!admission.admitted) {
+        const reason = admission.refusal_reason || 'The gateway refused the prompt.';
+        emit({ type: 'error', message: reason, requestId: admission.request_id || inputId });
+        throw new Error(reason);
+      }
+      return admission.request_id || inputId;
+    },
+
+    async stop(sessionId: string): Promise<void> {
+      // Pin the click before connecting. A stale refusal describes another turn, not a retry target.
+      const known = Math.max(1, ensureGeneration(sessionId));
+      await socket.connect();
+      const result = await socket.request('prompt.stop', { session_id: sessionId, execution_generation: known }).then(asPromptControl);
+      // message.complete retires its own draft; a late Stop must not clear a newer one.
+      if (!result.ok && result.detail !== 'no_active_run') throw new Error(result.detail || 'The gateway could not stop the turn.');
+    },
+
+    async respond(requestId: string, decision: 'approve' | 'deny' | 'answer', value?: string): Promise<void> {
+      await socket.connect();
+      const prompt = openRequests.get(requestId) ?? null;
+      const sessionId = prompt?.session_id || activeSessionId;
+      if (!sessionId) throw new Error('No session is open; open a session before answering a request.');
+      const generation = Math.max(1, prompt?.execution_generation ?? ensureGeneration(sessionId));
+      const payload: Record<string, unknown> =
+        decision === 'answer'
+          ? { selected_ids: [], freeform_text: value ?? '' } // `ClarifyRequestResult`
+          : decision === 'deny'
+            ? { decision: 'deny' }
+            : value
+              ? { decision: 'approve', note: value }
+              : { decision: 'approve' };
+      const result = await socket
+        .request('request.respond', { prompt_id: requestId, session_id: sessionId, execution_generation: generation, payload })
+        .then(asRequestRespondResult);
+      openRequests.delete(requestId);
+      if (!result.ok) throw new Error(`The gateway could not apply the decision (${result.status}).`);
+    },
+
+    listSessions: () => rest.listSessions(),
+
+    async createSession(title?: string): Promise<SessionSummary> {
+      return rest.createSession(title);
+    },
+
+    async renameSession(sessionId: string, title: string): Promise<void> {
+      await rest.renameSession(sessionId, title);
+    },
+
+    async deleteSession(sessionId: string): Promise<void> {
+      await rest.deleteSession(sessionId);
+      if (sessionId === activeSessionId) {
+        activeSessionId = null;
+        drafts.clear();
+        openRequests.clear();
+      }
+    },
+
+    listModels: (refresh?:boolean) => rest.listModels(refresh),
+    getRouting: () => rest.getRouting(),
+    setRouting: (patch: Record<string, unknown>) => rest.setRouting(patch),
+    health: () => rest.health(),
+    settings: rest.settings,
+    navigation: rest.navigation,
+    destinations: rest.destinations,
+    sidebarTabs: rest.sidebarTabs,
+    pinChat: (id,pinned)=>rest.pinChat(id,pinned),
+    footer: rest.footer,
+    workspace: rest.workspace,
+    composer: rest.composer,
+    systemMonitor: () => rest.systemMonitor(),
+    listRoutines: () => rest.listRoutines(),
+    enableRoutine: (id, enabled) => rest.enableRoutine(id, enabled),
+    createRoutine: (name, instruction, cron) => rest.createRoutine(name, instruction, cron),
+    pendingApprovals: () => rest.pendingApprovals(),
+
+    onEvent(handler: (event: GatewayEvent) => void): () => void {
+      handlers.add(handler);
+      return () => {
+        handlers.delete(handler);
+      };
+    },
+  };
+}

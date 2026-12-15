@@ -1,0 +1,33 @@
+dialog.nxle,dialog.nx-agent-dialog {position:fixed;inset:0 0 0 auto;margin:0;box-sizing:border-box;width:min(409px,100vw);height:100dvh;max-height:none;max-width:100vw;overflow:auto;padding:9px 17px 16px 11px;border:0;border-left:1px solid #ffffff1c;background:#0d0d1e;color:#f2f2f2;font:500 11px/1.35 "Mona Sans",sans-serif;outline:none}
+.nxle::backdrop,.nx-agent-dialog::backdrop{background:#0008}
+.nxle :is(h2,h3,p,button){margin:0;padding:0;text-align:left;letter-spacing:normal}
+.nxle button{cursor:pointer;background:none;border:0;border-radius:3px;color:#c2c2cd;font:inherit}
+.nxle button:hover{background:#ffffff10;color:white}.nxle button:disabled{opacity:.55}
+.nxle button:focus-visible,.nx-agent-dialog button:focus-visible{outline:2px solid #9696ff;outline-offset:1px}
+.nxle header,.nxle form,.nxle-panes,.nxle-editor label{display:flex;align-items:center;gap:8px}
+.nxle header h2{font-size:14px;font-weight:600;margin-right:auto}
+.nxle header button,.nxle .nxle-done{padding:3px 9px;font-size:12px}
+.nxle .nxle-done{background:#ffffff0c;border:1px solid #ffffff29;color:white}
+.nxle p,.nxle kbd{color:#a0a0ac}.nxle kbd{font:10px monospace;background:#ffffff0e;border:1px solid #ffffff1c;border-radius:3px;padding:1px 4px}
+.nxle h3{font-size:10px;letter-spacing:.13em;font-weight:600;text-transform:uppercase;color:#9999aa;margin:17px 0 8px}.nxle kbd+h3{margin-top:7px}
+.nxle-modes,.nxle-templates{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.nxle .nxle-modes button,.nxle .nxle-pick{background:#ffffff08;border:1px solid #ffffff1a;border-radius:7px;opacity:.68;padding:8px 10px;min-width:0;line-height:1.35;color:#c1c1cb;font-size:10px}
+.nxle .nxle-modes b{display:block;font-size:11px;font-weight:500;margin-bottom:3px;color:white}
+.nxle .nxle-modes button[aria-pressed=true],.nxle .nxle-pick[aria-pressed=true]{opacity:1;border-color:#8585ff;box-shadow:0 0 0 2px #8181ff30;background:#16162e;color:#fff}
+.nxle button:hover,.nxle button:focus-visible{opacity:1}.nxle .nxle-note{font-size:10px;margin-top:9px}
+.nxle-templates{grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:8px}.nxle-template{position:relative;min-width:0}
+.nxle .nxle-pick{display:block;padding:6px;width:100%;font-size:11px}.nxle-pick span{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.nxle-diagram{display:block;width:100%;color:#363647;margin-bottom:7px}.nxle .nxle-delete{position:absolute;right:0;top:0;background:#24243f;width:22px;height:22px;text-align:center}
+.nxle .nxle-new,.nxle .nxle-save{display:flex;gap:4px;align-items:center;width:100%;font-size:12px;padding:4px 0}.nxle .nxle-new{border:1px dashed #ffffff26;justify-content:center}.nxle .nxle-save,.nxle form{margin-top:11px}
+.nxle-editor{margin-top:12px}.nxle-panes{margin:8px 0}.nxle-panes span,.nxle input,.nxle select{background:#1e1e34;color:#eee;padding:6px 8px;border:1px solid #ffffff26;border-radius:5px;font:inherit;min-width:0}.nxle input{flex:1}.nxle-panes span{cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}.nxle-panes span:active{cursor:grabbing}.nxle-editor label{padding:4px;justify-content:space-between}.nxle-editor label[data-over=true]{background:#38387c}.nxle select{width:55%}
+@media(max-width:375px){.nxle-templates{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.nx-layout{display:grid;height:100%;width:100%;min-height:0;gap:1px;background:#ffffff16;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:minmax(0,1fr);container:workspace / inline-size}
+.nx-zone{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;background:#0d0d20}
+.nx-zone-head { display: flex; align-items: center; justify-content: space-between; height: 34px; padding: 0 10px; font: 12px "JetBrains Mono", ui-monospace, monospace; color: rgba(242, 242, 242, 0.6); border-bottom: 1px solid rgba(242, 242, 242, 0.06); }
+.nx-zone-head button { border: 0; background: transparent; color: inherit; cursor: pointer; font: inherit; }
+.nx-zone-body { flex: 1; min-height: 0; overflow: auto; }
+.nx-zone-body iframe { width: 100%; height: 100%; border: 0; background: #fff; }
+.nx-zone-empty{font:13px/1.5 "Mona Sans",sans-serif;color:#aaaabd;padding:12px;margin:0}
+.nx-layout{position:relative}
+.nx-restore-pane{position:absolute;bottom:4px;right:8px;padding:4px 8px;font:11px "Mona Sans",sans-serif;color:#aaaad4;border:0;background:#15152c;border-radius:5px;cursor:pointer}
+.nx-events{padding:12px;font:12px/1.7 "JetBrains Mono",monospace;overflow-wrap:anywhere;color:#b1b1c7}

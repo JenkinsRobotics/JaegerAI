@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import os
 from pathlib import Path
 import plistlib
 import shutil
@@ -112,13 +111,11 @@ def launch(gateway_url: str) -> int:
         return 2
     try:
         if installed_webui() is None:
-            bun_dir = Path.home() / ".bun" / "bin"
-            bun = shutil.which("bun") or bun_dir / "bun"
-            if not Path(bun).is_file():
-                raise ValueError("Install Bun from https://bun.sh, add it to PATH and retry ./jaeger app.")
+            npm = shutil.which("npm")
+            if npm is None:
+                raise ValueError("Install Node.js and npm (https://nodejs.org), add them to PATH and retry ./jaeger app.")
             subprocess.run(
                 [sys.executable, str(ROOT / "scripts" / "build-webui.py")],
-                env={**os.environ, "PATH": f"{Path(bun).parent}:{os.environ.get('PATH', '')}"},
                 check=True,
             )
         status = stack_up(["gateway"])

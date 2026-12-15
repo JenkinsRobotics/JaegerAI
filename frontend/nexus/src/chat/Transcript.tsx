@@ -1,0 +1,172 @@
+// The transcript: history, the reply being streamed (reasoning collapsed, tool cards, markdown), failed rows with Retry,
+// a thinking indicator while the first token is awaited, auto-follow near the bottom and a "Jump to latest" button.
+import { useEffect, useLayoutEffect, useRef, useState, type UIEvent } from 'react';
+import { Check, ChevronDown, RotateCw, Wrench, X } from 'lucide-react';
+import { Markdown } from './Markdown.tsx';
+import { summarize } from './format.ts';
+import type { ChatRow, ChatState, OpenRequest, ReplyDraft, ReplyRow, ToolCall } from './state.ts';
+
+const NEAR_BOTTOM = 80;
+
+export function Transcript({ state, onRetry, onRespond }: { state: ChatState; onRetry: (rowId: string) => void; onRespond?: (requestId: string, decision: 'approve' | 'deny' | 'answer', value?: string) => void }) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const [pinned, setPinned] = useState(true); // true while the view follows the newest content
+  const stick = useRef(true);
+
+  const onScroll = (e: UIEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM;
+    stick.current = atBottom;
+    setPinned(atBottom);
+  };
+
+  // Follow new content while the person is at the bottom; leave the view alone once they have scrolled up.
+  useLayoutEffect(() => {
+    if (!stick.current) return;
+    const el = scroller.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [state.rows, state.pending]);
+
+  useEffect(() => {
+    const el = scroller.current;
+    if (el && stick.current) el.scrollTop = el.scrollHeight;
+    // only on first paint: open at the latest message
+  }, []);
+
+  const jump = () => {
+    const el = scroller.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    stick.current = true;
+    setPinned(true);
+  };
+
+  const thinking = state.pending && !state.pending.answer && !state.pending.reasoning && state.pending.tools.length === 0;
+
+  return (
+    <div className="nx-chat-transcript-wrap">
+      <div className="nx-chat-transcript" ref={scroller} onScroll={onScroll} role="log" aria-live="polite" aria-label="Conversation">
+        {state.rows.length === 0 && !state.pending ? <EmptyTranscript /> : null}
+        {state.rows.map((row) => <RowView key={row.id} row={row} onRetry={onRetry} />)}
+        {state.pending ? <ReplyView reply={draftToReply(state.pending)} streaming onRetry={onRetry} /> : null}
+        {state.openRequest && onRespond ? <RequestCard request={state.openRequest} onRespond={onRespond} /> : null}
+        {thinking ? <div className="nx-chat-thinking"><span className="nx-chat-dots"><i /><i /><i /></span>Thinking{state.turnState && state.turnState !== 'thinking' ? `: ${state.turnState}` : ''}…</div> : null}
+      </div>
+      {!pinned ? (
+        <button type="button" className="nx-chat-jump" onClick={jump}>
+          <ChevronDown size={16} /> Jump to latest
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function EmptyTranscript() {
+  return <div className="nx-chat-empty">Say hello to start the conversation.</div>;
+}
+
+function draftToReply(draft: ReplyDraft): ReplyRow {
+  return { kind: 'reply', id: `reply:${draft.requestId}`, requestId: draft.requestId, answer: draft.answer, reasoning: draft.reasoning, tools: draft.tools, status: 'complete' };
+}
+
+function RowView({ row, onRetry }: { row: ChatRow; onRetry: (rowId: string) => void }) {
+  if (row.kind === 'failed') {
+    return (
+      <div className="nx-chat-row nx-chat-failed" role="alert">
+        <span className="nx-chat-failed-text">Not sent: {row.message}</span>
+        {retryable(row) ? <button type="button" className="nx-chat-retry" onClick={() => onRetry(row.id)}><RotateCw size={14} /> Retry</button> : null}
+      </div>
+    );
+  }
+  if (row.kind === 'message') {
+    if (row.role === 'user') {
+      return (
+        <div className="nx-chat-row nx-chat-row-user">
+          <div className="nx-chat-bubble">
+            {row.images?.length ? <div className="nx-chat-attachments">{row.images.map((src, i) => <img key={i} src={src} alt={`attachment ${i + 1}`} />)}</div> : null}
+            <div className="nx-chat-user-text">{row.content}</div>
+          </div>
+        </div>
+      );
+    }
+    return (
+      <div className="nx-chat-row nx-chat-row-assistant">
+        {row.error ? <div className="nx-chat-inline-error">{row.error}</div> : null}
+        {row.thinking ? <Reasoning text={row.thinking} /> : null}
+        {row.content ? <Markdown text={row.content} /> : null}
+      </div>
+    );
+  }
+  return <ReplyView reply={row} onRetry={onRetry} />;
+}
+
+function retryable(row: ChatRow): boolean {
+  return row.kind === 'failed' ? Boolean(row.prompt) : row.kind === 'reply' && row.status === 'failed' && Boolean(row.prompt);
+}
+
+function Reasoning({ text, open }: { text: string; open?: boolean }) {
+  return (
+    <details className="nx-chat-reasoning" open={open}>
+      <summary>Reasoning</summary>
+      <div className="nx-chat-reasoning-body"><Markdown text={text} className="nx-chat-markdown nx-chat-reasoning-text" /></div>
+    </details>
+  );
+}
+
+function ReplyView({ reply, streaming, onRetry }: { reply: ReplyRow; streaming?: boolean; onRetry: (rowId: string) => void }) {
+  return (
+    <div className={`nx-chat-row nx-chat-row-assistant nx-chat-reply nx-chat-reply-${reply.status}${streaming ? ' nx-chat-reply-streaming' : ''}`}>
+      {reply.reasoning ? <Reasoning text={reply.reasoning} open={streaming && !reply.answer} /> : null}
+      {reply.tools.length ? (
+        <div className="nx-chat-tools">
+          {reply.tools.map((tool) => <ToolCard key={tool.callId} tool={tool} />)}
+        </div>
+      ) : null}
+      {reply.answer ? <Markdown text={reply.answer} /> : null}
+      {streaming ? <span className="nx-chat-caret" aria-hidden="true" /> : null}
+      {reply.error ? (
+        <div className="nx-chat-reply-error" role="alert">
+          <span>{reply.error}</span>
+          {retryable(reply) ? <button type="button" className="nx-chat-retry" onClick={() => onRetry(reply.id)}><RotateCw size={14} /> Retry</button> : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** An approval (Approve / Deny) or a clarification (a typed answer) from the agent, answered in place. */
+function RequestCard({ request, onRespond }: { request: OpenRequest; onRespond: (requestId: string, decision: 'approve' | 'deny' | 'answer', value?: string) => void }) {
+  const [answer, setAnswer] = useState('');
+  const clarify = request.kind.toLowerCase() === 'clarify';
+  return (
+    <div className={`nx-chat-request nx-chat-request-${clarify ? 'clarify' : 'approval'}`} role="alertdialog" aria-label={clarify ? 'The agent asks a question' : 'The agent asks for approval'}>
+      <div className="nx-chat-request-head">{clarify ? 'The agent asks' : 'The agent asks for approval'}</div>
+      {request.prompt ? <div className="nx-chat-request-prompt"><Markdown text={request.prompt} className="nx-chat-markdown nx-chat-request-text" /></div> : null}
+      {clarify ? (
+        <form className="nx-chat-request-form" onSubmit={(e) => { e.preventDefault(); if (answer.trim()) onRespond(request.requestId, 'answer', answer.trim()); }}>
+          <input className="nx-chat-request-input" value={answer} placeholder="Your answer" onChange={(e) => setAnswer(e.target.value)} aria-label="Your answer" />
+          <button type="submit" className="nx-chat-request-approve" disabled={!answer.trim()}><Check size={14} /> Answer</button>
+        </form>
+      ) : (
+        <div className="nx-chat-request-actions">
+          <button type="button" className="nx-chat-request-approve" onClick={() => onRespond(request.requestId, 'approve')}><Check size={14} /> Approve</button>
+          <button type="button" className="nx-chat-request-deny" onClick={() => onRespond(request.requestId, 'deny')}><X size={14} /> Deny</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ToolCard({ tool }: { tool: ToolCall }) {
+  const label = tool.status === 'running' ? 'Running' : tool.status === 'error' ? 'Failed' : 'Done';
+  return (
+    <div className={`nx-chat-tool nx-chat-tool-${tool.status}`}>
+      <span className="nx-chat-tool-icon"><Wrench size={13} /></span>
+      <span className="nx-chat-tool-name">{tool.tool}</span>
+      <span className="nx-chat-tool-status">{tool.status === 'running' ? <span className="nx-chat-spinner" /> : null}{label}</span>
+      {tool.args !== undefined && tool.status === 'running' ? <span className="nx-chat-tool-detail">{summarize(tool.args)}</span> : null}
+      {tool.status !== 'running' && tool.output ? <span className="nx-chat-tool-detail">{summarize(tool.output)}</span> : null}
+      {tool.error ? <span className="nx-chat-tool-error">{tool.error}</span> : null}
+    </div>
+  );
+}

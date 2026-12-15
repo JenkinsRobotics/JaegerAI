@@ -8,6 +8,23 @@ from jaeger_gateway import GatewayStore, RunCoordinator, SessionEventHub, create
 from jaeger_gateway.runtime_modules.model_catalog_service import check_routing
 
 
+@pytest.mark.parametrize('mid', ['glm-5.4:cloud', 'glm-5.3-flash:cloud'])
+def test_hosted_glm_probe_budget(mid, monkeypatch):
+    from jaeger_gateway.runtime_modules import model_catalog_service as catalog
+    calls = []
+    def complete(messages, **kwargs):
+        calls.append(kwargs['max_tokens'])
+        return {'content': '', 'model': mid}
+    monkeypatch.setattr(catalog, 'build_default_model', lambda **kw: SimpleNamespace(complete=complete))
+    monkeypatch.setattr(catalog, 'guard_local_model_port', lambda model, **kw: model)
+    monkeypatch.setattr(catalog, 'check_model_route', lambda name, live_probe: dict(live_probe(name), verified=False))
+    cfg = SimpleNamespace(primary=mid, fallback='', routing_mode='primary_fallback')
+    rt = SimpleNamespace(routing=SimpleNamespace(load=lambda: cfg), governor=None)
+    check_routing(rt, live=True, candidate=mid)
+    assert calls == [1024]
+
+
+
 @pytest.mark.asyncio
 async def test_readiness_uses_observed_model_and_only_probes_when_requested(tmp_path, monkeypatch):
     requests = []

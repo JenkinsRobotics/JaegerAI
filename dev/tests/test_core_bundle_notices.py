@@ -1,4 +1,4 @@
-"""Keep source notices with the portable backend even when the WebUI is absent."""
+"""Keep source notices with the portable backend. Nexus is the only web UI."""
 
 import runpy
 import subprocess
@@ -11,17 +11,16 @@ ROOT = Path(__file__).resolve().parents[2]
 NOTICES = {
     "LICENSE": "LICENSE",
     "THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
-    "frontend/web/LICENSE": "licenses/Hermes-Agent-MIT.txt",
-    "frontend/web/apps/desktop/src/plugins/hermes-bots/LICENSE": "licenses/Hermes-Bots-MIT.txt",
+    "licenses/Hermes-Agent-MIT.txt": "licenses/Hermes-Agent-MIT.txt",
 }
 
 
 @pytest.mark.parametrize("missing", [False, True])
-def test_portable_bundle_includes_tracked_notices_without_the_workbench(tmp_path, monkeypatch, missing):
+def test_portable_bundle_includes_tracked_notices_without_a_workbench(tmp_path, monkeypatch, missing):
     build = runpy.run_path(str(ROOT / "scripts/build-core.py"))["build"]
     checkout = tmp_path / "source"
     monkeypatch.setitem(build.__globals__, "REPO", checkout)
-    for path in (*NOTICES, "scripts/install-core.py", "frontend/web/app.js"):
+    for path in (*NOTICES, "scripts/install-core.py", "frontend/nexus/src/main.tsx"):
         target = checkout / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(f"fixture for {path}", encoding="utf-8")
@@ -30,7 +29,7 @@ def test_portable_bundle_includes_tracked_notices_without_the_workbench(tmp_path
         assert cwd == checkout.resolve()
         assert command[:4] == ["git", "ls-files", "-z", "--"]
         # Withhold one file from the index even though it exists in the checkout.
-        files = [name for name in NOTICES if name in command and not (missing and name == "frontend/web/LICENSE")]
+        files = [name for name in NOTICES if name in command and not (missing and name == "licenses/Hermes-Agent-MIT.txt")]
         return b"\0".join(name.encode() for name in files)
 
     def build_wheels(command, *, check):
@@ -44,7 +43,7 @@ def test_portable_bundle_includes_tracked_notices_without_the_workbench(tmp_path
     monkeypatch.setattr(subprocess, "run", build_wheels)
     destination = tmp_path / "release"
     if missing:
-        with pytest.raises(ValueError, match="frontend/web/LICENSE"):
+        with pytest.raises(ValueError, match="licenses/Hermes-Agent-MIT.txt"):
             build(destination)
         assert not list(destination.glob("*.zip"))
         return

@@ -1,14 +1,14 @@
 # JaegerAI
 
-JaegerAI is a local-first agent with a browser workbench and a macOS menu bar app. Both open the same [WebUI](frontend/web/README.md). The Python Gateway owns conversations, models, tools and permissions. The browser client adapts the Hermes Agent desktop interface to Jaeger's Gateway.
+JaegerAI is a local-first agent with a browser UI and a macOS menu bar app. Both open the same web UI, [Nexus](frontend/nexus/) (Vite + React). The Python Gateway owns conversations, models, tools and permissions. Nexus is the only web UI in 0.0.8; the Hermes-derived workbench that lived under `frontend/web` was removed.
 
-**0.0.8 beta source checkout** — The beta numbering restarted after the 1.x line. Check [the source version](jaeger_ai/__init__.py) and your Git revision before installing. For the Mac app or browser workbench, follow the source instructions below. The portable Core release ZIP contains the backend and its installer only. See the [migration notes](CHANGELOG.md) and [open release checks](docs/architecture/MAIN_READINESS.md).
+**0.0.8 beta source checkout** — The beta numbering restarted after the 1.x line. Check [the source version](jaeger_ai/__init__.py) and your Git revision before installing. For the Mac app or browser UI, follow the source instructions below. The portable Core release ZIP contains the backend and its installer only. See the [migration notes](CHANGELOG.md) and [open release checks](docs/architecture/MAIN_READINESS.md).
 
-**Upgrading from Studio or Nexus?** Read the [Mac migration and rollback guide](docs/architecture/MAC_CHECKOUT_REVIEW.md#upgrade-and-rollback) before running the installer. This checkout retires those clients and the classic layout. The former Office, avatar and robot editing screens have no direct replacement here.
+**Upgrading from an earlier checkout?** Read the [Mac migration and rollback guide](docs/architecture/MAC_CHECKOUT_REVIEW.md#upgrade-and-rollback) before running the installer. This checkout ships Nexus as the only web UI and removes the Hermes-derived workbench (`frontend/web`) and the classic layout.
 
 ## Start on an Apple Silicon Mac
 
-Run these commands from the root of the checkout you intend to use. Have Python 3.11 or 3.12, Bun (the [workspace](frontend/web/package.json) pins 1.3.14) and Node.js available. Install the Xcode command line tools for the native host. Set `JAEGER_WORKSPACE` to the project you want the agent to work in. Without an override, a full foreground launch defaults to its working directory.
+Run these commands from the root of the checkout you intend to use. Have Python 3.11 or 3.12 and Node.js 22+ with npm available (the [Nexus workspace](frontend/nexus/package.json) installs from its `package-lock.json`). Install the Xcode command line tools for the native host. Set `JAEGER_WORKSPACE` to the project you want the agent to work in. Without an override, a full foreground launch defaults to its working directory.
 
 ```sh
 if [ -e .git ]; then git rev-parse --short HEAD; fi
@@ -21,7 +21,16 @@ Choose one launch path.
 - **Menu bar app** — Run `./jaeger app`. It checks the Gateway, starts it if needed and builds the Swift host locally. Closing the window leaves the app in the menu bar.
 - **Browser** — Run `./jaeger start` in one terminal and leave it running. Run `./jaeger open` in a second terminal from the same checkout. The default origin is `http://127.0.0.1:33418`. Stop a foreground Gateway with Control-C in its terminal.
 
-If you already have a Gateway running, confirm which checkout, profile and workspace it serves before starting another. The installer writes the full environment under `~/.jaeger/venv` by default and selects the built WebUI under `~/.cache/jaeger/web`.
+If you already have a Gateway running, confirm which checkout, profile and workspace it serves before starting another. The installer writes the full environment under `~/.jaeger/venv` by default and selects the built Nexus UI under `~/.cache/jaeger/web`; the same build is also placed at `frontend/nexus/dist` in the checkout.
+
+### How a release is built and installed
+
+- **Entry script.** `scripts/install.sh` is the one-line installer. It picks the product folder at `JAEGER_INSTALL_ROOT` (default `~/JaegerAI`, `scripts/install.sh:30`), clones the ref and checks out a commit (`:239-242`), then runs `bash <product>/install.sh --product` (`:275`). The top-level `install.sh` only forwards to `scripts/setup.sh` (`install.sh:15`).
+- **Product install.** `scripts/setup.sh` selects the profile (`:8`, default `full`), creates the venv (`:51`, `~/.jaeger/venv`) and state folder (`:52`, `~/.jaeger`), requires Node.js and npm (`:84`), builds one wheel per package with `scripts/install-packages.py` and pip-installs them (`:124-127`).
+- **Web UI.** `scripts/setup.sh:251` runs `scripts/build-webui.py`. That script copies `frontend/nexus` into a temporary staging tree under `JAEGER_UI_CACHE` (default `~/.cache/jaeger/web`, outside the checkout, `scripts/build-webui.py:63-72`), runs `npm ci --ignore-scripts --no-audit --no-fund` (`:83`) and `npm run build` (`:86`, `tsc --noEmit && vite build`), then publishes `dist/` to `<cache>/web-<id>/dist` with a `current` pointer (`:94-97`) and to `<checkout>/frontend/nexus/dist`, the `JAEGER_WEBUI_DIR` default (`:98`). The development `node_modules` symlink is never copied.
+- **Serving.** `./jaeger start` calls `installed_webui()` (`jaeger_ai/webui.py:15`): `JAEGER_UI_DIST` if set, otherwise the `current` generation. `jaeger_ai/cli.py:886` passes that folder as `static_ui_dir` to the Gateway, which serves `/assets` and the SPA fallback from it (`packages/jaeger-gateway/src/jaeger_gateway/server.py:467`).
+- **Portable Core.** `python scripts/build-core.py --output DIR` stages tracked backend sources (`:32-53`), builds the wheels (`:94-99`) and writes `jaeger-core-<version>.zip` with `install-core.py` (`:114-119`). It never includes a frontend.
+- **macOS app.** `./jaeger app` builds the Swift host with the Gateway URL (`http://127.0.0.1:33418`, `jaeger_ai/cli.py:32-34`) in its Info.plist (`jaeger_ai/macos_app.py:76`); the app only loads that URL (`apps/macos/main.swift:185`).
 
 ## Get a first reply
 
@@ -84,14 +93,12 @@ Use a Git clone for the Python verification suite. Downloaded source archives om
 )
 ```
 
-The frontend check uses Bun and Node.js to run typechecking, tests and a production build in a separate cache. To also check Gateway events and reconnection, reuse the test environment in a new subshell.
+The frontend check runs `npm ci`, `npm test` and the production Nexus build in a separate cache. To also run that gate and the canonical Gateway event contract, reuse the test environment in a new subshell.
 
 ```sh
 (
   set -e
   export JAEGER_VENV="$HOME/.jaeger/verify-venv"
-  "$JAEGER_VENV/bin/python" -m pip install playwright==1.64.1
-  "$JAEGER_VENV/bin/python" -m playwright install chromium --only-shell
   ./jaeger verify devtools
 )
 ```
@@ -100,6 +107,6 @@ These checks cover source and builds. Verify the installed app, a real model rep
 
 ## License and attribution
 
-JaegerAI's own code is under [Apache 2.0](LICENSE). The adapted [Hermes Agent](https://github.com/NousResearch/hermes-agent) workbench and its [Bots plugin](frontend/web/apps/desktop/src/plugins/hermes-bots/LICENSE) retain Nous Research's [MIT license](frontend/web/LICENSE). Bundled assets and dependencies have their own terms. See [third-party notices](THIRD_PARTY_NOTICES.md) and the [asset review](docs/architecture/MAC_CHECKOUT_REVIEW.md#vendored-code-and-binary-assets).
+JaegerAI's own code is under [Apache 2.0](LICENSE). Adapted components keep their upstream licenses; the Hermes Agent MIT text for the derived backend modules is kept at [licenses/Hermes-Agent-MIT.txt](licenses/Hermes-Agent-MIT.txt). Bundled assets and dependencies have their own terms. See [third-party notices](THIRD_PARTY_NOTICES.md).
 
-The portable Core ZIP includes `LICENSE`, `THIRD_PARTY_NOTICES.md` and the two Hermes MIT texts under `licenses/`. The installed browser build includes the Hermes and bundled font notices in `THIRD-PARTY-NOTICES.txt`.
+The portable Core ZIP includes `LICENSE`, `THIRD_PARTY_NOTICES.md` and `licenses/Hermes-Agent-MIT.txt`.

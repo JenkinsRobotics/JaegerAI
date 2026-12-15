@@ -178,6 +178,7 @@ class StickyFallbackModel:
     classify_failure: Callable[[Exception], str] | None = None
     rests: SharedProviderRestRegistry | None = None
     _pinned: ModelPort | None = field(default=None, init=False, repr=False)
+    last_responder: ModelPort | None = field(default=None, init=False, repr=False, compare=False)
     last_attempts: list[ModelRequestAttempt] = field(default_factory=list, init=False, repr=False)
 
     @property
@@ -204,6 +205,7 @@ class StickyFallbackModel:
         return invoke_model_attempt(lambda: complete_model(model, req_msgs, **req_kw), reject_partial_fallback=True)
 
     def complete(self, messages: Sequence[Mapping[str, Any]], **kwargs: Any) -> Mapping[str, Any]:
+        self.last_responder = None
         self.last_attempts = []
         first = self._pinned or self.primary
         candidates: list[ModelPort] = [first]
@@ -221,11 +223,12 @@ class StickyFallbackModel:
             pkey = _provider_rest_key(model)
             try:
                 res = self._invoke(model, messages, kwargs)
+                self.last_responder = model
                 self.last_attempts.append(ModelRequestAttempt(model_name=model.name, ok=True))
                 if self.rests is not None:
                     self.rests.clear_rest(pkey)
-                if self.sticky and model is not self.primary:
-                    self._pinned = model
+                if self.sticky:
+                    self._pinned = None if model is self.primary else model
                 return res
             except Exception as exc:
                 check_cancelled(kwargs.get("cancel_event"))
@@ -248,6 +251,7 @@ class StickyFallbackModel:
                     for ov in self.overflow_fallbacks:
                         try:
                             res = self._invoke(ov, messages, kwargs)
+                            self.last_responder = ov
                             self.last_attempts.append(ModelRequestAttempt(model_name=ov.name, ok=True))
                             if self.sticky:
                                 self._pinned = ov

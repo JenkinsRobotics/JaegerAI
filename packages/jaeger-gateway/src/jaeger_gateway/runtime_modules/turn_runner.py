@@ -656,11 +656,12 @@ def execute_turn(
                 },
             )
         turn_elapsed_ms = int((time.monotonic() - turn_started_mono) * 1000)
-        actual_base = getattr(turn_model, "active_model", turn_model)
+        actual_base = getattr(turn_model, 'last_responder', None) or getattr(turn_model, "active_model", turn_model)
         actual_model_id = getattr(actual_base, "model_id", actual_base.name)
         record_turn_telemetry(
             rt,
             model_id=actual_model_id,
+            client=actual_base,
             prompt=effective_prompt,
             result=result,
             elapsed_ms=turn_elapsed_ms,

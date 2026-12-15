@@ -1,0 +1,151 @@
+import { useEffect, useState } from 'react'
+import type { TabProps } from './shared'
+
+type Model = Awaited<ReturnType<NonNullable<TabProps['gateway']>['listModels']>>[number]
+type Provider = { id: string; name: string; models: Model[]; connected?: boolean; configured?: boolean; external?: boolean; split?: boolean }
+const views = ['Accounts', 'API keys', 'Custom endpoints', 'Local models'] as const
+type View = typeof views[number]
+
+// Catalog membership is not evidence of a login, a saved key, or a working route.
+function group(models: Model[], metadata: unknown) {
+  const providers = new Map<string, Provider>()
+  if (Array.isArray(metadata)) for (const row of metadata) {
+    if (!row || typeof row.id !== 'string' || !row.id) continue
+    providers.set(row.id, {
+      id: row.id, name: typeof row.label === 'string' && row.label || row.id, models: [],
+      connected: typeof row.connected === 'boolean' ? row.connected : undefined,
+      configured: typeof row.key_configured === 'boolean' ? row.key_configured : undefined,
+      external: row.flow === 'external' || row.inherited === true, split: row.split_sign_out === true
+    })
+  }
+  for (const model of models) {
+    const id = model.provider
+    if (!id) continue
+    const provider: Provider = providers.get(id) ?? { id, name: model.providerLabel || id, models: [] }
+    provider.models.push(model)
+    providers.set(id, provider)
+  }
+  return [...providers.values()].sort((a, b) => Number(b.connected === true) - Number(a.connected === true) || a.name.localeCompare(b.name))
+}
+
+export default function Page({gateway,open}:TabProps) {
+  const client: TabProps['gateway'] & { settings?: {
+    read(tab: string): Promise<Record<string, unknown>>
+    action(tab: string, action: string, input?: Record<string, unknown>): Promise<Record<string, unknown>>
+  } } = gateway
+  const [view, setView] = useState<View>('Accounts')
+  const [revision, refresh] = useState(0)
+  const [loading, setLoading] = useState(Boolean(gateway))
+  const [models, setModels] = useState<Model[]>([])
+  const [metadata, setMetadata] = useState<Record<string, unknown>>({})
+  const [adding, setAdding] = useState(false)
+  const [query, setQuery] = useState('')
+  const [expanded, expand] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState('')
+
+  useEffect(() => {
+    let current = true
+    setLoading(true)
+    setModels([])
+    setMetadata({})
+    async function load() {
+      const [catalog, settings] = await Promise.allSettled([
+        Promise.resolve().then(() => gateway?.listModels(revision > 0)),
+        Promise.resolve().then(() => client?.settings?.read('providers'))
+      ])
+      if (!current) return
+      if (catalog.status === 'fulfilled' && Array.isArray(catalog.value)) setModels(catalog.value)
+      if (settings.status === 'fulfilled' && settings.value && settings.value.ok !== false) setMetadata(settings.value)
+      setLoading(false)
+    }
+    void load()
+    return () => { current = false }
+  }, [gateway, revision])
+
+  const providers = group(models, metadata.providers)
+  const local = models.filter(model => model.isCloud === false)
+  const endpoints = Array.isArray(metadata.endpoints) ? metadata.endpoints.filter(e => e && typeof e.id === 'string' && typeof e.name === 'string') : []
+  const others = providers.filter(p => !p.configured && `${p.name} ${p.id}`.toLowerCase().includes(query.trim().toLowerCase()))
+  function show(next: View) {
+    setView(next)
+    setNotice('')
+    setQuery('')
+    setAdding(false)
+    expand('')
+  }
+
+  async function action(command: string, label: string, input?: Record<string, string>, confirmName?: string) {
+    if (busy || (confirmName && !window.confirm(`${label} ${confirmName}?`))) return
+    setBusy(true)
+    setNotice('')
+    try {
+      const result = await client?.settings?.action('providers', command, input)
+      if (result?.ok !== true || result.available === false) {
+        setNotice(`${label} is unavailable for this Jaeger gateway.`)
+      } else {
+        setNotice(result.revoked === false ? 'Remote access could not be revoked.' : 'Check the refreshed provider status to confirm the change.')
+        refresh(value => value + 1)
+      }
+    } catch {
+      setNotice(`${label} is unavailable. Jaeger could not confirm the request.`)
+    } finally { setBusy(false) }
+  }
+
+  function keyRow(p: Provider) {
+    return <div className="ns-line" key={p.id}>
+      <div><strong>{p.name}</strong><p>{p.configured === undefined ? 'Key status unavailable' : p.configured ? 'Key configured' : 'No key configured'}</p>
+        {expanded === p.id && <><p>Keys are managed outside this tab. No credentials are sent here.</p>
+          <button disabled={busy} onClick={() => action('manage_key', 'Manage key', {provider: p.id})}>Manage key</button></>}
+      </div>
+      <button aria-expanded={expanded === p.id} onClick={() => expand(expanded === p.id ? '' : p.id)}>{expanded === p.id ? 'Close' : 'Details'}</button>
+    </div>
+  }
+
+  return <section>
+    <h2>Jaeger providers</h2>
+    <div className="ns-card">
+      <div className="ns-line" role="group" aria-label="Provider views">
+        {views.map(tab => <button key={tab} aria-pressed={tab === view} onClick={() => show(tab)}>{tab}</button>)}
+      </div>
+      <div className="ns-line"><div><strong>{view}</strong>
+        <p role="status">{!gateway ? 'Jaeger gateway unavailable.' : loading ? 'Loading providers…' : busy ? 'Waiting for Jaeger…' : notice || 'Only information reported by Jaeger is shown.'}</p></div>
+        <button disabled={loading || busy || !gateway} onClick={() => { setNotice(''); refresh(value => value + 1) }}>Refresh</button>
+      </div>
+      {!loading && view === 'Accounts' && <>
+        {!providers.length && <div className="ns-line"><p>Provider accounts unavailable.</p></div>}
+        {providers.map(p => <div className="ns-line" key={p.id}>
+          <div><strong>{p.name}</strong><p>{p.connected === undefined ? 'Account status unavailable' : p.connected ? 'Connected' : 'Not connected'}{p.external && ' · Managed externally'}</p>
+            {!!p.models.length && <details><summary>Catalog models ({p.models.length})</summary>{p.models.map(m => <p key={m.id}>{m.label || m.id}</p>)}</details>}
+          </div>
+          {p.configured ? <button onClick={() => { show('API keys'); expand(p.id) }}>API keys</button> : !p.external && (p.connected ? <div>
+            {p.split && <button disabled={busy} onClick={() => action('sign_out', 'Sign out locally', {provider:p.id}, p.name)}>Sign out locally</button>}
+            <button disabled={busy} onClick={() => action('disconnect', 'Disconnect', {provider:p.id}, p.name)}>Disconnect</button>
+          </div> : <button disabled={busy} onClick={() => action('connect', 'Connect account', {provider:p.id})}>Connect account</button>)}
+        </div>)}
+        <div className="ns-line"><button onClick={() => { show('API keys'); setAdding(true) }}>Use an API key</button><button onClick={() => show('Local models')}>Local models</button></div>
+      </>}
+      {!loading && view === 'API keys' && <>
+        {!providers.some(p => p.configured) && <div className="ns-line"><p>No configured keys confirmed by Jaeger.</p></div>}
+        {providers.filter(p => p.configured).map(keyRow)}
+        <div className="ns-line"><button aria-expanded={adding} onClick={() => setAdding(!adding)}>{adding ? 'Cancel' : '+ Add key'}</button></div>
+        {adding && <>
+          <div className="ns-line"><input type="search" aria-label="Search providers" placeholder="Search providers" value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') setQuery('') }}/><button onClick={() => show('Custom endpoints')}>Custom endpoint</button></div>
+          {others.length ? others.map(keyRow) : <div className="ns-line"><p>No matching providers reported.</p></div>}
+        </>}
+      </>}
+      {!loading && view === 'Custom endpoints' && <>
+        {endpoints.map(e => <div className="ns-line" key={e.id}><div><strong>{e.name}</strong></div>
+          <button disabled={busy} onClick={() => action('edit_endpoint', 'Edit endpoint', {id:e.id})}>Edit</button>
+          <button disabled={busy} onClick={() => action('delete_endpoint', 'Delete endpoint', {id:e.id}, e.name)}>Delete</button>
+        </div>)}
+        <div className="ns-line"><div><strong>Custom endpoint</strong><p>{!Array.isArray(metadata.endpoints) ? 'Endpoint details unavailable.' : !endpoints.length ? 'No endpoints reported.' : 'Manage endpoints through Jaeger.'}</p></div>
+          <button disabled={busy} onClick={() => action('add_endpoint', 'Add endpoint')}>Add endpoint</button></div>
+      </>}
+      {!loading && view === 'Local models' && <>
+        {local.map(m => <div className="ns-line" key={`${m.provider}:${m.id}`}><div><strong>{m.label || m.id}</strong><p>{m.providerLabel || m.provider}</p></div></div>)}
+        <div className="ns-line"><div><strong>Model catalog</strong><p>{local.length ? 'Jaeger identifies these models as local.' : 'No local models confirmed by Jaeger.'}</p></div><button onClick={() => open('models')}>Open models</button></div>
+      </>}
+    </div>
+  </section>
+}

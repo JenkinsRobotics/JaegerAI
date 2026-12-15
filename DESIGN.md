@@ -1,6 +1,6 @@
 # DESIGN.md: Jaeger (Historical Legacy UI Spec)
 
-> **Historical note:** This document describes the retired legacy unified UI CSS tokens (`jaeger_ai/interfaces/ui/`). The active browser workbench lives in [`frontend/web/`](frontend/web/README.md) (React + Vite + Tailwind + Radix, adapted from Hermes Agent) alongside the native Swift menu bar host in [`apps/macos/`](apps/macos/).
+> **Historical note:** This document describes the retired legacy unified UI CSS tokens (`jaeger_ai/interfaces/ui/`). The active browser UI is Nexus in [`frontend/nexus/`](frontend/nexus/) (React + Vite) alongside the native Swift menu bar host in [`apps/macos/`](apps/macos/). The Hermes-derived workbench under `frontend/web` was removed in 0.0.8.
 
 The format follows [awesome-design-md](https://github.com/VoltAgent/awesome-design-md). Written 2026-10-31 for the former unified UI design system.
 

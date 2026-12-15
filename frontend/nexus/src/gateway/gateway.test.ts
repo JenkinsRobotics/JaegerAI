@@ -1,0 +1,386 @@
+// The gateway client against a fake WebSocket gateway. Run: npm test (node --test).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createGateway, GatewayRpcError, type GatewayEvent } from './index.ts';
+import { RpcSocket } from './ws.ts';
+import { startFakeWsServer, type FakeClient, type FakeFrame, type FakeWsServer } from './testkit.ts';
+
+type Handler = (frame: FakeFrame, client: FakeClient) => void;
+type Params = Record<string, unknown>;
+
+const SESSION = 'sess_unit';
+
+/** The gateway's answers, mutable per test. Shapes mirror `routes_canonical_ws.py`. */
+function fakeState() {
+  return {
+    snapshot: {
+      handle: { session_id: SESSION, revision: 1, execution_generation: 0, execution_state: 'idle', title: 'Unit', model: null },
+      latest_seq: 7,
+      messages: [
+        { id: 1, role: 'user', content: 'Hi there', created_at: 1700000000.5, request_id: null, metadata: { request_id: 'req_u1' } },
+        {
+          id: 2, role: 'assistant', content: 'Hello.', created_at: 1700000001, request_id: 'req_a1',
+          metadata: { request_id: 'req_a1', presentation: [{ type: 'thinking', text: 'Let me think' }, { type: 'text', text: 'Hello.' }], error: 'boom' },
+        },
+        { id: 3, role: 'tool', content: '{"tool":"ls"}', created_at: 1700000002, request_id: null, metadata: {} },
+        { id: 4, role: 'assistant', content: 'internal note', created_at: 1700000003, request_id: null, metadata: { internal: true } },
+      ],
+      queued: [],
+      open_requests: [],
+    } as Params,
+    admission: { admitted: true, session_id: SESSION, input_id: 'in_1', request_id: 'req_1', execution_generation: 3, queued: false, queue_position: 0, replayed: false, refusal_reason: null } as Params,
+    stop: { ok: true, session_id: SESSION, execution_generation: 3, detail: 'Stopped via canonical RPC' } as Params,
+    respond: { ok: true, prompt_id: 'ap_1', status: 'approved' } as Params,
+    helloError: false as boolean,
+  };
+}
+
+async function fakeGateway(overrides: Record<string, Handler> = {}) {
+  const state = fakeState();
+  const defaults: Record<string, Handler> = {
+    'client.hello': (frame, client) => {
+      if (state.helloError) client.replyError(frame.id, -32601, 'Unimplemented canonical method: client.hello');
+      else client.reply(frame.id, { instance_id: 'gw_fake', authority_epoch: 1, server_requests_enabled: true, replays: [], open_requests: [] });
+    },
+    'session.resume': (frame, client) => client.reply(frame.id, (frame.params as Params).session_id === SESSION ? state.snapshot : { error: 'not_found' }),
+    'prompt.submit': (frame, client) => client.reply(frame.id, { ...state.admission, input_id: (frame.params as Params).input_id, session_id: (frame.params as Params).session_id }),
+    'prompt.stop': (frame, client) => client.reply(frame.id, { ...state.stop, execution_generation: (frame.params as Params).execution_generation }),
+    'request.respond': (frame, client) => client.reply(frame.id, state.respond),
+  };
+  const server = await startFakeWsServer((frame, client) => {
+    const method = String(frame.method ?? '');
+    const handler = overrides[method] ?? defaults[method];
+    if (handler) handler(frame, client);
+    else client.replyError(frame.id, -32601, `Unimplemented canonical method: ${method}`);
+  });
+  const calls = (method: string) => server.frames.filter((f) => f.method === method);
+  return { server, state, calls };
+}
+
+async function waitFor(condition: () => boolean, what: string, timeoutMs = 3000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!condition()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+function collector(): { events: GatewayEvent[]; handler: (event: GatewayEvent) => void; of: (type: string) => GatewayEvent[] } {
+  const events: GatewayEvent[] = [];
+  return { events, handler: (event) => void events.push(event), of: (type: string) => events.filter((e) => e.type === type) };
+}
+
+async function withGateway(overrides: Record<string, Handler> | undefined, reconnectDelaysMs: number[] | undefined, run: (ctx: Awaited<ReturnType<typeof fakeGateway>> & { gateway: ReturnType<typeof createGateway> }) => Promise<void>) {
+  const ctx = await fakeGateway(overrides);
+  const gateway = createGateway({ url: ctx.server.origin, reconnectDelaysMs });
+  try {
+    await run({ ...ctx, gateway });
+  } finally {
+    gateway.close();
+    await ctx.server.close();
+  }
+}
+
+test('connect opens the socket, runs client.hello and reports connection states', async () => {
+  await withGateway(undefined, undefined, async ({ server, gateway }) => {
+    const seen = collector();
+    gateway.onEvent(seen.handler);
+    await gateway.connect();
+    assert.deepEqual(seen.of('connection').map((e) => (e as { state: string }).state), ['connecting', 'open']);
+    const hello = server.frames.find((f) => f.method === 'client.hello');
+    assert.ok(hello, 'client.hello is the first call');
+    const params = hello.params as Params;
+    assert.equal(params.source, 'web');
+    assert.deepEqual(params.watermarks, {});
+    assert.equal(typeof params.client_id, 'string');
+    // A second connect reuses the open socket.
+    await gateway.connect();
+    assert.equal(server.clients().length, 1);
+  });
+});
+
+test('requests are matched to replies by id, even when the server answers out of order', async () => {
+  const calls: FakeFrame[] = [];
+  const server = await startFakeWsServer((frame, client) => {
+    if (frame.method === 'client.hello') return client.reply(frame.id, {});
+    calls.push(frame);
+    // The fake answers both only once the second call has arrived, newest first.
+    if (calls.length === 2) {
+      client.reply(calls[1].id, 'second');
+      client.reply(calls[0].id, 'first');
+    }
+  });
+  const socket = new RpcSocket({ url: server.url, clientId: 'unit', onEvent: () => {}, onState: () => {} });
+  try {
+    await socket.connect();
+    const a = socket.request<string>('method.a');
+    const b = socket.request<string>('method.b');
+    assert.equal(await a, 'first');
+    assert.equal(await b, 'second');
+  } finally {
+    socket.close();
+    await server.close();
+  }
+});
+
+test('a JSON-RPC error rejects the call with the gateway code', async () => {
+  await withGateway(
+    {
+      'session.resume': (frame, client) => client.replyError(frame.id, 4004, 'Session not found: sess_x', 'session_id'),
+    },
+    undefined,
+    async ({ gateway, server }) => {
+      await assert.rejects(gateway.openSession('sess_x'), (error: unknown) => error instanceof GatewayRpcError && error.code === 4004 && error.message.includes('Session not found'));
+      assert.equal(server.frames.filter((f) => f.method === 'session.resume').length, 1);
+    },
+  );
+});
+
+test('openSession maps stored messages to history and emits a history event', async () => {
+  await withGateway(undefined, undefined, async ({ gateway }) => {
+    const seen = collector();
+    gateway.onEvent(seen.handler);
+    const history = await gateway.openSession(SESSION);
+    assert.deepEqual(history, [
+      { id: '1', role: 'user', content: 'Hi there', createdAt: 1700000000500 },
+      { id: '2', role: 'assistant', content: 'Hello.', createdAt: 1700000001000, error: 'boom', thinking: 'Let me think' },
+    ]);
+    assert.deepEqual(seen.of('history'), [{ type: 'history', messages: history }]);
+    assert.deepEqual(seen.of('turn.state'), [{ type: 'turn.state', state: 'idle' }]);
+  });
+});
+
+test('message deltas are forwarded by channel and aggregated; events of other sessions are dropped', async () => {
+  await withGateway(undefined, undefined, async ({ gateway, server }) => {
+    const seen = collector();
+    gateway.onEvent(seen.handler);
+    await gateway.openSession(SESSION);
+    seen.events.length = 0;
+    const client = server.clients()[0];
+    client.pushEvent('message.delta', SESSION, { request_id: 'req_2', delta: 'Hel', channel: 'answer' }, 8, 3);
+    client.pushEvent('message.delta', 'sess_other', { request_id: 'req_9', delta: 'OTHER', channel: 'answer' }, 9, 1);
+    client.pushEvent('message.delta', SESSION, { request_id: 'req_2', delta: 'lo', channel: 'answer' }, 10, 3);
+    client.pushEvent('message.delta', SESSION, { request_id: 'req_2', delta: 'pondering', channel: 'reasoning' }, 11, 3);
+    client.pushEvent('gateway.ready', undefined, { protocol: 'jaeger-gateway-v1' }, 0, 0);
+    await waitFor(() => seen.of('message.delta').length === 3, 'three deltas');
+    assert.deepEqual(seen.events, [
+      { type: 'message.delta', channel: 'answer', delta: 'Hel', requestId: 'req_2' },
+      { type: 'message.delta', channel: 'answer', delta: 'lo', requestId: 'req_2' },
+      { type: 'message.delta', channel: 'reasoning', delta: 'pondering', requestId: 'req_2' },
+    ]);
+    // The complete seals the answer; the reasoning stays separate.
+    client.pushEvent('message.complete', SESSION, { request_id: 'req_2', content: 'Hello', verdict: 'complete', error: null }, 12, 3);
+    await waitFor(() => seen.of('message.complete').length === 1, 'complete');
+    assert.deepEqual(seen.of('message.complete'), [{ type: 'message.complete', requestId: 'req_2', content: 'Hello' }]);
+    assert.equal(seen.of('error').length, 0);
+  });
+});
+
+test('a complete with empty content falls back to the aggregated answer text', async () => {
+  await withGateway(undefined, undefined, async ({ gateway, server }) => {
+    const seen = collector();
+    gateway.onEvent(seen.handler);
+    await gateway.openSession(SESSION);
+    const client = server.clients()[0];
+    client.pushEvent('message.delta', SESSION, { request_id: 'req_3', delta: 'Part', channel: 'answer' }, 1, 1);
+    client.pushEvent('message.delta', SESSION, { request_id: 'req_3', delta: 'ial', channel: 'answer' }, 2, 1);
+    client.pushEvent('message.complete', SESSION, { request_id: 'req_3', content: '', verdict: 'cancelled', error: 'Stopped via canonical RPC' }, 3, 1);
+    await waitFor(() => seen.of('error').length === 1, 'error after complete');
+    assert.deepEqual(seen.of('message.complete'), [{ type: 'message.complete', requestId: 'req_3', content: 'Partial' }]);
+    assert.deepEqual(seen.of('error'), [{ type: 'error', message: 'Stopped via canonical RPC', requestId: 'req_3' }]);
+  });
+});
+
+test('tool and turn events are translated to the contract names', async () => {
+  await withGateway(undefined, undefined, async ({ gateway, server }) => {
+    const seen = collector();
+    gateway.onEvent(seen.handler);
+    await gateway.openSession(SESSION);
+    seen.events.length = 0;
+    const client = server.clients()[0];
+    client.pushEvent('tool.start', SESSION, { request_id: 'req_4', call_id: 'call_1', tool_name: 'shell', step: 1, summary: 'ls', arguments: { cmd: 'ls' } }, 1, 2);
+    client.pushEvent('tool.complete', SESSION, { request_id: 'req_4', call_id: 'call_1', tool_name: 'shell', step: 1, ok: false, output_preview: '', error: 'permission denied', duration_ms: 12 }, 2, 2);
+    client.pushEvent('turn.state', SESSION, { request_id: 'req_4', state: 'running', phase: 'run.started', queued_count: 0 }, 3, 2);
+    client.pushEvent('turn.recovery_wait', SESSION, { request_id: 'req_4', cycle: 1, total_cycles: 3, wait_seconds: 2, reason: 'transient', notice: 'retrying' }, 4, 2);
+    client.pushEvent('session.updated', SESSION, { revision: 2, title: 'Unit' }, 5, 2);
+    await waitFor(() => seen.of('turn.state').length === 2, 'turn states');
+    assert.deepEqual(seen.events, [
+      { type: 'tool.start', callId: 'call_1', tool: 'shell', args: { cmd: 'ls' } },
+      { type: 'tool.complete', callId: 'call_1', tool: 'shell', error: 'permission denied' },
+      { type: 'turn.state', state: 'running' },
+      { type: 'turn.state', state: 'recovering' },
+    ]);
+  });
+});
+
+test('send submits prompt.submit and returns the request id; a refusal rejects and emits an error', async () => {
+  await withGateway(undefined, undefined, async ({ gateway, server, state }) => {
+    const seen = collector();
+    gateway.onEvent(seen.handler);
+    const requestId = await gateway.send(SESSION, 'What is two plus two?', ['data:image/png;base64,AAAA']);
+    assert.equal(requestId, 'req_1');
+    const submit = server.frames.find((f) => f.method === 'prompt.submit');
+    assert.deepEqual((submit?.params as Params).images, ['data:image/png;base64,AAAA']);
+    assert.equal((submit?.params as Params).session_id, SESSION);
+    assert.equal((submit?.params as Params).prompt, 'What is two plus two?');
+    assert.deepEqual((submit?.params as Params).attachments, []);
+    assert.equal(typeof (submit?.params as Params).input_id, 'string');
+
+    state.admission = { ...state.admission, admitted: false, request_id: 'in_2', refusal_reason: 'model_unavailable' };
+    await assert.rejects(gateway.send(SESSION, 'again'), /model_unavailable/);
+    await waitFor(() => seen.of('error').length === 1, 'error event');
+    assert.deepEqual(seen.of('error'), [{ type: 'error', message: 'model_unavailable', requestId: 'in_2' }]);
+  });
+});
+
+test('stop sends the active generation and never adopts a generation from a refusal', async () => {
+  const generations: unknown[] = [];
+  await withGateway(
+    {
+      'prompt.stop': (frame, client) => {
+        const generation = (frame.params as Params).execution_generation;
+        generations.push(generation);
+        if (generation !== 5) client.reply(frame.id, { ok: false, session_id: SESSION, execution_generation: 5, detail: 'stale_generation: expected 5, got 3' });
+        else client.reply(frame.id, { ok: true, session_id: SESSION, execution_generation: 5, detail: 'Stopped via canonical RPC' });
+      },
+    },
+    undefined,
+    async ({ gateway }) => {
+      await gateway.openSession(SESSION);
+      await gateway.send(SESSION, 'hi'); // admission reports execution_generation 3
+      await assert.rejects(gateway.stop(SESSION), /stale_generation/);
+      assert.deepEqual(generations, [3]);
+    },
+  );
+});
+
+test('stop resolves quietly when nothing runs and rejects on other refusals', async () => {
+  await withGateway(undefined, undefined, async ({ gateway, state }) => {
+    await gateway.openSession(SESSION);
+    state.stop = { ok: false, session_id: SESSION, execution_generation: 0, detail: 'no_active_run' };
+    await gateway.stop(SESSION);
+    state.stop = { ok: false, session_id: SESSION, execution_generation: 0, detail: 'permission_denied' };
+    await assert.rejects(gateway.stop(SESSION), /permission_denied/);
+  });
+});
+
+test('request.open becomes a request event and respond answers it with the prompt generation', async () => {
+  await withGateway(undefined, undefined, async ({ gateway, server }) => {
+    const seen = collector();
+    gateway.onEvent(seen.handler);
+    await gateway.openSession(SESSION);
+    const client = server.clients()[0];
+    client.pushEvent(
+      'request.open', SESSION,
+      { prompt: { kind: 'approval', prompt_id: 'ap_1', session_id: SESSION, execution_generation: 4, created_at: 1, approval: { prompt_id: 'ap_1', session_id: SESSION, execution_generation: 4, tool_name: 'shell', summary: 'Run rm -rf?', choices: ['approve', 'deny'], timeout_s: 300 }, clarify: null } },
+      20, 4,
+    );
+    await waitFor(() => seen.of('request.open').length === 1, 'request.open');
+    assert.deepEqual(seen.of('request.open'), [{ type: 'request.open', requestId: 'ap_1', kind: 'approval', prompt: 'Run rm -rf?' }]);
+    await gateway.respond('ap_1', 'deny');
+    const respond = server.frames.find((f) => f.method === 'request.respond');
+    assert.deepEqual(respond?.params, { prompt_id: 'ap_1', session_id: SESSION, execution_generation: 4, payload: { decision: 'deny' } });
+    await gateway.respond('ap_1', 'answer', 'because');
+    const second = server.frames.filter((f) => f.method === 'request.respond')[1];
+    assert.deepEqual((second?.params as Params).payload, { selected_ids: [], freeform_text: 'because' });
+  });
+});
+
+test('open requests in the resume snapshot are emitted, and a refusal to respond rejects', async () => {
+  await withGateway(undefined, undefined, async ({ gateway, state, server }) => {
+    const seen = collector();
+    gateway.onEvent(seen.handler);
+    state.snapshot = {
+      ...state.snapshot,
+      open_requests: [
+        { kind: 'clarify', prompt_id: 'cl_1', session_id: SESSION, execution_generation: 2, created_at: 1, approval: null, clarify: { prompt_id: 'cl_1', session_id: SESSION, execution_generation: 2, question: 'Which file?', options: [], allow_freeform: true } },
+        { kind: 'approval', prompt_id: 'bad', session_id: SESSION, execution_generation: 2, created_at: 1, approval: null, clarify: null },
+      ],
+    } as Params;
+    await gateway.openSession(SESSION);
+    assert.deepEqual(seen.of('request.open'), [
+      { type: 'request.open', requestId: 'cl_1', kind: 'clarify', prompt: 'Which file?' },
+      { type: 'request.open', requestId: 'bad', kind: 'approval' },
+    ]);
+    state.respond = { ok: false, prompt_id: 'cl_1', status: 'stale_generation' };
+    await assert.rejects(gateway.respond('cl_1', 'answer', 'a.txt'), /stale_generation/);
+    assert.equal((server.frames.find((f) => f.method === 'request.respond')?.params as Params).execution_generation, 2);
+  });
+});
+
+test('after a drop the client reconnects with growing delays and resumes the open session', async () => {
+  await withGateway(undefined, [20, 40, 80], async ({ gateway, server, state }) => {
+    const seen = collector();
+    gateway.onEvent(seen.handler);
+    await gateway.openSession(SESSION);
+    assert.equal(server.clients().length, 1);
+    const droppedAt = Date.now();
+    server.clients()[0].drop();
+    await waitFor(() => seen.of('history').length === 2, 'a second history after resume');
+    const reconnectMs = Date.now() - droppedAt;
+    assert.ok(reconnectMs >= 15, `waited the first delay (${reconnectMs}ms)`);
+    assert.deepEqual(seen.of('connection').map((e) => (e as { state: string }).state), ['connecting', 'open', 'closed', 'connecting', 'open']);
+    assert.deepEqual(
+      server.frames.map((f) => f.method),
+      ['client.hello', 'session.resume', 'client.hello', 'session.resume'],
+      'hello then resume again, nothing else',
+    );
+    const resume = server.frames[3].params as Params;
+    assert.equal(resume.session_id, SESSION);
+    assert.equal(resume.after_seq, 0);
+    assert.equal(resume.subscribe, true);
+    assert.equal(resume.include_messages, true);
+    // The second history reflects the gateway's current snapshot.
+    state.snapshot = { ...state.snapshot, messages: [{ id: 9, role: 'user', content: 'after drop', created_at: 1, metadata: {} }] } as Params;
+    // The replayed deltas of the running turn reach the UI again after the history reset.
+    const client = server.clients()[0];
+    client.pushEvent('message.delta', SESSION, { request_id: 'req_5', delta: 'again', channel: 'answer' }, 1, 1);
+    await waitFor(() => seen.of('message.delta').length === 1, 'delta after resume');
+  });
+});
+
+test('reconnect delays grow while the gateway stays unreachable, reset after a success, and close() stops reconnecting', async () => {
+  await withGateway(undefined, [20, 60, 120], async ({ gateway, server }) => {
+    const seen = collector();
+    gateway.onEvent(seen.handler);
+    await gateway.openSession(SESSION);
+    const opens = () => seen.of('connection').filter((e) => (e as { state: string }).state === 'open').length;
+    const states = () => seen.of('connection').map((e) => (e as { state: string }).state).join(',');
+
+    // First drop: the gateway is unreachable for two attempts, then answers again.
+    server.refuseUpgrades = true;
+    const droppedAt = Date.now();
+    server.clients()[0].drop();
+    await new Promise((resolve) => setTimeout(resolve, 20 + 60 - 10)); // attempt 1 (20ms) and attempt 2 (60ms) were both refused
+    assert.equal(opens(), 1, `no reconnect yet (${states()})`);
+      assert.ok(seen.of('connection').filter((e) => (e as { state: string }).state === 'connecting').length >= 2, 'two refused attempts were made');
+    server.refuseUpgrades = false;
+    await waitFor(() => opens() === 2, 'second reconnect');
+    assert.ok(Date.now() - droppedAt >= 20 + 60, `waited the growing delays (${Date.now() - droppedAt}ms)`);
+
+    // The counter resets after a successful handshake: the next drop waits the first delay again.
+    const secondDropAt = Date.now();
+    server.clients()[0].drop();
+    await waitFor(() => opens() === 3, 'third reconnect');
+    assert.ok(Date.now() - secondDropAt < 60, 'back to the first delay');
+
+    gateway.close();
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    assert.equal(server.clients().length, 0, 'no socket after close');
+    assert.equal(opens(), 3, 'close() stopped the retries');
+    assert.equal((seen.of('connection').at(-1) as { state: string }).state, 'closed');
+  });
+});
+
+test('a gateway that is down rejects connect without waiting for the retries', async () => {
+  const server = await startFakeWsServer(() => {});
+  const origin = server.origin;
+  await server.close(); // nothing listens on the port any more
+  const gateway = createGateway({ url: origin, reconnectDelaysMs: [10, 10] });
+  try {
+    await assert.rejects(gateway.openSession(SESSION), /failed to connect|closed before opening|timed out|refused/i);
+    await assert.rejects(gateway.send(SESSION, 'x'), /failed to connect|closed before opening|timed out|refused/i);
+  } finally {
+    gateway.close();
+  }
+});

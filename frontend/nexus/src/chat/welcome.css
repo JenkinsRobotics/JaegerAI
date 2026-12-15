@@ -1,0 +1,205 @@
+/* Nexus empty-chat welcome area: Hermes's check-in (discovery.css, measured from its source).
+   Groups 24 apart; the label, heading, answers and Dismiss 32 in from the column's edge; the card
+   15 corners over white at 5%; rows 64 tall with a 16px glyph, a mono line and a mono action
+   with a chevron; answers 36 tall, 6 corners, the first in the accent colour. */
+
+/* Column: anchored above the message bar, as the earlier rounds placed it (round2.css). */
+.nx-chat .nx-chat-main-empty .nx-chat-welcome {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 24px;
+  margin: auto 0 0;
+  padding: 6vh 48px 24px;
+  max-width: 1040px;
+  width: 100%;
+  box-sizing: border-box;
+  text-align: start;
+  color: var(--aether-color-text, #f2f2f2);
+}
+.nx-chat .nx-chat-main-empty .nx-chat-welcome > * { flex-shrink: 0; }
+.nx-chat .nx-chat-main-empty .nx-chat-welcome-dismissed { flex: 1 1 auto; min-height: 0; padding: 0; margin: 0; }
+
+/* "RETURN VISIT / CHECK IN": mono 12, wide tracking, 64% ink. */
+.nx-chat .nx-chat-welcome-eyebrow {
+  margin: 0;
+  padding: 0 32px;
+  font-family: "JetBrains Mono", "Cascadia Code", ui-monospace, Menlo, monospace;
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0.06em;
+  line-height: 1.6;
+  text-transform: uppercase;
+  color: rgba(242, 242, 242, 0.64);
+}
+
+/* Heading and its line, 12 apart: Oswald light 40 on 44, then Mona Sans 14 at 70% ink. */
+.nx-chat .nx-chat-welcome-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0 32px;
+}
+.nx-chat .nx-chat-welcome-title {
+  margin: 0;
+  font-family: "Oswald", "Mona Sans", ui-sans-serif, sans-serif;
+  font-size: 40px;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+  line-height: 1.1;
+  text-wrap: balance;
+  color: #f2f2f2;
+}
+.nx-chat .nx-chat-welcome-sub {
+  margin: 0;
+  font-family: "Mona Sans", ui-sans-serif, sans-serif;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.5;
+  color: rgba(242, 242, 242, 0.7);
+}
+
+/* The card: 15 corners, 16 / 32 padding, white at 5%. */
+.nx-chat ul.nx-chat-welcome-card {
+  margin: 0;
+  padding: 16px 32px;
+  border: 0;
+  border-radius: 15px;
+  background: rgba(242, 242, 242, 0.05);
+  list-style: none;
+}
+.nx-chat .nx-chat-welcome-card > li { position: relative; }
+.nx-chat .nx-chat-welcome-card > li + li::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: rgba(242, 242, 242, 0.1);
+}
+
+/* A row: the whole row is the button; 64 tall, 12 padding, 16 gaps. */
+.nx-chat button.nx-chat-welcome-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  min-height: 64px;
+  padding: 12px 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: #f2f2f2;
+  cursor: pointer;
+  font: inherit;
+  text-align: start;
+}
+.nx-chat .nx-chat-welcome-row:hover .nx-chat-welcome-name {
+  text-decoration: underline;
+  text-underline-position: from-font;
+}
+
+/* The glyph sits on the title's line, 16px. */
+.nx-chat .nx-chat-welcome-glyph {
+  flex: none;
+  align-self: flex-start;
+  width: 16px;
+  height: 16px;
+  margin-top: 2.5px;
+  stroke-width: 1.5;
+}
+
+.nx-chat .nx-chat-welcome-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.nx-chat .nx-chat-welcome-name {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: #f2f2f2;
+}
+.nx-chat .nx-chat-welcome-line {
+  font-family: "JetBrains Mono", "Cascadia Code", ui-monospace, Menlo, monospace;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.2;
+  color: rgba(242, 242, 242, 0.72);
+}
+
+/* The action: mono 14 at 72% ink in an 88px column, a 16px chevron 16 after it. */
+.nx-chat .nx-chat-welcome-action {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 16px;
+  min-width: 88px;
+  font-family: "JetBrains Mono", "Cascadia Code", ui-monospace, Menlo, monospace;
+  font-size: 14px;
+  font-weight: 400;
+  color: rgba(242, 242, 242, 0.72);
+}
+.nx-chat .nx-chat-welcome-chevron { width: 16px; height: 16px; flex: none; }
+
+/* The answers, 10 apart: 36 tall, 12 across, 6 corners, 14 semibold; primary in the accent. */
+.nx-chat .nx-chat-welcome-answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 0 32px;
+}
+.nx-chat button.nx-chat-welcome-answer {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.nx-chat .nx-chat-welcome-answer-primary {
+  background: var(--aether-color-accent, #2323f0);
+  color: #f2f2f2;
+}
+.nx-chat .nx-chat-welcome-answer-primary:hover { background: var(--aether-color-accent-strong, #4141ff); }
+.nx-chat .nx-chat-welcome-answer-secondary {
+  background: rgba(242, 242, 242, 0.05);
+  color: #f2f2f2;
+}
+.nx-chat .nx-chat-welcome-answer-secondary:hover { background: rgba(242, 242, 242, 0.1); }
+
+/* Dismiss: a quiet mono 12 text action at the left with a small close icon, 4 after it. */
+.nx-chat button.nx-chat-welcome-dismiss {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  padding: 4px 32px;
+  border: 0;
+  font-family: "JetBrains Mono", "Cascadia Code", ui-monospace, Menlo, monospace;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.2;
+  color: rgba(242, 242, 242, 0.72);
+  cursor: pointer;
+}
+.nx-chat button.nx-chat-welcome-dismiss:hover { color: #f2f2f2; }
+.nx-chat .nx-chat-welcome-close { width: 12px; height: 12px; }
+
+/* Narrow windows: the column's inset follows the message bar's (round2.css). */
+@media (max-width: 1100px) {
+  .nx-chat .nx-chat-main-empty .nx-chat-welcome { padding-inline: 28px; }
+  .nx-chat .nx-chat-welcome-title { font-size: 32px; }
+}
+@media (max-width: 640px) {
+  .nx-chat .nx-chat-welcome-eyebrow, .nx-chat .nx-chat-welcome-heading, .nx-chat .nx-chat-welcome-answers, .nx-chat button.nx-chat-welcome-dismiss { padding-inline: 16px; }
+  .nx-chat ul.nx-chat-welcome-card { padding-inline: 16px; }
+}

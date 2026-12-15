@@ -3,7 +3,7 @@
 
 Single source of truth:
   packages/jaeger-gateway/src/jaeger_gateway/contracts/
-    -> frontend/web/apps/desktop/src/lib/jaeger-gateway-contract.generated.ts
+    -> frontend/nexus/src/jaeger-gateway-contract.generated.ts
 
 Run with `--check` in CI (or via `test_contract_codegen.py`) to fail on any drift.
 """
@@ -23,7 +23,7 @@ from pydantic import BaseModel
 from pydantic_core import PydanticUndefined
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_TS_OUT = REPO_ROOT / "frontend/web/apps/desktop/src/lib/jaeger-gateway-contract.generated.ts"
+DEFAULT_TS_OUT = REPO_ROOT / "frontend/nexus/src/jaeger-gateway-contract.generated.ts"
 
 for _pkg_src in sorted((REPO_ROOT / "packages").glob("jaeger-*/src")):
     _src_str = str(_pkg_src)

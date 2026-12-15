@@ -1,5 +1,5 @@
 > **Classification:** HISTORICAL ARCHIVE (pre-modularization snapshot).
-> The active runtime lives in `packages/jaeger-gateway/`, `packages/jaeger-loop/`, and `frontend/web/`.
+> The active runtime lives in `packages/jaeger-gateway/`, `packages/jaeger-loop/`, and `frontend/nexus/` (the only web UI since 0.0.8; `frontend/web` was removed).
 > See [`AGENTS.md`](../../AGENTS.md), [`docs/architecture/WORKBENCH_AND_AWAKE.md`](WORKBENCH_AND_AWAKE.md), and [`docs/architecture/MAC_CHECKOUT_REVIEW.md`](MAC_CHECKOUT_REVIEW.md) for the current architecture.
 
 # The main loop

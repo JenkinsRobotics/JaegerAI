@@ -515,11 +515,14 @@ def record_turn_telemetry(
     result: Mapping[str, Any],
     elapsed_ms: int,
     session_id: str = "",
+    client: Any = None,
 ) -> None:
     try:
         verdict = str(result.get("verdict") or "").strip().lower()
         content = str(result.get("content") or "")
-        provider = infer_model_provider(model_id)
+        from jaeger_models.provider_telemetry import estimate_model_pricing
+        provider = (estimate_model_pricing(model_id, client=client).provider
+                    if client is not None else infer_model_provider(model_id))
         http_status = 500 if verdict in ("error", "failed", "loop_halted", "timeout") else 200
         usage = result.get("usage") if isinstance(result.get("usage"), Mapping) else {}
         prompt_tokens = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0) or max(1, len(prompt or "") // 4)
@@ -530,6 +533,7 @@ def record_turn_telemetry(
         rt.model_ledger.record_call(
             model_id=model_id or "unknown",
             provider=provider,
+            client=client,
             prompt_tokens=prompt_tokens,
             cached_tokens=cached_tokens,
             completion_tokens=completion_tokens,

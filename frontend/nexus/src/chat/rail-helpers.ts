@@ -1,0 +1,76 @@
+// Pure helpers for the chats column: the filter menu's age buckets, the search filter and the
+// labels the agent card shows. Nothing here touches React or the DOM, so they are tested directly.
+
+export type AgeBucket = 'all' | 'today' | 'yesterday' | 'older';
+
+/** The filter menu's choices, in the order the menu lists them. */
+export const AGE_BUCKETS: ReadonlyArray<{ id: AgeBucket; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'today', label: 'Today' },
+  { id: 'yesterday', label: 'Yesterday' },
+  { id: 'older', label: 'Older' },
+];
+
+export const AGE_BUCKET_LABELS: Readonly<Record<AgeBucket, string>> = Object.fromEntries(
+  AGE_BUCKETS.map((b) => [b.id, b.label]),
+) as Record<AgeBucket, string>;
+
+const DAY = 24 * 60 * 60 * 1000;
+
+function startOfDay(t: number): number {
+  const d = new Date(t);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+/** The local calendar day a timestamp falls on, in days since the epoch (so DST days still count once). */
+function dayIndex(t: number): number {
+  return Math.round((startOfDay(t) - startOfDay(0)) / DAY);
+}
+
+/** Which of Today / Yesterday / Older a conversation's update time falls in, by local calendar day. */
+export function ageBucket(updatedAt: number, now: number = Date.now()): Exclude<AgeBucket, 'all'> {
+  const diff = dayIndex(now) - dayIndex(updatedAt);
+  if (diff <= 0) return 'today'; // a clock-skewed future time is still today's
+  if (diff === 1) return 'yesterday';
+  return 'older';
+}
+
+export type RailFilter = { bucket: AgeBucket; query: string };
+
+export const NO_FILTER: RailFilter = { bucket: 'all', query: '' };
+
+/**
+ * Keep the conversations that pass the age bucket and the title search. The search is a
+ * case-insensitive substring of the title (an untitled conversation matches "untitled").
+ */
+export function filterSessions<T extends { title: string; updatedAt: number }>(sessions: T[], filter: RailFilter, now: number = Date.now()): T[] {
+  const query = filter.query.trim().toLowerCase();
+  return sessions.filter((s) => {
+    if (filter.bucket !== 'all' && ageBucket(s.updatedAt, now) !== filter.bucket) return false;
+    if (!query) return true;
+    return (s.title || 'Untitled').toLowerCase().includes(query);
+  });
+}
+
+/** True when a filter is doing something, so the column can say why the list is short. */
+export function isFiltering(filter: RailFilter): boolean {
+  return filter.bucket !== 'all' || filter.query.trim() !== '';
+}
+
+/** The chat count line under an agent's name: "9 chats", "1 chat", "No chats". */
+export function chatCountLabel(count: number): string {
+  if (count === 0) return 'No chats';
+  return count === 1 ? '1 chat' : `${count} chats`;
+}
+
+/** The three-letter tag the New chat row shows for an agent ("Jaeger" → "JAE"). */
+export function agentTag(name: string): string {
+  const word = name.trim() || 'Jaeger';
+  return word.slice(0, 3).toUpperCase();
+}
+
+/** "Connected" while the gateway socket is open; "Offline" in every other state. */
+export function machineLabel(connection: string): 'Connected' | 'Offline' {
+  return connection === 'open' ? 'Connected' : 'Offline';
+}

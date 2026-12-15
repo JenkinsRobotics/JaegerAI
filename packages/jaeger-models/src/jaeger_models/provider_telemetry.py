@@ -170,20 +170,101 @@ _REFERENCE_PRICING: dict[str, tuple[float, float, int]] = {
 }
 
 
+# Hosts that identify a hosted vendor regardless of the model name a client was given.
+# Keyed by hostname suffix; checked only against facts the client object itself knows.
+_VENDOR_HOST_SUFFIXES: tuple[tuple[str, str], ...] = (
+    ("ollama.com", "ollama_cloud"),
+    ("api.openai.com", "openai"),
+    ("openrouter.ai", "openrouter"),
+    ("anthropic.com", "anthropic"),
+    ("generativelanguage.googleapis.com", "gemini"),
+)
+_LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "::1", "0.0.0.0")
+
+
+def _client_endpoint_facts(client: Any) -> dict[str, Any] | None:
+    """Read the endpoint a live client will actually call.
+
+    The client object knows two things the model-id string does not: the base URL it
+    is pointed at and whether it authenticates with a key. Returns ``None`` when the
+    object exposes neither (plain strings, test doubles, local engines), so callers
+    can fall back to name-based inference without guessing from a partial fact.
+    """
+    if client is None or isinstance(client, (str, bytes)):
+        return None
+    raw_url = getattr(client, "base_url", None)
+    if not isinstance(raw_url, str) or not raw_url.strip():
+        raw_url = getattr(client, "_base_url", None)
+    if not isinstance(raw_url, str) or not raw_url.strip():
+        return None
+    raw_key = getattr(client, "api_key", None)
+    if raw_key is None:
+        raw_key = getattr(client, "_api_key", None)
+    # Presence only: the value is never read, logged or returned.
+    has_key = bool(isinstance(raw_key, str) and raw_key.strip())
+    host = (urllib.parse.urlsplit(raw_url.strip()).hostname or "").strip().lower()
+    return {"host": host, "has_key": has_key}
+
+
+def _provider_from_endpoint_facts(facts: Mapping[str, Any], model_low: str) -> str | None:
+    """Map client endpoint facts to a telemetry provider name.
+
+    Precedence: a vendor host wins over the model name; a keyless loopback endpoint is
+    local compute; a keyed non-vendor remote host is a generic cloud endpoint.
+    Returns ``None`` when the facts say nothing (empty host), leaving name inference.
+    """
+    host = str(facts.get("host") or "").strip().lower()
+    if not host:
+        return None
+    for suffix, provider_name in _VENDOR_HOST_SUFFIXES:
+        if host == suffix or host.endswith("." + suffix):
+            return provider_name
+    if host in _LOOPBACK_HOSTS or host.endswith(".local"):
+        return "ollama_local"  # a keyed loopback server is still compute on this device
+    return "cloud" if facts.get("has_key") else "ollama_local"
+
+
 def estimate_model_pricing(
     model_id: str,
     *,
     provider: str = "",
     size_bytes: int | None = None,
     live_openrouter_map: Mapping[str, ModelPricing] | None = None,
+    client: Any = None,
 ) -> ModelPricing:
-    """Resolve pricing and data residency for a cloud or local model."""
+    """Resolve pricing and data residency for a cloud or local model.
+
+    ``client`` is the live model client the call will go through. When given, facts it
+    knows (its base URL host and whether it uses a key) decide the provider and
+    residency; the model name is only consulted for the price row, because hosted
+    routes drop the ``:cloud`` marker from the request name. Without ``client`` the
+    model-id string is inferred as before.
+    """
     mid = (model_id or "").strip()
     low = mid.lower()
     if live_openrouter_map and low in live_openrouter_map:
         return live_openrouter_map[low]
 
     inferred_provider = provider
+    facts = _client_endpoint_facts(client)
+    endpoint_provider = _provider_from_endpoint_facts(facts, low) if facts else None
+    # A local daemon can relay Ollama Cloud; the socket alone is not residency.
+    declared_cloud = getattr(client, "declared_cloud", None)
+    if endpoint_provider and endpoint_provider not in ("ollama_local", "cloud"):
+        inferred_provider = endpoint_provider
+    elif isinstance(declared_cloud, bool) or provider.lower() in (
+        "", "ollama_local", "ollama_cloud", "cloud", "unknown"
+    ):
+        if (
+            provider.lower() == "ollama_cloud"
+            or low.startswith("ollama_cloud:")
+            or ":cloud" in low or "-cloud" in low
+            or declared_cloud is True
+            or (size_bytes is not None and 0 < size_bytes < 50_000)
+        ):
+            inferred_provider = "ollama_cloud"
+        elif endpoint_provider and not low.startswith(("omlx:", "mlx:", "gguf:")):
+            inferred_provider = endpoint_provider
     for pref, pname in (
         ("omlx:", "omlx_local"),
         ("mlx:", "local_mlx"),
@@ -198,11 +279,9 @@ def estimate_model_pricing(
             break
 
     is_cloud = (
-        ":cloud" in low
-        or "-cloud" in low
-        or inferred_provider.lower() in ("openai", "anthropic", "openrouter", "gemini", "google", "ollama_cloud")
-        or (size_bytes is not None and 0 < size_bytes < 50_000)  # Ollama cloud pointer stubs are ~300 bytes
-        or low.startswith(("gpt-", "claude-", "gemini-", "o1", "o3", "o4", "anthropic:", "openai:", "openrouter:", "gemini:"))
+        inferred_provider.lower() in ("openai", "anthropic", "openrouter", "gemini", "google", "ollama_cloud", "cloud")
+        or (inferred_provider.lower() not in ("ollama_local", "omlx_local", "local_mlx", "local_gguf")
+            and low.startswith(("gpt-", "claude-", "gemini-", "o1", "o3", "o4", "anthropic:", "openai:", "openrouter:", "gemini:")))
     )
     if not is_cloud:
         return ModelPricing(
@@ -440,10 +519,19 @@ class ModelUsageLedger:
         http_status: int = 200,
         rate_limit: RateLimitSnapshot | Mapping[str, Any] | None = None,
         now: float | None = None,
+        client: Any = None,
     ) -> dict[str, Any]:
+        """Append one usage event.
+
+        ``client`` (the live model client the call went through) lets the derived cost
+        and provider come from the endpoint actually used rather than the model-id
+        string, so a hosted call whose request name lost its ``:cloud`` marker is still
+        priced as cloud spend. Without it, only the supplied ID and provider are available.
+        """
         ts = time.time() if now is None else float(now)
+        pricing = estimate_model_pricing(model_id, provider=provider, client=client)
+        provider = pricing.provider
         if estimated_cost_usd is None:
-            pricing = estimate_model_pricing(model_id, provider=provider)
             estimated_cost_usd = pricing.estimate_turn_cost_usd(
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens + reasoning_tokens,

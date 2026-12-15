@@ -1,0 +1,76 @@
+/* Status bar (Nexus), laid out as Hermes's bar: mono 12 px chips with an icon, right-aligned, ending in the
+   collapse control. Measured on Hermes: bar 20 px tall, chips padded 0 6 px with 6 px corners and a faint fill,
+   9 px between chips, 13 px toggle glyph. Prefixed nx-sb so the layout/round rules on .nx-chip leave it alone. */
+.nx-status-bar { display: flex; align-items: center; justify-content: flex-end; gap: 9px; width: 100%; min-width: 0; }
+.nx-sb-chips { display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-end; gap: 9px; min-width: 0; overflow-x:auto; scrollbar-width:none; justify-content:flex-start; }
+.nx-sb-chip {
+  display: inline-flex; flex: none; align-items: center; gap: 5px; box-sizing: border-box; height: 20px; padding: 0 6px;
+  border-radius: 6px; background: #111126;
+  color: #f2f2f2;
+  font: 12px/1 var(--aether-font-mono, "JetBrains Mono", ui-monospace, Menlo, monospace); font-weight: 400;
+  letter-spacing: 0; white-space: nowrap;
+}
+.nx-sb-icon { flex: none; color: var(--aether-color-text-dim, rgba(242, 242, 242, 0.6)); }
+.nx-sb-count {
+  min-width: 14px; height: 14px; margin-left: 1px; padding: 0 4px; box-sizing: border-box; border-radius: 7px;
+  background: var(--aether-color-accent-strong, #4141ff); color: #fff; font-size: 10px; font-weight: 600; line-height: 14px; text-align: center;
+}
+.nx-sb-chip[data-pending] { background: var(--aether-color-bg-control-hover, rgba(242, 242, 242, 0.1)); }
+
+/* The collapse control: a chip-sized square at the bar's end; collapsed, it stands on its own with a border. */
+.nx-sb-toggle {
+  display: grid; place-items: center; flex: none; box-sizing: border-box; width: 20px; height: 20px; padding: 0;
+  border: 1px solid transparent; border-radius: 6px; background: #111126;
+  color: #f2f2f2; cursor: pointer;
+}
+.nx-sb-toggle:hover, .nx-sb-toggle:focus-visible { background: var(--aether-color-bg-control-hover, rgba(242, 242, 242, 0.1)); }
+.nx-sb-toggle:focus-visible { outline: 2px solid var(--aether-color-border-focus, rgba(60, 60, 255, 0.6)); outline-offset: -2px; }
+.nx-status-bar[data-collapsed] .nx-sb-toggle {
+  border-color: var(--aether-color-border-control, rgba(242, 242, 242, 0.14));
+  background: var(--aether-color-bg-control-hover, rgba(242, 242, 242, 0.1));
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+}
+.nx-sb-glyph { display: block; width: 13px; height: 13px; }
+/* The sidebar occupies the full height; only the workspace reserves the chip floor. */
+#root .nx-app:has(.nx-status-bar) {position:relative;grid-template-rows:minmax(0,1fr) auto}
+#root .nx-app:has(.nx-status-bar)>.nx-sidebar {grid-row:1 / -1}
+#root .nx-app>.nx-status:has(.nx-status-bar) {
+ grid-column:2;grid-row:2;min-height:0;height:33px;padding:6px 9px 7px 0;
+ border:none;background:transparent;box-shadow:none;gap:0;overflow:visible;
+}
+#root .nx-status:has(.nx-status-bar)>:not(.nx-status-message){display:none}
+#root .nx-status:has(.nx-status-bar) .nx-status-message{min-width:0;display:flex;align-items:center;container-type:inline-size}
+#root .nx-status-bar .nx-sb-chip {font:400 12px/20px "JetBrains Mono",monospace;gap:4px}
+.nx-sb-chip svg{flex:none}.nx-sb-chip[data-chip=approvals] svg{opacity:.7}
+.nx-sb-chip[data-chip=workspace]{min-width:68px;flex:0 1 auto;max-width:210px}
+.nx-sb-chip[data-chip=workspace] span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+#root .nx-app>.nx-status:has(.nx-status-bar[data-collapsed]){position:absolute;inset:auto 14px 10px auto;grid-area:auto;height:20px;width:20px;padding:0;z-index:20}
+#root .nx-app[data-sidebar-closed=true]>.nx-status:has(.nx-status-bar){padding-right:2px}
+#root .nx-app[data-sidebar-closed=true]>.nx-status:has(.nx-status-bar[data-collapsed]){padding:0}
+#root .nx-sidebar .nx-sidebar-footer .nx-icon svg{fill:currentColor;stroke:none}
+@container (max-width:490px){.nx-sb-chips [data-chip=client]{display:none}}
+@container (max-width:370px){.nx-sb-chips [data-chip=backend]{display:none}}
+@media(max-width:680px){#root .nx-app>.nx-status:has(.nx-status-bar){grid-column:1/-1;padding-inline:5px}}
+button.nx-sb-chip {border:none;cursor:pointer}
+.nx-sb-chip:is(:hover,[aria-expanded=true]) {background:#28283d}
+.nx-sb-chip:focus-visible {outline:2px solid #99caff;outline-offset:-2px}
+.nx-foot-menu {
+ position:fixed;z-index:220;box-sizing:border-box;width:min(288px,100vw - 12px);max-height:calc(100dvh - 12px);
+ overflow:auto;overscroll-behavior:contain;padding:5px;outline:none;border:1px solid #ffffff24;border-radius:9px;
+ color:#f2f2f2;background:#212134;box-shadow:0 8px 28px #0006;font:500 13px/1.45 'Mona Sans',sans-serif;overflow-wrap:anywhere;
+}
+.nx-foot-menu[data-slot=notification-tray]{width:min(360px,100vw - 12px)}
+.nx-foot-menu :is(h2,h3,p,small,strong){display:block;margin:6px 8px;font:inherit}
+.nx-foot-menu h2{font-size:15px;font-weight:600}
+.nx-foot-menu h3{font-size:11px;color:#fffa;letter-spacing:.08em;text-transform:uppercase}
+.nx-foot-menu :is(small,p){font-size:12px;color:#fffb}
+.nx-foot-menu button small{margin:2px 0}
+.nx-foot-menu hr{border:0;border-top:1px solid #ffffff18;margin:4px -5px}
+.nx-foot-menu :is(button,label){display:flex;align-items:center;gap:9px;padding:6px 8px;width:100%;box-sizing:border-box;min-height:32px;text-align:left;border:none;border-radius:5px;font:inherit;color:inherit;background:transparent;cursor:pointer}
+.nx-foot-menu button{justify-content:space-between}
+.nx-foot-menu :is(button:enabled,label):hover,.nx-foot-menu [aria-checked=true]{background:#ffffff12}
+.nx-foot-menu button:disabled{opacity:.5;cursor:default}
+.nx-foot-menu :focus-visible{outline:2px solid #99caff;outline-offset:-2px}
+.nx-foot-menu svg{width:15px;height:15px;flex:none}
+.nx-foot-menu article button{float:right;width:auto}
+.nx-foot-menu form input{box-sizing:border-box;width:100%;padding:8px;color:inherit;background:#141429;border:1px solid #ffffff30;border-radius:6px}

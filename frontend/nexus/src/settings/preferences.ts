@@ -1,0 +1,19 @@
+import {useEffect} from 'react';
+import type {Gateway} from '../gateway/types';
+export function useSettingsAppearance(gateway:Gateway){
+  useEffect(()=>{
+    const root=document.documentElement;
+    let generation=0;
+    function refresh(){
+      const id=++generation;
+      gateway.settings?.read('appearance').then(d=>{
+        if(id!==generation)return;
+        if(d.theme==='light'||d.theme==='dark'||d.theme==='system')root.dataset.nexusTheme=d.theme;
+        if(typeof d.font_size==='number'&&d.font_size>=12&&d.font_size<=20)root.style.setProperty('--ns-size',`${d.font_size}px`);
+        root.toggleAttribute('data-nexus-reduce',d.reduced_motion===true);
+      }).catch(()=>{});
+    }
+    refresh();window.addEventListener('nexus-settings-updated',refresh);
+    return()=>{generation++;window.removeEventListener('nexus-settings-updated',refresh)};
+  },[gateway]);
+}

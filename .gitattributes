@@ -11,6 +11,3 @@ jaeger_ai/interfaces/ide/media/vendor/smd.min.js -diff
 
 # Stamp the exact Git commit into source archives so installed wheels report git_commit.
 jaeger_ai/_build_info.py export-subst
-
-# The Windows release scripts use CRLF. Keep their original bytes.
-frontend/web/apps/desktop/scripts/*.ps1 -text whitespace=cr-at-eol

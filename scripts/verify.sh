@@ -16,7 +16,7 @@ RAW_TARGET="${1:-all}"
 TARGET="${RAW_TARGET#--}"
 
 case "$TARGET" in
-  all|backend|evals|full|devtools|workbench-ui)
+  all|backend|evals|full|devtools)
     if [[ ! -d "$REPO_ROOT/dev" ]]; then
       echo "[verify] This check requires dev/. Source archives omit it. Use git clone and follow Development in README.md." >&2
       exit 2
@@ -39,8 +39,7 @@ if missing:
 case "$TARGET" in
   evals|voice)         check_developer_packages pytest ;;
   all|backend)         check_developer_packages pytest pytest-asyncio ;;
-  full|devtools)       check_developer_packages pytest pytest-asyncio playwright ;;
-  workbench-ui)        check_developer_packages playwright ;;
+  full|devtools)       check_developer_packages pytest pytest-asyncio ;;
 esac
 
 run_evals() {
@@ -114,7 +113,8 @@ run_voice_contracts() {
 uses_retired_frontend() {
   local script="$1" referenced
   # The old Playwright swarm builds routes by appending paths to a bare origin.
-  local retired='jaeger_ai/interfaces/(studio|nexus)([^[:alnum:]_]|$)|https?://(127\.0\.0\.1|localhost|\[::1\]):879[89]([^[:digit:]]|$)'
+  # frontend/web (the Hermes-derived workbench) left the 0.0.8 release; Nexus is the only UI.
+  local retired='jaeger_ai/interfaces/(studio|nexus)([^[:alnum:]_]|$)|frontend/web([^[:alnum:]_]|$)|https?://(127\.0\.0\.1|localhost|\[::1\]):879[89]([^[:digit:]]|$)'
   if grep -Eq "$retired" "$script"; then return 0; fi
   # Some versions of hard_prod_test.sh embed the legacy check indirectly.
   for referenced in verify_event_contract.py tab_a11y_audit.mjs ui_ux_torture_swarm.mjs; do
@@ -136,7 +136,7 @@ run_external_devtools() {
       continue
     fi
     if [[ "$selection" == compatible ]] && uses_retired_frontend "$path"; then
-      echo "[verify] Skipping $script targeting retired Studio/Nexus. Used the in-repo event proof. External QA remains unverified."
+      echo "[verify] Skipping $script targeting the retired Studio/Nexus or frontend/web UI. Used the in-repo Nexus build. External QA remains unverified."
       continue
     fi
     echo "[verify] Running external $script"
@@ -154,23 +154,14 @@ run_external_devtools() {
 }
 
 run_devtools() {
-  echo "=== [DEVTOOLS] Current workbench and canonical Gateway event contract ==="
+  # Nexus is the only web UI: the gate is its clean npm ci + test + production build
+  # (scripts/build-webui.py --verify), then the canonical Gateway event contract.
+  echo "=== [DEVTOOLS] Nexus WebUI build (tests included) and canonical Gateway event contract ==="
   "${VENV_PY}" -B "${REPO_ROOT}/scripts/gen_gateway_contracts.py" --check
   (cd "${REPO_ROOT}"; "${VENV_PY}" -B -m pytest -q --no-header -p no:cacheprovider \
     packages/jaeger-gateway/tests/test_canonical_ws.py packages/jaeger-gateway/tests/test_event_audience.py)
-  "${VENV_PY}" -B "${REPO_ROOT}/dev/scripts/check_workbench_events.py"
-  if [[ -n "${JAEGER_VERIFY_UI_CACHE:-}" ]]; then
-    run_installed_workbench
-  else
-    echo "[verify] Installed keyboard and restart checks not run. Set JAEGER_VERIFY_UI_CACHE to the isolated web cache and JAEGER_VERIFY_INSTALL_VENV to the matching runtime."
-  fi
+  "${VENV_PY}" -B "${REPO_ROOT}/scripts/build-webui.py" --verify
   run_external_devtools compatible
-}
-
-run_installed_workbench() {
-  : "${JAEGER_VERIFY_UI_CACHE:?Set JAEGER_VERIFY_UI_CACHE to the isolated installed web cache}"
-  "${VENV_PY}" -B "${REPO_ROOT}/dev/scripts/check_workbench_chat.py" \
-    --root "${REPO_ROOT}" --venv "${JAEGER_VERIFY_INSTALL_VENV:-$VENV_DIR}" --cache "${JAEGER_VERIFY_UI_CACHE}"
 }
 
 case "${TARGET}" in
@@ -182,7 +173,6 @@ case "${TARGET}" in
     ;;
   devtools) run_devtools ;;
   external-devtools) run_external_devtools explicit ;;
-  workbench-ui) run_installed_workbench ;;
   all)
     run_evals
     run_backend
@@ -192,5 +182,5 @@ case "${TARGET}" in
     run_backend
     run_devtools
     ;;
-  *)        echo "Usage: $0 [all|evals|backend|voice|frontend|devtools|external-devtools|workbench-ui|full|--evals|--full]"; exit 2 ;;
+  *)        echo "Usage: $0 [all|evals|backend|voice|frontend|devtools|external-devtools|full|--evals|--full]"; exit 2 ;;
 esac

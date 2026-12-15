@@ -1,0 +1,46 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {RestClient} from './rest.ts';
+test('sidebar requests are scoped to Jaeger and reject unconfirmed actions',async()=>{
+ const requests:string[]=[];
+ const rest=new RestClient({baseUrl:'http://localhost',fetchImpl:async(url,init)=>{
+   requests.push(`${init?.method} ${String(url).replace('http://localhost','')} ${init?.body||''}`.trim());throw Error('offline');
+ }});
+ await assert.rejects(rest.navigation.status());
+ await assert.rejects(rest.navigation.agents());
+ await assert.rejects(rest.navigation.createAgent('Test'));
+ await assert.rejects(rest.navigation.createGroup('Test',['a','b']));
+ await assert.rejects(rest.navigation.chat('a'));
+ await assert.rejects(rest.workspace.list('/project',true));
+ assert.deepEqual(requests,['GET /v1/navigation/status','GET /v1/agents','POST /v1/agent-profiles {"name":"Test"}',
+ 'POST /v1/sessions/groups {"title":"Test","agent_ids":["a","b"]}','POST /v1/sessions/with-agent {"agent_id":"a"}',
+ 'GET /v1/workspace/fs/list?path=%2Fproject&show_ignored=true']);
+});
+
+test('New agent only creates profiles and never retries against Office',async()=>{
+ const requests:string[]=[];
+ const redirects: Array<RequestRedirect | undefined>=[];
+ const confirmed={ok:true,agent:{agent_id:'profile-1',name:'Test'}};
+ let reply=Response.json({ok:true,role:{role_id:'office',name:'Test'}});
+ const rest=new RestClient({baseUrl:'http://localhost',fetchImpl:async(url,init)=>{
+   requests.push(`${init?.method} ${url} ${init?.body}`);
+   redirects.push(init?.redirect);
+   return reply;
+ }});
+ const create=()=>rest.navigation.createAgent('Test');
+ await assert.rejects(create());
+ for(const status of [404,405,501]){
+   reply=Response.json({}, {status});
+   await assert.rejects(create());
+ }
+ for(const body of [{agent:confirmed.agent},{...confirmed,supported:false},{...confirmed,unsupported:true},
+   {...confirmed,error:'unsupported'},{...confirmed,role:{}},{ok:true,agent:{agent_id:' ',name:'Test'}},
+   {ok:true,agent:{agent_id:'profile-1',name:'Other'}}]){
+   reply=Response.json(body);
+   await assert.rejects(create());
+ }
+ reply=Response.json(confirmed,{status:201});
+ assert.deepEqual(await create(),{id:'profile-1',name:'Test'});
+ assert.ok(redirects.every(mode=>mode==='error'));
+ assert.deepEqual(requests,Array(12).fill('POST http://localhost/v1/agent-profiles {"name":"Test"}'));
+});

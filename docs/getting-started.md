@@ -30,7 +30,7 @@ Every fresh Core install starts with a **neutral owner profile**, isolated data 
 ### Prerequisites
 - macOS (Apple Silicon recommended for MLX voice & 32 GB unified memory) or Linux
 - Python **3.11 or 3.12**
-- Node.js **20+** (for building the React 19 Studio WebUI)
+- Node.js **22+** with npm (for building the Nexus web UI)
 - Optional local models: [Ollama](https://ollama.com)
 
 ### 1. Install (One Command)
@@ -42,7 +42,7 @@ cd JaegerAI
 ```
 
 Available profiles:
-- `core` — Core cognitive loop, memory, tools, MCP, avatar, Gateway & WebUI
+- `core` — Core cognitive loop, memory, tools, MCP, avatar, Gateway (no web UI)
 - `business` — Core + 8-role autonomous business team, YouTube Studio & Channels
 - `companion` — Core + Kokoro MLX TTS, Whisper STT, realtime voice, vision & headless Minecraft
 - `droid` — Companion + Host Droid Mode (gimbal camera/mic/speakers) & JP01 hardware
@@ -57,7 +57,7 @@ Available profiles:
 ### 3. Start & Use JaegerAI
 
 ```bash
-# Terminal 1: Start the standalone Gateway (:33418) + Studio WebUI (:8790)
+# Terminal 1: Start the standalone Gateway (:33418) and the Nexus web UI
 ./jaeger start
 
 # Terminal 2: Chat directly in your terminal (streaming TUI)

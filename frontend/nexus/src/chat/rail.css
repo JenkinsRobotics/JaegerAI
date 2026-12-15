@@ -1,0 +1,430 @@
+/* The chats column (Builder D), copied from Hermes's measured at a 1440 px window:
+   wordmark Oswald 32/36 with 30/28/12 insets, 30 px icon buttons on a 5 % fill, a 300 px New chat
+   row 40 px tall at radius 3, an "Agents" caption with a count pill, one machine card (radius 12,
+   2 % fill) and one agent card (radius 9, 12/8/12/6 padding) with 40 px chat rows.
+   This file loads before chat.css and the layout rounds (it is imported from ConversationRail.tsx),
+   so every rule below is scoped under .nx-chat .nx-rail and the few legacy rail rules it must beat. */
+
+.nx-chat .nx-rail {
+  /* Hermes's palette for this column. */
+  --nx-rail-ink: #f2f2f2;
+  --nx-rail-ink-60: rgba(242, 242, 242, 0.6);
+  --nx-rail-ink-45: rgba(242, 242, 242, 0.45);
+  --nx-rail-fill-2: rgba(242, 242, 242, 0.02);
+  --nx-rail-fill-4: rgba(242, 242, 242, 0.04);
+  --nx-rail-fill-5: rgba(242, 242, 242, 0.05);
+  --nx-rail-fill-10: rgba(242, 242, 242, 0.1);
+  --nx-rail-rule: rgba(242, 242, 242, 0.08);
+  --nx-rail-card: #06061f;
+  --nx-rail-brand: #8585ff;
+  --nx-rail-brand-fill: rgba(0, 0, 242, 0.25);
+  --nx-rail-online: rgba(0, 242, 121, 0.6);
+  --nx-rail-font-display: "Oswald", "Mona Sans", ui-sans-serif, sans-serif;
+  --nx-rail-font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, Menlo, monospace;
+  --nx-rail-radius: 3px;
+  --nx-rail-gutter: 20px; /* Hermes: a 300 px row inside a 340 px column */
+
+  flex: 0 0 340px !important; /* Hermes --sessions-pane-width: 21.25rem */
+  width: 340px !important;
+  min-width: 0;
+  padding: 0 !important;
+  border-right: 1px solid rgba(242, 242, 242, 0.06);
+  background: var(--aether-color-bg-rail, #0a0a18);
+  color: var(--nx-rail-ink);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+/* ---------- heading row ---------- */
+
+.nx-chat .nx-rail .nx-rail-head {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 30px 28px 12px 30px;
+  margin: 0;
+}
+
+.nx-chat .nx-rail .nx-rail-wordmark {
+  margin: 0;
+  overflow: hidden;
+  color: var(--nx-rail-ink);
+  font-family: var(--nx-rail-font-display);
+  font-size: 32px;
+  font-weight: 400;
+  letter-spacing: -1px;
+  line-height: 36px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nx-chat .nx-rail .nx-rail-head-actions { display: flex; flex: none; align-items: center; gap: 4px; position: relative; }
+
+.nx-chat .nx-rail .nx-rail-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--nx-rail-radius);
+  background: var(--nx-rail-fill-5);
+  color: var(--nx-rail-ink-60);
+  cursor: pointer;
+}
+.nx-chat .nx-rail .nx-rail-icon-button:hover { background: var(--nx-rail-fill-10); color: var(--nx-rail-ink); }
+.nx-chat .nx-rail .nx-rail-icon-button[aria-pressed='true'], .nx-chat .nx-rail .nx-rail-icon-button[aria-expanded='true'] { background: var(--nx-rail-fill-10); color: var(--nx-rail-ink); }
+
+/* The filter menu: four choices under the filter button. */
+.nx-chat .nx-rail .nx-rail-menu {
+  position: absolute;
+  top: 34px;
+  right: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  min-width: 132px;
+  padding: 4px;
+  border: 1px solid var(--nx-rail-rule);
+  border-radius: 8px;
+  background: #0b0b1e;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+.nx-chat .nx-rail .nx-rail-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: var(--nx-rail-radius);
+  background: transparent;
+  color: var(--nx-rail-ink);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+.nx-chat .nx-rail .nx-rail-menu-item:hover { background: var(--nx-rail-fill-5); }
+
+/* Search field, in the place of New chat while it is out (Hermes hides the row; we keep both visible). */
+.nx-chat .nx-rail .nx-rail-search {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  margin: 0 var(--nx-rail-gutter);
+  padding: 0 12px;
+  border: 1px solid var(--nx-rail-rule);
+  border-radius: var(--nx-rail-radius);
+  background: var(--nx-rail-fill-2);
+  color: var(--nx-rail-ink-45);
+}
+.nx-chat .nx-rail .nx-rail-search:focus-within { background: var(--nx-rail-fill-5); color: var(--nx-rail-ink-60); }
+.nx-chat .nx-rail .nx-rail-search input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--nx-rail-ink);
+  background: transparent;
+  border: 0;
+  outline: none;
+  padding: 0;
+}
+.nx-chat .nx-rail .nx-rail-search input::placeholder { color: var(--nx-rail-ink-45); }
+.nx-chat .nx-rail .nx-rail-search .nx-rail-icon-button { width: 22px; height: 22px; background: transparent; }
+.nx-chat .nx-rail .nx-rail-search .nx-rail-icon-button:hover { background: var(--nx-rail-fill-10); }
+
+/* ---------- the list under the heading ---------- */
+
+.nx-chat .nx-rail .nx-rail-list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 var(--nx-rail-gutter) 20px;
+}
+
+/* New chat row: 40 px, radius 3, 5 % fill, 16 px glyph, 14 px/500 label, keycaps, then the agent tag. */
+.nx-chat .nx-rail .nx-rail-new {
+  display: flex;
+  flex: none;
+  align-items: stretch;
+  width: 100%;
+  height: 40px;
+  min-height: 40px;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  border-radius: var(--nx-rail-radius);
+  background: var(--nx-rail-fill-5);
+  color: var(--nx-rail-ink);
+  font-size: 14px;
+  font-weight: 500;
+}
+.nx-chat .nx-rail .nx-rail-new-main {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.nx-chat .nx-rail .nx-rail-new-main:hover:not(:disabled) { background: var(--nx-rail-fill-5); }
+.nx-chat .nx-rail .nx-rail-new-main:active { background: var(--nx-rail-fill-10); }
+.nx-chat .nx-rail .nx-rail-new-icon { flex: none; width: 16px; height: 16px; }
+.nx-chat .nx-rail .nx-rail-new-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nx-chat .nx-rail .nx-rail-keys { display: inline-flex; flex: none; gap: 4px; }
+.nx-chat .nx-rail .nx-rail-keys kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 4px;
+  border: 1px solid var(--nx-rail-rule);
+  border-radius: var(--nx-rail-radius);
+  background: var(--nx-rail-fill-5);
+  color: rgba(242, 242, 242, 0.64);
+  font: 12px var(--nx-rail-font-mono);
+}
+.nx-chat .nx-rail .nx-rail-new-agent {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px 6px 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.nx-chat .nx-rail .nx-rail-new-agent:hover { background: var(--nx-rail-fill-10); }
+.nx-chat .nx-rail .nx-rail-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 15px;
+  padding: 0 5px;
+  border-radius: var(--nx-rail-radius);
+  background: var(--nx-rail-fill-10);
+  color: var(--nx-rail-ink-60);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.nx-chat .nx-rail .nx-rail-chevron { flex: none; color: var(--nx-rail-ink-60); }
+.nx-chat .nx-rail .nx-rail-chevron[data-folded], .nx-chat .nx-rail [aria-expanded='false'] .nx-rail-chevron { transform: rotate(-90deg); }
+
+/* ---------- the Agents section ---------- */
+
+.nx-chat .nx-rail .nx-rail-section { display: flex; flex-direction: column; min-height: 0; }
+.nx-chat .nx-rail .nx-rail-section-header { display: flex; flex: none; align-items: center; gap: 4px; padding: 10px 4px 8px 12px; }
+.nx-chat .nx-rail .nx-rail-section-title {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 20px;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--nx-rail-radius);
+  background: transparent;
+  color: var(--nx-rail-ink-60);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.nx-chat .nx-rail .nx-rail-section-title:hover { color: rgba(242, 242, 242, 0.72); }
+.nx-chat .nx-rail .nx-rail-section-label { min-width: 0; overflow: hidden; font-size: 14px; font-weight: 500; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
+.nx-chat .nx-rail .nx-rail-count {
+  min-width: 23px;
+  margin-left: auto;
+  padding: 3px 8px;
+  border-radius: 10px;
+  background: var(--nx-rail-brand-fill);
+  color: var(--nx-rail-brand);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: center;
+}
+.nx-chat .nx-rail .nx-rail-section-body { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+
+/* The machine card: radius 12, 2 % fill, its heading 40 px tall with a 6 px dot, the status at the right. */
+.nx-chat .nx-rail .nx-rail-machine {
+  display: flex;
+  flex-direction: column;
+  margin: 0 -5px;
+  padding: 0 5px;
+  border-radius: 12px;
+  background: var(--nx-rail-fill-2);
+}
+.nx-chat .nx-rail .nx-rail-machine-head {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  margin: 0 -5px;
+  padding: 0 5px;
+  border-radius: 12px 12px 0 0;
+}
+.nx-chat .nx-rail .nx-rail-machine-head:hover { background: var(--nx-rail-fill-4); }
+.nx-chat .nx-rail .nx-rail-machine-row {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px 0 12px;
+  color: var(--nx-rail-ink);
+}
+.nx-chat .nx-rail [data-tone='offline'] .nx-rail-machine-row { color: var(--nx-rail-ink-45); }
+.nx-chat .nx-rail .nx-rail-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--nx-rail-online); }
+.nx-chat .nx-rail [data-tone='offline'] .nx-rail-dot { background: var(--nx-rail-ink-45); }
+.nx-chat .nx-rail .nx-rail-machine-name { min-width: 0; overflow: hidden; font-size: 14px; font-weight: 500; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
+.nx-chat .nx-rail .nx-rail-machine-status {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  width: 88px;
+  height: 28px;
+  margin: 0;
+  color: var(--nx-rail-online);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  line-height: 1.5;
+}
+.nx-chat .nx-rail .nx-rail-machine-status[data-machine='Offline'] { color: var(--nx-rail-ink-45); }
+.nx-chat .nx-rail .nx-rail-status-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.nx-chat .nx-rail .nx-rail-agents { display: flex; flex-direction: column; padding: 5px 4px; }
+
+/* The agent card: radius 9, 12/8/12/6 padding, a 32 px round orb, the name over its chat count. */
+.nx-chat .nx-rail .nx-rail-agent { display: flex; flex-direction: column; min-width: 0; }
+.nx-chat .nx-rail .nx-rail-agent-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 12px 8px 12px 6px;
+  border-radius: 9px;
+  background: var(--nx-rail-card);
+  outline: 1px solid var(--nx-rail-rule);
+  outline-offset: -1px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+}
+.nx-chat .nx-rail .nx-rail-agent-head:hover { background: #0a0a24; }
+.nx-chat .nx-rail .nx-rail-orb {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #8585ff, #2323f0);
+  color: #f2f2f2;
+}
+.nx-chat .nx-rail .nx-rail-agent-text { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; line-height: 1.2; }
+.nx-chat .nx-rail .nx-rail-agent-name { overflow: hidden; font-size: 14px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.nx-chat .nx-rail .nx-rail-agent-sub { overflow: hidden; color: var(--nx-rail-ink-45); font-family: var(--nx-rail-font-mono); font-size: 12px; letter-spacing: 0.01em; text-overflow: ellipsis; white-space: nowrap; }
+.nx-chat .nx-rail .nx-rail-agent-caret { width: 24px; height: 24px; margin-left: 4px; background: transparent; color: rgba(242, 242, 242, 0.64); }
+.nx-chat .nx-rail .nx-rail-agent-caret:hover { background: var(--nx-rail-fill-10); }
+
+.nx-chat .nx-rail .nx-rail-agent-sessions { display: flex; flex-direction: column; gap: 0; padding: 6px 0 0; }
+
+/* ---------- chat rows: 40 px, 12 px inset, title 14/500 (600 when open), the age at the right ---------- */
+
+.nx-chat .nx-rail .nx-chat-rail-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  height: 40px;
+  border-radius: 8px;
+  color: var(--nx-rail-ink);
+}
+.nx-chat .nx-rail .nx-chat-rail-item-editing { height: auto; min-height: 40px; padding: 4px 6px; gap: 4px; }
+.nx-chat .nx-rail .nx-rail-row:not(.nx-chat-rail-item-editing) { background: transparent; }
+.nx-chat .nx-rail .nx-rail-row:not(.nx-chat-rail-item-active):hover { background: var(--nx-rail-fill-4); }
+.nx-chat .nx-rail .nx-rail-row.nx-chat-rail-item-active { background: var(--nx-rail-fill-5); }
+.nx-chat .nx-rail .nx-rail-row.nx-chat-rail-item-active .nx-chat-rail-title { color: var(--nx-rail-ink); font-weight: 600; }
+
+.nx-chat .nx-rail .nx-chat-rail-select {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 100%;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  background: transparent;
+}
+.nx-chat .nx-rail .nx-chat-rail-title { flex: 1; min-width: 0; overflow: hidden; font-size: 14px; font-weight: 500; line-height: 20px; color: var(--nx-rail-ink); text-overflow: ellipsis; white-space: nowrap; }
+.nx-chat .nx-rail .nx-chat-rail-time { flex: none; color: var(--nx-rail-ink-45); font-family: var(--nx-rail-font-mono); font-size: 12px; font-variant-numeric: tabular-nums; letter-spacing: 0.01em; line-height: 16px; white-space: nowrap; }
+
+.nx-chat .nx-rail .nx-chat-rail-actions,
+.nx-chat .nx-rail .nx-chat-rail-confirm {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: none;
+  align-items: center;
+  gap: 2px;
+  padding: 0 4px;
+  border-radius: var(--nx-rail-radius);
+  background: var(--nx-rail-fill-10);
+}
+.nx-chat .nx-rail .nx-chat-rail-item:hover .nx-chat-rail-actions, .nx-chat .nx-rail .nx-chat-rail-item:focus-within .nx-chat-rail-actions,
+.nx-chat .nx-rail .nx-chat-rail-item:hover .nx-chat-rail-confirm, .nx-chat .nx-rail .nx-chat-rail-item:focus-within .nx-chat-rail-confirm { display: inline-flex; }
+.nx-chat .nx-rail .nx-chat-rail-item:hover .nx-chat-rail-time { visibility: hidden; }
+
+.nx-chat .nx-rail .nx-chat-rail-empty { color: var(--nx-rail-ink-45); font-size: 12px; line-height: 20px; padding: 10px 12px; }
+
+.nx-chat .nx-rail .nx-rail-clear {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  align-self: flex-start;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--nx-rail-radius);
+  background: transparent;
+  color: var(--nx-rail-ink-60);
+  font: 12px var(--nx-rail-font-mono);
+  cursor: pointer;
+}
+.nx-chat .nx-rail .nx-rail-clear:hover { background: var(--nx-rail-fill-5); color: var(--nx-rail-ink); }
+
+/* Narrow windows: Hermes folds the column away. The layout rounds already hide it under 1100 px. */
+@media (max-width: 1100px) {
+  .nx-chat .nx-rail { display: none; }
+}

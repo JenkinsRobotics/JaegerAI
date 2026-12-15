@@ -1,0 +1,286 @@
+// Nexus chat state: a pure reducer from gateway events (and a few local actions) to the chat's state.
+// One transcript of rows (history messages, finished replies, failed rows), plus the single reply being streamed.
+// Answer text and reasoning text grow separately, by deltas. Nothing here touches the gateway; the controller feeds it.
+import type { GatewayEvent, HistoryMessage, ModelInfo, RoutingInfo, SessionSummary } from '../gateway/index.ts';
+
+export type ConnectionState = 'unknown' | 'connecting' | 'open' | 'closed';
+export type ToolStatus = 'running' | 'complete' | 'error';
+export type ToolCall = { callId: string; tool: string; status: ToolStatus; args?: unknown; output?: string; error?: string };
+
+/** The reply being streamed. Answer and reasoning are appended separately; tool calls pair up by callId. */
+export type ReplyDraft = { requestId: string; kind: string; prompt?: string; answer: string; reasoning: string; tools: ToolCall[] };
+
+/** A question from the agent awaiting the person's answer: an approval or a clarification. */
+export type OpenRequest = { requestId: string; kind: string; prompt?: string };
+
+/** A message as history returned it, or as the person just typed it. */
+export type MessageRow = { kind: 'message'; id: string; role: 'user' | 'assistant'; content: string; createdAt: number; error?: string; thinking?: string; images?: string[] };
+export type ReplyStatus = 'complete' | 'stopped' | 'failed';
+/** A finished (or failed) assistant reply. A failed one is retryable when it has a prompt. */
+export type ReplyRow = { kind: 'reply'; id: string; requestId: string; answer: string; reasoning: string; tools: ToolCall[]; status: ReplyStatus; error?: string; prompt?: string };
+/** A request that never reached the gateway. Retryable through its prompt. */
+export type FailedRow = { kind: 'failed'; id: string; message: string; prompt?: string };
+export type ChatRow = MessageRow | ReplyRow | FailedRow;
+
+export type HealthInfo = { ok: boolean; version: string; model: string };
+
+export type ChatState = {
+  sessionId: string | null;
+  connection: ConnectionState;
+  health: HealthInfo | null; // the last successful health() result
+  healthFailed: boolean; // the last health() call failed or reported not ok
+  rows: ChatRow[];
+  pending: ReplyDraft | null; // the in-progress reply; null when nothing is streaming
+  openRequest: OpenRequest | null; // an approval or clarification awaiting an answer; null otherwise
+  turnState: string | null; // the last turn.state text, e.g. "thinking"
+  sessions: SessionSummary[];
+  sessionsLoaded: boolean;
+  models: ModelInfo[];
+  routing: RoutingInfo | null;
+};
+
+/** Gateway events may carry the session they belong to; the controller adds it when the client does not. */
+export type ChatEvent = GatewayEvent & { sessionId?: string };
+export type ChatAction =
+  | ChatEvent
+  | { type: 'sent'; sessionId?: string; id: string; text: string; images?: string[] }
+  | { type: 'send.failed'; sessionId?: string; id: string; message: string }
+  | { type: 'resend.failed'; sessionId?: string; message: string; prompt: string }
+  | { type: 'stopped'; sessionId?: string }
+  | { type: 'request.answered'; requestId: string }
+  | { type: 'sessions.loaded'; sessions: SessionSummary[] }
+  | { type: 'session.added'; session: SessionSummary }
+  | { type: 'session.selected'; sessionId: string }
+  | { type: 'session.patch'; sessionId: string; patch: Partial<SessionSummary> }
+  | { type: 'session.removed'; sessionId: string }
+  | { type: 'health.checked'; health: HealthInfo | null }
+  | { type: 'models.loaded'; models: ModelInfo[] }
+  | { type: 'routing.set'; routing: RoutingInfo };
+
+export function emptyState(): ChatState {
+  return {
+    sessionId: null, connection: 'unknown', health: null, healthFailed: false, rows: [], pending: null, openRequest: null, turnState: null,
+    sessions: [], sessionsLoaded: false, models: [], routing: null,
+  };
+}
+
+const SCOPED = new Set<ChatAction['type']>([
+  'connection', 'history', 'message.delta', 'tool.start', 'tool.complete', 'request.open', 'message.complete', 'turn.state', 'error',
+  'sent', 'send.failed', 'resend.failed', 'stopped',
+]);
+
+function toMessageRow(m: HistoryMessage): MessageRow {
+  return { kind: 'message', id: m.id, role: m.role, content: m.content, createdAt: m.createdAt, error: m.error, thinking: m.thinking };
+}
+
+function finishDraft(draft: ReplyDraft, status: ReplyStatus, error?: string): ReplyRow {
+  return { kind: 'reply', id: `reply:${draft.requestId}`, requestId: draft.requestId, answer: draft.answer, reasoning: draft.reasoning, tools: draft.tools, status, error, prompt: draft.prompt };
+}
+
+function lastUserText(state: ChatState): string | undefined {
+  for (let i = state.rows.length - 1; i >= 0; i--) {
+    const row = state.rows[i];
+    if (row.kind === 'message' && row.role === 'user') return row.content;
+  }
+  return undefined;
+}
+
+/**
+ * Apply a patch to the draft for `requestId`. Tool events carry no requestId, so they join the open draft if there is one;
+ * a draft opened by a tool before any request.open is keyed '' and re-keyed when the request's id arrives.
+ */
+function setDraft(state: ChatState, requestId: string | undefined, patch: Partial<ReplyDraft>): ChatState {
+  const current = state.pending;
+  let d: ReplyDraft;
+  let rows = state.rows;
+  if (current && (requestId === undefined || current.requestId === requestId || current.requestId === '')) {
+    d = requestId !== undefined ? { ...current, requestId } : current;
+  } else {
+    if (current) rows = replaceReply(state.rows, finishDraft(current, 'complete'));
+    d = { requestId: requestId ?? '', kind: 'chat', answer: '', reasoning: '', tools: [], prompt: lastUserText(state) };
+  }
+  return { ...state, rows, pending: { ...d, ...patch } };
+}
+
+/** Move a streamed draft into the transcript as a finished reply. */
+function finishPending(state: ChatState, status: ReplyStatus = 'complete', error?: string): ChatState {
+  if (!state.pending) return state;
+  const row = finishDraft(state.pending, status, error);
+  return { ...state, rows: replaceReply(state.rows, row), pending: null };
+}
+
+/** A reply row keyed by requestId replaces the earlier row for that request; otherwise it is appended. */
+function replaceReply(rows: ChatRow[], row: ReplyRow): ChatRow[] {
+  const index = rows.findIndex((r) => r.kind === 'reply' && r.requestId === row.requestId);
+  if (index < 0) return [...rows, row];
+  return rows.map((r, i) => (i === index ? row : r));
+}
+
+/** A prompt to resend for a failed row, or undefined when the row cannot be retried. */
+export function retryPrompt(state: ChatState, rowId: string): string | undefined {
+  const row = state.rows.find((r) => r.id === rowId);
+  if (!row || row.kind === 'message') return undefined;
+  if (row.kind === 'failed') return row.prompt ?? lastUserTextBefore(state, rowId);
+  if (row.status !== 'failed') return undefined;
+  return row.prompt ?? lastUserTextBefore(state, rowId);
+}
+
+function lastUserTextBefore(state: ChatState, rowId: string): string | undefined {
+  const end = state.rows.findIndex((r) => r.id === rowId);
+  for (let i = (end < 0 ? state.rows.length : end) - 1; i >= 0; i--) {
+    const r = state.rows[i];
+    if (r.kind === 'message' && r.role === 'user') return r.content;
+  }
+  return undefined;
+}
+
+export function isStreaming(state: ChatState): boolean {
+  return state.pending !== null;
+}
+
+/** The gateway's `request.open` kinds that are questions for the person (approval, clarify); any other kind opens a reply. */
+export function isQuestion(kind: string): boolean {
+  const k = kind.trim().toLowerCase();
+  return k === 'approval' || k === 'approve' || k === 'clarify' || k === 'question';
+}
+
+/** True while the gateway is unreachable: the socket is not open or the health check failed. */
+export function isOffline(state: ChatState): boolean {
+  return state.connection !== 'open' || state.healthFailed;
+}
+
+export function reduce(state: ChatState, action: ChatAction): ChatState {
+  if (SCOPED.has(action.type)) {
+    const scoped = action as ChatEvent | { sessionId?: string };
+    if (scoped.sessionId !== undefined && scoped.sessionId !== state.sessionId) return state; // another session's event: dropped
+  }
+
+  switch (action.type) {
+    case 'connection':
+      return { ...state, connection: action.state };
+
+    case 'history':
+      return { ...state, rows: [...action.messages].sort((a, b) => a.createdAt - b.createdAt).map(toMessageRow), pending: null, openRequest: null, turnState: null };
+
+    case 'message.delta': {
+      if (!action.delta) return state;
+      const d = state.pending && (state.pending.requestId === action.requestId || state.pending.requestId === '') ? state.pending : null;
+      const key = action.channel === 'reasoning' ? 'reasoning' : 'answer';
+      return setDraft(state, action.requestId, { [key]: (d ? d[key] : '') + action.delta });
+    }
+
+    case 'tool.start': {
+      const call: ToolCall = { callId: action.callId, tool: action.tool, status: 'running', args: action.args };
+      const d = state.pending;
+      const tools = d && d.tools.some((t) => t.callId === action.callId) ? d.tools.map((t) => (t.callId === action.callId ? call : t)) : [...(d?.tools ?? []), call];
+      return setDraft(state, undefined, { tools });
+    }
+
+    case 'tool.complete': {
+      const call: ToolCall = { callId: action.callId, tool: action.tool, status: action.error ? 'error' : 'complete', output: action.output, error: action.error };
+      const d = state.pending;
+      const found = d?.tools.some((t) => t.callId === action.callId) ?? false;
+      // A complete pairs up with its start: the card keeps its position and arguments and gains the result.
+      const tools = found ? d!.tools.map((t) => (t.callId === action.callId ? { ...t, status: call.status, output: call.output, error: call.error } : t)) : [...(d?.tools ?? []), call];
+      return setDraft(state, undefined, { tools });
+    }
+
+    case 'request.open': {
+      if (isQuestion(action.kind)) return { ...state, openRequest: { requestId: action.requestId, kind: action.kind, prompt: action.prompt } };
+      // A new request starts a fresh reply: the previous in-progress reply is closed off, not carried over.
+      const same = state.pending && (state.pending.requestId === action.requestId || (state.pending.requestId === '' && !state.pending.answer && !state.pending.reasoning));
+      const settled = same ? state : finishPending(state);
+      return {
+        ...settled,
+        pending: { ...(same ? state.pending! : {}), requestId: action.requestId, kind: action.kind, prompt: action.prompt ?? (same ? state.pending!.prompt : undefined) ?? lastUserText(settled), answer: '', reasoning: '', tools: same ? state.pending!.tools : [] },
+      };
+    }
+
+    case 'request.answered':
+      return state.openRequest && state.openRequest.requestId === action.requestId ? { ...state, openRequest: null } : state;
+
+    case 'message.complete': {
+      const d = state.pending;
+      if (d && d.requestId === action.requestId) {
+        const row = finishDraft(d, 'complete');
+        if (action.content && action.content !== row.answer) row.answer = action.content;
+        return { ...state, rows: replaceReply(state.rows, row), pending: null, turnState: null };
+      }
+      // No draft for this request: the final content still lands, as a reply row of its own.
+      const row: ReplyRow = { kind: 'reply', id: `reply:${action.requestId}`, requestId: action.requestId, answer: action.content, reasoning: '', tools: [], status: 'complete', prompt: lastUserText(state) };
+      return { ...state, rows: replaceReply(state.rows, row), turnState: null };
+    }
+
+    case 'turn.state':
+      return { ...state, turnState: action.state || null };
+
+    case 'error': {
+      const d = state.pending;
+      if (d && (action.requestId === undefined || action.requestId === d.requestId)) {
+        const row = finishDraft(d, 'failed', action.message);
+        return { ...state, rows: replaceReply(state.rows, row), pending: null };
+      }
+      if (action.requestId !== undefined) {
+        // An error for a reply already in the transcript marks that row failed.
+        const rows = state.rows.map((r): ChatRow => (r.kind === 'reply' && r.requestId === action.requestId ? { ...r, status: 'failed', error: action.message } : r));
+        if (rows.some((r, i) => r !== state.rows[i])) return { ...state, rows };
+        // Otherwise the request that failed is the message just sent: that row becomes retryable.
+        for (let i = state.rows.length - 1; i >= 0; i--) {
+          const r = state.rows[i];
+          if (r.kind === 'message' && r.role === 'user') {
+            const marked = [...state.rows];
+            marked[i] = { kind: 'failed', id: r.id, message: action.message, prompt: r.content };
+            return { ...state, rows: marked };
+          }
+        }
+      }
+      const failed: FailedRow = { kind: 'failed', id: `error:${action.requestId ?? Date.now()}:${action.message}`, message: action.message };
+      return { ...state, rows: [...state.rows, failed] };
+    }
+
+    case 'sent': {
+      const row: MessageRow = { kind: 'message', id: action.id, role: 'user', content: action.text, createdAt: Date.now(), ...(action.images?.length ? { images: action.images } : {}) };
+      return { ...state, rows: [...state.rows, row] };
+    }
+
+    case 'send.failed': {
+      const rows = state.rows.map((r): ChatRow => (r.id === action.id && r.kind === 'message' ? { kind: 'failed', id: r.id, message: action.message, prompt: r.content } : r));
+      return { ...state, rows };
+    }
+
+    case 'resend.failed':
+      return { ...state, rows: [...state.rows, { kind: 'failed', id: `resend:${Date.now()}`, message: action.message, prompt: action.prompt }] };
+
+    case 'stopped':
+      return finishPending(state, 'stopped');
+
+    case 'sessions.loaded':
+      return { ...state, sessions: action.sessions, sessionsLoaded: true };
+
+    case 'session.added':
+      return state.sessions.some((s) => s.sessionId === action.session.sessionId) ? state : { ...state, sessions: [action.session, ...state.sessions] };
+
+    case 'session.selected':
+      return { ...state, sessionId: action.sessionId, rows: [], pending: null, openRequest: null, turnState: null };
+
+    case 'session.patch':
+      return { ...state, sessions: state.sessions.map((s) => (s.sessionId === action.sessionId ? { ...s, ...action.patch } : s)) };
+
+    case 'session.removed':
+      return { ...state, sessions: state.sessions.filter((s) => s.sessionId !== action.sessionId) };
+
+    case 'health.checked':
+      return { ...state, health: action.health && action.health.ok ? action.health : null, healthFailed: action.health === null || !action.health.ok };
+
+    case 'models.loaded':
+      return { ...state, models: action.models };
+
+    case 'routing.set':
+      return { ...state, routing: action.routing };
+
+    default:
+      return state;
+  }
+}
+
+export type { ChatState as State };
