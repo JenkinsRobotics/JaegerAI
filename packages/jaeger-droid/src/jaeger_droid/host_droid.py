@@ -718,7 +718,7 @@ class HostDroidEmbodiment:
             raise RuntimeError("ffmpeg is unavailable")
         proc = await asyncio.create_subprocess_exec(
             ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "avfoundation",
-            "-framerate", "30", "-video_size", "1280x720", "-i", f"{self._camera_input}:none",
+            "-framerate", "30", "-video_size", "1280x720", "-pix_fmt", "yuyv422", "-i", f"{self._camera_input}:none",
             "-vf", "fps=12,scale=640:-2", "-c:v", "mjpeg", "-f", "image2pipe", "pipe:1",
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
         )

@@ -99,6 +99,7 @@ def init_embodiment_and_vision(rt: Any, *, portable_core: bool) -> None:
     rt.people = PeopleRegistry(rt.state_dir)
     rt.room_landmarks = PanTiltLandmarkMap(rt.state_dir / "spatial_landmarks.json")
     rt.droid = HostDroidEmbodiment(
+        camera_input=(os.environ.get("JAEGER_CAMERA_INPUT") or None),
         vision_buffer=rt.vision,
         world_model=rt.world,
         probe_on_init=False,
@@ -138,11 +139,41 @@ def init_embodiment_and_vision(rt: Any, *, portable_core: bool) -> None:
 
     rt.power_manager.register_shedding_hook("gateway_load_shed", _on_power_tier_change)
     rt.expression_sync = ExpressionSynchronizer(supervisor=rt.safety_supervisor, device_id="bust_primary")
-    rt.headless_voice = HeadlessVoiceService(
-        duplex=SimulatedAudioDuplex(),
-        estop_check=lambda: bool(rt.estop_latch.engaged),
-        cancel_turn_fn=lambda _sid: rt.expression_sync.on_barge_in(reason="barge_in"),
-    )
+
+    def _voice_turn_runner(session_id: str, text: str) -> str:
+        coord = getattr(rt, "coordinator", None)
+        if coord is None:
+            return ""
+        _rid, fut = coord.submit(session_id, text, voice_mode=True)
+        res = fut.result(timeout=90.0)
+        if isinstance(res, dict):
+            return str(res.get("reply") or res.get("text") or res.get("content") or "").strip()
+        return str(res or "").strip()
+
+    estop_check = lambda: bool(rt.estop_latch.engaged)
+    cancel_turn_fn = lambda _sid: rt.expression_sync.on_barge_in(reason="barge_in")
+    rt.headless_voice = None
+    if (os.environ.get("JAEGER_VOICE_REAL_DUPLEX", "") or "").strip().lower() in ("1", "true", "yes", "on"):
+        try:
+            from jaeger_gateway.droid_voice import transcribe_clip as _room_transcribe
+            from jaeger_gateway.real_duplex_adapter import RealDuplexAdapter, room_service
+
+            rt.headless_voice = room_service(
+                RealDuplexAdapter(),
+                transcribe=_room_transcribe,
+                runner=_voice_turn_runner,
+                estop=estop_check,
+                cancel_turn_fn=cancel_turn_fn,
+            )
+        except Exception as exc:  # noqa: BLE001 - fall back to simulated capture rather than fail the boot
+            print(f"[jaeger-voice] real duplex unavailable, simulated capture kept: {exc}")
+    if rt.headless_voice is None:
+        rt.headless_voice = HeadlessVoiceService(
+            duplex=SimulatedAudioDuplex(),
+            turn_runner=_voice_turn_runner,
+            estop_check=estop_check,
+            cancel_turn_fn=cancel_turn_fn,
+        )
     from jaeger_cognition import SpatialWorldStore
     rt.spatial_world = SpatialWorldStore(rt.state_dir / "droid" / "spatial_world.sqlite3")
     owner_id = (rt.identity.get().owner_name or "local_owner").strip().lower().replace(" ", "_")
