@@ -9,6 +9,7 @@ Built on the running 0.0.8. See docs/VERSIONING.md for the full 0.0.9 scope; the
 
 - **Modes (C1).** Execution modes are exactly Chat, Agent and Plan. Agent replaces Build and keeps the full authorized toolset; Chat is conversation only and refuses every tool call; Plan stays read-only. The old value "build" is still accepted and maps to Agent. Slash commands are /chat, /agent and /plan.
 - **Group rooms retired (C2).** /v1/rooms* and packages/jaeger-rooms are removed, along with the room agent tools. Team packs (/v1/team-packs/*) moved into the Gateway and no longer create rooms. Bot-to-bot messages are unchanged. The removed code is archived in ~/Desktop/Jaeger-removed-features-2026-11-16/group-rooms/.
+- **Sessions: branch and export (H49).** Branching a chat names the copy by lineage (Plan, Plan #2, Plan #3) and a retried branch returns the same copy instead of a duplicate. GET /v1/sessions/{id}/lineage shows a chat's parents and branches. Exports add JSONL and a user-prompts-only filter, and GET /v1/sessions/export exports several chats at once (owner only, redacted by default). The Nexus chat tab menu has Branch chat and Export chat (Markdown).
 
 ## 0.0.8 beta · Mac workbench and Gateway · Unreleased
 
