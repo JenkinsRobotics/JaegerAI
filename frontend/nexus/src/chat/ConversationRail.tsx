@@ -6,7 +6,8 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Bot, Check, ChevronDown, ListFilter, MessageSquare, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { relativeTime } from './format.ts';
 import { AGE_BUCKETS, agentTag, chatCountLabel, filterSessions, isFiltering, machineLabel, NO_FILTER, type AgeBucket } from './rail-helpers.ts';
-import type { SessionSummary } from '../gateway/index.ts';
+import type { ChatSearchHit, SessionSummary } from '../gateway/index.ts';
+import { excerptParts, groupHits, type ChatSearchGroup } from './search-helpers.ts';
 import type { ConnectionState } from './state.ts';
 import './rail.css';
 
@@ -21,6 +22,8 @@ export type ConversationRailProps = {
   onSelect: (sessionId: string) => void;
   onRename: (sessionId: string, title: string) => void;
   onDelete: (sessionId: string) => void;
+  /** Full-text message search across chats (GET /v1/chat/search); null means unavailable. */
+  onSearchMessages?: (query: string) => Promise<ChatSearchHit[] | null>;
   /** The gateway socket's state: "Connected" while it is open, "Offline" otherwise. Defaults to "open" when not supplied. */
   connection?: ConnectionState;
   /** The one agent the column lists; defaults to "Jaeger". */
@@ -29,7 +32,11 @@ export type ConversationRailProps = {
 
 const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 
-export function ConversationRail({ api,onStart,onDetails,sessions, selectedId, loaded, onNew, onSelect, onRename, onDelete, connection = 'open', agentName = 'Jaeger' }: ConversationRailProps) {
+export function ConversationRail({ api,onStart,onDetails,sessions, selectedId, loaded, onNew, onSelect, onRename, onDelete, onSearchMessages, connection = 'open', agentName = 'Jaeger' }: ConversationRailProps) {
+  // The latest callback, so an inline prop does not restart the debounced search on every render.
+  const searchMessages = useRef(onSearchMessages);
+  searchMessages.current = onSearchMessages;
+  const [hits, setHits] = useState<{ query: string; groups: ChatSearchGroup[] | null } | null>(null);
   const [panel,pick]=useState<'choose'|'group'|'create'|'device'|'agent'|null>(null);
   const [deviceOpen,expand]=useState(true);
   const [agents,setAgents]=useState<{id:string;name:string}[]>([]);
@@ -83,6 +90,17 @@ export function ConversationRail({ api,onStart,onDetails,sessions, selectedId, l
   useEffect(() => {
     if (searchOpen) search.current?.focus();
   }, [searchOpen]);
+  const messageQuery = searchOpen && onSearchMessages ? filter.query.trim() : '';
+  useEffect(() => {
+    if (messageQuery.length < 2) { setHits(null); return; }
+    let live = true;
+    const timer = setTimeout(() => {
+      const run = searchMessages.current;
+      if (!run) return;
+      void run(messageQuery).then((rows) => { if (live) setHits({ query: messageQuery, groups: rows ? groupHits(rows) : null }); });
+    }, 250);
+    return () => { live = false; clearTimeout(timer); };
+  }, [messageQuery]);
 
   const startRename = (s: SessionSummary) => {
     setConfirming(null);
@@ -155,6 +173,25 @@ export function ConversationRail({ api,onStart,onDetails,sessions, selectedId, l
           <input ref={search} type="search" placeholder="Search chats" value={filter.query} onChange={(e) => setFilter((f) => ({ ...f, query: e.target.value }))} onKeyDown={onSearchKey} aria-label="Search chats" />
           <button type="button" className="nx-rail-icon-button" aria-label="Close search" onClick={closeSearch}><X size={14} /></button>
         </label>
+      ) : null}
+      {messageQuery.length >= 2 ? (
+        <section className="nx-rail-hits" aria-label="Messages matching the search" aria-live="polite">
+          <h2>Messages</h2>
+          {!hits || hits.query !== messageQuery ? <p>Searching…</p>
+            : hits.groups === null ? <p>Message search unavailable.</p>
+            : !hits.groups.length ? <p>No messages match.</p>
+            : hits.groups.map((g) => (
+              <button key={g.sessionId} type="button" className="nx-rail-hit" aria-current={g.sessionId === selectedId ? 'true' : undefined}
+                onClick={() => { onSelect(g.sessionId); closeSearch(); }}>
+                <strong>{g.title}</strong>
+                {g.hits.map((h) => (
+                  <span key={h.messageId} className="nx-rail-hit-excerpt">
+                    {excerptParts(h.excerpt).map((part, i) => (part.hit ? <mark key={i}>{part.text}</mark> : <span key={i}>{part.text}</span>))}
+                  </span>
+                ))}
+              </button>
+            ))}
+        </section>
       ) : null}
       <div className="nx-chat-rail-list nx-rail-list" role="listbox" aria-label="Conversation list">
         <div className="nx-chat-new nx-rail-new" role="group" aria-label="New chat">

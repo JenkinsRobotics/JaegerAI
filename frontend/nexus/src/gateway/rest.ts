@@ -14,7 +14,7 @@
 //  - `GET  /health`                    -> `{ok, status, version, model, ...runtime_info}` (`routes_system_admin.py:58-81`)
 
 import { supportsPreferences, validPreferences, validBackup } from './settings.ts';
-import type { DestinationsAPI, FooterAPI, ModelOptions, ModelInfo, RoutingInfo, SessionSummary, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
+import type { ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, RoutingInfo, SessionLineage, SessionSummary, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
 
 export interface RestClientOptions {
   /** Origin of the gateway, e.g. `http://127.0.0.1:33418`. */
@@ -75,6 +75,43 @@ export function toSessionSummary(row: unknown): SessionSummary | null {
   if (status) summary.status = status;
   if(typeof row.pinned==='boolean')summary.pinned=row.pinned;
   return summary;
+}
+
+/** A /v1/chat/search row -> ChatSearchHit. The FTS path sends an excerpt; the substring fallback only content. */
+export function toChatSearchHit(row: unknown): ChatSearchHit | null {
+  if (!isRecord(row)) return null;
+  const sessionId = text(row.session_id);
+  const messageId = num(row.id);
+  if (!sessionId || messageId === null) return null;
+  return {
+    messageId,
+    sessionId,
+    sessionTitle: text(row.session_title) || 'Untitled',
+    role: text(row.role),
+    excerpt: text(row.excerpt) || text(row.content).slice(0, 200),
+    createdAt: secondsToMs(row.created_at),
+  };
+}
+
+/** A lineage summary row -> LineageNode. */
+export function toLineageNode(row: unknown): LineageNode | null {
+  if (!isRecord(row)) return null;
+  const sessionId = text(row.session_id);
+  if (!sessionId) return null;
+  const node: LineageNode = { sessionId, title: text(row.title) || (row.missing ? 'Deleted chat' : 'Untitled'), createdAt: secondsToMs(row.created_at) };
+  const at = num(row.forked_at_message_id);
+  if (at !== null) node.forkedAtMessageId = at;
+  if (row.missing === true) node.missing = true;
+  return node;
+}
+
+/** GET /v1/sessions/{id}/lineage -> SessionLineage. */
+export function toSessionLineage(body: unknown): SessionLineage | null {
+  if (!isRecord(body)) return null;
+  const session = toLineageNode(body.session);
+  if (!session) return null;
+  const list = (value: unknown) => (Array.isArray(value) ? value.map(toLineageNode).filter((n): n is LineageNode => n !== null) : []);
+  return { session, parent: toLineageNode(body.parent), ancestors: list(body.ancestors), children: list(body.children) };
 }
 
 const TRANSLATED = new Set(['primary', 'fallback', 'primary_pinned']);
@@ -208,6 +245,22 @@ export class RestClient {
     }
     const safe = sessionId.replace(/[^A-Za-z0-9._-]+/g, '_') || 'chat';
     return { filename: `${safe}${only ? '-prompts' : ''}.${format}`, mime, text: await response.text() };
+  }
+
+  async searchChats(query: string, opts: { sessionId?: string; limit?: number } = {}): Promise<ChatSearchHit[]> {
+    const q = query.trim();
+    if (!q) return [];
+    const params = new URLSearchParams({ q: q.slice(0, 200), limit: String(Math.max(1, Math.min(50, opts.limit ?? 20))) });
+    if (opts.sessionId) params.set('session_id', opts.sessionId);
+    const data = await this.call<Json>('GET', '/v1/chat/search?' + params.toString());
+    return Array.isArray(data.results) ? data.results.map(toChatSearchHit).filter((h): h is ChatSearchHit => h !== null) : [];
+  }
+
+  async sessionLineage(sessionId: string): Promise<SessionLineage> {
+    const data = await this.call<Json>('GET', '/v1/sessions/' + encodeURIComponent(sessionId) + '/lineage');
+    const lineage = toSessionLineage(data);
+    if (!lineage) throw new GatewayHttpError('Gateway sent a lineage without a chat', 500);
+    return lineage;
   }
 
   /** Live machine and gateway load from `GET /v1/system/monitor` (null values when the gateway does not report them). */

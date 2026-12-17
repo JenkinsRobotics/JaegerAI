@@ -177,6 +177,7 @@ dialog.nxle{height:fit-content;inset:min(55px,max(8px,100dvh - 540px)) 10px auto
 .nx-session-tabs button{width:18px;height:18px}
 .nx-chat-tab-menu{position:fixed;inset:auto;margin:0;width:min(230px,100vw - 12px);box-sizing:border-box;max-height:calc(100dvh - 64px);overflow:auto;border-radius:9px;border:1px solid #ffffff24;padding:5px;background:#202032;color:#eee;box-shadow:0 8px 24px #0006;font:500 14px/20px 'Mona Sans',sans-serif}
 .nx-chat-tab-menu :is(button,input){display:block;width:100%;box-sizing:border-box;border:0;border-radius:5px;background:transparent;font:inherit;color:inherit;text-align:left;padding:6px 9px;cursor:pointer}
+.nx-chat-branches button[aria-current]{opacity:1;background:#ffffff0f}.nx-chat-branches small{opacity:.6}
 .nx-chat-tab-menu input{background:#121226;cursor:text}.nx-chat-tab-menu button:hover{background:#ffffff14}.nx-chat-tab-menu button:disabled{opacity:.45}.nx-chat-tab-menu p{margin:6px;overflow-wrap:anywhere}
 #root .nx-addon-tabs{margin:8px 0 0;padding-top:8px;border-top:1px solid #ffffff18}
 .nx-market-entry{display:grid;gap:4px}.nx-market-add{border:0;border-radius:6px;padding:7px;background:#ffffff0c;color:inherit;cursor:pointer}.nx-market-add:hover{background:#ffffff20}

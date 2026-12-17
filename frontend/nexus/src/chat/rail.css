@@ -143,6 +143,15 @@
 .nx-chat .nx-rail .nx-rail-search .nx-rail-icon-button { width: 22px; height: 22px; background: transparent; }
 .nx-chat .nx-rail .nx-rail-search .nx-rail-icon-button:hover { background: var(--nx-rail-fill-10); }
 
+/* ---------- message matches under the search (GET /v1/chat/search) ---------- */
+.nx-chat .nx-rail .nx-rail-hits { display: flex; flex: none; flex-direction: column; gap: 2px; max-height: 40%; overflow: auto; margin: 6px var(--nx-rail-gutter) 0; }
+.nx-chat .nx-rail .nx-rail-hits h2 { margin: 4px 4px 2px; font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--nx-rail-ink-45); }
+.nx-chat .nx-rail .nx-rail-hits p { margin: 4px; font-size: 13px; color: var(--nx-rail-ink-45); }
+.nx-chat .nx-rail .nx-rail-hit { display: flex; flex-direction: column; align-items: stretch; gap: 2px; padding: 6px 8px; border: 0; border-radius: var(--nx-rail-radius); background: transparent; color: var(--nx-rail-ink); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.nx-chat .nx-rail .nx-rail-hit:hover, .nx-chat .nx-rail .nx-rail-hit[aria-current] { background: var(--nx-rail-fill-5); }
+.nx-chat .nx-rail .nx-rail-hit-excerpt { display: -webkit-box; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; color: var(--nx-rail-ink-60); }
+.nx-chat .nx-rail .nx-rail-hit mark { background: transparent; color: var(--nx-rail-ink); font-weight: 600; }
+
 /* ---------- the list under the heading ---------- */
 
 .nx-chat .nx-rail .nx-rail-list {

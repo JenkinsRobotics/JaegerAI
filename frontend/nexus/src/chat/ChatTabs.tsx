@@ -3,6 +3,7 @@ import {Pin, X} from 'lucide-react';
 import type {ChatController} from './controller.ts';
 import type {ChatState} from './state.ts';
 import type {SessionExportFile} from '../gateway/index.ts';
+import {lineageRows,type LineageRow} from './search-helpers.ts';
 
 function download(file:SessionExportFile){
   const url=URL.createObjectURL(new Blob([file.text],{type:file.mime+';charset=utf-8'}));
@@ -14,7 +15,8 @@ function download(file:SessionExportFile){
 export function ChatTabs({state,controller,chats,agent}:{state:ChatState;controller:ChatController;chats:()=>void;agent:()=>void}){
   const id=state.sessionId||'';
   const [opened,setOpened]=useState<string[]>([]);
-  const [mode,setMode]=useState<'actions'|'rename'|'delete'>('actions');
+  const [mode,setMode]=useState<'actions'|'rename'|'delete'|'branches'>('actions');
+  const [branches,setBranches]=useState<LineageRow[]|null>(null);
   const [message,report]=useState('');
   const pop=useRef<HTMLDivElement>(null),strip=useRef<HTMLDivElement>(null);
   const tabs=Array.from(new Set([...opened.filter(k=>state.sessions.some(s=>s.sessionId===k)),id]));
@@ -37,6 +39,13 @@ export function ChatTabs({state,controller,chats,agent}:{state:ChatState;control
     const el=pop.current,b=active()?.getBoundingClientRect();if(!el||!b)return;
     setMode('actions');report('');el.style.left=Math.max(6,Math.min(b.left,innerWidth-238))+'px';el.style.top=b.bottom+6+'px';
     el.showPopover();requestAnimationFrame(()=>el.querySelector('button')?.focus());
+  }
+  function openBranches(){
+    setMode('branches');setBranches(null);report('');
+    void controller.sessionLineage(id).then(lineage=>{
+      if(lineage)setBranches(lineageRows(lineage));
+      else{setBranches([]);report('Branches are unavailable on this gateway.');}
+    });
   }
   function select(key:string){
     if(key===id){actions();return;}
@@ -74,6 +83,7 @@ export function ChatTabs({state,controller,chats,agent}:{state:ChatState;control
         <button onClick={()=>{close();agent();}}>Agent details</button>
         {id&&<><button onClick={()=>setMode('rename')}>Rename chat</button>
           <button disabled={!!state.pending} onClick={()=>{close();void controller.branchSession(id);}}>Branch chat</button>
+          <button onClick={openBranches}>Branches…</button>
           <button onClick={async()=>{const file=await controller.exportSession(id,'md');if(file){download(file);close();}else report('Export is unavailable on this gateway.');}}>Export chat (Markdown)</button>
           <button onClick={async()=>{if(await controller.pinChat(id,!current?.pinned))close();else report('Chat pinning is unavailable on this gateway.');}}>{current?.pinned?'Unpin chat':'Pin chat'}</button>
           <button onClick={async()=>{try{await navigator.clipboard.writeText(id);close();}catch{report('Clipboard unavailable.');}}}>Copy session ID</button>
@@ -82,6 +92,16 @@ export function ChatTabs({state,controller,chats,agent}:{state:ChatState;control
       </>}
       {mode==='rename'&&<form onSubmit={e=>{e.preventDefault();const value=String(new FormData(e.currentTarget).get('title')).trim();if(value){close();void controller.renameSession(id,value);}}}>
         <input name="title" aria-label="Chat title" required autoFocus defaultValue={current?.title} onFocus={e=>e.target.select()}/><button>Save</button></form>}
+      {mode==='branches'&&<div className="nx-chat-branches" aria-label="Chat branches">
+        {branches===null&&<p role="status">Loading branches…</p>}
+        {branches?.map(row=><button key={row.sessionId} data-relation={row.relation} style={{paddingLeft:9+row.depth*12}}
+          disabled={row.relation==='current'||!!row.missing||!!state.pending} aria-current={row.relation==='current'?'page':undefined}
+          title={row.relation==='branch'?'Branch of this chat':row.relation==='ancestor'?'Parent chat':'Open chat'}
+          onClick={()=>{close();void controller.selectSession(row.sessionId);}}>
+          {row.relation==='branch'?'↳ ':''}{row.title}{row.relation==='current'&&<small> · open</small>}</button>)}
+        {branches?.length===1&&<p>No parents or branches yet. Use Branch chat to make one.</p>}
+        {message&&<p role="status">{message}</p>}
+      </div>}
       {mode==='delete'&&<><p>Delete “{current?.title}” permanently?</p><button disabled={!!state.pending} onClick={()=>{close();void controller.deleteSession(id);}}>Delete chat</button></>}
       {mode!=='actions'&&<button onClick={close}>Cancel</button>}
     </div>

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createGateway, GatewayHttpError } from './index.ts';
-import { RestClient, toModelInfo, toRoutingInfo, toSessionSummary } from './rest.ts';
+import { RestClient, toChatSearchHit, toModelInfo, toRoutingInfo, toSessionLineage, toSessionSummary } from './rest.ts';
 
 type Handler = (req: IncomingMessage, res: ServerResponse, body: Record<string, unknown>) => void;
 
@@ -157,6 +157,48 @@ test('branchSession posts to /fork with idempotency_key; exportSession returns t
     assert.deepEqual(await rest.exportSession('sess_a', 'jsonl', 'user-prompts'), { filename: 'sess_a-prompts.jsonl', mime: 'application/x-ndjson', text: '{"content":"hi"}\n' });
     await assert.rejects(rest.exportSession('sess_missing'), (e: unknown) => e instanceof GatewayHttpError && e.message === 'session not found');
     await assert.rejects(rest.branchSession('sess_missing'), GatewayHttpError);
+  } finally {
+    await fake.close();
+  }
+});
+
+test('searchChats queries /v1/chat/search and maps hits; sessionLineage maps parents and branches', async () => {
+  const fake = await startFakeHttp((req, res) => {
+    const url = String(req.url);
+    if (url.startsWith('/v1/chat/search?')) return json(res, 200, { ok: true, count: 2, results: [
+      { id: 41, session_id: 'sess_a', session_title: 'First chat', role: 'user', excerpt: 'the [launch] plan', content: 'the launch plan', created_at: 1700000000.5 },
+      { id: 42, session_id: 'sess_b', session_title: '', role: 'assistant', content: 'launch notes without an excerpt', created_at: 1700000001 },
+      { session_id: 'sess_bad' },
+    ] });
+    if (url === '/v1/sessions/sess_c/lineage') return json(res, 200, { ok: true,
+      session: { session_id: 'sess_c', title: 'Plan #2', created_at: 1700000300, forked_at_message_id: 7 },
+      parent: { session_id: 'sess_a', title: 'Plan', created_at: 1700000000 },
+      ancestors: [{ session_id: 'sess_a', title: 'Plan', created_at: 1700000000 }, { session_id: 'sess_gone', missing: true }],
+      children: [{ session_id: 'sess_d', title: 'Plan #3', created_at: 1700000400 }] });
+    if (url === '/v1/sessions/sess_empty/lineage') return json(res, 200, { ok: true });
+    return json(res, 404, { ok: false, error: 'session not found' });
+  });
+  try {
+    const rest = new RestClient({ baseUrl: fake.origin });
+    const hits = await rest.searchChats('  launch  ', { limit: 500, sessionId: 'sess_a' });
+    assert.deepEqual(hits, [
+      { messageId: 41, sessionId: 'sess_a', sessionTitle: 'First chat', role: 'user', excerpt: 'the [launch] plan', createdAt: 1700000000500 },
+      { messageId: 42, sessionId: 'sess_b', sessionTitle: 'Untitled', role: 'assistant', excerpt: 'launch notes without an excerpt', createdAt: 1700000001000 },
+    ]);
+    assert.equal(fake.requests[0].url, '/v1/chat/search?q=launch&limit=50&session_id=sess_a');
+    assert.deepEqual(await rest.searchChats('   '), []);
+    assert.equal(fake.requests.length, 1);
+    const lineage = await rest.sessionLineage('sess_c');
+    assert.deepEqual(lineage, {
+      session: { sessionId: 'sess_c', title: 'Plan #2', createdAt: 1700000300000, forkedAtMessageId: 7 },
+      parent: { sessionId: 'sess_a', title: 'Plan', createdAt: 1700000000000 },
+      ancestors: [{ sessionId: 'sess_a', title: 'Plan', createdAt: 1700000000000 }, { sessionId: 'sess_gone', title: 'Deleted chat', createdAt: 0, missing: true }],
+      children: [{ sessionId: 'sess_d', title: 'Plan #3', createdAt: 1700000400000 }],
+    });
+    await assert.rejects(rest.sessionLineage('sess_empty'), GatewayHttpError);
+    await assert.rejects(rest.sessionLineage('sess_missing'), (e: unknown) => e instanceof GatewayHttpError && e.message === 'session not found');
+    assert.equal(toChatSearchHit(null), null);
+    assert.equal(toSessionLineage({ session: {} }), null);
   } finally {
     await fake.close();
   }

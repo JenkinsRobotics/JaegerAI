@@ -18,6 +18,12 @@ export type HistoryMessage = {
 export type SessionSummary = { sessionId: string; title: string; updatedAt: number; pinned?:boolean; status?: string };
 export type SessionExportFormat = 'md' | 'jsonl';
 export type SessionExportFile = { filename: string; mime: string; text: string };
+/** One message match from GET /v1/chat/search. The excerpt marks matched words with [brackets]. */
+export type ChatSearchHit = { messageId: number; sessionId: string; sessionTitle: string; role: string; excerpt: string; createdAt: number };
+/** A chat in a branch lineage (GET /v1/sessions/{id}/lineage). `missing` marks a parent that was deleted. */
+export type LineageNode = { sessionId: string; title: string; createdAt: number; forkedAtMessageId?: number; missing?: boolean };
+/** Parents (nearest first) and direct branches of a chat. */
+export type SessionLineage = { session: LineageNode; parent: LineageNode | null; ancestors: LineageNode[]; children: LineageNode[] };
 
 export type ModelOptions = { effort?:string; fast?:boolean; service_tier?:string; extended_context?:boolean };
 export type ModelInfo = {
@@ -109,6 +115,10 @@ export interface Gateway {
   branchSession?(sessionId: string, opts?: { messageId?: number; idempotencyKey?: string }): Promise<SessionSummary>;
   /** Download a chat transcript (GET /v1/sessions/{id}/export), redacted by the Gateway. */
   exportSession?(sessionId: string, format?: SessionExportFormat, only?: 'user-prompts'): Promise<SessionExportFile>;
+  /** Full-text search across chat messages (GET /v1/chat/search), best match first. */
+  searchChats?(query: string, opts?: { sessionId?: string; limit?: number }): Promise<ChatSearchHit[]>;
+  /** A chat's parent chain and branches (GET /v1/sessions/{id}/lineage). */
+  sessionLineage?(sessionId: string): Promise<SessionLineage>;
   listModels(refresh?:boolean): Promise<ModelInfo[]>;
   getRouting(): Promise<RoutingInfo>;
   setRouting(patch: Record<string, unknown>): Promise<RoutingInfo>;

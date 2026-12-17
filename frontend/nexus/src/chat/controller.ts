@@ -1,7 +1,7 @@
 // The chat controller: the one place the chat module talks to the gateway client. It subscribes to events, feeds them to
 // the pure reducer, and exposes the actions the screen needs (send, stop, retry, sessions, models, routing, health).
 // Components read `getState()` through useSyncExternalStore and call these methods; they never call the gateway directly.
-import type { Gateway, GatewayEvent, ModelInfo, RoutingInfo, SessionExportFile, SessionExportFormat, SessionSummary } from '../gateway/index.ts';
+import type { ChatSearchHit, Gateway, GatewayEvent, ModelInfo, RoutingInfo, SessionExportFile, SessionExportFormat, SessionLineage, SessionSummary } from '../gateway/index.ts';
 import { emptyState, reduce, retryPrompt, type ChatAction, type ChatState } from './state.ts';
 
 export type ChatListener = (state: ChatState) => void;
@@ -242,6 +242,27 @@ export class ChatController {
       return await this.gateway.exportSession(sessionId, format);
     } catch (e) {
       this.dispatch({ type: 'error', message: `Could not export: ${errorMessage(e)}` });
+      return null;
+    }
+  }
+
+  /** Search every chat's messages. null means search is unavailable or failed; the caller says so in place (no chat error row). */
+  async searchChats(query: string, limit = 20): Promise<ChatSearchHit[] | null> {
+    if (!this.gateway.searchChats) return null;
+    if (query.trim().length < 2) return [];
+    try {
+      return await this.gateway.searchChats(query.trim(), { limit });
+    } catch {
+      return null;
+    }
+  }
+
+  /** A chat's parents and branches for the branches view; null when the gateway can't tell. */
+  async sessionLineage(sessionId: string): Promise<SessionLineage | null> {
+    if (!this.gateway.sessionLineage) return null;
+    try {
+      return await this.gateway.sessionLineage(sessionId);
+    } catch {
       return null;
     }
   }

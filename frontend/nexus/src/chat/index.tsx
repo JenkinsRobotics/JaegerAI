@@ -128,6 +128,7 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
         loaded={state.sessionsLoaded}
         onNew={async () => { if (await controller.newSession() && popup) closeDrawer(); }}
         onSelect={(id) => { void controller.selectSession(id); if(popup) closeDrawer(); }}
+        onSearchMessages={(query) => controller.searchChats(query)}
         onRename={(id, title) => void controller.renameSession(id, title)}
         onDelete={(id) => void controller.deleteSession(id)}
       />

@@ -303,6 +303,8 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     pinChat: (id,pinned)=>rest.pinChat(id,pinned),
     branchSession: (id, opts) => rest.branchSession(id, opts),
     exportSession: (id, format, only) => rest.exportSession(id, format, only),
+    searchChats: (query, opts) => rest.searchChats(query, opts),
+    sessionLineage: (id) => rest.sessionLineage(id),
     footer: rest.footer,
     workspace: rest.workspace,
     composer: rest.composer,

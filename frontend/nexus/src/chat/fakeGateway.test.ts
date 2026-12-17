@@ -2,7 +2,7 @@
 // a tool call, completion, stop, failure and retry, session switching, health. Nothing here reaches a model or a socket.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { Gateway, GatewayEvent, HistoryMessage, ModelInfo, RoutingInfo, SessionSummary } from '../gateway/index.ts';
+import type { ChatSearchHit, Gateway, GatewayEvent, HistoryMessage, ModelInfo, RoutingInfo, SessionLineage, SessionSummary } from '../gateway/index.ts';
 import { ChatController } from './controller.ts';
 import { isOffline, retryPrompt, type ChatState } from './state.ts';
 
@@ -70,6 +70,24 @@ export class FakeGateway implements Gateway {
     this.record('exportSession', [sessionId, format]);
     if (!this.sessions.some((s) => s.sessionId === sessionId)) throw new Error('session not found');
     return { filename: `${sessionId}.${format}`, mime: 'text/markdown', text: '# chat' };
+  }
+  searchFails = false;
+  async searchChats(query: string, opts: { sessionId?: string; limit?: number } = {}): Promise<ChatSearchHit[]> {
+    this.record('searchChats', [query, opts]);
+    if (this.searchFails) throw new Error('search offline');
+    const needle = query.toLowerCase();
+    return Object.entries(this.history).flatMap(([sessionId, rows]) => rows
+      .map((row, i) => ({ row, i }))
+      .filter(({ row }) => row.content.toLowerCase().includes(needle))
+      .map(({ row, i }) => ({ messageId: i + 1, sessionId, sessionTitle: this.sessions.find((s) => s.sessionId === sessionId)?.title ?? '', role: row.role, excerpt: row.content, createdAt: 0 })));
+  }
+  async sessionLineage(sessionId: string): Promise<SessionLineage> {
+    this.record('sessionLineage', [sessionId]);
+    const session = this.sessions.find((s) => s.sessionId === sessionId);
+    if (!session) throw new Error('session not found');
+    const node = (s: SessionSummary) => ({ sessionId: s.sessionId, title: s.title, createdAt: s.updatedAt });
+    const children = this.sessions.filter((s) => s.title.startsWith(session.title + ' #')).map(node);
+    return { session: node(session), parent: null, ancestors: [], children };
   }
   async deleteSession(sessionId: string): Promise<void> {
     this.record('deleteSession', [sessionId]);
@@ -369,4 +387,23 @@ test('sessions: branch opens the lineage-named child with one idempotency key; e
   const file = await controller.exportSession('s1');
   assert.deepEqual(file, { filename: 's1.md', mime: 'text/markdown', text: '# chat' });
   assert.equal(await controller.exportSession('missing'), null);
+});
+
+test('sessions: message search returns hits or null when it fails; lineage lists the branch for the branches view', async () => {
+  const fake = new FakeGateway();
+  fake.addSession('Plan', [{ id: 'm1', role: 'user', content: 'Draft the launch checklist', createdAt: 0 }]);
+  fake.addSession('Notes', [{ id: 'm2', role: 'assistant', content: 'nothing relevant', createdAt: 0 }]);
+  const controller = await started(fake);
+  assert.deepEqual(await controller.searchChats('x'), []);
+  assert.equal(fake.callsTo('searchChats').length, 0);
+  const hits = await controller.searchChats('  launch ');
+  assert.deepEqual(hits?.map((h) => [h.sessionId, h.sessionTitle]), [['s1', 'Plan']]);
+  assert.deepEqual(fake.callsTo('searchChats')[0], ['launch', { limit: 20 }]);
+  fake.searchFails = true;
+  assert.equal(await controller.searchChats('launch'), null);
+  assert.ok(!controller.getState().rows.some((r) => r.kind === 'failed'));
+  const child = await controller.branchSession('s1');
+  const lineage = await controller.sessionLineage('s1');
+  assert.deepEqual(lineage?.children.map((c) => c.sessionId), [child!.sessionId]);
+  assert.equal(await controller.sessionLineage('missing'), null);
 });
