@@ -180,21 +180,6 @@ def dispatch_follow_up(rt: Any, item: FollowUpItem) -> dict[str, Any]:
         if not content or is_silent_pass(content):
             rt.follow_ups.mark_passed(item.follow_up_id)
             return
-        if item.room_id and getattr(rt, "rooms", None) is not None:
-            try:
-                rt.rooms.append_message(
-                    room_id=item.room_id,
-                    author=item.bot_id,
-                    author_kind="bot",
-                    content=content[:3200],
-                )
-                rt.global_bus.publish(
-                    "room.message",
-                    {"room_id": item.room_id, "author": item.bot_id, "preview": content[:240]},
-                )
-                return
-            except Exception:  # noqa: BLE001
-                pass
         append_bot_dm_message(
             rt,
             item.bot_id,

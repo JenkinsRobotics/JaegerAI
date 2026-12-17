@@ -207,7 +207,6 @@ def register_grokbot_routes(
                 bot_id=str(body.get("bot_id") or "chief"),
                 minutes=float(body.get("minutes") or 10.0),
                 note=str(body.get("note") or ""),
-                room_id=str(body.get("room_id") or ""),
                 chain=int(body.get("chain") or 0),
             )
             return web.json_response({"ok": True, "follow_up": item.to_dict()}, status=201)

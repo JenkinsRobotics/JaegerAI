@@ -40,9 +40,9 @@ class GlobalEventBus:
                 "timestamp": time.time(),
             }
             self._history.append(rec)
-            chat_id = str(pl.get("room_id") or pl.get("bot_id") or pl.get("session_id") or "").strip()
+            chat_id = str(pl.get("bot_id") or pl.get("session_id") or "").strip()
             if chat_id:
-                if event in ("bot.dm", "room.message", "scheduled.result"):
+                if event in ("bot.dm", "scheduled.result"):
                     self._chat_latest_rev[chat_id] = rev
                 elif event == "approval.requested":
                     self._chat_latest_rev[chat_id] = rev

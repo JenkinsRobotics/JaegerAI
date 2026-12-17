@@ -12,7 +12,6 @@ import pytest
 from jaeger_contracts import AutonomyMode
 from jaeger_gateway.runtime import ModularGatewayRuntime
 from jaeger_gateway.runtime_modules.execution_mode_service import set_execution_mode
-from jaeger_gateway.runtime_modules.grokbot_rooms_service import _invoke_bot_in_room
 from jaeger_gateway.runtime_modules.grokbot_team_service import dispatch_routine_run
 from jaeger_gateway.runtime_modules.mcp_registry_service import reload_mcp_servers
 from jaeger_gateway.runtime_modules.runtime_config_helpers import close_runtime
@@ -20,19 +19,6 @@ from jaeger_gateway.runtime_modules.tool_dispatcher import tools_for_workspace
 from jaeger_gateway.runtime_modules.turn_model_router import infer_model_provider, warm_primary_model
 from jaeger_models.fallback_chain import FallbackReason, SharedProviderRestRegistry
 from jaeger_models.router import ReplayModel, StickyFallbackModel
-
-
-def test_1_group_room_bot_invocation_calls_run_turn_not_missing_run(tmp_path: Path) -> None:
-    """Fix #1: _invoke_bot_in_room must call AgentLoop.run_turn(), never nonexistent .run()."""
-    rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path)
-    try:
-        replay = ReplayModel([{"content": "Room reply verified.", "tool_calls": []}])
-        rt._background_model = lambda *, is_autonomous=False, routing_snapshot=None: replay  # type: ignore[method-assign]
-        room = rt.rooms.upsert_room(name="Ops Desk", members=["ops"])
-        reply = _invoke_bot_in_room(rt, room, "ops", "Check NAS status", 1)
-        assert reply == "Room reply verified."
-    finally:
-        rt.close()
 
 
 def test_2_sticky_fallback_honors_shared_provider_rests() -> None:

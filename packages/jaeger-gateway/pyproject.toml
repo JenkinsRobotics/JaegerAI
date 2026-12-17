@@ -29,7 +29,6 @@ dependencies = [
     "jaeger-protocols",
     "jaeger-realtime",
     "jaeger-reliability",
-    "jaeger-rooms",
     "jaeger-skills",
     "jaeger-tools",
     "jaeger-vision",

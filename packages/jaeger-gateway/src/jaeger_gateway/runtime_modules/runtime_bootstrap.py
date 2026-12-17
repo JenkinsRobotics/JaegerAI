@@ -70,7 +70,6 @@ from jaeger_orchestration import (
     WorkflowEngine,
 )
 from jaeger_reliability import ReliabilityEngine
-from jaeger_rooms import RoomStore, RoomTurnRouter
 from jaeger_skills import ensure_starter_skills
 from jaeger_tools import (
     BrowserRunJudge,
@@ -340,8 +339,6 @@ def _init_autonomy_and_orchestration(rt: Any, *, portable_core: bool) -> None:
     rt.routines = RoutineStore(rt.state_dir)
     rt.follow_ups = FollowUpStore(rt.state_dir)
     rt.bot_exchanges = BotExchangeStore(rt.state_dir)
-    rt.rooms = RoomStore(rt.state_dir)
-    rt.room_router = RoomTurnRouter(rt.rooms)
     rt.acp_bridge = AcpAgentBridge(
         workspace=rt.workspace,
         rests=rt.provider_rests,

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
-from ..runtime_modules.grokbot_rooms_service import post_room_message
 from ..runtime_modules.grokbot_team_service import (
     get_active_bot_hop_chain,
     send_async_bot_message,
@@ -59,7 +58,6 @@ def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
             bot_id=str(args.get("bot_id") or "chief"),
             minutes=float(args.get("minutes") or 15.0),
             note=str(args.get("note") or ""),
-            room_id=str(args.get("room_id") or ""),
             chain=int(args.get("chain") or 0),
         )
         return {"ok": True, "follow_up": item.to_dict()}
@@ -99,22 +97,6 @@ def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
         bot_id = str(args.get("bot_id") or "").strip() or None
         pages = [p.to_dict() for p in runtime.live_pages.list_pages(bot_id=bot_id)]
         return {"ok": True, "pages": pages, "count": len(pages)}
-
-    def _list_rooms(args: Mapping[str, Any]) -> dict[str, Any]:
-        kind = str(args.get("kind") or "").strip() or None
-        items = [r.to_dict() for r in runtime.rooms.list_rooms(kind=kind)]
-        return {"ok": True, "rooms": items, "count": len(items)}
-
-    def _post_room_message(args: Mapping[str, Any]) -> dict[str, Any]:
-        return post_room_message(
-            runtime,
-            str(args.get("room_id") or ""),
-            sender=str(args.get("sender") or "chief"),
-            sender_kind="bot",
-            text=str(args.get("text") or ""),
-            reply_to_id=str(args.get("reply_to_id") or ""),
-            async_turn=bool(args.get("async_turn", True)),
-        )
 
     def _import_team_pack(args: Mapping[str, Any]) -> dict[str, Any]:
         return {'ok': False, 'error': 'Team pack import requires owner review in the gateway'}
@@ -216,7 +198,6 @@ def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
                 "bot_id": {"type": "string"},
                 "minutes": {"type": "number", "description": "Delay in minutes (1 to 43200)"},
                 "note": {"type": "string"},
-                "room_id": {"type": "string"},
             },
             "required": ["minutes", "note"],
         },
@@ -268,28 +249,6 @@ def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
         {"type": "object", "properties": {"bot_id": {"type": "string"}}},
         _list_live_pages,
         read_only=True,
-    )
-    reg(
-        "list_rooms",
-        "List multi-bot Group Rooms and Context Channels.",
-        {"type": "object", "properties": {"kind": {"type": "string", "enum": ["group", "channel"]}}},
-        _list_rooms,
-        read_only=True,
-    )
-    reg(
-        "post_room_message",
-        "Post a message into a Group Room or Context Channel (supports @mentions and quote-replies).",
-        {
-            "type": "object",
-            "properties": {
-                "room_id": {"type": "string"},
-                "sender": {"type": "string"},
-                "text": {"type": "string"},
-                "reply_to_id": {"type": "string"},
-            },
-            "required": ["room_id", "text"],
-        },
-        _post_room_message,
     )
     reg(
         "import_team_pack",
