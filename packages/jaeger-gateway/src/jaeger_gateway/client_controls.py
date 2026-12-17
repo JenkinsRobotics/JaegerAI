@@ -286,7 +286,8 @@ class ClientToolGate:
         name = tool_name
         args = arguments
         if tool_name == "tool_call":
-            name, args, error = extract_tool_call(arguments if isinstance(arguments, Mapping) else {})
+            schemas = {row["name"]: row.get("schema") or {} for row in self.list_tools()}
+            name, args, error = extract_tool_call(arguments if isinstance(arguments, Mapping) else {}, schemas)
             if error or not name or name == "tool_call":
                 return ToolResult(tool_name=tool_name, ok=False, error=error or "Recursive tool_call is disabled.")
         if self.offline and (name not in _LOCAL_TOOLS or (name == "shell" and args.get("unsandboxed"))):

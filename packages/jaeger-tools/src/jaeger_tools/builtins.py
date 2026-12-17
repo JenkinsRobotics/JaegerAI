@@ -898,6 +898,15 @@ def register_builtin_tools(
     return registered
 
 
+def _tool_schemas(registry: Any) -> dict[str, Mapping[str, Any]]:
+    """Visible tool name -> parameter schema, for attributing an unnamed bridge call."""
+    out: dict[str, Mapping[str, Any]] = {}
+    for row in registry.list_tools() or ():
+        if isinstance(row, Mapping) and row.get("name") and isinstance(row.get("schema"), Mapping):
+            out[str(row["name"])] = row["schema"]
+    return out
+
+
 def register_progressive_tool_bridge(
     registry: ToolRegistry,
     *,
@@ -1009,7 +1018,7 @@ def register_progressive_tool_bridge(
 
     if include_tool_call:
         def _tool_call(args: Mapping[str, Any]) -> ToolResult:
-            target_name, inner_args, err = extract_tool_call(args)
+            target_name, inner_args, err = extract_tool_call(args, _tool_schemas(registry))
             if err:
                 return ToolResult("tool_call", False, error=err)
             if target_name == "tool_call":

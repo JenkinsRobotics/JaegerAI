@@ -188,8 +188,39 @@ def _coerce_boolean(value: str) -> Any:
 _META_WRAPPER_KEYS = frozenset({"name", "tool", "tool_name", "function", "arguments", "args", "params", "parameters", "input"})
 
 
-def extract_tool_call(raw: Mapping[str, Any]) -> tuple[str, dict[str, Any], str | None]:
-    """Normalize flat, aliased, or double-wrapped `tool_call` payloads."""
+def infer_tool_name(arguments: Mapping[str, Any], schemas: Mapping[str, Mapping[str, Any]]) -> tuple[str, list[str]]:
+    """Name the one tool whose schema fits a flat argument object, or list the candidates.
+
+    A tool fits when every required parameter is present and every supplied key is a
+    declared parameter. Only an unambiguous single fit is returned; the caller still
+    dispatches through the registry, so policy, sandbox and approvals are unchanged.
+    """
+    keys = {str(k) for k in arguments}
+    if not keys:
+        return "", []
+    fits: list[str] = []
+    for name, schema in schemas.items():
+        if name in ("tool_call", "tool_search", "tool_describe") or not isinstance(schema, Mapping):
+            continue
+        props = schema.get("properties")
+        if not isinstance(props, Mapping) or not props:
+            continue
+        required = {str(r) for r in (schema.get("required") or ())}
+        if required <= keys <= {str(p) for p in props}:
+            fits.append(str(name))
+    fits.sort()
+    return (fits[0], fits) if len(fits) == 1 else ("", fits)
+
+
+def extract_tool_call(
+    raw: Mapping[str, Any],
+    schemas: Mapping[str, Mapping[str, Any]] | None = None,
+) -> tuple[str, dict[str, Any], str | None]:
+    """Normalize flat, aliased, or double-wrapped tool_call payloads.
+
+    When schemas (tool name -> JSON schema) is given and the payload has no name,
+    a flat argument object that fits exactly one tool is attributed to that tool.
+    """
     cur: Mapping[str, Any] = raw
     # Unwrap double-nested `{"arguments": {"name": "...", "arguments": {...}}}` (common model drift)
     for _ in range(2):
@@ -215,10 +246,20 @@ def extract_tool_call(raw: Mapping[str, Any]) -> tuple[str, dict[str, Any], str 
         cur.get("name") or cur.get("tool") or cur.get("tool_name") or cur.get("function") or ""
     ).strip()
     if not target_name:
+        hint = ""
+        if schemas:
+            flat = {k: v for k, v in raw.items() if k not in _META_WRAPPER_KEYS}
+            if flat and len(flat) == len(raw):
+                inferred, fits = infer_tool_name(flat, schemas)
+                if inferred:
+                    return inferred, dict(flat), None
+                if fits:
+                    hint = f" These arguments fit more than one tool: {', '.join(fits[:6])}."
         return (
             "",
             {},
-            'Missing required "name". Expected: {"name": "<exact_tool_name>", "arguments": {...}}. Use tool_search to find exact names.',
+            'Missing required "name". Expected: {"name": "<exact_tool_name>", "arguments": {...}}.'
+            + hint + " Use tool_search to find exact names, or call the tool directly by its own name.",
         )
 
     inner_args: Any = None
@@ -240,4 +281,4 @@ def extract_tool_call(raw: Mapping[str, Any]) -> tuple[str, dict[str, Any], str 
     return target_name, dict(inner_args), None
 
 
-__all__ = ["COMMON_PARAM_ALIASES", "coerce_args", "extract_tool_call"]
+__all__ = ["COMMON_PARAM_ALIASES", "coerce_args", "extract_tool_call", "infer_tool_name"]
