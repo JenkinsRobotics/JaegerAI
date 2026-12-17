@@ -35,12 +35,38 @@ _LOCAL_SERVER = re.compile(
 )
 
 
+# A restriction scoped to the thing being built ("no network calls from the solution",
+# "the code must not access the internet") is a requirement on the deliverable, not on
+# how the agent may work. Only that explicit artifact scoping is exempted.
+_ARTIFACT = (
+    r"(?:solution|code|codebase|implementation|program|library|module|package|app|application|"
+    r"script|submission|deliverable|recorder|service|function|class|tests?|test suite)"
+)
+_ARTIFACT_AFTER = re.compile(r"^\s*(?:from|in|by|inside|within) (?:the |your |its |this |that |any )?" + _ARTIFACT + r"\b")
+_ARTIFACT_BEFORE = re.compile(
+    r"\b(?:the |your |its |this |that )" + _ARTIFACT
+    + r"(?: (?:must|should|may|can|will|shall)(?: not| never)?(?: (?:make|use|do|have|perform))?|"
+    r" (?:makes|uses|does|has|performs))\s*$"
+)
+_AGENT_TOO = re.compile(r"^[^.!?;]{0,80}\b(?:or|and|nor) (?:by |from )?(?:you|yourself|the agent|jaeger)\b")
+
+
+def _restricts_agent(pattern, text: str) -> bool:
+    for match in pattern.finditer(text):
+        after = text[match.end():]
+        before = text[max(0, match.start() - 60):match.start()]
+        scoped = _ARTIFACT_AFTER.search(after) or _ARTIFACT_BEFORE.search(before)
+        if not scoped or _AGENT_TOO.search(after):
+            return True
+    return False
+
+
 def offline_scope(prompt: str) -> str:
     """Recognize a restriction in the original request, before file expansion or steering."""
     text = " ".join(str(prompt).casefold().replace("’", "'").split())
-    if _NO_NETWORK.search(text):
+    if _restricts_agent(_NO_NETWORK, text):
         return "offline"
-    if _OFFLINE.search(text):
+    if _restricts_agent(_OFFLINE, text):
         return "loopback" if _LOCAL_SERVER.search(text) else "offline"
     return ""
 
