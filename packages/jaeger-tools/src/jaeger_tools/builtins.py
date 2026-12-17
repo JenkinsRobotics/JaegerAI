@@ -422,7 +422,7 @@ def register_builtin_tools(
         tags=("web", "http", "fetch"),
     ))
 
-    # 7b. web_search (Tavily / Brave / SearXNG / DuckDuckGo zero-config fallback)
+    # 7b. web_search (SearXNG / DuckDuckGo free by default; Brave/Tavily only when provider is set)
     def _web_search(args: Mapping[str, Any]) -> ToolResult:
         try:
             res = run_web_search(
@@ -436,7 +436,7 @@ def register_builtin_tools(
 
     _add(ToolSpec(
         name="web_search",
-        description="Search the web (Tavily/Brave/SearXNG or DuckDuckGo fallback). Read-only; emit multiple web_search calls in one step when researching several subtopics so they run in parallel.",
+        description="Search the web (free SearXNG/DuckDuckGo by default; Brave/Tavily need provider). Read-only; emit multiple web_search calls in one step when researching several subtopics so they run in parallel.",
         schema={
             "type": "object",
             "properties": {

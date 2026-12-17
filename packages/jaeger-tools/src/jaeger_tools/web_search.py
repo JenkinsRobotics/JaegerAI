@@ -1,11 +1,15 @@
 """Multi-backend web search tool for jaeger-tools (stdlib-only, zero API key required by default).
 
-Provider resolution order:
-1. Tavily (`TAVILY_API_KEY`) — structured web results
-2. Brave Search (`BRAVE_API_KEY`) — structured web results
-3. Self-hosted SearXNG (`SEARXNG_URL`) — private local/LAN metasearch
-4. Bing RSS (`https://www.bing.com/search?format=rss`) — reliable zero-config default
-5. DuckDuckGo HTML fallback (`https://html.duckduckgo.com/html/`)
+Default (`provider="auto"`) resolution order — free/local backends only:
+1. Self-hosted SearXNG (`SEARXNG_URL`) — private local/LAN metasearch, when configured
+2. `ddgs`/`duckduckgo_search` package, when installed (zero-config, no key)
+3. DuckDuckGo HTML (`https://html.duckduckgo.com/html/`)
+4. Bing RSS (`https://www.bing.com/search?format=rss`)
+
+Paid/hosted API providers are opt-in and are NEVER selected by `auto`, even when their
+key is present in the environment (a leftover `BRAVE_API_KEY`/`TAVILY_API_KEY` must not
+hijack the default route). Select them explicitly with `provider="brave"` or
+`provider="tavily"`.
 
 All network calls use bounded timeouts, refuse ambient secret leaks, and never retry
 deterministic 401/403/429 responses.
@@ -217,7 +221,7 @@ def web_search(
     provider: str = "auto",
     timeout_s: float = 12.0,
 ) -> dict[str, Any]:
-    """Run a bounded web search using configured API provider or zero-config DDGS / Bing RSS / DuckDuckGo."""
+    """Run a bounded web search: free backends by default, a paid provider only when named."""
     cleaned = (query or "").strip()
     if not cleaned or len(cleaned) > 400:
         raise ValueError("query must be 1-400 characters")
@@ -230,15 +234,16 @@ def web_search(
     searx_url = (os.environ.get("SEARXNG_URL") or "").strip()
 
     try:
-        if pref == "tavily" or (pref == "auto" and tavily_key):
+        # Paid providers are explicit opt-in only (parity C3): auto never reads a key.
+        if pref == "tavily":
             if not tavily_key:
                 raise ValueError("TAVILY_API_KEY is not configured")
             return _search_tavily(cleaned, cap, tavily_key, timeout)
-        if pref == "brave" or (pref == "auto" and brave_key):
+        if pref == "brave":
             if not brave_key:
                 raise ValueError("BRAVE_API_KEY is not configured")
             return _search_brave(cleaned, cap, brave_key, timeout)
-        if pref == "searxng" or (pref == "auto" and searx_url):
+        if pref == "searxng":
             if not searx_url:
                 raise ValueError("SEARXNG_URL is not configured")
             return _search_searxng(cleaned, cap, searx_url, timeout)
@@ -251,8 +256,17 @@ def web_search(
             return _search_duckduckgo(cleaned, cap, timeout)
         if pref in ("bing", "bing_rss"):
             return _search_bing_rss(cleaned, cap, timeout)
-        # Auto zero-config: prefer ddgs, then DuckDuckGo HTML (higher relevance for acronyms/technical terms), then Bing RSS.
+
+        # Free-first auto: SearXNG (self-hosted, when configured), then ddgs,
+        # then DuckDuckGo HTML (higher relevance for acronyms/technical terms), then Bing RSS.
         def _auto_search(q: str) -> dict[str, Any]:
+            if searx_url:
+                try:
+                    sx_res = _search_searxng(q, cap, searx_url, timeout)
+                    if sx_res.get("results"):
+                        return sx_res
+                except Exception:  # noqa: BLE001
+                    pass
             ddgs_res = _search_ddgs(q, cap, timeout)
             if ddgs_res is not None and ddgs_res.get("results"):
                 return ddgs_res
