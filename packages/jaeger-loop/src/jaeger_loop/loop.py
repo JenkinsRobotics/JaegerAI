@@ -136,6 +136,7 @@ _CORE_DIRECT_TOOLS = frozenset({
 })
 
 _PROGRESSIVE_THRESHOLD = 24
+_BRIDGE_TOOLS = frozenset({"tool_search", "tool_describe", "tool_call"})
 
 
 def _format_deferred_catalog(deferred_tools: Sequence[Mapping[str, Any]]) -> str:
@@ -307,7 +308,13 @@ class AgentLoop:
         """Return model-visible tool schemas (append-only prefix order when progressive is active)."""
         all_tools = [t for t in (self._tools.list_tools() or ()) if isinstance(t, Mapping) and t.get("name")]
         if not self._active_tool_order:
-            return all_tools
+            # Every tool is already direct, so the bridge has nothing to defer. Showing a
+            # tool literally named "tool_call" beside the real ones makes Qwen-family models
+            # (whose chat template wraps every call in <tool_call> tags) emit the target's
+            # arguments under that name instead of the real tool's.
+            if all(str(t["name"]) in _BRIDGE_TOOLS for t in all_tools):
+                return all_tools
+            return [t for t in all_tools if str(t["name"]) not in _BRIDGE_TOOLS]
         by_name = {str(t["name"]): t for t in all_tools}
         return [by_name[nm] for nm in self._active_tool_order if nm in by_name]
 
