@@ -37,6 +37,24 @@ async def _select_model(
     return web.json_response({"ok": True, **res})
 
 
+def _openai_model_entries(info: dict[str, Any]) -> list[dict[str, Any]]:
+    """OpenAI-style `data` rows: the `jaeger` alias first, then `jaeger/<catalog id>` once per id."""
+    active = str(info.get("active") or "")
+    entries: list[dict[str, Any]] = [{"id": "jaeger", "object": "model", "owned_by": "jaeger", "default": True}]
+    seen_ids = {"jaeger"}
+    for m in list(info.get("models") or []):
+        mid = str(m.get("id") or "").strip() if isinstance(m, dict) else ""
+        if mid and mid not in seen_ids:
+            seen_ids.add(mid)
+            entries.append({
+                "id": f"jaeger/{mid}",
+                "object": "model",
+                "owned_by": str(m.get("provider") or "local"),
+                "default": mid == active,
+            })
+    return entries
+
+
 def register_models_routes(
     app: web.Application,
     *,
@@ -61,35 +79,38 @@ def register_models_routes(
     """Register `/v1/models*` routes cleanly on the Gateway app."""
     models_cache: dict[str, Any] = {"ts": 0.0, "info": None}
 
-    async def list_models(request: web.Request) -> web.Response:
-        force_refresh = request.query.get("refresh") in ("1", "true", "yes")
+    async def _models_info(force_refresh: bool = False) -> dict[str, Any]:
         now = time.monotonic()
         if not force_refresh and models_cache["info"] is not None and (now - models_cache["ts"]) < 10.0:
-            info = models_cache["info"]
-        else:
-            info = await asyncio.to_thread(models_provider) if models_provider is not None else {"active": "", "models": []}
-            models_cache["ts"] = time.monotonic()
-            models_cache["info"] = info
-        active = str(info.get("active") or "")
+            return models_cache["info"]
+        info = await asyncio.to_thread(models_provider) if models_provider is not None else {"active": "", "models": []}
+        models_cache["ts"] = time.monotonic()
+        models_cache["info"] = info
+        return info
+
+    async def list_models(request: web.Request) -> web.Response:
+        force_refresh = request.query.get("refresh") in ("1", "true", "yes")
+        info = await _models_info(force_refresh)
         raw_models = list(info.get("models") or [])
-        openai_data: list[dict[str, Any]] = [{"id": "jaeger", "object": "model", "owned_by": "jaeger", "default": True}]
-        seen_ids = {"jaeger"}
+        openai_data = _openai_model_entries(info)
         # Additive: Nexus reads a display `label` for every model; entries without one fall back to name/id.
         catalog_models = [
             {**m, "label": m.get("name") or m.get("id")} if isinstance(m, dict) and not m.get("label") else m
             for m in raw_models
         ]
-        for m in raw_models:
-            mid = str(m.get("id") or "").strip() if isinstance(m, dict) else ""
-            if mid and mid not in seen_ids:
-                seen_ids.add(mid)
-                openai_data.append({
-                    "id": f"jaeger/{mid}",
-                    "object": "model",
-                    "owned_by": str(m.get("provider") or "local"),
-                    "default": mid == active,
-                })
         return web.json_response({"ok": True, "object": "list", "data": openai_data, "default": "jaeger", "candidate_check": routing_checker is not None, **info, "models": catalog_models})
+
+    async def retrieve_model(request: web.Request) -> web.Response:
+        """OpenAI-compatible `GET /v1/models/{model}` for the ids listed in `/v1/models` `data`."""
+        model_id = request.match_info["model_id"]
+        for entry in _openai_model_entries(await _models_info()):
+            if entry["id"] == model_id:
+                return web.json_response(entry)
+        return web.json_response(
+            {"error": {"message": f"The model '{model_id}' does not exist", "type": "invalid_request_error",
+                       "param": "model", "code": "model_not_found"}},
+            status=404,
+        )
 
     async def select_model(request: web.Request) -> web.Response:
         return await _select_model(request, model_selector, models_cache)
@@ -278,6 +299,8 @@ def register_models_routes(
     app.router.add_get("/v1/models/routing", get_model_routing)
     app.router.add_put("/v1/models/routing", put_model_routing)
     register_model_readiness_route(app, routing_checker, models_provider)
+    # Registered last and limited to `jaeger` / `jaeger/...` ids so it never shadows the static /v1/models/* routes.
+    app.router.add_get(r"/v1/models/{model_id:jaeger(?:/.+)?}", retrieve_model)
 
 
 def register_model_readiness_route(
