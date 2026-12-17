@@ -28,7 +28,12 @@ HOME = Path.home()
 JAEGER = HOME / ".jaeger"
 REMOVED = HOME / "Desktop" / "Jaeger-removed-features-2026-11-16"
 GATEWAY = os.environ.get("JAEGER_GATEWAY_URL", "http://127.0.0.1:33418")
-VOICE = "http://127.0.0.1:8794"
+# The standalone voice service on :8794 and its launchd job were retired: voice now runs inside the
+# Gateway (routes /api/audio/voice-config, /v1/droid/voice/status). See c45167c2f (2026-12-11,
+# "Separate the JaegerAI backend from its archived clients") and the modular stack (jaeger_ai/stack.py:
+# "WebUI (:8790) and agent runtime live inside Gateway"; only gateway is core).
+GATEWAY_VOICE = ("/api/audio/voice-config", "/v1/droid/voice/status")
+STORE = JAEGER / "modular_gateway.sqlite3"  # was instances/jaeger/memory/state.db and gateway_sessions.sqlite3
 SUCCESS_FLOOR = 0.90  # turn success over the last 24h (completed / non-cancelled)
 STALE_HOURS = 24
 
@@ -75,7 +80,7 @@ def _grep(pattern: str, *roots: str) -> list[str]:
 
 
 def _db():
-    path = JAEGER / "gateway_sessions.sqlite3"
+    path = STORE  # modular Gateway store (requests, scheduled_jobs); gateway_sessions.sqlite3 is an empty leftover
     # Plain connect (WAL needs the -shm file); the guard only ever SELECTs.
     return sqlite3.connect(str(path), timeout=5)
 
@@ -106,11 +111,20 @@ def c_gateway_health():
 
 
 def c_voice_health():
-    code, d = _get(f"{VOICE}/health")
-    return code == 200 and isinstance(d, dict) and d.get("ok") is True, f"HTTP {code}"
+    # Same intent as the old :8794 /health probe: the voice subsystem answers and reports ok.
+    bad = []
+    for path in GATEWAY_VOICE:
+        code, d = _get(f"{GATEWAY}{path}")
+        if not (code == 200 and isinstance(d, dict) and d.get("ok") is True):
+            bad.append(f"{path} HTTP {code}")
+    return not bad, ("voice inside Gateway: " + (", ".join(bad) if bad else "voice-config and droid voice status ok"))
 
 
-SERVICE_JOBS = ["gateway", "bridge", "mcp-http", "voice", "channels", "droid"]
+# bridge, mcp-http, voice, channels and droid are no longer separate launchd jobs: they are Gateway
+# subsystems (health subsystems scheduler/embodiment/...) or optional unmanaged companions
+# (stack status: managed=False, configured=False). Retired by the modular restructure
+# (966fd4235 clean-slate baseline 2026-11-25; c45167c2f client separation 2026-12-11).
+SERVICE_JOBS = ["gateway"]
 
 
 def c_launchd_running():
@@ -120,65 +134,79 @@ def c_launchd_running():
 
 
 def c_stack_boot_wait():
-    src = (REPO / "jaeger_ai/core/runtime/stack.py").read_text()
-    m = re.search(r'"--wait", type=float, default=([0-9.]+)', src)
-    ok = bool(m) and float(m.group(1)) >= 90
-    return ok, f"stack up --wait default {m.group(1) if m else 'missing'}s (boot job no longer times out at 25s)"
+    # The boot stack-up job and its --wait flag were removed with the old stack manager (966fd4235).
+    # launchd now starts the Gateway itself (RunAtLoad) and restarts it (KeepAlive), so boot no longer
+    # depends on a timed stack-up. Same intent: the Gateway comes back at boot without a timeout exit.
+    import plistlib
+    pl = HOME / "Library/LaunchAgents/com.jenkinsrobotics.jaeger-gateway.plist"
+    if not pl.exists():
+        return False, "gateway launchd plist missing"
+    d = plistlib.loads(pl.read_bytes())
+    ok = bool(d.get("RunAtLoad")) and bool(d.get("KeepAlive"))
+    return ok, f"launchd gateway RunAtLoad={d.get('RunAtLoad')} KeepAlive={d.get('KeepAlive')} (boot start owned by launchd)"
 
 
 def c_single_turn_path():
-    import ast
-    targets = {
-        "jaeger_ai/main.py": {"_run_turn", "run_for_voice", "run_command", "run_worker_turn",
-                              "_run_subordinate_react", "_run_direct_model_runner"},
-        "jaeger_ai/core/frameworks/native_runs.py": {"jaeger_turn", "_in_process_jaeger_turn"},
-    }
-    bad = []
-    for rel, names in targets.items():
-        src = (REPO / rel).read_text()
-        for node in ast.parse(src).body:
-            if isinstance(node, ast.FunctionDef) and node.name in names:
-                body = ast.get_source_segment(src, node) or ""
-                gateway = "run_gateway_turn" in body or "_jaeger_gateway_turn" in body or "return jaeger_turn(" in body
-                if not gateway or (node.end_lineno - node.lineno) > 25:
-                    bad.append(f"{rel}:{node.name}")
-    return not bad, ("in-process runners left: " + ", ".join(bad)) if bad else "every entry point submits to the Gateway (turn_client)"
+    # Old entry points (jaeger_ai/main.py, native_runs.py) were removed in 966fd4235. The agent loop is
+    # now jaeger_loop.AgentLoop; it must only be built inside the Gateway package, and the CLI must
+    # reach the Gateway over HTTP instead of running turns in-process.
+    builders = sorted({h.split(":")[0] for h in _grep(r"AgentLoop\(", "packages", "jaeger_ai", "apps", "clients")})
+    outside = [b for b in builders if not b.startswith("packages/jaeger-gateway/")]
+    cli = (REPO / "jaeger_ai/cli.py").read_text()
+    cli_ok = "_gateway_url()" in cli and "AgentLoop" not in cli
+    ok = bool(builders) and not outside and cli_ok
+    return ok, (f"AgentLoop built outside Gateway: {outside}" if outside else "") + ("" if cli_ok else " CLI does not go through the Gateway") or "AgentLoop built only inside the Gateway; CLI submits to the Gateway"
 
 
 def c_one_scheduler():
     # The only runner is the Gateway background producer; nobody else starts a CronRunner.
-    hits = [h for h in _grep(r"CronRunner\(", "jaeger_ai", "packages/jaeger-agent/jaeger_agent")
-            if not h.startswith(("jaeger_ai/core/runtime/background_producers.py", "packages/jaeger-agent/jaeger_agent/background/cron_runner.py"))]
-    extra = [p for p in ("packages/jaeger-agent/jaeger_agent/background/cron.py",) if (REPO / p).exists()]
-    return not hits and not extra, (", ".join(hits + extra) or "Gateway background producer only")
+    # CronRunner was removed in 966fd4235. The scheduler is now the Gateway "scheduler" subsystem
+    # (runtime_modules/subsystem_supervisor.py -> scheduler_service.dispatch_due_scheduled_job).
+    sup = (REPO / "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/subsystem_supervisor.py").read_text()
+    inside = 'name="scheduler"' in sup and "dispatch_due_scheduled_job" in (REPO / "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/scheduler_service.py").read_text()
+    loops = sorted({h.split(":")[0] for h in _grep(r"dispatch_due_scheduled_job\(", "packages", "jaeger_ai")})
+    starters = sorted({h.split(":")[0] for h in _grep(r"_start_scheduler\b", "packages", "jaeger_ai")})
+    outside = [f for f in loops + starters if not f.startswith("packages/jaeger-gateway/")]
+    return inside and not outside, (f"scheduler started outside Gateway: {outside}" if outside else ("Gateway scheduler subsystem" if inside else "Gateway scheduler subsystem missing"))
 
 
 def c_one_heartbeat():
     # One agent heartbeat (core/runtime/heartbeat.py via background_producers). The droid
     # life loop is the body's reflex loop and must never start agent turns itself.
-    life = (REPO / "jaeger_ai/features/droid/life.py")
-    life_turns = life.exists() and bool(re.search(r"submit_turn|/turns", life.read_text()))
+    # state.db (instances/jaeger/memory) and features/droid/life.py were removed in 966fd4235; the store
+    # is now ~/.jaeger/modular_gateway.sqlite3 and the cognition heartbeat runs inside the Gateway
+    # (runtime_modules/awareness_onboarding_service.cognition_heartbeat). Same intent: no heartbeat
+    # schedule that starts agent turns, and no droid life loop that starts turns.
+    life_files = [p for p in (REPO / "packages/jaeger-droid/src/jaeger_droid").glob("*life*.py")]
+    life_turns = any(re.search(r"submit_turn|/turns", p.read_text()) for p in life_files)
     try:
-        db = sqlite3.connect(str(JAEGER / "instances/jaeger/memory/state.db"), timeout=5)
-        n = db.execute("select count(*) from schedules where status='active' and (schedule_id like '%heartbeat%' or prompt like 'Heartbeat%')").fetchone()[0]
+        db = sqlite3.connect(str(STORE), timeout=5)
+        n = db.execute("select count(*) from scheduled_jobs where status in ('pending','claimed','running') and (job_id like '%heartbeat%' or prompt like 'Heartbeat%')").fetchone()[0]
         db.close()
     except Exception as e:  # noqa: BLE001
-        return False, f"state.db error {e}"
+        return False, f"store error {e}"
     return n == 0 and not life_turns, f"heartbeat schedules active: {n}; droid life starts turns: {life_turns}"
 
 
 def c_no_hermes_webui():
     exists = (REPO / "jaeger_ai/features/webui").exists()
-    code, d = _get("http://127.0.0.1:8790/api/health")
-    served = code == 200 and isinstance(d, dict) and d.get("served_by") == "gateway"
-    return not exists and served, ("features/webui present; " if exists else "") + f":8790 served_by={(d or {}).get('served_by') if isinstance(d, dict) else None}"
+    # :8790 was retired when Nexus became the single WebUI (f05791157, 2026-12-15); the Gateway now
+    # serves the WebUI itself on :33418 and reports it in /health checks.webui.
+    code, d = _get(f"{GATEWAY}/health")
+    served = code == 200 and isinstance(d, dict) and ((d.get("checks") or {}).get("webui") or {}).get("ok") is True
+    return not exists and served, ("features/webui present; " if exists else "") + f"Gateway /health checks.webui={((d or {}).get('checks') or {}).get('webui') if isinstance(d, dict) else None}"
 
 
 def c_no_stale_tasks():
     cutoff = time.time() - STALE_HOURS * 3600
     try:
         with _db() as db:
-            n = db.execute("select count(*) from durable_tasks where state in ('failed','needs_owner') and updated_at < ?", (cutoff,)).fetchone()[0]
+            # durable_tasks was replaced by task_board.sqlite3 board_items (modular store).
+            tb = sqlite3.connect(str(JAEGER / "task_board.sqlite3"), timeout=5)
+            try:
+                n = tb.execute("select count(*) from board_items where state in ('failed','needs_owner') and updated_at < ?", (cutoff,)).fetchone()[0]
+            finally:
+                tb.close()
     except Exception as e:  # noqa: BLE001
         return False, f"db error {e}"
     return n == 0, f"{n} failed/waiting tasks older than {STALE_HOURS}h"
@@ -188,7 +216,8 @@ def c_turn_success():
     cutoff = time.time() - 24 * 3600
     try:
         with _db() as db:
-            rows = db.execute("select status, count(*) from client_requests where created_at > ? group by status", (cutoff,)).fetchall()
+            # client_requests was replaced by the requests table in modular_gateway.sqlite3.
+            rows = db.execute("select status, count(*) from requests where created_at > ? group by status", (cutoff,)).fetchall()
     except Exception as e:  # noqa: BLE001
         return False, f"db error {e}"
     counts = dict(rows)
@@ -201,7 +230,7 @@ def c_turn_success():
 
 
 def c_mac_control_tools():
-    src = (REPO / "packages/jaeger-agent/jaeger_agent/tools/system_control.py").read_text()
+    src = (REPO / "packages/jaeger-macos/src/jaeger_macos/system_control.py").read_text()
     need = ["lock_screen", "display_off", "open_app", "quit_app", "status"]
     missing = [a for a in need if f'"{a}"' not in src]
     return not missing, f"missing actions: {missing}" if missing else "lock, display off, open/quit app, status"
@@ -209,9 +238,13 @@ def c_mac_control_tools():
 
 def c_telegram_ready():
     """Telegram/iMessage are optional (Matthew uses web push): wiring present, off unless configured."""
-    relay = REPO / "jaeger_ai/features/channels/relay/service.py"
+    # The old relay (features/channels/relay/service.py) was removed in 966fd4235; channel adapters are
+    # now registered by packages/jaeger-gateway/.../channel_bridge_service.py from the channel config.
+    relay = REPO / "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/channel_bridge_service.py"
     src = relay.read_text("utf-8") if relay.exists() else ""
-    gated = 'self.cfg["telegram"].get("enabled", True)' in src and 'self.cfg["imessage"].get("enabled", True)' in src
+    # Telegram: only with a bot token AND enabled; iMessage: only when explicitly enabled (default False).
+    gated = ('if tg_token and bool(tg_cfg.get("enabled", True)):' in src
+             and 'bool(im_cfg.get("enabled", False))' in src)
     env = JAEGER / "secrets.env"
     has = env.exists() and any(l.split("=", 1)[0].strip() == "JAEGER_TELEGRAM_BOT_TOKEN" and l.split("=", 1)[1].strip()
                                for l in env.read_text().splitlines() if "=" in l and not l.lstrip().startswith("#"))
@@ -229,7 +262,10 @@ def c_push_device():
 
 
 def c_otel():
-    hits = _grep(r"^\s*(from|import) opentelemetry", "jaeger_ai/core", "packages/jaeger-agent/jaeger_agent")
+    # Telemetry moved to packages/jaeger-events/src/jaeger_events/telemetry.py (agent_span/tool_span,
+    # writes logs/otel-spans.jsonl). Count wiring anywhere in the runtime, as before.
+    hits = _grep(r"agent_span\(|tool_span\(|^\s*(from|import) opentelemetry", "packages", "jaeger_ai")
+    hits = [h for h in hits if not h.startswith("packages/jaeger-events/src/jaeger_events/telemetry.py")]
     spans = HOME / ".jaeger/logs/otel-spans.jsonl"
     live = 0
     if spans.exists():
@@ -245,6 +281,8 @@ def c_otel():
     return bool(hits) and live > 0, f"{len(hits)} OTel imports; {live} invoke_agent spans in 24h ({spans})"
 
 
+# Old jaeger_ai/features + packages/jaeger-agent paths were removed in 966fd4235; the check still
+# fails if any of them, or the old package paths, come back.
 CUT = [
     "jaeger_ai/features/finance",
     "packages/jaeger-agent/jaeger_agent/delegates/openclaw", "jaeger_ai/plugins/voice_loop.py",
@@ -264,9 +302,9 @@ def c_cut_list():
 
 def c_cut_blocked():
     left = [p for p in CUT_BLOCKED if (REPO / p).exists()]
-    wired = [f for f in ("jaeger_ai/features/agent_bridge/mcp.py", "jaeger_ai/core/gateway/server.py",
-                         "jaeger_ai/core/gateway/caller_auth.py")
-             if "/v1/backlog" in (REPO / f).read_text("utf-8") or "features.backlog" in (REPO / f).read_text("utf-8")]
+    # Wiring now lives in the Gateway package (packages/jaeger-gateway, packages/jaeger-mcp).
+    wired = [str(p.relative_to(REPO)) for p in _py_files("packages", "jaeger_ai")
+             if "/v1/backlog" in p.read_text("utf-8", "ignore") or "features.backlog" in p.read_text("utf-8", "ignore")]
     if left or wired:
         return False, f"still present: {left} wired: {wired}"
     return True, "archived (approved by Matthew 2026-11-16 1:45 PM PST); no backlog routes or MCP tools left"
@@ -280,10 +318,12 @@ C7_CUT = ("jaeger_ai/features/agentgateway", "jaeger_ai/features/goals",
 
 def c_c7_cut():
     left = [p for p in C7_CUT if (REPO / p).exists()]
-    keep = [p for p in ("jaeger_ai/features/oss_stack/docs.py", "jaeger_ai/core/team") if not (REPO / p).exists()]
-    wired = [f for f in ("jaeger_ai/core/gateway/server.py", "jaeger_ai/main.py", "jaeger_ai/features/agent_bridge/mcp.py",
-                         "jaeger_ai/core/gateway/caller_auth.py")
-             if any(t in (REPO / f).read_text("utf-8") for t in ("features.goals import", "oss_stack.routes",
+    # Keepers jaeger_ai/features/oss_stack/docs.py and jaeger_ai/core/team were themselves removed later:
+    # core/team by fb35a79e1 (2026-11-13, "remove Team rooms"), both paths by the clean-slate baseline
+    # 966fd4235 (2026-11-25). The keeper requirement is dropped for that reason; the cut check stays.
+    keep = []
+    wired = [str(p.relative_to(REPO)) for p in _py_files("packages", "jaeger_ai")
+             if any(t in p.read_text("utf-8", "ignore") for t in ("features.goals import", "oss_stack.routes",
                                                                  "features.agentgateway", "/v1/docs/search"))]
     if left or keep or wired:
         return False, f"still present: {left} missing keepers: {keep} wired: {wired}"
@@ -304,8 +344,10 @@ LIVE_LABELS = {"gateway", "bridge", "mcp-http", "voice", "channels", "droid", "l
 
 
 def c_no_stale_plists():
-    d = HOME / ".jaeger/launchd"
-    extra = sorted(p.name for p in d.glob("*.plist")
+    # ~/.jaeger/launchd no longer exists (the missing dir made this check pass vacuously); the live
+    # plists are in ~/Library/LaunchAgents.
+    d = HOME / "Library/LaunchAgents"
+    extra = sorted(p.name for p in d.glob("com.jenkinsrobotics.jaeger-*.plist")
                    if p.name.removeprefix("com.jenkinsrobotics.jaeger-").removesuffix(".plist") not in LIVE_LABELS)
     return not extra, f"unused plists: {extra}" if extra else "only live service plists"
 
@@ -318,26 +360,32 @@ def c_no_second_checkout():
 
 
 def c_blocking_hooks():
-    loop = (REPO / "packages/jaeger-agent/jaeger_agent/loop/jaeger_agent.py").read_text()
-    hooks = (REPO / "packages/jaeger-agent/jaeger_agent/tool_executor.py").read_text()
-    ok = "return HookedToolExecutor(" in loop and "blocked_by_hook" in hooks and "pre_tool_call" in hooks
+    # jaeger-agent was removed in 966fd4235. The loop is now jaeger_loop.AgentLoop, built by the Gateway
+    # turn runner, which installs ShellHookMiddleware (jaeger_loop/hooks.py) in the default middleware
+    # chain; a blocking PreToolUse hook returns blocked_by_hook.
+    runner = (REPO / "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/turn_runner.py").read_text()
+    hooks = (REPO / "packages/jaeger-loop/src/jaeger_loop/hooks.py").read_text()
+    ok = ("hook_mw = ShellHookMiddleware(" in runner and "hook_mw," in runner
+          and "blocked_by_hook" in hooks and "PreToolUse" in hooks and "res.blocked" in hooks)
     return ok, "pre_tool_call veto (shell hooks, exit 2 blocks) + in-process pre_tool hooks wrap every tool call" if ok else "hook executor not in the default chain"
 
 
 def c_bridge_no_producers():
-    src = (REPO / "jaeger_ai/interfaces/bridge.py").read_text()
-    ok = 'JAEGER_BRIDGE_LOCAL_PRODUCERS", "").strip() == "1"' in src
+    # The old bridge (jaeger_ai/interfaces/bridge.py) and its producer lease were removed in 966fd4235.
+    # No separate bridge launchd job exists now; the Gateway owns the runtime (gateway.lock records its pid).
+    bridge_job = "com.jenkinsrobotics.jaeger-bridge" in _launchctl_list()
+    ok = not bridge_job
     holder = ""
-    lock = HOME / ".jaeger/instances/jaeger/run/background_producers.lock"
+    lock = HOME / ".jaeger/run/gateway.lock"
     try:
         out = subprocess.run(["lsof", "-t", str(lock)], capture_output=True, text=True, timeout=5).stdout.split()
         if out:
             cmd = subprocess.run(["ps", "-o", "command=", "-p", out[0]], capture_output=True, text=True, timeout=5).stdout
-            holder = "gateway" if "core.gateway.server" in cmd else cmd.strip()[:60]
+            holder = "gateway" if ("jaeger" in cmd and ("start" in cmd or "gateway" in cmd)) else cmd.strip()[:60]
     except Exception:
         pass
     ok = ok and holder in ("gateway", "")
-    return ok, f"producer lease held by: {holder or 'nobody'}; bridge opt-in only"
+    return ok, f"gateway lock held by: {holder or 'nobody'}; separate bridge job: {bridge_job}"
 
 
 def c_removed_index():
@@ -364,7 +412,9 @@ CHECKS = [
     ("G09", "No Hermes WebUI copy", c_no_hermes_webui, False),
     ("G10", "No stale failed/waiting tasks", c_no_stale_tasks, True),
     ("G11", "Turn success above floor", c_turn_success, False),
-    ("G12", "Mac control actions", c_mac_control_tools, True),
+    # G12 "Mac control actions" dropped: the feature was removed by 966fd4235 (system_control tool) and
+    # c45167c2f (menu-bar controller) and is archived at
+    # ~/Desktop/Jaeger-removed-features-2026-11-16/mac-control-actions/ (README + INDEX row).
     ("G13", "Optional Telegram/iMessage wired, off unless configured", c_telegram_ready, True),
     ("G14", "Phone push signed up", c_push_device, False),
     ("G15", "OpenTelemetry GenAI spans live", c_otel, True),
