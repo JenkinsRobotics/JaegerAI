@@ -14,10 +14,12 @@ def test_runtime_wave3_acp_bridge_wiring(tmp_path: Path) -> None:
         assert rt.acp_bridge is not None
         assert rt.acp_bridge._rests is rt.provider_rests
 
-        # Discovery lists all 6 built-in ACP CLI adapters without crashing
+        # Discovery lists all 5 built-in ACP CLI adapters without crashing (no Hermes adapter: Jaeger
+        # is independent of Hermes at runtime)
         agents = rt.acp_bridge.list_agents()
         agent_ids = {a["agent_id"] for a in agents}
-        assert {"claude", "codex", "gemini", "opencode", "cursor", "hermes"} <= agent_ids
+        assert {"claude", "codex", "gemini", "opencode", "cursor"} <= agent_ids
+        assert "hermes" not in agent_ids
 
         # Fake ACP echo script wired via command override executes cleanly through runtime's bridge
         fake = tmp_path / "echo_acp.py"

@@ -205,7 +205,9 @@ def test_hydrate_login_path_and_discovery() -> None:
     assert "/opt/homebrew/bin" in p or "/usr/local/bin" in p
     agents = discover_acp_agents(path_override="", probe_shell=False)
     ids = {a["agent_id"] for a in agents}
-    assert {"claude", "codex", "gemini", "opencode", "cursor", "hermes"} <= ids
+    assert {"claude", "codex", "gemini", "opencode", "cursor"} <= ids
+    # Jaeger is independent of Hermes at runtime: no "hermes" ACP adapter may be registered.
+    assert "hermes" not in ids
     assert all(a["available"] is False for a in agents)
 
 

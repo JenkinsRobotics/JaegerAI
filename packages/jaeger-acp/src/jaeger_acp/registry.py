@@ -140,15 +140,6 @@ BUILTIN_ACP_AGENTS: tuple[AcpAgentSpec, ...] = (
         install_hint="Install Cursor CLI from cursor.com",
         env_allowlist=("CURSOR_API_KEY",),
     ),
-    AcpAgentSpec(
-        agent_id="hermes",
-        display_name="Hermes Agent",
-        binary="hermes",
-        args=("acp",),
-        provider_key="hermes",
-        install_hint="pip install hermes-agent",
-        env_allowlist=("HERMES_HOME",),
-    ),
 )
 
 _COMMON_BIN_DIRS = (

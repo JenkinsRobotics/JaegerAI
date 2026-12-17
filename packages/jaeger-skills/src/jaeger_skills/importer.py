@@ -23,7 +23,9 @@ KNOWN_AGENT_SOURCES: dict[str, tuple[str, ...]] = {
     "codex": (".codex",),
     "cursor": (".cursor",),
     "openclaw": (".openclaw",),
-    "hermes": (".hermes",),
+    # Hermes' agent home is deliberately NOT listed here: Jaeger must not read Hermes state at
+    # runtime. A one-off migration from an old Hermes install is still possible only when the
+    # caller explicitly passes ``source_dir=<path>`` to ``import_external_agent`` (no $HOME probing).
     "agentskills": (".agents",),
 }
 
