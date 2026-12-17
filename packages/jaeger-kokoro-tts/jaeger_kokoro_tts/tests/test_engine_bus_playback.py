@@ -130,7 +130,9 @@ def test_stop_during_synthesis_does_not_publish_late_audio(monkeypatch):
 @pytest.mark.parametrize("drain_result", [True, False])
 def test_stop_during_drain_never_acknowledges_completed_playback(monkeypatch, drain_result):
     from jaeger_kokoro_tts.node import TTSNode
-    from jaeger_os.contract import topics
+    # The node publishes this package's standalone bus contract, not the
+    # retired monolith's; a stop must still be acked through the same type.
+    from jaeger_kokoro_tts._bus_compat import topics
 
     entered, release = threading.Event(), threading.Event()
 
