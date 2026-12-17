@@ -235,6 +235,35 @@ def execute_turn(
     hub: SessionEventHub,
     images: list[str] | None = None,
 ) -> Mapping[str, Any]:
+    # Local-only OpenTelemetry GenAI span for the whole turn (restored wiring from before 966fd4235,
+    # which wrapped the Gateway turn in jaeger_events.agent_span). Attributes carry IDs and the
+    # verdict only, never prompt text or secrets. Telemetry never breaks a turn.
+    try:
+        from jaeger_events import agent_span, mark
+        ctx = ACTIVE_RUN_CONTEXT.get() or {}
+        request_id = str(ctx.get("request_id") or "") or None
+        mode = str(ctx.get("interaction_tier") or "") or None
+    except Exception:  # noqa: BLE001
+        return _execute_turn_inner(rt, session_id, prompt, generation, hub, images)
+    with agent_span("jaeger", session_id, request_id, mode) as current:
+        result = _execute_turn_inner(rt, session_id, prompt, generation, hub, images)
+        try:
+            if isinstance(result, Mapping):
+                mark(current, **{"jaeger.verdict": str(result.get("verdict") or ""),
+                                 "jaeger.tool_calls": len(result.get("tool_calls") or ())})
+        except Exception:  # noqa: BLE001
+            pass
+        return result
+
+
+def _execute_turn_inner(
+    rt: Any,
+    session_id: str,
+    prompt: str,
+    generation: int,
+    hub: SessionEventHub,
+    images: list[str] | None = None,
+) -> Mapping[str, Any]:
     from .acp_turn_runner import execute_acp_bot_turn, resolve_acp_bot_for_turn
     from .subagent_loop_builder import guard_local_model_port
 

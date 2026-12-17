@@ -17,6 +17,7 @@ import logging
 import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Protocol, Sequence
 
@@ -567,7 +568,17 @@ class AgentLoop:
             prev = chain
             chain = lambda n, a, m=mw, nxt=prev: m.on_tool_call(ctx, n, a, nxt)
         with bind_tool_session(ctx.session_id):
-            return chain(tool_name, args)
+            # Local-only OTel GenAI tool span (restored from the pre-966fd4235 ToolExecutor wiring).
+            # Records the tool name and ok/error type only, never arguments or results.
+            try:
+                from jaeger_events import mark, tool_span
+            except Exception:  # noqa: BLE001
+                return chain(tool_name, args)
+            with tool_span(tool_name) as current:
+                result = chain(tool_name, args)
+                if getattr(result, "ok", True) is False:
+                    mark(current, **{"error.type": "tool_error"})
+                return result
 
     def _is_read_only(self, tool_name: str) -> bool:
         resolved = self._resolve_tool_name(tool_name)
@@ -633,7 +644,7 @@ class AgentLoop:
                 if len(batch) > 1:
                     with ThreadPoolExecutor(max_workers=min(8, len(batch))) as pool:
                         futs = [
-                            (tc, pool.submit(self._invoke_tool, ctx, str(tc.get("name") or ""), tc.get("arguments", {})))
+                            (tc, pool.submit(copy_context().run, self._invoke_tool, ctx, str(tc.get("name") or ""), tc.get("arguments", {})))
                             for tc in batch
                         ]
                         for tc, fut in futs:
