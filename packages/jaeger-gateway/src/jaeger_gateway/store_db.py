@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from .awake import SCHEMA as AWAKE_SCHEMA
+from .routine_history import SCHEMA as ROUTINE_HISTORY_SCHEMA
 from .work_review import SCHEMA as WORK_REVIEW_SCHEMA
 
 MAIN_CHAT_SESSION_ID = "sess_jaeger_chat"
@@ -270,6 +271,7 @@ class StoreDatabase:
             conn.executescript(WORK_REVIEW_SCHEMA)
             conn.executescript(_CORE_SCHEMA)
             conn.executescript(AWAKE_SCHEMA)
+            conn.executescript(ROUTINE_HISTORY_SCHEMA)
             journal_cols = {r["name"] for r in conn.execute("PRAGMA table_info(awake_work)")}
             if "pinned" not in journal_cols:
                 conn.execute("ALTER TABLE awake_work ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")

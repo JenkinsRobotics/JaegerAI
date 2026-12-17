@@ -174,6 +174,7 @@ def _edit(
             due = row["due_at"]
         if recurrence:
             kind = "cron" if cron else "fixed_delay"
+            meta.pop("catch_up", None)
             meta.update(
                 cron_expr=cron,
                 interval_s=interval,

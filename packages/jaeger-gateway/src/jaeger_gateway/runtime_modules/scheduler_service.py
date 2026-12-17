@@ -428,6 +428,17 @@ def dispatch_due_scheduled_job(rt: Any) -> None:
         )
 
 
+def plan_catch_up(rt: Any) -> None:
+    """Book missed slots and stagger overdue routine fires before dispatch (H10)."""
+    try:
+        plans = rt.store.plan_routine_catch_up()
+    except Exception:  # catch-up bookkeeping must never stop the scheduler
+        logger.warning("Routine catch-up planning failed", exc_info=True)
+        return
+    if plans:
+        logger.info("Routine catch-up planned for %d overdue fire(s)", len(plans))
+
+
 def scheduler_loop(rt: Any) -> None:
     observed: dict[str, float] = {}
     next_scan = 0.0
@@ -437,6 +448,7 @@ def scheduler_loop(rt: Any) -> None:
             if now >= next_scan:
                 next_scan = now + CHECK_INTERVAL_S
                 check_claims(rt, observed, now)
+                plan_catch_up(rt)
             dispatch_due_scheduled_job(rt)
         except Exception:  # noqa: BLE001
             logger.debug("Scheduler iteration failed", exc_info=True)

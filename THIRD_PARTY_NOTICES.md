@@ -13,7 +13,7 @@ This repository incorporates adapted modular components, specifications, and ref
 | Project | License | Adapted Scope |
 |---|---|---|
 | **Aider** (`Aider-AI/aider`) | Apache-2.0 | Tree-sitter + PageRank RepoMap (`jaeger-repomap`), fuzzy search/replace & patch editors, tree-sitter linter, git repo utilities |
-| **Hermes Agent** (`NousResearch/hermes-agent`) | MIT | Tool schema sanitization, API error classifier, message sanitization, secret redaction, dangerous-command detection, MCP 2.x client, skills guard & manager, ACP adapter, external agent migrator (`jaeger-skills/importer.py`), session export renderers and branch lineage naming (`jaeger-gateway/session_branch_export.py`) |
+| **Hermes Agent** (`NousResearch/hermes-agent`) | MIT | Tool schema sanitization, API error classifier, message sanitization, secret redaction, dangerous-command detection, MCP 2.x client, skills guard & manager, ACP adapter, external agent migrator (`jaeger-skills/importer.py`), session export renderers and branch lineage naming (`jaeger-gateway/session_branch_export.py`), routine incident signatures and missed-run booking (`jaeger-gateway/routine_history.py`) |
 | **Pydantic AI** (`pydantic/pydantic-ai`) | MIT | Streaming parts manager, prompt-cache collapse detection, SpanTree agentic evaluators, CSRF/Host hardening |
 | **LangGraph** (`langchain-ai/langgraph`) | MIT | Durable SQLite Pregel execution patterns, multitask & disconnect strategies, resumable streaming |
 | **AG2** (`ag2ai/ag2`) | Apache-2.0 | A2UI / AG-UI / MCP-UI protocols, compaction verification, ephemeral statusbar middleware, realtime voice cascade |

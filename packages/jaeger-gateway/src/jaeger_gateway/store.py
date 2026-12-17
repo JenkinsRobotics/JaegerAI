@@ -9,6 +9,7 @@ from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any, Mapping
 
+from . import routine_history
 from .awake import AwakeRepository
 from .channel_agent_repo import ChannelAgentRepository
 from .checkpoint_repo import CheckpointRepository
@@ -129,6 +130,26 @@ class GatewayStore:
 
     def revive_series(self, series_id: str, session_id: str) -> dict[str, Any] | None:
         return self._schedule_office.revive_series(series_id, session_id)
+
+    def routine_runs(self, session_id: str, job_id: str, *, limit: int = 50) -> dict[str, Any] | None:
+        return routine_history.routine_runs(self._db, session_id, job_id, limit=limit)
+
+    def routine_health(self, session_id: str, keys: list[str]) -> dict[str, dict[str, Any]]:
+        return routine_history.health_map(self._db, session_id, keys)
+
+    def list_routine_incidents(self, session_id: str, *, state: str = "open", limit: int = 100) -> list[dict[str, Any]]:
+        return routine_history.list_incidents(self._db, session_id, state=state, limit=limit)
+
+    def close_routine_incident(self, session_id: str, incident_id: str, *, note: str = "") -> dict[str, Any] | None:
+        return routine_history.close_incident(self._db, session_id, incident_id, note=note)
+
+    def plan_routine_catch_up(
+        self, *, now: float | None = None, session_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        return routine_history.plan_catch_up(self._db, now=now, sid=session_id)
+
+    def routine_catch_up_status(self, session_id: str, *, now: float | None = None) -> dict[str, Any]:
+        return routine_history.catch_up_status(self._db, session_id, now=now)
 
     def claim_due_job(
         self, *, now: float | None = None, on_delivery: Callable[[dict[str, Any]], None] | None = None,

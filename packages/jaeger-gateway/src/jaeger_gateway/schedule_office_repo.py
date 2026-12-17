@@ -15,6 +15,7 @@ from jaeger_contracts.completion import normalize_completion
 from jaeger_orchestration import next_cron_time, validate_cron
 
 from . import routine_controls
+from .routine_history import strip_fire_metadata
 from .schedule_repo import insert_pending_job
 from .store_db import MAIN_CHAT_SESSION_ID, StoreDatabase, _normalize_missed_runs
 
@@ -411,7 +412,7 @@ class ScheduleOfficeRepository:
                 else:
                     conn.rollback()
                     return None
-                meta = json.loads(latest["metadata_json"] or "{}")
+                meta = strip_fire_metadata(json.loads(latest["metadata_json"] or "{}"))
                 fire_seq = int(latest["fire_seq"] or 0) + 1
                 new_id = f"job_{uuid.uuid4().hex[:12]}"
                 meta["fire_seq"] = fire_seq

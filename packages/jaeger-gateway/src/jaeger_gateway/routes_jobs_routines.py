@@ -10,12 +10,12 @@ from typing import Any
 from aiohttp import web
 
 from .routine_controls import RoutineConflict, clock_name, routine_fields, routine_view
-from .routes_helpers import owner_local_only, strict_json_object
+from .routes_helpers import optional_json_body, owner_local_only, strict_json_object
 from .store import MAIN_CHAT_SESSION_ID
 
 
 def register_jobs_routines_routes(app: web.Application, *, store: Any, workspace: str = "") -> None:
-    """Register `/v1/sessions/{id}/jobs*`, `/job-series/*`, and `/v1/autonomy/event-routines/*`."""
+    """Register `/v1/sessions/{id}/jobs*`, `/job-series/*`, `/routine-incidents*`, `/routine-catch-up` and `/v1/autonomy/event-routines/*`."""
 
     async def list_scheduled_jobs_route(request: web.Request) -> web.Response:
         if not owner_local_only(request):
@@ -26,8 +26,11 @@ def register_jobs_routines_routes(app: web.Application, *, store: Any, workspace
         store.main_chat_session()
         if request.query.get("view") == "routines":
             rows = await asyncio.to_thread(store.list_routines, sid)
+            keys = [str(row["series_id"] or row["job_id"]) for row in rows]
+            health = await asyncio.to_thread(store.routine_health, sid, keys)
             return web.json_response({"ok": True, "workspace": workspace, "timezone": clock_name(),
-                                      "jobs": [routine_view(row, workspace) for row in rows]},
+                                      "jobs": [{**routine_view(row, workspace), "health": health.get(key)}
+                                               for row, key in zip(rows, keys)]},
                                      headers={"Cache-Control": "no-store"})
         status_filter = (request.query.get("status") or "").strip() or None
         jobs = store.list_scheduled_jobs(sid, status=status_filter)
@@ -241,6 +244,78 @@ def register_jobs_routines_routes(app: web.Application, *, store: Any, workspace
             return web.json_response({"ok": False, "error": str(exc)}, status=404)
         return web.json_response({"ok": True, "series_id": series_id, "control": control})
 
+    def owner_main_session(request: web.Request, *, control: bool = False) -> web.Response | None:
+        allowed = local_control(request) if control else owner_local_only(request)
+        if not allowed:
+            return web.json_response({"ok": False, "error": "Routine history is owner-local only."}, status=403)
+        if request.match_info["session_id"] != MAIN_CHAT_SESSION_ID:
+            return web.json_response({"ok": False, "error": "session not found"}, status=404)
+        return None
+
+    def bounded_limit(request: web.Request, default: int) -> int | None:
+        try:
+            value = int(request.query.get("limit", str(default)))
+        except ValueError:
+            return None
+        return value if 1 <= value <= 500 else None
+
+    async def routine_runs_route(request: web.Request) -> web.Response:
+        """H10: run history, missed-run gaps, incidents and health for one routine."""
+        if (denied := owner_main_session(request)) is not None:
+            return denied
+        limit = bounded_limit(request, 50)
+        if limit is None:
+            return web.json_response({"ok": False, "error": "limit must be 1 to 500"}, status=400)
+        history = await asyncio.to_thread(
+            store.routine_runs, MAIN_CHAT_SESSION_ID, request.match_info["job_id"], limit=limit,
+        )
+        if history is None:
+            return web.json_response({"ok": False, "error": "job not found"}, status=404)
+        return web.json_response({"ok": True, **history}, headers={"Cache-Control": "no-store"})
+
+    async def list_routine_incidents_route(request: web.Request) -> web.Response:
+        if (denied := owner_main_session(request)) is not None:
+            return denied
+        limit = bounded_limit(request, 100)
+        if limit is None:
+            return web.json_response({"ok": False, "error": "limit must be 1 to 500"}, status=400)
+        try:
+            incidents = await asyncio.to_thread(
+                store.list_routine_incidents, MAIN_CHAT_SESSION_ID,
+                state=request.query.get("state", "open"), limit=limit,
+            )
+        except ValueError as error:
+            return web.json_response({"ok": False, "error": str(error)}, status=400)
+        return web.json_response({"ok": True, "incidents": incidents, "count": len(incidents)},
+                                 headers={"Cache-Control": "no-store"})
+
+    async def close_routine_incident_route(request: web.Request) -> web.Response:
+        if (denied := owner_main_session(request, control=True)) is not None:
+            return denied
+        body = await optional_json_body(request)
+        note = body.get("note", "") if isinstance(body, dict) else ""
+        if not isinstance(note, str):
+            return web.json_response({"ok": False, "error": "note must be text"}, status=400)
+        incident = await asyncio.to_thread(
+            store.close_routine_incident, MAIN_CHAT_SESSION_ID, request.match_info["incident_id"], note=note,
+        )
+        if incident is None:
+            return web.json_response({"ok": False, "error": "incident not found"}, status=404)
+        return web.json_response({"ok": True, "incident": incident})
+
+    async def routine_catch_up_status_route(request: web.Request) -> web.Response:
+        if (denied := owner_main_session(request)) is not None:
+            return denied
+        status = await asyncio.to_thread(store.routine_catch_up_status, MAIN_CHAT_SESSION_ID)
+        return web.json_response({"ok": True, **status}, headers={"Cache-Control": "no-store"})
+
+    async def routine_catch_up_run_route(request: web.Request) -> web.Response:
+        """Plan catch-up now instead of waiting for the next scheduler scan. Never fires a run itself."""
+        if (denied := owner_main_session(request, control=True)) is not None:
+            return denied
+        planned = await asyncio.to_thread(store.plan_routine_catch_up, session_id=MAIN_CHAT_SESSION_ID)
+        return web.json_response({"ok": True, "planned": planned, "count": len(planned)})
+
     app.router.add_get("/v1/sessions/{session_id}/jobs", list_scheduled_jobs_route)
     app.router.add_post("/v1/sessions/{session_id}/jobs", create_scheduled_job)
     app.router.add_put("/v1/autonomy/event-routines/{routine_id}", write_event_routine)
@@ -250,6 +325,11 @@ def register_jobs_routines_routes(app: web.Application, *, store: Any, workspace
     app.router.add_post("/v1/sessions/{session_id}/jobs/{job_id}/cancel", cancel_scheduled_job)
     app.router.add_get("/v1/sessions/{session_id}/job-series/{series_id}", get_job_series)
     app.router.add_patch("/v1/sessions/{session_id}/job-series/{series_id}", update_job_series)
+    app.router.add_get("/v1/sessions/{session_id}/jobs/{job_id}/runs", routine_runs_route)
+    app.router.add_get("/v1/sessions/{session_id}/routine-incidents", list_routine_incidents_route)
+    app.router.add_post("/v1/sessions/{session_id}/routine-incidents/{incident_id}/close", close_routine_incident_route)
+    app.router.add_get("/v1/sessions/{session_id}/routine-catch-up", routine_catch_up_status_route)
+    app.router.add_post("/v1/sessions/{session_id}/routine-catch-up", routine_catch_up_run_route)
 
 
 __all__ = ["register_jobs_routines_routes"]

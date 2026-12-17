@@ -12,6 +12,7 @@ from typing import Any, Mapping
 
 from jaeger_orchestration import next_cron_time, validate_cron
 
+from .routine_history import record_settlement_locked, strip_fire_metadata
 from .store_db import StoreDatabase, _is_complete_result
 
 
@@ -66,6 +67,7 @@ class ScheduleExecutionRepository:
                 row = conn.execute(
                     """SELECT job_id FROM scheduled_jobs j
                        WHERE j.status = 'pending' AND j.due_at <= ?
+                         AND COALESCE(json_extract(j.metadata_json, '$.catch_up.not_before'), 0) <= ?
                          AND NOT EXISTS (
                              SELECT 1 FROM series_controls c
                              WHERE c.series_id = j.series_id
@@ -80,7 +82,7 @@ class ScheduleExecutionRepository:
                                     OR NOT result_json_is_complete(p.result_json))
                          )
                        ORDER BY j.due_at, j.created_at LIMIT 1""",
-                    (now,),
+                    (now, now),
                 ).fetchone()
                 if row is None:
                     conn.rollback()
@@ -231,7 +233,7 @@ class ScheduleExecutionRepository:
             else {"kind": "fixed_delay", "interval_s": interval_s}
         )
         metadata = {
-            **metadata,
+            **strip_fire_metadata(metadata),
             "series_id": series_id,
             "interval_s": interval_s,
             "cron_expr": cron_expr,
@@ -333,6 +335,9 @@ class ScheduleExecutionRepository:
         )
         if cur.rowcount != 1:
             return None
+        record_settlement_locked(
+            conn, row, status, result, now, complete=status == "done" and _is_complete_result(result),
+        )
         if status == "skipped" or (status == "done" and _is_complete_result(result)):
             spawn_fn = self._owner._spawn_successor_locked if self._owner is not None else self.spawn_successor_locked
             next_row = spawn_fn(
