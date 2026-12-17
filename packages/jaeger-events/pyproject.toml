@@ -7,7 +7,9 @@ name = "jaeger-events"
 version = "0.1.0"
 description = "Replay-safe typed EventBus, frame-aligned StreamingDeltaBatcher, and non-blocking OTLP TelemetryEmitter."
 requires-python = ">=3.11"
-dependencies = ["jaeger-contracts"]
+# OTel SDK is required so agent/tool spans are actually written to logs/otel-spans.jsonl (G15).
+# Local JSONL export only; OTLP export stays opt-in via OTEL_EXPORTER_OTLP_ENDPOINT.
+dependencies = ["jaeger-contracts", "opentelemetry-api>=1.40", "opentelemetry-sdk>=1.40"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
