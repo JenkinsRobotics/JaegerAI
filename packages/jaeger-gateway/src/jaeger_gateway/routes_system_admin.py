@@ -113,7 +113,7 @@ def register_system_admin_routes(
 
     async def get_system_mode(_request: web.Request) -> web.Response:
         if mode_getter is None:
-            return web.json_response({"ok": True, "mode": "build"})
+            return web.json_response({"ok": True, "mode": "agent"})
         return web.json_response(mode_getter())
 
     async def set_system_mode(request: web.Request) -> web.Response:

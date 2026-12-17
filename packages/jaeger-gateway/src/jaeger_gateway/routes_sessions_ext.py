@@ -9,6 +9,7 @@ from typing import Any, Callable, Mapping
 
 from aiohttp import web
 from jaeger_authority import redact_text
+from jaeger_loop.modes import LEGACY_MODE_ALIASES
 from jaeger_protocols import build_a2ui_surface, to_acp_jsonrpc, to_agui_event
 
 
@@ -230,7 +231,7 @@ def register_session_ext_routes(
         if store.get_session(sid) is None:
             return web.json_response({"ok": False, "error": "session not found"}, status=404)
         if session_mode_getter is None:
-            return web.json_response({"ok": True, "session_id": sid, "mode": "build", "override": False})
+            return web.json_response({"ok": True, "session_id": sid, "mode": "agent", "override": False})
         res = await asyncio.to_thread(session_mode_getter, sid)
         return web.json_response(res)
 
@@ -247,8 +248,8 @@ def register_session_ext_routes(
             return web.json_response({"ok": False, "error": "per-session mode unavailable"}, status=501)
         body = await request.json()
         mode = str((body if isinstance(body, Mapping) else {}).get("mode") or "").strip().lower()
-        if mode not in ("plan", "build", "default", ""):
-            return web.json_response({"ok": False, "error": "mode must be 'plan', 'build', or 'default'"}, status=400)
+        if mode not in ("chat", "agent", "plan", "default", "") and mode not in LEGACY_MODE_ALIASES:
+            return web.json_response({"ok": False, "error": "mode must be 'chat', 'agent', 'plan', or 'default'"}, status=400)
         res = await asyncio.to_thread(session_mode_setter, sid, mode)
         return web.json_response(res)
 

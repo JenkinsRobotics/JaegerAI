@@ -109,7 +109,7 @@ class JaegerClient:
         return ""
 
     def get_mode(self) -> str:
-        return str(self._request("GET", "/v1/system/mode").get("mode") or "build")
+        return str(self._request("GET", "/v1/system/mode").get("mode") or "agent")
 
     def set_mode(self, mode: str) -> dict[str, Any]:
         return self._request("POST", "/v1/system/mode", {"mode": mode})

@@ -509,13 +509,13 @@ async def test_gateway_extended_session_and_protocol_routes(tmp_path: Path) -> N
             assert r_exp_html.status == 200
             assert "<!doctype html>" in (await r_exp_html.text()).lower()
 
-            # 4. Per-session Plan/Build mode (/v1/sessions/{id}/mode)
+            # 4. Per-session Chat/Agent/Plan mode (/v1/sessions/{id}/mode)
             r_m1 = await client.post(f"/v1/sessions/{sid}/mode", json={"mode": "plan"})
             assert r_m1.status == 200
             assert (await r_m1.json())["mode"] == "plan"
-            # Forked session stays in default build mode!
+            # Forked session stays in default agent mode!
             r_m2 = await client.get(f"/v1/sessions/{fork_sid}/mode")
-            assert (await r_m2.json())["mode"] == "build"
+            assert (await r_m2.json())["mode"] == "agent"
 
             # 5. /compress
             r_comp = await client.post(f"/v1/sessions/{sid}/compress")

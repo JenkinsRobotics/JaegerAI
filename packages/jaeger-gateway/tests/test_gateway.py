@@ -1108,9 +1108,9 @@ async def test_cookbook_roundtable_research_and_apple_tools_gateway(tmp_path: Pa
             rep_data = await r_rep.json()
             assert rep_data["ok"] is True and rep_data["reports"] == []
 
-            # Dual plan/build mode toggle
+            # Chat/Agent/Plan mode toggle
             r_m0 = await client.get("/v1/system/mode")
-            assert (await r_m0.json())["mode"] == "build"
+            assert (await r_m0.json())["mode"] == "agent"
             r_m1 = await client.post("/v1/system/mode", json={"mode": "plan"})
             assert r_m1.status == 200 and (await r_m1.json())["mode"] == "plan"
 

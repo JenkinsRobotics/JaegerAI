@@ -331,18 +331,21 @@ def try_slash_command(
     generation: int,
     hub: SessionEventHub,
 ) -> dict[str, Any] | None:
-    """Handle model-free slash commands (/plan, /build, /diff, /fork, /compress, /reset, /health)."""
+    """Handle model-free slash commands (/chat, /agent, /plan, /diff, /fork, /compress, /reset, /health)."""
     from .execution_mode_service import set_session_mode
     from .health_restart_service import self_health
     from .session_lifecycle import reset_session_context, session_compress, session_diff, session_fork
 
     stripped_prompt = (prompt or "").strip()
-    if stripped_prompt in ("/plan", "/build"):
+    if stripped_prompt in ("/chat", "/agent", "/plan"):
         new_mode = stripped_prompt[1:]
         mode_info = set_session_mode(rt, session_id, new_mode)
         text = (
             f"Session `{session_id}` switched to **{mode_info['mode'].upper()}** mode"
-            + (" (read-only analysis — mutating tools blocked)." if mode_info["mode"] == "plan" else " (mutating tools enabled).")
+            + {
+                "chat": " (conversation only — no tools).",
+                "plan": " (read-only analysis — mutating tools blocked).",
+            }.get(mode_info["mode"], " (mutating tools enabled).")
         )
         hub.publish(session_id, "text.delta", {"delta": text}, generation=generation)
         return {"content": text, "verdict": "complete", "tool_calls": [], "mode": mode_info}

@@ -27,7 +27,14 @@ from .hooks import (
     load_shell_hooks,
     run_shell_hook,
 )
-from .modes import PLAN_MODE_SYSTEM_NOTE, AgentMode, PlanModeMiddleware
+from .modes import (
+    AGENT_MODE_VALUES,
+    CHAT_MODE_SYSTEM_NOTE,
+    PLAN_MODE_SYSTEM_NOTE,
+    AgentMode,
+    PlanModeMiddleware,
+    mode_system_note,
+)
 from .nudge import LearningNudgeTracker
 from .backstop import (
     MAIL_TOOLS,
@@ -91,7 +98,10 @@ __all__ = [
     "ActivitySnapshot",
     "AgentInterrupted",
     "AgentLoop",
+    "AGENT_MODE_VALUES",
     "AgentMode",
+    "CHAT_MODE_SYSTEM_NOTE",
+    "mode_system_note",
     "AwakeIdleMeter",
     "CallProgress",
     "CancelScope",

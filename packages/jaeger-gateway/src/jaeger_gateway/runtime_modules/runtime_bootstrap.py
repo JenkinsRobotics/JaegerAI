@@ -218,7 +218,7 @@ def _init_core_stores(rt: Any, *, state_dir: Path | None, workspace: Path | None
     rt.site_gotchas = SiteGotchasStore(rt.state_dir / "browser_gotchas.json")
     rt.browser_judge = BrowserRunJudge(gotchas_store=rt.site_gotchas)
     rt.reminders = OneShotReminderStore(rt.state_dir / "board.sqlite3")
-    rt._agent_mode = AgentMode.BUILD
+    rt._agent_mode = AgentMode.AGENT
     rt.workflows = WorkflowEngine(rt.state_dir / "workflows.sqlite3")
     rt.dry_run = DryRunSimulator()
     droid_state_dir = rt.state_dir / "droid"

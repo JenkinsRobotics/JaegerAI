@@ -180,9 +180,9 @@ def register_terminal_routes(
             raise ValueError("Terminal is only available in owner sessions.")
         if (
             session_mode_getter is None
-            or session_mode_getter(session_id).get("mode") != "build"
+            or session_mode_getter(session_id).get("mode") != "agent"
         ):
-            raise ValueError("Terminal requires Build mode for the selected session.")
+            raise ValueError("Terminal requires Agent mode for the selected session.")
         project = session.get("workspace") or ""
         if session_id == MAIN_CHAT_SESSION_ID and not project and workspace:
             project = str(workspace.root)

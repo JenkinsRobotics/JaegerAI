@@ -36,7 +36,7 @@ async def terminal(tmp_path):
     store, hub = GatewayStore(tmp_path / "store"), SessionEventHub()
     sid = store.create_session(workspace=str(project))["session_id"]
     permissions = {
-        "mode": "build",
+        "mode": "agent",
         "autonomy_mode": "full_access",
         "profile": "full",
         "elevated": True,

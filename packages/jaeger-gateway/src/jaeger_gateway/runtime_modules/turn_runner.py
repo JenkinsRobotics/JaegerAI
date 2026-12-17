@@ -19,12 +19,12 @@ from jaeger_cognition import (
 )
 from jaeger_cognition.owner_model import PROFILE_DIRECTIVE
 from jaeger_loop import (
-    PLAN_MODE_SYSTEM_NOTE,
     AgentLoop,
     AgentMode,
     PlanModeMiddleware,
     ShellHookMiddleware,
     load_shell_hooks,
+    mode_system_note,
 )
 from jaeger_loop.toolsets import DomainToolsetRouter
 from jaeger_models import (
@@ -617,7 +617,7 @@ def _execute_turn_inner(
                 + digest_prompt_note
                 + ("\nNo target has been specified. Ask one short question about the goal before using tools."
                    if needs_target else "")
-                + (("\n" + PLAN_MODE_SYSTEM_NOTE) if session_mode == AgentMode.PLAN else "")
+                + (("\n" + mode_system_note(session_mode)) if session_mode != AgentMode.AGENT else "")
                 + (authorized_mode_prompt_note(rt) if share_owner_context else "")
             ),
             volatile_system_suffix=(
@@ -659,7 +659,7 @@ def _execute_turn_inner(
                 # Only the original request can declare a deliverable. Never parse
                 # file mentions, role prompts or attached text as new instructions.
                 user_request=(
-                    "" if client_restricted or is_guest_session(session_id) or session_mode == AgentMode.PLAN
+                    "" if client_restricted or is_guest_session(session_id) or session_mode != AgentMode.AGENT
                     else prompt
                 ),
                 max_steps=turn_budget["max_steps"],

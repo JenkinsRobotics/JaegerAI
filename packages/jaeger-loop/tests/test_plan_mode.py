@@ -1,4 +1,4 @@
-"""Tests for OpenCode-style dual execution modes (build vs plan) in jaeger-loop."""
+"""Tests for the chat / agent / plan execution modes in jaeger-loop."""
 
 from __future__ import annotations
 
@@ -18,7 +18,11 @@ from jaeger_tools import ToolRegistry, ToolSpec
 
 def test_plan_mode_blocks_mutating_tools_and_allows_reads(tmp_path: Path) -> None:
     assert AgentMode.parse("plan") == AgentMode.PLAN
-    assert AgentMode.parse("build") == AgentMode.BUILD
+    assert AgentMode.parse("agent") == AgentMode.AGENT
+    assert AgentMode.parse("chat") == AgentMode.CHAT
+    # Legacy stored value migrates to AGENT.
+    assert AgentMode.parse("build") == AgentMode.AGENT
+    assert [m.value for m in AgentMode] == ["chat", "agent", "plan"]
     with pytest.raises(ValueError):
         AgentMode.parse("yolo")
 
@@ -75,8 +79,8 @@ def test_plan_mode_blocks_mutating_tools_and_allows_reads(tmp_path: Path) -> Non
     assert any("nominal" in str(m.get("content") or "") for m in tool_msgs)
     assert any("Blocked in PLAN mode" in str(m.get("content") or "") for m in tool_msgs)
 
-    # Switching to BUILD mode allows the mutating tool cleanly
-    current_mode[0] = AgentMode.BUILD
+    # Switching to AGENT mode allows the mutating tool cleanly
+    current_mode[0] = AgentMode.AGENT
     model2 = ReplayModel([
         {"content": "", "tool_calls": [{"id": "c3", "name": "write_config", "arguments": {}}]},
         {"content": "Config written."},
