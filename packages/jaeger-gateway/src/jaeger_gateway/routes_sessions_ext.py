@@ -12,6 +12,17 @@ from jaeger_authority import redact_text
 from jaeger_loop.modes import LEGACY_MODE_ALIASES
 from jaeger_protocols import build_a2ui_surface, to_acp_jsonrpc, to_agui_event
 
+from .session_branch_export import (
+    LINEAGE_SCAN_LIMIT,
+    MAX_EXPORT_SESSIONS,
+    BranchIdempotency,
+    next_branch_title,
+    normalize_export_format,
+    normalize_export_only,
+    render_sessions_export,
+    session_lineage,
+)
+
 
 def _render_markdown_export(session: Mapping[str, Any], messages: list[dict[str, Any]], *, redact: bool) -> str:
     title = str(session.get("title") or session.get("session_id") or "Jaeger Session")
@@ -89,6 +100,8 @@ def register_session_ext_routes(
 ) -> None:
     """Register session diff/rewind/fork/compress/export/mode, MCP resources/prompts, and protocol interop routes."""
 
+    branch_keys = BranchIdempotency()
+
     async def get_session_diff(request: web.Request) -> web.Response:
         sid = request.match_info["session_id"]
         guard = external_session_guard(request, sid)
@@ -130,37 +143,17 @@ def register_session_ext_routes(
         except Exception as exc:  # noqa: BLE001
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
-    async def post_session_fork(request: web.Request) -> web.Response:
-        if not is_owner_actor(request):
-            return web.json_response({"ok": False, "error": "Session fork requires owner access."}, status=403)
-        sid = request.match_info["session_id"]
-        guard = external_session_guard(request, sid)
-        if guard is not None:
-            return guard
-        if store.get_session(sid) is None:
-            return web.json_response({"ok": False, "error": "session not found"}, status=404)
-        try:
-            body = await request.json()
-        except Exception:  # noqa: BLE001
-            body = {}
-        if not isinstance(body, Mapping):
-            body = {}
-        message_id = int(body["message_id"]) if body.get("message_id") is not None else None
-        title = str(body.get("title") or "").strip()
-        if session_forker is not None:
-            res = await asyncio.to_thread(session_forker, sid, message_id=message_id, title=title)
-            return web.json_response(res, status=201 if res.get("ok") else 400)
-        # Fallback pure-store fork when runtime hook isn't provided
+    def _store_fork(sid: str, *, message_id: int | None, title: str) -> dict[str, Any]:
+        """Pure-store branch used when the runtime hook isn't provided."""
         orig = store.get_session(sid) or {}
         msgs = store.list_messages(sid)
         if message_id is not None:
             msgs = [m for m in msgs if int(m.get("id") or 0) <= message_id]
-        fork_title = title or f"Fork of {orig.get('title') or sid}"
         meta = dict(orig.get("metadata") or {}) if isinstance(orig.get("metadata"), dict) else {}
         meta["forked_from"] = sid
         if message_id is not None:
             meta["forked_at_message_id"] = message_id
-        new_sess = store.create_session(title=fork_title[:160], workspace=str(orig.get("workspace") or ""), metadata=meta)
+        new_sess = store.create_session(title=title[:160], workspace=str(orig.get("workspace") or ""), metadata=meta)
         new_sid = new_sess["session_id"]
         for m in msgs:
             store.append_message(
@@ -169,7 +162,115 @@ def register_session_ext_routes(
                 str(m.get("content") or ""),
                 metadata=m.get("metadata") if isinstance(m.get("metadata"), dict) else None,
             )
-        return web.json_response({"ok": True, "session": new_sess, "copied_messages": len(msgs)}, status=201)
+        return {"ok": True, "session": new_sess, "copied_messages": len(msgs)}
+
+    async def post_session_fork(request: web.Request) -> web.Response:
+        """Branch a session. Default title follows the lineage ("Plan" -> "Plan #2"); an
+        ``idempotency_key`` makes a retried branch return the same child instead of a duplicate."""
+        if not is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Session fork requires owner access."}, status=403)
+        sid = request.match_info["session_id"]
+        guard = external_session_guard(request, sid)
+        if guard is not None:
+            return guard
+        orig = store.get_session(sid)
+        if orig is None:
+            return web.json_response({"ok": False, "error": "session not found"}, status=404)
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001
+            body = {}
+        if not isinstance(body, Mapping):
+            body = {}
+        try:
+            message_id = int(body["message_id"]) if body.get("message_id") is not None else None
+        except (TypeError, ValueError):
+            return web.json_response({"ok": False, "error": "message_id must be an integer"}, status=400)
+        title = str(body.get("title") or "").strip()
+        idem_key = str(body.get("idempotency_key") or "").strip()[:200]
+        if idem_key:
+            existing_sid = branch_keys.get(f"{sid}\0{idem_key}")
+            existing = store.get_session(existing_sid) if existing_sid else None
+            if existing is not None:
+                return web.json_response({"ok": True, "session": existing, "idempotent": True}, status=200)
+        if not title:
+            titles = [str(r.get("title") or "") for r in store.list_sessions(limit=LINEAGE_SCAN_LIMIT)]
+            title = next_branch_title(str(orig.get("title") or sid), titles)
+        if session_forker is not None:
+            res = await asyncio.to_thread(session_forker, sid, message_id=message_id, title=title)
+        else:
+            res = await asyncio.to_thread(_store_fork, sid, message_id=message_id, title=title)
+        new_session = res.get("session") if isinstance(res, Mapping) else None
+        if res.get("ok") and idem_key and isinstance(new_session, Mapping) and new_session.get("session_id"):
+            branch_keys.put(f"{sid}\0{idem_key}", str(new_session["session_id"]))
+        return web.json_response(res, status=201 if res.get("ok") else 400)
+
+    async def get_session_lineage(request: web.Request) -> web.Response:
+        sid = request.match_info["session_id"]
+        guard = external_session_guard(request, sid)
+        if guard is not None:
+            return guard
+        res = await asyncio.to_thread(session_lineage, store, sid)
+        if res is None:
+            return web.json_response({"ok": False, "error": "session not found"}, status=404)
+        return web.json_response(res)
+
+    def _export_rows(sid: str, *, redact: bool) -> dict[str, Any] | None:
+        session = store.get_session(sid)
+        if session is None:
+            return None
+        messages = []
+        for m in store.list_messages(sid):
+            row = dict(m)
+            if redact and isinstance(row.get("content"), str):
+                row["content"] = redact_text(row["content"])
+            messages.append(row)
+        return {**session, "messages": messages}
+
+    def _rendered_export(rows: list[dict[str, Any]], *, fmt: str, only: str | None, name: str) -> web.Response:
+        efmt = normalize_export_format(fmt)
+        body = render_sessions_export(rows, fmt=efmt, only=only)
+        ext, ctype = ("jsonl", "application/x-ndjson") if efmt == "jsonl" else ("md", "text/markdown")
+        return web.Response(
+            text=body,
+            content_type=ctype,
+            charset="utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{name}.{ext}"'},
+        )
+
+    async def get_sessions_bulk_export(request: web.Request) -> web.StreamResponse:
+        """Export several sessions at once: ``?ids=a,b`` or the most recent ``?limit=N`` (owner only)."""
+        if not is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Session export requires owner access."}, status=403)
+        redact = str(request.query.get("redact") or "1").strip().lower() not in ("0", "false", "no")
+        fmt = str(request.query.get("format") or "jsonl").strip().lower()
+        try:
+            normalize_export_format(fmt)
+            only = normalize_export_only(request.query.get("only"))
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        ids = [i.strip() for i in str(request.query.get("ids") or "").split(",") if i.strip()]
+        if not ids:
+            raw_limit = str(request.query.get("limit") or "").strip()
+            if not raw_limit:
+                return web.json_response({"ok": False, "error": "pass ids=<id,id> or limit=<n>"}, status=400)
+            try:
+                limit = max(1, min(MAX_EXPORT_SESSIONS, int(raw_limit)))
+            except ValueError:
+                return web.json_response({"ok": False, "error": "limit must be an integer"}, status=400)
+            ids = [str(r["session_id"]) for r in store.list_sessions(limit=limit)]
+        ids = list(dict.fromkeys(ids))
+        if len(ids) > MAX_EXPORT_SESSIONS:
+            return web.json_response({"ok": False, "error": f"at most {MAX_EXPORT_SESSIONS} sessions per export"}, status=400)
+        for sid in ids:
+            guard = external_session_guard(request, sid)
+            if guard is not None:
+                return guard
+        rows = [await asyncio.to_thread(_export_rows, sid, redact=redact) for sid in ids]
+        missing = [sid for sid, row in zip(ids, rows) if row is None]
+        if missing:
+            return web.json_response({"ok": False, "error": "session not found", "missing": missing}, status=404)
+        return _rendered_export([r for r in rows if r is not None], fmt=fmt, only=only, name="jaeger-sessions")
 
     async def post_session_compress(request: web.Request) -> web.Response:
         if not is_owner_actor(request):
@@ -198,6 +299,16 @@ def register_session_ext_routes(
             return web.json_response({"ok": False, "error": "session not found"}, status=404)
         fmt = str(request.query.get("format") or "md").strip().lower()
         redact = str(request.query.get("redact") or "1").strip().lower() not in ("0", "false", "no")
+        only_raw = request.query.get("only")
+        if fmt == "jsonl" or (only_raw and fmt in ("md", "markdown")):
+            try:
+                only = normalize_export_only(only_raw)
+            except ValueError as exc:
+                return web.json_response({"ok": False, "error": str(exc)}, status=400)
+            row = await asyncio.to_thread(_export_rows, sid, redact=redact)
+            return _rendered_export([row or {**session, "messages": []}], fmt=fmt, only=only, name=sid)
+        if only_raw:
+            return web.json_response({"ok": False, "error": "only= works with format=md or format=jsonl"}, status=400)
         messages = store.list_messages(sid)
         if fmt == "json":
             cleaned_msgs = []
@@ -328,7 +439,9 @@ def register_session_ext_routes(
     app.router.add_post("/v1/sessions/{session_id}/rewind", post_session_rewind)
     app.router.add_post("/v1/sessions/{session_id}/fork", post_session_fork)
     app.router.add_post("/v1/sessions/{session_id}/compress", post_session_compress)
+    app.router.add_get("/v1/sessions/export", get_sessions_bulk_export)
     app.router.add_get("/v1/sessions/{session_id}/export", get_session_export)
+    app.router.add_get("/v1/sessions/{session_id}/lineage", get_session_lineage)
     app.router.add_get("/v1/sessions/{session_id}/mode", get_session_mode)
     app.router.add_post("/v1/sessions/{session_id}/mode", post_session_mode)
     app.router.add_get("/v1/mcp/servers/{name}/resources", mcp_list_resources)
