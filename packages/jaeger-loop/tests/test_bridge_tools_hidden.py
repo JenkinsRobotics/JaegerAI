@@ -43,3 +43,42 @@ def test_progressive_catalog_keeps_bridge():
     loop = AgentLoop(model=ReplayModel([{"content": "ok"}]), tools=Tools(names), progressive_tools=True)
     assert {"tool_search", "tool_call"} <= _visible(loop)
     assert "extra_0" not in _visible(loop)
+
+
+class RecordingTools(Tools):
+    def __init__(self, names):
+        super().__init__(names)
+        self.executed = []
+        for row in self._rows:
+            if row["name"] == "read_file":
+                row["schema"] = {"type": "object", "properties": {"path": {}, "limit": {}}, "required": ["path"]}
+
+    def execute(self, name, arguments):
+        from jaeger_contracts import ToolResult
+
+        self.executed.append((name, dict(arguments)))
+        return ToolResult(tool_name=name, ok=True, output="contents")
+
+
+def test_bridge_call_to_visible_tool_runs_as_that_tool():
+    names = ["read_file", "write_file", "shell", *BRIDGE] + [f"extra_{i}" for i in range(30)]
+    tools = RecordingTools(names)
+    model = ReplayModel([
+        {"tool_calls": [{"id": "a", "name": "tool_call", "arguments": {"path": "x.txt", "limit": 5}}]},
+        {"tool_calls": [{"id": "b", "name": "tool_call", "arguments": {"name": "read_file", "arguments": {"path": "y.txt"}}}]},
+        {"content": "done"},
+    ])
+    result = AgentLoop(model=model, tools=tools, progressive_tools=True).run_turn("read the files")
+    assert tools.executed == [("read_file", {"path": "x.txt", "limit": 5}), ("read_file", {"path": "y.txt"})]
+    assert [c["tool"] for c in result["tool_calls"]] == ["read_file", "read_file"]
+
+
+def test_bridge_call_to_hidden_tool_still_goes_through_bridge():
+    names = ["read_file", "write_file", "shell", *BRIDGE] + [f"extra_{i}" for i in range(30)]
+    tools = RecordingTools(names)
+    model = ReplayModel([
+        {"tool_calls": [{"id": "a", "name": "tool_call", "arguments": {"name": "extra_7", "arguments": {}}}]},
+        {"content": "done"},
+    ])
+    AgentLoop(model=model, tools=tools, progressive_tools=True).run_turn("use extra")
+    assert tools.executed == [("tool_call", {"name": "extra_7", "arguments": {}})]

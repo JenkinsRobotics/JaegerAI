@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from jaeger_reliability.engine import repair_arguments
+from jaeger_tools.arg_coercion import extract_tool_call
 
 
 def normalize_tool_calls(
@@ -70,3 +71,34 @@ def normalize_tool_calls(
         if error:
             errors[call_id] = error
     return calls, errors
+
+
+_BRIDGE = frozenset({"tool_call", "tool_search", "tool_describe"})
+
+
+def unwrap_bridge_calls(
+    calls: list[dict[str, Any]], visible: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Turn a tool_call bridge proposal into a direct call when its target is already visible.
+
+    Some local models (Qwen templates wrap every call in <tool_call> tags) route even
+    direct tools through the bridge. Recording the real tool keeps evidence checks
+    ("did a test run succeed after the last edit?") and the transcript accurate. Only
+    targets the model could already call directly are unwrapped, so nothing gains
+    reach: execution still goes through the same tool port, middlewares and policy.
+    """
+    schemas = {
+        str(t["name"]): (t.get("schema") or t.get("parameters") or {})
+        for t in visible
+        if isinstance(t, Mapping) and t.get("name") and str(t["name"]) not in _BRIDGE
+    }
+    if not schemas:
+        return calls
+    out: list[dict[str, Any]] = []
+    for call in calls:
+        if call.get("name") == "tool_call" and isinstance(call.get("arguments"), Mapping):
+            target, args, err = extract_tool_call(call["arguments"], schemas)
+            if not err and target in schemas:
+                call = {**call, "name": target, "arguments": args}
+        out.append(call)
+    return out

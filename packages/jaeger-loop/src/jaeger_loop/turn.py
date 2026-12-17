@@ -17,7 +17,7 @@ from .backstop import MAX_TOOL_CALLS
 from .convergence import _CODE_EDIT_TOOLS, _VERIFY_TOOLS, TaskConvergenceController
 from .liveness import TurnLivenessWatchdog
 from .task_evidence import unchanged_write
-from .tool_calls import normalize_tool_calls
+from .tool_calls import normalize_tool_calls, unwrap_bridge_calls
 
 if TYPE_CHECKING:
     from .loop import AgentLoop
@@ -544,6 +544,7 @@ def execute_turn(
                 resp.get("tool_calls"), step=step, used_ids=used_call_ids, issued_ids=issued_call_ids,
                 allow_repair=loop._reliability is not None,
             )
+            tool_calls = unwrap_bridge_calls(tool_calls, loop._model_tool_schemas())
             tool_calls, tool_calls_truncated, mutation_batch_truncated = _bound_calls(
                 loop, tool_calls, tool_call_limit - tool_calls_made, mutation_limit,
             )
