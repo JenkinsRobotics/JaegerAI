@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import huggingface_hub
 import huggingface_hub.constants as hf_constants
+import logging
+
 import numpy as np
 import pytest
 
@@ -50,20 +52,27 @@ def test_forces_offline_when_every_required_file_is_cached(monkeypatch):
     assert hf_constants.HF_HUB_OFFLINE is True
 
 
-def test_leaves_online_and_logs_when_a_required_file_is_missing(monkeypatch, capsys):
+def test_leaves_online_and_logs_when_a_required_file_is_missing(monkeypatch, caplog):
     def _fake_lookup(repo_id, filename):
         if filename == "config.json":
             return "/fake/cache/config.json"
         return None  # voices/af_heart.pt "missing" — first-run download needed
 
+    # engine.log() emits through stdlib ``logging``, so assert on the log
+    # record itself. (``capsys`` cannot see it: pytest's logging plugin
+    # installs its own root handler, so the stdlib lastResort handler that
+    # would echo an unhandled WARNING to stderr is never reached.)
+    caplog.set_level(logging.WARNING, logger="jaeger_kokoro_tts")
     monkeypatch.setattr(huggingface_hub, "try_to_load_from_cache", _fake_lookup)
     result = kokoro_engine.ensure_hf_offline_if_cached("hexgrad/Kokoro-82M", "af_heart")
     assert result is False
     import os
     assert "HF_HUB_OFFLINE" not in os.environ
-    err = capsys.readouterr().err
-    assert "NOT fully cached" in err
-    assert "voices/af_heart.pt" in err
+    warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+    assert any(
+        "NOT fully cached" in msg and "voices/af_heart.pt" in msg
+        for msg in warnings
+    ), f"expected a WARNING naming the missing voice, got {warnings!r}"
 
 
 def test_treats_the_no_exist_sentinel_as_missing(monkeypatch):
