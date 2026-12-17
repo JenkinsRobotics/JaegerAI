@@ -57,6 +57,11 @@ class _PtyRecord:
     closed: bool = False
     lock: threading.Lock = field(default_factory=threading.Lock)
     reader_thread: threading.Thread | None = None
+    # Shared by the drain thread and the exit flush so a multibyte character
+    # split across two reads is never decoded twice or lost.
+    decoder: Any = field(
+        default_factory=lambda: codecs.getincrementaldecoder("utf-8")(errors="replace")
+    )
 
 
 class PtySessionManager:
@@ -113,9 +118,17 @@ class PtySessionManager:
             if rec is not None:
                 self._terminate_record(rec)
 
+    def _append_locked(self, rec: _PtyRecord, text: str) -> None:
+        """Buffer decoded output, trimming the oldest bytes past the cap."""
+        rec.buffer += text
+        if len(rec.buffer) > self._max_buffer_chars:
+            overflow = len(rec.buffer) - self._max_buffer_chars
+            rec.buffer = rec.buffer[overflow:]
+            rec.read_cursor = max(0, rec.read_cursor - overflow)
+        rec.last_activity = time.time()
+
     def _drain_loop(self, rec: _PtyRecord) -> None:
         fd = rec.master_fd
-        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         while not rec.closed:
             try:
                 rlist, _, _ = select.select([fd], [], [], 0.15)
@@ -131,22 +144,48 @@ class PtySessionManager:
                     except (OSError, ValueError):
                         break
                 continue
-            try:
-                chunk = os.read(fd, 4096)
-            except OSError as exc:
-                if exc.errno in (errno.EIO, errno.EBADF):
-                    break
-                break
-            if not chunk:
-                break
-            text = decoder.decode(chunk)
+            # Read and buffer inside one lock hold so a concurrent snapshot
+            # flush can never observe a chunk that left the pty but has not
+            # reached the buffer yet.
             with rec.lock:
-                rec.buffer += text
-                if len(rec.buffer) > self._max_buffer_chars:
-                    overflow = len(rec.buffer) - self._max_buffer_chars
-                    rec.buffer = rec.buffer[overflow:]
-                    rec.read_cursor = max(0, rec.read_cursor - overflow)
-                rec.last_activity = time.time()
+                try:
+                    chunk = os.read(fd, 4096)
+                except OSError as exc:
+                    if exc.errno in (errno.EIO, errno.EBADF):
+                        break
+                    break
+                if not chunk:
+                    break
+                self._append_locked(rec, rec.decoder.decode(chunk))
+
+    def _flush_pending(self, rec: _PtyRecord) -> None:
+        """Move bytes the exited child left in the pty into the shared buffer.
+
+        A snapshot that reports a process as exited must not race the drain
+        thread. On a loaded host (or one that revokes the pty once the session
+        leader exits) the thread can lose the CPU long enough that a fixed short
+        join gives up while the pty still holds the child's final output, and
+        the caller then stops reading for good -- the tail is silently dropped.
+        Draining here removes that window: both readers append under the same
+        lock and share the record's incremental decoder, so no byte is lost or
+        split across a multibyte boundary.
+        """
+        fd = rec.master_fd
+        for _ in range(64):
+            try:
+                ready, _, _ = select.select([fd], [], [], 0.05)
+            except (OSError, ValueError):
+                return
+            if not ready:
+                return
+            with rec.lock:
+                try:
+                    chunk = os.read(fd, 65536)
+                except OSError:
+                    return
+                if not chunk:
+                    return
+                self._append_locked(rec, rec.decoder.decode(chunk))
 
     @staticmethod
     def _terminate_record(rec: _PtyRecord) -> None:
@@ -183,7 +222,10 @@ class PtySessionManager:
         if rec.owner is not None:
             tail_chars = self._max_buffer_chars
             if rc is not None and rec.reader_thread:
-                rec.reader_thread.join(timeout=0.25)
+                # Report an exit only once the pty is actually empty: a fixed
+                # join silently drops the child's final output when the drain
+                # thread is starved.
+                self._flush_pending(rec)
         with rec.lock:
             if unread_only:
                 out = rec.buffer[rec.read_cursor :]
