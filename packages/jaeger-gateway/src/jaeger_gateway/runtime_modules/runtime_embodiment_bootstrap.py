@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import threading
 from pathlib import Path
@@ -39,6 +40,8 @@ from .vision_camera_service import (
     shared_live_scene_changed,
     shared_live_vision_frame,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def init_embodiment_and_vision(rt: Any, *, portable_core: bool) -> None:
@@ -166,7 +169,9 @@ def init_embodiment_and_vision(rt: Any, *, portable_core: bool) -> None:
                 cancel_turn_fn=cancel_turn_fn,
             )
         except Exception as exc:  # noqa: BLE001 - fall back to simulated capture rather than fail the boot
-            print(f"[jaeger-voice] real duplex unavailable, simulated capture kept: {exc}")
+            logger.warning(
+                "[jaeger-voice] real duplex unavailable, simulated capture kept: %s", exc, exc_info=True
+            )
     if rt.headless_voice is None:
         rt.headless_voice = HeadlessVoiceService(
             duplex=SimulatedAudioDuplex(),
