@@ -59,6 +59,18 @@ export class FakeGateway implements Gateway {
     const session = this.sessions.find((s) => s.sessionId === sessionId);
     if (session) session.title = title;
   }
+  async branchSession(sessionId: string, opts: { messageId?: number; idempotencyKey?: string } = {}): Promise<SessionSummary> {
+    this.record('branchSession', [sessionId, opts]);
+    const parent = this.sessions.find((s) => s.sessionId === sessionId);
+    if (!parent) throw new Error('session not found');
+    const child = this.addSession(parent.title + ' #2', [...(this.history[sessionId] || [])]);
+    return child;
+  }
+  async exportSession(sessionId: string, format: 'md' | 'jsonl' = 'md'): Promise<{ filename: string; mime: string; text: string }> {
+    this.record('exportSession', [sessionId, format]);
+    if (!this.sessions.some((s) => s.sessionId === sessionId)) throw new Error('session not found');
+    return { filename: `${sessionId}.${format}`, mime: 'text/markdown', text: '# chat' };
+  }
   async deleteSession(sessionId: string): Promise<void> {
     this.record('deleteSession', [sessionId]);
     this.sessions = this.sessions.filter((s) => s.sessionId !== sessionId);
@@ -339,4 +351,22 @@ test('an approval arrives as an open request and the answer clears it', async ()
   assert.deepEqual(fake.callsTo('respond'), [['p1', 'approve', undefined]]);
   assert.equal(controller.getState().openRequest, null);
   await controller.dispose();
+});
+
+test('sessions: branch opens the lineage-named child with one idempotency key; export returns the file or reports the failure', async () => {
+  const fake = new FakeGateway();
+  fake.addSession('Plan');
+  const controller = await started(fake);
+  const child = await controller.branchSession('s1');
+  assert.ok(child);
+  assert.equal(child!.title, 'Plan #2');
+  assert.equal(controller.getState().sessionId, child!.sessionId);
+  const [[parentId, opts]] = fake.callsTo('branchSession') as [[string, { idempotencyKey?: string }]];
+  assert.equal(parentId, 's1');
+  assert.ok(opts.idempotencyKey && opts.idempotencyKey.length >= 8);
+  assert.equal(await controller.branchSession('missing'), null);
+  assert.ok(controller.getState().rows.some((r) => r.kind === 'failed' && /Could not branch/.test(r.message)));
+  const file = await controller.exportSession('s1');
+  assert.deepEqual(file, { filename: 's1.md', mime: 'text/markdown', text: '# chat' });
+  assert.equal(await controller.exportSession('missing'), null);
 });

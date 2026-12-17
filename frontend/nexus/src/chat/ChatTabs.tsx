@@ -2,6 +2,13 @@ import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {Pin, X} from 'lucide-react';
 import type {ChatController} from './controller.ts';
 import type {ChatState} from './state.ts';
+import type {SessionExportFile} from '../gateway/index.ts';
+
+function download(file:SessionExportFile){
+  const url=URL.createObjectURL(new Blob([file.text],{type:file.mime+';charset=utf-8'}));
+  const a=document.createElement('a');a.href=url;a.download=file.filename;document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
 
 // Tabs are local views. Closing a tab must never delete its session.
 export function ChatTabs({state,controller,chats,agent}:{state:ChatState;controller:ChatController;chats:()=>void;agent:()=>void}){
@@ -66,6 +73,8 @@ export function ChatTabs({state,controller,chats,agent}:{state:ChatState;control
         <button onClick={()=>{close();chats();}}>Open chat list</button>
         <button onClick={()=>{close();agent();}}>Agent details</button>
         {id&&<><button onClick={()=>setMode('rename')}>Rename chat</button>
+          <button disabled={!!state.pending} onClick={()=>{close();void controller.branchSession(id);}}>Branch chat</button>
+          <button onClick={async()=>{const file=await controller.exportSession(id,'md');if(file){download(file);close();}else report('Export is unavailable on this gateway.');}}>Export chat (Markdown)</button>
           <button onClick={async()=>{if(await controller.pinChat(id,!current?.pinned))close();else report('Chat pinning is unavailable on this gateway.');}}>{current?.pinned?'Unpin chat':'Pin chat'}</button>
           <button onClick={async()=>{try{await navigator.clipboard.writeText(id);close();}catch{report('Clipboard unavailable.');}}}>Copy session ID</button>
           <button disabled={!!state.pending} onClick={()=>setMode('delete')}>Delete chat…</button></>}

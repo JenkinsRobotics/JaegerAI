@@ -1,7 +1,7 @@
 // The chat controller: the one place the chat module talks to the gateway client. It subscribes to events, feeds them to
 // the pure reducer, and exposes the actions the screen needs (send, stop, retry, sessions, models, routing, health).
 // Components read `getState()` through useSyncExternalStore and call these methods; they never call the gateway directly.
-import type { Gateway, GatewayEvent, ModelInfo, RoutingInfo, SessionSummary } from '../gateway/index.ts';
+import type { Gateway, GatewayEvent, ModelInfo, RoutingInfo, SessionExportFile, SessionExportFormat, SessionSummary } from '../gateway/index.ts';
 import { emptyState, reduce, retryPrompt, type ChatAction, type ChatState } from './state.ts';
 
 export type ChatListener = (state: ChatState) => void;
@@ -216,6 +216,33 @@ export class ChatController {
       this.dispatch({ type: 'session.patch', sessionId, patch: { title: clean } });
     } catch (e) {
       this.dispatch({ type: 'error', message: `Could not rename: ${errorMessage(e)}` });
+    }
+  }
+
+  /** Branch a chat into a new one (lineage-named by the Gateway) and open it. One key per click, so a retried request can't make a duplicate. */
+  async branchSession(sessionId: string): Promise<SessionSummary | null> {
+    if (!this.gateway.branchSession) { this.dispatch({ type: 'error', message: 'Branching is unavailable on this gateway.' }); return null; }
+    const idempotencyKey = globalThis.crypto?.randomUUID?.() ?? `branch-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    try {
+      const session = await this.gateway.branchSession(sessionId, { idempotencyKey });
+      this.dispatch({ type: 'session.added', session });
+      await this.selectSession(session.sessionId);
+      await this.refreshSessions();
+      return session;
+    } catch (e) {
+      this.dispatch({ type: 'error', message: `Could not branch: ${errorMessage(e)}` });
+      return null;
+    }
+  }
+
+  /** Fetch a redacted transcript for download; null when the gateway can't export. */
+  async exportSession(sessionId: string, format: SessionExportFormat = 'md'): Promise<SessionExportFile | null> {
+    if (!this.gateway.exportSession) return null;
+    try {
+      return await this.gateway.exportSession(sessionId, format);
+    } catch (e) {
+      this.dispatch({ type: 'error', message: `Could not export: ${errorMessage(e)}` });
+      return null;
     }
   }
 

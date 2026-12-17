@@ -14,7 +14,7 @@
 //  - `GET  /health`                    -> `{ok, status, version, model, ...runtime_info}` (`routes_system_admin.py:58-81`)
 
 import { supportsPreferences, validPreferences, validBackup } from './settings.ts';
-import type { DestinationsAPI, FooterAPI, ModelOptions, ModelInfo, RoutingInfo, SessionSummary, SystemSnapshot } from './types.ts';
+import type { DestinationsAPI, FooterAPI, ModelOptions, ModelInfo, RoutingInfo, SessionSummary, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
 
 export interface RestClientOptions {
   /** Origin of the gateway, e.g. `http://127.0.0.1:33418`. */
@@ -184,6 +184,30 @@ export class RestClient {
 
   async deleteSession(sessionId: string): Promise<void> {
     await this.call<Json>('DELETE', `/v1/sessions/${encodeURIComponent(sessionId)}`);
+  }
+
+  async branchSession(sessionId: string, opts: { messageId?: number; idempotencyKey?: string } = {}): Promise<SessionSummary> {
+    const body: Record<string, unknown> = {};
+    if (opts.messageId !== undefined) body.message_id = opts.messageId;
+    if (opts.idempotencyKey) body.idempotency_key = opts.idempotencyKey;
+    const data = await this.call<Json>('POST', `/v1/sessions/${encodeURIComponent(sessionId)}/fork`, body);
+    const summary = toSessionSummary(data.session);
+    if (!summary) throw new GatewayHttpError('Gateway branched a chat without an id', 500);
+    return summary;
+  }
+
+  async exportSession(sessionId: string, format: SessionExportFormat = 'md', only?: 'user-prompts'): Promise<SessionExportFile> {
+    const query = new URLSearchParams({ format });
+    if (only) query.set('only', only);
+    const mime = format === 'jsonl' ? 'application/x-ndjson' : 'text/markdown';
+    const response = await this.fetchImpl(`${this.base}/v1/sessions/${encodeURIComponent(sessionId)}/export?${query}`, { method: 'GET', headers: { Accept: mime } });
+    if (!response.ok) {
+      let detail = '';
+      try { const data: unknown = await response.json(); detail = isRecord(data) ? text(data.error) : ''; } catch { detail = ''; }
+      throw new GatewayHttpError(detail || `Gateway HTTP ${response.status}`, response.status);
+    }
+    const safe = sessionId.replace(/[^A-Za-z0-9._-]+/g, '_') || 'chat';
+    return { filename: `${safe}${only ? '-prompts' : ''}.${format}`, mime, text: await response.text() };
   }
 
   /** Live machine and gateway load from `GET /v1/system/monitor` (null values when the gateway does not report them). */

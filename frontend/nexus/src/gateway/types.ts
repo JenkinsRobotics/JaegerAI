@@ -16,6 +16,8 @@ export type HistoryMessage = {
 };
 
 export type SessionSummary = { sessionId: string; title: string; updatedAt: number; pinned?:boolean; status?: string };
+export type SessionExportFormat = 'md' | 'jsonl';
+export type SessionExportFile = { filename: string; mime: string; text: string };
 
 export type ModelOptions = { effort?:string; fast?:boolean; service_tier?:string; extended_context?:boolean };
 export type ModelInfo = {
@@ -103,6 +105,10 @@ export interface Gateway {
   createSession(title?: string): Promise<SessionSummary>;
   renameSession(sessionId: string, title: string): Promise<void>;
   deleteSession(sessionId: string): Promise<void>;
+  /** Branch a chat (POST /v1/sessions/{id}/fork). The Gateway names it by lineage and dedupes retries by idempotencyKey. */
+  branchSession?(sessionId: string, opts?: { messageId?: number; idempotencyKey?: string }): Promise<SessionSummary>;
+  /** Download a chat transcript (GET /v1/sessions/{id}/export), redacted by the Gateway. */
+  exportSession?(sessionId: string, format?: SessionExportFormat, only?: 'user-prompts'): Promise<SessionExportFile>;
   listModels(refresh?:boolean): Promise<ModelInfo[]>;
   getRouting(): Promise<RoutingInfo>;
   setRouting(patch: Record<string, unknown>): Promise<RoutingInfo>;

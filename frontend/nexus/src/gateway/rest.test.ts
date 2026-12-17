@@ -137,3 +137,27 @@ test('the pure mappers fill the contract fields from gateway rows', () => {
   assert.deepEqual(toRoutingInfo({ routing: { primary: 'p', fallback: 'f', primary_pinned: true, extra: 1 } }), { primary: 'p', fallback: 'f', primaryPinned: true, extra: 1 });
   assert.deepEqual(toRoutingInfo({ active: 'a' }), { primary: 'a', fallback: '', primaryPinned: false });
 });
+
+
+test('branchSession posts to /fork with idempotency_key; exportSession returns the redacted file and surfaces Gateway errors', async () => {
+  const fake = await startFakeHttp((req, res, body) => {
+    const url = String(req.url);
+    if (req.method === 'POST' && url === '/v1/sessions/sess_a/fork') return json(res, 201, { ok: true, session: { ...SESSION_ROWS[0], session_id: 'sess_c', title: 'First chat #2', metadata: { forked_from: 'sess_a' } }, echo: body });
+    if (req.method === 'GET' && url === '/v1/sessions/sess_a/export?format=md') { res.writeHead(200, { 'content-type': 'text/markdown' }); return res.end('# Session: First chat\n'); }
+    if (req.method === 'GET' && url === '/v1/sessions/sess_a/export?format=jsonl&only=user-prompts') { res.writeHead(200, { 'content-type': 'application/x-ndjson' }); return res.end('{"content":"hi"}\n'); }
+    return json(res, 404, { ok: false, error: 'session not found' });
+  });
+  try {
+    const rest = new RestClient({ baseUrl: fake.origin });
+    const child = await rest.branchSession('sess_a', { idempotencyKey: 'k-1', messageId: 7 });
+    assert.equal(child.sessionId, 'sess_c');
+    assert.equal(child.title, 'First chat #2');
+    assert.deepEqual(fake.requests[0], { method: 'POST', url: '/v1/sessions/sess_a/fork', body: { message_id: 7, idempotency_key: 'k-1' } });
+    assert.deepEqual(await rest.exportSession('sess_a'), { filename: 'sess_a.md', mime: 'text/markdown', text: '# Session: First chat\n' });
+    assert.deepEqual(await rest.exportSession('sess_a', 'jsonl', 'user-prompts'), { filename: 'sess_a-prompts.jsonl', mime: 'application/x-ndjson', text: '{"content":"hi"}\n' });
+    await assert.rejects(rest.exportSession('sess_missing'), (e: unknown) => e instanceof GatewayHttpError && e.message === 'session not found');
+    await assert.rejects(rest.branchSession('sess_missing'), GatewayHttpError);
+  } finally {
+    await fake.close();
+  }
+});
