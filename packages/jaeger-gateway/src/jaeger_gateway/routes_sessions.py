@@ -21,6 +21,7 @@ from .routes_helpers import (
     owner_local_only,
     strict_json_object,
 )
+from .client_controls import restrictive_header_controls
 from .store import MAIN_CHAT_SESSION_ID
 
 _ARTIFACT_ATTACHMENT_EXTS = frozenset({".html", ".htm", ".xhtml", ".svg", ".xml", ".js", ".mjs"})
@@ -331,6 +332,11 @@ def register_session_routes(
         if not prompt:
             return web.json_response({"error": {"message": "non-empty user message is required", "type": "invalid_request_error"}}, status=400)
 
+        try:
+            header_controls = restrictive_header_controls(request.headers.get("X-Jaeger-Client-Controls"))
+        except ValueError as exc:
+            return web.json_response({"error": {"message": str(exc), "type": "invalid_request_error"}}, status=400)
+
         req_sid = (request.headers.get("X-Jaeger-Session-Id") or "").strip()
         sid = req_sid if (req_sid and store.get_session(req_sid) is not None) else store.main_chat_session()["session_id"]
         model_name = str(body.get("model") or "jaeger")
@@ -338,7 +344,12 @@ def register_session_routes(
         completion_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
         created = int(time.time())
 
-        _, fut = coordinator.submit(sid, prompt, owner_schedule_proposal_allowed=owner_local_only(request))
+        # A restricted caller (worker lane) never gets owner-only schedule proposals.
+        _, fut = coordinator.submit(
+            sid, prompt,
+            owner_schedule_proposal_allowed=owner_local_only(request) and header_controls is None,
+            client_controls=header_controls,
+        )
         outcome = await asyncio.to_thread(fut.result, 180.0)
         reply_text = str(outcome.get("content") or "")
 

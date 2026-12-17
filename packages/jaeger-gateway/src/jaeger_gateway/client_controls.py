@@ -157,6 +157,35 @@ class ClientControls:
                 "max_tool_calls": min(existing["max_tool_calls"], self.max_tool_calls or existing["max_tool_calls"])}
 
 
+# Keys a caller may set through the X-Jaeger-Client-Controls header on the OpenAI-compatible
+# route. Every one of them can only narrow a turn (fewer tools, fewer steps); keys that change the
+# model or the instructions are refused so the header can never widen what a turn may do.
+HEADER_CONTROL_KEYS = frozenset({
+    "tools_enabled", "helpers_enabled", "read_only_tools", "disabled_tools", "max_iterations", "max_tool_calls",
+})
+
+
+def restrictive_header_controls(raw: str | None) -> dict | None:
+    """Parse X-Jaeger-Client-Controls (a JSON object) into client controls, or None when absent.
+
+    Used by worker lanes (for example the Hermes kanban lane) that must run Jaeger without shell.
+    Raises ValueError for malformed JSON, non-object values, unknown or widening keys.
+    """
+    if raw is None or not raw.strip():
+        return None
+    try:
+        value = json.loads(raw)
+    except ValueError as exc:
+        raise ValueError("X-Jaeger-Client-Controls must be a JSON object") from exc
+    if not isinstance(value, dict):
+        raise ValueError("X-Jaeger-Client-Controls must be a JSON object")
+    extra = sorted(set(value) - HEADER_CONTROL_KEYS)
+    if extra:
+        raise ValueError("X-Jaeger-Client-Controls accepts only restricting keys; refused: " + ", ".join(extra))
+    ClientControls.parse(value)
+    return value
+
+
 def requires_owner_context(name: str) -> bool:
     """Workers and separate identities cannot inherit the owner's history."""
     return name.startswith(("memory_", "session_", "owner_", "learning_", "character_")) or name in {
