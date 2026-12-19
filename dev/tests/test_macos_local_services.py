@@ -78,3 +78,62 @@ precondition(failed == [LocalServices.primary, "com.jenkinsrobotics.jaeger-astra
         timeout=90,
     )
     subprocess.run([str(executable), str(tmp_path)], check=True, timeout=10)
+
+
+MACOS = Path(__file__).resolve().parents[2] / "apps/macos"
+
+
+def _section(text, start, end):
+    """Return the source between the first start marker and the next end marker."""
+    begin = text.index(start)
+    return text[begin : text.index(end, begin + len(start))]
+
+
+def test_main_swift_starts_local_services_on_launch():
+    main = (MACOS / "main.swift").read_text()
+    assert "self.services = LocalServices(gateway: gateway)" in main
+    launch = _section(main, "func applicationDidFinishLaunching", "private func makeStatusMenu")
+    assert "if let services {" in launch
+    assert "retryUntil = Date().addingTimeInterval(30)" in launch
+    assert "startup = Task.detached { services.start() }" in launch
+
+
+def test_main_swift_stops_local_services_on_quit_after_startup():
+    main = (MACOS / "main.swift").read_text()
+    quit_ = _section(
+        main,
+        "func applicationShouldTerminate(",
+        "func applicationShouldTerminateAfterLastWindowClosed",
+    )
+    assert "guard let services else { return .terminateNow }" in quit_
+    assert "retryUntil = .distantPast" in quit_
+    # Quit waits for the launch-time start() before stopping, so a slow start
+    # cannot re-bootstrap jobs after stop() ran.
+    assert quit_.index("await startup?.value") < quit_.index("services.stop()")
+    assert "sender.reply(toApplicationShouldTerminate: true)" in quit_
+    assert "return .terminateLater" in quit_
+
+
+def test_main_swift_retries_failed_load_only_during_startup_window():
+    main = (MACOS / "main.swift").read_text()
+    failed = _section(
+        main,
+        "didFailProvisionalNavigation",
+        "func webView(_ webView: WKWebView, didFinish",
+    )
+    assert "(error as? URLError)?.code == .cannotConnectToHost, Date() < retryUntil" in failed
+    assert "Date() < self.retryUntil, !webView.isLoading" in failed
+    assert "webView.load(URLRequest(url: self.gateway))" in failed
+    finished = _section(
+        main,
+        "func webView(_ webView: WKWebView, didFinish",
+        "@objc private func updateSceneBudget",
+    )
+    assert "retryUntil = .distantPast" in finished
+
+
+def test_macos_app_stamps_bundle_version():
+    source = (MACOS.parents[1] / "jaeger_ai/macos_app.py").read_text()
+    assert 'MACOS_APP_VERSION = "0.0.9-dev"' in source
+    assert 'plist["CFBundleShortVersionString"] = MACOS_APP_VERSION' in source
+    assert 'plist["CFBundleVersion"] = MACOS_APP_VERSION' in source
