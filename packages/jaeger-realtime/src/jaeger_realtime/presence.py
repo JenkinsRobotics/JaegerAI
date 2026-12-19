@@ -13,10 +13,22 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import asdict, dataclass
 from difflib import SequenceMatcher
+import os
 import re
 import threading
 import time
 from typing import Any, Callable
+
+
+def _wake_words_from_env(defaults: tuple[str, ...]) -> tuple[str, ...]:
+    """Merge default wake words with JAEGER_WAKE_ALIASES (comma-separated).
+
+    Local whisper commonly spells spoken 'jaeger' as 'yeager'/'yager'/'jager';
+    shipping those via env keeps the room gate listening without code changes.
+    """
+    raw = os.environ.get("JAEGER_WAKE_ALIASES", "")
+    extra = [tok.strip().lower() for tok in raw.split(",") if tok.strip()]
+    return tuple(dict.fromkeys([*defaults, *extra]))
 
 
 # Whisper hallucinates bracketed sound descriptions on noise/silence.
@@ -251,11 +263,12 @@ class AmbientSpeechGate:
     def __init__(
         self,
         *,
-        wake_words: tuple[str, ...] = ("jaeger", "hey jaeger", "droid"),
+        wake_words: tuple[str, ...] | None = None,
         followup_window_s: float = 12.0,
         self_speech_filter: SelfSpeechFilter | None = None,
     ) -> None:
-        self._wake_re = re.compile(r"\b(" + "|".join(re.escape(w) for w in wake_words) + r")\b", re.IGNORECASE)
+        words = _wake_words_from_env(wake_words or ("jaeger", "hey jaeger", "droid"))
+        self._wake_re = re.compile(r"\b(" + "|".join(re.escape(w) for w in words) + r")\b", re.IGNORECASE)
         self._direct_q_re = re.compile(r"^\s*(can you|could you|please|what|how|why|check|run|stop|pause)\b", re.IGNORECASE)
         self._last_interaction_at = 0.0
         self._followup_window_s = max(1.0, float(followup_window_s))

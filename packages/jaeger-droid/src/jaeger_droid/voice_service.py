@@ -11,6 +11,7 @@ Closes the split-brain gap where voice capture depended on a browser tab or UI b
 from __future__ import annotations
 
 import math
+import os
 import re
 import threading
 import time
@@ -265,6 +266,10 @@ class HeadlessVoiceService:
         if addressed is False:
             return False
         low = text.strip().lower()
+        # Room co-presence mode: once the speaker gate + sound gate have filtered input,
+        # treat every surviving utterance as addressed (droid-in-conversation, not an assistant).
+        if (os.environ.get("JAEGER_VOICE_ALWAYS_ON", "") or "").strip().lower() in ("1", "true", "yes", "on"):
+            return True
         if any(alias in low for alias in self._wake_aliases):
             return True
         # Continue conversation without repeating wake word while active window is warm

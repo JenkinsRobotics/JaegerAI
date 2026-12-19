@@ -20,9 +20,11 @@ from .modules import ModuleToggleRegistry
 from .extensions import ExtensionRegistry, ExtensionUnavailable, register_extension_routes
 from .plugin_runtime import PluginRuntime, register_plugin_routes
 from .routes_awake import register_awake_routes
+from .observation_index import register_observations
 from .routes_business import register_business_routes
 from .routes_autonomy_board import register_autonomy_board_routes
 from .routes_canonical_ws import register_canonical_ws_routes
+from .routes_chat_audio import register_chat_audio_routes
 from .routes_channels_remote import register_channels_remote_routes
 from .routes_droid_os import register_droid_os_routes
 from .routes_embodiment import register_embodiment_routes
@@ -329,6 +331,7 @@ def create_gateway_app(
     })
     register_market_sidebar_routes(app, store)
     register_awake_routes(app, store.awake, coordinator, routing_provider, governor, cognition_loop)
+    register_observations(app, store.db_path.with_suffix('.observations.sqlite3'))
     ext_guard = lambda req, sid: external_session_guard(store, req, sid)
     transcribe_fn = lambda *a, **kw: transcribe_clip(*a, **kw)
 
@@ -500,7 +503,12 @@ def create_gateway_app(
         avatar_packs_provider=avatar_packs_provider, avatar_store=avatar_store, session_resetter=session_resetter,
         governor=governor, droid_embodiment=droid_embodiment, global_bus=global_bus,
         transcribe_clip_fn=transcribe_fn, system_monitor_getter=system_monitor_getter, droid_actor=droid_actor,
+        live_vision_controller=live_vision_controller, watch_along_controller=watch_along_controller,
+        people_controller=people_controller, minecraft_embodiment=minecraft_embodiment,
+        headlights=(droid_os or {}).get("headlights") if isinstance(droid_os, Mapping) else None,
+        headless_voice=(droid_os or {}).get("headless_voice") if isinstance(droid_os, Mapping) else None,
     )
+    register_chat_audio_routes(app, policy=policy, transcribe_clip_fn=transcribe_fn)
 
     if active_supervisor is not None:
         async def _start_subsystems(_app: web.Application) -> None:
