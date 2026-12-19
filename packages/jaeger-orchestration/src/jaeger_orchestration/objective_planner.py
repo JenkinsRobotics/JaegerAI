@@ -583,7 +583,7 @@ def halt_objective_on_estop(
     return {"ok": True, "objective_id": objective_id, "halted_ids": halted_ids, "rollup": rollup}
 
 
-def _rollup_from_items(objective_id: str, items: Sequence[TaskBoardItem], *, title: str = "") -> dict[str, Any]:  # health: allow JH008
+def _rollup_from_items(objective_id: str, items: Sequence[TaskBoardItem], *, title: str = "") -> dict[str, Any]:  # health: allow JH008 -- merged from master Slice 4 objective planner
     counts = {
         "total": len(items),
         "done": 0,
