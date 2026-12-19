@@ -199,7 +199,7 @@ def cursor(home: Path) -> dict:
         "CREATE TABLE cursorDiskKV (key TEXT, value TEXT)",
         f"INSERT INTO cursorDiskKV VALUES ('composerData:composer-1', '{json.dumps({'name': 'Composer', 'createdAt': WHEN_MS, 'lastUpdatedAt': WHEN_MS, 'fullConversationHeadersOnly': [{'bubbleId': 'b1'}, {'bubbleId': 'b2'}]})}')",
         f"INSERT INTO cursorDiskKV VALUES ('bubbleId:composer-1:b1', '{json.dumps({'type': 1, 'bubbleId': 'b1', 'text': 'First', 'createdAt': 1})}')",
-        f"INSERT INTO cursorDiskKV VALUES ('bubbleId:composer-1:b2', '{json.dumps({'type': 2, 'bubbleId': 'b2', 'text': f'Second {needle('cursor')}', 'createdAt': 2})}')",
+        f"INSERT INTO cursorDiskKV VALUES ('bubbleId:composer-1:b2', '{json.dumps({'type': 2, 'bubbleId': 'b2', 'text': 'Second ' + needle('cursor'), 'createdAt': 2})}')",
         f"INSERT INTO cursorDiskKV VALUES ('auth:cursor', '{CANARY}')",
         "CREATE TABLE _keep (x)",
     ], wal=True)
@@ -216,7 +216,7 @@ def opencode(home: Path) -> dict:
         f"INSERT INTO session VALUES ('ses_1', 'OpenCode chat', {WHEN_EPOCH}, {WHEN_EPOCH})",
         f"INSERT INTO message VALUES ('m1', 'ses_1', {WHEN_EPOCH}, '{json.dumps({'role': 'user'})}')",
         f"INSERT INTO message VALUES ('m2', 'ses_1', {WHEN_EPOCH + 1}, '{json.dumps({'role': 'assistant'})}')",
-        f"INSERT INTO part VALUES ('p1', 'm1', {WHEN_EPOCH}, '{json.dumps({'type': 'text', 'text': f'OpenCode {needle('opencode')}'})}')",
+        f"INSERT INTO part VALUES ('p1', 'm1', {WHEN_EPOCH}, '{json.dumps({'type': 'text', 'text': 'OpenCode ' + needle('opencode')})}')",
         f"INSERT INTO part VALUES ('p2', 'm2', {WHEN_EPOCH}, '{json.dumps({'type': 'text', 'text': 'ignored part', 'ignored': True})}')",
         f"INSERT INTO part VALUES ('p3', 'm2', {WHEN_EPOCH}, '{json.dumps({'type': 'text', 'text': 'answer part'})}')",
     ])
@@ -246,7 +246,7 @@ def openclaw(home: Path) -> dict:
         "CREATE TABLE transcript_events (id INTEGER PRIMARY KEY, session_key TEXT, seq INTEGER, ts REAL, role TEXT, content TEXT, event_json TEXT, event_zstd BLOB)",
         "CREATE TABLE auth_state (token TEXT)",
         f"INSERT INTO auth_state VALUES ('{CANARY}')",
-        f"INSERT INTO transcript_events VALUES (1, 'agent:main:main', 1, {WHEN_EPOCH}, 'user', NULL, '{json.dumps({'type': 'message', 'message': {'role': 'user', 'content': f'OpenClaw {needle('openclaw')}'}})}', NULL)",
+        f"INSERT INTO transcript_events VALUES (1, 'agent:main:main', 1, {WHEN_EPOCH}, 'user', NULL, '{json.dumps({'type': 'message', 'message': {'role': 'user', 'content': 'OpenClaw ' + needle('openclaw')}})}', NULL)",
         f"INSERT INTO transcript_events VALUES (2, 'agent:main:main', 2, {WHEN_EPOCH + 1}, 'assistant', 'plain answer', NULL, NULL)",
         f"INSERT INTO transcript_events VALUES (3, 'agent:main:main', 3, {WHEN_EPOCH + 2}, 'tool', 'tool output', NULL, NULL)",
     ], wal=True)

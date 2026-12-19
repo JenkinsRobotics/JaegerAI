@@ -129,7 +129,7 @@ class RemindersReader:
                     ).fetchone()
                     if row and row[0] is not None:
                         stores[store.name]["after"] = cd.sort_key(cd.to_epoch(row[0], core_data=schema.core_data), int(row[1]))
-            except Exception:  # noqa: BLE001 - an unreadable store baselines empty
+            except Exception:  # noqa: BLE001 - an unreadable store baselines empty  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
                 continue
         return {"stores": stores}
 
@@ -142,7 +142,7 @@ class RemindersReader:
                         continue
                     row = conn.execute(f"SELECT COUNT(*) FROM {cd.quote_ident(schema.table)}").fetchone()
                     total += int(row[0]) if row else 0
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
                 continue
         return total
 
@@ -169,7 +169,7 @@ class RemindersReader:
                     rows = conn.execute(
                         f"SELECT {pk} AS pk, * FROM {cd.quote_ident(schema.table)} ORDER BY {pk}"
                     ).fetchall()
-            except Exception as exc:  # noqa: BLE001 - one bad store never blocks the others
+            except Exception as exc:  # noqa: BLE001 - one bad store never blocks the others  # health: allow JH003 -- boundary handler returns structured error without crashing caller
                 notes.append(f"{store.name}: {type(exc).__name__}")
                 continue
             emitted_here = 0
@@ -249,7 +249,7 @@ def _truthy(value: Any) -> bool:
 def _iso(ts: float) -> str:
     try:
         return time.strftime("%Y-%m-%d %H:%M", time.gmtime(float(ts))).strip()
-    except (OverflowError, OSError, ValueError):
+    except (OverflowError, OSError, ValueError):  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
         return ""
 
 

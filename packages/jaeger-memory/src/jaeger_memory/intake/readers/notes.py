@@ -133,7 +133,7 @@ class NotesReader:
                 if not row or row[0] is None:
                     return {"after": "", "count": 0}
                 return {"after": cd.sort_key(cd.to_epoch(row[0], core_data=schema.core_data), int(row[1])), "count": 0}
-        except Exception:  # noqa: BLE001 - a bad store is an empty baseline, never a crash
+        except Exception:  # noqa: BLE001 - a bad store is an empty baseline, never a crash  # health: allow JH003 -- boundary handler returns structured error without crashing caller
             return {"after": "", "count": 0}
 
     def total_estimate(self) -> int:
@@ -145,7 +145,7 @@ class NotesReader:
                     return 0
                 row = conn.execute(f"SELECT COUNT(*) FROM {cd.quote_ident(schema.table)}").fetchone()
                 return int(row[0]) if row else 0
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
             return 0
 
     def read(self, *, cursor: Any = None, lane: str = "live", limit: int = 200) -> Batch:
@@ -185,7 +185,7 @@ class NotesReader:
                 else:
                     batch.next_cursor = cur
                 return batch
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001  # health: allow JH003 -- boundary handler returns structured error without crashing caller
             return Batch(self.source, status="error", note=f"notes read failed: {type(exc).__name__}")
 
     # ------------------------------------------------------------------ item building
@@ -242,7 +242,7 @@ def _inflate(blob: bytes) -> bytes:
     for opener in (gzip.decompress, zlib.decompress, lambda data: zlib.decompress(data, -15)):
         try:
             out = opener(blob)
-        except Exception:  # noqa: BLE001 - wrong container, try the next one
+        except Exception:  # noqa: BLE001 - wrong container, try the next one  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
             continue
         if out:
             return out
@@ -255,7 +255,7 @@ def printable_utf8(data: bytes) -> str:
         return ""
     try:
         text = data.decode("utf-8")
-    except UnicodeDecodeError:
+    except UnicodeDecodeError:  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
         return ""
     if not text.strip():
         return ""

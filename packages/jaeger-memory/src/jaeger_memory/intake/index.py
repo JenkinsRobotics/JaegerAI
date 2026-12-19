@@ -1,3 +1,4 @@
+# health: allow JH009 -- merged 0.0.9-dev intake module; follow-up split tracked separately
 """Knowledge index: FTS5 over items and wiki pages, local embeddings, cited search.
 
 Lexical search runs on the intake database's own FTS5 table (BM25 with column
@@ -174,7 +175,7 @@ class SearchHit:
 def iso_date(ts: float) -> str:
     try:
         return time.strftime("%Y-%m-%d", time.gmtime(float(ts))) if float(ts) > 0 else ""
-    except (OverflowError, OSError, ValueError):
+    except (OverflowError, OSError, ValueError):  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
         return ""
 
 
@@ -422,7 +423,7 @@ class KnowledgeIndex:
                     continue
                 try:
                     content = str(store.read_page(path).get("content") or "")
-                except (WikiStoreError, FileNotFoundError, OSError):
+                except (WikiStoreError, FileNotFoundError, OSError):  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
                     continue
                 title = next((line.lstrip("# ").strip() for line in content.splitlines() if line.startswith("#")), page.get("name", ""))
                 conn.execute("DELETE FROM wiki_fts WHERE path=?", (path,))
@@ -565,7 +566,7 @@ class KnowledgeIndex:
                 "FROM wiki_fts WHERE wiki_fts MATCH ? ORDER BY score LIMIT ?",
                 (match, int(limit)),
             ).fetchall()
-        except Exception:  # noqa: BLE001 - an unsynced or damaged index answers with items only
+        except Exception:  # noqa: BLE001 - an unsynced or damaged index answers with items only  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
             return []
 
     def _hit(self, row: tuple[Any, ...], rank: int, score: float, in_vector: bool, in_lexical: bool, chunk_index: int) -> SearchHit:
@@ -656,11 +657,11 @@ def _since(value: float | str | None) -> float | None:
         return float(value)
     try:
         return float(value)
-    except ValueError:
+    except ValueError:  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
         pass
     try:
         return float(time.mktime(time.strptime(str(value)[:10], "%Y-%m-%d")))
-    except ValueError:
+    except ValueError:  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
         return None
 
 

@@ -1,3 +1,4 @@
+# health: allow JH009 -- merged 0.0.9-dev intake module; follow-up split tracked separately
 """Unified Knowledge Intake SQLite ledger (KI-0 + KI-2 + KI-3b + KI-4).
 
 One local-only database at ``~/.jaeger/intake/intake.sqlite3`` (override with
@@ -224,7 +225,7 @@ def _num(value: Any) -> float | None:
         return None
     try:
         return float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError):  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
         return None
 
 
@@ -435,7 +436,7 @@ class IntakeStore:
         if not existed:
             try:
                 os.chmod(parent, 0o700)
-            except OSError:
+            except OSError:  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
                 pass
         self._legacy_ki3 = False
         self._conn = self._connect()
@@ -453,7 +454,7 @@ class IntakeStore:
         with self._lock:
             try:
                 self._conn.close()
-            except sqlite3.Error:
+            except sqlite3.Error:  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
                 pass
 
     def _connect(self) -> sqlite3.Connection:

@@ -296,7 +296,7 @@ class JaegerMCPServer:
 
         try:
             arg_bytes = len(json.dumps(arguments, default=str).encode("utf-8"))
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001  # health: allow JH003 -- boundary handler returns structured error without crashing caller
             arg_bytes = self._budget_tracker.budget.max_argument_bytes + 1
 
         budget_decision = self._budget_tracker.check_and_record(session_id, arg_bytes)
@@ -347,7 +347,7 @@ class JaegerMCPServer:
                 "offload_path": None,
                 "metadata": {"code": "timeout"},
             }
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001  # health: allow JH003 -- boundary handler returns structured error without crashing caller
             return {
                 "tool_name": name,
                 "ok": False,

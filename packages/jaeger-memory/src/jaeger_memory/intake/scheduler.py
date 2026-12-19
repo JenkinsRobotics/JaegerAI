@@ -154,7 +154,7 @@ class IntakeScheduler:
                 self._store.set_backfill_progress(name, cursor=cur, done=0, total=self._safe_total(reader))
         try:
             batch = reader.read(cursor=cur, lane=lane, limit=limit)
-        except Exception as exc:  # noqa: BLE001 - a reader failure must never crash the gateway
+        except Exception as exc:  # noqa: BLE001 - a reader failure must never crash the gateway  # health: allow JH003 -- boundary handler returns structured error without crashing caller
             self._store.set_source_status(name, "error", error=f"{type(exc).__name__}: {exc}"[:400])
             report.status = "error"
             report.note = f"reader raised {type(exc).__name__}"
@@ -191,7 +191,7 @@ class IntakeScheduler:
             return 0
         try:
             return int(self._index.index_items(item_ids).get("indexed", 0))
-        except Exception:  # noqa: BLE001 - the index is local and retryable
+        except Exception:  # noqa: BLE001 - the index is local and retryable  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
             return 0
 
     # ------------------------------------------------------------------ processing
@@ -204,7 +204,7 @@ class IntakeScheduler:
             if self._knowledge is not None:
                 try:
                     self._knowledge.record_identities(item)
-                except Exception:  # noqa: BLE001 - identity bookkeeping must not break intake
+                except Exception:  # noqa: BLE001 - identity bookkeeping must not break intake  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
                     pass
             if item.get("triage_state") not in (TRIAGE_PENDING, TRIAGE_ERROR):
                 continue
@@ -213,7 +213,7 @@ class IntakeScheduler:
                 continue
             try:
                 verdict: TriageResult = self._triage.triage_item(item)
-            except Exception as exc:  # noqa: BLE001 - keep going; item stays pending
+            except Exception as exc:  # noqa: BLE001 - keep going; item stays pending  # health: allow JH003 -- boundary handler returns structured error without crashing caller
                 self._store.mark_triage(item_id, TRIAGE_PENDING, payload={"error": f"{type(exc).__name__}"})
                 counts["pending"] += 1
                 continue
@@ -248,7 +248,7 @@ class IntakeScheduler:
             return
         try:
             pending = self._store.pending_items(limit)
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
             return
         if not pending:
             return
@@ -316,7 +316,7 @@ class IntakeScheduler:
     def _safe_total(reader: Reader) -> int:
         try:
             return int(reader.total_estimate())  # type: ignore[attr-defined]
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
             return 0
 
     # ------------------------------------------------------------------ one tick

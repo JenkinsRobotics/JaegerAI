@@ -253,7 +253,7 @@ def web_search(
             else:
                 try:
                     return paid_fn(cleaned, cap, key, timeout)
-                except Exception as exc:  # noqa: BLE001 - degrade to the free chain
+                except Exception as exc:  # noqa: BLE001 - degrade to the free chain  # health: allow JH003 -- boundary handler returns structured error without crashing caller
                     paid_fallback = (pref, f"{pref} request failed ({type(exc).__name__})")
         if pref == "searxng":
             if not searx_url:

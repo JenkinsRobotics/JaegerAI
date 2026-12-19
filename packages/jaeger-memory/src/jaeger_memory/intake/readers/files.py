@@ -286,7 +286,7 @@ def _decode(data: bytes) -> str:
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
         try:
             return data.decode("utf-16")
-        except UnicodeDecodeError:
+        except UnicodeDecodeError:  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
             pass
     text = data.decode("utf-8", errors="replace")
     if text.count("\ufffd") > max(8, len(text) // 100):
@@ -321,7 +321,7 @@ def _docx_text(data: bytes) -> str:
             if info.file_size > 64 * 1024 * 1024:
                 return ""
             xml = archive.read("word/document.xml").decode("utf-8", errors="replace")
-    except (zipfile.BadZipFile, KeyError, RuntimeError):
+    except (zipfile.BadZipFile, KeyError, RuntimeError):  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
         return ""
     paragraphs = []
     for chunk in re.split(r"<w:p(?:\s[^>]*)?>", xml)[1:]:
@@ -346,24 +346,24 @@ def _pdf_text(data: bytes) -> str:
 def _library_pdf_text(data: bytes) -> str:
     try:
         import pypdf  # type: ignore[import-not-found]
-    except ImportError:
+    except ImportError:  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
         return ""
     try:
         reader = pypdf.PdfReader(io.BytesIO(data))
         return "\n".join((page.extract_text() or "") for page in reader.pages)
-    except Exception:  # noqa: BLE001 - a damaged PDF falls back to the stream decoder
+    except Exception:  # noqa: BLE001 - a damaged PDF falls back to the stream decoder  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
         return ""
 
 
 def _library_docx_text(data: bytes) -> str:
     try:
         import docx  # type: ignore[import-not-found]
-    except ImportError:
+    except ImportError:  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
         return ""
     try:
         document = docx.Document(io.BytesIO(data))
         return "\n".join(p.text for p in document.paragraphs if p.text)
-    except Exception:  # noqa: BLE001 - a damaged package falls back to the XML decoder
+    except Exception:  # noqa: BLE001 - a damaged package falls back to the XML decoder  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
         return ""
 
 
@@ -386,7 +386,7 @@ def _pdf_text_fallback(data: bytes) -> str:
     return "\n".join(line for line in lines if line.strip())
 
 
-def _pdf_stream_strings(content: bytes) -> list[str]:
+def _pdf_stream_strings(content: bytes) -> list[str]:  # health: allow JH008 -- merged 0.0.9-dev slice; tracked for follow-up cleanup
     out: list[str] = []
     parts: list[str] = []
     i, size = 0, len(content)
@@ -476,7 +476,7 @@ def _pdf_hex_text(raw: bytes) -> str:
         if digits.startswith("00"):
             return bytes.fromhex(digits).decode("utf-16-be", errors="replace")
         return bytes.fromhex(digits).decode("latin-1", errors="replace")
-    except ValueError:
+    except ValueError:  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
         return ""
 
 

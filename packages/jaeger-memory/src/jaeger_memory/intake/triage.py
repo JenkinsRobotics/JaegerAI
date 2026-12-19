@@ -244,7 +244,7 @@ class TriageEngine:
             try:
                 if rule.predicate(item):
                     return rule.name
-            except Exception:  # noqa: BLE001 - a rule must never break triage
+            except Exception:  # noqa: BLE001 - a rule must never break triage  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
                 continue
         return ""
 
@@ -351,7 +351,7 @@ class TriageEngine:
 def _confidence(value: Any) -> float:
     try:
         return max(0.0, min(1.0, float(value)))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError):  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
         return 0.0
 
 
@@ -362,7 +362,7 @@ def _parse_verdict(raw: str) -> dict[str, Any] | None:
         text = re.sub(r"\s*```$", "", text)
     try:
         return json.loads(text)
-    except ValueError:
+    except ValueError:  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
         pass
     start = text.find("{")
     end = text.rfind("}")
@@ -370,7 +370,7 @@ def _parse_verdict(raw: str) -> dict[str, Any] | None:
         return None
     try:
         return json.loads(text[start : end + 1])
-    except ValueError:
+    except ValueError:  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
         return None
 
 

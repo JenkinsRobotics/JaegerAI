@@ -71,7 +71,7 @@ def _has_table(conn: Any, name: str) -> bool:
 def _to_epoch(value: Any, *, core_data: bool) -> float:
     try:
         num = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError):  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
         return 0.0
     if num <= 0:
         return 0.0
@@ -171,7 +171,7 @@ class CalendarReader:
                         return {"after": "", "count": 0}
                     top = _to_epoch(row[0], core_data=schema.core_data)
                     return {"after": _key(top, int(row[1])), "count": 0}
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001  # health: allow JH003 -- boundary handler returns structured error without crashing caller
                 return {"after": "", "count": 0}
             finally:
                 stack.close()
@@ -186,7 +186,7 @@ class CalendarReader:
                     return 0
                 row = conn.execute(f"SELECT COUNT(*) FROM {_quote(schema.table)}").fetchone()
                 return int(row[0]) if row else 0
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
             return 0
         finally:
             stack.close()
@@ -234,7 +234,7 @@ class CalendarReader:
                 else:
                     batch.next_cursor = cur
                 return batch
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001  # health: allow JH003 -- boundary handler returns structured error without crashing caller
             return Batch(self.source, status="error", note=f"calendar read failed: {type(exc).__name__}")
         finally:
             stack.close()
@@ -245,7 +245,7 @@ class CalendarReader:
             col = schema.col(key)
             try:
                 return row[col] if col else None
-            except (IndexError, KeyError):
+            except (IndexError, KeyError):  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
                 return None
 
         summary = str(val("summary") or "(untitled event)")

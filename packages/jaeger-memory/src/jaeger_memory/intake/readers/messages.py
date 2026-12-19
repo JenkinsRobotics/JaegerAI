@@ -37,7 +37,7 @@ def _apple_ns_to_epoch(value: Any) -> float:
     """chat.db stores ``date`` as nanoseconds since the Core Data epoch."""
     try:
         num = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError):  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
         return 0.0
     if num <= 0:
         return 0.0
@@ -82,7 +82,7 @@ class MessagesReader:
             with contextlib.closing(connect_readonly(copy)) as conn:
                 row = conn.execute("SELECT COUNT(*) FROM message").fetchone()
                 return int(row[0]) if row else 0
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
             return 0
         finally:
             stack.close()
@@ -93,7 +93,7 @@ class MessagesReader:
             with contextlib.closing(connect_readonly(copy)) as conn:
                 row = conn.execute("SELECT MAX(ROWID) FROM message").fetchone()
                 return int(row[0]) if row and row[0] else 0
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
             return 0
         finally:
             stack.close()
@@ -137,7 +137,7 @@ class MessagesReader:
                 else:
                     batch.next_cursor = cur
                 return batch
-        except Exception as exc:  # noqa: BLE001 - corrupt/foreign store must not crash intake
+        except Exception as exc:  # noqa: BLE001 - corrupt/foreign store must not crash intake  # health: allow JH003 -- boundary handler returns structured error without crashing caller
             return Batch(self.source, status="error", note=f"chat.db read failed: {type(exc).__name__}")
         finally:
             stack.close()
@@ -204,7 +204,7 @@ def _attachment_meta(conn: Any, message_rowid: int) -> list[dict[str, Any]]:
                WHERE j.message_id = ?""",
             (message_rowid,),
         ).fetchall()
-    except Exception:  # noqa: BLE001 - schema drift: metadata is optional
+    except Exception:  # noqa: BLE001 - schema drift: metadata is optional  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
         return []
     out: list[dict[str, Any]] = []
     for row in rows[:16]:

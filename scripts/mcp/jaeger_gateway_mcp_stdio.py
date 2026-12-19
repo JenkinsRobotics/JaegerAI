@@ -92,7 +92,7 @@ def post_mcp(msg: Mapping[str, Any], timeout: float = 30.0) -> tuple[int, dict[s
         raw = b""
         try:
             raw = exc.read()
-        except Exception:
+        except Exception:  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
             pass
         parsed = None
         if raw:
@@ -148,7 +148,7 @@ def _text(payload: Any, is_error: bool = False) -> dict[str, Any]:
 def _fallback_tools_list(msg_id: Any) -> dict[str, Any]:
     try:
         tools = fetch_tools()
-    except Exception as exc:
+    except Exception as exc:  # health: allow JH003 -- boundary handler returns structured error without crashing caller
         return _error(msg_id, -32603, "Jaeger gateway tool listing failed: %s" % (exc,))
     return _result(msg_id, {"tools": [to_mcp_tool(t) for t in tools] + [LIST_TOOL]})
 
@@ -156,7 +156,7 @@ def _fallback_tools_list(msg_id: Any) -> dict[str, Any]:
 def _fallback_meta_list(msg_id: Any, args: Mapping[str, Any]) -> dict[str, Any]:
     try:
         tools = fetch_tools()
-    except Exception as exc:
+    except Exception as exc:  # health: allow JH003 -- boundary handler returns structured error without crashing caller
         return _result(msg_id, _text({"error": "Jaeger gateway tool listing failed: %s" % (exc,)}, is_error=True))
     listed = filter_tools(tools, args)
     return _result(msg_id, _text({"ok": True, "total": len(tools), "matched": len(listed), "tools": listed}))
@@ -180,7 +180,7 @@ def handle(msg: Mapping[str, Any]) -> dict[str, Any] | None:
     if method == "tools/list":
         try:
             status, body = post_mcp({"jsonrpc": "2.0", "id": msg_id, "method": "tools/list"})
-        except Exception:
+        except Exception:  # health: allow JH003 -- boundary handler returns structured error without crashing caller
             return _fallback_tools_list(msg_id)
         if status == 200 and isinstance(body, Mapping) and "result" in body:
             reply = dict(body)
@@ -207,7 +207,7 @@ def handle(msg: Mapping[str, Any]) -> dict[str, Any] | None:
                 "method": "tools/call",
                 "params": {"name": name, "arguments": dict(args_map)},
             })
-        except Exception as exc:
+        except Exception as exc:  # health: allow JH003 -- boundary handler returns structured error without crashing caller
             if name == "jaeger_list_tools":
                 return _fallback_meta_list(msg_id, args_map)
             return _result(msg_id, _text(

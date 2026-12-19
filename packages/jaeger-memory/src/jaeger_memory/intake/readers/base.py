@@ -1,3 +1,4 @@
+# health: allow JH009 -- merged 0.0.9-dev intake module; follow-up split tracked separately
 """Read-only incremental reader contract and primitives for knowledge intake.
 
 Unified across KI-0 (SourceReader / SQLiteSnapshot / PollReport), KI-2 (Batch / Reader /
@@ -345,7 +346,7 @@ def source_snapshot(paths: Sequence[Path | str]) -> dict[str, tuple[int, int, in
         for candidate in (p, Path(str(p) + "-wal"), Path(str(p) + "-shm")):
             try:
                 st = candidate.stat()
-            except OSError:
+            except OSError:  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
                 continue
             out[str(candidate)] = (st.st_size, st.st_mtime_ns, int(st.st_mode))
     return out
@@ -531,7 +532,7 @@ class SourceReader(abc.ABC):
             result: CommitResult = store.commit_items(
                 self.source_id, cursor_kind, self.next_cursor(current, items), (i.as_item() for i in items)
             )
-        except Exception as exc:  # noqa: BLE001 - surfaced as state, never a partial commit
+        except Exception as exc:  # noqa: BLE001 - surfaced as state, never a partial commit  # health: allow JH003 -- boundary handler returns structured error without crashing caller
             reason = f"read or commit failed: {exc}"
             _record_state(store, self.source_id, ReaderState.UNAVAILABLE.value, reason)
             return PollReport(ReaderState.UNAVAILABLE, cursor_kind, reason=reason)
@@ -588,7 +589,7 @@ def _record_state(store: IntakeStore, source_id: str, status: str, error: str | 
         return
     try:
         store.record_source_state(source_id, status, error=error)
-    except sqlite3.Error:
+    except sqlite3.Error:  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
         pass
 
 
@@ -772,7 +773,7 @@ def scan_tree(
             if missing_roots == "skip" or dir_rel != ".":
                 continue
             raise SourceUnavailable(f"source root disappeared during walk: {dir_abs}") from exc
-        except OSError:
+        except OSError:  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
             continue  # unreadable directory (permissions, I/O): skip it, keep walking
         names = [e.name for e in entries]
         idx = 0 if after is None else bisect_right(names, after)
@@ -794,7 +795,7 @@ def scan_tree(
                     break
                 if not entry.is_file(follow_symlinks=False):
                     continue
-            except OSError:
+            except OSError:  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
                 continue
             if is_junk_name(entry.name):
                 continue

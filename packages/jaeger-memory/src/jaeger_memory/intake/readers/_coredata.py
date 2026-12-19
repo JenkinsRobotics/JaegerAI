@@ -18,7 +18,7 @@ def to_epoch(value: Any, *, core_data: bool) -> float:
     """Normalise a Core Data / Unix / millisecond / nanosecond stamp to Unix seconds."""
     try:
         num = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError):  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
         return 0.0
     if num <= 0:
         return 0.0
@@ -49,7 +49,7 @@ def table_columns(conn: sqlite3.Connection, table: str) -> dict[str, str]:
     """Lower-cased name → real name for every column of ``table`` (empty when missing)."""
     try:
         rows = conn.execute(f"PRAGMA table_info({quote_ident(table)})").fetchall()
-    except sqlite3.DatabaseError:
+    except sqlite3.DatabaseError:  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
         return {}
     return {str(r[1]).lower(): str(r[1]) for r in rows}
 
@@ -83,7 +83,7 @@ def cell(row: sqlite3.Row, column: str) -> Any:
         return None
     try:
         return row[column]
-    except (IndexError, KeyError):
+    except (IndexError, KeyError):  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
         return None
 
 

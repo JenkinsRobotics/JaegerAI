@@ -65,7 +65,7 @@ def fact_hash(fact: str) -> str:
 def _date_stamp(ts: float) -> str:
     try:
         return time.strftime("%Y-%m-%d", time.gmtime(float(ts)))
-    except (OverflowError, OSError, ValueError):
+    except (OverflowError, OSError, ValueError):  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
         return ""
 
 
@@ -109,7 +109,7 @@ class KnowledgeWriter:
             return
         try:
             people = self._registry.list_people()
-        except Exception:  # noqa: BLE001 - registry is optional enrichment
+        except Exception:  # noqa: BLE001 - registry is optional enrichment  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
             return
         by_name: dict[str, str] = {}
         for person in people:

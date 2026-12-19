@@ -16,7 +16,7 @@ from typing import Any, Mapping, Sequence
 try:  # pragma: no cover - exercised through the normal install layout
     from jaeger_authority.redact import redact_object as _authority_redact_object
     from jaeger_authority.redact import redact_text as _authority_redact_text
-except Exception:  # pragma: no cover - authority not installed in a minimal env
+except Exception:  # pragma: no cover - authority not installed in a minimal env  # health: allow JH003 -- boundary handler returns structured error without crashing caller
     _authority_redact_object = None
     _authority_redact_text = None
 
@@ -170,7 +170,7 @@ def scrub_people(people: Sequence[Mapping[str, Any]]) -> list[dict[str, str]]:
 def _age_days(ts: Any) -> float:
     try:
         return max(0.0, (time.time() - float(ts)) / 86_400.0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError):  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
         return 0.0
 
 

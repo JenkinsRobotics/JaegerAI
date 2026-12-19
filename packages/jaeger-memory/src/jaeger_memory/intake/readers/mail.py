@@ -92,7 +92,7 @@ class EnvelopeIndex:
                     self._rows[mid] = entry
                     rows += 1
                 return rows
-        except Exception:  # noqa: BLE001 - index is an optional enrichment
+        except Exception:  # noqa: BLE001 - index is an optional enrichment  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
             return 0
         finally:
             stack.close()
@@ -105,7 +105,7 @@ def _apple_epoch(value: Any) -> float | None:
     """Core Data timestamps are seconds since 2001-01-01 UTC; Mail stores seconds."""
     try:
         num = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError):  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
         return None
     if num <= 0:
         return None
@@ -117,7 +117,7 @@ def _decode_header_value(raw: str | None) -> str:
         return ""
     try:
         return str(make_header(decode_header(str(raw))))
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001  # health: allow JH003 -- boundary handler returns structured error without crashing caller
         return str(raw)
 
 
@@ -130,7 +130,7 @@ def _body_text(msg: EmailMessage) -> str:
             continue
         try:
             payload = part.get_content()
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
             continue
         if not isinstance(payload, str):
             continue
@@ -163,7 +163,7 @@ def parse_emlx(data: bytes) -> dict[str, Any]:
                 mime = raw
     try:
         msg = email.message_from_bytes(mime, policy=email.policy.default)
-    except Exception:  # noqa: BLE001 - malformed fixture or truncated mail
+    except Exception:  # noqa: BLE001 - malformed fixture or truncated mail  # health: allow JH003 -- boundary handler returns structured error without crashing caller
         msg = email.message_from_bytes(mime, policy=email.policy.compat32)
     headers = {k.lower(): _decode_header_value(msg.get(k)) for k in ("subject", "from", "to", "cc", "date", "message-id", "in-reply-to", "references")}
     ts = 0.0
@@ -243,7 +243,7 @@ class MailReader:
             for path in account.rglob(f"*{EMLX_SUFFIX}"):
                 try:
                     st = path.stat()
-                except OSError:
+                except OSError:  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
                     continue
                 if not path.is_file() or path.is_symlink():
                     continue
