@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createGateway, GatewayHttpError } from './index.ts';
-import { RestClient, toChatSearchHit, toEstopStatus, toChannelDraft, toPermissionRule, toPermissionRuleSuggestion, toSubagentRun, toLivePage, toLivePageRevision,
+import { RestClient, toChatSearchHit, toEstopStatus, toChannelDraft, toChannelPairingRequest, toChannelApprovedSender, toPermissionRule, toPermissionRuleSuggestion, toSubagentRun, toLivePage, toLivePageRevision,
   toRoutineCatchUpStatus, toRoutineHealth, toRoutineIncident, toRoutineRunEntry, toModelInfo, toRoutingInfo, toSessionLineage, toSessionSummary } from './rest.ts';
 
 type Handler = (req: IncomingMessage, res: ServerResponse, body: Record<string, unknown>) => void;
@@ -866,6 +866,199 @@ test('G11 live pages CRUD, revisions, and render URL', async () => {
     assert.equal(toLivePage(null), null);
     assert.equal(toLivePage({}), null);
     assert.equal(toLivePageRevision(null), null);
+  } finally {
+    await fake.close();
+  }
+});
+
+test('H43 channel pairing policies, DM codes, and approved senders', async () => {
+  const policies: Record<string, string> = { imessage: 'pairing' };
+  const pending = new Map<string, Record<string, unknown>>();
+  const approved = new Map<string, Record<string, unknown>>();
+
+  const fake = await startFakeHttp((req, res, body) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if (req.method === 'GET' && url.pathname === '/v1/channels/pairing') {
+      const ch = url.searchParams.get('channel');
+      const pend = [...pending.values()].filter((p) => !ch || p.channel === ch);
+      const appr = [...approved.values()].filter((a) => !ch || a.channel === ch);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        ok: true,
+        policies,
+        supported_policies: ['open', 'pairing', 'allowlist'],
+        pending: pend,
+        approved: appr,
+        pending_count: pend.length,
+        approved_count: appr.length,
+      }));
+      return;
+    }
+    if (req.method === 'PUT' && url.pathname === '/v1/channels/pairing/policy') {
+      const ch = String(body.channel ?? '');
+      const pol = String(body.policy ?? '');
+      if (!ch || !['open', 'pairing', 'allowlist'].includes(pol)) {
+        res.writeHead(400, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'invalid policy' }));
+        return;
+      }
+      policies[ch] = pol;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, channel: ch, policy: pol, updated_at: 1700000100 }));
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === '/v1/channels/pairing/request') {
+      const ch = String(body.channel ?? '');
+      const sid = String(body.sender_id ?? '');
+      if (sid === 'overflow') {
+        res.writeHead(429, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'pending queue full' }));
+        return;
+      }
+      const entry = {
+        code: 'ABCD2345',
+        channel: ch,
+        sender_id: sid,
+        display_name: String(body.display_name ?? ''),
+        created_at: 1700000000,
+        expires_at: 1700000900,
+        status: 'pending',
+      };
+      pending.set(entry.code, entry);
+      res.writeHead(201, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, request: entry }));
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === '/v1/channels/pairing/approve') {
+      const code = String(body.code ?? '');
+      const entry = pending.get(code);
+      if (!entry) {
+        res.writeHead(404, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'pairing code not found' }));
+        return;
+      }
+      pending.delete(code);
+      const decided = { ...entry, status: 'approved' };
+      const appr = {
+        channel: entry.channel,
+        sender_id: entry.sender_id,
+        label: String(body.label ?? entry.display_name ?? ''),
+        approved_at: 1700000200,
+        approved_via: 'pairing',
+      };
+      approved.set(String(appr.channel) + ':' + String(appr.sender_id), appr);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, request: decided, approved: appr }));
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === '/v1/channels/pairing/deny') {
+      const code = String(body.code ?? '');
+      const entry = pending.get(code);
+      if (!entry) {
+        res.writeHead(404, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'pairing code not found' }));
+        return;
+      }
+      pending.delete(code);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, request: { ...entry, status: 'denied' } }));
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === '/v1/channels/pairing/approved') {
+      const appr = {
+        channel: String(body.channel ?? ''),
+        sender_id: String(body.sender_id ?? ''),
+        label: String(body.label ?? ''),
+        approved_at: 1700000300,
+        approved_via: 'manual',
+      };
+      approved.set(appr.channel + ':' + appr.sender_id, appr);
+      res.writeHead(201, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, approved: appr }));
+      return;
+    }
+    if (req.method === 'DELETE' && url.pathname.startsWith('/v1/channels/pairing/approved/')) {
+      const parts = url.pathname.slice('/v1/channels/pairing/approved/'.length).split('/');
+      const ch = decodeURIComponent(parts[0] ?? '');
+      const sid = decodeURIComponent(parts[1] ?? '');
+      const key = ch + ':' + sid;
+      if (!approved.delete(key)) {
+        res.writeHead(404, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'approved sender not found' }));
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, revoked: { channel: ch, sender_id: sid } }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  try {
+    const rest = new RestClient({ baseUrl: fake.origin });
+    const gw = createGateway({ url: fake.origin });
+
+    const pol = await rest.setChannelPairingPolicy('telegram', 'allowlist');
+    assert.equal(pol.channel, 'telegram');
+    assert.equal(pol.policy, 'allowlist');
+
+    const req1 = await rest.requestChannelPairing({
+      channel: 'imessage',
+      senderId: '+15551234567',
+      displayName: 'Alice',
+      ttlSeconds: 900,
+    });
+    assert.equal(req1.code, 'ABCD2345');
+    assert.equal(req1.status, 'pending');
+
+    await assert.rejects(
+      rest.requestChannelPairing({ channel: 'imessage', senderId: 'overflow' }),
+      (e: unknown) => e instanceof GatewayHttpError && e.status === 429,
+    );
+
+    const overview1 = await gw.getChannelPairing!('imessage');
+    assert.equal(overview1.policies.imessage, 'pairing');
+    assert.equal(overview1.pendingCount, 1);
+    assert.equal(overview1.pending[0].code, 'ABCD2345');
+
+    const approvedRes = await rest.approveChannelPairing('ABCD2345', 'Alice Mobile');
+    assert.equal(approvedRes.request.status, 'approved');
+    assert.equal(approvedRes.approved.senderId, '+15551234567');
+    assert.equal(approvedRes.approved.label, 'Alice Mobile');
+
+    await assert.rejects(
+      rest.approveChannelPairing('MISSING9'),
+      (e: unknown) => e instanceof GatewayHttpError && e.status === 404,
+    );
+
+    const req2 = await rest.requestChannelPairing({ channel: 'telegram', senderId: 'tg_99' });
+    const denied = await rest.denyChannelPairing(req2.code);
+    assert.equal(denied.status, 'denied');
+
+    const manual = await rest.addApprovedChannelSender({
+      channel: 'telegram',
+      senderId: 'tg_42',
+      label: 'Ops Bot',
+    });
+    assert.equal(manual.approvedVia, 'manual');
+
+    const overview2 = await rest.getChannelPairing();
+    assert.equal(overview2.approvedCount, 2);
+
+    const revoked = await rest.revokeApprovedChannelSender('imessage', '+15551234567');
+    assert.equal(revoked.channel, 'imessage');
+    assert.equal(revoked.senderId, '+15551234567');
+
+    await assert.rejects(
+      rest.revokeApprovedChannelSender('imessage', '+15551234567'),
+      (e: unknown) => e instanceof GatewayHttpError && e.status === 404,
+    );
+
+    assert.equal(toChannelPairingRequest(null), null);
+    assert.equal(toChannelPairingRequest({}), null);
+    assert.equal(toChannelApprovedSender(null), null);
+    assert.equal(toChannelApprovedSender({}), null);
   } finally {
     await fake.close();
   }

@@ -206,6 +206,20 @@ export interface Gateway {
   getPageRevisions?(slug: string): Promise<LivePageRevision[]>;
   /** G11 URL for sandboxed render of a live page (GET /v1/pages/{slug}/render). */
   pageRenderUrl?(slug: string): string;
+  /** H43 fetch channel pairing policies, pending DM codes, and approved senders (GET /v1/channels/pairing). */
+  getChannelPairing?(channel?: string): Promise<ChannelPairingOverview>;
+  /** H43 set per-channel authorization policy (PUT /v1/channels/pairing/policy). */
+  setChannelPairingPolicy?(channel: string, policy: ChannelPairingPolicy): Promise<ChannelPairingPolicyUpdate>;
+  /** H43 issue or refresh a DM pairing code for a sender (POST /v1/channels/pairing/request). */
+  requestChannelPairing?(input: { channel: string; senderId: string; displayName?: string; ttlSeconds?: number }): Promise<ChannelPairingRequest>;
+  /** H43 approve a pending DM pairing code (POST /v1/channels/pairing/approve). */
+  approveChannelPairing?(code: string, label?: string): Promise<{ request: ChannelPairingRequest; approved: ChannelApprovedSender }>;
+  /** H43 deny a pending DM pairing code (POST /v1/channels/pairing/deny). */
+  denyChannelPairing?(code: string): Promise<ChannelPairingRequest>;
+  /** H43 manually add an approved sender for a channel (POST /v1/channels/pairing/approved). */
+  addApprovedChannelSender?(input: { channel: string; senderId: string; label?: string }): Promise<ChannelApprovedSender>;
+  /** H43 revoke an approved sender for a channel (DELETE /v1/channels/pairing/approved/{channel}/{sender_id}). */
+  revokeApprovedChannelSender?(channel: string, senderId: string): Promise<{ channel: string; senderId: string }>;
 
   connect(): Promise<void>;
   close(): void;
@@ -571,4 +585,47 @@ export type LivePageRevision = {
   updatedBy: string;
   createdAt: number;
   bytes: number;
+};
+
+/** H43 per-channel sender authorization policy. */
+export type ChannelPairingPolicy = 'open' | 'pairing' | 'allowlist';
+
+/** H43 DM pairing request lifecycle status. */
+export type ChannelPairingStatus = 'pending' | 'approved' | 'denied' | 'expired';
+
+/** H43 pending or resolved DM pairing request (GET /v1/channels/pairing). */
+export type ChannelPairingRequest = {
+  code: string;
+  channel: string;
+  senderId: string;
+  displayName: string;
+  createdAt: number;
+  expiresAt: number;
+  status: ChannelPairingStatus;
+};
+
+/** H43 approved channel sender entry (GET /v1/channels/pairing). */
+export type ChannelApprovedSender = {
+  channel: string;
+  senderId: string;
+  label: string;
+  approvedAt: number;
+  approvedVia: string;
+};
+
+/** H43 channel pairing overview payload (GET /v1/channels/pairing). */
+export type ChannelPairingOverview = {
+  policies: Record<string, ChannelPairingPolicy>;
+  supportedPolicies: ChannelPairingPolicy[];
+  pending: ChannelPairingRequest[];
+  approved: ChannelApprovedSender[];
+  pendingCount: number;
+  approvedCount: number;
+};
+
+/** H43 response when updating a channel policy (PUT /v1/channels/pairing/policy). */
+export type ChannelPairingPolicyUpdate = {
+  channel: string;
+  policy: ChannelPairingPolicy;
+  updatedAt: number;
 };

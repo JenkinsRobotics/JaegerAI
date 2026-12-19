@@ -14,7 +14,7 @@
 //  - `GET  /health`                    -> `{ok, status, version, model, ...runtime_info}` (`routes_system_admin.py:58-81`)
 
 import { supportsPreferences, validPreferences, validBackup } from './settings.ts';
-import type { ChannelDraft, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
+import type { ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
 
 export interface RestClientOptions {
   /** Origin of the gateway, e.g. `http://127.0.0.1:33418`. */
@@ -698,6 +698,147 @@ export class RestClient {
     return msg;
   }
 
+  async getChannelPairing(channel?: string): Promise<ChannelPairingOverview> {
+    const query = channel && channel.trim() ? '?channel=' + encodeURIComponent(channel.trim()) : '';
+    const data = await this.call<Json>('GET', '/v1/channels/pairing' + query);
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to load channel pairing.', 400);
+    }
+    const policies: Record<string, ChannelPairingPolicy> = {};
+    if (isRecord(data.policies)) {
+      for (const [k, v] of Object.entries(data.policies)) {
+        const pol = toChannelPairingPolicy(v);
+        if (k && pol) policies[k] = pol;
+      }
+    }
+    const supportedPolicies: ChannelPairingPolicy[] = Array.isArray(data.supported_policies)
+      ? data.supported_policies
+          .map(toChannelPairingPolicy)
+          .filter((p): p is ChannelPairingPolicy => p !== null)
+      : ['open', 'pairing', 'allowlist'];
+    const pending = Array.isArray(data.pending)
+      ? data.pending.map(toChannelPairingRequest).filter((r): r is ChannelPairingRequest => r !== null)
+      : [];
+    const approved = Array.isArray(data.approved)
+      ? data.approved.map(toChannelApprovedSender).filter((a): a is ChannelApprovedSender => a !== null)
+      : [];
+    return {
+      policies,
+      supportedPolicies: supportedPolicies.length ? supportedPolicies : ['open', 'pairing', 'allowlist'],
+      pending,
+      approved,
+      pendingCount: typeof data.pending_count === 'number' && Number.isFinite(data.pending_count) ? data.pending_count : pending.length,
+      approvedCount: typeof data.approved_count === 'number' && Number.isFinite(data.approved_count) ? data.approved_count : approved.length,
+    };
+  }
+
+  async setChannelPairingPolicy(channel: string, policy: ChannelPairingPolicy): Promise<ChannelPairingPolicyUpdate> {
+    const data = await this.call<Json>('PUT', '/v1/channels/pairing/policy', {
+      channel: channel.trim(),
+      policy,
+    });
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to update channel policy.', 400);
+    }
+    const updatedPolicy = toChannelPairingPolicy(data.policy);
+    const updatedChannel = text(data.channel);
+    if (!updatedChannel || !updatedPolicy) {
+      throw new GatewayHttpError('Invalid channel policy response.', 502);
+    }
+    return {
+      channel: updatedChannel,
+      policy: updatedPolicy,
+      updatedAt: num(data.updated_at) ?? 0,
+    };
+  }
+
+  async requestChannelPairing(input: {
+    channel: string;
+    senderId: string;
+    displayName?: string;
+    ttlSeconds?: number;
+  }): Promise<ChannelPairingRequest> {
+    const body: Json = {
+      channel: input.channel.trim(),
+      sender_id: input.senderId.trim(),
+    };
+    if (typeof input.displayName === 'string' && input.displayName.trim()) {
+      body.display_name = input.displayName.trim();
+    }
+    if (typeof input.ttlSeconds === 'number' && Number.isFinite(input.ttlSeconds) && input.ttlSeconds > 0) {
+      body.ttl_seconds = input.ttlSeconds;
+    }
+    const data = await this.call<Json>('POST', '/v1/channels/pairing/request', body);
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to create pairing request.', 400);
+    }
+    const req = toChannelPairingRequest(data.request);
+    if (!req) throw new GatewayHttpError('Invalid pairing request response.', 502);
+    return req;
+  }
+
+  async approveChannelPairing(
+    code: string,
+    label?: string,
+  ): Promise<{ request: ChannelPairingRequest; approved: ChannelApprovedSender }> {
+    const body: Json = { code: code.trim() };
+    if (typeof label === 'string' && label.trim()) body.label = label.trim();
+    const data = await this.call<Json>('POST', '/v1/channels/pairing/approve', body);
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to approve pairing code.', 400);
+    }
+    const req = toChannelPairingRequest(data.request);
+    const approved = toChannelApprovedSender(data.approved);
+    if (!req || !approved) throw new GatewayHttpError('Invalid pairing approval response.', 502);
+    return { request: req, approved };
+  }
+
+  async denyChannelPairing(code: string): Promise<ChannelPairingRequest> {
+    const data = await this.call<Json>('POST', '/v1/channels/pairing/deny', { code: code.trim() });
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to deny pairing code.', 400);
+    }
+    const req = toChannelPairingRequest(data.request);
+    if (!req) throw new GatewayHttpError('Invalid pairing denial response.', 502);
+    return req;
+  }
+
+  async addApprovedChannelSender(input: {
+    channel: string;
+    senderId: string;
+    label?: string;
+  }): Promise<ChannelApprovedSender> {
+    const body: Json = {
+      channel: input.channel.trim(),
+      sender_id: input.senderId.trim(),
+    };
+    if (typeof input.label === 'string' && input.label.trim()) body.label = input.label.trim();
+    const data = await this.call<Json>('POST', '/v1/channels/pairing/approved', body);
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to approve sender.', 400);
+    }
+    const approved = toChannelApprovedSender(data.approved);
+    if (!approved) throw new GatewayHttpError('Invalid approved sender response.', 502);
+    return approved;
+  }
+
+  async revokeApprovedChannelSender(channel: string, senderId: string): Promise<{ channel: string; senderId: string }> {
+    const path =
+      '/v1/channels/pairing/approved/' +
+      encodeURIComponent(channel.trim()) +
+      '/' +
+      encodeURIComponent(senderId.trim());
+    const data = await this.call<Json>('DELETE', path);
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Approved sender not found.', 404);
+    }
+    const revoked = isRecord(data.revoked) ? data.revoked : {};
+    return {
+      channel: text(revoked.channel) || channel.trim().toLowerCase(),
+      senderId: text(revoked.sender_id) || senderId.trim(),
+    };
+  }
+
   async listPermissionRules(): Promise<PermissionRule[]> {
     const data = await this.call<Json>('GET', '/v1/permissions/rules');
     if (data.ok === false) {
@@ -1128,5 +1269,45 @@ export function toLivePageRevision(raw: unknown): LivePageRevision | null {
     updatedBy: text(raw.updated_by) || 'chief',
     createdAt: num(raw.created_at) ?? 0,
     bytes: typeof raw.bytes === 'number' && Number.isFinite(raw.bytes) ? Math.max(0, Math.trunc(raw.bytes)) : 0,
+  };
+}
+
+function toChannelPairingPolicy(raw: unknown): ChannelPairingPolicy | null {
+  const value = text(raw).toLowerCase();
+  if (value === 'open' || value === 'pairing' || value === 'allowlist') return value;
+  return null;
+}
+
+export function toChannelPairingRequest(raw: unknown): ChannelPairingRequest | null {
+  if (!isRecord(raw)) return null;
+  const code = text(raw.code);
+  const channel = text(raw.channel);
+  const senderId = text(raw.sender_id);
+  if (!code || !channel || !senderId) return null;
+  const rawStatus = text(raw.status).toLowerCase();
+  const status: ChannelPairingStatus =
+    rawStatus === 'approved' || rawStatus === 'denied' || rawStatus === 'expired' ? rawStatus : 'pending';
+  return {
+    code,
+    channel,
+    senderId,
+    displayName: text(raw.display_name),
+    createdAt: num(raw.created_at) ?? 0,
+    expiresAt: num(raw.expires_at) ?? 0,
+    status,
+  };
+}
+
+export function toChannelApprovedSender(raw: unknown): ChannelApprovedSender | null {
+  if (!isRecord(raw)) return null;
+  const channel = text(raw.channel);
+  const senderId = text(raw.sender_id);
+  if (!channel || !senderId) return null;
+  return {
+    channel,
+    senderId,
+    label: text(raw.label),
+    approvedAt: num(raw.approved_at) ?? 0,
+    approvedVia: text(raw.approved_via) || 'manual',
   };
 }
