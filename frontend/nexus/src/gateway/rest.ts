@@ -13,8 +13,8 @@
 //  - `PUT  /v1/models/routing {patch}` -> same shape (`routes_models.py:240-257`)
 //  - `GET  /health`                    -> `{ok, status, version, model, ...runtime_info}` (`routes_system_admin.py:58-81`)
 
-import { supportsPreferences, validPreferences, validBackup } from './settings.ts';
-import type { ApprovalHistoryResult, AutoReviewConfig, AutoReviewDecisionRecord, AutoReviewTestInput, AutoReviewTestResult, ExecutionModeOption, ExecutionModeState, ExecutionModeUpdateInput, ResolvedApprovalRecord, UnattendedApprovalPolicy, ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardAttachment, TaskBoardAttachmentCreateInput, TaskBoardComment, TaskBoardCommentCreateInput, TaskBoardCommentKind, TaskBoardEvent, TaskBoardMoveAction, TaskBoardNotification, TaskBoardNotificationsResult, TaskBoardReview, TaskBoardReviewChecklistItem, TaskBoardReviewDecisionInput, TaskBoardReviewDecisionResult, TaskBoardReviewRequestInput, TaskBoardReviewRequestResult, TaskBoardReviewsResult, TaskBoardReviewStatus, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
+import { supportsPreferences, validPreferences, validBackup, validUsageAnalyticsInput, validUsageInsights } from './settings.ts';
+import type { MonitoringInsights, ApprovalHistoryResult, AutoReviewConfig, AutoReviewDecisionRecord, AutoReviewTestInput, AutoReviewTestResult, ExecutionModeOption, ExecutionModeState, ExecutionModeUpdateInput, ResolvedApprovalRecord, UnattendedApprovalPolicy, ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardAttachment, TaskBoardAttachmentCreateInput, TaskBoardComment, TaskBoardCommentCreateInput, TaskBoardCommentKind, TaskBoardEvent, TaskBoardMoveAction, TaskBoardNotification, TaskBoardNotificationsResult, TaskBoardReview, TaskBoardReviewChecklistItem, TaskBoardReviewDecisionInput, TaskBoardReviewDecisionResult, TaskBoardReviewRequestInput, TaskBoardReviewRequestResult, TaskBoardReviewsResult, TaskBoardReviewStatus, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
 
 export interface RestClientOptions {
   /** Origin of the gateway, e.g. `http://127.0.0.1:33418`. */
@@ -543,13 +543,20 @@ export class RestClient {
     if (typeof tab !== 'string') throw new Error('Invalid settings tab');
     if (operation === 'action') {
       const input = payload.input;
-      if (tab !== 'backup' || (payload.action !== 'import' && payload.action !== 'export')) {
+      if (tab === 'backup' && (payload.action === 'import' || payload.action === 'export')) {
+        if (payload.action === 'import' ? !validBackup(input) :
+            !isRecord(input) || Object.keys(input).length !== 0) {
+          throw new Error('Invalid backup data');
+        }
+      } else if (tab === 'usage' && payload.action === 'analytics') {
+        if (!validUsageAnalyticsInput(input)) {
+          throw new Error('Invalid usage analytics input');
+        }
+      } else {
         throw new Error('Unsupported settings action');
       }
-      if (payload.action === 'import' ? !validBackup(input) :
-          !isRecord(input) || Object.keys(input).length !== 0) {
-        throw new Error('Invalid backup data');
-      }
+    } else if (operation === 'read' && tab === 'usage') {
+      // Owner usage insights read via POST /v1/settings/read { tab: 'usage' }.
     } else {
       if (!supportsPreferences(tab)) throw new Error('Unsupported settings tab');
       if (operation === 'save' && !validPreferences(tab, payload.patch, true)) {
@@ -557,8 +564,12 @@ export class RestClient {
       }
     }
     const data = await this.call<Json>('POST', `/v1/settings/${operation}`, payload);
-    if (data.ok !== true || !isRecord(data.result) ||
-        !(tab === 'backup' ? validBackup(data.result) : validPreferences(tab, data.result))) {
+    const validResult = tab === 'backup'
+      ? validBackup(data.result)
+      : tab === 'usage'
+        ? validUsageInsights(data.result)
+        : validPreferences(tab, data.result);
+    if (data.ok !== true || !isRecord(data.result) || !validResult) {
       throw new GatewayHttpError('Settings response was not confirmed', 502);
     }
     return data.result;
@@ -1577,6 +1588,99 @@ export class RestClient {
     return out;
   }
 
+  async getMonitoringInsights(opts?: { days?: number; agentId?: string }): Promise<MonitoringInsights> {
+    const days = opts?.days ?? 30;
+    const agentId = (opts?.agentId ?? 'all').trim() || 'all';
+    if (!Number.isInteger(days) || days < 1 || days > 365) {
+      throw new Error('days must be an integer between 1 and 365');
+    }
+    if (agentId.length > 128) {
+      throw new Error('agentId must be at most 128 characters');
+    }
+    const qs = new URLSearchParams({ days: String(days), agent_id: agentId });
+    const data = await this.call<Json>('GET', '/v1/monitoring/insights?' + qs.toString());
+    if (data.ok === false || !validUsageInsights(data)) {
+      throw new GatewayHttpError(text(data.error) || 'Usage insights unavailable.', num(data.status) ?? 502);
+    }
+    const rawTotals = isRecord(data.totals) ? data.totals : {};
+    const nonNegInt = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : 0;
+    const nonNegNum = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0;
+    const daily = Array.isArray(data.daily)
+      ? data.daily.filter(isRecord).flatMap((row) => {
+          const day = text(row.day).trim();
+          if (!day) return [];
+          return [{
+            day,
+            input_tokens: nonNegInt(row.input_tokens),
+            output_tokens: nonNegInt(row.output_tokens),
+            cached_tokens: nonNegInt(row.cached_tokens),
+            api_calls: nonNegInt(row.api_calls),
+            estimated_cost_usd: nonNegNum(row.estimated_cost_usd),
+            error_count: nonNegInt(row.error_count),
+          }];
+        })
+      : [];
+    const byModel = Array.isArray(data.by_model)
+      ? data.by_model.filter(isRecord).flatMap((row) => {
+          const model = text(row.model).trim();
+          if (!model) return [];
+          const provider = text(row.provider).trim();
+          return [{
+            model,
+            ...(provider ? { provider } : {}),
+            input_tokens: nonNegInt(row.input_tokens),
+            output_tokens: nonNegInt(row.output_tokens),
+            cached_tokens: nonNegInt(row.cached_tokens),
+            api_calls: nonNegInt(row.api_calls),
+            estimated_cost_usd: nonNegNum(row.estimated_cost_usd),
+            error_count: nonNegInt(row.error_count),
+            avg_latency_ms: nonNegInt(row.avg_latency_ms),
+          }];
+        })
+      : [];
+    const skillsRaw = isRecord(data.skills) && Array.isArray(data.skills.top_skills) ? data.skills.top_skills : [];
+    const topSkills = skillsRaw.filter(isRecord).flatMap((row) => {
+      const skill = text(row.skill).trim();
+      return skill ? [{ skill, total_count: nonNegInt(row.total_count) }] : [];
+    });
+    const toolsRaw = isRecord(data.tools) && Array.isArray(data.tools.top_tools) ? data.tools.top_tools : [];
+    const topTools = toolsRaw.filter(isRecord).flatMap((row) => {
+      const tool = text(row.tool).trim();
+      return tool ? [{ tool, total_count: nonNegInt(row.total_count) }] : [];
+    });
+    const rawActivity = isRecord(data.activity) ? data.activity : {};
+    const totalInput = nonNegInt(rawTotals.total_input);
+    const totalOutput = nonNegInt(rawTotals.total_output);
+    return {
+      available: true,
+      period_days: nonNegInt(data.period_days) || days,
+      agent_id: text(data.agent_id).trim() || agentId,
+      totals: {
+        total_sessions: nonNegInt(rawTotals.total_sessions),
+        total_api_calls: nonNegInt(rawTotals.total_api_calls),
+        total_input: totalInput,
+        total_output: totalOutput,
+        total_cached: nonNegInt(rawTotals.total_cached),
+        total_tokens: nonNegInt(rawTotals.total_tokens) || (totalInput + totalOutput),
+        estimated_cost_usd: nonNegNum(rawTotals.estimated_cost_usd),
+        error_count: nonNegInt(rawTotals.error_count),
+        rate_limited_count: nonNegInt(rawTotals.rate_limited_count),
+        avg_latency_ms: nonNegInt(rawTotals.avg_latency_ms),
+      },
+      daily,
+      by_model: byModel,
+      skills: { top_skills: topSkills },
+      tools: { top_tools: topTools },
+      activity: {
+        active_days: nonNegInt(rawActivity.active_days),
+        sessions_per_day: nonNegNum(rawActivity.sessions_per_day),
+        peak_day: typeof rawActivity.peak_day === 'string' && rawActivity.peak_day.trim() ? rawActivity.peak_day.trim() : null,
+        peak_tokens: nonNegInt(rawActivity.peak_tokens),
+        top_model: typeof rawActivity.top_model === 'string' && rawActivity.top_model.trim() ? rawActivity.top_model.trim() : null,
+        top_tool: typeof rawActivity.top_tool === 'string' && rawActivity.top_tool.trim() ? rawActivity.top_tool.trim() : null,
+      },
+    };
+  }
   async getExecutionMode(): Promise<ExecutionModeState> {
     const data = await this.call<Json>('GET', '/v1/execution-mode');
     if (data.ok === false) {

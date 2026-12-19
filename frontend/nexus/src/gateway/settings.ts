@@ -36,3 +36,26 @@ export function validBackup(value: unknown): boolean {
   return object(prefs) && Object.keys(prefs).length === Object.keys(schema).length &&
     Object.entries(prefs).every(([tab, fields]) => validPreferences(tab, fields));
 }
+export function validUsageAnalyticsInput(value: unknown): boolean {
+  if (!object(value)) return false;
+  const keys = Object.keys(value);
+  if (!keys.every(key => key === 'period_days' || key === 'agent_id')) return false;
+  if (Object.hasOwn(value, 'period_days')) {
+    const days = value.period_days;
+    if (typeof days !== 'number' || !Number.isInteger(days) || days < 1 || days > 365) return false;
+  }
+  if (Object.hasOwn(value, 'agent_id')) {
+    const agentId = value.agent_id;
+    if (typeof agentId !== 'string' || !agentId.trim() || agentId.trim().length > 128) return false;
+  }
+  return true;
+}
+
+export function validUsageInsights(value: unknown): boolean {
+  if (!object(value)) return false;
+  if (value.available !== true) return false;
+  const days = value.period_days;
+  if (typeof days !== 'number' || !Number.isInteger(days) || days < 1 || days > 365) return false;
+  if (typeof value.agent_id !== 'string' || !value.agent_id.trim()) return false;
+  return object(value.totals);
+}

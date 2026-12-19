@@ -2078,3 +2078,53 @@ test('RestClient G14/H40 execution mode, Auto-review policy, approval history, a
     await fake.close();
   }
 });
+
+test('getMonitoringInsights calls GET /v1/monitoring/insights and normalizes telemetry', async () => {
+  const calls: { url: string; method?: string }[] = [];
+  const client = new RestClient({
+    baseUrl: 'http://localhost:33418',
+    fetchImpl: async (url, init) => {
+      calls.push({ url: String(url), method: init?.method });
+      return Response.json({
+        ok: true,
+        available: true,
+        period_days: 14,
+        agent_id: 'coder',
+        totals: {
+          total_sessions: 3,
+          total_api_calls: 9,
+          total_input: 1500,
+          total_output: 700,
+          total_cached: 400,
+          total_tokens: 2200,
+          estimated_cost_usd: 0.045,
+          error_count: 1,
+          rate_limited_count: 1,
+          avg_latency_ms: 510,
+        },
+        daily: [
+          { day: '2026-12-19', input_tokens: 1500, output_tokens: 700, cached_tokens: 400, api_calls: 9, estimated_cost_usd: 0.045, error_count: 1 },
+        ],
+        by_model: [
+          { model: 'claude-sonnet', provider: 'anthropic', input_tokens: 1500, output_tokens: 700, cached_tokens: 400, api_calls: 9, estimated_cost_usd: 0.045, error_count: 1, avg_latency_ms: 510 },
+        ],
+        skills: { top_skills: [{ skill: 'code-review', total_count: 3 }] },
+        tools: { top_tools: [{ tool: 'shell', total_count: 7 }] },
+        activity: { active_days: 1, sessions_per_day: 0.21, peak_day: '2026-12-19', peak_tokens: 2200, top_model: 'claude-sonnet', top_tool: 'shell' },
+      });
+    },
+  });
+
+  const insights = await client.getMonitoringInsights({ days: 14, agentId: 'coder' });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].method, 'GET');
+  assert.equal(calls[0].url, 'http://localhost:33418/v1/monitoring/insights?days=14&agent_id=coder');
+  assert.equal(insights.totals.estimated_cost_usd, 0.045);
+  assert.equal(insights.totals.avg_latency_ms, 510);
+  assert.equal(insights.totals.rate_limited_count, 1);
+  assert.equal(insights.tools.top_tools[0].tool, 'shell');
+  assert.equal(insights.activity.peak_day, '2026-12-19');
+
+  await assert.rejects(client.getMonitoringInsights({ days: 0 }), /between 1 and 365/);
+  assert.equal(calls.length, 1);
+});

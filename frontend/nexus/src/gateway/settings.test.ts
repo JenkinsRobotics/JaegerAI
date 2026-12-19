@@ -32,3 +32,38 @@ test('invalid settings and foreign backup data never leave the client', async ()
   await assert.rejects(client.settings.read('sessions'));
   assert.equal(count,1);
 });
+
+test('settings supports usage read and analytics action with strict validation', async () => {
+  const requests: unknown[] = [];
+  const report = {
+    available: true,
+    period_days: 7,
+    agent_id: 'ops',
+    totals: { total_sessions: 2, total_api_calls: 5, total_input: 120, total_output: 80, estimated_cost_usd: 0.012 },
+    daily: [{ day: '2026-12-19', input_tokens: 120, output_tokens: 80, api_calls: 5, estimated_cost_usd: 0.012, error_count: 0 }],
+    by_model: [{ model: 'gpt-5', provider: 'openai', input_tokens: 120, output_tokens: 80, api_calls: 5, estimated_cost_usd: 0.012, avg_latency_ms: 420, error_count: 0 }],
+    skills: { top_skills: [{ skill: 'review', total_count: 2 }] },
+    tools: { top_tools: [{ tool: 'read_file', total_count: 4 }] },
+    activity: { active_days: 1, sessions_per_day: 0.29, peak_day: '2026-12-19', peak_tokens: 200, top_model: 'gpt-5', top_tool: 'read_file' },
+  };
+  const client = new RestClient({baseUrl:'http://localhost', fetchImpl:async (url, init) => {
+    const body = JSON.parse(String(init?.body));
+    requests.push([url, init?.method, body]);
+    if (body.tab === 'usage' && body.action === 'analytics') {
+      return Response.json({ok:true, result: report});
+    }
+    return Response.json({ok:true, result: { ...report, period_days: 30, agent_id: 'all' }});
+  }});
+
+  const readRes = await client.settings.read('usage');
+  assert.equal(readRes.period_days, 30);
+  const analyticsRes = await client.settings.action('usage', 'analytics', { period_days: 7, agent_id: 'ops' });
+  assert.deepEqual(analyticsRes, report);
+
+  await assert.rejects(client.settings.action('usage', 'analytics', { period_days: 0 }), /Invalid usage analytics input/);
+  await assert.rejects(client.settings.action('usage', 'analytics', { period_days: 400 }), /Invalid usage analytics input/);
+  await assert.rejects(client.settings.action('usage', 'analytics', { agent_id: '' }), /Invalid usage analytics input/);
+  await assert.rejects(client.settings.action('usage', 'analytics', { extra: true }), /Invalid usage analytics input/);
+  await assert.rejects(client.settings.action('usage', 'reset', {}), /Unsupported settings action/);
+  assert.equal(requests.length, 2);
+});

@@ -357,6 +357,8 @@ export interface Gateway {
   updateExecutionMode?(input: ExecutionModeUpdateInput): Promise<ExecutionModeState>;
   /** Recent resolved owner approvals and Auto-review decisions (`GET /v1/approvals/history`). */
   getApprovalHistory?(opts?: { limit?: number; status?: 'approved' | 'denied' }): Promise<ApprovalHistoryResult>;
+  /** Usage & monitoring insights (`GET /v1/monitoring/insights`). */
+  getMonitoringInsights?(opts?: { days?: number; agentId?: string }): Promise<MonitoringInsights>;
   /** Dry-run local JEV Auto-review without mutating audit history (`POST /v1/approvals/auto-review/test`). */
   testAutoReview?(input: AutoReviewTestInput): Promise<AutoReviewTestResult>;
   /** Approvals waiting for the user (`GET /v1/approvals`). */
@@ -1082,4 +1084,70 @@ export type AutoReviewTestResult = {
   approved: boolean;
   reason: string;
   decision: AutoReviewDecisionRecord | null;
+};
+
+export type MonitoringInsightsTotals = {
+  total_sessions: number;
+  total_api_calls: number;
+  total_input: number;
+  total_output: number;
+  total_cached: number;
+  total_tokens: number;
+  estimated_cost_usd: number;
+  error_count: number;
+  rate_limited_count: number;
+  avg_latency_ms: number;
+};
+
+export type MonitoringInsightsDailyRow = {
+  day: string;
+  input_tokens: number;
+  output_tokens: number;
+  cached_tokens: number;
+  api_calls: number;
+  estimated_cost_usd: number;
+  error_count: number;
+};
+
+export type MonitoringInsightsModelRow = {
+  model: string;
+  provider?: string;
+  input_tokens: number;
+  output_tokens: number;
+  cached_tokens: number;
+  api_calls: number;
+  estimated_cost_usd: number;
+  error_count: number;
+  avg_latency_ms: number;
+};
+
+export type MonitoringInsightsSkillRow = {
+  skill: string;
+  total_count: number;
+};
+
+export type MonitoringInsightsToolRow = {
+  tool: string;
+  total_count: number;
+};
+
+export type MonitoringInsightsActivity = {
+  active_days: number;
+  sessions_per_day: number;
+  peak_day: string | null;
+  peak_tokens: number;
+  top_model: string | null;
+  top_tool: string | null;
+};
+
+export type MonitoringInsights = {
+  available: boolean;
+  period_days: number;
+  agent_id: string;
+  totals: MonitoringInsightsTotals;
+  daily: MonitoringInsightsDailyRow[];
+  by_model: MonitoringInsightsModelRow[];
+  skills: { top_skills: MonitoringInsightsSkillRow[] };
+  tools: { top_tools: MonitoringInsightsToolRow[] };
+  activity: MonitoringInsightsActivity;
 };

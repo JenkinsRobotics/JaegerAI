@@ -372,6 +372,7 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     deletePage: (slug) => rest.deletePage(slug),
     getPageRevisions: (slug) => rest.getPageRevisions(slug),
     pageRenderUrl: (slug) => rest.pageRenderUrl(slug),
+    getMonitoringInsights: (opts) => rest.getMonitoringInsights(opts),
     getExecutionMode: () => rest.getExecutionMode(),
     updateExecutionMode: (input) => rest.updateExecutionMode(input),
     getApprovalHistory: (opts) => rest.getApprovalHistory(opts),
