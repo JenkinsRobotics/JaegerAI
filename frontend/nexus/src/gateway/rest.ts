@@ -14,7 +14,7 @@
 //  - `GET  /health`                    -> `{ok, status, version, model, ...runtime_info}` (`routes_system_admin.py:58-81`)
 
 import { supportsPreferences, validPreferences, validBackup, validUsageAnalyticsInput, validUsageInsights, validPluginActionInput, validPluginSettingsResult } from './settings.ts';
-import type { PeerLinkRecord, PeerLinkSummary, PeerLinkListResult, PeerLinkCreateInput, PeerLinkCreateResult, PeerLinkPatchInput, PeerLinkPingResult, PeerExchangeRecord, PeerMessageInput, PeerMessageResult, OpenAIResponseRecord, OpenAIResponseCreateInput, GatewayRunRecord, GatewayRunSubmitInput, GatewayRunCancelResult, WebPushVapidKey, WebPushSubscription, WebPushSubscriptionCreateInput, WebPushSubscriptionPatchInput, WebPushDelivery, WebPushSendInput, WebPushSendResult, InboundWakeRecord, InboundWakeCreateInput, InboundWakeCreateResult, WebPushStatusSnapshot, CatalogPluginEntry, InstalledPlugin, InstalledPluginsResult, PluginHookTestResult, PluginSettingField, PluginSettingFieldType, MonitoringInsights, ApprovalHistoryResult, AutoReviewConfig, AutoReviewDecisionRecord, AutoReviewTestInput, AutoReviewTestResult, ExecutionModeOption, ExecutionModeState, ExecutionModeUpdateInput, ResolvedApprovalRecord, UnattendedApprovalPolicy, ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardAttachment, TaskBoardAttachmentCreateInput, TaskBoardComment, TaskBoardCommentCreateInput, TaskBoardCommentKind, TaskBoardEvent, TaskBoardMoveAction, TaskBoardNotification, TaskBoardNotificationsResult, TaskBoardReview, TaskBoardReviewChecklistItem, TaskBoardReviewDecisionInput, TaskBoardReviewDecisionResult, TaskBoardReviewRequestInput, TaskBoardReviewRequestResult, TaskBoardReviewsResult, TaskBoardReviewStatus, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineControlsPatch, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventSource, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
+import type { PeerLinkRecord, PeerLinkSummary, PeerLinkListResult, PeerLinkCreateInput, PeerLinkCreateResult, PeerLinkPatchInput, PeerLinkPingResult, PeerExchangeRecord, PeerMessageInput, PeerMessageResult, BotDmMessage, BotDmSendInput, BotDmSendResult, BotDmThreadResult, BotExchangeRecord, BotExchangeSendInput, BotExchangeSendResult, BotPairExchangesResult, BotPendingQuestion, BotProfileRecord, BotUpsertInput, OpenAIResponseRecord, OpenAIResponseCreateInput, GatewayRunRecord, GatewayRunSubmitInput, GatewayRunCancelResult, WebPushVapidKey, WebPushSubscription, WebPushSubscriptionCreateInput, WebPushSubscriptionPatchInput, WebPushDelivery, WebPushSendInput, WebPushSendResult, InboundWakeRecord, InboundWakeCreateInput, InboundWakeCreateResult, WebPushStatusSnapshot, CatalogPluginEntry, InstalledPlugin, InstalledPluginsResult, PluginHookTestResult, PluginSettingField, PluginSettingFieldType, MonitoringInsights, ApprovalHistoryResult, AutoReviewConfig, AutoReviewDecisionRecord, AutoReviewTestInput, AutoReviewTestResult, ExecutionModeOption, ExecutionModeState, ExecutionModeUpdateInput, ResolvedApprovalRecord, UnattendedApprovalPolicy, ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardAttachment, TaskBoardAttachmentCreateInput, TaskBoardComment, TaskBoardCommentCreateInput, TaskBoardCommentKind, TaskBoardEvent, TaskBoardMoveAction, TaskBoardNotification, TaskBoardNotificationsResult, TaskBoardReview, TaskBoardReviewChecklistItem, TaskBoardReviewDecisionInput, TaskBoardReviewDecisionResult, TaskBoardReviewRequestInput, TaskBoardReviewRequestResult, TaskBoardReviewsResult, TaskBoardReviewStatus, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineControlsPatch, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventSource, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
 
 export interface RestClientOptions {
   /** Origin of the gateway, e.g. `http://127.0.0.1:33418`. */
@@ -2374,6 +2374,115 @@ export class RestClient {
     const raw = Array.isArray(data.exchanges) ? data.exchanges : [];
     return raw.map(toPeerExchangeRecord).filter((r): r is PeerExchangeRecord => r !== null);
   }
+
+  /** G1/H22: list specialist bots with presence and DM preview (GET /v1/bots). */
+  async listBots(opts?: { includeDisabled?: boolean }): Promise<BotProfileRecord[]> {
+    const q = opts?.includeDisabled ? '?include_disabled=1' : '';
+    const data = await this.call<Json>('GET', '/v1/bots' + q);
+    const raw = Array.isArray(data.bots) ? data.bots : [];
+    return raw.map(toBotProfileRecord).filter((r): r is BotProfileRecord => r !== null);
+  }
+
+  /** G1/H22: create or update a specialist bot profile (POST /v1/bots). */
+  async upsertBot(input: BotUpsertInput): Promise<BotProfileRecord> {
+    const name = input.name.trim();
+    if (!name) throw new GatewayHttpError('Bot name is required.', 400);
+    const payload: Json = { ...input, name };
+    if (typeof input.bot_id === 'string') payload.bot_id = input.bot_id.trim().toLowerCase();
+    const data = await this.call<Json>('POST', '/v1/bots', payload);
+    const bot = toBotProfileRecord(data.bot);
+    if (!bot) throw new GatewayHttpError('Invalid bot profile payload.', 502);
+    return bot;
+  }
+
+  /** G1/H22: delete a custom specialist bot (DELETE /v1/bots/{bot_id}). */
+  async deleteBot(botId: string): Promise<{ bot_id: string; deleted: boolean }> {
+    const id = botId.trim();
+    if (!id) throw new GatewayHttpError('Bot ID is required.', 400);
+    const data = await this.call<Json>('DELETE', '/v1/bots/' + encodeURIComponent(id));
+    return {
+      bot_id: text(data.bot_id) || id,
+      deleted: data.deleted === true,
+    };
+  }
+
+  /** G1/H22: fetch 1-on-1 DM thread and live assignments for a bot (GET /v1/bots/{bot_id}/messages). */
+  async getBotMessages(botId: string, opts?: { limit?: number }): Promise<BotDmThreadResult> {
+    const id = botId.trim();
+    if (!id) throw new GatewayHttpError('Bot ID is required.', 400);
+    const qs = opts?.limit && opts.limit > 0 ? '?limit=' + Math.min(200, Math.floor(opts.limit)) : '';
+    const data = await this.call<Json>('GET', '/v1/bots/' + encodeURIComponent(id) + '/messages' + qs);
+    const botRaw = isRecord(data.bot) ? data.bot : {};
+    const messagesRaw = Array.isArray(data.messages) ? data.messages : [];
+    const assignmentsRaw = Array.isArray(data.assignments) ? data.assignments : [];
+    return {
+      bot: {
+        bot_id: text(botRaw.bot_id) || id,
+        name: text(botRaw.name) || id,
+        role: text(botRaw.role),
+        color: text(botRaw.color) || '#6366f1',
+        specialties: toStringList(botRaw.specialties),
+      },
+      session_id: text(data.session_id) || 'sess_bot_' + id,
+      messages: messagesRaw.map(toBotDmMessage).filter((m): m is BotDmMessage => m !== null),
+      assignments: assignmentsRaw.filter(isRecord),
+      running: isRecord(data.running) ? data.running : null,
+    };
+  }
+
+  /** G1/H22: send a 1-on-1 direct message to a specialist bot (POST /v1/bots/{bot_id}/chat). */
+  async sendBotDm(botId: string, input: BotDmSendInput): Promise<BotDmSendResult> {
+    const id = botId.trim();
+    if (!id) throw new GatewayHttpError('Bot ID is required.', 400);
+    const message = input.message.trim();
+    if (!message) throw new GatewayHttpError('Message is required.', 400);
+    const payload: Json = { message, mode: input.mode === 'consult' ? 'consult' : 'work' };
+    if (input.title?.trim()) payload.title = input.title.trim();
+    if (input.assignment_id?.trim()) payload.assignment_id = input.assignment_id.trim();
+    if (typeof input.rework === 'boolean') payload.rework = input.rework;
+    const data = await this.call<Json>('POST', '/v1/bots/' + encodeURIComponent(id) + '/chat', payload);
+    return {
+      ok: data.ok !== false,
+      bot_id: text(data.bot_id) || id,
+      session_id: text(data.session_id) || 'sess_bot_' + id,
+      message_id: numOrNull(data.message_id),
+      action: text(data.action) || 'dispatched',
+      assignment_id: typeof data.assignment_id === 'string' && data.assignment_id ? data.assignment_id : undefined,
+    };
+  }
+
+  /** G1/H22: list direct bot-to-bot exchanges between two bots (GET /v1/bots/{bot_id}/exchanges/{peer_id}). */
+  async listBotExchanges(botId: string, peerId: string, opts?: { limit?: number }): Promise<BotPairExchangesResult> {
+    const a = botId.trim();
+    const b = peerId.trim();
+    if (!a || !b) throw new GatewayHttpError('Both bot ID and peer bot ID are required.', 400);
+    const qs = opts?.limit && opts.limit > 0 ? '?limit=' + Math.min(200, Math.floor(opts.limit)) : '';
+    const data = await this.call<Json>('GET', '/v1/bots/' + encodeURIComponent(a) + '/exchanges/' + encodeURIComponent(b) + qs);
+    const raw = Array.isArray(data.exchanges) ? data.exchanges : [];
+    const exchanges = raw.map(toBotExchangeRecord).filter((r): r is BotExchangeRecord => r !== null);
+    return { exchanges, count: num(data.count) ?? exchanges.length };
+  }
+
+  /** G1/H22: send a direct bot-to-bot message (POST /v1/bots/message). */
+  async sendBotMessage(input: BotExchangeSendInput): Promise<BotExchangeSendResult> {
+    const target = input.target_bot_id.trim();
+    if (!target) throw new GatewayHttpError('Target bot ID is required.', 400);
+    const content = input.text.trim();
+    if (!content) throw new GatewayHttpError('Message text is required.', 400);
+    const payload: Json = {
+      source_bot_id: (input.source_bot_id || 'chief').trim() || 'chief',
+      target_bot_id: target,
+      text: content,
+      dispatch: input.dispatch !== false,
+      wait: input.wait === true,
+    };
+    const data = await this.call<Json>('POST', '/v1/bots/message', payload);
+    return {
+      ok: data.ok !== false,
+      exchange: toBotExchangeRecord(data.exchange ?? data),
+      raw: isRecord(data) ? data : {},
+    };
+  }
 }
 
 export function toEstopStatus(value: unknown): EstopStatus {
@@ -3305,5 +3414,79 @@ export function toPeerExchangeRecord(raw: unknown): PeerExchangeRecord | null {
     error: typeof raw.error === 'string' && raw.error ? raw.error : null,
     metadata: isRecord(raw.metadata) ? raw.metadata : {},
     created_at: num(raw.created_at) ?? 0,
+  };
+}
+
+export function toBotProfileRecord(raw: unknown): BotProfileRecord | null {
+  if (!isRecord(raw)) return null;
+  const botId = text(raw.bot_id).trim();
+  if (!botId) return null;
+  const pendingRaw = Array.isArray(raw.pending_questions) ? raw.pending_questions : [];
+  const pending_questions: BotPendingQuestion[] = pendingRaw
+    .filter(isRecord)
+    .map((q) => ({
+      assignment_id: text(q.assignment_id),
+      title: text(q.title),
+      question: text(q.question),
+      updated_at: num(q.updated_at) ?? 0,
+    }))
+    .filter((q) => q.assignment_id || q.question || q.title);
+  return {
+    bot_id: botId,
+    name: text(raw.name) || botId,
+    role: text(raw.role) || text(raw.specialty) || text(raw.name) || botId,
+    specialty: text(raw.specialty),
+    instructions: text(raw.instructions),
+    model_override: text(raw.model_override),
+    backend: text(raw.backend) || 'jaeger_loop',
+    acp_agent: text(raw.acp_agent),
+    use_worktree: raw.use_worktree !== false,
+    enabled: raw.enabled !== false,
+    approval_level: text(raw.approval_level) || 'full_access',
+    is_chief: raw.is_chief === true,
+    color: text(raw.color) || '#6366f1',
+    specialties: toStringList(raw.specialties),
+    presence: text(raw.presence) || 'idle',
+    status_line: text(raw.status_line),
+    running_agent_id: text(raw.running_agent_id),
+    pending_questions,
+    waiting_count: num(raw.waiting_count) ?? pending_questions.length,
+    message_count: num(raw.message_count) ?? 0,
+    last_message: text(raw.last_message),
+    last_activity_at: num(raw.last_activity_at) ?? 0,
+  };
+}
+
+export function toBotDmMessage(raw: unknown): BotDmMessage | null {
+  if (!isRecord(raw)) return null;
+  const content = text(raw.content);
+  const role = text(raw.role) || 'assistant';
+  const rawId = raw.id ?? raw.message_id;
+  const id = typeof rawId === 'number' || typeof rawId === 'string' ? rawId : role + '-' + String(num(raw.created_at) ?? 0);
+  return {
+    id,
+    role,
+    content,
+    created_at: num(raw.created_at) ?? 0,
+    metadata: isRecord(raw.metadata) ? raw.metadata : {},
+  };
+}
+
+export function toBotExchangeRecord(raw: unknown): BotExchangeRecord | null {
+  if (!isRecord(raw)) return null;
+  const exchangeId = text(raw.exchange_id || raw.id).trim();
+  const source = text(raw.source_bot_id || raw.from_bot).trim();
+  const target = text(raw.target_bot_id || raw.to_bot).trim();
+  const body = text(raw.text || raw.content);
+  if (!exchangeId && !source && !target) return null;
+  return {
+    exchange_id: exchangeId || source + '-' + target + '-' + String(num(raw.created_at) ?? 0),
+    source_bot_id: source,
+    target_bot_id: target,
+    text: body,
+    created_at: num(raw.created_at) ?? 0,
+    hops: num(raw.hops) ?? 0,
+    hop_chain: toStringList(raw.hop_chain),
+    status: text(raw.status) || 'sent',
   };
 }

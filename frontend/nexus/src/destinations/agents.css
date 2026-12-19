@@ -646,3 +646,31 @@ SOFTWARE.
   font-size: 12px;
   color: #ffffffcc;
 }
+
+/* G1/H22 Specialist Bots, 1-on-1 DMs & Direct Bot-to-Bot Exchanges */
+.nd-agents .bot-team-toggle { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: #ffffffb8; }
+.nd-agents .bot-team-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.nd-agents .bot-team-card { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid #ffffff1a; background: #ffffff08; color: inherit; text-align: left; cursor: pointer; }
+.nd-agents .bot-team-card.selected { border-color: #38bdf899; background: #38bdf814; }
+.nd-agents .bot-team-card.disabled { opacity: 0.6; }
+.nd-agents .bot-team-avatar { width: 30px; height: 30px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px; color: #0b1020; flex-shrink: 0; }
+.nd-agents .bot-team-copy { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+.nd-agents .bot-team-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.nd-agents .bot-team-presence, .nd-agents .bot-team-badge { font-size: 11px; padding: 1px 6px; border-radius: 999px; background: #ffffff14; }
+.nd-agents .bot-team-presence.presence-working { background: #22c55e26; color: #4ade80; }
+.nd-agents .bot-team-presence.presence-waiting, .nd-agents .bot-team-badge.waiting { background: #f59e0b26; color: #fbbf24; }
+.nd-agents .bot-team-meta { font-size: 12px; color: #ffffff99; }
+.nd-agents .bot-team-preview { font-size: 12px; color: #ffffffcc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nd-agents .bot-team-detail { margin-top: 12px; padding: 12px; border-radius: 10px; border: 1px solid #ffffff1a; background: #ffffff06; display: flex; flex-direction: column; gap: 10px; }
+.nd-agents .bot-team-detail-head, .nd-agents .bot-team-panel-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.nd-agents .bot-team-panel { display: flex; flex-direction: column; gap: 8px; }
+.nd-agents .bot-team-callout { padding: 8px 10px; border-radius: 8px; background: #f59e0b22; color: #fde68a; font-size: 12px; }
+.nd-agents .bot-team-messages { display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow-y: auto; }
+.nd-agents .bot-team-msg { padding: 8px 10px; border-radius: 8px; background: #ffffff0a; font-size: 13px; }
+.nd-agents .bot-team-msg.role-user { background: #38bdf818; }
+.nd-agents .bot-team-msg-meta { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; color: #ffffff99; margin-bottom: 3px; }
+.nd-agents .bot-team-msg-body { white-space: pre-wrap; word-break: break-word; }
+.nd-agents .bot-team-composer, .nd-agents .bot-team-form-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.nd-agents .bot-team-composer input[type="text"], .nd-agents .bot-team-composer input:not([type]) { flex: 1; min-width: 180px; }
+.nd-agents .bot-team-form { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 10px; border: 1px solid #ffffff1a; background: #ffffff06; margin-bottom: 10px; }
+.nd-agents .bot-team-form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; }
