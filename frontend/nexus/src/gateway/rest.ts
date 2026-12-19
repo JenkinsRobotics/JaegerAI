@@ -14,7 +14,7 @@
 //  - `GET  /health`                    -> `{ok, status, version, model, ...runtime_info}` (`routes_system_admin.py:58-81`)
 
 import { supportsPreferences, validPreferences, validBackup } from './settings.ts';
-import type { ChannelDraft, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
+import type { ChannelDraft, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
 
 export interface RestClientOptions {
   /** Origin of the gateway, e.g. `http://127.0.0.1:33418`. */
@@ -348,6 +348,70 @@ export class RestClient {
       ? Math.max(0, Math.trunc(data.count))
       : Array.isArray(data.planned) ? data.planned.length : 0;
     return { count };
+  }
+
+  async listPages(botId?: string, limit = 50): Promise<LivePage[]> {
+    const q = new URLSearchParams();
+    if (typeof botId === 'string' && botId.trim()) q.set('bot_id', botId.trim());
+    const bounded = Math.max(1, Math.min(200, Math.trunc(Number.isFinite(limit) ? limit : 50)));
+    q.set('limit', String(bounded));
+    const data = await this.call<Json>('GET', '/v1/pages?' + q.toString());
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to list pages.', 400);
+    }
+    return Array.isArray(data.pages)
+      ? data.pages.map(toLivePage).filter((p): p is LivePage => p !== null)
+      : [];
+  }
+
+  async getPage(slug: string): Promise<LivePage> {
+    const data = await this.call<Json>('GET', '/v1/pages/' + encodeURIComponent(slug));
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Page not found.', 404);
+    }
+    const page = toLivePage(data.page);
+    if (!page) throw new GatewayHttpError('Invalid page response.', 502);
+    return page;
+  }
+
+  async savePage(input: LivePageInput): Promise<LivePage> {
+    const body: Json = {
+      title: input.title,
+      content: input.content,
+    };
+    if (typeof input.slug === 'string' && input.slug.trim()) body.slug = input.slug.trim();
+    if (typeof input.botId === 'string' && input.botId.trim()) body.bot_id = input.botId.trim();
+    if (input.format === 'html' || input.format === 'markdown') body.format = input.format;
+    if (typeof input.summary === 'string') body.summary = input.summary;
+    if (typeof input.pinned === 'boolean') body.pinned = input.pinned;
+    const data = await this.call<Json>('POST', '/v1/pages', body);
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to save page.', 400);
+    }
+    const page = toLivePage(data.page);
+    if (!page) throw new GatewayHttpError('Invalid page response.', 502);
+    return page;
+  }
+
+  async deletePage(slug: string): Promise<void> {
+    const data = await this.call<Json>('DELETE', '/v1/pages/' + encodeURIComponent(slug));
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Page not found.', 404);
+    }
+  }
+
+  async getPageRevisions(slug: string): Promise<LivePageRevision[]> {
+    const data = await this.call<Json>('GET', '/v1/pages/' + encodeURIComponent(slug) + '/revisions');
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Page not found.', 404);
+    }
+    return Array.isArray(data.revisions)
+      ? data.revisions.map(toLivePageRevision).filter((r): r is LivePageRevision => r !== null)
+      : [];
+  }
+
+  pageRenderUrl(slug: string): string {
+    return this.base + '/v1/pages/' + encodeURIComponent(slug) + '/render';
   }
 
   async pendingApprovals(): Promise<number> {
@@ -1030,4 +1094,39 @@ export function toSubagentRun(raw: unknown): SubagentRun | null {
   out.canStop = typeof raw.can_stop === 'boolean' ? raw.can_stop : status === 'running';
   out.canResume = typeof raw.can_resume === 'boolean' ? raw.can_resume : status !== 'running';
   return out;
+}
+export function toLivePage(raw: unknown): LivePage | null {
+  if (!isRecord(raw)) return null;
+  const pageId = text(raw.page_id);
+  const slug = text(raw.slug);
+  const title = text(raw.title);
+  if (!pageId || !slug || !title) return null;
+  const rawFmt = text(raw.format).toLowerCase();
+  const format: LivePageFormat = rawFmt === 'html' ? 'html' : 'markdown';
+  return {
+    pageId,
+    slug,
+    title,
+    botId: text(raw.bot_id) || 'chief',
+    format,
+    content: typeof raw.content === 'string' ? raw.content : '',
+    summary: text(raw.summary),
+    version: typeof raw.version === 'number' && Number.isFinite(raw.version)
+      ? Math.max(1, Math.trunc(raw.version))
+      : 1,
+    pinned: raw.pinned === true || raw.pinned === 1,
+    createdAt: num(raw.created_at) ?? 0,
+    updatedAt: num(raw.updated_at) ?? 0,
+  };
+}
+
+export function toLivePageRevision(raw: unknown): LivePageRevision | null {
+  if (!isRecord(raw)) return null;
+  if (typeof raw.version !== 'number' || !Number.isFinite(raw.version)) return null;
+  return {
+    version: Math.max(1, Math.trunc(raw.version)),
+    updatedBy: text(raw.updated_by) || 'chief',
+    createdAt: num(raw.created_at) ?? 0,
+    bytes: typeof raw.bytes === 'number' && Number.isFinite(raw.bytes) ? Math.max(0, Math.trunc(raw.bytes)) : 0,
+  };
 }

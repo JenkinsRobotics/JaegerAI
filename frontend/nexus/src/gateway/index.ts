@@ -333,6 +333,12 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     messageSubagent: (agentId, message, kind) => rest.messageSubagent(agentId, message, kind),
     stopSubagent: (agentId, reason) => rest.stopSubagent(agentId, reason),
     resumeSubagent: (agentId, prompt) => rest.resumeSubagent(agentId, prompt),
+    listPages: (botId, limit) => rest.listPages(botId, limit),
+    getPage: (slug) => rest.getPage(slug),
+    savePage: (input) => rest.savePage(input),
+    deletePage: (slug) => rest.deletePage(slug),
+    getPageRevisions: (slug) => rest.getPageRevisions(slug),
+    pageRenderUrl: (slug) => rest.pageRenderUrl(slug),
     pendingApprovals: () => rest.pendingApprovals(),
 
     onEvent(handler: (event: GatewayEvent) => void): () => void {

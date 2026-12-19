@@ -24,8 +24,9 @@ SOFTWARE.
 import './library.css'
 import { createContext, memo, useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState,
   type ComponentProps, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
-import { Check, ChevronLeft, ChevronRight, Copy, Download, Image, Loader, MessageSquare, RefreshCw, Search, X, ZoomIn, ZoomOut } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, FileText, History, Image, Loader, MessageSquare, Pencil, Pin, Plus, RefreshCw, Search, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { parseMarkdown, type MdInline } from '../chat/markdown'
+import type { LivePage, LivePageFormat, LivePageInput, LivePageRevision } from '../gateway'
 import type { PageProps } from './shared'
 
 // destinations.read('library') => {items: ArtifactRecord[]} newest first, authorized
@@ -36,6 +37,7 @@ import type { PageProps } from './shared'
 // client handles a checked file/link or save dialog. Never execute a supplied path here.
 const ARTIFACT_FILTERS = ['all','image','file','link'] as const
 type ArtifactFilter = typeof ARTIFACT_FILTERS[number]
+type LibraryTab = ArtifactFilter | 'pages'
 type ArtifactRecord = {
   id:string; kind:Exclude<ArtifactFilter,'all'>; label:string; value:string
   sessionId:string; sessionTitle:string; timestamp:number
@@ -1067,15 +1069,403 @@ function LibraryState({ body, error, loading, noMatches, onRetry, shown }: Libra
   )
 }
 
+function fmtEpoch(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return '—'
+  const ms = seconds > 1e12 ? seconds : seconds * 1000
+  return fmtDateTime.format(new Date(ms))
+}
+
+function useLivePages(gateway: PageProps['gateway']) {
+  const [items, setItems] = useState<LivePage[]>([])
+  const [refreshing, setRefreshing] = useState(Boolean(gateway.listPages))
+  const [error, setError] = useState('')
+  const [revision, reload] = useState(0)
+
+  useEffect(() => {
+    setItems([])
+  }, [gateway])
+
+  useEffect(() => {
+    const listPages = gateway.listPages
+    if (!listPages) {
+      setRefreshing(false)
+      setError('')
+      return
+    }
+    let active = true
+    setRefreshing(true)
+    setError('')
+    listPages()
+      .then(rows => {
+        if (active) setItems(rows)
+      })
+      .catch(err => {
+        if (active) setError(err instanceof Error ? err.message : 'Failed to load live pages.')
+      })
+      .finally(() => {
+        if (active) setRefreshing(false)
+      })
+    return () => { active = false }
+  }, [gateway, revision])
+
+  return {
+    items,
+    setItems,
+    refreshing,
+    error,
+    supported: Boolean(gateway.listPages),
+    refresh: () => reload(r => r + 1),
+  }
+}
+
+interface LivePageEditorProps {
+  initial?: LivePage | null
+  saving: boolean
+  error: string
+  onCancel: () => void
+  onSave: (input: LivePageInput) => void
+}
+
+function LivePageEditor({ initial, saving, error, onCancel, onSave }: LivePageEditorProps) {
+  const [title, setTitle] = useState(initial?.title ?? '')
+  const [slug, setSlug] = useState(initial?.slug ?? '')
+  const [format, setFormat] = useState<LivePageFormat>(initial?.format ?? 'markdown')
+  const [summary, setSummary] = useState(initial?.summary ?? '')
+  const [pinned, setPinned] = useState(initial?.pinned ?? false)
+  const [content, setContent] = useState(initial?.content ?? '')
+
+  function submit(event: React.FormEvent) {
+    event.preventDefault()
+    if (!title.trim() || !content.trim() || saving) return
+    onSave({
+      title: title.trim(),
+      content,
+      slug: slug.trim() || undefined,
+      botId: initial?.botId || 'chief',
+      format,
+      summary: summary.trim(),
+      pinned,
+    })
+  }
+
+  return (
+    <form className="lib-page-form" onSubmit={submit}>
+      <div className="lib-page-form-row">
+        <label className="lib-page-field">
+          <span>Title</span>
+          <input
+            type="text"
+            required
+            maxLength={140}
+            placeholder="Release checklist, status dashboard…"
+            value={title}
+            onChange={e => setTitle(e.target.value)}
+          />
+        </label>
+        <label className="lib-page-field">
+          <span>Slug (optional)</span>
+          <input
+            type="text"
+            maxLength={64}
+            placeholder="auto-generated-from-title"
+            value={slug}
+            disabled={Boolean(initial)}
+            onChange={e => setSlug(e.target.value)}
+          />
+        </label>
+        <label className="lib-page-field lib-page-field-sm">
+          <span>Format</span>
+          <select value={format} onChange={e => setFormat(e.target.value === 'html' ? 'html' : 'markdown')}>
+            <option value="markdown">Markdown</option>
+            <option value="html">HTML (sandboxed)</option>
+          </select>
+        </label>
+      </div>
+      <div className="lib-page-form-row">
+        <label className="lib-page-field">
+          <span>Summary</span>
+          <input
+            type="text"
+            maxLength={300}
+            placeholder="Short description shown in Library"
+            value={summary}
+            onChange={e => setSummary(e.target.value)}
+          />
+        </label>
+        <label className="lib-page-check">
+          <input type="checkbox" checked={pinned} onChange={e => setPinned(e.target.checked)} />
+          <span>Pin to top</span>
+        </label>
+      </div>
+      <label className="lib-page-field">
+        <span>Content</span>
+        <textarea
+          rows={12}
+          required
+          placeholder={format === 'html' ? '<main><h1>Dashboard</h1></main>' : '# Title\n\nWrite markdown here…'}
+          value={content}
+          onChange={e => setContent(e.target.value)}
+        />
+      </label>
+      {error && <div className="lib-page-form-error" role="alert">{error}</div>}
+      <div className="lib-page-form-actions">
+        <Button variant="secondary" size="sm" onClick={onCancel} disabled={saving}>Cancel</Button>
+        <button type="submit" className="lib-btn" data-size="sm" data-variant="primary" disabled={saving || !title.trim() || !content.trim()}>
+          {saving ? 'Saving…' : initial ? 'Save new version' : 'Create page'}
+        </button>
+      </div>
+    </form>
+  )
+}
+
+interface LivePageDetailProps {
+  page: LivePage
+  gateway: PageProps['gateway']
+  onBack: () => void
+  onUpdated: (page: LivePage) => void
+  onDeleted: (slug: string) => void
+}
+
+function LivePageDetailView({ page, gateway, onBack, onUpdated, onDeleted }: LivePageDetailProps) {
+  const [view, setView] = useState<'preview' | 'source' | 'edit' | 'revisions'>('preview')
+  const [revisions, setRevisions] = useState<LivePageRevision[] | null>(null)
+  const [revError, setRevError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState('')
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const titleRef = useRef<HTMLHeadingElement>(null)
+
+  useEffect(() => {
+    titleRef.current?.focus({ preventScroll: true })
+  }, [page.slug])
+
+  useEffect(() => {
+    if (view !== 'revisions' || !gateway.getPageRevisions) return
+    let active = true
+    setRevError('')
+    gateway.getPageRevisions(page.slug)
+      .then(list => { if (active) setRevisions(list) })
+      .catch(err => { if (active) setRevError(err instanceof Error ? err.message : 'Could not load revisions.') })
+    return () => { active = false }
+  }, [view, page.slug, page.version, gateway])
+
+  async function handleSave(input: LivePageInput) {
+    if (!gateway.savePage) return
+    setSaving(true)
+    setSaveError('')
+    try {
+      const updated = await gateway.savePage({ ...input, slug: page.slug })
+      onUpdated(updated)
+      setView('preview')
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Failed to save page.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function togglePin() {
+    if (!gateway.savePage || saving) return
+    setSaving(true)
+    setSaveError('')
+    try {
+      const updated = await gateway.savePage({
+        title: page.title,
+        content: page.content,
+        slug: page.slug,
+        botId: page.botId,
+        format: page.format,
+        summary: page.summary,
+        pinned: !page.pinned,
+      })
+      onUpdated(updated)
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Failed to update pin state.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function handleDelete() {
+    if (!gateway.deletePage || deleting) return
+    setDeleting(true)
+    setSaveError('')
+    try {
+      await gateway.deletePage(page.slug)
+      onDeleted(page.slug)
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Failed to delete page.')
+      setDeleting(false)
+    }
+  }
+
+  const renderUrl = gateway.pageRenderUrl?.(page.slug)
+
+  return (
+    <div
+      className="library-preview"
+      data-slot="library-live-page-preview"
+      onKeyDown={event => {
+        if (event.key === 'Escape' && !event.defaultPrevented && view !== 'edit') {
+          event.preventDefault()
+          onBack()
+        }
+      }}
+      tabIndex={-1}
+    >
+      <div className="library-preview-head">
+        <Button className="library-back" onClick={onBack} size="sm" variant="secondary">
+          <ChevronLeft />
+          Pages
+        </Button>
+        <div className="library-preview-title">
+          <h1 className="library-preview-name" ref={titleRef} tabIndex={-1}>
+            {page.title}
+          </h1>
+          <p>
+            /{page.slug} · {page.format.toUpperCase()} · v{page.version} · {page.botId}
+          </p>
+        </div>
+        <div className="library-preview-steps">
+          <Button size="sm" variant="secondary" aria-pressed={view === 'preview'} onClick={() => setView('preview')}>Preview</Button>
+          <Button size="sm" variant="secondary" aria-pressed={view === 'source'} onClick={() => setView('source')}>Source</Button>
+          {gateway.savePage && (
+            <Button size="sm" variant="secondary" aria-pressed={view === 'edit'} onClick={() => { setSaveError(''); setView('edit') }}>
+              <Pencil size={13} /> Edit
+            </Button>
+          )}
+          {gateway.getPageRevisions && (
+            <Button size="sm" variant="secondary" aria-pressed={view === 'revisions'} onClick={() => setView('revisions')}>
+              <History size={13} /> v{page.version}
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {saveError && view !== 'edit' && <div className="lib-alert" role="alert">{saveError}</div>}
+
+      <div className="library-markdown-stage">
+        {view === 'edit' ? (
+          <LivePageEditor
+            initial={page}
+            saving={saving}
+            error={saveError}
+            onCancel={() => setView('preview')}
+            onSave={input => void handleSave(input)}
+          />
+        ) : view === 'revisions' ? (
+          <div className="lib-revisions">
+            {revError ? (
+              <div className="lib-page-form-error" role="alert">{revError}</div>
+            ) : revisions === null ? (
+              <p className="lib-muted">Loading revisions…</p>
+            ) : revisions.length === 0 ? (
+              <p className="lib-muted">No revisions recorded yet.</p>
+            ) : (
+              <table className="library-table">
+                <thead>
+                  <tr>
+                    <th>Version</th>
+                    <th>Updated by</th>
+                    <th>Size</th>
+                    <th>Timestamp</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {revisions.map(rev => (
+                    <tr key={rev.version}>
+                      <td><span className="library-tag">v{rev.version}</span></td>
+                      <td>{rev.updatedBy}</td>
+                      <td>{rev.bytes.toLocaleString()} B</td>
+                      <td>{fmtEpoch(rev.createdAt)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        ) : view === 'source' ? (
+          <pre className="library-markdown-source">
+            <code>{page.content}</code>
+          </pre>
+        ) : page.format === 'html' ? (
+          <iframe
+            className="lib-html-sandbox"
+            sandbox=""
+            srcDoc={page.content}
+            title={page.title}
+          />
+        ) : (
+          <div className="library-markdown-body">
+            <MarkdownPreview text={page.content} />
+          </div>
+        )}
+      </div>
+
+      <div className="library-preview-meta">
+        <dl>
+          <div>
+            <dt>Bot</dt>
+            <dd>{page.botId}</dd>
+          </div>
+          <div>
+            <dt>Updated</dt>
+            <dd>{fmtEpoch(page.updatedAt)}</dd>
+          </div>
+          {page.summary && (
+            <div className="library-preview-path">
+              <dt>Summary</dt>
+              <dd>{page.summary}</dd>
+            </div>
+          )}
+        </dl>
+        <div className="library-preview-actions">
+          <CopyButton label="Copy content" text={page.content} />
+          {renderUrl && (
+            <a className="lib-btn" data-size="sm" data-variant="secondary" href={renderUrl} target="_blank" rel="noreferrer noopener">
+              <ExternalLink size={13} /> Open render
+            </a>
+          )}
+          {gateway.savePage && (
+            <Button size="sm" variant="secondary" disabled={saving} onClick={() => void togglePin()}>
+              <Pin size={13} /> {page.pinned ? 'Unpin' : 'Pin'}
+            </Button>
+          )}
+          {gateway.deletePage && (
+            confirmDelete ? (
+              <>
+                <Button size="sm" variant="secondary" disabled={deleting} onClick={() => setConfirmDelete(false)}>Cancel</Button>
+                <Button size="sm" variant="primary" disabled={deleting} onClick={() => void handleDelete()}>
+                  {deleting ? 'Deleting…' : 'Confirm delete'}
+                </Button>
+              </>
+            ) : (
+              <Button size="sm" variant="ghost" aria-label="Delete page" onClick={() => setConfirmDelete(true)}>
+                <Trash2 size={14} />
+              </Button>
+            )
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export default function Page({gateway,go,back}:PageProps) {
   const copy = en
   const api = gateway.destinations
   const index = useItemIndex(api)
+  const livePages = useLivePages(gateway)
   const [notice,setNotice] = useState('')
-  const [tab,setTab] = useState<ArtifactFilter>('all')
-  const [queries, setQueries] = useState<Record<ArtifactFilter, string>>({ all: '', image: '', file: '', link: '' })
+  const [tab,setTab] = useState<LibraryTab>('all')
+  const [queries, setQueries] = useState<Record<LibraryTab, string>>({ all: '', image: '', file: '', link: '', pages: '' })
   const [pages, setPages] = useState<Record<ArtifactFilter, number>>({ all: 1, image: 1, file: 1, link: 1 })
   const [preview, setPreview] = useState<null | string>(null)
+  const [activePageSlug, setActivePageSlug] = useState<null | string>(null)
+  const [creatingPage, setCreatingPage] = useState(false)
+  const [createSaving, setCreateSaving] = useState(false)
+  const [createError, setCreateError] = useState('')
   const [lightbox, setLightbox] = useState(false)
   const [scrollNode, setScrollNode] = useState<HTMLDivElement | null>(null)
   const [stickyPinned,setPinned] = useState(false)
@@ -1085,18 +1475,39 @@ export default function Page({gateway,go,back}:PageProps) {
   const openerRef = useRef<HTMLElement | null>(null)
   const { items } = index
 
-  useRefreshHotkey(() => void index.refresh())
+  useRefreshHotkey(() => {
+    if (tab === 'pages') void livePages.refresh()
+    else void index.refresh()
+  })
 
   const deferredQuery = useDeferredValue(queries[tab])
   const query = deferredQuery.trim().toLowerCase()
 
+  const artifactTab: ArtifactFilter = tab === 'pages' ? 'all' : tab
+
   const { images, rows } = useMemo(() => {
     const kept = items.filter(
-      item => (tab === 'all' || item.kind === tab) && matches(item, query)
+      item => (artifactTab === 'all' || item.kind === artifactTab) && matches(item, query)
     )
 
     return { images: kept.filter(item => item.kind === 'image'), rows: kept.filter(item => item.kind !== 'image') }
-  }, [items, query, tab])
+  }, [items, query, artifactTab])
+
+  const filteredLivePages = useMemo(() => {
+    if (!query) return livePages.items
+    return livePages.items.filter(p =>
+      p.title.toLowerCase().includes(query) ||
+      p.slug.toLowerCase().includes(query) ||
+      p.summary.toLowerCase().includes(query) ||
+      p.botId.toLowerCase().includes(query) ||
+      p.content.toLowerCase().includes(query)
+    )
+  }, [livePages.items, query])
+
+  const activeLivePage = useMemo(
+    () => (activePageSlug ? livePages.items.find(p => p.slug === activePageSlug) ?? null : null),
+    [activePageSlug, livePages.items]
+  )
 
   const counts = useMemo(() => {
     const count = (kind: ArtifactFilter) =>
@@ -1107,10 +1518,10 @@ export default function Page({gateway,go,back}:PageProps) {
 
   const pageCount = Math.max(
     1,
-    Math.ceil((tab === 'image' ? images : rows).length / (tab === 'image' ? IMAGE_PAGE : TABLE_PAGE))
+    Math.ceil((artifactTab === 'image' ? images : rows).length / (artifactTab === 'image' ? IMAGE_PAGE : TABLE_PAGE))
   )
 
-  const page = Math.min(pages[tab], pageCount)
+  const page = Math.min(pages[artifactTab], pageCount)
   const previewIndex = preview ? images.findIndex(item => item.id === preview) : -1
 
   // The full-window view lives inside a preview: closing the preview closes it too.
@@ -1147,12 +1558,30 @@ export default function Page({gateway,go,back}:PageProps) {
   useEffect(()=>{scrollNode?.scrollTo(0,0)},[scrollNode,tab,page,!!preview])
   useEffect(()=>{setNotice('')},[preview,tab])
   const selectTab = useCallback(
-    (next: ArtifactFilter) => {
+    (next: LibraryTab) => {
       closePreview()
+      setActivePageSlug(null)
+      setCreatingPage(false)
       setTab(next)
     },
     [closePreview, setTab]
   )
+
+  async function handleCreatePage(input: LivePageInput) {
+    if (!gateway.savePage) return
+    setCreateSaving(true)
+    setCreateError('')
+    try {
+      const created = await gateway.savePage(input)
+      livePages.setItems(curr => [created, ...curr.filter(p => p.slug !== created.slug)])
+      setCreatingPage(false)
+      setActivePageSlug(created.slug)
+    } catch (err) {
+      setCreateError(err instanceof Error ? err.message : 'Failed to create page.')
+    } finally {
+      setCreateSaving(false)
+    }
+  }
 
   const openChat = useCallback((item:ArtifactRecord)=>go('chat',item.sessionId),[go])
   const perform = useCallback(async (action:'open'|'download',{id,sessionId}:ArtifactRecord) => {
@@ -1169,34 +1598,36 @@ export default function Page({gateway,go,back}:PageProps) {
   const openFileExternal = (item:ArtifactRecord) => void perform('open',item)
   const openItem = (item:ArtifactRecord) => isMarkdownItem(item) ? openPreview(item) : openFileExternal(item)
   const loading = items.length === 0 && index.refreshing && !index.error
+  const isRefreshing = tab === 'pages' ? livePages.refreshing : index.refreshing
   const refresh = (
 
       <Button
-        aria-label={index.refreshing ? copy.refreshing : copy.refresh}
+        aria-label={isRefreshing ? copy.refreshing : copy.refresh}
         className="library-refresh"
-        data-busy={index.refreshing || undefined}
-        disabled={index.refreshing}
-        onClick={() => void index.refresh()}
+        data-busy={isRefreshing || undefined}
+        disabled={isRefreshing}
+        onClick={() => void (tab === 'pages' ? livePages.refresh() : index.refresh())}
         size="icon"
         variant="secondary"
       >
-        {index.refreshing ? <Loader/> : <RefreshCw/>}
+        {isRefreshing ? <Loader/> : <RefreshCw/>}
       </Button>
 
   )
 
+  const searchPlaceholder = tab === 'pages' ? 'Search pages' : copy.search[tab]
   const search = <label className="library-search">
     <Search size={15}/>
-    <input type="search" aria-label={copy.search[tab]} ref={searchRef} placeholder={copy.search[tab]}
+    <input type="search" aria-label={searchPlaceholder} ref={searchRef} placeholder={searchPlaceholder}
       value={queries[tab]} onChange={event=>{
         const value = event.target.value
         setQueries(current=>({...current,[tab]:value}))
-        setPages(current=>({...current,[tab]:1}))
+        if (tab !== 'pages') setPages(current=>({...current,[tab]:1}))
       }} onKeyDown={event=>{
         if(event.key==='Escape' && queries[tab]) {
           event.preventDefault();event.stopPropagation()
           setQueries(current=>({...current,[tab]:''}))
-          setPages(current=>({...current,[tab]:1}))
+          if (tab !== 'pages') setPages(current=>({...current,[tab]:1}))
         }
       }}/>
   </label>
@@ -1207,11 +1638,11 @@ export default function Page({gateway,go,back}:PageProps) {
       onOpenChat={openChat}
       onOpenImage={openPreview}
       onOpenItem={openItem}
-      onPage={next => setPages(current => ({ ...current, [tab]: next }))}
+      onPage={next => setPages(current => ({ ...current, [artifactTab]: next }))}
       onTab={selectTab}
       page={page}
       rows={rows}
-      tab={tab}
+      tab={artifactTab}
     />
   )
 
@@ -1219,13 +1650,21 @@ export default function Page({gateway,go,back}:PageProps) {
     previewIndex >= 0 ? { index: previewIndex, items: images, onDownload: download, onOpenChat: openChat } : null
 
   const tabItems = useMemo(
-    () =>
-      ARTIFACT_FILTERS.map(kind => ({
-        id: kind,
+    () => [
+      ...ARTIFACT_FILTERS.map(kind => ({
+        id: kind as LibraryTab,
         label: copy.tabs[kind],
         meta: loading || (index.error && !items.length) ? null : counts[kind]
       })),
-    [copy.tabs, counts, loading]
+      ...(livePages.supported
+        ? [{
+            id: 'pages' as LibraryTab,
+            label: copy.pages,
+            meta: livePages.refreshing && !livePages.items.length ? null : livePages.items.length
+          }]
+        : []),
+    ],
+    [copy.tabs, copy.pages, counts, loading, index.error, items.length, livePages.supported, livePages.refreshing, livePages.items.length]
   )
 
   return (
@@ -1233,10 +1672,23 @@ export default function Page({gateway,go,back}:PageProps) {
     <section aria-label="Library" className="nd-library library-page">
       {notice && <div className="lib-alert" role="alert">{notice}<Button variant="ghost" aria-label="Dismiss" onClick={()=>setNotice('')}><X/></Button></div>}
       <div className="library-stage page-stage" ref={setScrollNode} onScroll={e=>setPinned(e.currentTarget.scrollTop>100)}>
-        {viewImage ? (
+        {activeLivePage ? (
+          <LivePageDetailView
+            page={activeLivePage}
+            gateway={gateway}
+            onBack={() => setActivePageSlug(null)}
+            onUpdated={updated => {
+              livePages.setItems(curr => [updated, ...curr.filter(p => p.slug !== updated.slug)])
+            }}
+            onDeleted={slug => {
+              livePages.setItems(curr => curr.filter(p => p.slug !== slug))
+              setActivePageSlug(null)
+            }}
+          />
+        ) : viewImage ? (
           <ImagePreview
             {...viewImage}
-            backLabel={copy.tabs[tab]}
+            backLabel={copy.tabs[artifactTab]}
             enlargeRef={enlargeRef}
             onBack={closePreview}
             onEnlarge={() => setLightbox(true)}
@@ -1244,7 +1696,7 @@ export default function Page({gateway,go,back}:PageProps) {
           />
         ) : previewMarkdown ? (
           <MarkdownPreviewView
-            backLabel={copy.tabs[tab]}
+            backLabel={copy.tabs[artifactTab]}
             item={previewMarkdown}
             key={previewMarkdown.id}
             onBack={closePreview}
@@ -1256,7 +1708,7 @@ export default function Page({gateway,go,back}:PageProps) {
           <>
             <header className="portal-page-header">
               <h1><Button size="icon" variant="ghost" aria-label="Back" onClick={back}><ChevronLeft/></Button>Library</h1>
-              <p>Images, files and links your agents made or saved, all in one place.</p>
+              <p>Images, files, links and live pages your agents made or saved, all in one place.</p>
             </header>
             <div className="portal-page-sticky-bar">
               {stickyPinned && <strong>Library</strong>}
@@ -1265,16 +1717,91 @@ export default function Page({gateway,go,back}:PageProps) {
                   {label} {meta !== null && <span>{meta}</span>}
                 </button>)}
               </nav>
-              <div className="lib-tools">{search}{refresh}</div>
+              <div className="lib-tools">
+                {tab === 'pages' && gateway.savePage && (
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={() => { setCreateError(''); setCreatingPage(v => !v) }}
+                  >
+                    <Plus size={14} /> {creatingPage ? 'Close' : 'New page'}
+                  </Button>
+                )}
+                {search}
+                {refresh}
+              </div>
             </div>
-            <LibraryState
-              body={body}
-              error={index.error}
-              loading={loading}
-              noMatches={query ? queries[tab] : ''}
-              onRetry={() => void index.refresh()}
-              shown={images.length + rows.length}
-            />
+            {tab === 'pages' ? (
+              <div className="lib-pages-section">
+                {creatingPage && (
+                  <LivePageEditor
+                    saving={createSaving}
+                    error={createError}
+                    onCancel={() => setCreatingPage(false)}
+                    onSave={input => void handleCreatePage(input)}
+                  />
+                )}
+                {livePages.error && (
+                  <div className="library-error">
+                    <EmptyState
+                      action={<Button onClick={() => void livePages.refresh()} size="sm" variant="secondary">{copy.retry}</Button>}
+                      description={livePages.error}
+                      title="Could not load pages"
+                    />
+                  </div>
+                )}
+                {livePages.refreshing && livePages.items.length === 0 ? (
+                  <LibrarySkeleton label="Loading pages" />
+                ) : filteredLivePages.length > 0 ? (
+                  <div className="lib-pages-grid">
+                    {filteredLivePages.map(p => (
+                      <button
+                        key={p.pageId}
+                        type="button"
+                        className="lib-page-card"
+                        onClick={() => setActivePageSlug(p.slug)}
+                      >
+                        <div className="lib-page-card-head">
+                          <span className="library-tag">{p.format === 'html' ? 'HTML' : 'MD'}</span>
+                          <span className="lib-page-ver">v{p.version}</span>
+                          {p.pinned && <span className="lib-page-pin" title="Pinned"><Pin size={12} /></span>}
+                        </div>
+                        <strong className="lib-page-card-title">
+                          <FileText size={14} /> {p.title}
+                        </strong>
+                        {p.summary && <p className="lib-page-card-summary">{p.summary}</p>}
+                        <span className="lib-page-card-meta">
+                          /{p.slug} · {p.botId} · {fmtEpoch(p.updatedAt)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                ) : !livePages.error && !creatingPage && (
+                  query ? (
+                    <EmptyState description={copy.noMatchesDescription(queries.pages)} title={copy.noMatchesTitle} />
+                  ) : (
+                    <EmptyState
+                      title="No live pages yet"
+                      description="Versioned markdown and sandboxed HTML pages created by you or your bots appear here."
+                      action={gateway.savePage ? (
+                        <Button size="sm" variant="primary" onClick={() => { setCreateError(''); setCreatingPage(true) }}>
+                          <Plus size={14} /> Create first page
+                        </Button>
+                      ) : undefined}
+                    />
+                  )
+                )}
+              </div>
+            ) : (
+              <LibraryState
+                body={body}
+                error={index.error}
+                loading={loading}
+                noMatches={query ? queries[tab] : ''}
+                onRetry={() => void index.refresh()}
+                shown={images.length + rows.length}
+              />
+            )}
           </>
         )}
       </div>

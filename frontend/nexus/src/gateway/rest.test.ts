@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createGateway, GatewayHttpError } from './index.ts';
-import { RestClient, toChatSearchHit, toEstopStatus, toChannelDraft, toPermissionRule, toPermissionRuleSuggestion, toSubagentRun,
+import { RestClient, toChatSearchHit, toEstopStatus, toChannelDraft, toPermissionRule, toPermissionRuleSuggestion, toSubagentRun, toLivePage, toLivePageRevision,
   toRoutineCatchUpStatus, toRoutineHealth, toRoutineIncident, toRoutineRunEntry, toModelInfo, toRoutingInfo, toSessionLineage, toSessionSummary } from './rest.ts';
 
 type Handler = (req: IncomingMessage, res: ServerResponse, body: Record<string, unknown>) => void;
@@ -683,6 +683,189 @@ test('G2 subagent list, check, steer, stop and resume client methods', async () 
 
     assert.equal(toSubagentRun(null), null);
     assert.equal(toSubagentRun({}), null);
+  } finally {
+    await fake.close();
+  }
+});
+test('G11 live pages CRUD, revisions, and render URL', async () => {
+  type StoredPage = {
+    page_id: string;
+    slug: string;
+    title: string;
+    bot_id: string;
+    format: string;
+    content: string;
+    summary: string;
+    version: number;
+    pinned: boolean;
+    created_at: number;
+    updated_at: number;
+  };
+  const pages = new Map<string, StoredPage>();
+  const revisions = new Map<string, { version: number; updated_by: string; created_at: number; bytes: number }[]>();
+
+  const fake = await startFakeHttp((req, res, body) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const path = url.pathname;
+    if (req.method === 'GET' && path === '/v1/pages') {
+      const botId = url.searchParams.get('bot_id');
+      const rows = [...pages.values()].filter(p => !botId || p.bot_id === botId);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, pages: rows, count: rows.length }));
+      return;
+    }
+    if (req.method === 'POST' && path === '/v1/pages') {
+      const title = String(body.title ?? '').trim();
+      const content = String(body.content ?? '');
+      if (!title || !content.trim()) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'title and non-empty content are required.' }));
+        return;
+      }
+      const slug = String(body.slug ?? title.toLowerCase().replace(/[^a-z0-9]+/g, '-')).replace(/^-|-$/g, '');
+      const existing = pages.get(slug);
+      const now = 1797678600;
+      const next: StoredPage = existing
+        ? {
+            ...existing,
+            title,
+            content,
+            bot_id: String(body.bot_id ?? existing.bot_id),
+            format: body.format === 'html' ? 'html' : 'markdown',
+            summary: typeof body.summary === 'string' ? body.summary : existing.summary,
+            version: existing.version + 1,
+            pinned: typeof body.pinned === 'boolean' ? body.pinned : existing.pinned,
+            updated_at: now + 10,
+          }
+        : {
+            page_id: 'pg_abc123',
+            slug,
+            title,
+            bot_id: String(body.bot_id ?? 'chief'),
+            format: body.format === 'html' ? 'html' : 'markdown',
+            content,
+            summary: String(body.summary ?? ''),
+            version: 1,
+            pinned: Boolean(body.pinned),
+            created_at: now,
+            updated_at: now,
+          };
+      pages.set(slug, next);
+      const revs = revisions.get(slug) ?? [];
+      revs.unshift({ version: next.version, updated_by: next.bot_id, created_at: next.updated_at, bytes: next.content.length });
+      revisions.set(slug, revs);
+      res.writeHead(201, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, page: next }));
+      return;
+    }
+    const revMatch = /^\/v1\/pages\/([^/]+)\/revisions$/.exec(path);
+    if (req.method === 'GET' && revMatch) {
+      const slug = decodeURIComponent(revMatch[1]);
+      const page = pages.get(slug);
+      if (!page) {
+        res.writeHead(404, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Page not found' }));
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, page_id: page.page_id, slug, revisions: revisions.get(slug) ?? [] }));
+      return;
+    }
+    const slugMatch = /^\/v1\/pages\/([^/]+)$/.exec(path);
+    if (slugMatch) {
+      const slug = decodeURIComponent(slugMatch[1]);
+      if (req.method === 'GET') {
+        const page = pages.get(slug);
+        if (!page) {
+          res.writeHead(404, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: 'Page not found' }));
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, page }));
+        return;
+      }
+      if (req.method === 'DELETE') {
+        if (!pages.delete(slug)) {
+          res.writeHead(404, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: 'Page not found' }));
+          return;
+        }
+        revisions.delete(slug);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, deleted: true, slug }));
+        return;
+      }
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  try {
+    const rest = new RestClient({ baseUrl: fake.origin });
+
+    assert.deepEqual(await rest.listPages(), []);
+
+    await assert.rejects(
+      rest.savePage({ title: '', content: 'hello' }),
+      (e: unknown) => e instanceof GatewayHttpError && e.status === 400,
+    );
+
+    const created = await rest.savePage({
+      title: 'Release Checklist',
+      slug: 'release-checklist',
+      format: 'markdown',
+      summary: 'Pre-flight steps',
+      pinned: true,
+      content: '# Release\n- Verify tests',
+    });
+    assert.equal(created.pageId, 'pg_abc123');
+    assert.equal(created.slug, 'release-checklist');
+    assert.equal(created.version, 1);
+    assert.equal(created.pinned, true);
+
+    const updated = await rest.savePage({
+      title: 'Release Checklist',
+      slug: 'release-checklist',
+      format: 'markdown',
+      content: '# Release\n- Verify tests\n- Ship',
+    });
+    assert.equal(updated.version, 2);
+    assert.equal(updated.pinned, true);
+
+    const listed = await rest.listPages('chief', 20);
+    assert.equal(listed.length, 1);
+    assert.equal(listed[0].version, 2);
+
+    const fetched = await rest.getPage('release-checklist');
+    assert.equal(fetched.title, 'Release Checklist');
+
+    await assert.rejects(
+      rest.getPage('missing-page'),
+      (e: unknown) => e instanceof GatewayHttpError && e.status === 404,
+    );
+
+    const revs = await rest.getPageRevisions('release-checklist');
+    assert.equal(revs.length, 2);
+    assert.equal(revs[0].version, 2);
+    assert.equal(revs[1].version, 1);
+
+    assert.equal(
+      rest.pageRenderUrl('release-checklist'),
+      fake.origin + '/v1/pages/release-checklist/render',
+    );
+
+    await rest.deletePage('release-checklist');
+    assert.deepEqual(await rest.listPages(), []);
+
+    await assert.rejects(
+      rest.deletePage('release-checklist'),
+      (e: unknown) => e instanceof GatewayHttpError && e.status === 404,
+    );
+
+    assert.equal(toLivePage(null), null);
+    assert.equal(toLivePage({}), null);
+    assert.equal(toLivePageRevision(null), null);
   } finally {
     await fake.close();
   }

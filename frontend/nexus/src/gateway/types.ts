@@ -194,6 +194,18 @@ export interface Gateway {
   stopSubagent?(agentId: string, reason?: string): Promise<SubagentStopResult>;
   /** G2 resume a finished or stopped subagent with a follow-up prompt (POST /v1/autonomy/subagents/{agent_id}/resume). */
   resumeSubagent?(agentId: string, prompt: string): Promise<SubagentResumeResult>;
+  /** G11 list live pages / canvases (GET /v1/pages). */
+  listPages?(botId?: string, limit?: number): Promise<LivePage[]>;
+  /** G11 fetch one live page by slug or pageId (GET /v1/pages/{slug}). */
+  getPage?(slug: string): Promise<LivePage>;
+  /** G11 create or update a live page / canvas (POST /v1/pages). */
+  savePage?(input: LivePageInput): Promise<LivePage>;
+  /** G11 delete a live page / canvas (DELETE /v1/pages/{slug}). */
+  deletePage?(slug: string): Promise<void>;
+  /** G11 list revision history for a live page (GET /v1/pages/{slug}/revisions). */
+  getPageRevisions?(slug: string): Promise<LivePageRevision[]>;
+  /** G11 URL for sandboxed render of a live page (GET /v1/pages/{slug}/render). */
+  pageRenderUrl?(slug: string): string;
 
   connect(): Promise<void>;
   close(): void;
@@ -523,4 +535,40 @@ export type SubagentResumeResult = {
   resumedFrom: string;
   role?: string;
   status?: string;
+};
+/** G11 live page / canvas format (markdown or sandboxed html). */
+export type LivePageFormat = 'markdown' | 'html';
+
+/** G11 live page / canvas record (GET /v1/pages, GET /v1/pages/{slug}, POST /v1/pages). */
+export type LivePage = {
+  pageId: string;
+  slug: string;
+  title: string;
+  botId: string;
+  format: LivePageFormat;
+  content: string;
+  summary: string;
+  version: number;
+  pinned: boolean;
+  createdAt: number;
+  updatedAt: number;
+};
+
+/** G11 payload to create or update a live page (POST /v1/pages). */
+export type LivePageInput = {
+  title: string;
+  content: string;
+  slug?: string;
+  botId?: string;
+  format?: LivePageFormat;
+  summary?: string;
+  pinned?: boolean;
+};
+
+/** G11 live page revision summary (GET /v1/pages/{slug}/revisions). */
+export type LivePageRevision = {
+  version: number;
+  updatedBy: string;
+  createdAt: number;
+  bytes: number;
 };
