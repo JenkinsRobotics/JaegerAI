@@ -114,7 +114,7 @@ def test_routine_store_channel_validation_and_migration(tmp_path: Path) -> None:
 
     with pytest.raises(RoutineError) as bad_ch:
         store.save_routine(
-            bot_id="chief",
+            bot_id="jaeger",
             name="Bad channel",
             instruction="Check status",
             trigger_type="interval",
@@ -127,7 +127,7 @@ def test_routine_store_channel_validation_and_migration(tmp_path: Path) -> None:
 
     with pytest.raises(RoutineError) as no_rcpt:
         store.save_routine(
-            bot_id="chief",
+            bot_id="jaeger",
             name="Missing recipient",
             instruction="Check status",
             trigger_type="interval",
@@ -139,7 +139,7 @@ def test_routine_store_channel_validation_and_migration(tmp_path: Path) -> None:
     assert no_rcpt.value.code == "bad_delivery"
 
     saved = store.save_routine(
-        bot_id="chief",
+        bot_id="jaeger",
         name="Ops digest",
         instruction="Summarize alerts",
         trigger_type="interval",
@@ -155,7 +155,7 @@ def test_routine_store_channel_validation_and_migration(tmp_path: Path) -> None:
     assert loaded.delivery_recipient == "#ops"
 
     updated = store.save_routine(
-        bot_id="chief",
+        bot_id="jaeger",
         name="Ops digest",
         instruction="Summarize alerts",
         trigger_type="interval",
@@ -171,7 +171,7 @@ def test_routine_store_channel_validation_and_migration(tmp_path: Path) -> None:
 def test_dispatch_routine_run_external_channel_queues_for_approval_and_redacts(tmp_path: Path) -> None:
     rt = _make_runtime(tmp_path, reply="Build green. Token sk-1234567890abcdefghijklmnop leaked?")
     routine = rt.routines.save_routine(
-        bot_id="chief",
+        bot_id="jaeger",
         name="Nightly check",
         instruction="Report status",
         trigger_type="interval",
@@ -204,7 +204,7 @@ def test_dispatch_routine_run_external_channel_queues_for_approval_and_redacts(t
 def test_dispatch_routine_run_local_log_delivers_immediately(tmp_path: Path) -> None:
     rt = _make_runtime(tmp_path, reply="All clear.")
     routine = rt.routines.save_routine(
-        bot_id="chief",
+        bot_id="jaeger",
         name="Local heartbeat",
         instruction="Ping",
         trigger_type="interval",
@@ -226,7 +226,7 @@ def test_dispatch_routine_run_local_log_delivers_immediately(tmp_path: Path) -> 
 def test_dispatch_routine_run_silent_pass_suppresses_channel_delivery(tmp_path: Path) -> None:
     rt = _make_runtime(tmp_path, reply="(pass)")
     routine = rt.routines.save_routine(
-        bot_id="chief",
+        bot_id="jaeger",
         name="Quiet watcher",
         instruction="Watch",
         trigger_type="interval",
@@ -245,7 +245,7 @@ def test_dispatch_routine_run_blocks_invalid_channel_scope(tmp_path: Path) -> No
     rt = _make_runtime(tmp_path, reply="Should not run")
     bad = BotRoutine(
         routine_id="rtn_bad",
-        bot_id="chief",
+        bot_id="jaeger",
         name="Bad",
         instruction="Do stuff",
         deliver_to="channel",
@@ -259,7 +259,7 @@ def test_dispatch_routine_run_blocks_invalid_channel_scope(tmp_path: Path) -> No
 def test_navigation_routines_exposes_channel_delivery(tmp_path: Path) -> None:
     rt = _make_runtime(tmp_path)
     rt.routines.save_routine(
-        bot_id="chief",
+        bot_id="jaeger",
         name="Telegram digest",
         instruction="Digest",
         trigger_type="interval",
@@ -295,7 +295,7 @@ async def test_post_routines_route_persists_channel_delivery(
         bad = await client.post(
             "/v1/routines",
             json={
-                "bot_id": "chief",
+                "bot_id": "jaeger",
                 "name": "Missing target",
                 "instruction": "Run",
                 "trigger_type": "interval",
@@ -309,7 +309,7 @@ async def test_post_routines_route_persists_channel_delivery(
         ok = await client.post(
             "/v1/routines",
             json={
-                "bot_id": "chief",
+                "bot_id": "jaeger",
                 "name": "Discord digest",
                 "instruction": "Run",
                 "trigger_type": "interval",

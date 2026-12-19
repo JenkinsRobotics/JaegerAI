@@ -141,7 +141,7 @@ async def test_specialist_work_and_settings_are_private(tmp_path, remote, token,
     )
     item.to_dict.return_value = private
     team = Mock()
-    for name in ("get", "set_enabled", "save_routine", "schedule", "upsert_page"):
+    for name in ("get", "set_enabled", "update_controls", "save_routine", "schedule", "upsert_page"):
         getattr(team, name).return_value = item
     for name in ("list_pages", "list_pending", "list_routines"):
         getattr(team, name).return_value = [item]
