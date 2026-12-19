@@ -23,6 +23,7 @@ const groups: [string, Row[]][] = [
     ['agent.service_tier', 'Service tier', 'Choose the provider processing tier.'],
   ]],
   ['Tool use', [
+    ['approvals', 'Approvals & Auto-review', 'Choose approval mode, configure local JEV Auto-review and unattended policy, run dry-run checks, and inspect approval history.', 'link'],
     ['permissions', 'Permission rules', 'Manage allowlist and block rules, and review suggestions mined from past approvals.', 'link'],
     ['pairing', 'Channel pairing', 'Configure per-channel open, pairing, or allowlist policies, approve DM pairing codes, and manage allowed senders.', 'link'],
     ['connectors', 'MCP connectors', 'Search and install MCP catalog presets, add multi-account instances, and edit per-connector instructions.', 'link'],

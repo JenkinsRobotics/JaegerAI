@@ -14,7 +14,7 @@
 //  - `GET  /health`                    -> `{ok, status, version, model, ...runtime_info}` (`routes_system_admin.py:58-81`)
 
 import { supportsPreferences, validPreferences, validBackup } from './settings.ts';
-import type { ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardAttachment, TaskBoardAttachmentCreateInput, TaskBoardComment, TaskBoardCommentCreateInput, TaskBoardCommentKind, TaskBoardEvent, TaskBoardMoveAction, TaskBoardNotification, TaskBoardNotificationsResult, TaskBoardReview, TaskBoardReviewChecklistItem, TaskBoardReviewDecisionInput, TaskBoardReviewDecisionResult, TaskBoardReviewRequestInput, TaskBoardReviewRequestResult, TaskBoardReviewsResult, TaskBoardReviewStatus, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
+import type { ApprovalHistoryResult, AutoReviewConfig, AutoReviewDecisionRecord, AutoReviewTestInput, AutoReviewTestResult, ExecutionModeOption, ExecutionModeState, ExecutionModeUpdateInput, ResolvedApprovalRecord, UnattendedApprovalPolicy, ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardAttachment, TaskBoardAttachmentCreateInput, TaskBoardComment, TaskBoardCommentCreateInput, TaskBoardCommentKind, TaskBoardEvent, TaskBoardMoveAction, TaskBoardNotification, TaskBoardNotificationsResult, TaskBoardReview, TaskBoardReviewChecklistItem, TaskBoardReviewDecisionInput, TaskBoardReviewDecisionResult, TaskBoardReviewRequestInput, TaskBoardReviewRequestResult, TaskBoardReviewsResult, TaskBoardReviewStatus, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
 
 export interface RestClientOptions {
   /** Origin of the gateway, e.g. `http://127.0.0.1:33418`. */
@@ -1576,6 +1576,91 @@ export class RestClient {
     if (text(data.sandbox)) out.sandbox = text(data.sandbox);
     return out;
   }
+
+  async getExecutionMode(): Promise<ExecutionModeState> {
+    const data = await this.call<Json>('GET', '/v1/execution-mode');
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to load execution mode.', num(data.status) ?? 400);
+    }
+    return toExecutionModeState(data);
+  }
+
+  async updateExecutionMode(input: ExecutionModeUpdateInput): Promise<ExecutionModeState> {
+    const payload: Json = {};
+    if (typeof input?.autonomyMode === 'string' && input.autonomyMode.trim()) {
+      payload.autonomy_mode = input.autonomyMode.trim();
+    } else if (typeof input?.elevated === 'boolean') {
+      payload.elevated = input.elevated;
+    }
+    if (input?.autoReview && typeof input.autoReview === 'object') {
+      const ar: Json = {};
+      if (typeof input.autoReview.enabled === 'boolean') ar.enabled = input.autoReview.enabled;
+      if (typeof input.autoReview.minConfidence === 'number' && Number.isFinite(input.autoReview.minConfidence)) {
+        ar.min_confidence = input.autoReview.minConfidence;
+      }
+      if (typeof input.autoReview.taintedConfidence === 'number' && Number.isFinite(input.autoReview.taintedConfidence)) {
+        ar.tainted_confidence = input.autoReview.taintedConfidence;
+      }
+      if (typeof input.autoReview.unattendedPolicy === 'string' && input.autoReview.unattendedPolicy.trim()) {
+        ar.unattended_policy = input.autoReview.unattendedPolicy.trim();
+      }
+      if (typeof input.autoReview.deciderId === 'string') {
+        ar.decider_id = input.autoReview.deciderId.trim();
+      }
+      payload.auto_review = ar;
+    }
+    if (!('autonomy_mode' in payload) && !('elevated' in payload) && !('auto_review' in payload)) {
+      throw new GatewayHttpError('Execution mode or auto_review update is required.', 400);
+    }
+    const data = await this.call<Json>('PUT', '/v1/execution-mode', payload);
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to update execution mode.', num(data.status) ?? 400);
+    }
+    return toExecutionModeState(data);
+  }
+
+  async getApprovalHistory(opts?: { limit?: number; status?: 'approved' | 'denied' }): Promise<ApprovalHistoryResult> {
+    const params = new URLSearchParams();
+    if (typeof opts?.limit === 'number' && Number.isFinite(opts.limit)) {
+      params.set('limit', String(Math.max(1, Math.min(200, Math.round(opts.limit)))));
+    }
+    if (opts?.status === 'approved' || opts?.status === 'denied') {
+      params.set('status', opts.status);
+    }
+    const qs = params.toString();
+    const data = await this.call<Json>('GET', '/v1/approvals/history' + (qs ? '?' + qs : ''));
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to load approval history.', num(data.status) ?? 400);
+    }
+    const approvals = Array.isArray(data.approvals)
+      ? data.approvals.map(toResolvedApprovalRecord).filter((r): r is ResolvedApprovalRecord => r !== null)
+      : [];
+    const autoReviewDecisions = Array.isArray(data.auto_review_decisions)
+      ? data.auto_review_decisions.map(toAutoReviewDecisionRecord).filter((r): r is AutoReviewDecisionRecord => r !== null)
+      : [];
+    return { approvals, autoReviewDecisions };
+  }
+
+  async testAutoReview(input: AutoReviewTestInput): Promise<AutoReviewTestResult> {
+    const toolName = typeof input?.toolName === 'string' ? input.toolName.trim() : '';
+    if (!toolName) throw new GatewayHttpError('Tool name is required for Auto-review test.', 400);
+    const payload: Json = { tool_name: toolName };
+    if (input.arguments && typeof input.arguments === 'object') payload.arguments = input.arguments;
+    if (typeof input.ownerPrompt === 'string') payload.owner_prompt = input.ownerPrompt;
+    if (typeof input.tier === 'string' && input.tier.trim()) payload.tier = input.tier.trim();
+    if (typeof input.tainted === 'boolean') payload.tainted = input.tainted;
+    if (typeof input.unattended === 'boolean') payload.unattended = input.unattended;
+    if (typeof input.botId === 'string' && input.botId.trim()) payload.bot_id = input.botId.trim();
+    const data = await this.call<Json>('POST', '/v1/approvals/auto-review/test', payload);
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Auto-review test failed.', num(data.status) ?? 400);
+    }
+    return {
+      approved: data.approved === true,
+      reason: text(data.reason),
+      decision: toAutoReviewDecisionRecord(data.decision),
+    };
+  }
 }
 
 export function toEstopStatus(value: unknown): EstopStatus {
@@ -2139,4 +2224,86 @@ export function toTaskBoardReview(raw: unknown): TaskBoardReview | null {
   const itemTaskKey = text(raw.item_task_key).trim();
   if (itemTaskKey) out.itemTaskKey = itemTaskKey;
   return out;
+}
+
+function normalizeUnattendedPolicy(raw: unknown): UnattendedApprovalPolicy {
+  const s = text(raw).trim().toLowerCase();
+  if (s === 'auto_review' || s === 'deny') return s;
+  return 'ask';
+}
+
+function toAutoReviewConfig(raw: unknown): AutoReviewConfig {
+  const r = isRecord(raw) ? raw : {};
+  return {
+    enabled: r.enabled === true,
+    minConfidence: num(r.min_confidence) ?? 0.72,
+    taintedConfidence: num(r.tainted_confidence) ?? 0.95,
+    unattendedPolicy: normalizeUnattendedPolicy(r.unattended_policy),
+    deciderId: text(r.decider_id).trim(),
+  };
+}
+
+function toExecutionModeState(raw: Json): ExecutionModeState {
+  const modes: ExecutionModeOption[] = Array.isArray(raw.modes)
+    ? raw.modes
+        .filter(isRecord)
+        .map((m) => ({
+          id: text(m.id).trim(),
+          label: text(m.label).trim() || text(m.id).trim(),
+          description: text(m.description),
+        }))
+        .filter((m) => Boolean(m.id))
+    : [];
+  return {
+    autonomyMode: text(raw.autonomy_mode).trim() || 'ask_on_write',
+    elevated: raw.elevated === true,
+    sandbox: text(raw.sandbox).trim(),
+    profile: text(raw.profile).trim() || 'full',
+    autoReview: toAutoReviewConfig(raw.auto_review),
+    modes,
+  };
+}
+
+function toResolvedApprovalRecord(raw: unknown): ResolvedApprovalRecord | null {
+  if (!isRecord(raw)) return null;
+  const approvalId = text(raw.approval_id || raw.id).trim();
+  const toolName = text(raw.tool_name).trim();
+  if (!approvalId && !toolName) return null;
+  const rawArgs = raw.arguments_preview ?? raw.arguments;
+  const argumentsPreview = typeof rawArgs === 'string'
+    ? rawArgs
+    : isRecord(rawArgs)
+      ? JSON.stringify(rawArgs)
+      : '';
+  return {
+    approvalId: approvalId || 'appr_' + String(num(raw.created_at) ?? 0),
+    sessionId: text(raw.session_id).trim(),
+    toolName: toolName || 'unknown',
+    status: text(raw.status).trim() || 'resolved',
+    reason: text(raw.reason || raw.decision_reason),
+    argumentsPreview,
+    createdAt: num(raw.created_at) ?? 0,
+    resolvedAt: num(raw.resolved_at),
+  };
+}
+
+function toAutoReviewDecisionRecord(raw: unknown): AutoReviewDecisionRecord | null {
+  if (!isRecord(raw)) return null;
+  const reviewId = text(raw.review_id).trim();
+  const toolName = text(raw.tool_name).trim();
+  if (!reviewId && !toolName) return null;
+  return {
+    reviewId: reviewId || 'arev_unknown',
+    toolName: toolName || 'unknown',
+    argumentsPreview: text(raw.arguments_preview),
+    approved: raw.approved === true,
+    reason: text(raw.reason),
+    mode: text(raw.mode).trim(),
+    tainted: raw.tainted === true,
+    unattended: raw.unattended === true,
+    sessionId: text(raw.session_id).trim(),
+    botId: text(raw.bot_id).trim(),
+    dryRun: raw.dry_run === true,
+    timestamp: num(raw.timestamp) ?? 0,
+  };
 }

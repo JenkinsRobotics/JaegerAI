@@ -4,6 +4,7 @@ JaegerAI follows pragmatic semver — major.minor.patch — with the
 understanding that pre-1.0 minor bumps may carry breaking changes.
 
 ## 0.0.9 beta · In progress · Unreleased
+- **G14 / H40 (Approvals / approval modes / Auto-review — Nexus WebUI):** Added `getExecutionMode`, `updateExecutionMode`, `getApprovalHistory`, and `testAutoReview` on `src/gateway` (`/v1/execution-mode`, `/v1/approvals/history`, `/v1/approvals/auto-review/test`) and wired `Settings -> Approvals & Auto-review` (reachable from Settings search and Advanced -> Tool use) to switch approval modes, configure local JEV Auto-review thresholds and unattended `ask`/`auto_review`/`deny` policy, run dry-run checks, and inspect approval/Auto-review history.
 - **G14 / H40 (Approvals / approval modes / Auto-review — Gateway backend):** Added persistent `auto_review` policy settings (`enabled`, `min_confidence`, `tainted_confidence`, `unattended_policy`, `decider_id`) on `GET/PUT /v1/execution-mode`, wired local JEV `evaluate_jev_auto_review` and unattended `ask`/`auto_review`/`deny` handling into `approval_coordinator` with hard safety-floor invariants, and exposed owner-local `GET /v1/approvals/history` and dry-run `POST /v1/approvals/auto-review/test`.
 
 Built on the running 0.0.8. See docs/VERSIONING.md for the full 0.0.9 scope; the version number stays 0.0.8 until 0.0.9 is cut.

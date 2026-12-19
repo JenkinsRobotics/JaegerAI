@@ -351,6 +351,14 @@ export interface Gateway {
   getEstop?(): Promise<EstopStatus | null>;
   /** Engage or release global emergency stop (`POST /v1/system/estop`). */
   setEstop?(active: boolean, reason?: string): Promise<EstopStatus>;
+  /** Current execution mode and local JEV Auto-review policy (`GET /v1/execution-mode`). */
+  getExecutionMode?(): Promise<ExecutionModeState>;
+  /** Update execution mode and/or local JEV Auto-review policy (`PUT /v1/execution-mode`). */
+  updateExecutionMode?(input: ExecutionModeUpdateInput): Promise<ExecutionModeState>;
+  /** Recent resolved owner approvals and Auto-review decisions (`GET /v1/approvals/history`). */
+  getApprovalHistory?(opts?: { limit?: number; status?: 'approved' | 'denied' }): Promise<ApprovalHistoryResult>;
+  /** Dry-run local JEV Auto-review without mutating audit history (`POST /v1/approvals/auto-review/test`). */
+  testAutoReview?(input: AutoReviewTestInput): Promise<AutoReviewTestResult>;
   /** Approvals waiting for the user (`GET /v1/approvals`). */
   pendingApprovals(): Promise<number>;
   onEvent(handler: (event: GatewayEvent) => void): () => void;
@@ -989,4 +997,89 @@ export type TaskBoardReviewDecisionResult = {
   review: TaskBoardReview;
   item: TaskBoardItem;
   unlocked: string[];
+};
+
+/** G14/H40 unattended approval policy when no owner UI is actively listening. */
+export type UnattendedApprovalPolicy = 'ask' | 'auto_review' | 'deny';
+
+/** G14/H40 local JEV Auto-review and unattended policy configuration. */
+export type AutoReviewConfig = {
+  enabled: boolean;
+  minConfidence: number;
+  taintedConfidence: number;
+  unattendedPolicy: UnattendedApprovalPolicy;
+  deciderId: string;
+};
+
+export type AutoReviewConfigPatch = Partial<AutoReviewConfig>;
+
+export type ExecutionModeOption = {
+  id: string;
+  label: string;
+  description: string;
+};
+
+/** G14/H40 response shape from GET /v1/execution-mode and PUT /v1/execution-mode. */
+export type ExecutionModeState = {
+  autonomyMode: string;
+  elevated: boolean;
+  sandbox: string;
+  profile: string;
+  autoReview: AutoReviewConfig;
+  modes: ExecutionModeOption[];
+};
+
+export type ExecutionModeUpdateInput = {
+  autonomyMode?: string;
+  elevated?: boolean;
+  autoReview?: AutoReviewConfigPatch;
+};
+
+/** Resolved owner approval entry returned by GET /v1/approvals/history. */
+export type ResolvedApprovalRecord = {
+  approvalId: string;
+  sessionId: string;
+  toolName: string;
+  status: string;
+  reason: string;
+  argumentsPreview: string;
+  createdAt: number;
+  resolvedAt: number | null;
+};
+
+/** Local JEV Auto-review / unattended decision entry returned by GET /v1/approvals/history and dry-run tests. */
+export type AutoReviewDecisionRecord = {
+  reviewId: string;
+  toolName: string;
+  argumentsPreview: string;
+  approved: boolean;
+  reason: string;
+  mode: string;
+  tainted: boolean;
+  unattended: boolean;
+  sessionId: string;
+  botId: string;
+  dryRun: boolean;
+  timestamp: number;
+};
+
+export type ApprovalHistoryResult = {
+  approvals: ResolvedApprovalRecord[];
+  autoReviewDecisions: AutoReviewDecisionRecord[];
+};
+
+export type AutoReviewTestInput = {
+  toolName: string;
+  arguments?: Record<string, unknown>;
+  ownerPrompt?: string;
+  tier?: string;
+  tainted?: boolean;
+  unattended?: boolean;
+  botId?: string;
+};
+
+export type AutoReviewTestResult = {
+  approved: boolean;
+  reason: string;
+  decision: AutoReviewDecisionRecord | null;
 };

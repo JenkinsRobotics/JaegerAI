@@ -1916,3 +1916,165 @@ test('H5 task board review flow routes (list, request, approve, request-changes)
     await fake.close();
   }
 });
+
+test('RestClient G14/H40 execution mode, Auto-review policy, approval history, and dry-run test', async () => {
+  const seen: { method: string; url: string; body: unknown }[] = [];
+  const baseMode = {
+    ok: true,
+    autonomy_mode: 'ask_on_write',
+    elevated: false,
+    sandbox: 'macos_seatbelt',
+    profile: 'full',
+    auto_review: {
+      enabled: false,
+      min_confidence: 0.72,
+      tainted_confidence: 0.95,
+      unattended_policy: 'ask',
+      decider_id: '',
+    },
+    modes: [
+      { id: 'ask_on_write', label: 'Ask on write', description: 'Require owner approval for writes.' },
+      { id: 'auto_accept_edits', label: 'Auto-accept edits', description: 'Auto-approve workspace edits.' },
+    ],
+  };
+
+  const fake = await startFakeHttp((req, res, body) => {
+    seen.push({ method: req.method || '', url: req.url || '', body });
+
+    if (req.method === 'GET' && req.url === '/v1/execution-mode') {
+      return json(res, 200, baseMode);
+    }
+    if (req.method === 'PUT' && req.url === '/v1/execution-mode') {
+      const b = (body || {}) as Record<string, unknown>;
+      const ar = (b.auto_review || {}) as Record<string, unknown>;
+      return json(res, 200, {
+        ...baseMode,
+        autonomy_mode: typeof b.autonomy_mode === 'string' ? b.autonomy_mode : baseMode.autonomy_mode,
+        auto_review: {
+          ...baseMode.auto_review,
+          ...ar,
+        },
+      });
+    }
+    if (req.method === 'GET' && req.url === '/v1/approvals/history?limit=25&status=denied') {
+      return json(res, 200, {
+        ok: true,
+        approvals: [
+          {
+            approval_id: 'appr_1',
+            session_id: 'sess_1',
+            tool_name: 'shell',
+            status: 'denied',
+            reason: 'Owner denied',
+            arguments_preview: '{"command":"rm -rf tmp"}',
+            created_at: 1700000100,
+            resolved_at: 1700000120,
+          },
+        ],
+        auto_review_decisions: [
+          {
+            review_id: 'arev_1',
+            tool_name: 'shell',
+            arguments_preview: '{"command":"git status"}',
+            approved: true,
+            reason: 'jev_auto_approved(p=0.91>=0.78)',
+            mode: 'auto_accept_edits',
+            tainted: false,
+            unattended: true,
+            session_id: 'sess_1',
+            bot_id: '',
+            dry_run: false,
+            timestamp: 1700000200,
+          },
+        ],
+      });
+    }
+    if (req.method === 'POST' && req.url === '/v1/approvals/auto-review/test') {
+      return json(res, 200, {
+        ok: true,
+        approved: false,
+        reason: 'external_action_requires_owner_approval',
+        decision: {
+          review_id: 'arev_dry',
+          tool_name: 'send_email',
+          arguments_preview: '{"to":"a@b.com"}',
+          approved: false,
+          reason: 'external_action_requires_owner_approval',
+          mode: 'auto_accept_edits',
+          tainted: false,
+          unattended: false,
+          session_id: '',
+          bot_id: '',
+          dry_run: true,
+          timestamp: 1700000300,
+        },
+      });
+    }
+    return json(res, 404, { ok: false, error: 'unexpected route: ' + req.method + ' ' + req.url });
+  });
+
+  try {
+    const client = new RestClient({ baseUrl: fake.origin });
+
+    const current = await client.getExecutionMode();
+    assert.equal(current.autonomyMode, 'ask_on_write');
+    assert.equal(current.autoReview.enabled, false);
+    assert.equal(current.autoReview.unattendedPolicy, 'ask');
+    assert.equal(current.modes.length, 2);
+
+    const updated = await client.updateExecutionMode({
+      autonomyMode: 'auto_accept_edits',
+      autoReview: {
+        enabled: true,
+        minConfidence: 0.78,
+        taintedConfidence: 0.96,
+        unattendedPolicy: 'auto_review',
+        deciderId: 'jev_local',
+      },
+    });
+    assert.equal(updated.autonomyMode, 'auto_accept_edits');
+    assert.equal(updated.autoReview.enabled, true);
+    assert.equal(updated.autoReview.minConfidence, 0.78);
+    assert.equal(updated.autoReview.unattendedPolicy, 'auto_review');
+    assert.equal(updated.autoReview.deciderId, 'jev_local');
+
+    const hist = await client.getApprovalHistory({ limit: 25, status: 'denied' });
+    assert.equal(hist.approvals.length, 1);
+    assert.equal(hist.approvals[0].approvalId, 'appr_1');
+    assert.equal(hist.approvals[0].status, 'denied');
+    assert.equal(hist.autoReviewDecisions.length, 1);
+    assert.equal(hist.autoReviewDecisions[0].reviewId, 'arev_1');
+    assert.equal(hist.autoReviewDecisions[0].approved, true);
+    assert.equal(hist.autoReviewDecisions[0].unattended, true);
+
+    const dry = await client.testAutoReview({
+      toolName: 'send_email',
+      tier: 'external_effect',
+      arguments: { to: 'a@b.com' },
+      ownerPrompt: 'send update',
+      tainted: false,
+      unattended: false,
+    });
+    assert.equal(dry.approved, false);
+    assert.equal(dry.reason, 'external_action_requires_owner_approval');
+    assert.equal(dry.decision?.dryRun, true);
+
+    await assert.rejects(() => client.updateExecutionMode({}), /Execution mode or auto_review update is required/);
+    await assert.rejects(() => client.testAutoReview({ toolName: '   ' }), /Tool name is required/);
+
+    const putCall = seen.find((s) => s.method === 'PUT' && s.url === '/v1/execution-mode');
+    assert.ok(putCall);
+    assert.deepEqual(putCall.body, {
+      autonomy_mode: 'auto_accept_edits',
+      auto_review: {
+        enabled: true,
+        min_confidence: 0.78,
+        tainted_confidence: 0.96,
+        unattended_policy: 'auto_review',
+        decider_id: 'jev_local',
+      },
+    });
+  } finally {
+    await fake.close();
+  }
+});
