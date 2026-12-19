@@ -494,6 +494,12 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     continueSubagent: (assignmentId, input) => rest.continueSubagent(assignmentId, input),
     validateSubagentOutput: (assignmentId, input) => rest.validateSubagentOutput(assignmentId, input),
     runSubagentAutoResume: (dispatch) => rest.runSubagentAutoResume(dispatch),
+    listBackups: (query) => rest.listBackups(query),
+    getBackup: (backupId) => rest.getBackup(backupId),
+    createBackup: (input) => rest.createBackup(input),
+    verifyBackup: (backupId, full) => rest.verifyBackup(backupId, full),
+    restoreBackup: (backupId, input) => rest.restoreBackup(backupId, input),
+    pruneBackups: (input) => rest.pruneBackups(input),
 
     onEvent(handler: (event: GatewayEvent) => void): () => void {
       handlers.add(handler);

@@ -550,6 +550,18 @@ export interface Gateway {
   continueSubagent?(assignmentId: string, input?: SubagentContinueInput): Promise<SubagentContinueResult>;
   validateSubagentOutput?(assignmentId: string, input: SubagentValidateInput): Promise<SubagentValidateResult>;
   runSubagentAutoResume?(dispatch?: boolean): Promise<SubagentAutoResumeResult>;
+  /** P1-4 / M7: list discovered SQLite databases and atomic backup snapshots (GET /v1/system/backups). */
+  listBackups?(query?: SystemBackupListQuery): Promise<SystemBackupListResult>;
+  /** P1-4 / M7: inspect a single SQLite backup manifest (GET /v1/system/backups/{backup_id}). */
+  getBackup?(backupId: string): Promise<SystemBackupDetailResult>;
+  /** P1-4 / M7: create an online WAL-safe atomic SQLite backup snapshot (POST /v1/system/backups). */
+  createBackup?(input?: SystemBackupCreateInput): Promise<SystemBackupDetailResult>;
+  /** P1-4 / M7: verify SHA-256 digests and SQLite integrity_check (POST /v1/system/backups/{backup_id}/verify). */
+  verifyBackup?(backupId: string, full?: boolean): Promise<SystemBackupVerifyResult>;
+  /** P1-4 / M7: restore a verified SQLite backup with explicit confirmation (POST /v1/system/backups/{backup_id}/restore). */
+  restoreBackup?(backupId: string, input: SystemBackupRestoreInput): Promise<SystemBackupRestoreResult>;
+  /** P1-4 / M7: prune older SQLite backup snapshots (POST /v1/system/backups/prune). */
+  pruneBackups?(input?: SystemBackupPruneInput): Promise<SystemBackupPruneResult>;
   /** Current execution mode and local JEV Auto-review policy (`GET /v1/execution-mode`). */
   getExecutionMode?(): Promise<ExecutionModeState>;
   /** Update execution mode and/or local JEV Auto-review policy (`PUT /v1/execution-mode`). */
@@ -2542,4 +2554,102 @@ export interface SubagentAutoResumeResult {
   deferred_manual: string[];
   skipped_outward: string[];
   dispatch_errors: SubagentAutoResumeDispatchError[];
+}
+
+// ---- P1-4 / M7: Atomic SQLite backups, verification, prune & safe restore ----
+
+export interface SystemBackupDiscoveredDb {
+  rel_path: string;
+  size_bytes: number;
+}
+
+export interface SystemBackupDbEntry {
+  rel_path: string;
+  size_bytes: number;
+  sha256: string;
+  integrity_ok: boolean;
+  integrity_detail: string;
+  journal_mode: string;
+  table_count: number;
+}
+
+export interface SystemBackupManifest {
+  schema_version: number;
+  backup_id: string;
+  created_at: string;
+  label: string;
+  source_dir: string;
+  total_bytes: number;
+  verified: boolean;
+  databases: SystemBackupDbEntry[];
+}
+
+export interface SystemBackupListQuery {
+  limit?: number;
+}
+
+export interface SystemBackupListResult {
+  state_dir: string;
+  backup_root: string;
+  discovered_databases: SystemBackupDiscoveredDb[];
+  total: number;
+  total_bytes: number;
+  backups: SystemBackupManifest[];
+}
+
+export interface SystemBackupDetailResult {
+  backup: SystemBackupManifest;
+}
+
+export interface SystemBackupCreateInput {
+  label?: string;
+  verify?: boolean;
+  include_paths?: string[];
+}
+
+export interface SystemBackupVerifyReport {
+  backup_id: string;
+  backup_dir: string;
+  ok: boolean;
+  checked_count: number;
+  errors: string[];
+  entries: SystemBackupDbEntry[];
+}
+
+export interface SystemBackupVerifyResult {
+  valid: boolean;
+  verification: SystemBackupVerifyReport;
+}
+
+export interface SystemBackupRestoreInput {
+  confirm: boolean;
+  create_safety_backup?: boolean;
+  verify_first?: boolean;
+}
+
+export interface SystemBackupRestoreReport {
+  backup_id: string;
+  target_dir: string;
+  restored_paths: string[];
+  safety_backup_id: string | null;
+  verified: boolean;
+}
+
+export interface SystemBackupRestoreResult {
+  restore: SystemBackupRestoreReport;
+}
+
+export interface SystemBackupPruneInput {
+  keep_last?: number;
+  keep_labels?: string[];
+}
+
+export interface SystemBackupPruneReport {
+  kept_ids: string[];
+  removed_ids: string[];
+  freed_bytes: number;
+}
+
+export interface SystemBackupPruneResult {
+  prune: SystemBackupPruneReport;
 }

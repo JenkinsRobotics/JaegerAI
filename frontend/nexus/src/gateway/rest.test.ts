@@ -4203,3 +4203,172 @@ test('P1-1/M1 subagent resume endpoints: list, detail, spec, checkpoint, stop, c
     await fake.close();
   }
 });
+
+test('P1-4 / M7 SQLite backup methods call /v1/system/backups* and normalize responses', async () => {
+  const sampleEntry = {
+    rel_path: 'memory.db',
+    size_bytes: 4096,
+    sha256: 'abc123def456',
+    integrity_ok: true,
+    integrity_detail: 'ok',
+    journal_mode: 'wal',
+    table_count: 5,
+  };
+  const sampleManifest = {
+    schema_version: 1,
+    backup_id: '20261219T223000Z-pre-upgrade',
+    created_at: '2026-12-19T22:30:00Z',
+    label: 'pre-upgrade',
+    source_dir: '/tmp/jaeger-state',
+    total_bytes: 4096,
+    verified: true,
+    databases: [sampleEntry],
+  };
+
+  let lastListQuery = '';
+  let lastCreateBody: Record<string, unknown> | null = null;
+  let lastVerifyBody: Record<string, unknown> | null = null;
+  let lastRestoreBody: Record<string, unknown> | null = null;
+  let lastPruneBody: Record<string, unknown> | null = null;
+
+  const fake = await startFakeHttp((req, res, body) => {
+    const url = req.url ?? '';
+    if (req.method === 'GET' && url.startsWith('/v1/system/backups?')) {
+      lastListQuery = url;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        ok: true,
+        state_dir: '/tmp/jaeger-state',
+        backup_root: '/tmp/jaeger-state/backups',
+        discovered_databases: [{ rel_path: 'memory.db', size_bytes: 4096 }],
+        total: 1,
+        total_bytes: 4096,
+        backups: [sampleManifest],
+      }));
+      return;
+    }
+    if (req.method === 'GET' && url === '/v1/system/backups/20261219T223000Z-pre-upgrade') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, backup: sampleManifest }));
+      return;
+    }
+    if (req.method === 'GET' && url === '/v1/system/backups/missing') {
+      res.writeHead(404, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, code: 'not_found', error: 'Backup not found: missing' }));
+      return;
+    }
+    if (req.method === 'POST' && url === '/v1/system/backups') {
+      lastCreateBody = body;
+      res.writeHead(201, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, backup: sampleManifest }));
+      return;
+    }
+    if (req.method === 'POST' && url === '/v1/system/backups/20261219T223000Z-pre-upgrade/verify') {
+      lastVerifyBody = body;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        ok: true,
+        valid: true,
+        verification: {
+          backup_id: '20261219T223000Z-pre-upgrade',
+          backup_dir: '/tmp/jaeger-state/backups/20261219T223000Z-pre-upgrade',
+          ok: true,
+          checked_count: 1,
+          errors: [],
+          entries: [sampleEntry],
+        },
+      }));
+      return;
+    }
+    if (req.method === 'POST' && url === '/v1/system/backups/20261219T223000Z-pre-upgrade/restore') {
+      lastRestoreBody = body;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        ok: true,
+        restore: {
+          backup_id: '20261219T223000Z-pre-upgrade',
+          target_dir: '/tmp/jaeger-state',
+          restored_paths: ['memory.db'],
+          safety_backup_id: '20261219T223500Z-pre-restore',
+          verified: true,
+        },
+      }));
+      return;
+    }
+    if (req.method === 'POST' && url === '/v1/system/backups/prune') {
+      lastPruneBody = body;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        ok: true,
+        prune: {
+          kept_ids: ['20261219T223000Z-pre-upgrade'],
+          removed_ids: ['20261218T000000Z-old'],
+          freed_bytes: 8192,
+        },
+      }));
+      return;
+    }
+    res.writeHead(404, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ ok: false, error: 'unexpected route: ' + req.method + ' ' + url }));
+  });
+
+  try {
+    const gw = createGateway({ url: fake.origin });
+
+    const listed = await gw.listBackups!({ limit: 25 });
+    assert.equal(lastListQuery, '/v1/system/backups?limit=25');
+    assert.equal(listed.total, 1);
+    assert.equal(listed.total_bytes, 4096);
+    assert.equal(listed.discovered_databases.length, 1);
+    assert.equal(listed.discovered_databases[0]?.rel_path, 'memory.db');
+    assert.equal(listed.backups[0]?.backup_id, '20261219T223000Z-pre-upgrade');
+
+    const detail = await gw.getBackup!('20261219T223000Z-pre-upgrade');
+    assert.equal(detail.backup.databases[0]?.journal_mode, 'wal');
+
+    await assert.rejects(() => gw.getBackup!('missing'), /Backup not found/i);
+
+    const created = await gw.createBackup!({
+      label: 'pre-upgrade',
+      verify: true,
+      include_paths: ['memory.db'],
+    });
+    assert.deepEqual(lastCreateBody, {
+      label: 'pre-upgrade',
+      verify: true,
+      include_paths: ['memory.db'],
+    });
+    assert.equal(created.backup.verified, true);
+
+    const verified = await gw.verifyBackup!('20261219T223000Z-pre-upgrade', false);
+    assert.deepEqual(lastVerifyBody, { full: false });
+    assert.equal(verified.valid, true);
+    assert.equal(verified.verification.checked_count, 1);
+
+    const restored = await gw.restoreBackup!('20261219T223000Z-pre-upgrade', {
+      confirm: true,
+      create_safety_backup: true,
+      verify_first: true,
+    });
+    assert.deepEqual(lastRestoreBody, {
+      confirm: true,
+      create_safety_backup: true,
+      verify_first: true,
+    });
+    assert.deepEqual(restored.restore.restored_paths, ['memory.db']);
+    assert.equal(restored.restore.safety_backup_id, '20261219T223500Z-pre-restore');
+
+    const pruned = await gw.pruneBackups!({
+      keep_last: 5,
+      keep_labels: ['pre-upgrade', 'pre-restore'],
+    });
+    assert.deepEqual(lastPruneBody, {
+      keep_last: 5,
+      keep_labels: ['pre-upgrade', 'pre-restore'],
+    });
+    assert.deepEqual(pruned.prune.removed_ids, ['20261218T000000Z-old']);
+    assert.equal(pruned.prune.freed_bytes, 8192);
+  } finally {
+    await fake.close();
+  }
+});

@@ -14,7 +14,7 @@
 //  - `GET  /health`                    -> `{ok, status, version, model, ...runtime_info}` (`routes_system_admin.py:58-81`)
 
 import { supportsPreferences, validPreferences, validBackup, validUsageAnalyticsInput, validUsageInsights, validPluginActionInput, validPluginSettingsResult } from './settings.ts';
-import type { BrowserActionInput, WorktreeCounts, WorktreeDetailQuery, WorktreeDetailResult, WorktreeGcInput, WorktreeGcResult, WorktreeLease, WorktreeListQuery, WorktreeListResult, WorktreeMergeInput, WorktreeMergeResponse, WorktreeMergeResult, WorktreeReleaseInput, WorktreeReleaseOutcome, WorktreeReleaseResponse, WorktreeRestoreResult, WorktreeSnapshotResult, SubagentAutoResumeDispatchError, SubagentAutoResumeResult, SubagentCheckpointInput, SubagentContinuationEntry, SubagentContinueInput, SubagentContinueResult, SubagentResumeAssignment, SubagentResumeCounts, SubagentResumeDetailQuery, SubagentResumeDetailResult, SubagentResumeEvent, SubagentResumeItem, SubagentResumeListQuery, SubagentResumeListResult, SubagentResumeSpec, SubagentResumeSpecInput, SubagentResumeSpecResult, SubagentResumeStopInput, SubagentResumeStopResult, SubagentValidateInput, SubagentValidateResult, DeliveryLedgerListResult, DeliveryLedgerQuery, DeliveryLedgerRecoverResult, DeliveryLedgerStats, DeliveryObligationRecord, GatewayReliabilityStatus, IdleRestartActiveMap, IdleRestartStatus, RestartCancelResult, RestartDrainInput, RestartDrainResult, RuntimeLockOwner, BrowserActionName, BrowserActionResult, BrowserGrantInput, BrowserGrantRecord, BrowserRevokeResult, BrowserSessionStatus, BrowserSnapshotHeading, BrowserStatusResult, BrowserStopResult, BrowserWorkerStatus, PermissionTier, GateDecisionKind, ObjectiveRollupStatus, ObjectiveStepRecord, ObjectiveGateDecision, ObjectiveDryRunReport, ObjectivePlanRecord, ObjectivePlanInput, ObjectivePlanResult, ObjectiveRollupCounts, ObjectiveRollupJob, ObjectiveRollup, ObjectiveAdvanceResult, VaultAuditEvent, VaultEntriesResult, VaultEntryCreateInput, VaultEntryKind, VaultEntryPatchInput, VaultEntryRecord, VaultRequestCreateInput, VaultRequestFulfillInput, VaultRequestFulfillResult, VaultRequestRecord, VaultRequestsResult, VaultRequestStatus, VaultSummary, PeerLinkRecord, PeerLinkSummary, PeerLinkListResult, PeerLinkCreateInput, PeerLinkCreateResult, PeerLinkPatchInput, PeerLinkPingResult, PeerExchangeRecord, PeerMessageInput, PeerMessageResult, BotDmMessage, BotDmSendInput, BotDmSendResult, BotDmThreadResult, BotExchangeRecord, BotExchangeSendInput, BotExchangeSendResult, BotPairExchangesResult, BotPendingQuestion, BotProfileRecord, BotUpsertInput, OpenAIResponseRecord, OpenAIResponseCreateInput, GatewayRunRecord, GatewayRunSubmitInput, GatewayRunCancelResult, WebPushVapidKey, WebPushSubscription, WebPushSubscriptionCreateInput, WebPushSubscriptionPatchInput, WebPushDelivery, WebPushSendInput, WebPushSendResult, InboundWakeRecord, InboundWakeCreateInput, InboundWakeCreateResult, WebPushStatusSnapshot, CatalogPluginEntry, InstalledPlugin, InstalledPluginsResult, PluginHookTestResult, PluginSettingField, PluginSettingFieldType, MonitoringInsights, ApprovalHistoryResult, AutoReviewConfig, AutoReviewDecisionRecord, AutoReviewTestInput, AutoReviewTestResult, ExecutionModeOption, ExecutionModeState, ExecutionModeUpdateInput, ResolvedApprovalRecord, UnattendedApprovalPolicy, ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardAttachment, TaskBoardAttachmentCreateInput, TaskBoardComment, TaskBoardCommentCreateInput, TaskBoardCommentKind, TaskBoardEvent, TaskBoardMoveAction, TaskBoardNotification, TaskBoardNotificationsResult, TaskBoardReview, TaskBoardReviewChecklistItem, TaskBoardReviewDecisionInput, TaskBoardReviewDecisionResult, TaskBoardReviewRequestInput, TaskBoardReviewRequestResult, TaskBoardReviewsResult, TaskBoardReviewStatus, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineControlsPatch, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventSource, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
+import type { SystemBackupCreateInput, SystemBackupDbEntry, SystemBackupDetailResult, SystemBackupDiscoveredDb, SystemBackupListQuery, SystemBackupListResult, SystemBackupManifest, SystemBackupPruneInput, SystemBackupPruneReport, SystemBackupPruneResult, SystemBackupRestoreInput, SystemBackupRestoreReport, SystemBackupRestoreResult, SystemBackupVerifyReport, SystemBackupVerifyResult, BrowserActionInput, WorktreeCounts, WorktreeDetailQuery, WorktreeDetailResult, WorktreeGcInput, WorktreeGcResult, WorktreeLease, WorktreeListQuery, WorktreeListResult, WorktreeMergeInput, WorktreeMergeResponse, WorktreeMergeResult, WorktreeReleaseInput, WorktreeReleaseOutcome, WorktreeReleaseResponse, WorktreeRestoreResult, WorktreeSnapshotResult, SubagentAutoResumeDispatchError, SubagentAutoResumeResult, SubagentCheckpointInput, SubagentContinuationEntry, SubagentContinueInput, SubagentContinueResult, SubagentResumeAssignment, SubagentResumeCounts, SubagentResumeDetailQuery, SubagentResumeDetailResult, SubagentResumeEvent, SubagentResumeItem, SubagentResumeListQuery, SubagentResumeListResult, SubagentResumeSpec, SubagentResumeSpecInput, SubagentResumeSpecResult, SubagentResumeStopInput, SubagentResumeStopResult, SubagentValidateInput, SubagentValidateResult, DeliveryLedgerListResult, DeliveryLedgerQuery, DeliveryLedgerRecoverResult, DeliveryLedgerStats, DeliveryObligationRecord, GatewayReliabilityStatus, IdleRestartActiveMap, IdleRestartStatus, RestartCancelResult, RestartDrainInput, RestartDrainResult, RuntimeLockOwner, BrowserActionName, BrowserActionResult, BrowserGrantInput, BrowserGrantRecord, BrowserRevokeResult, BrowserSessionStatus, BrowserSnapshotHeading, BrowserStatusResult, BrowserStopResult, BrowserWorkerStatus, PermissionTier, GateDecisionKind, ObjectiveRollupStatus, ObjectiveStepRecord, ObjectiveGateDecision, ObjectiveDryRunReport, ObjectivePlanRecord, ObjectivePlanInput, ObjectivePlanResult, ObjectiveRollupCounts, ObjectiveRollupJob, ObjectiveRollup, ObjectiveAdvanceResult, VaultAuditEvent, VaultEntriesResult, VaultEntryCreateInput, VaultEntryKind, VaultEntryPatchInput, VaultEntryRecord, VaultRequestCreateInput, VaultRequestFulfillInput, VaultRequestFulfillResult, VaultRequestRecord, VaultRequestsResult, VaultRequestStatus, VaultSummary, PeerLinkRecord, PeerLinkSummary, PeerLinkListResult, PeerLinkCreateInput, PeerLinkCreateResult, PeerLinkPatchInput, PeerLinkPingResult, PeerExchangeRecord, PeerMessageInput, PeerMessageResult, BotDmMessage, BotDmSendInput, BotDmSendResult, BotDmThreadResult, BotExchangeRecord, BotExchangeSendInput, BotExchangeSendResult, BotPairExchangesResult, BotPendingQuestion, BotProfileRecord, BotUpsertInput, OpenAIResponseRecord, OpenAIResponseCreateInput, GatewayRunRecord, GatewayRunSubmitInput, GatewayRunCancelResult, WebPushVapidKey, WebPushSubscription, WebPushSubscriptionCreateInput, WebPushSubscriptionPatchInput, WebPushDelivery, WebPushSendInput, WebPushSendResult, InboundWakeRecord, InboundWakeCreateInput, InboundWakeCreateResult, WebPushStatusSnapshot, CatalogPluginEntry, InstalledPlugin, InstalledPluginsResult, PluginHookTestResult, PluginSettingField, PluginSettingFieldType, MonitoringInsights, ApprovalHistoryResult, AutoReviewConfig, AutoReviewDecisionRecord, AutoReviewTestInput, AutoReviewTestResult, ExecutionModeOption, ExecutionModeState, ExecutionModeUpdateInput, ResolvedApprovalRecord, UnattendedApprovalPolicy, ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardAttachment, TaskBoardAttachmentCreateInput, TaskBoardComment, TaskBoardCommentCreateInput, TaskBoardCommentKind, TaskBoardEvent, TaskBoardMoveAction, TaskBoardNotification, TaskBoardNotificationsResult, TaskBoardReview, TaskBoardReviewChecklistItem, TaskBoardReviewDecisionInput, TaskBoardReviewDecisionResult, TaskBoardReviewRequestInput, TaskBoardReviewRequestResult, TaskBoardReviewsResult, TaskBoardReviewStatus, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineControlsPatch, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventSource, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
 
 export interface RestClientOptions {
   /** Origin of the gateway, e.g. `http://127.0.0.1:33418`. */
@@ -3218,6 +3218,114 @@ export class RestClient {
     };
   }
 
+  /** P1-4 / M7: list discovered SQLite databases and atomic backup snapshots. */
+  async listBackups(query?: SystemBackupListQuery): Promise<SystemBackupListResult> {
+    const params = new URLSearchParams();
+    if (typeof query?.limit === 'number' && Number.isFinite(query.limit) && query.limit > 0) {
+      params.set('limit', String(Math.max(1, Math.min(200, Math.floor(query.limit)))));
+    }
+    const qs = params.toString();
+    const data = await this.call<Json>('GET', '/v1/system/backups' + (qs ? '?' + qs : ''));
+    const discovered = (Array.isArray(data.discovered_databases) ? data.discovered_databases : [])
+      .map(toSystemBackupDiscoveredDb)
+      .filter((item): item is SystemBackupDiscoveredDb => item !== null);
+    const backups = (Array.isArray(data.backups) ? data.backups : [])
+      .map(toSystemBackupManifest)
+      .filter((item): item is SystemBackupManifest => item !== null);
+    return {
+      state_dir: text(data.state_dir),
+      backup_root: text(data.backup_root),
+      discovered_databases: discovered,
+      total: num(data.total) ?? backups.length,
+      total_bytes: num(data.total_bytes) ?? backups.reduce((sum, item) => sum + item.total_bytes, 0),
+      backups,
+    };
+  }
+
+  /** P1-4 / M7: inspect a single SQLite backup manifest. */
+  async getBackup(backupId: string): Promise<SystemBackupDetailResult> {
+    const id = encodeURIComponent(backupId.trim());
+    const data = await this.call<Json>('GET', '/v1/system/backups/' + id);
+    const backup = toSystemBackupManifest(data.backup);
+    if (!backup) {
+      throw new GatewayHttpError('Malformed SQLite backup manifest response.', 500);
+    }
+    return { backup };
+  }
+
+  /** P1-4 / M7: create an online WAL-safe atomic SQLite backup snapshot. */
+  async createBackup(input?: SystemBackupCreateInput): Promise<SystemBackupDetailResult> {
+    const payload: Json = {};
+    if (typeof input?.label === 'string' && input.label.trim()) {
+      payload.label = input.label.trim();
+    }
+    if (typeof input?.verify === 'boolean') {
+      payload.verify = input.verify;
+    }
+    if (Array.isArray(input?.include_paths)) {
+      payload.include_paths = input.include_paths.map((p) => String(p)).filter(Boolean);
+    }
+    const data = await this.call<Json>('POST', '/v1/system/backups', payload);
+    const backup = toSystemBackupManifest(data.backup);
+    if (!backup) {
+      throw new GatewayHttpError('Malformed created SQLite backup manifest response.', 500);
+    }
+    return { backup };
+  }
+
+  /** P1-4 / M7: verify SHA-256 digests and SQLite integrity_check for a backup. */
+  async verifyBackup(backupId: string, full = true): Promise<SystemBackupVerifyResult> {
+    const id = encodeURIComponent(backupId.trim());
+    const data = await this.call<Json>('POST', '/v1/system/backups/' + id + '/verify', {
+      full: Boolean(full),
+    });
+    const verification = toSystemBackupVerifyReport(data.verification);
+    if (!verification) {
+      throw new GatewayHttpError('Malformed SQLite backup verification response.', 500);
+    }
+    return {
+      valid: typeof data.valid === 'boolean' ? data.valid : verification.ok,
+      verification,
+    };
+  }
+
+  /** P1-4 / M7: restore a verified SQLite backup into state_dir with explicit confirmation. */
+  async restoreBackup(backupId: string, input: SystemBackupRestoreInput): Promise<SystemBackupRestoreResult> {
+    const id = encodeURIComponent(backupId.trim());
+    const payload: Json = {
+      confirm: Boolean(input.confirm),
+    };
+    if (typeof input.create_safety_backup === 'boolean') {
+      payload.create_safety_backup = input.create_safety_backup;
+    }
+    if (typeof input.verify_first === 'boolean') {
+      payload.verify_first = input.verify_first;
+    }
+    const data = await this.call<Json>('POST', '/v1/system/backups/' + id + '/restore', payload);
+    const restore = toSystemBackupRestoreReport(data.restore);
+    if (!restore) {
+      throw new GatewayHttpError('Malformed SQLite backup restore response.', 500);
+    }
+    return { restore };
+  }
+
+  /** P1-4 / M7: prune older SQLite backup snapshots. */
+  async pruneBackups(input?: SystemBackupPruneInput): Promise<SystemBackupPruneResult> {
+    const payload: Json = {};
+    if (typeof input?.keep_last === 'number' && Number.isFinite(input.keep_last) && input.keep_last >= 0) {
+      payload.keep_last = Math.floor(input.keep_last);
+    }
+    if (Array.isArray(input?.keep_labels)) {
+      payload.keep_labels = input.keep_labels.map((lbl) => String(lbl).trim()).filter(Boolean);
+    }
+    const data = await this.call<Json>('POST', '/v1/system/backups/prune', payload);
+    const prune = toSystemBackupPruneReport(data.prune);
+    if (!prune) {
+      throw new GatewayHttpError('Malformed SQLite backup prune response.', 500);
+    }
+    return { prune };
+  }
+
 }
 
 export function toEstopStatus(value: unknown): EstopStatus {
@@ -4840,4 +4948,93 @@ function toSubagentResumeEvent(raw: unknown): SubagentResumeEvent | null {
   const id = num(r.id);
   if (id !== null) ev.id = id;
   return ev;
+}
+
+function toSystemBackupDiscoveredDb(raw: unknown): SystemBackupDiscoveredDb | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Json;
+  const relPath = text(r.rel_path);
+  if (!relPath) return null;
+  return {
+    rel_path: relPath,
+    size_bytes: num(r.size_bytes) ?? 0,
+  };
+}
+
+function toSystemBackupDbEntry(raw: unknown): SystemBackupDbEntry | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Json;
+  const relPath = text(r.rel_path);
+  if (!relPath) return null;
+  return {
+    rel_path: relPath,
+    size_bytes: num(r.size_bytes) ?? 0,
+    sha256: text(r.sha256),
+    integrity_ok: Boolean(r.integrity_ok),
+    integrity_detail: text(r.integrity_detail),
+    journal_mode: text(r.journal_mode),
+    table_count: num(r.table_count) ?? 0,
+  };
+}
+
+function toSystemBackupManifest(raw: unknown): SystemBackupManifest | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Json;
+  const backupId = text(r.backup_id);
+  if (!backupId) return null;
+  const databases = (Array.isArray(r.databases) ? r.databases : [])
+    .map(toSystemBackupDbEntry)
+    .filter((entry): entry is SystemBackupDbEntry => entry !== null);
+  return {
+    schema_version: num(r.schema_version) ?? 1,
+    backup_id: backupId,
+    created_at: text(r.created_at),
+    label: text(r.label),
+    source_dir: text(r.source_dir),
+    total_bytes: num(r.total_bytes) ?? databases.reduce((sum, entry) => sum + entry.size_bytes, 0),
+    verified: Boolean(r.verified),
+    databases,
+  };
+}
+
+function toSystemBackupVerifyReport(raw: unknown): SystemBackupVerifyReport | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Json;
+  const backupId = text(r.backup_id);
+  if (!backupId) return null;
+  const entries = (Array.isArray(r.entries) ? r.entries : [])
+    .map(toSystemBackupDbEntry)
+    .filter((entry): entry is SystemBackupDbEntry => entry !== null);
+  return {
+    backup_id: backupId,
+    backup_dir: text(r.backup_dir),
+    ok: Boolean(r.ok),
+    checked_count: num(r.checked_count) ?? entries.length,
+    errors: Array.isArray(r.errors) ? r.errors.map((e) => String(e)).filter(Boolean) : [],
+    entries,
+  };
+}
+
+function toSystemBackupRestoreReport(raw: unknown): SystemBackupRestoreReport | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Json;
+  const backupId = text(r.backup_id);
+  if (!backupId) return null;
+  return {
+    backup_id: backupId,
+    target_dir: text(r.target_dir),
+    restored_paths: Array.isArray(r.restored_paths) ? r.restored_paths.map((p) => String(p)).filter(Boolean) : [],
+    safety_backup_id: typeof r.safety_backup_id === 'string' && r.safety_backup_id ? r.safety_backup_id : null,
+    verified: Boolean(r.verified),
+  };
+}
+
+function toSystemBackupPruneReport(raw: unknown): SystemBackupPruneReport | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Json;
+  return {
+    kept_ids: Array.isArray(r.kept_ids) ? r.kept_ids.map((id) => String(id)).filter(Boolean) : [],
+    removed_ids: Array.isArray(r.removed_ids) ? r.removed_ids.map((id) => String(id)).filter(Boolean) : [],
+    freed_bytes: num(r.freed_bytes) ?? 0,
+  };
 }

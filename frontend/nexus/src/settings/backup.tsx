@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import type { TabProps } from './shared'
+import { SqliteBackupsSection } from './sqlite-backups'
 
 type Preferences = Record<string, Record<string, unknown>>
 const allowed: Record<string, Record<string, unknown[]>> = {
@@ -85,7 +86,8 @@ export default function Page({ gateway, open }: TabProps) {
     }
   }
 
-  return <section>
+  return <>
+    <section>
     <h2>Preferences</h2>
     <div className="ns-card">
       <div className="ns-line">
@@ -109,4 +111,6 @@ export default function Page({ gateway, open }: TabProps) {
     </div>
     <p role="status">{unavailable ? 'Backup and restore are unavailable without a settings connection.' : notice}</p>
   </section>
+    <SqliteBackupsSection gateway={gateway} />
+  </>
 }
