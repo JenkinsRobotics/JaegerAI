@@ -7,6 +7,15 @@ import time
 from typing import Any, Mapping
 
 from jaeger_orchestration import BoardError
+from jaeger_orchestration.objective_planner import (
+    PermissionTierGate,
+    apply_objective_gate,
+    build_objective_rollup,
+    enqueue_objective,
+    halt_objective_on_estop,
+    list_objective_rollups,
+    plan_objective,
+)
 
 from ..store import AGENT_SESSION_ID
 from .assignment_coordinator import run_assignment_worker
@@ -312,6 +321,80 @@ def autonomy_subagents_http(rt: Any, action: str, body: Mapping[str, Any] | None
             return {"ok": False, "code": exc.code, "error": str(exc), "status": exc.status}
         rt.global_bus.publish("work_plan.updated", {"plan_id": plan["id"], "state": plan["state"]})
         return {"ok": True, "plan": plan}
+    if action == "objective_plan":
+        try:
+            cleared = payload.get("cleared_tiers")
+            gate = PermissionTierGate(cleared) if cleared is not None else PermissionTierGate()
+            plan = plan_objective(
+                str(payload.get("objective") or ""),
+                steps=payload.get("steps"),
+                title=str(payload.get("title") or ""),
+                objective_id=str(payload.get("objective_id") or ""),
+                gate=gate,
+            )
+            mode = str(payload.get("mode") or "agent").strip().lower()
+            estop_active = bool(payload.get("estop_active"))
+            result = enqueue_objective(
+                rt.task_board,
+                plan,
+                mode=mode,
+                gate=gate,
+                estop_active=estop_active,
+                created_by=str(payload.get("created_by") or "owner"),
+            )
+            if result.get("enqueued"):
+                rt.board_dispatcher.poke()
+                rt.global_bus.publish(
+                    "autonomy.objective_updated",
+                    {
+                        "objective_id": plan.objective_id,
+                        "status": (result.get("rollup") or {}).get("status", "running"),
+                        "summary": (result.get("rollup") or {}).get("summary", ""),
+                    },
+                )
+            return result
+        except BoardError as exc:
+            return {"ok": False, "code": exc.code, "error": str(exc), "status": exc.status}
+    if action == "objective_list":
+        limit = int(payload.get("limit") or 50)
+        return {"ok": True, "objectives": list_objective_rollups(rt.task_board, limit=limit)}
+    if action == "objective_rollup":
+        objective_id = str(payload.get("objective_id") or "").strip()
+        rollup = build_objective_rollup(rt.task_board, objective_id)
+        if rollup["counts"]["total"] == 0:
+            return {"ok": False, "code": "objective_not_found", "error": f"No objective found: {objective_id}", "status": 404}
+        return {"ok": True, "rollup": rollup}
+    if action == "objective_gate_advance":
+        objective_id = str(payload.get("objective_id") or "").strip()
+        if not objective_id:
+            return {"ok": False, "code": "objective_bad_input", "error": "Provide objective_id.", "status": 400}
+        try:
+            cleared = payload.get("cleared_tiers")
+            gate = PermissionTierGate(cleared) if cleared is not None else PermissionTierGate()
+            mutated = apply_objective_gate(rt.task_board, objective_id, gate=gate)
+            rollup = build_objective_rollup(rt.task_board, objective_id)
+            if rollup["counts"]["total"] == 0:
+                return {"ok": False, "code": "objective_not_found", "error": f"No objective found: {objective_id}", "status": 404}
+            if mutated:
+                rt.board_dispatcher.poke()
+                rt.global_bus.publish(
+                    "autonomy.objective_updated",
+                    {"objective_id": objective_id, "status": rollup["status"], "summary": rollup["summary"]},
+                )
+            return {"ok": True, "mutated_count": len(mutated), "rollup": rollup}
+        except BoardError as exc:
+            return {"ok": False, "code": exc.code, "error": str(exc), "status": exc.status}
+    if action == "objective_halt_estop":
+        objective_id = str(payload.get("objective_id") or "").strip()
+        reason = str(payload.get("reason") or "Emergency stop engaged").strip()
+        res = halt_objective_on_estop(rt.task_board, objective_id, reason=reason)
+        if res["rollup"]["counts"]["total"] == 0:
+            return {"ok": False, "code": "objective_not_found", "error": f"No objective found: {objective_id}", "status": 404}
+        rt.global_bus.publish(
+            "autonomy.objective_updated",
+            {"objective_id": objective_id, "status": res["rollup"]["status"], "summary": res["rollup"]["summary"]},
+        )
+        return res
     if action == "board_add":
         raw_items = payload.get("items")
         if not isinstance(raw_items, list):

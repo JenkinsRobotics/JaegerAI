@@ -1858,6 +1858,7 @@ Idempotent. Re-runs venv setup only for changed dependencies; leaves
   longer applicable.
 
 ### Added
+- **Slice 4 (Objective planner, permission-tier auto-execution gate & single status roll-up — Gateway backend):** Added `objective_planner.py` (`PermissionTier`, `PermissionTierGate` keeping hardware/actuation simulation-only via `DryRunSimulator`, `plan_objective` DAG splitter with cycle checking, `enqueue_objective` respecting Plan/Agent/Chat modes and E-Stop, `apply_objective_gate`, `halt_objective_on_estop`, `build_objective_rollup`, `list_objective_rollups`) and owner-protected `/v1/autonomy/objectives/plan`, `/v1/autonomy/objectives`, `/v1/autonomy/objectives/{id}/rollup`, and `/v1/autonomy/objectives/{id}/advance` routes wired into `autonomy_http_service.py` and `routes_autonomy_board.py`.
 
 - **`install.sh`** at repo root — local installer, sets up venv,
   installs dependencies, scaffolds `agents/`. Idempotent; safe to
