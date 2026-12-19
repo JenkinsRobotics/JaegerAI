@@ -43,6 +43,8 @@ from .routes_sessions import register_session_routes
 from .routes_openai_api import register_openai_api_routes
 from .routes_web_push import WEB_PUSH_KEY, register_web_push_routes
 from .web_push import WebPushService
+from .routes_peers import PEER_LINKS_KEY, register_peer_routes
+from .peer_links import PeerLinkService
 from .routes_settings import register_settings_routes
 from .routes_navigation import register_navigation_routes
 from .routes_market_sidebar import register_market_sidebar_routes
@@ -116,6 +118,7 @@ def create_gateway_app(
     extension_registry: ExtensionRegistry | None = None,
     plugin_runtime: PluginRuntime | None = None,
     web_push_service: WebPushService | None = None,
+    peer_link_service: PeerLinkService | None = None,
     reminder_store: Any = None,
     avatar_packs_provider: Callable[[], dict[str, Any]] | None = None,
     characters_getter: Callable[[], dict[str, Any]] | None = None,
@@ -272,6 +275,8 @@ def create_gateway_app(
                 return web.json_response({"ok": False, "error": "invalid Host header (DNS rebinding blocked)"}, status=403)
         if request.path == "/health" or not request.path.startswith("/v1/"):
             return await handler(request)
+        if request.path == "/v1/peers/inbound" and request.method == "POST":
+            return await handler(request)
         if request.path in ("/v1/ws", CANONICAL_WS_PATH, TERMINAL_PATH) and "websocket" in (request.headers.get("Upgrade") or "").lower():
             ws_headers = dict(request.headers)
             q_tok = (request.query.get("token") or "").strip()
@@ -341,6 +346,9 @@ def create_gateway_app(
     web_push = web_push_service or WebPushService(store.db_path.parent / "web_push.db")
     app[WEB_PUSH_KEY] = web_push
     register_web_push_routes(app, web_push=web_push, store=store, coordinator=coordinator, global_bus=global_bus)
+    peer_links = peer_link_service or PeerLinkService(store.db_path.parent / "peer_links.db")
+    app[PEER_LINKS_KEY] = peer_links
+    register_peer_routes(app, peer_links=peer_links, store=store, coordinator=coordinator, global_bus=global_bus, governor=governor)
     register_runs_ws_routes(
         app, store=store, coordinator=coordinator, hub=hub, global_bus=global_bus, evidence_store=evidence_store,
         browser_grant=browser_grant, browser_stop=browser_stop,
