@@ -7,7 +7,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from aiohttp import web
-from jaeger_mcp import list_mcp_presets
+from jaeger_mcp import list_mcp_presets, search_mcp_presets
 
 from .routes_helpers import has_owner_access
 
@@ -23,6 +23,7 @@ def register_mcp_and_bot_routes(
     bot_dm_sender: Callable[[str, Mapping[str, Any]], dict[str, Any]] | None = None,
     mcp_provider: Callable[[], list[dict[str, Any]]] | None = None,
     mcp_upsert: Callable[..., list[dict[str, Any]]] | None = None,
+    mcp_patch: Callable[..., list[dict[str, Any]]] | None = None,
     mcp_delete: Callable[[str], list[dict[str, Any]]] | None = None,
     mcp_reload: Callable[[], list[dict[str, Any]]] | None = None,
     mcp_oauth_start: Callable[[Mapping[str, Any]], dict[str, Any]] | None = None,
@@ -110,9 +111,58 @@ def register_mcp_and_bot_routes(
         items = (await asyncio.to_thread(mcp_provider)) if mcp_provider is not None else []
         return web.json_response({"ok": True, "servers": items, "count": len(items), "presets": list_mcp_presets()})
 
-    async def get_mcp_presets(_request: web.Request) -> web.Response:
-        presets = list_mcp_presets()
-        return web.json_response({"ok": True, "presets": presets, "count": len(presets)})
+    async def get_mcp_presets(request: web.Request) -> web.Response:
+        q = str(request.query.get("q") or request.query.get("query") or "").strip()
+        category = str(request.query.get("category") or "").strip()
+        presets = search_mcp_presets(q, category=category) if (q or category) else list_mcp_presets()
+        payload: dict[str, Any] = {"ok": True, "presets": presets, "count": len(presets)}
+        if q:
+            payload["query"] = q
+        if category:
+            payload["category"] = category
+        return web.json_response(payload)
+
+    async def install_mcp_catalog_preset(request: web.Request) -> web.Response:
+        if not can_manage_private_settings(request):
+            return web.json_response({"ok": False, "error": "MCP settings require owner access."}, status=403)
+        if mcp_upsert is None:
+            return web.json_response({"ok": False, "error": "mcp upsert unavailable"}, status=501)
+        try:
+            body = await request.json()
+        except ValueError:
+            return web.json_response({"ok": False, "error": "Invalid JSON body"}, status=400)
+        if not isinstance(body, Mapping):
+            return web.json_response({"ok": False, "error": "JSON object required"}, status=400)
+        preset_id = str(body.get("preset_id") or body.get("preset") or "").strip()
+        if not preset_id:
+            return web.json_response({"ok": False, "error": "preset_id is required"}, status=400)
+        spec = dict(body)
+        spec["preset"] = preset_id
+        try:
+            servers = await asyncio.to_thread(mcp_upsert, spec, connect=bool(body.get("connect", False)))
+            return web.json_response({"ok": True, "servers": servers}, status=201)
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+    async def patch_mcp_server_route(request: web.Request) -> web.Response:
+        if not can_manage_private_settings(request):
+            return web.json_response({"ok": False, "error": "MCP settings require owner access."}, status=403)
+        if mcp_patch is None:
+            return web.json_response({"ok": False, "error": "mcp patch unavailable"}, status=501)
+        try:
+            body = await request.json()
+        except ValueError:
+            return web.json_response({"ok": False, "error": "Invalid JSON body"}, status=400)
+        if not isinstance(body, Mapping):
+            return web.json_response({"ok": False, "error": "JSON object required"}, status=400)
+        name = request.match_info["name"]
+        try:
+            servers = await asyncio.to_thread(mcp_patch, name, body, connect=bool(body.get("connect", False)))
+            return web.json_response({"ok": True, "servers": servers})
+        except KeyError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=404)
+        except Exception as exc:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
     async def upsert_mcp_server(request: web.Request) -> web.Response:
         if not can_manage_private_settings(request):
@@ -200,7 +250,10 @@ def register_mcp_and_bot_routes(
     app.router.add_post("/v1/bots/{bot_id}/chat", send_bot_dm_route)
     app.router.add_get("/v1/mcp/servers", list_mcp_servers)
     app.router.add_get("/v1/mcp/presets", get_mcp_presets)
+    app.router.add_get("/v1/mcp/catalog", get_mcp_presets)
+    app.router.add_post("/v1/mcp/catalog/install", install_mcp_catalog_preset)
     app.router.add_post("/v1/mcp/servers", upsert_mcp_server)
+    app.router.add_patch("/v1/mcp/servers/{name}", patch_mcp_server_route)
     app.router.add_delete("/v1/mcp/servers/{name}", delete_mcp_server)
     app.router.add_post("/v1/mcp/reload", reload_mcp_servers)
     app.router.add_post("/v1/mcp/oauth/start", start_mcp_oauth)

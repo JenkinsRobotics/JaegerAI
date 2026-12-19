@@ -13,13 +13,17 @@ from jaeger_mcp import (
     load_mcp_server_configs,
     remove_mcp_server_config,
     save_mcp_server_config,
+    search_mcp_presets,
 )
 
 from .tool_dispatcher import invalidate_session_tool_registries
 
 
 def upsert_mcp_server(rt: Any, spec: Mapping[str, Any], *, connect: bool = True) -> list[dict[str, Any]]:
-    preset_id = str(spec.get("preset") or "").strip()
+    preset_id = str(spec.get("preset") or spec.get("preset_id") or "").strip()
+    account_label = str(spec.get("account_label") or "").strip()
+    has_instructions = "instructions" in spec
+    instructions = str(spec.get("instructions") or "").strip() if has_instructions else None
     if preset_id:
         cfg = build_preset_config(
             preset_id,
@@ -31,6 +35,8 @@ def upsert_mcp_server(rt: Any, spec: Mapping[str, Any], *, connect: bool = True)
             name=str(spec.get("name") or "").strip() or None,
             transport=str(spec.get("transport") or "").strip() or None,
             timeout_s=float(spec.get("timeout_s") or 30.0),
+            account_label=account_label or None,
+            instructions=instructions,
         )
     else:
         name = str(spec.get("name") or "").strip()
@@ -54,6 +60,8 @@ def upsert_mcp_server(rt: Any, spec: Mapping[str, Any], *, connect: bool = True)
             timeout_s=float(spec.get("timeout_s") or 30.0),
             enabled=bool(spec.get("enabled", True)),
             sandbox_workspace=str(spec.get("sandbox_workspace") or ""),
+            account_label=account_label,
+            instructions=instructions or "",
         )
     if "enabled" in spec:
         if not isinstance(spec["enabled"], bool):
@@ -68,14 +76,57 @@ def upsert_mcp_server(rt: Any, spec: Mapping[str, Any], *, connect: bool = True)
     return res
 
 
+def patch_mcp_server(
+    rt: Any, name: str, spec: Mapping[str, Any], *, connect: bool = False
+) -> list[dict[str, Any]]:
+    """Update per-connector instructions, account_label, or enabled on an existing MCP server."""
+    clean_name = str(name or "").strip()
+    if not clean_name:
+        raise ValueError("MCP server name is required")
+    existing = next(
+        (c for c in load_mcp_server_configs(rt._mcp_config_path, include_disabled=True) if c.name == clean_name),
+        None,
+    )
+    if existing is None:
+        raise KeyError(f"Unknown MCP server: {clean_name!r}")
+    updates: dict[str, Any] = {}
+    if "instructions" in spec:
+        if spec["instructions"] is not None and not isinstance(spec["instructions"], str):
+            raise ValueError("MCP instructions must be a string")
+        updates["instructions"] = str(spec["instructions"] or "").strip()
+    if "account_label" in spec:
+        if spec["account_label"] is not None and not isinstance(spec["account_label"], str):
+            raise ValueError("MCP account_label must be a string")
+        updates["account_label"] = str(spec["account_label"] or "").strip()
+    if "enabled" in spec:
+        if not isinstance(spec["enabled"], bool):
+            raise ValueError("MCP enabled must be a boolean")
+        updates["enabled"] = spec["enabled"]
+    cfg = replace(existing, **updates) if updates else existing
+    configs = save_mcp_server_config(rt._mcp_config_path, cfg)
+    if connect and cfg.enabled:
+        res = rt.mcp.reload(configs, registry=rt.tools)
+    else:
+        res = rt.mcp.configure(configs)
+    invalidate_session_tool_registries(rt)
+    return res
+
+
 def on_mcp_oauth_token_ready(rt: Any, record: Any) -> None:
+    existing = next(
+        (c for c in load_mcp_server_configs(rt._mcp_config_path, include_disabled=True) if c.name == record.server_name),
+        None,
+    )
     cfg = MCPServerConfig(
         name=record.server_name,
         transport="streamable_http",
         url=record.mcp_url,
         headers={"Authorization": f"{record.token_type or 'Bearer'} {record.access_token}"},
-        timeout_s=30.0,
+        timeout_s=existing.timeout_s if existing is not None else 30.0,
         enabled=True,
+        account_label=existing.account_label if existing is not None else "",
+        instructions=existing.instructions if existing is not None else "",
+        preset_id=existing.preset_id if existing is not None else "",
     )
     configs = save_mcp_server_config(rt._mcp_config_path, cfg)
     rt.mcp.reload(configs, registry=rt.tools)
@@ -153,7 +204,18 @@ def mcp_manage_tool(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
     if action == "status":
         return {"ok": True, "servers": rt.mcp.list_servers_health(), "oauth_tokens": rt.mcp_oauth.store.list_public()}
     if action == "presets":
-        return {"ok": True, "presets": list_mcp_presets()}
+        q = str(args.get("q") or args.get("query") or "").strip()
+        cat = str(args.get("category") or "").strip()
+        presets = search_mcp_presets(q, category=cat) if (q or cat) else list_mcp_presets()
+        return {"ok": True, "presets": presets, "count": len(presets)}
+    if action == "patch":
+        name = str(args.get("name") or "").strip()
+        if not name:
+            return {"ok": False, "error": "Server name is required for patch."}
+        connect = bool(args.get("connect", False))
+        return {"ok": True, "servers": patch_mcp_server(rt, name, args, connect=connect)}
+    if action == "instructions":
+        return {"ok": True, "instructions": rt.mcp.connector_instructions()}
     if action == "reload":
         return {"ok": True, "servers": reload_mcp_servers(rt)}
     if action == "delete":

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any, Mapping
 
@@ -21,6 +22,9 @@ class MCPServerPreset:
     requires_token: bool = False
     token_label: str = "Bearer Token (optional)"
     category: str = "ecosystem"
+    instructions: str = ""
+    tags: tuple[str, ...] = ()
+    supports_multi_account: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -35,6 +39,9 @@ class MCPServerPreset:
             "requires_token": self.requires_token,
             "token_label": self.token_label,
             "category": self.category,
+            "instructions": self.instructions,
+            "tags": list(self.tags),
+            "supports_multi_account": self.supports_multi_account,
         }
 
 
@@ -49,6 +56,8 @@ BUILTIN_MCP_PRESETS: tuple[MCPServerPreset, ...] = (
         requires_token=False,
         token_label="Studio Agent Connection Bearer Token",
         category="jenkins_robotics",
+        tags=("cad", "3d", "aether", "parametric", "viewport"),
+        supports_multi_account=True,
     ),
     MCPServerPreset(
         preset_id="jaeger_arena",
@@ -60,6 +69,8 @@ BUILTIN_MCP_PRESETS: tuple[MCPServerPreset, ...] = (
         requires_token=True,
         token_label="Arena Participant Bearer Token",
         category="jenkins_robotics",
+        tags=("arena", "training", "challenges", "xp"),
+        supports_multi_account=True,
     ),
     MCPServerPreset(
         preset_id="rea",
@@ -71,6 +82,7 @@ BUILTIN_MCP_PRESETS: tuple[MCPServerPreset, ...] = (
         default_args=("-y", "rea-agents", "mcp"),
         requires_token=False,
         category="reverse_engineering",
+        tags=("ghidra", "hopper", "jadx", "binary", "decompile", "apk"),
     ),
     MCPServerPreset(
         preset_id="homeclaw",
@@ -83,6 +95,8 @@ BUILTIN_MCP_PRESETS: tuple[MCPServerPreset, ...] = (
         default_url="http://127.0.0.1:9090/mcp",
         requires_token=False,
         category="apple_home",
+        tags=("homekit", "smart-home", "scenes", "accessories", "apple"),
+        supports_multi_account=True,
     ),
     MCPServerPreset(
         preset_id="chrome_devtools",
@@ -94,6 +108,7 @@ BUILTIN_MCP_PRESETS: tuple[MCPServerPreset, ...] = (
         default_args=("-y", "chrome-devtools-mcp@latest"),
         requires_token=False,
         category="qa_browser",
+        tags=("chrome", "browser", "dom", "devtools", "network", "qa"),
     ),
     MCPServerPreset(
         preset_id="playwright",
@@ -105,6 +120,7 @@ BUILTIN_MCP_PRESETS: tuple[MCPServerPreset, ...] = (
         default_args=("-y", "@playwright/mcp@latest", "--headless", "--browser", "chrome", "--isolated"),
         requires_token=False,
         category="qa_browser",
+        tags=("playwright", "browser", "e2e", "automation", "qa"),
     ),
     MCPServerPreset(
         preset_id="ui_ux_suite",
@@ -116,14 +132,56 @@ BUILTIN_MCP_PRESETS: tuple[MCPServerPreset, ...] = (
         default_args=("-y", "ui-ux-suite@latest", "--mcp"),
         requires_token=False,
         category="qa_design",
+        tags=("design", "wcag", "accessibility", "contrast", "css", "linter"),
     ),
 )
 
 _PRESETS_BY_ID: dict[str, MCPServerPreset] = {p.preset_id: p for p in BUILTIN_MCP_PRESETS}
 
 
+_ACCOUNT_SLUG_RE = re.compile(r"[^a-z0-9_-]+")
+
+
+def account_server_name(base_name: str, account_label: str = "") -> str:
+    """Build a deterministic multi-account server name (e.g. aether_studio__work)."""
+    clean_base = str(base_name or "").strip()
+    clean_label = str(account_label or "").strip()
+    if not clean_label:
+        return clean_base
+    slug = _ACCOUNT_SLUG_RE.sub("_", clean_label.lower()).strip("_-")
+    if not slug:
+        return clean_base
+    return f"{clean_base}__{slug}"
+
+
 def list_mcp_presets() -> list[dict[str, Any]]:
     return [p.to_dict() for p in BUILTIN_MCP_PRESETS]
+
+
+def search_mcp_presets(query: str = "", *, category: str = "") -> list[dict[str, Any]]:
+    """Filter built-in MCP catalog presets by free-text tokens and/or category."""
+    clean_cat = str(category or "").strip().lower()
+    tokens = [t for t in re.split(r"\s+", str(query or "").strip().lower()) if t]
+    out: list[dict[str, Any]] = []
+    for preset in BUILTIN_MCP_PRESETS:
+        if clean_cat and preset.category.lower() != clean_cat:
+            continue
+        if tokens:
+            haystack = " ".join(
+                (
+                    preset.preset_id,
+                    preset.name,
+                    preset.title,
+                    preset.description,
+                    preset.category,
+                    preset.instructions,
+                    " ".join(preset.tags),
+                )
+            ).lower()
+            if not all(tok in haystack for tok in tokens):
+                continue
+        out.append(preset.to_dict())
+    return out
 
 
 def build_preset_config(
@@ -137,6 +195,8 @@ def build_preset_config(
     name: str | None = None,
     transport: str | None = None,
     timeout_s: float = 30.0,
+    account_label: str | None = None,
+    instructions: str | None = None,
 ) -> MCPServerConfig:
     """Build a ready-to-save MCPServerConfig from a built-in ecosystem preset."""
     pid = str(preset_id or "").strip().lower()
@@ -149,8 +209,15 @@ def build_preset_config(
     if tok:
         merged_headers["Authorization"] = tok if tok.lower().startswith("bearer ") else f"Bearer {tok}"
 
+    clean_account = str(account_label or "").strip()
+    explicit_name = str(name or "").strip()
+    resolved_name = explicit_name or account_server_name(preset.name, clean_account)
+    resolved_instructions = (
+        preset.instructions if instructions is None else str(instructions).strip()
+    )
+
     return MCPServerConfig(
-        name=str(name or preset.name).strip() or preset.name,
+        name=resolved_name or preset.name,
         transport=str(transport or preset.transport).strip() or preset.transport,
         url=str(url if url is not None else preset.default_url).strip(),
         command=str(command if command is not None else preset.default_command).strip(),
@@ -158,12 +225,17 @@ def build_preset_config(
         headers=merged_headers,
         timeout_s=float(timeout_s or 30.0),
         enabled=True,
+        account_label=clean_account,
+        instructions=resolved_instructions,
+        preset_id=preset.preset_id,
     )
 
 
 __all__ = [
     "BUILTIN_MCP_PRESETS",
     "MCPServerPreset",
+    "account_server_name",
     "build_preset_config",
     "list_mcp_presets",
+    "search_mcp_presets",
 ]

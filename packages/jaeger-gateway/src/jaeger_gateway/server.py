@@ -181,6 +181,7 @@ def create_gateway_app(
     skills_provider: Callable[[], list[dict[str, Any]]] | None = None,
     mcp_provider: Callable[[], list[dict[str, Any]]] | None = None,
     mcp_upsert: Callable[..., list[dict[str, Any]]] | None = None,
+    mcp_patch: Callable[..., list[dict[str, Any]]] | None = None,
     mcp_delete: Callable[[str], list[dict[str, Any]]] | None = None,
     mcp_reload: Callable[[], list[dict[str, Any]]] | None = None,
     mcp_oauth_start: Callable[[Mapping[str, Any]], dict[str, Any]] | None = None,
@@ -377,7 +378,7 @@ def create_gateway_app(
     register_mcp_and_bot_routes(
         app, is_owner_actor=is_owner_actor, bots_status_getter=bots_status_getter,
         bot_upserter=bot_upserter, bot_deleter=bot_deleter, bot_messages_getter=bot_messages_getter,
-        bot_dm_sender=bot_dm_sender, mcp_provider=mcp_provider, mcp_upsert=mcp_upsert, mcp_delete=mcp_delete,
+        bot_dm_sender=bot_dm_sender, mcp_provider=mcp_provider, mcp_upsert=mcp_upsert, mcp_patch=mcp_patch, mcp_delete=mcp_delete,
         mcp_reload=mcp_reload, mcp_oauth_start=mcp_oauth_start, mcp_oauth_status=mcp_oauth_status, mcp_oauth_refresh=mcp_oauth_refresh,
     )
     register_session_ext_routes(

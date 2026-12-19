@@ -32,7 +32,14 @@ from .oauth import (
     register_oauth_client,
 )
 from .policy import ALLOWED_TOOL_POLICY_KEYS, MASK, MCPToolPolicy, SECRET_KEY_RE, agent_tool_name, redact_secrets
-from .presets import BUILTIN_MCP_PRESETS, MCPServerPreset, build_preset_config, list_mcp_presets
+from .presets import (
+    BUILTIN_MCP_PRESETS,
+    MCPServerPreset,
+    account_server_name,
+    build_preset_config,
+    list_mcp_presets,
+    search_mcp_presets,
+)
 from .protocol import MCPPromptSpec, ReconnectPolicy, build_roots_payload
 from .sandbox import build_mcp_seatbelt_profile, wrap_stdio_with_seatbelt
 from .schema_cache import CachedToolEntry, MCPSchemaCache
@@ -63,6 +70,7 @@ __all__ = [
     "ReconnectPolicy",
     "SECRET_KEY_RE",
     "SchemaBudgetReport",
+    "account_server_name",
     "agent_tool_name",
     "build_mcp_seatbelt_profile",
     "build_preset_config",
@@ -79,5 +87,6 @@ __all__ = [
     "register_oauth_client",
     "remove_mcp_server_config",
     "save_mcp_server_config",
+    "search_mcp_presets",
     "wrap_stdio_with_seatbelt",
 ]

@@ -673,12 +673,36 @@ class LiveMCPManager:
         for h in self._health.values():
             row = h.to_dict()
             cfg = self._configs.get(h.name)
-            if cfg is not None and cfg.url:
-                row["url"] = cfg.url
+            if cfg is not None:
+                row["enabled"] = cfg.enabled
+                if cfg.url:
+                    row["url"] = cfg.url
+                if cfg.account_label:
+                    row["account_label"] = cfg.account_label
+                if cfg.instructions:
+                    row["instructions"] = cfg.instructions
+                if cfg.preset_id:
+                    row["preset_id"] = cfg.preset_id
             if h.name in oauth_map:
                 row["oauth"] = oauth_map[h.name]
             out.append(row)
         return out
+
+    def connector_instructions(self) -> list[dict[str, str]]:
+        """Return active per-connector custom instructions for enabled MCP servers."""
+        items: list[dict[str, str]] = []
+        for cfg in self._configs.values():
+            if not cfg.enabled or not cfg.instructions.strip():
+                continue
+            items.append(
+                {
+                    "name": cfg.name,
+                    "account_label": cfg.account_label,
+                    "preset_id": cfg.preset_id,
+                    "instructions": cfg.instructions.strip(),
+                }
+            )
+        return items
 
     def configure(self, configs: Sequence[MCPServerConfig]) -> list[dict[str, Any]]:
         """Save-only changes revoke affected sessions without starting any other servers."""

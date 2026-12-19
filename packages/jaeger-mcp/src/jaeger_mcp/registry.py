@@ -29,6 +29,9 @@ class MCPServerConfig:
     sandbox_workspace: str = ""
     tool_policy: MCPToolPolicy = field(default_factory=MCPToolPolicy)
     trust_annotations: bool = False
+    account_label: str = ""
+    instructions: str = ""
+    preset_id: str = ""
 
     def cache_entry(self) -> dict[str, Any]:
         return {
@@ -69,7 +72,7 @@ class MCPServerHealth:
         }
 
 
-def load_mcp_server_configs(config_path: Path) -> list[MCPServerConfig]:
+def load_mcp_server_configs(config_path: Path, *, include_disabled: bool = False) -> list[MCPServerConfig]:
     """Load MCP server specs from ``mcp_servers.json`` (supports Claude/Cursor/Jaeger schema)."""
     if not config_path.is_file():
         return []
@@ -87,7 +90,10 @@ def load_mcp_server_configs(config_path: Path) -> list[MCPServerConfig]:
         return []
     configs: list[MCPServerConfig] = []
     for name, spec in servers_obj.items():
-        if not isinstance(spec, dict) or spec.get("enabled") is False:
+        if not isinstance(spec, dict):
+            continue
+        enabled = spec.get("enabled") is not False
+        if not enabled and not include_disabled:
             continue
         url = str(spec.get("url") or "").strip()
         cmd = str(spec.get("command") or "").strip()
@@ -108,12 +114,15 @@ def load_mcp_server_configs(config_path: Path) -> list[MCPServerConfig]:
                     str(k): str(v) for k, v in (spec.get("headers") or {}).items()
                 },
                 timeout_s=float(spec.get("timeout_s") or 30.0),
-                enabled=True,
+                enabled=enabled,
                 sandbox_workspace=str(spec.get("sandbox_workspace") or ""),
                 tool_policy=MCPToolPolicy.from_dict(
                     spec.get("tools") if isinstance(spec.get("tools"), dict) else None
                 ),
                 trust_annotations=bool(spec.get("trust_annotations", False)),
+                account_label=str(spec.get("account_label") or "").strip(),
+                instructions=str(spec.get("instructions") or "").strip(),
+                preset_id=str(spec.get("preset_id") or "").strip(),
             )
         )
     return configs
@@ -171,6 +180,12 @@ def save_mcp_server_config(
         }
     if cfg.trust_annotations:
         entry["trust_annotations"] = True
+    if cfg.account_label.strip():
+        entry["account_label"] = cfg.account_label.strip()
+    if cfg.instructions.strip():
+        entry["instructions"] = cfg.instructions.strip()
+    if cfg.preset_id.strip():
+        entry["preset_id"] = cfg.preset_id.strip()
     # The enable switch supplies just a name and boolean. Preserve the saved
     # transport and permissions for that exact server, never for a new target.
     if not cfg.command and not cfg.url and isinstance(servers.get(cfg.name), dict):

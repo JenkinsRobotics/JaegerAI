@@ -63,6 +63,7 @@ from .mcp_registry_service import (
     mcp_oauth_start,
     mcp_oauth_status,
     reload_mcp_servers,
+    patch_mcp_server,
     upsert_mcp_server,
 )
 from .memory_wiki_service import discover_skills
@@ -237,6 +238,7 @@ def build_runtime_app(
         skills_provider=lambda: discover_skills(rt),
         mcp_provider=rt.mcp.list_servers_health,
         mcp_upsert=lambda spec, **kw: upsert_mcp_server(rt, spec, **kw),
+        mcp_patch=lambda name, spec, **kw: patch_mcp_server(rt, name, spec, **kw),
         mcp_delete=lambda name: delete_mcp_server(rt, name),
         mcp_reload=lambda: reload_mcp_servers(rt),
         mcp_oauth_start=lambda body: mcp_oauth_start(rt, body),
