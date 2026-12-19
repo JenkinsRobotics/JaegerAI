@@ -14,7 +14,7 @@
 //  - `GET  /health`                    -> `{ok, status, version, model, ...runtime_info}` (`routes_system_admin.py:58-81`)
 
 import { supportsPreferences, validPreferences, validBackup } from './settings.ts';
-import type { ChannelDraft, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
+import type { ChannelDraft, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
 
 export interface RestClientOptions {
   /** Origin of the gateway, e.g. `http://127.0.0.1:33418`. */
@@ -634,6 +634,72 @@ export class RestClient {
     return msg;
   }
 
+  async listPermissionRules(): Promise<PermissionRule[]> {
+    const data = await this.call<Json>('GET', '/v1/permissions/rules');
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to list permission rules.', 400);
+    }
+    return Array.isArray(data.rules)
+      ? data.rules.map(toPermissionRule).filter((r): r is PermissionRule => r !== null)
+      : [];
+  }
+
+  async createPermissionRule(input: {
+    pattern?: string;
+    toolName?: string;
+    label?: string;
+    effect?: PermissionRuleEffect;
+  }): Promise<PermissionRule> {
+    const body: Json = {};
+    if (typeof input.pattern === 'string' && input.pattern.trim()) body.pattern = input.pattern.trim();
+    if (typeof input.toolName === 'string' && input.toolName.trim()) body.tool_name = input.toolName.trim();
+    if (typeof input.label === 'string') body.label = input.label.trim();
+    if (input.effect === 'allow' || input.effect === 'block') body.effect = input.effect;
+    const data = await this.call<Json>('POST', '/v1/permissions/rules', body);
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to create permission rule.', 400);
+    }
+    const rule = toPermissionRule(data.rule);
+    if (!rule) throw new GatewayHttpError('Invalid permission rule response.', 502);
+    return rule;
+  }
+
+  async updatePermissionRule(
+    ruleId: string,
+    patch: { pattern?: string; label?: string; effect?: PermissionRuleEffect },
+  ): Promise<PermissionRule> {
+    const body: Json = {};
+    if (typeof patch.pattern === 'string') body.pattern = patch.pattern;
+    if (typeof patch.label === 'string') body.label = patch.label;
+    if (patch.effect === 'allow' || patch.effect === 'block') body.effect = patch.effect;
+    const data = await this.call<Json>('PATCH', '/v1/permissions/rules/' + encodeURIComponent(ruleId), body);
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to update permission rule.', 400);
+    }
+    const rule = toPermissionRule(data.rule);
+    if (!rule) throw new GatewayHttpError('Invalid permission rule response.', 502);
+    return rule;
+  }
+
+  async deletePermissionRule(ruleId: string): Promise<void> {
+    const data = await this.call<Json>('DELETE', '/v1/permissions/rules/' + encodeURIComponent(ruleId));
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to delete permission rule.', 400);
+    }
+  }
+
+  async listPermissionRuleSuggestions(minCount = 2): Promise<PermissionRuleSuggestion[]> {
+    const bounded = Math.max(1, Math.min(50, Math.trunc(Number.isFinite(minCount) ? minCount : 2)));
+    const q = new URLSearchParams({ min_count: String(bounded) });
+    const data = await this.call<Json>('GET', '/v1/permissions/rules/suggestions?' + q.toString());
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to mine approval suggestions.', 400);
+    }
+    return Array.isArray(data.suggestions)
+      ? data.suggestions.map(toPermissionRuleSuggestion).filter((s): s is PermissionRuleSuggestion => s !== null)
+      : [];
+  }
+
   async listModels(refresh=false): Promise<ModelInfo[]> {
     const data = await this.call<Json>('GET', refresh?'/v1/models?refresh=1':'/v1/models');
     const entries = Array.isArray(data.models) ? data.models : Array.isArray(data.data) ? data.data : [];
@@ -795,5 +861,45 @@ export function toChannelDraft(raw: unknown): ChannelDraft | null {
     approved: raw.approved === true,
     receipt: isRecord(raw.receipt) ? raw.receipt : {},
     createdAt: num(raw.created_at) ?? 0,
+  };
+}
+
+export function toPermissionRule(raw: unknown): PermissionRule | null {
+  if (!isRecord(raw)) return null;
+  const ruleId = text(raw.rule_id);
+  const pattern = text(raw.pattern);
+  if (!ruleId || !pattern) return null;
+  const rawEffect = text(raw.effect).toLowerCase();
+  const effect: PermissionRuleEffect = rawEffect === 'block' || rawEffect === 'deny' ? 'block' : 'allow';
+  return {
+    ruleId,
+    toolName: text(raw.tool_name) || pattern.split(':', 1)[0] || 'tool',
+    pattern,
+    effect,
+    label: text(raw.label),
+    createdAt: num(raw.created_at) ?? 0,
+    updatedAt: numOrNull(raw.updated_at),
+  };
+}
+
+export function toPermissionRuleSuggestion(raw: unknown): PermissionRuleSuggestion | null {
+  if (!isRecord(raw)) return null;
+  const pattern = text(raw.pattern);
+  if (!pattern) return null;
+  const rawEffect = text(raw.effect).toLowerCase();
+  const effect: PermissionRuleEffect = rawEffect === 'block' || rawEffect === 'deny' ? 'block' : 'allow';
+  const samples = Array.isArray(raw.sample_prompts)
+    ? raw.sample_prompts.filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+    : [];
+  return {
+    toolName: text(raw.tool_name) || pattern.split(':', 1)[0] || 'tool',
+    pattern,
+    label: text(raw.label),
+    effect,
+    approvedCount: typeof raw.approved_count === 'number' && Number.isFinite(raw.approved_count)
+      ? Math.max(0, Math.trunc(raw.approved_count))
+      : 0,
+    lastApprovedAt: num(raw.last_approved_at) ?? 0,
+    samplePrompts: samples,
   };
 }

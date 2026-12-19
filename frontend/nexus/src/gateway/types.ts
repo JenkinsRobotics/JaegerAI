@@ -174,6 +174,16 @@ export interface Gateway {
   approveChannelDraft?(messageId: string, retry?: boolean): Promise<ChannelDraft>;
   /** G15 discard a queued outbound draft without sending (POST /v1/channels/messages/{id}/discard). */
   discardChannelDraft?(messageId: string, reason?: string): Promise<ChannelDraft>;
+  /** H42 list persistent permission rules (GET /v1/permissions/rules). */
+  listPermissionRules?(): Promise<PermissionRule[]>;
+  /** H42 create a persistent allow/block permission rule (POST /v1/permissions/rules). */
+  createPermissionRule?(input: { pattern?: string; toolName?: string; label?: string; effect?: PermissionRuleEffect }): Promise<PermissionRule>;
+  /** H42 edit an existing permission rule's pattern, label, or effect (PATCH /v1/permissions/rules/{id}). */
+  updatePermissionRule?(ruleId: string, patch: { pattern?: string; label?: string; effect?: PermissionRuleEffect }): Promise<PermissionRule>;
+  /** H42 delete a persistent permission rule (DELETE /v1/permissions/rules/{id}). */
+  deletePermissionRule?(ruleId: string): Promise<void>;
+  /** H42 mine repeated past approvals into candidate permission rules (GET /v1/permissions/rules/suggestions). */
+  listPermissionRuleSuggestions?(minCount?: number): Promise<PermissionRuleSuggestion[]>;
 
   connect(): Promise<void>;
   close(): void;
@@ -424,4 +434,29 @@ export type ChannelDraft = {
   approved: boolean;
   receipt: Record<string, unknown>;
   createdAt: number;
+};
+
+/** H42 persistent permission rule effect (allow or block). */
+export type PermissionRuleEffect = 'allow' | 'block';
+
+/** H42 persistent owner permission rule (GET/POST/PATCH /v1/permissions/rules). */
+export type PermissionRule = {
+  ruleId: string;
+  toolName: string;
+  pattern: string;
+  effect: PermissionRuleEffect;
+  label: string;
+  createdAt: number;
+  updatedAt: number | null;
+};
+
+/** H42 candidate rule mined from repeated past approvals (GET /v1/permissions/rules/suggestions). */
+export type PermissionRuleSuggestion = {
+  toolName: string;
+  pattern: string;
+  label: string;
+  effect: PermissionRuleEffect;
+  approvedCount: number;
+  lastApprovedAt: number;
+  samplePrompts: string[];
 };

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createGateway, GatewayHttpError } from './index.ts';
-import { RestClient, toChatSearchHit, toEstopStatus, toChannelDraft,
+import { RestClient, toChatSearchHit, toEstopStatus, toChannelDraft, toPermissionRule, toPermissionRuleSuggestion,
   toRoutineCatchUpStatus, toRoutineHealth, toRoutineIncident, toRoutineRunEntry, toModelInfo, toRoutingInfo, toSessionLineage, toSessionSummary } from './rest.ts';
 
 type Handler = (req: IncomingMessage, res: ServerResponse, body: Record<string, unknown>) => void;
@@ -419,6 +419,128 @@ test('G15 channel outbox drafts: list, update, approve and discard', async () =>
     assert.equal(toChannelDraft({}), null);
     assert.deepEqual(fake.requests.find((c) => c.url.endsWith('/approve'))?.body, { retry: false });
     assert.deepEqual(fake.requests.find((c) => c.url.endsWith('/msg_2/discard'))?.body, { reason: 'no longer needed' });
+  } finally {
+    await fake.close();
+  }
+});
+
+test('H42 permission rules: list, create, update, delete and approval mining suggestions', async () => {
+  const rules = new Map<string, Record<string, unknown>>([
+    ['perm_1', {
+      rule_id: 'perm_1',
+      tool_name: 'shell',
+      pattern: 'shell:git',
+      effect: 'allow',
+      label: 'Allow git commands',
+      created_at: 1700002000,
+    }],
+  ]);
+  const fake = await startFakeHttp((req, res, body) => {
+    if (req.method === 'GET' && req.url === '/v1/permissions/rules') {
+      const list = Array.from(rules.values());
+      return json(res, 200, { ok: true, rules: list, count: list.length });
+    }
+    if (req.method === 'GET' && req.url === '/v1/permissions/rules/suggestions?min_count=2') {
+      return json(res, 200, {
+        ok: true,
+        count: 1,
+        min_count: 2,
+        suggestions: [{
+          tool_name: 'shell',
+          pattern: 'shell:pytest',
+          label: 'Run pytest',
+          effect: 'allow',
+          approved_count: 3,
+          last_approved_at: 1700002100,
+          sample_prompts: ['Approve shell(pytest -q)'],
+        }],
+      });
+    }
+    if (req.method === 'POST' && req.url === '/v1/permissions/rules') {
+      if (body.pattern === 'shell:rm') {
+        return json(res, 400, { ok: false, error: 'Catastrophic actions cannot be allowlisted.' });
+      }
+      const created = {
+        rule_id: 'perm_2',
+        tool_name: typeof body.tool_name === 'string' ? body.tool_name : 'shell',
+        pattern: String(body.pattern || ''),
+        effect: body.effect === 'block' ? 'block' : 'allow',
+        label: typeof body.label === 'string' ? body.label : '',
+        created_at: 1700002200,
+      };
+      rules.set('perm_2', created);
+      return json(res, 200, { ok: true, rule: created });
+    }
+    if (req.method === 'PATCH' && req.url === '/v1/permissions/rules/perm_2') {
+      if (body.pattern === 'shell:git') {
+        return json(res, 409, { ok: false, error: 'duplicate pattern' });
+      }
+      const row = rules.get('perm_2');
+      if (!row) return json(res, 404, { ok: false, error: 'rule not found' });
+      if (typeof body.pattern === 'string') row.pattern = body.pattern;
+      if (typeof body.label === 'string') row.label = body.label;
+      if (typeof body.effect === 'string') row.effect = body.effect;
+      row.updated_at = 1700002300;
+      return json(res, 200, { ok: true, rule: row });
+    }
+    if (req.method === 'DELETE' && req.url === '/v1/permissions/rules/perm_2') {
+      const existed = rules.delete('perm_2');
+      return json(res, existed ? 200 : 404, { ok: existed, rule_id: 'perm_2' });
+    }
+    if (req.method === 'DELETE' && req.url === '/v1/permissions/rules/missing') {
+      return json(res, 404, { ok: false, rule_id: 'missing' });
+    }
+    return json(res, 404, { ok: false, error: 'not found' });
+  });
+  try {
+    const rest = new RestClient({ baseUrl: fake.origin });
+    const initial = await rest.listPermissionRules();
+    assert.equal(initial.length, 1);
+    assert.equal(initial[0].ruleId, 'perm_1');
+    assert.equal(initial[0].pattern, 'shell:git');
+    assert.equal(initial[0].effect, 'allow');
+
+    const suggestions = await rest.listPermissionRuleSuggestions(2);
+    assert.equal(suggestions.length, 1);
+    assert.equal(suggestions[0].pattern, 'shell:pytest');
+    assert.equal(suggestions[0].approvedCount, 3);
+    assert.deepEqual(suggestions[0].samplePrompts, ['Approve shell(pytest -q)']);
+
+    const created = await rest.createPermissionRule({
+      toolName: 'shell',
+      pattern: 'shell:pytest',
+      label: 'Run pytest',
+      effect: 'allow',
+    });
+    assert.equal(created.ruleId, 'perm_2');
+    assert.equal(created.pattern, 'shell:pytest');
+
+    await assert.rejects(
+      rest.createPermissionRule({ pattern: 'shell:rm', effect: 'allow' }),
+      (e: unknown) => e instanceof GatewayHttpError && e.status === 400,
+    );
+
+    const updated = await rest.updatePermissionRule('perm_2', { effect: 'block', label: 'Block pytest' });
+    assert.equal(updated.effect, 'block');
+    assert.equal(updated.label, 'Block pytest');
+    assert.equal(updated.updatedAt, 1700002300);
+
+    await assert.rejects(
+      rest.updatePermissionRule('perm_2', { pattern: 'shell:git' }),
+      (e: unknown) => e instanceof GatewayHttpError && e.status === 409,
+    );
+
+    await rest.deletePermissionRule('perm_2');
+    assert.equal((await rest.listPermissionRules()).length, 1);
+    await assert.rejects(
+      rest.deletePermissionRule('missing'),
+      (e: unknown) => e instanceof GatewayHttpError && e.status === 404,
+    );
+
+    assert.equal(toPermissionRule(null), null);
+    assert.equal(toPermissionRule({}), null);
+    assert.equal(toPermissionRuleSuggestion(null), null);
+    assert.equal(toPermissionRuleSuggestion({}), null);
   } finally {
     await fake.close();
   }

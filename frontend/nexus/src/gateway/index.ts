@@ -323,6 +323,11 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     updateChannelDraft: (messageId, patch) => rest.updateChannelDraft(messageId, patch),
     approveChannelDraft: (messageId, retry) => rest.approveChannelDraft(messageId, retry),
     discardChannelDraft: (messageId, reason) => rest.discardChannelDraft(messageId, reason),
+    listPermissionRules: () => rest.listPermissionRules(),
+    createPermissionRule: (input) => rest.createPermissionRule(input),
+    updatePermissionRule: (ruleId, patch) => rest.updatePermissionRule(ruleId, patch),
+    deletePermissionRule: (ruleId) => rest.deletePermissionRule(ruleId),
+    listPermissionRuleSuggestions: (minCount) => rest.listPermissionRuleSuggestions(minCount),
     pendingApprovals: () => rest.pendingApprovals(),
 
     onEvent(handler: (event: GatewayEvent) => void): () => void {

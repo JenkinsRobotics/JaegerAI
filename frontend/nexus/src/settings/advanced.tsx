@@ -23,6 +23,7 @@ const groups: [string, Row[]][] = [
     ['agent.service_tier', 'Service tier', 'Choose the provider processing tier.'],
   ]],
   ['Tool use', [
+    ['permissions', 'Permission rules', 'Manage allowlist and block rules, and review suggestions mined from past approvals.', 'link'],
     ['tools', 'Tools', 'Review available tools and toolsets.', 'link'],
     ['agent.tool_use_enforcement', 'Tool use enforcement', 'Configure when an agent must use a tool.'],
   ]],
