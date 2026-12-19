@@ -4,3 +4,7 @@ __pycache__/
 .DS_Store
 .tmp-*
 .tmp_*
+
+# 0.0.9-dev exclusions
+node_modules/
+*.bak
