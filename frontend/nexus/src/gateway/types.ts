@@ -47,6 +47,61 @@ export type GatewayEvent =
   | { type: 'error'; message: string; requestId?: string };
 
 export type Routine = { id: string; name: string; enabled: boolean };
+export type RoutineHealthState = 'ok' | 'degraded' | 'failing' | 'stopped';
+export type RoutineHealth = {
+  state: RoutineHealthState;
+  consecutiveFailures: number;
+  lastSuccessAt: number | null;
+  lastFailureAt: number | null;
+  openIncidents: number;
+};
+export type RoutineRunEntry = {
+  jobId: string;
+  runId: string | null;
+  fireSeq: number;
+  status: string;
+  trigger: string;
+  runKind: string;
+  dueAt: number | null;
+  startedAt: number | null;
+  completedAt: number | null;
+  durationS: number | null;
+  summary: string;
+  caughtUp: boolean;
+  missedSlots: number;
+};
+export type RoutineIncident = {
+  incidentId: string;
+  routineKey: string;
+  state: 'open' | 'resolved' | 'closed';
+  failureType: string;
+  error: string;
+  firstSeenAt: number;
+  lastSeenAt: number;
+  occurrences: number;
+  lastJobId: string;
+  resolvedAt: number | null;
+  closedAt: number | null;
+  resolution: string;
+};
+export type RoutineCatchUpItem = {
+  jobId: string;
+  routineKey: string;
+  dueAt: number | null;
+  policy: string;
+  missedSlots: number;
+  notBefore: number | null;
+};
+export type RoutineCatchUpStatus = {
+  overdue: RoutineCatchUpItem[];
+  planned: RoutineCatchUpItem[];
+};
+export type RoutineRunsReport = {
+  routineKey: string;
+  health: RoutineHealth;
+  runs: RoutineRunEntry[];
+  incidents: RoutineIncident[];
+};
 export type ApprovalChoice='manual'|'smart'|'off';
 export type VersionTarget='client'|'backend';
 export type TrayNotice={id:string;title:string;body:string;unread:boolean};
@@ -101,6 +156,16 @@ export interface Gateway {
   listRoutines?(): Promise<Routine[]>;
   enableRoutine?(id: string, enabled: boolean): Promise<void>;
   createRoutine?(name: string, instruction: string, cron: string): Promise<void>;
+  /** H10 routine run history, missed-run gaps, incidents and health (GET /v1/sessions/{main}/jobs/{id}/runs). */
+  getRoutineRuns?(jobId: string, limit?: number): Promise<RoutineRunsReport>;
+  /** H10 routine incidents (GET /v1/sessions/{main}/routine-incidents). */
+  listRoutineIncidents?(state?: 'open' | 'resolved' | 'closed' | 'all', limit?: number): Promise<RoutineIncident[]>;
+  /** H10 acknowledge/close an open routine incident (POST /v1/sessions/{main}/routine-incidents/{id}/close). */
+  closeRoutineIncident?(incidentId: string, note?: string): Promise<RoutineIncident>;
+  /** H10 preview overdue and planned staggered catch-up runs (GET /v1/sessions/{main}/routine-catch-up). */
+  getRoutineCatchUp?(): Promise<RoutineCatchUpStatus>;
+  /** H10 plan staggered catch-up for overdue recurring routines (POST /v1/sessions/{main}/routine-catch-up). */
+  planRoutineCatchUp?(): Promise<{ count: number }>;
   connect(): Promise<void>;
   close(): void;
   openSession(sessionId: string): Promise<HistoryMessage[]>;

@@ -1,7 +1,7 @@
 // Adapted from Hermes Desktop app/routines (Nous Research, MIT; notice in routines.css).
 import {useEffect, useRef, useState} from 'react';
 import {ChevronRight, Pause, Pencil, Play, Plus, RefreshCw, X} from 'lucide-react';
-import type {Routine} from '../gateway/types';
+import type {Routine, RoutineCatchUpStatus, RoutineIncident, RoutineRunsReport} from '../gateway/types';
 import type {PageProps} from './shared';
 import './routines.css';
 
@@ -35,6 +35,8 @@ export default function Page({gateway,go,back}:PageProps) {
   const [rows,setRows] = useState<Routine[]|null>(null);
   const [infos,setInfos] = useState(new Map<string,Info>());
   const [templates,setTemplates] = useState<Template[]>([]);
+  const [incidents,setIncidents] = useState<RoutineIncident[]>([]);
+  const [catchUp,setCatchUp] = useState<RoutineCatchUpStatus|null>(null);
   const [id,select] = useState('');
   const [query,search] = useState('');
   const [sheet,open] = useState<'new'|'edit'|null>(null);
@@ -64,6 +66,15 @@ export default function Page({gateway,go,back}:PageProps) {
         if(Array.isArray(data?.routines)) setInfos(new Map(data.routines.filter(x=>typeof x?.id==='string').map(x=>[x.id,x])));
         if(Array.isArray(data?.templates)) setTemplates(data.templates.filter(t=>t && [t.name,t.instruction,t.cron,t.category].every(v=>typeof v==='string')));
       } catch { /* Base list and enable controls work without extended metadata. */ }
+      try {
+        const [incList, cu] = await Promise.all([
+          gateway.listRoutineIncidents?.('open', 50).catch(()=>[] as RoutineIncident[]),
+          gateway.getRoutineCatchUp?.().catch(()=>null),
+        ]);
+        if(!active) return;
+        if(Array.isArray(incList)) setIncidents(incList);
+        setCatchUp(cu ?? null);
+      } catch { /* H10 incident/catch-up panels are optional. */ }
     }
     void load(); return ()=>{active=false};
   },[gateway,api,revision]);
@@ -102,10 +113,50 @@ export default function Page({gateway,go,back}:PageProps) {
         </> : !!rows?.length && create}{rows && retry}</div>
       </header>
       {!sheet && error && <div role="alert">{error} <button disabled={busy} onClick={refresh}>Retry</button></div>}
-      {row ? <Detail info={info} row={row} go={go} retry={allow('run')&&!busy?()=>void act('run'):undefined}/> :
+      {row ? <Detail gateway={gateway} info={info} row={row} go={go} retry={allow('run')&&!busy?()=>void act('run'):undefined}/> :
        !rows ? busy && <div className="card skeleton" role="status" aria-label="Loading routines">{[0,1,2,3].map(i=><i key={i}/>)}</div> :
        !rows.length ? <div className="empty"><h2>No routines yet</h2><p>{description}</p>{create}</div> :
        <div className="sections">
+        {catchUp && (catchUp.overdue.length > 0 || catchUp.planned.length > 0) && (
+          <section className="card catchup-bar" aria-label="Missed-run catch-up">
+            <div>
+              <strong>Missed-run catch-up</strong>
+              <small>
+                {catchUp.overdue.length > 0 ? String(catchUp.overdue.length) + ' overdue' : 'No unplanned overdue runs'}
+                {catchUp.planned.length > 0 ? ' · ' + String(catchUp.planned.length) + ' staggered catch-up planned' : ''}
+              </small>
+            </div>
+            {catchUp.overdue.length > 0 && gateway.planRoutineCatchUp && (
+              <button className="primary" disabled={busy} onClick={()=>void change(async()=>{await gateway.planRoutineCatchUp!()})}>
+                Plan catch-up
+              </button>
+            )}
+          </section>
+        )}
+        {incidents.length > 0 && (
+          <section aria-label="Open routine incidents">
+            <h2>Open incidents<small>{incidents.length}</small></h2>
+            <div className="card">
+              {incidents.map(inc=>(
+                <div key={inc.incidentId} className="incident-row">
+                  <div className="copy">
+                    <span>{inc.routineKey}</span>
+                    <small className="incident-meta">
+                      <span className="chip warn">{inc.failureType}</span>
+                      <span>{inc.occurrences}x</span>
+                      {inc.error && <span>{inc.error}</span>}
+                    </small>
+                  </div>
+                  {gateway.closeRoutineIncident && (
+                    <button disabled={busy} onClick={()=>void change(async()=>{await gateway.closeRoutineIncident!(inc.incidentId)})}>
+                      Close
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
         {searching && <input type="search" aria-label="Search routines" placeholder="Search routines" value={query} onChange={e=>search(e.target.value)}/>}
         {!visible?.length && <p>No routines match your search.</p>}
         {groups.map((name,index)=>{
@@ -129,22 +180,41 @@ export default function Page({gateway,go,back}:PageProps) {
   </div>;
 }
 
-function Detail({row,info,go,retry}:{row:Routine;info?:Info;go:PageProps['go'];retry?:()=>void}) {
+function formatWhen(ts: number | null): string {
+  if (!ts) return '—';
+  try { return new Date(ts * 1000).toLocaleString(); } catch { return '—'; }
+}
+
+function Detail({gateway,row,info,go,retry}:{gateway:PageProps['gateway'];row:Routine;info?:Info;go:PageProps['go'];retry?:()=>void}) {
   const [expanded,expand]=useState(false);
+  const [h10,setH10]=useState<RoutineRunsReport|null>(null);
+  useEffect(()=>{
+    let active=true;
+    setH10(null);
+    if(Array.isArray(info?.runs) || !gateway.getRoutineRuns) return ()=>{active=false};
+    void gateway.getRoutineRuns(row.id, 30).then(r=>{if(active) setH10(r)}).catch(()=>{/* optional H10 fallback */});
+    return ()=>{active=false};
+  },[gateway,row.id,info?.runs]);
   const text=info?.instruction||unavailable;
   const long=text.length>640||text.split('\n').length>8;
   const facts=[['Frequency',info?.schedule||info?.cron],['Last ran',info?.last],['Next run',row.enabled?info?.next:'Paused'],['Send results to',info?.delivery]];
+  const healthClass = h10 ? (h10.health.state==='ok'?'chip':h10.health.state==='degraded'?'chip warn':'chip bad') : 'chip';
   return <div className="sections">
     {group(row,info)===0 && <div role="alert">{labels[info!.status!]} {retry && <button onClick={retry}>Retry</button>}</div>}
     <section className="card summary"><div><h2>Instruction</h2><p className={long&&!expanded?'fold':''}>{text}</p>
       {long && <button aria-expanded={expanded} onClick={()=>expand(!expanded)}>{expanded?'Collapse':'Expand'}</button>}</div>
       <dl>{facts.map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value||unavailable}</dd></div>)}</dl>
     </section>
-    <section><h2>Run history</h2><div className="card history">
-      {!Array.isArray(info?.runs)?<p>Run history unavailable.</p>:!info.runs.length?<p>No runs yet.</p>:
+    <section><h2>Run history{h10 && <small><span className={healthClass}>{h10.health.state}</span></small>}</h2><div className="card history">
+      {Array.isArray(info?.runs) ? (!info.runs.length ? <p>No runs yet.</p> :
        <table><thead><tr><th>When</th><th>Duration</th><th>Outcome</th></tr></thead><tbody>
         {info.runs.map((run,i)=><tr key={i}><td>{run.sid?<button onClick={()=>go('chat',run.sid)}>{run.when}<ChevronRight size={14}/></button>:run.when}</td><td>{run.duration||'—'}</td><td>{run.outcome}</td></tr>)}
-       </tbody></table>}
+       </tbody></table>) :
+       h10 ? (!h10.runs.length ? <p>No runs yet.</p> :
+       <table><thead><tr><th>When</th><th>Trigger</th><th>Duration</th><th>Outcome</th></tr></thead><tbody>
+        {h10.runs.map(run=><tr key={run.jobId}><td>{formatWhen(run.startedAt ?? run.dueAt)}</td><td>{run.trigger}</td><td>{run.durationS !== null ? String(run.durationS) + 's' : '—'}</td><td>{run.status + (run.summary ? ' · ' + run.summary : '')}</td></tr>)}
+       </tbody></table>) :
+       <p>Run history unavailable.</p>}
     </div></section>
   </div>;
 }

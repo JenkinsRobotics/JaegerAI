@@ -314,6 +314,11 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     listRoutines: () => rest.listRoutines(),
     enableRoutine: (id, enabled) => rest.enableRoutine(id, enabled),
     createRoutine: (name, instruction, cron) => rest.createRoutine(name, instruction, cron),
+    getRoutineRuns: (jobId, limit) => rest.getRoutineRuns(jobId, limit),
+    listRoutineIncidents: (state, limit) => rest.listRoutineIncidents(state, limit),
+    closeRoutineIncident: (incidentId, note) => rest.closeRoutineIncident(incidentId, note),
+    getRoutineCatchUp: () => rest.getRoutineCatchUp(),
+    planRoutineCatchUp: () => rest.planRoutineCatchUp(),
     pendingApprovals: () => rest.pendingApprovals(),
 
     onEvent(handler: (event: GatewayEvent) => void): () => void {

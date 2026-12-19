@@ -14,7 +14,7 @@
 //  - `GET  /health`                    -> `{ok, status, version, model, ...runtime_info}` (`routes_system_admin.py:58-81`)
 
 import { supportsPreferences, validPreferences, validBackup } from './settings.ts';
-import type { ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
+import type { ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
 
 export interface RestClientOptions {
   /** Origin of the gateway, e.g. `http://127.0.0.1:33418`. */
@@ -284,6 +284,70 @@ export class RestClient {
       timezone: 'local', deliver_to: 'bot_dm', enabled: false,
     });
     if (!isRecord(routine) || !routine.routine_id) throw new Error('Creation not confirmed');
+  }
+
+  async getRoutineRuns(jobId: string, limit = 50): Promise<RoutineRunsReport> {
+    const safeLimit = Math.max(1, Math.min(500, Math.trunc(limit) || 50));
+    const data = await this.call<Json>(
+      'GET',
+      '/v1/sessions/' + MAIN_CHAT_SESSION_ID + '/jobs/' + encodeURIComponent(jobId) + '/runs?limit=' + safeLimit,
+    );
+    return {
+      routineKey: text(data.routine_key) || jobId,
+      health: toRoutineHealth(data.health),
+      runs: Array.isArray(data.runs)
+        ? data.runs.map(toRoutineRunEntry).filter((r): r is RoutineRunEntry => r !== null)
+        : [],
+      incidents: Array.isArray(data.incidents)
+        ? data.incidents.map(toRoutineIncident).filter((i): i is RoutineIncident => i !== null)
+        : [],
+    };
+  }
+
+  async listRoutineIncidents(
+    state: 'open' | 'resolved' | 'closed' | 'all' = 'open',
+    limit = 50,
+  ): Promise<RoutineIncident[]> {
+    const safeLimit = Math.max(1, Math.min(500, Math.trunc(limit) || 50));
+    const params = new URLSearchParams({ state, limit: String(safeLimit) });
+    const data = await this.call<Json>(
+      'GET',
+      '/v1/sessions/' + MAIN_CHAT_SESSION_ID + '/routine-incidents?' + params.toString(),
+    );
+    return Array.isArray(data.incidents)
+      ? data.incidents.map(toRoutineIncident).filter((i): i is RoutineIncident => i !== null)
+      : [];
+  }
+
+  async closeRoutineIncident(incidentId: string, note = ''): Promise<RoutineIncident> {
+    const data = await this.call<Json>(
+      'POST',
+      '/v1/sessions/' + MAIN_CHAT_SESSION_ID + '/routine-incidents/' + encodeURIComponent(incidentId) + '/close',
+      note.trim() ? { note: note.trim() } : {},
+    );
+    const incident = toRoutineIncident(data.incident);
+    if (!incident) throw new GatewayHttpError('Incident close was not confirmed', 502);
+    return incident;
+  }
+
+  async getRoutineCatchUp(): Promise<RoutineCatchUpStatus> {
+    const data = await this.call<Json>(
+      'GET',
+      '/v1/sessions/' + MAIN_CHAT_SESSION_ID + '/routine-catch-up',
+    );
+    return toRoutineCatchUpStatus(data);
+  }
+
+  async planRoutineCatchUp(): Promise<{ count: number }> {
+    const data = await this.call<Json>(
+      'POST',
+      '/v1/sessions/' + MAIN_CHAT_SESSION_ID + '/routine-catch-up',
+      {},
+    );
+    const count = typeof data.count === 'number' && Number.isFinite(data.count)
+      ? Math.max(0, Math.trunc(data.count))
+      : Array.isArray(data.planned) ? data.planned.length : 0;
+    return { count };
   }
 
   async pendingApprovals(): Promise<number> {
@@ -558,5 +622,106 @@ export function toEstopStatus(value: unknown): EstopStatus {
     active,
     dispatchPaused: r.dispatch_paused === true || active,
     reason: active ? text(r.reason) : '',
+  };
+}
+
+
+const MAIN_CHAT_SESSION_ID = 'sess_jaeger_chat';
+
+function numOrNull(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+export function toRoutineHealth(raw: unknown): RoutineHealth {
+  const row = isRecord(raw) ? raw : {};
+  const rawState = text(row.state);
+  const state: RoutineHealthState =
+    rawState === 'degraded' || rawState === 'failing' || rawState === 'stopped' ? rawState : 'ok';
+  return {
+    state,
+    consecutiveFailures: typeof row.consecutive_failures === 'number' && Number.isFinite(row.consecutive_failures)
+      ? Math.max(0, Math.trunc(row.consecutive_failures))
+      : 0,
+    lastSuccessAt: numOrNull(row.last_success_at),
+    lastFailureAt: numOrNull(row.last_failure_at),
+    openIncidents: typeof row.open_incidents === 'number' && Number.isFinite(row.open_incidents)
+      ? Math.max(0, Math.trunc(row.open_incidents))
+      : 0,
+  };
+}
+
+export function toRoutineIncident(raw: unknown): RoutineIncident | null {
+  if (!isRecord(raw)) return null;
+  const incidentId = text(raw.incident_id);
+  if (!incidentId) return null;
+  const rawState = text(raw.state);
+  const state: RoutineIncident['state'] =
+    rawState === 'resolved' || rawState === 'closed' ? rawState : 'open';
+  return {
+    incidentId,
+    routineKey: text(raw.routine_key) || incidentId,
+    state,
+    failureType: text(raw.failure_type) || 'unknown',
+    error: text(raw.error),
+    firstSeenAt: numOrNull(raw.first_seen_at) ?? 0,
+    lastSeenAt: numOrNull(raw.last_seen_at) ?? 0,
+    occurrences: typeof raw.occurrences === 'number' && Number.isFinite(raw.occurrences)
+      ? Math.max(1, Math.trunc(raw.occurrences))
+      : 1,
+    lastJobId: text(raw.last_job_id),
+    resolvedAt: numOrNull(raw.resolved_at),
+    closedAt: numOrNull(raw.closed_at),
+    resolution: text(raw.resolution),
+  };
+}
+
+export function toRoutineRunEntry(raw: unknown): RoutineRunEntry | null {
+  if (!isRecord(raw)) return null;
+  const jobId = text(raw.job_id);
+  if (!jobId) return null;
+  return {
+    jobId,
+    runId: typeof raw.run_id === 'string' && raw.run_id ? raw.run_id : null,
+    fireSeq: typeof raw.fire_seq === 'number' && Number.isFinite(raw.fire_seq) ? Math.trunc(raw.fire_seq) : 0,
+    status: text(raw.status) || 'unknown',
+    trigger: text(raw.trigger) || 'schedule',
+    runKind: text(raw.run_kind) || 'agent',
+    dueAt: numOrNull(raw.due_at),
+    startedAt: numOrNull(raw.started_at),
+    completedAt: numOrNull(raw.completed_at),
+    durationS: numOrNull(raw.duration_s),
+    summary: text(raw.summary),
+    caughtUp: raw.caught_up === true,
+    missedSlots: typeof raw.missed_slots === 'number' && Number.isFinite(raw.missed_slots)
+      ? Math.max(0, Math.trunc(raw.missed_slots))
+      : 0,
+  };
+}
+
+function toCatchUpItem(raw: unknown): RoutineCatchUpItem | null {
+  if (!isRecord(raw)) return null;
+  const jobId = text(raw.job_id);
+  if (!jobId) return null;
+  return {
+    jobId,
+    routineKey: text(raw.routine_key) || jobId,
+    dueAt: numOrNull(raw.due_at),
+    policy: text(raw.policy) || 'collapse',
+    missedSlots: typeof raw.missed_slots === 'number' && Number.isFinite(raw.missed_slots)
+      ? Math.max(0, Math.trunc(raw.missed_slots))
+      : 0,
+    notBefore: numOrNull(raw.not_before),
+  };
+}
+
+export function toRoutineCatchUpStatus(raw: unknown): RoutineCatchUpStatus {
+  const row = isRecord(raw) ? raw : {};
+  return {
+    overdue: Array.isArray(row.overdue)
+      ? row.overdue.map(toCatchUpItem).filter((i): i is RoutineCatchUpItem => i !== null)
+      : [],
+    planned: Array.isArray(row.planned)
+      ? row.planned.map(toCatchUpItem).filter((i): i is RoutineCatchUpItem => i !== null)
+      : [],
   };
 }

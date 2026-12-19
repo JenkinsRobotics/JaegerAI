@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createGateway, GatewayHttpError } from './index.ts';
-import { RestClient, toChatSearchHit, toEstopStatus, toModelInfo, toRoutingInfo, toSessionLineage, toSessionSummary } from './rest.ts';
+import { RestClient, toChatSearchHit, toEstopStatus, toRoutineCatchUpStatus, toRoutineHealth, toRoutineIncident, toRoutineRunEntry, toModelInfo, toRoutingInfo, toSessionLineage, toSessionSummary } from './rest.ts';
 
 type Handler = (req: IncomingMessage, res: ServerResponse, body: Record<string, unknown>) => void;
 
@@ -235,6 +235,104 @@ test('getEstop and setEstop round-trip /v1/system/estop and surface owner-only e
     assert.deepEqual(await rest.setEstop(false), { active: false, dispatchPaused: false, reason: '' });
     assert.deepEqual(toEstopStatus({ active: true, reason: 'test' }), { active: true, dispatchPaused: true, reason: 'test' });
     assert.deepEqual(toEstopStatus(null), { active: false, dispatchPaused: false, reason: '' });
+  } finally {
+    await fake.close();
+  }
+});
+
+
+test('H10 routine runs, incidents and catch-up round-trip /v1/sessions/sess_jaeger_chat/* routes', async () => {
+  const incidents = [
+    {
+      incident_id: 'inc_abc',
+      routine_key: 'series_daily',
+      session_id: 'sess_jaeger_chat',
+      state: 'open',
+      failure_type: 'agent',
+      error: 'model provider unavailable',
+      first_seen_at: 1700000100,
+      last_seen_at: 1700000200,
+      occurrences: 2,
+      last_job_id: 'job_2',
+      resolved_at: null,
+      closed_at: null as number | null,
+      resolution: '',
+    },
+  ];
+  let overdue = [
+    { job_id: 'job_late', routine_key: 'series_late', due_at: 1700000000, policy: 'collapse', missed_slots: 3, not_before: null as number | null },
+  ];
+  let planned: typeof overdue = [];
+  const fake = await startFakeHttp((req, res, body) => {
+    if (req.method === 'GET' && req.url === '/v1/sessions/sess_jaeger_chat/routine-incidents?state=open&limit=50') {
+      const open = incidents.filter(i => i.state === 'open');
+      return json(res, 200, { ok: true, incidents: open, count: open.length });
+    }
+    if (req.method === 'POST' && req.url === '/v1/sessions/sess_jaeger_chat/routine-incidents/inc_abc/close') {
+      incidents[0] = { ...incidents[0], state: 'closed', closed_at: 1700000300, resolution: String(body.note || '') };
+      return json(res, 200, { ok: true, incident: incidents[0] });
+    }
+    if (req.method === 'POST' && req.url === '/v1/sessions/sess_jaeger_chat/routine-incidents/inc_missing/close') {
+      return json(res, 404, { ok: false, error: 'incident not found' });
+    }
+    if (req.method === 'GET' && req.url === '/v1/sessions/sess_jaeger_chat/routine-catch-up') {
+      return json(res, 200, { ok: true, overdue, planned });
+    }
+    if (req.method === 'POST' && req.url === '/v1/sessions/sess_jaeger_chat/routine-catch-up') {
+      planned = overdue.map(item => ({ ...item, not_before: 1700000500 }));
+      overdue = [];
+      return json(res, 200, { ok: true, planned, count: planned.length });
+    }
+    if (req.method === 'GET' && req.url === '/v1/sessions/sess_jaeger_chat/jobs/job_2/runs?limit=20') {
+      return json(res, 200, {
+        ok: true,
+        routine_key: 'series_daily',
+        health: { state: 'degraded', consecutive_failures: 1, last_success_at: 1700000000, last_failure_at: 1700000200, open_incidents: 1 },
+        runs: [
+          { job_id: 'job_2', run_id: 'run_2', fire_seq: 2, status: 'failed', trigger: 'catch_up', run_kind: 'agent', due_at: 1700000180, started_at: 1700000190, completed_at: 1700000200, duration_s: 10, summary: 'provider error', caught_up: true, missed_slots: 2 },
+        ],
+        incidents,
+      });
+    }
+    if (req.method === 'GET' && req.url === '/v1/sessions/sess_jaeger_chat/jobs/job_nope/runs?limit=50') {
+      return json(res, 404, { ok: false, error: 'job not found' });
+    }
+    return json(res, 404, { ok: false, error: 'not found' });
+  });
+  try {
+    const rest = new RestClient({ baseUrl: fake.origin });
+    const open = await rest.listRoutineIncidents('open', 50);
+    assert.equal(open.length, 1);
+    assert.equal(open[0].incidentId, 'inc_abc');
+    assert.equal(open[0].occurrences, 2);
+
+    const report = await rest.getRoutineRuns('job_2', 20);
+    assert.equal(report.routineKey, 'series_daily');
+    assert.equal(report.health.state, 'degraded');
+    assert.equal(report.runs[0].trigger, 'catch_up');
+    assert.equal(report.runs[0].caughtUp, true);
+    assert.equal(report.runs[0].missedSlots, 2);
+    await assert.rejects(rest.getRoutineRuns('job_nope'), (e: unknown) => e instanceof GatewayHttpError && e.status === 404);
+
+    const cuBefore = await rest.getRoutineCatchUp();
+    assert.equal(cuBefore.overdue.length, 1);
+    assert.equal(cuBefore.planned.length, 0);
+    const planRes = await rest.planRoutineCatchUp();
+    assert.deepEqual(planRes, { count: 1 });
+    const cuAfter = await rest.getRoutineCatchUp();
+    assert.equal(cuAfter.overdue.length, 0);
+    assert.equal(cuAfter.planned.length, 1);
+
+    const closed = await rest.closeRoutineIncident('inc_abc', '  acknowledged  ');
+    assert.equal(closed.state, 'closed');
+    assert.equal(closed.resolution, 'acknowledged');
+    assert.deepEqual(await rest.listRoutineIncidents('open', 50), []);
+    await assert.rejects(rest.closeRoutineIncident('inc_missing'), (e: unknown) => e instanceof GatewayHttpError && e.status === 404);
+
+    assert.equal(toRoutineHealth(null).state, 'ok');
+    assert.equal(toRoutineIncident(null), null);
+    assert.equal(toRoutineRunEntry({}), null);
+    assert.deepEqual(toRoutineCatchUpStatus(null), { overdue: [], planned: [] });
   } finally {
     await fake.close();
   }
