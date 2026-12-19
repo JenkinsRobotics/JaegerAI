@@ -265,6 +265,33 @@ def register_system_admin_routes(
         governor.set_idle_life_enabled(bool(body.get("enabled", True)))
         return web.json_response({"ok": True, "resources": governor.snapshot()})
 
+    estop_meta: dict[str, str] = {"reason": ""}
+
+    def _estop_payload() -> dict[str, Any]:
+        snap = governor.snapshot() if governor is not None else {}
+        active = governor_estop_active(governor)
+        ctx = dict(droid_os or {})
+        safety_sup = ctx.get("safety_supervisor")
+        reason = estop_meta["reason"] if active else ""
+        safety_status: dict[str, Any] | None = None
+        if safety_sup is not None:
+            safety_status = safety_sup.status()
+            if active and not reason:
+                reason = str(safety_status.get("estop_reason") or safety_status.get("reason") or "")
+        payload: dict[str, Any] = {
+            "ok": True,
+            "active": active,
+            "dispatch_paused": active,
+            "reason": reason,
+            "resources": snap,
+        }
+        if safety_status is not None:
+            payload["safety"] = safety_status
+        return payload
+
+    async def get_estop(_request: web.Request) -> web.Response:
+        return web.json_response(_estop_payload())
+
     async def set_estop(request: web.Request) -> web.Response:
         if governor is None:
             return web.json_response({"ok": False, "error": "governor unavailable"}, status=501)
@@ -276,6 +303,7 @@ def register_system_admin_routes(
         expr_sync = ctx.get("expression_sync")
         if bool(body.get("active", True)):
             governor.trigger_estop(reason)
+            estop_meta["reason"] = reason
             if safety_sup is not None:
                 safety_sup.engage_estop(reason, source="operator")
             if minecraft_embodiment is not None:
@@ -306,6 +334,7 @@ def register_system_admin_routes(
                     {"ok": False, "error": "E-Stop release requires authenticated owner privileges."}, status=403,
                 )
             governor.release_estop()
+            estop_meta["reason"] = ""
             if safety_sup is not None:
                 safety_sup.release_estop(source="operator")
             if minecraft_embodiment is not None:
@@ -314,9 +343,16 @@ def register_system_admin_routes(
                 jp01_embodiment.latch.release(source="operator")
             if droid_embodiment is not None:
                 droid_embodiment.release_estop()
-        payload: dict[str, Any] = {"ok": True, "resources": governor.snapshot()}
-        if safety_sup is not None:
-            payload["safety"] = safety_sup.status()
+        payload = _estop_payload()
+        emit_global(
+            global_bus,
+            "system.estop_changed",
+            {
+                "active": payload["active"],
+                "dispatch_paused": payload["dispatch_paused"],
+                "reason": payload["reason"],
+            },
+        )
         return web.json_response(payload)
 
     async def system_health_audit(request: web.Request) -> web.Response:
@@ -395,6 +431,7 @@ def register_system_admin_routes(
     app.router.add_post("/v1/system/monitor/relieve", post_system_monitor_relieve)
     app.router.add_get("/v1/system/resources", system_resources)
     app.router.add_post("/v1/system/idle-life", set_idle_life)
+    app.router.add_get("/v1/system/estop", get_estop)
     app.router.add_post("/v1/system/estop", set_estop)
     app.router.add_get("/v1/system/health-audit", system_health_audit)
     app.router.add_post("/v1/system/self-heal", system_self_heal)

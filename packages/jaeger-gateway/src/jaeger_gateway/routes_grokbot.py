@@ -13,6 +13,7 @@ from jaeger_orchestration import RoutineError, collapse_consecutive_exchanges
 from .live_pages import LivePageStore
 from .routes_helpers import (
     emit_global,
+    governor_estop_active,
     has_owner_access,
     optional_json_body,
     strict_json_object,
@@ -30,6 +31,7 @@ def register_grokbot_routes(
     *,
     grokbot_team: Mapping[str, Any] | None = None,
     global_bus: Any = None,
+    governor: Any = None,
 ) -> None:
     """Register `/v1/routines*`, `/v1/follow-ups*`, `/v1/bots/*/exchanges/*`, `/v1/pages*`, `/v1/sync/*`."""
     ctx = dict(grokbot_team or {})
@@ -165,6 +167,11 @@ def register_grokbot_routes(
     async def webhook_route(request: web.Request) -> web.Response:
         if webhook_trigger is None:
             return web.json_response({"ok": False, "error": "Webhook trigger unavailable"}, status=503)
+        if governor_estop_active(governor):
+            return web.json_response(
+                {"ok": False, "error": "estop_active", "detail": "Routine execution is paused while Emergency Stop is active."},
+                status=409,
+            )
         rid = request.match_info["routine_id"]
         token = (request.headers.get("X-Routine-Token") or request.query.get("token") or "").strip()
         payload = await optional_json_body(request)
@@ -178,6 +185,11 @@ def register_grokbot_routes(
     async def run_routine_now_route(request: web.Request) -> web.Response:
         if routine_runner is None:
             return web.json_response({"ok": False, "error": "Routine runner unavailable"}, status=503)
+        if governor_estop_active(governor):
+            return web.json_response(
+                {"ok": False, "error": "estop_active", "detail": "Routine execution is paused while Emergency Stop is active."},
+                status=409,
+            )
         rid = request.match_info["routine_id"]
         payload = await optional_json_body(request)
         try:

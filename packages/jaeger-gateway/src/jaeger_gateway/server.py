@@ -369,7 +369,7 @@ def create_gateway_app(
         tool_workspace=tool_workspace,
     )
     register_jobs_routines_routes(app, store=store, workspace=str(tool_workspace.root) if tool_workspace else "")
-    register_grokbot_routes(app, grokbot_team=grokbot_team, global_bus=global_bus)
+    register_grokbot_routes(app, grokbot_team=grokbot_team, global_bus=global_bus, governor=governor)
     register_rooms_acp_routes(app, grokbot_team=grokbot_team, global_bus=global_bus, store=store)
     register_mcp_and_bot_routes(
         app, is_owner_actor=is_owner_actor, bots_status_getter=bots_status_getter,

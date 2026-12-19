@@ -396,6 +396,11 @@ def register_autonomy_board_routes(
             return web.json_response({"ok": False, "error": "Autonomous dispatch requires owner access."}, status=403)
         if autonomy_subagents_handler is None:
             return web.json_response({"ok": False, "error": "subagents unavailable"}, status=501)
+        if governor_estop_active(governor):
+            return web.json_response(
+                {"ok": False, "error": "estop_active", "detail": "Autonomous dispatch is paused while Emergency Stop is active."},
+                status=409,
+            )
         body = await strict_json_object(request)
         if isinstance(body, web.Response):
             return body
