@@ -689,6 +689,65 @@ def register_autonomy_board_routes(
         res = await asyncio.to_thread(autonomy_subagents_handler, "board_notifications_ack_all", body)
         return web.json_response(res, status=200 if res.get("ok") else int(res.get("status") or 400))
 
+    @owner_required
+    async def autonomy_board_reviews_get(request: web.Request) -> web.Response:
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "task board unavailable"}, status=501)
+        payload: dict[str, Any] = {}
+        if item_id := request.match_info.get("item_id"):
+            payload["item_id"] = item_id
+        for k in ("status", "reviewer", "limit"):
+            if v := request.query.get(k, "").strip():
+                payload[k] = v
+        res = await asyncio.to_thread(autonomy_subagents_handler, "board_reviews_list", payload)
+        return web.json_response(res, status=200 if res.get("ok") else int(res.get("status") or 400))
+
+    async def autonomy_board_review_request_post(request: web.Request) -> web.Response:
+        if not has_owner_access(request):
+            return web.json_response({"ok": False, "error": "Task review actions require owner access."}, status=403)
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "task board unavailable"}, status=501)
+        body: dict[str, Any] = {}
+        if request.can_read_body:
+            raw = await request.text()
+            if raw.strip():
+                parsed = await strict_json_object(request)
+                if isinstance(parsed, web.Response):
+                    return parsed
+                body = parsed
+        res = await asyncio.to_thread(
+            autonomy_subagents_handler,
+            "board_review_request",
+            {**body, "item_id": request.match_info["item_id"]},
+        )
+        return web.json_response(res, status=201 if res.get("ok") else int(res.get("status") or 400))
+
+    async def _autonomy_board_review_decide_post(request: web.Request, action_name: str) -> web.Response:
+        if not has_owner_access(request):
+            return web.json_response({"ok": False, "error": "Task review actions require owner access."}, status=403)
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "task board unavailable"}, status=501)
+        body: dict[str, Any] = {}
+        if request.can_read_body:
+            raw = await request.text()
+            if raw.strip():
+                parsed = await strict_json_object(request)
+                if isinstance(parsed, web.Response):
+                    return parsed
+                body = parsed
+        res = await asyncio.to_thread(
+            autonomy_subagents_handler,
+            action_name,
+            {**body, "item_id": request.match_info["item_id"]},
+        )
+        return web.json_response(res, status=200 if res.get("ok") else int(res.get("status") or 400))
+
+    async def autonomy_board_review_approve_post(request: web.Request) -> web.Response:
+        return await _autonomy_board_review_decide_post(request, "board_review_approve")
+
+    async def autonomy_board_review_request_changes_post(request: web.Request) -> web.Response:
+        return await _autonomy_board_review_decide_post(request, "board_review_request_changes")
+
     async def autonomy_templates(request: web.Request) -> web.Response:
         if not has_owner_access(request):
             return web.json_response({"ok": False, "error": "Task templates require owner access."}, status=403)
@@ -782,6 +841,11 @@ def register_autonomy_board_routes(
     app.router.add_get("/v1/autonomy/board/notifications", autonomy_board_notifications_get)
     app.router.add_post("/v1/autonomy/board/notifications/ack-all", autonomy_board_notifications_ack_all_post)
     app.router.add_post("/v1/autonomy/board/notifications/{notification_id}/ack", autonomy_board_notification_ack_post)
+    app.router.add_get("/v1/autonomy/board/reviews", autonomy_board_reviews_get)
+    app.router.add_get("/v1/autonomy/board/items/{item_id}/reviews", autonomy_board_reviews_get)
+    app.router.add_post("/v1/autonomy/board/items/{item_id}/review/request", autonomy_board_review_request_post)
+    app.router.add_post("/v1/autonomy/board/items/{item_id}/review/approve", autonomy_board_review_approve_post)
+    app.router.add_post("/v1/autonomy/board/items/{item_id}/review/request-changes", autonomy_board_review_request_changes_post)
     app.router.add_get("/v1/autonomy/board/templates", autonomy_templates)
     app.router.add_put("/v1/autonomy/board/templates/{template_id}", autonomy_templates)
     app.router.add_post("/v1/autonomy/board/templates/{template_id}/run", autonomy_templates)

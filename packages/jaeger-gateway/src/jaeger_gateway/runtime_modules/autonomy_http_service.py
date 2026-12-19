@@ -432,6 +432,63 @@ def autonomy_subagents_http(rt: Any, action: str, body: Mapping[str, Any] | None
         recipient = str(payload.get("recipient") or "").strip() or None
         count = rt.task_board.ack_all_notifications(recipient=recipient)
         return {"ok": True, "acked": count}
+    if action == "board_reviews_list":
+        item_id = str(payload.get("item_id") or "").strip() or None
+        status = str(payload.get("status") or "").strip() or None
+        reviewer = str(payload.get("reviewer") or "").strip() or None
+        try:
+            limit = int(payload.get("limit") or 50)
+            reviews = rt.task_board.list_reviews(
+                item_id=item_id,
+                status=status,
+                reviewer=reviewer,
+                limit=limit,
+            )
+            return {
+                "ok": True,
+                "reviews": reviews,
+                "pending_count": sum(1 for r in reviews if r["status"] == "pending"),
+                **({"item_id": item_id} if item_id else {}),
+            }
+        except BoardError as exc:
+            return {"ok": False, "code": exc.code, "error": str(exc), "status": exc.status}
+        except (TypeError, ValueError):
+            return {"ok": False, "code": "board_bad_input", "error": "Invalid limit parameter.", "status": 400}
+    if action == "board_review_request":
+        item_id = str(payload.get("item_id") or "").strip()
+        try:
+            res = rt.task_board.request_review(
+                item_id,
+                requested_by=str(payload.get("requested_by") or payload.get("actor") or "owner"),
+                reviewer=str(payload.get("reviewer") or "owner"),
+                summary=str(payload.get("summary") or payload.get("note") or ""),
+                checklist=payload.get("checklist"),
+            )
+            bus = getattr(rt, "global_bus", None)
+            if bus is not None:
+                bus.publish("task_board.review_requested", {"item_id": item_id, "review": res["review"]})
+            return {"ok": True, **res}
+        except BoardError as exc:
+            return {"ok": False, "code": exc.code, "error": str(exc), "status": exc.status}
+    if action in ("board_review_approve", "board_review_request_changes"):
+        item_id = str(payload.get("item_id") or "").strip()
+        decision = "approved" if action == "board_review_approve" else "changes_requested"
+        try:
+            res = rt.task_board.decide_review(
+                item_id,
+                decision=decision,
+                decided_by=str(payload.get("decided_by") or payload.get("actor") or "owner"),
+                feedback=str(payload.get("feedback") or payload.get("note") or payload.get("reason") or ""),
+                review_id=str(payload.get("review_id") or ""),
+                target_state=str(payload.get("target_state") or ""),
+            )
+            bus = getattr(rt, "global_bus", None)
+            if bus is not None:
+                event_name = "task_board.review_approved" if decision == "approved" else "task_board.review_changes_requested"
+                bus.publish(event_name, {"item_id": item_id, "review": res["review"], "unlocked": res["unlocked"]})
+            return {"ok": True, **res}
+        except BoardError as exc:
+            return {"ok": False, "code": exc.code, "error": str(exc), "status": exc.status}
     if action == "workers_upsert":
         try:
             bid = str(payload.get("bot_id") or "").strip()
