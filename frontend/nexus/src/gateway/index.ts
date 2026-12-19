@@ -390,6 +390,14 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     getApprovalHistory: (opts) => rest.getApprovalHistory(opts),
     testAutoReview: (input) => rest.testAutoReview(input),
     pendingApprovals: () => rest.pendingApprovals(),
+    listOpenAIResponses: (opts) => rest.listOpenAIResponses(opts),
+    getOpenAIResponse: (responseId) => rest.getOpenAIResponse(responseId),
+    createOpenAIResponse: (input) => rest.createOpenAIResponse(input),
+    deleteOpenAIResponse: (responseId) => rest.deleteOpenAIResponse(responseId),
+    listRuns: (opts) => rest.listRuns(opts),
+    getRun: (runId) => rest.getRun(runId),
+    submitRun: (input) => rest.submitRun(input),
+    cancelRun: (runId) => rest.cancelRun(runId),
 
     onEvent(handler: (event: GatewayEvent) => void): () => void {
       handlers.add(handler);

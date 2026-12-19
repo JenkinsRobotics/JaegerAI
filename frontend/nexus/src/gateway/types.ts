@@ -398,6 +398,22 @@ export interface Gateway {
   getEstop?(): Promise<EstopStatus | null>;
   /** Engage or release global emergency stop (`POST /v1/system/estop`). */
   setEstop?(active: boolean, reason?: string): Promise<EstopStatus>;
+  /** H14: list stored OpenAI-compatible responses (GET /v1/responses). */
+  listOpenAIResponses?(opts?: { sessionId?: string; limit?: number }): Promise<OpenAIResponseRecord[]>;
+  /** H14: fetch one stored OpenAI-compatible response (GET /v1/responses/{response_id}). */
+  getOpenAIResponse?(responseId: string): Promise<OpenAIResponseRecord>;
+  /** H14: create a non-streaming OpenAI-compatible response (POST /v1/responses). */
+  createOpenAIResponse?(input: OpenAIResponseCreateInput): Promise<OpenAIResponseRecord>;
+  /** H14: delete one stored OpenAI-compatible response (DELETE /v1/responses/{response_id}). */
+  deleteOpenAIResponse?(responseId: string): Promise<{ id: string; deleted: boolean }>;
+  /** H14: list top-level runs (GET /v1/runs). */
+  listRuns?(opts?: { sessionId?: string; status?: string; limit?: number }): Promise<GatewayRunRecord[]>;
+  /** H14: fetch one top-level run (GET /v1/runs/{run_id}). */
+  getRun?(runId: string): Promise<GatewayRunRecord>;
+  /** H14: submit a top-level run (POST /v1/runs). */
+  submitRun?(input: GatewayRunSubmitInput): Promise<GatewayRunRecord>;
+  /** H14: cancel a queued or active top-level run (POST /v1/runs/{run_id}/cancel). */
+  cancelRun?(runId: string): Promise<GatewayRunCancelResult>;
   /** Current execution mode and local JEV Auto-review policy (`GET /v1/execution-mode`). */
   getExecutionMode?(): Promise<ExecutionModeState>;
   /** Update execution mode and/or local JEV Auto-review policy (`PUT /v1/execution-mode`). */
@@ -1276,4 +1292,66 @@ export type PluginHookTestResult = {
   hook: string;
   results: Array<{ plugin_id: string; result: unknown }>;
   errors: Array<{ plugin_id: string; error: string }>;
+};
+
+export type OpenAIResponseUsage = {
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+};
+
+export type OpenAIResponseRecord = {
+  id: string;
+  object: string;
+  created_at: number;
+  status: string;
+  model: string;
+  session_id: string;
+  previous_response_id: string | null;
+  output_text: string;
+  usage: OpenAIResponseUsage;
+  error: { code: string; message: string } | null;
+  metadata: Record<string, unknown>;
+};
+
+export type OpenAIResponseCreateInput = {
+  input: string;
+  model?: string;
+  instructions?: string;
+  session_id?: string;
+  previous_response_id?: string;
+  store?: boolean;
+  metadata?: Record<string, unknown>;
+};
+
+export type GatewayRunRecord = {
+  run_id: string;
+  request_id: string;
+  session_id: string;
+  status: string;
+  prompt: string;
+  created_at: number | null;
+  started_at: number | null;
+  completed_at: number | null;
+  error: string;
+  result: Record<string, unknown>;
+};
+
+export type GatewayRunSubmitInput = {
+  prompt?: string;
+  input?: string;
+  instructions?: string;
+  session_id?: string;
+  wait?: boolean;
+  multitask_strategy?: 'enqueue' | 'interrupt' | 'reject';
+  request_id?: string;
+};
+
+export type GatewayRunCancelResult = {
+  ok: boolean;
+  run_id: string;
+  session_id: string;
+  cancelled: boolean;
+  scope: string;
+  status: string;
 };

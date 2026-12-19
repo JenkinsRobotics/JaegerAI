@@ -14,7 +14,7 @@
 //  - `GET  /health`                    -> `{ok, status, version, model, ...runtime_info}` (`routes_system_admin.py:58-81`)
 
 import { supportsPreferences, validPreferences, validBackup, validUsageAnalyticsInput, validUsageInsights, validPluginActionInput, validPluginSettingsResult } from './settings.ts';
-import type { CatalogPluginEntry, InstalledPlugin, InstalledPluginsResult, PluginHookTestResult, PluginSettingField, PluginSettingFieldType, MonitoringInsights, ApprovalHistoryResult, AutoReviewConfig, AutoReviewDecisionRecord, AutoReviewTestInput, AutoReviewTestResult, ExecutionModeOption, ExecutionModeState, ExecutionModeUpdateInput, ResolvedApprovalRecord, UnattendedApprovalPolicy, ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardAttachment, TaskBoardAttachmentCreateInput, TaskBoardComment, TaskBoardCommentCreateInput, TaskBoardCommentKind, TaskBoardEvent, TaskBoardMoveAction, TaskBoardNotification, TaskBoardNotificationsResult, TaskBoardReview, TaskBoardReviewChecklistItem, TaskBoardReviewDecisionInput, TaskBoardReviewDecisionResult, TaskBoardReviewRequestInput, TaskBoardReviewRequestResult, TaskBoardReviewsResult, TaskBoardReviewStatus, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineControlsPatch, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventSource, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
+import type { OpenAIResponseRecord, OpenAIResponseCreateInput, GatewayRunRecord, GatewayRunSubmitInput, GatewayRunCancelResult, CatalogPluginEntry, InstalledPlugin, InstalledPluginsResult, PluginHookTestResult, PluginSettingField, PluginSettingFieldType, MonitoringInsights, ApprovalHistoryResult, AutoReviewConfig, AutoReviewDecisionRecord, AutoReviewTestInput, AutoReviewTestResult, ExecutionModeOption, ExecutionModeState, ExecutionModeUpdateInput, ResolvedApprovalRecord, UnattendedApprovalPolicy, ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardAttachment, TaskBoardAttachmentCreateInput, TaskBoardComment, TaskBoardCommentCreateInput, TaskBoardCommentKind, TaskBoardEvent, TaskBoardMoveAction, TaskBoardNotification, TaskBoardNotificationsResult, TaskBoardReview, TaskBoardReviewChecklistItem, TaskBoardReviewDecisionInput, TaskBoardReviewDecisionResult, TaskBoardReviewRequestInput, TaskBoardReviewRequestResult, TaskBoardReviewsResult, TaskBoardReviewStatus, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineControlsPatch, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventSource, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
 
 export interface RestClientOptions {
   /** Origin of the gateway, e.g. `http://127.0.0.1:33418`. */
@@ -1935,6 +1935,119 @@ export class RestClient {
       decision: toAutoReviewDecisionRecord(data.decision),
     };
   }
+
+  /** H14: list stored OpenAI-compatible responses (GET /v1/responses). */
+  async listOpenAIResponses(opts?: { sessionId?: string; limit?: number }): Promise<OpenAIResponseRecord[]> {
+    const params = new URLSearchParams();
+    if (opts?.sessionId && opts.sessionId.trim()) params.set('session_id', opts.sessionId.trim());
+    if (typeof opts?.limit === 'number' && Number.isFinite(opts.limit)) {
+      params.set('limit', String(Math.max(1, Math.min(200, Math.trunc(opts.limit)))));
+    }
+    const qs = params.toString();
+    const data = await this.call<Json>('GET', '/v1/responses' + (qs ? '?' + qs : ''));
+    const rows = Array.isArray(data.data) ? data.data : [];
+    return rows.map(toOpenAIResponseRecord).filter((r): r is OpenAIResponseRecord => r !== null);
+  }
+
+  /** H14: fetch one stored OpenAI-compatible response (GET /v1/responses/{response_id}). */
+  async getOpenAIResponse(responseId: string): Promise<OpenAIResponseRecord> {
+    const id = responseId.trim();
+    if (!id) throw new GatewayHttpError('Response ID is required.', 400);
+    const data = await this.call<Json>('GET', '/v1/responses/' + encodeURIComponent(id));
+    const record = toOpenAIResponseRecord(data);
+    if (!record) throw new GatewayHttpError('Invalid OpenAI response payload.', 502);
+    return record;
+  }
+
+  /** H14: create a non-streaming OpenAI-compatible response (POST /v1/responses). */
+  async createOpenAIResponse(input: OpenAIResponseCreateInput): Promise<OpenAIResponseRecord> {
+    const prompt = typeof input?.input === 'string' ? input.input.trim() : '';
+    if (!prompt) throw new GatewayHttpError('Input is required to create a response.', 400);
+    const payload: Json = { input: prompt, stream: false };
+    if (typeof input.model === 'string' && input.model.trim()) payload.model = input.model.trim();
+    if (typeof input.instructions === 'string' && input.instructions.trim()) payload.instructions = input.instructions.trim();
+    if (typeof input.session_id === 'string' && input.session_id.trim()) payload.session_id = input.session_id.trim();
+    if (typeof input.previous_response_id === 'string' && input.previous_response_id.trim()) {
+      payload.previous_response_id = input.previous_response_id.trim();
+    }
+    if (typeof input.store === 'boolean') payload.store = input.store;
+    if (input.metadata && isRecord(input.metadata)) payload.metadata = input.metadata;
+    const data = await this.call<Json>('POST', '/v1/responses', payload);
+    const record = toOpenAIResponseRecord(data);
+    if (!record) throw new GatewayHttpError('Invalid OpenAI response payload.', 502);
+    return record;
+  }
+
+  /** H14: delete one stored OpenAI-compatible response (DELETE /v1/responses/{response_id}). */
+  async deleteOpenAIResponse(responseId: string): Promise<{ id: string; deleted: boolean }> {
+    const id = responseId.trim();
+    if (!id) throw new GatewayHttpError('Response ID is required.', 400);
+    const data = await this.call<Json>('DELETE', '/v1/responses/' + encodeURIComponent(id));
+    return {
+      id: text(data.id) || id,
+      deleted: data.deleted === true,
+    };
+  }
+
+  /** H14: list top-level runs (GET /v1/runs). */
+  async listRuns(opts?: { sessionId?: string; status?: string; limit?: number }): Promise<GatewayRunRecord[]> {
+    const params = new URLSearchParams();
+    if (opts?.sessionId && opts.sessionId.trim()) params.set('session_id', opts.sessionId.trim());
+    if (opts?.status && opts.status.trim()) params.set('status', opts.status.trim());
+    if (typeof opts?.limit === 'number' && Number.isFinite(opts.limit)) {
+      params.set('limit', String(Math.max(1, Math.min(200, Math.trunc(opts.limit)))));
+    }
+    const qs = params.toString();
+    const data = await this.call<Json>('GET', '/v1/runs' + (qs ? '?' + qs : ''));
+    const rows = Array.isArray(data.runs) ? data.runs : [];
+    return rows.map(toGatewayRunRecord).filter((r): r is GatewayRunRecord => r !== null);
+  }
+
+  /** H14: fetch one top-level run (GET /v1/runs/{run_id}). */
+  async getRun(runId: string): Promise<GatewayRunRecord> {
+    const id = runId.trim();
+    if (!id) throw new GatewayHttpError('Run ID is required.', 400);
+    const data = await this.call<Json>('GET', '/v1/runs/' + encodeURIComponent(id));
+    const record = toGatewayRunRecord(data);
+    if (!record) throw new GatewayHttpError('Invalid run payload.', 502);
+    return record;
+  }
+
+  /** H14: submit a top-level run (POST /v1/runs). */
+  async submitRun(input: GatewayRunSubmitInput): Promise<GatewayRunRecord> {
+    const prompt = typeof input?.prompt === 'string' ? input.prompt.trim() : '';
+    const altInput = typeof input?.input === 'string' ? input.input.trim() : '';
+    if (!prompt && !altInput) throw new GatewayHttpError('Prompt or input is required to submit a run.', 400);
+    const payload: Json = {};
+    if (prompt) payload.prompt = prompt;
+    if (altInput) payload.input = altInput;
+    if (typeof input.instructions === 'string' && input.instructions.trim()) payload.instructions = input.instructions.trim();
+    if (typeof input.session_id === 'string' && input.session_id.trim()) payload.session_id = input.session_id.trim();
+    if (typeof input.wait === 'boolean') payload.wait = input.wait;
+    if (typeof input.multitask_strategy === 'string' && input.multitask_strategy.trim()) {
+      payload.multitask_strategy = input.multitask_strategy.trim();
+    }
+    if (typeof input.request_id === 'string' && input.request_id.trim()) payload.request_id = input.request_id.trim();
+    const data = await this.call<Json>('POST', '/v1/runs', payload);
+    const record = toGatewayRunRecord(data);
+    if (!record) throw new GatewayHttpError('Invalid run payload.', 502);
+    return record;
+  }
+
+  /** H14: cancel a queued or active top-level run (POST /v1/runs/{run_id}/cancel). */
+  async cancelRun(runId: string): Promise<GatewayRunCancelResult> {
+    const id = runId.trim();
+    if (!id) throw new GatewayHttpError('Run ID is required.', 400);
+    const data = await this.call<Json>('POST', '/v1/runs/' + encodeURIComponent(id) + '/cancel', {});
+    return {
+      ok: data.ok !== false,
+      run_id: text(data.run_id) || id,
+      session_id: text(data.session_id),
+      cancelled: data.cancelled === true,
+      scope: text(data.scope),
+      status: text(data.status),
+    };
+  }
 }
 
 export function toEstopStatus(value: unknown): EstopStatus {
@@ -2674,5 +2787,48 @@ export function toRoutineEventSource(raw: unknown): RoutineEventSource | null {
     category: text(raw.category) || 'generic',
     eventTypes: Array.isArray(raw.event_types) ? raw.event_types.filter((v): v is string => typeof v === 'string' && v.length > 0) : [],
     filterHints: Array.isArray(raw.filter_hints) ? raw.filter_hints.filter((v): v is string => typeof v === 'string' && v.length > 0) : [],
+  };
+}
+
+export function toOpenAIResponseRecord(raw: unknown): OpenAIResponseRecord | null {
+  if (!isRecord(raw)) return null;
+  const id = text(raw.id).trim();
+  if (!id) return null;
+  const usageRaw = isRecord(raw.usage) ? raw.usage : {};
+  const errRaw = isRecord(raw.error) ? raw.error : null;
+  return {
+    id,
+    object: text(raw.object) || 'response',
+    created_at: num(raw.created_at) ?? 0,
+    status: text(raw.status) || 'completed',
+    model: text(raw.model),
+    session_id: text(raw.session_id),
+    previous_response_id: typeof raw.previous_response_id === 'string' && raw.previous_response_id ? raw.previous_response_id : null,
+    output_text: text(raw.output_text),
+    usage: {
+      input_tokens: num(usageRaw.input_tokens) ?? 0,
+      output_tokens: num(usageRaw.output_tokens) ?? 0,
+      total_tokens: num(usageRaw.total_tokens) ?? 0,
+    },
+    error: errRaw ? { code: text(errRaw.code) || 'error', message: text(errRaw.message) } : null,
+    metadata: isRecord(raw.metadata) ? raw.metadata : {},
+  };
+}
+
+export function toGatewayRunRecord(raw: unknown): GatewayRunRecord | null {
+  if (!isRecord(raw)) return null;
+  const runId = text(raw.run_id).trim() || text(raw.request_id).trim();
+  if (!runId) return null;
+  return {
+    run_id: runId,
+    request_id: text(raw.request_id).trim() || runId,
+    session_id: text(raw.session_id),
+    status: text(raw.status) || 'unknown',
+    prompt: text(raw.prompt),
+    created_at: numOrNull(raw.created_at),
+    started_at: numOrNull(raw.started_at),
+    completed_at: numOrNull(raw.completed_at),
+    error: text(raw.error),
+    result: isRecord(raw.result) ? raw.result : {},
   };
 }

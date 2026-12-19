@@ -2373,3 +2373,158 @@ test('G4 routine event sources, flexible timing windows, and pause/expiry contro
     await fake.close();
   }
 });
+
+test('H14 OpenAI responses and top-level runs REST methods parse envelopes, chain params, and validate inputs', async () => {
+  const seen: Array<{ method: string; path: string; body: unknown }> = [];
+  const rest = new RestClient({
+    baseUrl: 'http://127.0.0.1:33418',
+    fetchImpl: async (url, init) => {
+      const method = (init?.method ?? 'GET').toUpperCase();
+      const u = new URL(String(url));
+      const path = u.pathname + u.search;
+      const body = typeof init?.body === 'string' && init.body ? JSON.parse(init.body) : undefined;
+      seen.push({ method, path, body });
+      const json = (payload: unknown, status = 200) =>
+        new Response(JSON.stringify(payload), { status, headers: { 'content-type': 'application/json' } });
+
+      if (method === 'GET' && path === '/v1/responses?session_id=sess_1&limit=10') {
+        return json({
+          object: 'list',
+          count: 1,
+          data: [
+            {
+              id: 'resp_abc',
+              object: 'response',
+              created_at: 1766150000,
+              status: 'completed',
+              model: 'jaeger-local',
+              session_id: 'sess_1',
+              previous_response_id: null,
+              output_text: 'Hello from H14',
+              usage: { input_tokens: 12, output_tokens: 8, total_tokens: 20 },
+              error: null,
+              metadata: { source: 'test' },
+            },
+          ],
+        });
+      }
+      if (method === 'GET' && path === '/v1/responses/resp_abc') {
+        return json({
+          id: 'resp_abc',
+          object: 'response',
+          created_at: 1766150000,
+          status: 'completed',
+          model: 'jaeger-local',
+          session_id: 'sess_1',
+          previous_response_id: null,
+          output_text: 'Hello from H14',
+          usage: { input_tokens: 12, output_tokens: 8, total_tokens: 20 },
+          error: null,
+          metadata: {},
+        });
+      }
+      if (method === 'POST' && path === '/v1/responses') {
+        return json({
+          id: 'resp_def',
+          object: 'response',
+          created_at: 1766150010,
+          status: 'completed',
+          model: 'jaeger-local',
+          session_id: 'sess_1',
+          previous_response_id: 'resp_abc',
+          output_text: 'Chained reply',
+          usage: { input_tokens: 15, output_tokens: 5, total_tokens: 20 },
+          error: null,
+          metadata: {},
+        });
+      }
+      if (method === 'DELETE' && path === '/v1/responses/resp_def') {
+        return json({ id: 'resp_def', object: 'response.deleted', deleted: true });
+      }
+      if (method === 'GET' && path === '/v1/runs?session_id=sess_1&status=queued&limit=5') {
+        return json({
+          ok: true,
+          count: 1,
+          runs: [
+            {
+              run_id: 'run_123',
+              request_id: 'run_123',
+              session_id: 'sess_1',
+              status: 'queued',
+              prompt: 'Check status',
+              created_at: 1766150020,
+              result: {},
+            },
+          ],
+        });
+      }
+      if (method === 'GET' && path === '/v1/runs/run_123') {
+        return json({
+          ok: true,
+          run_id: 'run_123',
+          request_id: 'run_123',
+          session_id: 'sess_1',
+          status: 'running',
+          prompt: 'Check status',
+          result: {},
+        });
+      }
+      if (method === 'POST' && path === '/v1/runs') {
+        return json({ ok: true, run_id: 'run_456', request_id: 'run_456', session_id: 'sess_1', status: 'queued' }, 202);
+      }
+      if (method === 'POST' && path === '/v1/runs/run_456/cancel') {
+        return json({ ok: true, run_id: 'run_456', session_id: 'sess_1', cancelled: true, scope: 'queued' });
+      }
+      return json({ error: 'unexpected' }, 404);
+    },
+  });
+
+  const list = await rest.listOpenAIResponses({ sessionId: 'sess_1', limit: 10 });
+  assert.equal(list.length, 1);
+  assert.equal(list[0].id, 'resp_abc');
+  assert.equal(list[0].usage.total_tokens, 20);
+
+  const fetched = await rest.getOpenAIResponse('resp_abc');
+  assert.equal(fetched.output_text, 'Hello from H14');
+
+  const created = await rest.createOpenAIResponse({
+    input: 'Follow up',
+    previous_response_id: 'resp_abc',
+    store: false,
+  });
+  assert.equal(created.id, 'resp_def');
+  assert.equal(created.previous_response_id, 'resp_abc');
+  const createReq = seen.find(r => r.method === 'POST' && r.path === '/v1/responses');
+  assert.deepEqual(createReq?.body, {
+    input: 'Follow up',
+    stream: false,
+    previous_response_id: 'resp_abc',
+    store: false,
+  });
+
+  const del = await rest.deleteOpenAIResponse('resp_def');
+  assert.equal(del.deleted, true);
+
+  const runs = await rest.listRuns({ sessionId: 'sess_1', status: 'queued', limit: 5 });
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0].run_id, 'run_123');
+  assert.equal(runs[0].status, 'queued');
+
+  const oneRun = await rest.getRun('run_123');
+  assert.equal(oneRun.status, 'running');
+
+  const submitted = await rest.submitRun({ prompt: 'Do work', wait: false });
+  assert.equal(submitted.run_id, 'run_456');
+  assert.equal(submitted.status, 'queued');
+
+  const cancelled = await rest.cancelRun('run_456');
+  assert.equal(cancelled.cancelled, true);
+  assert.equal(cancelled.scope, 'queued');
+
+  await assert.rejects(rest.createOpenAIResponse({ input: '   ' }), /Input is required/);
+  await assert.rejects(rest.getOpenAIResponse(' '), /Response ID is required/);
+  await assert.rejects(rest.deleteOpenAIResponse(''), /Response ID is required/);
+  await assert.rejects(rest.submitRun({}), /Prompt or input is required/);
+  await assert.rejects(rest.getRun(''), /Run ID is required/);
+  await assert.rejects(rest.cancelRun(' '), /Run ID is required/);
+});

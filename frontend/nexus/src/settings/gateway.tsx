@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type {TabProps} from './shared'
+import type {GatewayRunRecord, OpenAIResponseRecord} from '../gateway/types'
 
 const modes = [
   ['local', 'Local', 'Run Jaeger on this computer.'],
@@ -24,6 +25,17 @@ export default function Page({gateway,open}:TabProps) {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [release, setRelease] = useState<Release>()
+  const [responses, setResponses] = useState<OpenAIResponseRecord[]>([])
+  const [responsesStatus, setResponsesStatus] = useState('')
+  const [responsePrompt, setResponsePrompt] = useState('')
+  const [prevResponseId, setPrevResponseId] = useState('')
+  const [storeResponse, setStoreResponse] = useState(true)
+  const [apiBusy, setApiBusy] = useState(false)
+  const [runs, setRuns] = useState<GatewayRunRecord[]>([])
+  const [runFilter, setRunFilter] = useState('')
+  const [runsStatus, setRunsStatus] = useState('')
+  const [runPrompt, setRunPrompt] = useState('')
+  const [runsBusy, setRunsBusy] = useState(false)
   const current = modes.find(([id]) => id === config.mode)
   const mode = draft ?? current?.[0]
   const locked = config.envOverride === true
@@ -46,10 +58,103 @@ export default function Page({gateway,open}:TabProps) {
         if (active && data && data.ok !== false && data.available !== false && !data.error) setConfig(data)
       } catch { if (active) setConfig({}) }
     }
+    async function loadApiData() {
+      if (gateway?.listOpenAIResponses) {
+        try {
+          const rows = await gateway.listOpenAIResponses({ limit: 20 })
+          if (active) setResponses(rows)
+        } catch { if (active) setResponses([]) }
+      }
+      if (gateway?.listRuns) {
+        try {
+          const rows = await gateway.listRuns({ status: runFilter || undefined, limit: 25 })
+          if (active) setRuns(rows)
+        } catch { if (active) setRuns([]) }
+      }
+    }
     void check()
     void read()
+    void loadApiData()
     return () => { active = false }
-  }, [gateway, client, refresh])
+  }, [gateway, client, refresh, runFilter])
+
+  async function refreshResponses() {
+    if (!gateway?.listOpenAIResponses) return
+    setApiBusy(true)
+    try {
+      setResponses(await gateway.listOpenAIResponses({ limit: 20 }))
+      setResponsesStatus('')
+    } catch { setResponsesStatus('Unable to load stored OpenAI responses.') }
+    finally { setApiBusy(false) }
+  }
+
+  async function handleCreateResponse() {
+    const prompt = responsePrompt.trim()
+    if (!prompt || !gateway?.createOpenAIResponse || apiBusy) return
+    setApiBusy(true)
+    setResponsesStatus('Creating response…')
+    try {
+      const created = await gateway.createOpenAIResponse({
+        input: prompt,
+        previous_response_id: prevResponseId.trim() || undefined,
+        store: storeResponse,
+      })
+      setResponsePrompt('')
+      if (storeResponse) setPrevResponseId(created.id)
+      setResponsesStatus('Response ' + created.id + ' (' + created.status + ') — ' + (created.output_text.slice(0, 140) || 'no output text'))
+      if (gateway.listOpenAIResponses) setResponses(await gateway.listOpenAIResponses({ limit: 20 }))
+    } catch { setResponsesStatus('Create response failed or gateway unavailable.') }
+    finally { setApiBusy(false) }
+  }
+
+  async function handleDeleteResponse(id: string) {
+    if (!gateway?.deleteOpenAIResponse || apiBusy) return
+    if (!window.confirm('Delete stored response ' + id + '?')) return
+    setApiBusy(true)
+    try {
+      await gateway.deleteOpenAIResponse(id)
+      setResponses(prev => prev.filter(r => r.id !== id))
+      if (prevResponseId === id) setPrevResponseId('')
+      setResponsesStatus('Deleted ' + id + '.')
+    } catch { setResponsesStatus('Unable to delete ' + id + '.') }
+    finally { setApiBusy(false) }
+  }
+
+  async function refreshRuns(statusOverride?: string) {
+    if (!gateway?.listRuns) return
+    const status = statusOverride !== undefined ? statusOverride : runFilter
+    setRunsBusy(true)
+    try {
+      setRuns(await gateway.listRuns({ status: status || undefined, limit: 25 }))
+      setRunsStatus('')
+    } catch { setRunsStatus('Unable to load top-level runs.') }
+    finally { setRunsBusy(false) }
+  }
+
+  async function handleSubmitRun() {
+    const prompt = runPrompt.trim()
+    if (!prompt || !gateway?.submitRun || runsBusy) return
+    setRunsBusy(true)
+    setRunsStatus('Queueing run…')
+    try {
+      const created = await gateway.submitRun({ prompt, wait: false })
+      setRunPrompt('')
+      setRunsStatus('Queued run ' + created.run_id + ' (' + created.status + ').')
+      if (gateway.listRuns) setRuns(await gateway.listRuns({ status: runFilter || undefined, limit: 25 }))
+    } catch { setRunsStatus('Submit run failed or gateway unavailable.') }
+    finally { setRunsBusy(false) }
+  }
+
+  async function handleCancelRun(runId: string) {
+    if (!gateway?.cancelRun || runsBusy) return
+    setRunsBusy(true)
+    try {
+      const res = await gateway.cancelRun(runId)
+      setRunsStatus(res.cancelled ? 'Cancelled run ' + runId + '.' : 'Run ' + runId + ' is already ' + (res.status || 'finished') + '.')
+      if (gateway.listRuns) setRuns(await gateway.listRuns({ status: runFilter || undefined, limit: 25 }))
+    } catch { setRunsStatus('Unable to cancel run ' + runId + '.') }
+    finally { setRunsBusy(false) }
+  }
 
   async function perform(label: string, work: () => Promise<void | string>) {
     if (busy) return
@@ -158,6 +263,68 @@ export default function Page({gateway,open}:TabProps) {
         <button disabled={busy || typeof config.autostart !== 'boolean'} onClick={() => action('Start at login', 'autostart', {enabled: !config.autostart})}>{config.autostart === true ? 'Disable' : 'Enable'}</button></div>
       <div className="ns-line"><div><strong>Diagnostics</strong><p>View gateway logs on this computer.</p></div>
         <button disabled={busy} onClick={() => action('Show logs', 'revealLogs')}>Show logs</button></div>
+    </div></section>
+    <section><h2>OpenAI-compatible API</h2><div className="ns-card">
+      <div className="ns-line">
+        <div><strong>Endpoints</strong><p><code>/v1/chat/completions</code> · <code>/v1/responses</code> · <code>/v1/runs</code> · <code>/v1/models</code></p></div>
+        <button disabled={apiBusy || !gateway?.listOpenAIResponses} onClick={() => void refreshResponses()}>Refresh</button>
+      </div>
+      <div className="ns-line">
+        <label htmlFor="openai-response-input">Test <code>/v1/responses</code></label>
+        <input id="openai-response-input" placeholder="Prompt input" disabled={apiBusy || !gateway?.createOpenAIResponse} value={responsePrompt} onChange={e => setResponsePrompt(e.target.value)} />
+      </div>
+      <div className="ns-line">
+        <label htmlFor="openai-prev-response">Previous response ID (optional)</label>
+        <input id="openai-prev-response" placeholder="resp_..." autoComplete="off" disabled={apiBusy} value={prevResponseId} onChange={e => setPrevResponseId(e.target.value)} />
+      </div>
+      <div className="ns-line">
+        <label><input type="checkbox" checked={storeResponse} disabled={apiBusy} onChange={e => setStoreResponse(e.target.checked)} /> Store response in gateway SQLite</label>
+        <button disabled={apiBusy || !responsePrompt.trim() || !gateway?.createOpenAIResponse} onClick={() => void handleCreateResponse()}>Send response</button>
+      </div>
+      {responsesStatus && <p role="status">{responsesStatus}</p>}
+      {responses.length === 0 ? <div className="ns-line"><p>No stored OpenAI responses.</p></div> : responses.map(resp => (
+        <div className="ns-line" key={resp.id}>
+          <div>
+            <strong>{resp.id}</strong> · <span>{resp.status}</span>{resp.model ? <> · <span>{resp.model}</span></> : null}
+            <p>{resp.output_text ? resp.output_text.slice(0, 140) : '(empty output)'} · {resp.usage.total_tokens} tok{resp.previous_response_id ? ' · prev: ' + resp.previous_response_id : ''}</p>
+          </div>
+          <div>
+            <button disabled={apiBusy} onClick={() => setPrevResponseId(resp.id)}>Chain</button>
+            <button disabled={apiBusy} onClick={() => void handleDeleteResponse(resp.id)}>Delete</button>
+          </div>
+        </div>
+      ))}
+    </div></section>
+    <section><h2>Top-level runs</h2><div className="ns-card">
+      <div className="ns-line">
+        <label htmlFor="runs-status-filter">Status filter</label>
+        <select id="runs-status-filter" disabled={runsBusy} value={runFilter} onChange={e => setRunFilter(e.target.value)}>
+          <option value="">All statuses</option>
+          <option value="queued">Queued</option>
+          <option value="running">Running</option>
+          <option value="completed">Completed</option>
+          <option value="failed">Failed</option>
+          <option value="cancelled">Cancelled</option>
+        </select>
+        <button disabled={runsBusy || !gateway?.listRuns} onClick={() => void refreshRuns()}>Refresh</button>
+      </div>
+      <div className="ns-line">
+        <label htmlFor="runs-submit-prompt">Queue run (<code>POST /v1/runs</code>)</label>
+        <input id="runs-submit-prompt" placeholder="Prompt to queue" disabled={runsBusy || !gateway?.submitRun} value={runPrompt} onChange={e => setRunPrompt(e.target.value)} />
+        <button disabled={runsBusy || !runPrompt.trim() || !gateway?.submitRun} onClick={() => void handleSubmitRun()}>Queue</button>
+      </div>
+      {runsStatus && <p role="status">{runsStatus}</p>}
+      {runs.length === 0 ? <div className="ns-line"><p>No top-level runs found.</p></div> : runs.map(run => (
+        <div className="ns-line" key={run.run_id}>
+          <div>
+            <strong>{run.run_id}</strong> · <span>{run.status}</span>{run.session_id ? <> · <span>{run.session_id}</span></> : null}
+            <p>{run.prompt ? run.prompt.slice(0, 140) : (run.error || 'No prompt preview')}</p>
+          </div>
+          {(run.status === 'queued' || run.status === 'running') && (
+            <button disabled={runsBusy} onClick={() => void handleCancelRun(run.run_id)}>Cancel</button>
+          )}
+        </div>
+      ))}
     </div></section>
   </>
 }
