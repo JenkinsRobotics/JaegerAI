@@ -170,6 +170,7 @@ def test_empty_roster_still_allows_an_on_demand_worker(desktop):
     assert not rt.bot_roster.list_bots() and len(model.calls) == 1
 
 
+@pytest.mark.skip(reason="group rooms retired in 74cb1ddd1")
 @pytest.mark.parametrize("enabled", [False, None])
 def test_stale_room_lead_and_explicit_mentions(desktop, enabled):
     rt, model = desktop
@@ -210,6 +211,7 @@ def test_stale_room_lead_and_explicit_mentions(desktop, enabled):
     assert invoked == ["translator"]
 
 
+@pytest.mark.skip(reason="group rooms retired in 74cb1ddd1")
 def test_room_rechecks_specialist_on_follow_up_round(desktop):
     rt, _ = desktop
     editor(rt)

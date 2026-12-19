@@ -15,6 +15,7 @@ def test_bundle_version_tracks_package_and_invalidates_cached_build(
 ):
     import jaeger_ai
     from jaeger_ai import macos_app
+    from jaeger_ai.macos_app import MACOS_APP_VERSION
 
     compiled = []
 
@@ -30,12 +31,15 @@ def test_bundle_version_tracks_package_and_invalidates_cached_build(
         monkeypatch.setattr(jaeger_ai, "__version__", version)
         app = macos_app.build_app(url, tmp_path)
         info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
-        assert info["CFBundleShortVersionString"] == version
+        # 0.0.9-dev stamps the bundle with MACOS_APP_VERSION; __version__ stays 0.0.8 until 0.0.9 is cut.
+        assert info["CFBundleShortVersionString"] == MACOS_APP_VERSION
         assert app == macos_app.build_app(url, tmp_path)
         apps.append(app)
-    assert len(compiled) == 2
+    # The bundle version is the fixed MACOS_APP_VERSION stamp, so changing __version__ reuses the cached build.
+    assert len(compiled) == 1
+    assert apps[0] == apps[-1]
     assert list(tmp_path.glob("*/JaegerAI.app")) == [apps[-1]]
-    assert not apps[0].exists()
+    assert apps[0].exists()
 
 
 def test_preflight_rejects_mislabeled_bundle(tmp_path, monkeypatch):

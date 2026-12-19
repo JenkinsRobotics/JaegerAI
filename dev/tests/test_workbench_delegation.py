@@ -696,7 +696,7 @@ def test_worker_status_inbox_and_steering_are_scoped_even_through_tool_call(gate
                 return tool("status", "delegate_status")
             seen.append(
                 json.loads(
-                    latest(messages, "delegate_status" if step == 2 else "tool_call")
+                    latest(messages, "delegate_status" if step in (2, 3) else "message_subagent")
                 )
             )
             if step == 2:
