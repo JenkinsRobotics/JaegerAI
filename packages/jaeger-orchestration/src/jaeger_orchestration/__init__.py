@@ -52,6 +52,21 @@ from .deep_research import (
     safe_fetch_text,
 )
 from .dry_run import DryRunReport, DryRunSimulator, SimulatedStep
+from .objective_planner import (
+    DEFAULT_CLEARED_TIERS,
+    GateDecision,
+    ObjectivePlan,
+    ObjectiveStep,
+    PermissionTier,
+    PermissionTierGate,
+    apply_objective_gate,
+    build_objective_rollup,
+    classify_step_tier,
+    enqueue_objective,
+    halt_objective_on_estop,
+    list_objective_rollups,
+    plan_objective,
+)
 from .governor import HeavyModelLease, PriorityTier, ResidencyBackend, ResourceGovernor
 from .orchestrator import (
     CronJob,
@@ -109,7 +124,13 @@ __all__ = [
     "CronJob",
     "CronSchedule",
     "CronScheduler",
+    "DEFAULT_CLEARED_TIERS",
     "DEFAULT_SPECIALISTS",
+    "GateDecision",
+    "ObjectivePlan",
+    "ObjectiveStep",
+    "PermissionTier",
+    "PermissionTierGate",
     "DeepResearchEngine",
     "DurableMailbox",
     "FencedJob",
@@ -163,5 +184,12 @@ __all__ = [
     "probe_system_snapshot",
     "safe_fetch_text",
     "validate_cron",
+    "apply_objective_gate",
+    "build_objective_rollup",
+    "classify_step_tier",
+    "enqueue_objective",
+    "halt_objective_on_estop",
+    "list_objective_rollups",
+    "plan_objective",
     "validate_kept_note",
 ]
