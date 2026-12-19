@@ -137,7 +137,9 @@
 }
 
 :root[data-theme="light"],
-[data-theme="light"] {
+[data-theme="light"],
+:root[data-light="true"],
+[data-light="true"] {
   --jg-accent: #0b62d6;
   --jg-accent-hover: #0953b8;
   --jg-accent-text: #0b62d6;
@@ -155,7 +157,8 @@
 
 @media (prefers-reduced-transparency: reduce) {
   :root,
-  :root[data-theme="light"] {
+  :root[data-theme="light"],
+  :root[data-light="true"] {
     --jg-material-thick: var(--jg-raised);
   }
 }

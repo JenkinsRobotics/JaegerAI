@@ -659,7 +659,7 @@ body,
     padding: 12px 6px !important;
     align-items: center;
   }
-  #root .nx-sidebar :is(.nx-wordmark, .nx-search-toggle, .nx-label, .nx-profile-text) {
+  #root .nx-sidebar :is(.nx-wordmark, .nx-search-toggle, .nx-label, .nx-profile-text, .nx-machines) {
     display: none !important;
   }
   #root .nx-sidebar .nx-row {
@@ -685,7 +685,7 @@ body,
     padding: 12px 6px !important;
     align-items: center;
   }
-  #root .nx-sidebar :is(.nx-wordmark, .nx-search-toggle, .nx-label, .nx-profile-text) {
+  #root .nx-sidebar :is(.nx-wordmark, .nx-search-toggle, .nx-label, .nx-profile-text, .nx-machines) {
     display: none !important;
   }
   #root .nx-sidebar .nx-row {

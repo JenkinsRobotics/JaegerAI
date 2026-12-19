@@ -356,7 +356,7 @@
 }
 .nx-chat .nx-rail .nx-rail-agent-text { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; line-height: 1.2; }
 .nx-chat .nx-rail .nx-rail-agent-name { overflow: hidden; font-size: 14px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
-.nx-chat .nx-rail .nx-rail-agent-sub { overflow: hidden; color: var(--nx-rail-ink-45); font-family: var(--nx-rail-font-mono); font-size: 12px; letter-spacing: 0.01em; text-overflow: ellipsis; white-space: nowrap; }
+.nx-chat .nx-rail .nx-rail-agent-sub { overflow: hidden; color: rgba(242, 242, 242, 0.64); font-family: var(--nx-rail-font-mono); font-size: 12px; letter-spacing: 0.01em; text-overflow: ellipsis; white-space: nowrap; }
 .nx-chat .nx-rail .nx-rail-agent-caret { width: 24px; height: 24px; margin-left: 4px; background: transparent; color: rgba(242, 242, 242, 0.64); }
 .nx-chat .nx-rail .nx-rail-agent-caret:hover { background: var(--nx-rail-fill-10); }
 
@@ -396,7 +396,7 @@
   background: transparent;
 }
 .nx-chat .nx-rail .nx-chat-rail-title { flex: 1; min-width: 0; overflow: hidden; font-size: 14px; font-weight: 500; line-height: 20px; color: var(--nx-rail-ink); text-overflow: ellipsis; white-space: nowrap; }
-.nx-chat .nx-rail .nx-chat-rail-time { flex: none; color: var(--nx-rail-ink-45); font-family: var(--nx-rail-font-mono); font-size: 12px; font-variant-numeric: tabular-nums; letter-spacing: 0.01em; line-height: 16px; white-space: nowrap; }
+.nx-chat .nx-rail .nx-chat-rail-time { flex: none; color: rgba(242, 242, 242, 0.64); font-family: var(--nx-rail-font-mono); font-size: 12px; font-variant-numeric: tabular-nums; letter-spacing: 0.01em; line-height: 16px; white-space: nowrap; }
 
 .nx-chat .nx-rail .nx-chat-rail-actions,
 .nx-chat .nx-rail .nx-chat-rail-confirm {

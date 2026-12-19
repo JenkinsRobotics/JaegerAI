@@ -183,6 +183,11 @@
 .nx-app[data-sidebar-closed="true"] .nx-machines {
   display: none;
 }
+@media (min-width: 600px) and (max-width: 1199px) {
+  .nx-sidebar .nx-machines {
+    display: none;
+  }
+}
 
 /* Compact mobile drawer: >= 44px touch targets */
 @media (max-width: 599px) {
