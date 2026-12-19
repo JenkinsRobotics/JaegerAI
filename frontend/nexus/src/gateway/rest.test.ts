@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createGateway, GatewayHttpError } from './index.ts';
-import { RestClient, toChatSearchHit, toEstopStatus, toRoutineCatchUpStatus, toRoutineHealth, toRoutineIncident, toRoutineRunEntry, toModelInfo, toRoutingInfo, toSessionLineage, toSessionSummary } from './rest.ts';
+import { RestClient, toChatSearchHit, toEstopStatus, toChannelDraft,
+  toRoutineCatchUpStatus, toRoutineHealth, toRoutineIncident, toRoutineRunEntry, toModelInfo, toRoutingInfo, toSessionLineage, toSessionSummary } from './rest.ts';
 
 type Handler = (req: IncomingMessage, res: ServerResponse, body: Record<string, unknown>) => void;
 
@@ -333,6 +334,91 @@ test('H10 routine runs, incidents and catch-up round-trip /v1/sessions/sess_jaeg
     assert.equal(toRoutineIncident(null), null);
     assert.equal(toRoutineRunEntry({}), null);
     assert.deepEqual(toRoutineCatchUpStatus(null), { overdue: [], planned: [] });
+  } finally {
+    await fake.close();
+  }
+});
+
+test('G15 channel outbox drafts: list, update, approve and discard', async () => {
+  const drafts = new Map<string, Record<string, unknown>>([
+    ['msg_1', {
+      message_id: 'msg_1',
+      channel: 'slack',
+      recipient: '#ops',
+      body: 'Deploy window starts at 9am',
+      status: 'queued_for_approval',
+      dry_run: false,
+      approved: false,
+      receipt: {},
+      created_at: 1700001000,
+    }],
+  ]);
+  const fake = await startFakeHttp((req, res, body) => {
+    if (req.method === 'GET' && req.url === '/v1/channels/drafts?status=queued_for_approval&limit=50') {
+      const pending = Array.from(drafts.values()).filter((d) => d.status === 'queued_for_approval');
+      return json(res, 200, { ok: true, drafts: pending, pending_count: pending.length });
+    }
+    if (req.method === 'PATCH' && req.url === '/v1/channels/messages/msg_1') {
+      const row = drafts.get('msg_1');
+      if (!row) return json(res, 404, { ok: false, error: 'message not found' });
+      if (typeof body.recipient === 'string') row.recipient = body.recipient;
+      if (typeof body.body === 'string') row.body = body.body;
+      return json(res, 200, { ok: true, message: row });
+    }
+    if (req.method === 'POST' && req.url === '/v1/channels/messages/msg_1/approve') {
+      const row = drafts.get('msg_1');
+      if (!row) return json(res, 404, { ok: false, error: 'message not found' });
+      row.status = 'sent';
+      row.approved = true;
+      return json(res, 200, { ok: true, message: row });
+    }
+    if (req.method === 'POST' && req.url === '/v1/channels/messages/msg_2/discard') {
+      return json(res, 200, {
+        ok: true,
+        message: {
+          message_id: 'msg_2',
+          channel: 'email',
+          recipient: 'owner@example.com',
+          body: 'Stale note',
+          status: 'discarded',
+          dry_run: false,
+          approved: false,
+          receipt: typeof body.reason === 'string' ? { discarded_reason: body.reason } : {},
+          created_at: 1700001050,
+        },
+      });
+    }
+    if (req.method === 'POST' && req.url === '/v1/channels/messages/missing/discard') {
+      return json(res, 404, { ok: false, error: 'message not found' });
+    }
+    return json(res, 404, { ok: false, error: 'not found' });
+  });
+  try {
+    const rest = new RestClient({ baseUrl: fake.origin });
+    const list = await rest.listChannelDrafts();
+    assert.equal(list.length, 1);
+    assert.equal(list[0].messageId, 'msg_1');
+    assert.equal(list[0].channel, 'slack');
+    assert.equal(list[0].recipient, '#ops');
+
+    const edited = await rest.updateChannelDraft('msg_1', { recipient: '#eng', body: 'Deploy window starts at 10am' });
+    assert.equal(edited.recipient, '#eng');
+    assert.equal(edited.body, 'Deploy window starts at 10am');
+
+    const approved = await rest.approveChannelDraft('msg_1', false);
+    assert.equal(approved.status, 'sent');
+    assert.equal(approved.approved, true);
+    assert.deepEqual(await rest.listChannelDrafts(), []);
+
+    const discarded = await rest.discardChannelDraft('msg_2', '  no longer needed  ');
+    assert.equal(discarded.status, 'discarded');
+    assert.deepEqual(discarded.receipt, { discarded_reason: 'no longer needed' });
+
+    await assert.rejects(rest.discardChannelDraft('missing'), (e: unknown) => e instanceof GatewayHttpError && e.status === 404);
+    assert.equal(toChannelDraft(null), null);
+    assert.equal(toChannelDraft({}), null);
+    assert.deepEqual(fake.requests.find((c) => c.url.endsWith('/approve'))?.body, { retry: false });
+    assert.deepEqual(fake.requests.find((c) => c.url.endsWith('/msg_2/discard'))?.body, { reason: 'no longer needed' });
   } finally {
     await fake.close();
   }

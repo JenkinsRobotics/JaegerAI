@@ -14,7 +14,7 @@
 //  - `GET  /health`                    -> `{ok, status, version, model, ...runtime_info}` (`routes_system_admin.py:58-81`)
 
 import { supportsPreferences, validPreferences, validBackup } from './settings.ts';
-import type { ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
+import type { ChannelDraft, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
 
 export interface RestClientOptions {
   /** Origin of the gateway, e.g. `http://127.0.0.1:33418`. */
@@ -579,6 +579,61 @@ export class RestClient {
     return toEstopStatus(data);
   }
 
+
+  async listChannelDrafts(status = 'queued_for_approval', limit = 50): Promise<ChannelDraft[]> {
+    const q = new URLSearchParams({ status, limit: String(limit) });
+    const data = await this.call<Json>('GET', `/v1/channels/drafts?${q.toString()}`);
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to list channel drafts.', 400);
+    }
+    return Array.isArray(data.drafts)
+      ? data.drafts.map(toChannelDraft).filter((d): d is ChannelDraft => d !== null)
+      : [];
+  }
+
+  async updateChannelDraft(messageId: string, patch: { recipient?: string; body?: string }): Promise<ChannelDraft> {
+    const body: Json = {};
+    if (typeof patch.recipient === 'string') body.recipient = patch.recipient;
+    if (typeof patch.body === 'string') body.body = patch.body;
+    const data = await this.call<Json>('PATCH', `/v1/channels/messages/${encodeURIComponent(messageId)}`, body);
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to update channel draft.', 400);
+    }
+    const msg = toChannelDraft(data.message);
+    if (!msg) throw new GatewayHttpError('Invalid channel draft response.', 502);
+    return msg;
+  }
+
+  async approveChannelDraft(messageId: string, retry = false): Promise<ChannelDraft> {
+    const data = await this.call<Json>(
+      'POST',
+      `/v1/channels/messages/${encodeURIComponent(messageId)}/approve`,
+      { retry: Boolean(retry) },
+    );
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to approve channel draft.', 400);
+    }
+    const msg = toChannelDraft(data.message);
+    if (!msg) throw new GatewayHttpError('Invalid channel draft response.', 502);
+    return msg;
+  }
+
+  async discardChannelDraft(messageId: string, reason?: string): Promise<ChannelDraft> {
+    const clean = (reason ?? '').trim();
+    const payload: Json = clean ? { reason: clean } : {};
+    const data = await this.call<Json>(
+      'POST',
+      `/v1/channels/messages/${encodeURIComponent(messageId)}/discard`,
+      payload,
+    );
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to discard channel draft.', 400);
+    }
+    const msg = toChannelDraft(data.message);
+    if (!msg) throw new GatewayHttpError('Invalid channel draft response.', 502);
+    return msg;
+  }
+
   async listModels(refresh=false): Promise<ModelInfo[]> {
     const data = await this.call<Json>('GET', refresh?'/v1/models?refresh=1':'/v1/models');
     const entries = Array.isArray(data.models) ? data.models : Array.isArray(data.data) ? data.data : [];
@@ -723,5 +778,22 @@ export function toRoutineCatchUpStatus(raw: unknown): RoutineCatchUpStatus {
     planned: Array.isArray(row.planned)
       ? row.planned.map(toCatchUpItem).filter((i): i is RoutineCatchUpItem => i !== null)
       : [],
+  };
+}
+
+export function toChannelDraft(raw: unknown): ChannelDraft | null {
+  if (!isRecord(raw)) return null;
+  const messageId = text(raw.message_id);
+  if (!messageId) return null;
+  return {
+    messageId,
+    channel: text(raw.channel) || 'local_log',
+    recipient: text(raw.recipient),
+    body: text(raw.body),
+    status: text(raw.status) || 'queued_for_approval',
+    dryRun: raw.dry_run === true,
+    approved: raw.approved === true,
+    receipt: isRecord(raw.receipt) ? raw.receipt : {},
+    createdAt: num(raw.created_at) ?? 0,
   };
 }

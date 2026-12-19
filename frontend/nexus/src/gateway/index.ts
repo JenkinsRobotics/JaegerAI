@@ -319,6 +319,10 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     closeRoutineIncident: (incidentId, note) => rest.closeRoutineIncident(incidentId, note),
     getRoutineCatchUp: () => rest.getRoutineCatchUp(),
     planRoutineCatchUp: () => rest.planRoutineCatchUp(),
+    listChannelDrafts: (status, limit) => rest.listChannelDrafts(status, limit),
+    updateChannelDraft: (messageId, patch) => rest.updateChannelDraft(messageId, patch),
+    approveChannelDraft: (messageId, retry) => rest.approveChannelDraft(messageId, retry),
+    discardChannelDraft: (messageId, reason) => rest.discardChannelDraft(messageId, reason),
     pendingApprovals: () => rest.pendingApprovals(),
 
     onEvent(handler: (event: GatewayEvent) => void): () => void {

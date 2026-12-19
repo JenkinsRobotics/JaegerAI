@@ -166,6 +166,15 @@ export interface Gateway {
   getRoutineCatchUp?(): Promise<RoutineCatchUpStatus>;
   /** H10 plan staggered catch-up for overdue recurring routines (POST /v1/sessions/{main}/routine-catch-up). */
   planRoutineCatchUp?(): Promise<{ count: number }>;
+  /** G15 outbound channel drafts awaiting review (GET /v1/channels/drafts). */
+  listChannelDrafts?(status?: string, limit?: number): Promise<ChannelDraft[]>;
+  /** G15 edit recipient and/or body of a queued outbound draft (PATCH /v1/channels/messages/{id}). */
+  updateChannelDraft?(messageId: string, patch: { recipient?: string; body?: string }): Promise<ChannelDraft>;
+  /** G15 approve and send a queued outbound draft (POST /v1/channels/messages/{id}/approve). */
+  approveChannelDraft?(messageId: string, retry?: boolean): Promise<ChannelDraft>;
+  /** G15 discard a queued outbound draft without sending (POST /v1/channels/messages/{id}/discard). */
+  discardChannelDraft?(messageId: string, reason?: string): Promise<ChannelDraft>;
+
   connect(): Promise<void>;
   close(): void;
   openSession(sessionId: string): Promise<HistoryMessage[]>;
@@ -403,3 +412,16 @@ export type SystemSnapshot = { cpuPct: number | null; gpuPct: number | null; ram
 
 /** Global emergency stop state as reported by `/v1/system/estop`. */
 export type EstopStatus = { active: boolean; dispatchPaused: boolean; reason: string };
+
+/** G15 outbound channel draft queued for owner review (GET /v1/channels/drafts). */
+export type ChannelDraft = {
+  messageId: string;
+  channel: string;
+  recipient: string;
+  body: string;
+  status: string;
+  dryRun: boolean;
+  approved: boolean;
+  receipt: Record<string, unknown>;
+  createdAt: number;
+};
