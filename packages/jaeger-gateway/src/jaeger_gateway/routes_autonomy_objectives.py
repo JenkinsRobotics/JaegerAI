@@ -21,6 +21,20 @@ def register_autonomy_objective_routes(
 ) -> None:
     """Register /v1/autonomy/objectives* endpoints on the gateway aiohttp app."""
 
+    async def autonomy_plans(request: web.Request) -> web.Response:
+        if not owner_local_only(request):
+            return web.json_response({"ok": False, "error": "Work plan review requires the local owner."}, status=403)
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "task board unavailable"}, status=501)
+        if request.method == "GET":
+            result = await asyncio.to_thread(autonomy_subagents_handler, "plan_list", {})
+        else:
+            body = await strict_json_object(request)
+            if isinstance(body, web.Response):
+                return body
+            result = await asyncio.to_thread(autonomy_subagents_handler, "plan_move", {"plan_id": request.match_info["plan_id"], "move": body.get("move")})
+        return web.json_response(result, status=200 if result.get("ok") else int(result.get("status") or 400))
+
     async def autonomy_objective_plan_post(request: web.Request) -> web.Response:
         if not has_owner_access(request):
             return web.json_response({"ok": False, "error": "Objective planning requires owner access."}, status=403)
@@ -84,6 +98,8 @@ def register_autonomy_objective_routes(
         )
         return web.json_response(res, status=200 if res.get("ok") else int(res.get("status") or 400))
 
+    app.router.add_get("/v1/autonomy/board/plans", autonomy_plans)
+    app.router.add_post("/v1/autonomy/board/plans/{plan_id}", autonomy_plans)
     app.router.add_post("/v1/autonomy/objectives/plan", autonomy_objective_plan_post)
     app.router.add_get("/v1/autonomy/objectives", autonomy_objectives_list_get)
     app.router.add_get("/v1/autonomy/objectives/{objective_id}/rollup", autonomy_objective_rollup_get)
