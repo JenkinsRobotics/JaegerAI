@@ -18,6 +18,7 @@ from .coordinator import RunCoordinator
 from .droid_voice import transcribe_clip
 from .modules import ModuleToggleRegistry
 from .extensions import ExtensionRegistry, ExtensionUnavailable, register_extension_routes
+from .plugin_runtime import PluginRuntime, register_plugin_routes
 from .routes_awake import register_awake_routes
 from .routes_business import register_business_routes
 from .routes_autonomy_board import register_autonomy_board_routes
@@ -110,6 +111,7 @@ def create_gateway_app(
     kanban_board: Any = None,
     kanban_board_provider: Callable[[], Any] | None = None,
     extension_registry: ExtensionRegistry | None = None,
+    plugin_runtime: PluginRuntime | None = None,
     reminder_store: Any = None,
     avatar_packs_provider: Callable[[], dict[str, Any]] | None = None,
     characters_getter: Callable[[], dict[str, Any]] | None = None,
@@ -300,8 +302,10 @@ def create_gateway_app(
     extensions = extension_registry or ExtensionRegistry(store, probes={"kanban": board_probe} if board_probe else {})
     if business_store_provider is None:
         business_store_provider = lambda: business_store
+    plugins = plugin_runtime or PluginRuntime(store)
     register_extension_routes(app, extensions)
-    register_settings_routes(app, store, model_ledger=model_ledger)
+    register_plugin_routes(app, plugins)
+    register_settings_routes(app, store, model_ledger=model_ledger, plugin_runtime=plugins)
     from functools import partial
     from .inbox_delivery import inbox_for
     from .navigation_agents import read_agents
@@ -314,7 +318,7 @@ def create_gateway_app(
     register_agent_profile_routes(app, store)
     from .navigation_market import read_market
     register_navigation_routes(app, store, inbox=inbox, readers={
-        'market': partial(read_market, extensions=extensions),
+        'market': partial(read_market, extensions=extensions, plugin_runtime=plugins),
         'agents': partial(read_agents, runtime=navigation_runtime),
         'connections': partial(read_connections, runtime=navigation_runtime),
         'routines': partial(read_routines, runtime=navigation_runtime),

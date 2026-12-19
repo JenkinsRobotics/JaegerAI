@@ -68,7 +68,7 @@ def _unique(pairs):
     return obj
 
 
-def register_settings_routes(app: web.Application, store: GatewayStore, *, model_ledger: Any = None) -> None:
+def register_settings_routes(app: web.Application, store: GatewayStore, *, model_ledger: Any = None, plugin_runtime: Any = None) -> None:
     async def settings(request: web.Request) -> web.Response:
         if not is_owner_actor(request) or "*" not in request.get(SCOPES_KEY, ()):
             return _error("Owner access required", 403)
@@ -126,6 +126,49 @@ def register_settings_routes(app: web.Application, store: GatewayStore, *, model
             except (sqlite3.Error, ValueError):
                 return _error("Usage analytics unavailable", 503)
             return web.json_response({"ok": True, "result": report}, headers={"Cache-Control": "no-store"})
+        elif tab == "plugins" and op == "read":
+            if set(body) != {"tab"}:
+                return _error("Invalid plugins read")
+            if plugin_runtime is None:
+                return _error("Plugin runtime unavailable", 503)
+            try:
+                snap = await asyncio.to_thread(plugin_runtime.settings_snapshot)
+            except (sqlite3.Error, ValueError):
+                return _error("Plugin settings unavailable", 503)
+            return web.json_response({"ok": True, "result": snap}, headers={"Cache-Control": "no-store"})
+        elif tab == "plugins" and op == "action":
+            if set(body) != {"tab", "action", "input"}:
+                return _error("Unsupported plugins action")
+            if plugin_runtime is None:
+                return _error("Plugin runtime unavailable", 503)
+            data = body["input"]
+            if not isinstance(data, dict):
+                return _error("Invalid plugins action input")
+            action = body["action"]
+            if action == "manage":
+                return web.json_response({"ok": True, "result": {"tab": "integrations"}})
+            if action == "profile":
+                profile = data.get("profile", "default")
+                if not isinstance(profile, str) or not profile.strip():
+                    return _error("Invalid plugin profile")
+                try:
+                    snap = await asyncio.to_thread(plugin_runtime.settings_snapshot, profile=profile.strip())
+                except ValueError as exc:
+                    return _error(str(exc), 400)
+                return web.json_response({"ok": True, "result": snap}, headers={"Cache-Control": "no-store"})
+            if action == "settings":
+                key = data.get("key")
+                values = data.get("values")
+                if not isinstance(key, str) or not key.strip() or not isinstance(values, dict):
+                    return _error("Expected plugin key and values object")
+                try:
+                    updated = await asyncio.to_thread(plugin_runtime.update_settings, key.strip(), values)
+                except KeyError:
+                    return _error("Plugin not installed", 404)
+                except ValueError as exc:
+                    return _error(str(exc), 400)
+                return web.json_response({"ok": True, "result": {"plugin": updated}}, headers={"Cache-Control": "no-store"})
+            return _error("Unsupported plugins action")
         elif tab == "backup" and op == "action":
             if set(body) != {"tab", "action", "input"}:
                 return _error("Unsupported backup request")

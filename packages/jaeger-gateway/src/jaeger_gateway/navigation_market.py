@@ -3,14 +3,31 @@ from pathlib import Path
 from jaeger_skills import STARTER_SKILLS, parse_frontmatter
 
 
-def read_market(store, params, *, extensions=None):
+def read_market(store, params, *, extensions=None, plugin_runtime=None):
     if set(params) != {'kind'}:
         raise ValueError
-    if params['kind'] == 'plugins' and extensions is not None:
-        return {'scope': 'gateway_extensions', 'items': [
-            dict(id=row['id'], label=row['label'], description=row['description'],
-                 installed=row['installed'], installable=False)
-            for row in extensions.snapshot()]}
+    if params['kind'] == 'plugins' and (extensions is not None or plugin_runtime is not None):
+        items = []
+        if extensions is not None:
+            items.extend(
+                dict(id=row['id'], label=row['label'], description=row['description'],
+                     installed=row['installed'], installable=False)
+                for row in extensions.snapshot()
+            )
+        if plugin_runtime is not None:
+            for entry in plugin_runtime.list_catalog():
+                items.append(dict(
+                    id=entry['id'],
+                    label=entry['label'],
+                    description=entry['description'],
+                    installed=entry['installed'],
+                    installable=entry['installable'],
+                    source='catalog',
+                    category=entry['category'],
+                    version=entry['version'],
+                ))
+        scope = 'gateway_extensions_and_catalog' if plugin_runtime is not None else 'gateway_extensions'
+        return {'scope': scope, 'catalog_available': plugin_runtime is not None, 'items': items}
     if params['kind'] != 'skills':
         raise NotImplementedError
     root = Path(store.db_path).parent / 'skills'
