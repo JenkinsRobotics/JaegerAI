@@ -51,6 +51,8 @@ from .idle_restart import IdleRestartController
 from .routes_reliability import register_reliability_routes
 from jaeger_tools.worktree_pool import WorktreePool
 from .routes_worktree_pool import register_worktree_pool_routes
+from jaeger_memory.backup import SqliteBackupManager
+from .routes_backup import register_backup_routes
 from jaeger_orchestration import AssignmentRuntime, SubagentResumeController
 from .routes_subagent_resume import register_subagent_resume_routes
 from .routes_vault import VAULT_KEY, register_vault_routes
@@ -226,6 +228,7 @@ def create_gateway_app(
     idle_restart: IdleRestartController | None = None,
     delivery_ledger: DeliveryLedger | None = None,
     worktree_pool: WorktreePool | None = None,
+    backup_manager: SqliteBackupManager | None = None,
     subagent_resume: SubagentResumeController | None = None,
     on_subagent_continue: Callable[[str], Any] | None = None,
     model_warmer: Callable[..., dict[str, Any]] | None = None,
@@ -387,6 +390,8 @@ def create_gateway_app(
         app.on_cleanup.append(_close_owned_ledger)
     active_worktree_pool = worktree_pool or WorktreePool(base_dir=store.db_path.parent / "worktree-pool")
     register_worktree_pool_routes(app, worktree_pool=active_worktree_pool, global_bus=global_bus)
+    active_backup_manager = backup_manager or SqliteBackupManager(store.db_path.parent)
+    register_backup_routes(app, backup_manager=active_backup_manager, global_bus=global_bus)
     active_subagent_resume = subagent_resume or SubagentResumeController(AssignmentRuntime(store.db_path.parent))
     register_subagent_resume_routes(app, controller=active_subagent_resume, global_bus=global_bus, on_continue=on_subagent_continue)
     register_browser_routes(
