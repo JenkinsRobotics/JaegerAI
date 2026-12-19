@@ -138,6 +138,7 @@ def build_runtime_app(
         cookbook_provider=lambda **kw: cookbook_info(rt, **kw),
         roundtable_runner=lambda **kw: run_roundtable(rt, **kw),
         model_telemetry_provider=lambda **kw: model_telemetry_info(rt, **kw),
+        model_ledger=getattr(rt, "model_ledger", None),
         model_risk_provider=lambda **kw: model_risk_cards(rt, **kw),
         model_eval_runner=lambda **kw: run_model_eval(rt, **kw),
         model_providers_getter=lambda: providers_info(rt),

@@ -8,6 +8,9 @@ import sqlite3
 from aiohttp import web
 
 from .routes_helpers import SCOPES_KEY, is_owner_actor
+from typing import Any
+
+from .monitoring_insights import build_usage_insights
 from .store import GatewayStore
 
 # First allowed value is the default. Exact type checks keep bool distinct from int.
@@ -65,7 +68,7 @@ def _unique(pairs):
     return obj
 
 
-def register_settings_routes(app: web.Application, store: GatewayStore) -> None:
+def register_settings_routes(app: web.Application, store: GatewayStore, *, model_ledger: Any = None) -> None:
     async def settings(request: web.Request) -> web.Response:
         if not is_owner_actor(request) or "*" not in request.get(SCOPES_KEY, ()):
             return _error("Owner access required", 403)
@@ -90,6 +93,39 @@ def register_settings_routes(app: web.Application, store: GatewayStore) -> None:
         elif tab in OPTIONS and op == "read":
             if set(body) != {"tab"}:
                 return _error("Invalid settings read")
+        elif tab == "usage" and op == "read":
+            if set(body) != {"tab"}:
+                return _error("Invalid usage read")
+            try:
+                report = await asyncio.to_thread(
+                    build_usage_insights, store, model_ledger=model_ledger, period_days=30, agent_id="all",
+                )
+            except (sqlite3.Error, ValueError):
+                return _error("Usage analytics unavailable", 503)
+            return web.json_response({"ok": True, "result": report}, headers={"Cache-Control": "no-store"})
+        elif tab == "usage" and op == "action":
+            if set(body) != {"tab", "action", "input"} or body["action"] != "analytics":
+                return _error("Unsupported usage action")
+            data = body["input"]
+            if not isinstance(data, dict) or not data.keys() <= {"period_days", "agent_id"}:
+                return _error("Invalid usage analytics input")
+            period_days = data.get("period_days", 30)
+            agent_id = data.get("agent_id", "all")
+            if type(period_days) is not int or not (1 <= period_days <= 365):
+                return _error("period_days must be an integer between 1 and 365")
+            if not isinstance(agent_id, str) or not agent_id.strip() or len(agent_id.strip()) > 128:
+                return _error("agent_id must be a non-empty string up to 128 characters")
+            try:
+                report = await asyncio.to_thread(
+                    build_usage_insights,
+                    store,
+                    model_ledger=model_ledger,
+                    period_days=period_days,
+                    agent_id=agent_id.strip(),
+                )
+            except (sqlite3.Error, ValueError):
+                return _error("Usage analytics unavailable", 503)
+            return web.json_response({"ok": True, "result": report}, headers={"Cache-Control": "no-store"})
         elif tab == "backup" and op == "action":
             if set(body) != {"tab", "action", "input"}:
                 return _error("Unsupported backup request")

@@ -90,6 +90,7 @@ def create_gateway_app(
     cookbook_provider: Callable[..., dict[str, Any]] | None = None,
     roundtable_runner: Callable[..., dict[str, Any]] | None = None,
     model_telemetry_provider: Callable[..., dict[str, Any]] | None = None,
+    model_ledger: Any = None,
     model_risk_provider: Callable[..., dict[str, Any]] | None = None,
     model_eval_runner: Callable[..., dict[str, Any]] | None = None,
     model_providers_getter: Callable[[], dict[str, Any]] | None = None,
@@ -300,7 +301,7 @@ def create_gateway_app(
     if business_store_provider is None:
         business_store_provider = lambda: business_store
     register_extension_routes(app, extensions)
-    register_settings_routes(app, store)
+    register_settings_routes(app, store, model_ledger=model_ledger)
     from functools import partial
     from .inbox_delivery import inbox_for
     from .navigation_agents import read_agents
@@ -442,6 +443,7 @@ def create_gateway_app(
         gateway_restarter=gateway_restarter, soak_reporter=soak_reporter, soak_resetter=soak_resetter,
         efficiency_getter=efficiency_getter, onboarding_provider=onboarding_provider, onboarding_completer=onboarding_completer,
         subsystem_supervisor=active_supervisor,
+        model_ledger=model_ledger,
     )
     register_identity_routes(
         app, identity_store=identity_store, owner_forecast_provider=owner_forecast_provider,

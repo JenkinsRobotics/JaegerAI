@@ -10,6 +10,7 @@ from typing import Any, Callable, Mapping
 from aiohttp import web
 
 from .modules import ModuleToggleRegistry
+from .monitoring_insights import build_usage_insights
 from .routes_helpers import (
     SCOPES_KEY,
     emit_global,
@@ -51,6 +52,7 @@ def register_system_admin_routes(
     onboarding_provider: Callable[[], dict[str, Any]] | None = None,
     onboarding_completer: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     subsystem_supervisor: Any = None,
+    model_ledger: Any = None,
 ) -> ModuleToggleRegistry:
     """Register `/health`, `/v1/system/*`, `/v1/diagnostics`, and `/v1/onboarding*` routes."""
     modules = modules_registry if modules_registry is not None else ModuleToggleRegistry(store.db_path.parent)
@@ -110,6 +112,28 @@ def register_system_admin_routes(
         return web.json_response(
             {"profile": profile, "days": days, "tools": tools}, headers={"Cache-Control": "no-store"},
         )
+
+    async def monitoring_insights(request: web.Request) -> web.Response:
+        if not is_owner_actor(request) or "*" not in request.get(SCOPES_KEY, ()):
+            return web.json_response({"ok": False, "error": "Owner access required."}, status=403)
+        agent_id = (request.query.get("agent_id") or "all").strip()
+        try:
+            days = int(request.query.get("days", "30"))
+        except ValueError:
+            days = 0
+        if not agent_id or len(agent_id) > 128 or not (1 <= days <= 365):
+            return web.json_response(
+                {"ok": False, "error": "Choose an agent_id (<=128 chars) and days between 1 and 365."},
+                status=400,
+            )
+        report = await asyncio.to_thread(
+            build_usage_insights,
+            store,
+            model_ledger=model_ledger,
+            period_days=days,
+            agent_id=agent_id,
+        )
+        return web.json_response({"ok": True, **report}, headers={"Cache-Control": "no-store"})
 
     async def get_system_mode(_request: web.Request) -> web.Response:
         if mode_getter is None:
@@ -420,6 +444,7 @@ def register_system_admin_routes(
     app.router.add_get("/health", health)
     app.router.add_get("/v1/diagnostics", diagnostics)
     app.router.add_get("/v1/tools/usage", tool_usage)
+    app.router.add_get("/v1/monitoring/insights", monitoring_insights)
     app.router.add_get("/v1/system/subsystems", get_system_subsystems)
     app.router.add_get("/v1/system/mode", get_system_mode)
     app.router.add_post("/v1/system/mode", set_system_mode)
