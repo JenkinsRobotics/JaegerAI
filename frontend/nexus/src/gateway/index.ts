@@ -460,6 +460,14 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     mergeBackWorktree: (leaseId, input) => rest.mergeBackWorktree(leaseId, input),
     releaseWorktree: (leaseId, input) => rest.releaseWorktree(leaseId, input),
     gcWorktrees: (input) => rest.gcWorktrees(input),
+    listSubagentResumes: (query) => rest.listSubagentResumes(query),
+    getSubagentResume: (assignmentId, query) => rest.getSubagentResume(assignmentId, query),
+    setSubagentResumeSpec: (assignmentId, input) => rest.setSubagentResumeSpec(assignmentId, input),
+    checkpointSubagent: (assignmentId, input) => rest.checkpointSubagent(assignmentId, input),
+    stopSubagentResume: (assignmentId, input) => rest.stopSubagentResume(assignmentId, input),
+    continueSubagent: (assignmentId, input) => rest.continueSubagent(assignmentId, input),
+    validateSubagentOutput: (assignmentId, input) => rest.validateSubagentOutput(assignmentId, input),
+    runSubagentAutoResume: (dispatch) => rest.runSubagentAutoResume(dispatch),
 
     onEvent(handler: (event: GatewayEvent) => void): () => void {
       handlers.add(handler);

@@ -3938,3 +3938,268 @@ test('P1-6 WorktreePool REST methods: list, detail+diff, snapshot, restore, merg
     await fake.close();
   }
 });
+
+test('P1-1/M1 subagent resume endpoints: list, detail, spec, checkpoint, stop, continue, validate, auto-resume', async () => {
+  let lastListUrl = '';
+  let lastDetailUrl = '';
+  let lastSpecBody: Record<string, unknown> = {};
+  let lastCheckpointBody: Record<string, unknown> | null = null;
+  let lastStopBody: Record<string, unknown> | null = null;
+  let lastContinueBody: Record<string, unknown> | null = null;
+  let continueCalls = 0;
+  let validateCalls = 0;
+  let lastAutoResumeBody: Record<string, unknown> | null = null;
+
+  const sampleAssignment = {
+    assignment_id: 'asgn_01',
+    root_id: 'asgn_01',
+    parent_id: '',
+    depth: 0,
+    origin: 'person',
+    requester: 'owner',
+    assignee: 'coder',
+    title: 'Implement schema contract',
+    brief: 'Return valid JSON summary.',
+    mode: 'work',
+    status: 'paused',
+    outcome: 'paused',
+    outcome_detail: 'Waiting for owner',
+    result: '',
+    executions: 1,
+    continuations: 0,
+    restarts: 0,
+    last_error_text: '',
+    agent_id: 'coder',
+    created_at: 1700000000,
+    updated_at: 1700000100,
+    started_at: 1700000010,
+    finished_at: null,
+  };
+
+  const sampleSpec = {
+    output_schema: { type: 'object', required: ['summary'] },
+    max_schema_retries: 2,
+    schema_retries: 0,
+    keeps_worktree: true,
+    worktree_path: '/tmp/wt/asgn_01',
+    worktree_lease_id: 'wt_01',
+    auto_resume_enabled: true,
+    max_auto_resumes: 1,
+    checkpoint_step: 2,
+    checkpoint_summary: 'Halfway done',
+    checkpoint_artifacts: ['src/app.ts'],
+    checkpoint_updated_at: 1700000090,
+    last_stop_reason: 'paused',
+    last_validation_errors: [],
+    parsed_output: null,
+    continuation_history: [],
+  };
+
+  const fake = await startFakeHttp((req, res, body) => {
+    const url = req.url ?? '';
+    if (req.method === 'GET' && url.startsWith('/v1/system/subagents/resume?')) {
+      lastListUrl = url;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        ok: true,
+        total: 1,
+        counts: {
+          by_status: { paused: 1 },
+          resumable: 1,
+          with_schema: 1,
+          with_worktree: 1,
+          auto_resume_enabled: 1,
+        },
+        items: [{ assignment: sampleAssignment, resume_spec: sampleSpec, continuable: true }],
+      }));
+      return;
+    }
+    if (req.method === 'GET' && url.startsWith('/v1/system/subagents/resume/asgn_01?')) {
+      lastDetailUrl = url;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        ok: true,
+        assignment: sampleAssignment,
+        resume_spec: sampleSpec,
+        continuable: true,
+        brief: 'Effective brief with checkpoint step 2',
+        events: [{ id: 7, event_type: 'checkpoint', detail: 'step=2', created_at: 1700000090 }],
+      }));
+      return;
+    }
+    if (req.method === 'POST' && url === '/v1/system/subagents/resume/asgn_01/spec') {
+      lastSpecBody = body;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, assignment_id: 'asgn_01', resume_spec: sampleSpec }));
+      return;
+    }
+    if (req.method === 'POST' && url === '/v1/system/subagents/resume/asgn_01/checkpoint') {
+      lastCheckpointBody = body;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        ok: true,
+        assignment_id: 'asgn_01',
+        resume_spec: { ...sampleSpec, checkpoint_step: 3, checkpoint_summary: 'Tests passing' },
+      }));
+      return;
+    }
+    if (req.method === 'POST' && url === '/v1/system/subagents/resume/asgn_01/stop') {
+      lastStopBody = body;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        ok: true,
+        assignment_id: 'asgn_01',
+        status: 'paused',
+        keeps_worktree: true,
+        worktree_path: '/tmp/wt/asgn_01',
+        worktree_lease_id: 'wt_01',
+      }));
+      return;
+    }
+    if (req.method === 'POST' && url === '/v1/system/subagents/resume/asgn_01/continue') {
+      lastContinueBody = body;
+      continueCalls += 1;
+      if (continueCalls === 1) {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({
+          ok: true,
+          assignment_id: 'asgn_01',
+          status: 'queued',
+          continuations: 1,
+          keeps_worktree: true,
+          dispatched: true,
+        }));
+      } else if (continueCalls === 2) {
+        res.writeHead(409, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({
+          ok: false,
+          status: 'running',
+          error: "Assignment asgn_01 in status 'running' cannot be continued.",
+        }));
+      } else {
+        res.writeHead(404, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Assignment not found: asgn_01' }));
+      }
+      return;
+    }
+    if (req.method === 'POST' && url === '/v1/system/subagents/resume/asgn_01/validate') {
+      validateCalls += 1;
+      if (validateCalls === 1) {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({
+          ok: true,
+          status: 'completed',
+          valid: true,
+          retrying: false,
+          parsed_output: { summary: 'done' },
+          errors: [],
+        }));
+      } else if (validateCalls === 2) {
+        res.writeHead(422, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({
+          ok: false,
+          status: 'failed',
+          valid: false,
+          retrying: false,
+          attempt: 2,
+          max_retries: 2,
+          errors: ['missing required field: summary'],
+        }));
+      } else {
+        res.writeHead(404, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Assignment not found: asgn_01' }));
+      }
+      return;
+    }
+    if (req.method === 'POST' && url === '/v1/system/subagents/resume/auto-resume') {
+      lastAutoResumeBody = body;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        ok: true,
+        reconciled: { rerun: ['asgn_01'], interrupted: [] },
+        resumed: ['asgn_01'],
+        deferred_manual: [],
+        skipped_outward: [],
+        dispatch_errors: [],
+      }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  try {
+    const gw = createGateway({ url: fake.origin });
+    const listed = await gw.listSubagentResumes!({
+      status: 'paused',
+      resumable_only: true,
+      with_schema: true,
+      with_worktree: true,
+      limit: 25,
+    });
+    assert.equal(
+      lastListUrl,
+      '/v1/system/subagents/resume?status=paused&resumable_only=1&with_schema=1&with_worktree=1&limit=25',
+    );
+    assert.equal(listed.total, 1);
+    assert.equal(listed.counts.resumable, 1);
+    assert.equal(listed.items[0]?.assignment.assignment_id, 'asgn_01');
+
+    const detail = await gw.getSubagentResume!('asgn_01', { include_brief: true, include_events: true });
+    assert.equal(lastDetailUrl, '/v1/system/subagents/resume/asgn_01?include_brief=1&include_events=1');
+    assert.match(detail.brief ?? '', /checkpoint step 2/i);
+    assert.equal(detail.events?.[0]?.event_type, 'checkpoint');
+
+    const specRes = await gw.setSubagentResumeSpec!('asgn_01', {
+      output_schema: { type: 'object', required: ['summary'] },
+      max_schema_retries: 2,
+      keeps_worktree: true,
+      auto_resume_enabled: true,
+      max_auto_resumes: 1,
+    });
+    assert.equal(lastSpecBody.max_schema_retries, 2);
+    assert.equal(specRes.resume_spec.keeps_worktree, true);
+
+    const cpRes = await gw.checkpointSubagent!('asgn_01', {
+      step: 3,
+      summary: 'Tests passing',
+      artifacts: ['src/app.ts'],
+    });
+    assert.deepEqual(lastCheckpointBody, { step: 3, summary: 'Tests passing', artifacts: ['src/app.ts'] });
+    assert.equal(cpRes.resume_spec.checkpoint_step, 3);
+
+    const stopRes = await gw.stopSubagentResume!('asgn_01', { reason: 'manual pause', keeps_worktree: true, pause: true });
+    assert.deepEqual(lastStopBody, { reason: 'manual pause', keeps_worktree: true, pause: true });
+    assert.equal(stopRes.status, 'paused');
+
+    const contOk = await gw.continueSubagent!('asgn_01', { instruction: 'Finish tests', reset_schema_retries: true, dispatch: true });
+    assert.deepEqual(lastContinueBody, { instruction: 'Finish tests', reset_schema_retries: true, dispatch: true });
+    assert.equal(contOk.ok, true);
+    assert.equal(contOk.dispatched, true);
+
+    const contConflict = await gw.continueSubagent!('asgn_01');
+    assert.equal(contConflict.ok, false);
+    assert.equal(contConflict.status, 'running');
+    assert.match(contConflict.error ?? '', /cannot be continued/i);
+
+    await assert.rejects(() => gw.continueSubagent!('asgn_01'), /Assignment not found/i);
+
+    const valOk = await gw.validateSubagentOutput!('asgn_01', { result_text: '{"summary":"done"}', verdict: 'complete' });
+    assert.equal(valOk.ok, true);
+    assert.equal(valOk.valid, true);
+    assert.deepEqual(valOk.parsed_output, { summary: 'done' });
+
+    const valExhausted = await gw.validateSubagentOutput!('asgn_01', { result_text: '{}' });
+    assert.equal(valExhausted.ok, false);
+    assert.equal(valExhausted.valid, false);
+    assert.deepEqual(valExhausted.errors, ['missing required field: summary']);
+
+    await assert.rejects(() => gw.validateSubagentOutput!('asgn_01', { result_text: '{}' }), /Assignment not found/i);
+
+    const autoRes = await gw.runSubagentAutoResume!(true);
+    assert.deepEqual(lastAutoResumeBody, { dispatch: true });
+    assert.deepEqual(autoRes.resumed, ['asgn_01']);
+  } finally {
+    await fake.close();
+  }
+});

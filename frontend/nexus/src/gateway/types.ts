@@ -539,6 +539,14 @@ export interface Gateway {
   releaseWorktree?(leaseId: string, input?: WorktreeReleaseInput): Promise<WorktreeReleaseResponse>;
   /** P1-6: garbage-collect idle or excess worktree leases (POST /v1/system/worktrees/gc). */
   gcWorktrees?(input?: WorktreeGcInput): Promise<WorktreeGcResult>;
+  listSubagentResumes?(query?: SubagentResumeListQuery): Promise<SubagentResumeListResult>;
+  getSubagentResume?(assignmentId: string, query?: SubagentResumeDetailQuery): Promise<SubagentResumeDetailResult>;
+  setSubagentResumeSpec?(assignmentId: string, input: SubagentResumeSpecInput): Promise<SubagentResumeSpecResult>;
+  checkpointSubagent?(assignmentId: string, input: SubagentCheckpointInput): Promise<SubagentResumeSpecResult>;
+  stopSubagentResume?(assignmentId: string, input?: SubagentResumeStopInput): Promise<SubagentResumeStopResult>;
+  continueSubagent?(assignmentId: string, input?: SubagentContinueInput): Promise<SubagentContinueResult>;
+  validateSubagentOutput?(assignmentId: string, input: SubagentValidateInput): Promise<SubagentValidateResult>;
+  runSubagentAutoResume?(dispatch?: boolean): Promise<SubagentAutoResumeResult>;
   /** Current execution mode and local JEV Auto-review policy (`GET /v1/execution-mode`). */
   getExecutionMode?(): Promise<ExecutionModeState>;
   /** Update execution mode and/or local JEV Auto-review policy (`PUT /v1/execution-mode`). */
@@ -2342,4 +2350,193 @@ export interface WorktreeGcInput {
 export interface WorktreeGcResult {
   removed_ids: string[];
   removed_count: number;
+}
+
+export interface SubagentResumeAssignment {
+  assignment_id: string;
+  root_id: string;
+  parent_id: string;
+  depth: number;
+  origin: string;
+  requester: string;
+  assignee: string;
+  title: string;
+  brief: string;
+  mode: string;
+  status: string;
+  outcome: string;
+  outcome_detail: string;
+  result: string;
+  executions: number;
+  continuations: number;
+  restarts: number;
+  last_error_text: string;
+  agent_id: string;
+  created_at: number;
+  updated_at: number;
+  started_at: number | null;
+  finished_at: number | null;
+}
+
+export interface SubagentContinuationEntry {
+  at: number | null;
+  requester: string;
+  from_status: string;
+  instruction: string;
+}
+
+export interface SubagentResumeSpec {
+  output_schema: Record<string, unknown> | null;
+  max_schema_retries: number;
+  schema_retries: number;
+  keeps_worktree: boolean;
+  worktree_path: string;
+  worktree_lease_id: string;
+  auto_resume_enabled: boolean;
+  max_auto_resumes: number;
+  checkpoint_step: number;
+  checkpoint_summary: string;
+  checkpoint_artifacts: string[];
+  checkpoint_updated_at: number | null;
+  last_stop_reason: string;
+  last_validation_errors: string[];
+  parsed_output: unknown;
+  continuation_history: SubagentContinuationEntry[];
+}
+
+export interface SubagentResumeItem {
+  assignment: SubagentResumeAssignment;
+  resume_spec: SubagentResumeSpec;
+  continuable: boolean;
+}
+
+export interface SubagentResumeCounts {
+  by_status: Record<string, number>;
+  resumable: number;
+  with_schema: number;
+  with_worktree: number;
+  auto_resume_enabled: number;
+}
+
+export interface SubagentResumeListQuery {
+  status?: string;
+  resumable_only?: boolean;
+  with_schema?: boolean;
+  with_worktree?: boolean;
+  limit?: number;
+}
+
+export interface SubagentResumeListResult {
+  total: number;
+  counts: SubagentResumeCounts;
+  items: SubagentResumeItem[];
+}
+
+export interface SubagentResumeDetailQuery {
+  include_brief?: boolean;
+  include_events?: boolean;
+}
+
+export interface SubagentResumeEvent {
+  id?: number;
+  event_type: string;
+  detail: string;
+  created_at: number | null;
+}
+
+export interface SubagentResumeDetailResult {
+  assignment: SubagentResumeAssignment;
+  resume_spec: SubagentResumeSpec;
+  continuable: boolean;
+  brief?: string;
+  events?: SubagentResumeEvent[];
+}
+
+export interface SubagentResumeSpecInput {
+  output_schema?: Record<string, unknown> | null;
+  max_schema_retries?: number;
+  keeps_worktree?: boolean;
+  worktree_path?: string;
+  worktree_lease_id?: string;
+  auto_resume_enabled?: boolean;
+  max_auto_resumes?: number;
+}
+
+export interface SubagentResumeSpecResult {
+  assignment_id: string;
+  resume_spec: SubagentResumeSpec;
+}
+
+export interface SubagentCheckpointInput {
+  step: number;
+  summary?: string;
+  artifacts?: string[];
+  evidence?: Record<string, unknown>;
+}
+
+export interface SubagentResumeStopInput {
+  reason?: string;
+  keeps_worktree?: boolean;
+  pause?: boolean;
+}
+
+export interface SubagentResumeStopResult {
+  assignment_id: string;
+  status: string;
+  keeps_worktree: boolean;
+  worktree_path: string;
+  worktree_lease_id: string;
+}
+
+export interface SubagentContinueInput {
+  instruction?: string;
+  reset_schema_retries?: boolean;
+  requester?: string;
+  dispatch?: boolean;
+}
+
+export interface SubagentContinueResult {
+  ok: boolean;
+  assignment_id: string;
+  status: string;
+  continuations?: number;
+  keeps_worktree?: boolean;
+  worktree_path?: string;
+  worktree_lease_id?: string;
+  brief?: string;
+  dispatched?: boolean;
+  dispatch_error?: string;
+  error?: string;
+}
+
+export interface SubagentValidateInput {
+  result_text: string;
+  verdict?: string;
+  evidence?: Record<string, unknown>;
+}
+
+export interface SubagentValidateResult {
+  ok: boolean;
+  status: string;
+  valid: boolean;
+  retrying: boolean;
+  attempt?: number;
+  max_retries?: number;
+  retry_message?: string;
+  parsed_output?: unknown;
+  raw_json?: string;
+  errors: string[];
+}
+
+export interface SubagentAutoResumeDispatchError {
+  assignment_id: string;
+  error: string;
+}
+
+export interface SubagentAutoResumeResult {
+  reconciled: Record<string, unknown>;
+  resumed: string[];
+  deferred_manual: string[];
+  skipped_outward: string[];
+  dispatch_errors: SubagentAutoResumeDispatchError[];
 }

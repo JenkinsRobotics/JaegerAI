@@ -14,7 +14,7 @@
 //  - `GET  /health`                    -> `{ok, status, version, model, ...runtime_info}` (`routes_system_admin.py:58-81`)
 
 import { supportsPreferences, validPreferences, validBackup, validUsageAnalyticsInput, validUsageInsights, validPluginActionInput, validPluginSettingsResult } from './settings.ts';
-import type { BrowserActionInput, WorktreeCounts, WorktreeDetailQuery, WorktreeDetailResult, WorktreeGcInput, WorktreeGcResult, WorktreeLease, WorktreeListQuery, WorktreeListResult, WorktreeMergeInput, WorktreeMergeResponse, WorktreeMergeResult, WorktreeReleaseInput, WorktreeReleaseOutcome, WorktreeReleaseResponse, WorktreeRestoreResult, WorktreeSnapshotResult, DeliveryLedgerListResult, DeliveryLedgerQuery, DeliveryLedgerRecoverResult, DeliveryLedgerStats, DeliveryObligationRecord, GatewayReliabilityStatus, IdleRestartActiveMap, IdleRestartStatus, RestartCancelResult, RestartDrainInput, RestartDrainResult, RuntimeLockOwner, BrowserActionName, BrowserActionResult, BrowserGrantInput, BrowserGrantRecord, BrowserRevokeResult, BrowserSessionStatus, BrowserSnapshotHeading, BrowserStatusResult, BrowserStopResult, BrowserWorkerStatus, PermissionTier, GateDecisionKind, ObjectiveRollupStatus, ObjectiveStepRecord, ObjectiveGateDecision, ObjectiveDryRunReport, ObjectivePlanRecord, ObjectivePlanInput, ObjectivePlanResult, ObjectiveRollupCounts, ObjectiveRollupJob, ObjectiveRollup, ObjectiveAdvanceResult, VaultAuditEvent, VaultEntriesResult, VaultEntryCreateInput, VaultEntryKind, VaultEntryPatchInput, VaultEntryRecord, VaultRequestCreateInput, VaultRequestFulfillInput, VaultRequestFulfillResult, VaultRequestRecord, VaultRequestsResult, VaultRequestStatus, VaultSummary, PeerLinkRecord, PeerLinkSummary, PeerLinkListResult, PeerLinkCreateInput, PeerLinkCreateResult, PeerLinkPatchInput, PeerLinkPingResult, PeerExchangeRecord, PeerMessageInput, PeerMessageResult, BotDmMessage, BotDmSendInput, BotDmSendResult, BotDmThreadResult, BotExchangeRecord, BotExchangeSendInput, BotExchangeSendResult, BotPairExchangesResult, BotPendingQuestion, BotProfileRecord, BotUpsertInput, OpenAIResponseRecord, OpenAIResponseCreateInput, GatewayRunRecord, GatewayRunSubmitInput, GatewayRunCancelResult, WebPushVapidKey, WebPushSubscription, WebPushSubscriptionCreateInput, WebPushSubscriptionPatchInput, WebPushDelivery, WebPushSendInput, WebPushSendResult, InboundWakeRecord, InboundWakeCreateInput, InboundWakeCreateResult, WebPushStatusSnapshot, CatalogPluginEntry, InstalledPlugin, InstalledPluginsResult, PluginHookTestResult, PluginSettingField, PluginSettingFieldType, MonitoringInsights, ApprovalHistoryResult, AutoReviewConfig, AutoReviewDecisionRecord, AutoReviewTestInput, AutoReviewTestResult, ExecutionModeOption, ExecutionModeState, ExecutionModeUpdateInput, ResolvedApprovalRecord, UnattendedApprovalPolicy, ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardAttachment, TaskBoardAttachmentCreateInput, TaskBoardComment, TaskBoardCommentCreateInput, TaskBoardCommentKind, TaskBoardEvent, TaskBoardMoveAction, TaskBoardNotification, TaskBoardNotificationsResult, TaskBoardReview, TaskBoardReviewChecklistItem, TaskBoardReviewDecisionInput, TaskBoardReviewDecisionResult, TaskBoardReviewRequestInput, TaskBoardReviewRequestResult, TaskBoardReviewsResult, TaskBoardReviewStatus, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineControlsPatch, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventSource, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
+import type { BrowserActionInput, WorktreeCounts, WorktreeDetailQuery, WorktreeDetailResult, WorktreeGcInput, WorktreeGcResult, WorktreeLease, WorktreeListQuery, WorktreeListResult, WorktreeMergeInput, WorktreeMergeResponse, WorktreeMergeResult, WorktreeReleaseInput, WorktreeReleaseOutcome, WorktreeReleaseResponse, WorktreeRestoreResult, WorktreeSnapshotResult, SubagentAutoResumeDispatchError, SubagentAutoResumeResult, SubagentCheckpointInput, SubagentContinuationEntry, SubagentContinueInput, SubagentContinueResult, SubagentResumeAssignment, SubagentResumeCounts, SubagentResumeDetailQuery, SubagentResumeDetailResult, SubagentResumeEvent, SubagentResumeItem, SubagentResumeListQuery, SubagentResumeListResult, SubagentResumeSpec, SubagentResumeSpecInput, SubagentResumeSpecResult, SubagentResumeStopInput, SubagentResumeStopResult, SubagentValidateInput, SubagentValidateResult, DeliveryLedgerListResult, DeliveryLedgerQuery, DeliveryLedgerRecoverResult, DeliveryLedgerStats, DeliveryObligationRecord, GatewayReliabilityStatus, IdleRestartActiveMap, IdleRestartStatus, RestartCancelResult, RestartDrainInput, RestartDrainResult, RuntimeLockOwner, BrowserActionName, BrowserActionResult, BrowserGrantInput, BrowserGrantRecord, BrowserRevokeResult, BrowserSessionStatus, BrowserSnapshotHeading, BrowserStatusResult, BrowserStopResult, BrowserWorkerStatus, PermissionTier, GateDecisionKind, ObjectiveRollupStatus, ObjectiveStepRecord, ObjectiveGateDecision, ObjectiveDryRunReport, ObjectivePlanRecord, ObjectivePlanInput, ObjectivePlanResult, ObjectiveRollupCounts, ObjectiveRollupJob, ObjectiveRollup, ObjectiveAdvanceResult, VaultAuditEvent, VaultEntriesResult, VaultEntryCreateInput, VaultEntryKind, VaultEntryPatchInput, VaultEntryRecord, VaultRequestCreateInput, VaultRequestFulfillInput, VaultRequestFulfillResult, VaultRequestRecord, VaultRequestsResult, VaultRequestStatus, VaultSummary, PeerLinkRecord, PeerLinkSummary, PeerLinkListResult, PeerLinkCreateInput, PeerLinkCreateResult, PeerLinkPatchInput, PeerLinkPingResult, PeerExchangeRecord, PeerMessageInput, PeerMessageResult, BotDmMessage, BotDmSendInput, BotDmSendResult, BotDmThreadResult, BotExchangeRecord, BotExchangeSendInput, BotExchangeSendResult, BotPairExchangesResult, BotPendingQuestion, BotProfileRecord, BotUpsertInput, OpenAIResponseRecord, OpenAIResponseCreateInput, GatewayRunRecord, GatewayRunSubmitInput, GatewayRunCancelResult, WebPushVapidKey, WebPushSubscription, WebPushSubscriptionCreateInput, WebPushSubscriptionPatchInput, WebPushDelivery, WebPushSendInput, WebPushSendResult, InboundWakeRecord, InboundWakeCreateInput, InboundWakeCreateResult, WebPushStatusSnapshot, CatalogPluginEntry, InstalledPlugin, InstalledPluginsResult, PluginHookTestResult, PluginSettingField, PluginSettingFieldType, MonitoringInsights, ApprovalHistoryResult, AutoReviewConfig, AutoReviewDecisionRecord, AutoReviewTestInput, AutoReviewTestResult, ExecutionModeOption, ExecutionModeState, ExecutionModeUpdateInput, ResolvedApprovalRecord, UnattendedApprovalPolicy, ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardAttachment, TaskBoardAttachmentCreateInput, TaskBoardComment, TaskBoardCommentCreateInput, TaskBoardCommentKind, TaskBoardEvent, TaskBoardMoveAction, TaskBoardNotification, TaskBoardNotificationsResult, TaskBoardReview, TaskBoardReviewChecklistItem, TaskBoardReviewDecisionInput, TaskBoardReviewDecisionResult, TaskBoardReviewRequestInput, TaskBoardReviewRequestResult, TaskBoardReviewsResult, TaskBoardReviewStatus, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineControlsPatch, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventSource, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
 
 export interface RestClientOptions {
   /** Origin of the gateway, e.g. `http://127.0.0.1:33418`. */
@@ -2987,6 +2987,237 @@ export class RestClient {
       removed_count: num(data.removed_count) ?? removedIds.length,
     };
   }
+
+  /** P1-1/M1: list assignments with durable resume specs, filters, and summary counts. */
+  async listSubagentResumes(query?: SubagentResumeListQuery): Promise<SubagentResumeListResult> {
+    const params = new URLSearchParams();
+    if (typeof query?.status === 'string' && query.status.trim()) params.set('status', query.status.trim());
+    if (query?.resumable_only) params.set('resumable_only', '1');
+    if (query?.with_schema) params.set('with_schema', '1');
+    if (query?.with_worktree) params.set('with_worktree', '1');
+    if (typeof query?.limit === 'number' && Number.isFinite(query.limit) && query.limit > 0) {
+      params.set('limit', String(Math.floor(query.limit)));
+    }
+    const qs = params.toString();
+    const data = await this.call<Json>('GET', '/v1/system/subagents/resume' + (qs ? '?' + qs : ''));
+    const items = (Array.isArray(data.items) ? data.items : [])
+      .map(toSubagentResumeItem)
+      .filter((item): item is SubagentResumeItem => item !== null);
+    return {
+      total: num(data.total) ?? items.length,
+      counts: toSubagentResumeCounts(data.counts),
+      items,
+    };
+  }
+
+  /** P1-1/M1: inspect a single assignment resume spec with optional effective brief and event log. */
+  async getSubagentResume(
+    assignmentId: string,
+    query?: SubagentResumeDetailQuery,
+  ): Promise<SubagentResumeDetailResult> {
+    const id = encodeURIComponent(assignmentId.trim());
+    const params = new URLSearchParams();
+    if (query?.include_brief) params.set('include_brief', '1');
+    if (query?.include_events) params.set('include_events', '1');
+    const qs = params.toString();
+    const data = await this.call<Json>('GET', '/v1/system/subagents/resume/' + id + (qs ? '?' + qs : ''));
+    const assignment = toSubagentResumeAssignment(data.assignment);
+    if (!assignment) {
+      throw new GatewayHttpError('Malformed subagent resume detail response.', 500);
+    }
+    const out: SubagentResumeDetailResult = {
+      assignment,
+      resume_spec: toSubagentResumeSpec(data.resume_spec),
+      continuable: Boolean(data.continuable),
+    };
+    if (typeof data.brief === 'string') out.brief = data.brief;
+    if (Array.isArray(data.events)) {
+      out.events = data.events
+        .map(toSubagentResumeEvent)
+        .filter((ev): ev is SubagentResumeEvent => ev !== null);
+    }
+    return out;
+  }
+
+  /** P1-1/M1: configure output-schema contract, worktree retention, and auto-resume policy. */
+  async setSubagentResumeSpec(
+    assignmentId: string,
+    input: SubagentResumeSpecInput,
+  ): Promise<SubagentResumeSpecResult> {
+    const id = encodeURIComponent(assignmentId.trim());
+    const body: Json = {};
+    if (input.output_schema !== undefined) body.output_schema = input.output_schema;
+    if (typeof input.max_schema_retries === 'number' && Number.isFinite(input.max_schema_retries)) {
+      body.max_schema_retries = Math.max(0, Math.floor(input.max_schema_retries));
+    }
+    if (typeof input.keeps_worktree === 'boolean') body.keeps_worktree = input.keeps_worktree;
+    if (typeof input.worktree_path === 'string') body.worktree_path = input.worktree_path;
+    if (typeof input.worktree_lease_id === 'string') body.worktree_lease_id = input.worktree_lease_id;
+    if (typeof input.auto_resume_enabled === 'boolean') body.auto_resume_enabled = input.auto_resume_enabled;
+    if (typeof input.max_auto_resumes === 'number' && Number.isFinite(input.max_auto_resumes)) {
+      body.max_auto_resumes = Math.max(0, Math.floor(input.max_auto_resumes));
+    }
+    const data = await this.call<Json>('POST', '/v1/system/subagents/resume/' + id + '/spec', body);
+    return {
+      assignment_id: text(data.assignment_id) || assignmentId.trim(),
+      resume_spec: toSubagentResumeSpec(data.resume_spec),
+    };
+  }
+
+  /** P1-1/M1: persist an incremental progress checkpoint on a subagent assignment. */
+  async checkpointSubagent(
+    assignmentId: string,
+    input: SubagentCheckpointInput,
+  ): Promise<SubagentResumeSpecResult> {
+    const id = encodeURIComponent(assignmentId.trim());
+    const body: Json = {
+      step: Math.max(0, Math.floor(input.step)),
+    };
+    if (typeof input.summary === 'string') body.summary = input.summary;
+    if (Array.isArray(input.artifacts)) body.artifacts = input.artifacts;
+    if (input.evidence && typeof input.evidence === 'object') body.evidence = input.evidence;
+    const data = await this.call<Json>('POST', '/v1/system/subagents/resume/' + id + '/checkpoint', body);
+    return {
+      assignment_id: text(data.assignment_id) || assignmentId.trim(),
+      resume_spec: toSubagentResumeSpec(data.resume_spec),
+    };
+  }
+
+  /** P1-1/M1: record a resumable stop/pause while preserving worktree retention metadata. */
+  async stopSubagentResume(
+    assignmentId: string,
+    input?: SubagentResumeStopInput,
+  ): Promise<SubagentResumeStopResult> {
+    const id = encodeURIComponent(assignmentId.trim());
+    const body: Json = {};
+    if (typeof input?.reason === 'string' && input.reason.trim()) body.reason = input.reason.trim();
+    if (typeof input?.keeps_worktree === 'boolean') body.keeps_worktree = input.keeps_worktree;
+    if (typeof input?.pause === 'boolean') body.pause = input.pause;
+    const data = await this.call<Json>('POST', '/v1/system/subagents/resume/' + id + '/stop', body);
+    return {
+      assignment_id: text(data.assignment_id) || assignmentId.trim(),
+      status: text(data.status) || 'unknown',
+      keeps_worktree: Boolean(data.keeps_worktree),
+      worktree_path: text(data.worktree_path),
+      worktree_lease_id: text(data.worktree_lease_id),
+    };
+  }
+
+  /** P1-1/M1: durably continue a paused, completed, or failed subagent (returns structured 409 when non-continuable). */
+  async continueSubagent(
+    assignmentId: string,
+    input?: SubagentContinueInput,
+  ): Promise<SubagentContinueResult> {
+    const id = encodeURIComponent(assignmentId.trim());
+    const body: Json = {};
+    if (typeof input?.instruction === 'string') body.instruction = input.instruction;
+    if (typeof input?.reset_schema_retries === 'boolean') {
+      body.reset_schema_retries = input.reset_schema_retries;
+    }
+    if (typeof input?.requester === 'string' && input.requester.trim()) {
+      body.requester = input.requester.trim();
+    }
+    if (typeof input?.dispatch === 'boolean') body.dispatch = input.dispatch;
+    const response = await this.fetchImpl(this.base + '/v1/system/subagents/resume/' + id + '/continue', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const textBody = await response.text();
+    let parsed: Json | null = null;
+    try {
+      const raw = textBody ? JSON.parse(textBody) : {};
+      parsed = raw && typeof raw === 'object' ? (raw as Json) : null;
+    } catch {
+      parsed = null;
+    }
+    if (!response.ok && response.status !== 409) {
+      const msg = (parsed && text(parsed.error)) || textBody || response.statusText || 'Request failed';
+      throw new GatewayHttpError(msg, response.status);
+    }
+    const data = parsed ?? {};
+    const out: SubagentContinueResult = {
+      ok: Boolean(data.ok),
+      assignment_id: text(data.assignment_id) || assignmentId.trim(),
+      status: text(data.status) || 'unknown',
+    };
+    const continuations = num(data.continuations); if (continuations !== null) out.continuations = continuations;
+    if (typeof data.keeps_worktree === 'boolean') out.keeps_worktree = data.keeps_worktree;
+    if (typeof data.worktree_path === 'string') out.worktree_path = data.worktree_path;
+    if (typeof data.worktree_lease_id === 'string') out.worktree_lease_id = data.worktree_lease_id;
+    if (typeof data.brief === 'string') out.brief = data.brief;
+    if (typeof data.dispatched === 'boolean') out.dispatched = data.dispatched;
+    if (typeof data.dispatch_error === 'string') out.dispatch_error = data.dispatch_error;
+    if (typeof data.error === 'string') out.error = data.error;
+    return out;
+  }
+
+  /** P1-1/M1: validate output against output_schema and settle or schedule retry (returns structured 422 on exhausted retries). */
+  async validateSubagentOutput(
+    assignmentId: string,
+    input: SubagentValidateInput,
+  ): Promise<SubagentValidateResult> {
+    const id = encodeURIComponent(assignmentId.trim());
+    const body: Json = {
+      result_text: input.result_text,
+    };
+    if (typeof input.verdict === 'string' && input.verdict.trim()) body.verdict = input.verdict.trim();
+    if (input.evidence && typeof input.evidence === 'object') body.evidence = input.evidence;
+    const response = await this.fetchImpl(this.base + '/v1/system/subagents/resume/' + id + '/validate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const textBody = await response.text();
+    let parsed: Json | null = null;
+    try {
+      const raw = textBody ? JSON.parse(textBody) : {};
+      parsed = raw && typeof raw === 'object' ? (raw as Json) : null;
+    } catch {
+      parsed = null;
+    }
+    if (!response.ok && response.status !== 422) {
+      const msg = (parsed && text(parsed.error)) || textBody || response.statusText || 'Request failed';
+      throw new GatewayHttpError(msg, response.status);
+    }
+    const data = parsed ?? {};
+    const out: SubagentValidateResult = {
+      ok: Boolean(data.ok),
+      status: text(data.status) || 'unknown',
+      valid: Boolean(data.valid),
+      retrying: Boolean(data.retrying),
+      errors: Array.isArray(data.errors) ? data.errors.map((e) => String(e)) : [],
+    };
+    const attempt = num(data.attempt); if (attempt !== null) out.attempt = attempt;
+    const maxRetries = num(data.max_retries); if (maxRetries !== null) out.max_retries = maxRetries;
+    if (typeof data.retry_message === 'string') out.retry_message = data.retry_message;
+    if ('parsed_output' in data) out.parsed_output = data.parsed_output;
+    if (typeof data.raw_json === 'string') out.raw_json = data.raw_json;
+    return out;
+  }
+
+  /** P1-1/M1: run post-restart reconciliation and bounded auto-resume for eligible assignments. */
+  async runSubagentAutoResume(dispatch = false): Promise<SubagentAutoResumeResult> {
+    const data = await this.call<Json>('POST', '/v1/system/subagents/resume/auto-resume', {
+      dispatch: Boolean(dispatch),
+    });
+    const dispatchErrors: SubagentAutoResumeDispatchError[] = Array.isArray(data.dispatch_errors)
+      ? data.dispatch_errors
+          .filter((item): item is Json => Boolean(item) && typeof item === 'object')
+          .map((item) => ({
+            assignment_id: text(item.assignment_id),
+            error: text(item.error),
+          }))
+      : [];
+    return {
+      reconciled: data.reconciled && typeof data.reconciled === 'object' ? (data.reconciled as Record<string, unknown>) : {},
+      resumed: Array.isArray(data.resumed) ? data.resumed.map((x) => String(x)) : [],
+      deferred_manual: Array.isArray(data.deferred_manual) ? data.deferred_manual.map((x) => String(x)) : [],
+      skipped_outward: Array.isArray(data.skipped_outward) ? data.skipped_outward.map((x) => String(x)) : [],
+      dispatch_errors: dispatchErrors,
+    };
+  }
+
 }
 
 export function toEstopStatus(value: unknown): EstopStatus {
@@ -4492,4 +4723,121 @@ export function toWorktreeReleaseOutcome(raw: unknown, fallbackLeaseId = ''): Wo
     branch_deleted: r.branch_deleted === true,
     reason: text(r.reason),
   };
+}
+
+function toSubagentResumeAssignment(raw: unknown): SubagentResumeAssignment | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Json;
+  const assignmentId = text(r.assignment_id);
+  if (!assignmentId) return null;
+  return {
+    assignment_id: assignmentId,
+    root_id: text(r.root_id),
+    parent_id: text(r.parent_id),
+    depth: num(r.depth) ?? 0,
+    origin: text(r.origin),
+    requester: text(r.requester),
+    assignee: text(r.assignee),
+    title: text(r.title),
+    brief: text(r.brief),
+    mode: text(r.mode) || 'work',
+    status: text(r.status) || 'unknown',
+    outcome: text(r.outcome),
+    outcome_detail: text(r.outcome_detail),
+    result: text(r.result),
+    executions: num(r.executions) ?? 0,
+    continuations: num(r.continuations) ?? 0,
+    restarts: num(r.restarts) ?? 0,
+    last_error_text: text(r.last_error_text),
+    agent_id: text(r.agent_id),
+    created_at: num(r.created_at) ?? 0,
+    updated_at: num(r.updated_at) ?? 0,
+    started_at: num(r.started_at) ?? null,
+    finished_at: num(r.finished_at) ?? null,
+  };
+}
+
+function toSubagentResumeSpec(raw: unknown): SubagentResumeSpec {
+  const r = raw && typeof raw === 'object' ? (raw as Json) : {};
+  const schema =
+    r.output_schema && typeof r.output_schema === 'object' && !Array.isArray(r.output_schema)
+      ? (r.output_schema as Record<string, unknown>)
+      : null;
+  const history: SubagentContinuationEntry[] = Array.isArray(r.continuation_history)
+    ? r.continuation_history
+        .filter((entry): entry is Json => Boolean(entry) && typeof entry === 'object')
+        .map((entry) => ({
+          at: num(entry.at) ?? null,
+          requester: text(entry.requester),
+          from_status: text(entry.from_status),
+          instruction: text(entry.instruction),
+        }))
+    : [];
+  return {
+    output_schema: schema,
+    max_schema_retries: num(r.max_schema_retries) ?? 2,
+    schema_retries: num(r.schema_retries) ?? 0,
+    keeps_worktree: Boolean(r.keeps_worktree),
+    worktree_path: text(r.worktree_path),
+    worktree_lease_id: text(r.worktree_lease_id),
+    auto_resume_enabled: r.auto_resume_enabled === undefined ? true : Boolean(r.auto_resume_enabled),
+    max_auto_resumes: num(r.max_auto_resumes) ?? 1,
+    checkpoint_step: num(r.checkpoint_step) ?? 0,
+    checkpoint_summary: text(r.checkpoint_summary),
+    checkpoint_artifacts: Array.isArray(r.checkpoint_artifacts)
+      ? r.checkpoint_artifacts.map((x) => String(x)).filter(Boolean)
+      : [],
+    checkpoint_updated_at: num(r.checkpoint_updated_at) ?? null,
+    last_stop_reason: text(r.last_stop_reason),
+    last_validation_errors: Array.isArray(r.last_validation_errors)
+      ? r.last_validation_errors.map((x) => String(x)).filter(Boolean)
+      : [],
+    parsed_output: 'parsed_output' in r ? r.parsed_output : null,
+    continuation_history: history,
+  };
+}
+
+function toSubagentResumeItem(raw: unknown): SubagentResumeItem | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Json;
+  const assignment = toSubagentResumeAssignment(r.assignment);
+  if (!assignment) return null;
+  return {
+    assignment,
+    resume_spec: toSubagentResumeSpec(r.resume_spec),
+    continuable: Boolean(r.continuable),
+  };
+}
+
+function toSubagentResumeCounts(raw: unknown): SubagentResumeCounts {
+  const r = raw && typeof raw === 'object' ? (raw as Json) : {};
+  const byStatus: Record<string, number> = {};
+  if (r.by_status && typeof r.by_status === 'object' && !Array.isArray(r.by_status)) {
+    for (const [k, v] of Object.entries(r.by_status as Json)) {
+      const n = num(v);
+      if (n !== null) byStatus[k] = n;
+    }
+  }
+  return {
+    by_status: byStatus,
+    resumable: num(r.resumable) ?? 0,
+    with_schema: num(r.with_schema) ?? 0,
+    with_worktree: num(r.with_worktree) ?? 0,
+    auto_resume_enabled: num(r.auto_resume_enabled) ?? 0,
+  };
+}
+
+function toSubagentResumeEvent(raw: unknown): SubagentResumeEvent | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Json;
+  const eventType = text(r.event_type) || text(r.kind) || text(r.type);
+  if (!eventType) return null;
+  const ev: SubagentResumeEvent = {
+    event_type: eventType,
+    detail: text(r.detail) || text(r.message),
+    created_at: num(r.created_at) ?? num(r.at) ?? null,
+  };
+  const id = num(r.id);
+  if (id !== null) ev.id = id;
+  return ev;
 }
