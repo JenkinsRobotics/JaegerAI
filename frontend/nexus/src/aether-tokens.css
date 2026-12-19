@@ -112,3 +112,50 @@
   --aether-motion-ease-out: cubic-bezier(0, 0, 0, 1);
   --aether-motion-ease-spring: cubic-bezier(0.2, 1.25, 0.35, 1);
 }
+
+
+/* Jaeger Unified Design Spec tokens (--jg-*), WCAG AA verified (Dec 19, 2026) */
+:root {
+  --jg-accent: #1f6fe5;
+  --jg-accent-hover: #1a5fc8;
+  --jg-accent-text: #5ea2ff;
+  --jg-on-accent: #ffffff;
+  --jg-bg: #121212;
+  --jg-surface: #161616;
+  --jg-raised: #1f1f24;
+  --jg-border: rgba(255, 255, 255, 0.12);
+  --jg-text: #f5f5f5;
+  --jg-text-2: #b3b3b3;
+  --jg-text-3: #9a9a9a;
+  --jg-material-thick: rgba(28, 28, 34, 0.86);
+  --jg-material-scrim: rgba(12, 12, 18, 0.55);
+  --jg-radius-pill: 9999px;
+  --jg-radius-xl: 18px;
+  --jg-radius-composer: 24px;
+  --jg-header-h: 52px;
+  --jg-tabbar-h: 56px;
+}
+
+:root[data-theme="light"],
+[data-theme="light"] {
+  --jg-accent: #0b62d6;
+  --jg-accent-hover: #0953b8;
+  --jg-accent-text: #0b62d6;
+  --jg-on-accent: #ffffff;
+  --jg-bg: #fcfcfc;
+  --jg-surface: #ffffff;
+  --jg-raised: #f4f5f7;
+  --jg-border: rgba(28, 28, 28, 0.12);
+  --jg-text: #1c1c1c;
+  --jg-text-2: #545454;
+  --jg-text-3: #666666;
+  --jg-material-thick: rgba(255, 255, 255, 0.86);
+  --jg-material-scrim: rgba(255, 255, 255, 0.55);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root,
+  :root[data-theme="light"] {
+    --jg-material-thick: var(--jg-raised);
+  }
+}

@@ -76,6 +76,7 @@ export function toHistoryMessage(row: unknown): HistoryMessage | null {
   };
   if (typeof metadata.error === 'string' && metadata.error) message.error = metadata.error;
   if (thinking) message.thinking = thinking;
+  if (Object.keys(metadata).length > 0) message.metadata = metadata;
   return message;
 }
 
@@ -118,6 +119,8 @@ export function translateEvent(event: WireEvent, drafts: Map<string, { answer: s
     case 'turn.recovery_wait':
       // A visible backoff is the gateway's `recovering` state (`ExecutionState`, `contracts/events.py:18`).
       return [{ type: 'turn.state', state: 'recovering' }];
+    case 'scheduled.result':
+      return [{ type: 'scheduled.result', summary: text(p.summary) || text(p.title) || text(p.content) || undefined, payload: p }];
     default:
       return [];
   }
