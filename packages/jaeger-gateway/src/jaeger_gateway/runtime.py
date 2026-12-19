@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import tempfile
 import threading
@@ -61,6 +62,9 @@ from .store import AGENT_SESSION_ID, MAIN_CHAT_SESSION_ID
 from .stream import SessionEventHub
 
 _env_truthy = _cfg._env_truthy
+
+
+logger = logging.getLogger(__name__)
 
 
 class ModularGatewayRuntime:

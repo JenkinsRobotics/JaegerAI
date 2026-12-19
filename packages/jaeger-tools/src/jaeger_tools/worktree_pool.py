@@ -171,9 +171,11 @@ def _parse_worktreeinclude(repo: Path) -> list[str]:
 
 
 def _safe_rel_path(pattern: str) -> Path | None:
-    if pattern.startswith("/") or pattern.startswith("~"):
+    if pattern.startswith("/") or pattern.startswith("\\") or pattern.startswith("~"):
         return None
     rel = Path(pattern)
+    if rel.is_absolute():
+        return None
     parts = rel.parts
     if not parts or ".." in parts or ".git" in parts:
         return None
@@ -439,10 +441,10 @@ class WorktreePool:
             if resolved_src.is_file():
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(resolved_src, dst)
-                copied.append(str(rel))
+                copied.append(rel.as_posix())
             elif resolved_src.is_dir():
                 shutil.copytree(resolved_src, dst, symlinks=False)
-                copied.append(str(rel))
+                copied.append(rel.as_posix())
             else:
                 skipped.append(raw_pattern)
         return ProvisionResult(

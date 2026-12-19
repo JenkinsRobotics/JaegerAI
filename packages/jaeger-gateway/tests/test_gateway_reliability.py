@@ -376,3 +376,20 @@ def test_ledger_file_is_sqlite(tmp_path: Path) -> None:
     names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     conn.close()
     assert "delivery_obligations" in names
+
+
+def test_runtime_close_logs_when_delivery_ledger_close_raises(caplog) -> None:
+    """Regression: runtime.close() must not raise NameError('logger') when ledger.close() fails."""
+    import logging
+    from jaeger_gateway.runtime import ModularGatewayRuntime
+
+    rt = ModularGatewayRuntime.__new__(ModularGatewayRuntime)
+
+    class _FailingLedger:
+        def close(self) -> None:
+            raise RuntimeError("boom")
+
+    rt.__dict__["delivery_ledger"] = _FailingLedger()
+    with caplog.at_level(logging.DEBUG, logger="jaeger_gateway.runtime"):
+        rt.close()
+    assert any("DeliveryLedger close failed" in rec.message for rec in caplog.records)
