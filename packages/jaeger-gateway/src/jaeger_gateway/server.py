@@ -32,6 +32,7 @@ from .routes_feed_youtube import register_feed_youtube_routes
 from .routes_grokbot import register_grokbot_routes
 from .routes_helpers import ACTOR_KEY, SCOPES_KEY, external_session_guard, is_owner_actor
 from .routes_identity import register_identity_routes
+from .routes_intake import register_intake_routes
 from .routes_jobs_routines import register_jobs_routines_routes
 from .routes_mcp_and_bots import register_mcp_and_bot_routes
 from .routes_memory_research import register_memory_research_routes
@@ -191,6 +192,7 @@ def create_gateway_app(
     vision_buffer: Any = None,
     memory_store: Any = None,
     learning_store: Any = None,
+    intake_store: Any = None,
     on_goal_status_change: Callable[[str, str], dict[str, Any]] | None = None,
     work_reminders_reader: Callable[[Mapping[str, Any]], dict[str, Any]] | None = None,
     wiki_store: Any = None,
@@ -461,6 +463,7 @@ def create_gateway_app(
         wiki_store=wiki_store, on_goal_status_change=on_goal_status_change,
         research_runner=research_runner, research_lister=research_lister,
     )
+    register_intake_routes(app, intake_store=intake_store)
     register_feed_youtube_routes(
         app, feed_store=feed_store, youtube_store=youtube_store, models_provider=models_provider,
         workflows_engine=workflows_engine, dry_run_simulator=dry_run_simulator,
