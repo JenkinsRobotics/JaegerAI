@@ -23,7 +23,7 @@ _PATH_TAIL = r"(?P<tail>(?:[/\\][^/\\" + _PATH_TOKEN_STOP + r"]*)+)"
 def _spell_component(component: str) -> str:
     """*component* as a regex, tolerating the optional escape Git Bash writes before a space.
 
-    An unquoted path with a space is written ``/c/Users/John\\ Smith`` — the same directory as
+    An unquoted path with a space is written ``/c/Users/test\\ Smith`` — the same directory as
     ``John Smith``. Escaping alone (``re.escape``) leaves the literal space, so a profile whose name
     contains one never folded and a ``sed -i`` of its config.yaml passed as safe.
     """
