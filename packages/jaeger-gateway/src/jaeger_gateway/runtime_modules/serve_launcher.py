@@ -134,6 +134,7 @@ def build_runtime_app(
         auth=auth or rt.auth,
         runtime_info=lambda: runtime_info(rt),
         tools_provider=lambda: list(rt.tools.list_tools(limit=sys.maxsize)),
+        tool_executor=rt.tools.execute,
         tool_workspace=rt.tool_workspace,
         models_provider=lambda: models_info(rt),
         model_selector=lambda mid: select_model(rt, mid),
