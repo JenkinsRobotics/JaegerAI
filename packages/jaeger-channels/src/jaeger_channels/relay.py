@@ -33,7 +33,7 @@ except ImportError:  # pragma: no cover - standalone fallback
 
 from .pairing import ChannelPairingStore
 
-SUPPORTED_CHANNELS = ("local_log", "imessage", "telegram", "discord", "slack", "webhook", "email")
+SUPPORTED_CHANNELS = ("local_log", "imessage", "telegram", "discord", "slack", "matrix", "webhook", "email")
 
 _OUTBOX_COLS = (
     "message_id, channel, recipient, body, status, dry_run, approved, receipt_json, created_at"

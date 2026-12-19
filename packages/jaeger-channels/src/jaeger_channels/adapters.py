@@ -18,7 +18,9 @@ import platform
 import re
 import subprocess
 import urllib.error
+import urllib.parse
 import urllib.request
+import uuid
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Mapping
 
@@ -30,10 +32,12 @@ __all__ = [
     "ChannelConfigStore",
     "ChannelIngressSupervisor",
     "DiscordChannelPoller",
+    "MatrixChannelPoller",
     "SlackChannelPoller",
     "TelegramPoller",
     "build_discord_adapter",
     "build_imessage_adapter",
+    "build_matrix_adapter",
     "build_slack_adapter",
     "build_telegram_adapter",
 ]
@@ -41,6 +45,7 @@ __all__ = [
 _TELEGRAM_TOKEN_RE = re.compile(r"^[0-9]{5,18}:[A-Za-z0-9_-]{16,120}$")
 _DIGITS_RE = re.compile(r"^[0-9]{5,30}$")
 _IMESSAGE_RECIPIENT_RE = re.compile(r"^(\+[0-9]{7,16}|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})$")
+_MATRIX_ROOM_ID_RE = re.compile(r"^![A-Za-z0-9._=-]+:[A-Za-z0-9.\[\]:-]+$")
 _DEFAULT_TIMEOUT_S = 10.0
 
 
@@ -68,6 +73,33 @@ def _post_json(
         **(dict(headers or {})),
     }
     req = urllib.request.Request(url, data=data, headers=req_headers, method="POST")
+    with opener.open(req, timeout=timeout_s) as resp:
+        status = int(resp.status)
+        raw = resp.read(65_536)
+        try:
+            parsed = json.loads(raw.decode("utf-8", errors="replace")) if raw else {}
+        except json.JSONDecodeError:
+            parsed = {}
+        return status, parsed if isinstance(parsed, dict) else {}
+
+
+
+def _put_json(
+    opener: urllib.request.OpenerDirector,
+    url: str,
+    payload: Mapping[str, Any],
+    *,
+    headers: Mapping[str, str] | None = None,
+    timeout_s: float = _DEFAULT_TIMEOUT_S,
+) -> tuple[int, dict[str, Any]]:
+    data = json.dumps(dict(payload), ensure_ascii=False).encode("utf-8")
+    req_headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "User-Agent": "jaeger-channels/0.2",
+        **(dict(headers or {})),
+    }
+    req = urllib.request.Request(url, data=data, headers=req_headers, method="PUT")
     with opener.open(req, timeout=timeout_s) as resp:
         status = int(resp.status)
         raw = resp.read(65_536)
@@ -275,6 +307,50 @@ def build_imessage_adapter(*, timeout_s: float = 15.0) -> Callable[[str, str], d
     return adapter
 
 
+def build_matrix_adapter(
+    homeserver_url: str,
+    access_token: str,
+    *,
+    timeout_s: float = _DEFAULT_TIMEOUT_S,
+) -> Callable[[str, str], dict[str, Any]]:
+    """Build an outbound Matrix Client-Server API v3 adapter (m.room.message)."""
+    base = _validate_webhook_url((homeserver_url or "").strip().rstrip("/"))
+    token = _validate_token((access_token or "").strip())
+    opener = _safe_opener()
+    timeout = max(1.0, min(float(timeout_s), 30.0))
+
+    def adapter(recipient: str, body: str) -> dict[str, Any]:
+        room_id = (recipient or "").strip()
+        if not room_id or len(room_id) > 255 or not _MATRIX_ROOM_ID_RE.match(room_id):
+            return {"delivered": False, "error": "invalid_matrix_room_id"}
+        quoted_room = urllib.parse.quote(room_id, safe="")
+        txn_id = uuid.uuid4().hex
+        endpoint = f"{base}/_matrix/client/v3/rooms/{quoted_room}/send/m.room.message/{txn_id}"
+        try:
+            status, parsed = _put_json(
+                opener,
+                endpoint,
+                {"msgtype": "m.text", "body": (body or "")[:16_000]},
+                headers={"Authorization": f"Bearer {token}"},
+                timeout_s=timeout,
+            )
+        except urllib.error.HTTPError as exc:
+            return {"delivered": False, "http_status": int(exc.code), "error": "http_error"}
+        except (urllib.error.URLError, OSError):
+            return {"delivered": False, "error": "request_failed"}
+        except Exception:  # noqa: BLE001
+            return {"delivered": False, "error": "adapter_error"}
+        if 200 <= status < 300:
+            event_id = str(parsed.get("event_id") or "").strip()
+            receipt: dict[str, Any] = {"delivered": True, "http_status": status}
+            if event_id:
+                receipt["event_id"] = event_id
+            return receipt
+        return {"delivered": False, "http_status": status, "error": "matrix_rejected"}
+
+    return adapter
+
+
 class ChannelConfigStore:
     """Owner-configured channel settings persisted in `<state_dir>/channels.json`."""
 
@@ -320,18 +396,38 @@ class ChannelConfigStore:
             im = dict(data.get("imessage") or {})
             im["enabled"] = True
             data["imessage"] = im
+        mx_url = (os.environ.get("JAEGER_MATRIX_HOMESERVER_URL") or "").strip()
+        mx_tok = (os.environ.get("JAEGER_MATRIX_ACCESS_TOKEN") or "").strip()
+        if mx_url and mx_tok:
+            mx = dict(data.get("matrix") or {})
+            mx["homeserver_url"] = mx_url
+            mx["access_token"] = mx_tok
+            mx.setdefault("enabled", True)
+            mx_user = (os.environ.get("JAEGER_MATRIX_BOT_USER_ID") or "").strip()
+            if mx_user:
+                mx["bot_user_id"] = mx_user
+            mx_rooms = (os.environ.get("JAEGER_MATRIX_ROOM_IDS") or "").strip()
+            if mx_rooms:
+                mx["room_ids"] = [r.strip() for r in mx_rooms.split(",") if r.strip()]
+            mx_senders = (os.environ.get("JAEGER_MATRIX_ALLOWED_SENDERS") or "").strip()
+            if mx_senders:
+                mx["allowed_senders"] = [s.strip() for s in mx_senders.split(",") if s.strip()]
+            data["matrix"] = mx
         return data
 
     def public_summary(self) -> dict[str, Any]:
         """Return a redacted summary safe for API/UI display (never exposes tokens/URLs)."""
         cfg = self.load()
         out: dict[str, Any] = {}
-        for name in ("telegram", "discord", "slack", "imessage", "webhook", "email"):
+        for name in ("telegram", "discord", "slack", "imessage", "matrix", "webhook", "email"):
             sec = cfg.get(name) if isinstance(cfg.get(name), Mapping) else {}
             out[name] = {
                 "enabled": bool(sec.get("enabled", False)),
                 "configured": bool(
-                    sec.get("bot_token") or sec.get("webhook_url") or sec.get("enabled")
+                    sec.get("bot_token")
+                    or sec.get("webhook_url")
+                    or (sec.get("homeserver_url") and sec.get("access_token"))
+                    or sec.get("enabled")
                 ),
                 "allowed_senders_count": len(sec.get("allowed_chat_ids") or sec.get("allowed_senders") or ()),
                 "auto_reply_owner": bool(sec.get("auto_reply_owner", False)),
@@ -599,6 +695,112 @@ class SlackChannelPoller:
                 if not text:
                     continue
                 res = self._on_message("slack", cid, ts, uid or "slack_user", text, self._auto_reply)
+                if asyncio.iscoroutine(res):
+                    await res
+                processed += 1
+        return processed
+
+    async def run_forever(self) -> None:
+        while True:
+            try:
+                await self.poll_once()
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001
+                pass
+            await asyncio.sleep(self._poll_interval_s)
+
+
+class MatrixChannelPoller:
+    """In-process asyncio poller for Matrix Client-Server API v3 /sync."""
+
+    def __init__(
+        self,
+        homeserver_url: str,
+        access_token: str,
+        *,
+        on_message: InboundCallback,
+        room_ids: list[str] | None = None,
+        allowed_senders: set[str] | None = None,
+        bot_user_id: str | None = None,
+        auto_reply_owner: bool = False,
+        poll_interval_s: float = 4.0,
+    ) -> None:
+        self._base = _validate_webhook_url((homeserver_url or "").strip().rstrip("/"))
+        self._token = _validate_token((access_token or "").strip())
+        valid_rooms: set[str] = set()
+        for rid in room_ids or ():
+            s = str(rid).strip()
+            if s:
+                if len(s) > 255 or not _MATRIX_ROOM_ID_RE.match(s):
+                    raise ChannelConfigError(f"invalid Matrix room_id: {s!r}")
+                valid_rooms.add(s)
+        self._room_ids = valid_rooms
+        self._allowed_senders = {str(u).strip() for u in (allowed_senders or set()) if str(u).strip()}
+        self._bot_user_id = (bot_user_id or "").strip() or None
+        self._on_message = on_message
+        self._auto_reply = bool(auto_reply_owner)
+        self._poll_interval_s = max(0.5, float(poll_interval_s))
+        self._opener = _safe_opener()
+        self._next_batch: str | None = None
+        self._seen_events: set[str] = set()
+
+    def _sync_once_sync(self) -> dict[str, Any]:
+        params: dict[str, Any] = {"timeout": 0}
+        if self._next_batch:
+            params["since"] = self._next_batch
+        url = f"{self._base}/_matrix/client/v3/sync?{urllib.parse.urlencode(params)}"
+        status, parsed = _get_json(
+            self._opener,
+            url,
+            headers={"Authorization": f"Bearer {self._token}"},
+            timeout_s=15.0,
+        )
+        if not (200 <= status < 300 and isinstance(parsed, dict)):
+            return {}
+        return parsed
+
+    async def poll_once(self) -> int:
+        payload = await asyncio.to_thread(self._sync_once_sync)
+        if not payload:
+            return 0
+        next_batch = str(payload.get("next_batch") or "").strip()
+        if next_batch:
+            self._next_batch = next_batch
+        rooms = payload.get("rooms")
+        joined = rooms.get("join") if isinstance(rooms, dict) else None
+        if not isinstance(joined, dict):
+            return 0
+        processed = 0
+        for room_id, room_data in joined.items():
+            rid = str(room_id or "").strip()
+            if not rid or (self._room_ids and rid not in self._room_ids):
+                continue
+            timeline = room_data.get("timeline") if isinstance(room_data, dict) else None
+            events = timeline.get("events") if isinstance(timeline, dict) else None
+            if not isinstance(events, list):
+                continue
+            for ev in events:
+                if not isinstance(ev, dict) or ev.get("type") != "m.room.message":
+                    continue
+                event_id = str(ev.get("event_id") or "").strip()
+                if not event_id or event_id in self._seen_events:
+                    continue
+                sender = str(ev.get("sender") or "").strip()
+                if self._bot_user_id and sender == self._bot_user_id:
+                    continue
+                if self._allowed_senders and sender not in self._allowed_senders:
+                    continue
+                content = ev.get("content")
+                if not isinstance(content, dict) or content.get("msgtype") != "m.text":
+                    continue
+                text = str(content.get("body") or "").strip()
+                if not text:
+                    continue
+                self._seen_events.add(event_id)
+                if len(self._seen_events) > 2000:
+                    self._seen_events = set(list(self._seen_events)[-1000:])
+                res = self._on_message("matrix", rid, event_id, sender or "matrix_user", text, self._auto_reply)
                 if asyncio.iscoroutine(res):
                     await res
                 processed += 1
