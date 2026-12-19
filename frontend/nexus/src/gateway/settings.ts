@@ -59,3 +59,58 @@ export function validUsageInsights(value: unknown): boolean {
   if (typeof value.agent_id !== 'string' || !value.agent_id.trim()) return false;
   return object(value.totals);
 }
+
+const SENSITIVE_PLUGIN_KEY = /password|secret|token|credential|api[_-]?key|private[_-]?key|authorization/i;
+
+function hasSensitivePluginKey(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false;
+  if (Array.isArray(value)) return value.some(hasSensitivePluginKey);
+  return Object.entries(value as Record<string, unknown>).some(
+    ([k, v]) => SENSITIVE_PLUGIN_KEY.test(k) || hasSensitivePluginKey(v),
+  );
+}
+
+export function validPluginActionInput(action: string, value: unknown): boolean {
+  if (!object(value)) return false;
+  if (action === 'manage') {
+    return Object.keys(value).every(k => k === 'profile' && typeof value[k] === 'string');
+  }
+  if (action === 'profile') {
+    return typeof value.profile === 'string' && value.profile.trim().length > 0 && value.profile.trim().length <= 64 &&
+      Object.keys(value).every(k => k === 'profile');
+  }
+  if (action === 'settings') {
+    if (typeof value.key !== 'string' || !value.key.trim() || value.key.trim().length > 128) return false;
+    if (!object(value.values) || hasSensitivePluginKey(value.values)) return false;
+    return Object.keys(value).every(k =>
+      k === 'key' || k === 'values' ||
+      ((k === 'profile' || k === 'page') && typeof value[k] === 'string'),
+    );
+  }
+  return false;
+}
+
+export function validPluginSettingsResult(action: string | null, value: unknown): boolean {
+  if (!object(value)) return false;
+  if (action === 'manage') {
+    return value.tab === 'integrations' || value.tab === 'tools';
+  }
+  if (action === 'settings') {
+    const plugin = value.plugin;
+    return object(plugin) && (
+      (typeof plugin.id === 'string' && plugin.id.trim().length > 0) ||
+      (typeof plugin.key === 'string' && plugin.key.trim().length > 0)
+    );
+  }
+  const entries = value.plugins ?? value.entries;
+  if (!Array.isArray(entries) || !entries.every(entry =>
+    object(entry) && (
+      (typeof entry.id === 'string' && entry.id.trim().length > 0) ||
+      (typeof entry.key === 'string' && entry.key.trim().length > 0)
+    ),
+  )) return false;
+  if (Object.hasOwn(value, 'profile') && typeof value.profile !== 'string') return false;
+  if (Object.hasOwn(value, 'profiles') && (!Array.isArray(value.profiles) || !value.profiles.every(p => typeof p === 'string'))) return false;
+  if (Object.hasOwn(value, 'catalog_count') && (typeof value.catalog_count !== 'number' || !Number.isInteger(value.catalog_count) || value.catalog_count < 0)) return false;
+  return true;
+}

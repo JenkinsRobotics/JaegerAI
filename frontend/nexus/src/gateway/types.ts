@@ -359,6 +359,22 @@ export interface Gateway {
   getApprovalHistory?(opts?: { limit?: number; status?: 'approved' | 'denied' }): Promise<ApprovalHistoryResult>;
   /** Usage & monitoring insights (`GET /v1/monitoring/insights`). */
   getMonitoringInsights?(opts?: { days?: number; agentId?: string }): Promise<MonitoringInsights>;
+  /** Installed gateway plugins (GET /v1/plugins). */
+  listPlugins?(): Promise<InstalledPluginsResult>;
+  /** Curated starter plugin catalog (GET /v1/plugins/catalog). */
+  listPluginCatalog?(opts?: { query?: string; category?: string }): Promise<CatalogPluginEntry[]>;
+  /** Install a plugin from the curated catalog (POST /v1/plugins/install). */
+  installPlugin?(pluginId: string): Promise<InstalledPlugin>;
+  /** Uninstall an installed plugin (DELETE /v1/plugins/{plugin_id}). */
+  uninstallPlugin?(pluginId: string): Promise<{ uninstalled: boolean; pluginId: string }>;
+  /** Enable or disable an installed plugin (PUT /v1/plugins/{plugin_id}). */
+  setPluginEnabled?(pluginId: string, enabled: boolean): Promise<InstalledPlugin>;
+  /** Reload an enabled plugin (POST /v1/plugins/{plugin_id}/reload). */
+  reloadPlugin?(pluginId: string): Promise<InstalledPlugin>;
+  /** Update non-secret settings for an installed plugin (PUT /v1/plugins/{plugin_id}/settings). */
+  updatePluginSettings?(pluginId: string, values: Record<string, unknown>): Promise<InstalledPlugin>;
+  /** Dispatch a test plugin hook (POST /v1/plugins/hooks/{hook_name}/test). */
+  testPluginHook?(hookName: string, payload?: Record<string, unknown>): Promise<PluginHookTestResult>;
   /** Dry-run local JEV Auto-review without mutating audit history (`POST /v1/approvals/auto-review/test`). */
   testAutoReview?(input: AutoReviewTestInput): Promise<AutoReviewTestResult>;
   /** Approvals waiting for the user (`GET /v1/approvals`). */
@@ -1150,4 +1166,67 @@ export type MonitoringInsights = {
   skills: { top_skills: MonitoringInsightsSkillRow[] };
   tools: { top_tools: MonitoringInsightsToolRow[] };
   activity: MonitoringInsightsActivity;
+};
+
+export type PluginSettingFieldType = 'boolean' | 'number' | 'enum' | 'json' | 'string';
+
+export type PluginSettingField = {
+  key: string;
+  type: PluginSettingFieldType;
+  label: string;
+  description: string;
+  default?: unknown;
+  value?: unknown;
+  choices?: string[];
+};
+
+export type InstalledPlugin = {
+  id: string;
+  key: string;
+  name: string;
+  title: string;
+  version: string;
+  description: string;
+  author: string;
+  category: string;
+  tags: string[];
+  entry: string | null;
+  source: string;
+  installed: boolean;
+  enabled: boolean;
+  loaded: boolean;
+  healthy: boolean | null;
+  error: string;
+  hooks: string[];
+  tools: string[];
+  config: Record<string, unknown>;
+  settings_schema: PluginSettingField[];
+  installed_at: string;
+  updated_at: string;
+};
+
+export type InstalledPluginsResult = {
+  plugins: InstalledPlugin[];
+  pluginsDir: string;
+};
+
+export type CatalogPluginEntry = {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  author: string;
+  category: string;
+  tags: string[];
+  hooks: string[];
+  tools: string[];
+  installed: boolean;
+  enabled: boolean;
+  featured: boolean;
+};
+
+export type PluginHookTestResult = {
+  hook: string;
+  results: Array<{ plugin_id: string; result: unknown }>;
+  errors: Array<{ plugin_id: string; error: string }>;
 };

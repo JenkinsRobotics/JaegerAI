@@ -67,3 +67,46 @@ test('settings supports usage read and analytics action with strict validation',
   await assert.rejects(client.settings.action('usage', 'reset', {}), /Unsupported settings action/);
   assert.equal(requests.length, 2);
 });
+
+test('plugins settings read and actions validate payloads and block sensitive keys', async () => {
+  const requests: unknown[] = [];
+  const snap = {
+    plugins: [{ id: 'audit-trail', key: 'audit-trail', title: 'Audit Trail', settings_schema: [] }],
+    profile: 'default',
+    profiles: ['default'],
+    catalog_count: 4,
+  };
+  const client = new RestClient({
+    baseUrl: 'http://localhost',
+    fetchImpl: async (url, init) => {
+      const body = JSON.parse(String(init?.body));
+      requests.push([url, init?.method, body]);
+      if (body.action === 'manage') return Response.json({ ok: true, result: { tab: 'integrations' } });
+      if (body.action === 'settings') return Response.json({ ok: true, result: { plugin: { id: 'audit-trail', key: 'audit-trail' } } });
+      return Response.json({ ok: true, result: snap });
+    },
+  });
+
+  assert.deepEqual(await client.settings.read('plugins'), snap);
+  assert.deepEqual(await client.settings.action('plugins', 'manage', {}), { tab: 'integrations' });
+  assert.deepEqual(await client.settings.action('plugins', 'profile', { profile: 'default' }), snap);
+  assert.deepEqual(
+    await client.settings.action('plugins', 'settings', { key: 'audit-trail', values: { max_events: 50 } }),
+    { plugin: { id: 'audit-trail', key: 'audit-trail' } },
+  );
+
+  const before = requests.length;
+  await assert.rejects(
+    client.settings.action('plugins', 'settings', { key: 'audit-trail', values: { api_key: 'nope' } }),
+    /Invalid plugins action input/,
+  );
+  await assert.rejects(
+    client.settings.action('plugins', 'profile', { profile: '' }),
+    /Invalid plugins action input/,
+  );
+  await assert.rejects(
+    client.settings.action('plugins', 'unknown', {}),
+    /Unsupported settings action/,
+  );
+  assert.equal(requests.length, before);
+});

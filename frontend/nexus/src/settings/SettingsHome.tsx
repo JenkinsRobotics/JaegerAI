@@ -35,7 +35,7 @@ export function SettingsHome({request,gateway,close,layouts,legacy,mac}:Props){
     setTrail(request.tab&&(Object.hasOwn(pages,request.tab)||request.tab==='agents')?[request.tab]:[]);
   },[request]);
   const [plugins,setPlugins]=useState(false);
-  useEffect(()=>{let live=true;gateway.settings?.read('plugins').then(d=>{const entries=d.plugins??d.entries;if(live)setPlugins(Array.isArray(entries)&&entries.length>0)}).catch(()=>{});return()=>{live=false}},[gateway]);
+  useEffect(()=>{let live=true;gateway.settings?.read('plugins').then(d=>{const entries=d.plugins??d.entries;if(live)setPlugins(Array.isArray(entries)&&(entries.length>0||(typeof d.catalog_count==='number'&&d.catalog_count>0)))}).catch(()=>{});return()=>{live=false}},[gateway]);
   const rows=groups.flatMap(g=>g.rows).filter(r=>plugins||r.id!=='plugins');
   const options=[...rows,...legacy.filter(l=>!rows.some(r=>r.id===l.id)),{id:'layouts',label:'Layouts'},{id:'agents',label:'Agent settings'},{id:'approvals',label:'Approvals & Auto-review'},{id:'permissions',label:'Permission rules'},{id:'pairing',label:'Channel pairing'},{id:'connectors',label:'MCP connectors'}];
   const results=options.filter(r=>(r.label+' '+('description' in r?r.description:'')).toLowerCase().includes(query.trim().toLowerCase()));

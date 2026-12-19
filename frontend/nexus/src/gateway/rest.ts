@@ -13,8 +13,8 @@
 //  - `PUT  /v1/models/routing {patch}` -> same shape (`routes_models.py:240-257`)
 //  - `GET  /health`                    -> `{ok, status, version, model, ...runtime_info}` (`routes_system_admin.py:58-81`)
 
-import { supportsPreferences, validPreferences, validBackup, validUsageAnalyticsInput, validUsageInsights } from './settings.ts';
-import type { MonitoringInsights, ApprovalHistoryResult, AutoReviewConfig, AutoReviewDecisionRecord, AutoReviewTestInput, AutoReviewTestResult, ExecutionModeOption, ExecutionModeState, ExecutionModeUpdateInput, ResolvedApprovalRecord, UnattendedApprovalPolicy, ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardAttachment, TaskBoardAttachmentCreateInput, TaskBoardComment, TaskBoardCommentCreateInput, TaskBoardCommentKind, TaskBoardEvent, TaskBoardMoveAction, TaskBoardNotification, TaskBoardNotificationsResult, TaskBoardReview, TaskBoardReviewChecklistItem, TaskBoardReviewDecisionInput, TaskBoardReviewDecisionResult, TaskBoardReviewRequestInput, TaskBoardReviewRequestResult, TaskBoardReviewsResult, TaskBoardReviewStatus, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
+import { supportsPreferences, validPreferences, validBackup, validUsageAnalyticsInput, validUsageInsights, validPluginActionInput, validPluginSettingsResult } from './settings.ts';
+import type { CatalogPluginEntry, InstalledPlugin, InstalledPluginsResult, PluginHookTestResult, PluginSettingField, PluginSettingFieldType, MonitoringInsights, ApprovalHistoryResult, AutoReviewConfig, AutoReviewDecisionRecord, AutoReviewTestInput, AutoReviewTestResult, ExecutionModeOption, ExecutionModeState, ExecutionModeUpdateInput, ResolvedApprovalRecord, UnattendedApprovalPolicy, ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardAttachment, TaskBoardAttachmentCreateInput, TaskBoardComment, TaskBoardCommentCreateInput, TaskBoardCommentKind, TaskBoardEvent, TaskBoardMoveAction, TaskBoardNotification, TaskBoardNotificationsResult, TaskBoardReview, TaskBoardReviewChecklistItem, TaskBoardReviewDecisionInput, TaskBoardReviewDecisionResult, TaskBoardReviewRequestInput, TaskBoardReviewRequestResult, TaskBoardReviewsResult, TaskBoardReviewStatus, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
 
 export interface RestClientOptions {
   /** Origin of the gateway, e.g. `http://127.0.0.1:33418`. */
@@ -527,6 +527,104 @@ export class RestClient {
     return this.base + '/v1/pages/' + encodeURIComponent(slug) + '/render';
   }
 
+  async listPlugins(): Promise<InstalledPluginsResult> {
+    const data = await this.call<Json>('GET', '/v1/plugins');
+    if (data.ok !== true || !Array.isArray(data.plugins)) {
+      throw new GatewayHttpError('Plugin list was not confirmed', 502);
+    }
+    return {
+      plugins: data.plugins.map(toInstalledPlugin).filter((p): p is InstalledPlugin => p !== null),
+      pluginsDir: text(data.plugins_dir),
+    };
+  }
+
+  async listPluginCatalog(opts?: { query?: string; category?: string }): Promise<CatalogPluginEntry[]> {
+    const params = new URLSearchParams();
+    if (opts?.query && opts.query.trim()) params.set('q', opts.query.trim());
+    if (opts?.category && opts.category.trim()) params.set('category', opts.category.trim());
+    const qs = params.toString();
+    const data = await this.call<Json>('GET', '/v1/plugins/catalog' + (qs ? '?' + qs : ''));
+    if (data.ok !== true || !Array.isArray(data.catalog)) {
+      throw new GatewayHttpError('Plugin catalog was not confirmed', 502);
+    }
+    return data.catalog.map(toCatalogPluginEntry).filter((p): p is CatalogPluginEntry => p !== null);
+  }
+
+  async installPlugin(pluginId: string): Promise<InstalledPlugin> {
+    const id = requirePluginId(pluginId);
+    const data = await this.call<Json>('POST', '/v1/plugins/install', { plugin_id: id });
+    const plugin = toInstalledPlugin(data.plugin);
+    if (data.ok !== true || !plugin) {
+      throw new GatewayHttpError('Plugin install was not confirmed', 502);
+    }
+    return plugin;
+  }
+
+  async uninstallPlugin(pluginId: string): Promise<{ uninstalled: boolean; pluginId: string }> {
+    const id = requirePluginId(pluginId);
+    const data = await this.call<Json>('DELETE', '/v1/plugins/' + encodeURIComponent(id));
+    if (data.ok !== true || data.uninstalled !== true) {
+      throw new GatewayHttpError('Plugin uninstall was not confirmed', 502);
+    }
+    return { uninstalled: true, pluginId: text(data.plugin_id) || id };
+  }
+
+  async setPluginEnabled(pluginId: string, enabled: boolean): Promise<InstalledPlugin> {
+    const id = requirePluginId(pluginId);
+    const data = await this.call<Json>('PUT', '/v1/plugins/' + encodeURIComponent(id), { enabled: Boolean(enabled) });
+    const plugin = toInstalledPlugin(data.plugin);
+    if (data.ok !== true || !plugin) {
+      throw new GatewayHttpError('Plugin state update was not confirmed', 502);
+    }
+    return plugin;
+  }
+
+  async reloadPlugin(pluginId: string): Promise<InstalledPlugin> {
+    const id = requirePluginId(pluginId);
+    const data = await this.call<Json>('POST', '/v1/plugins/' + encodeURIComponent(id) + '/reload');
+    const plugin = toInstalledPlugin(data.plugin);
+    if (data.ok !== true || !plugin) {
+      throw new GatewayHttpError('Plugin reload was not confirmed', 502);
+    }
+    return plugin;
+  }
+
+  async updatePluginSettings(pluginId: string, values: Record<string, unknown>): Promise<InstalledPlugin> {
+    const id = requirePluginId(pluginId);
+    if (!validPluginActionInput('settings', { key: id, values })) {
+      throw new Error('Invalid plugin settings values');
+    }
+    const data = await this.call<Json>('PUT', '/v1/plugins/' + encodeURIComponent(id) + '/settings', { values });
+    const plugin = toInstalledPlugin(data.plugin);
+    if (data.ok !== true || !plugin) {
+      throw new GatewayHttpError('Plugin settings update was not confirmed', 502);
+    }
+    return plugin;
+  }
+
+  async testPluginHook(hookName: string, payload: Record<string, unknown> = {}): Promise<PluginHookTestResult> {
+    const name = hookName.trim();
+    if (!/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(name)) {
+      throw new Error('Invalid plugin hook name');
+    }
+    if (!isRecord(payload)) {
+      throw new Error('Plugin hook payload must be an object');
+    }
+    const data = await this.call<Json>('POST', '/v1/plugins/hooks/' + encodeURIComponent(name) + '/test', { payload });
+    if (data.ok !== true || !Array.isArray(data.results) || !Array.isArray(data.errors)) {
+      throw new GatewayHttpError('Plugin hook test was not confirmed', 502);
+    }
+    return {
+      hook: text(data.hook) || name,
+      results: data.results
+        .filter(isRecord)
+        .map(r => ({ plugin_id: text(r.plugin_id), result: r.result })),
+      errors: data.errors
+        .filter(isRecord)
+        .map(e => ({ plugin_id: text(e.plugin_id), error: text(e.error) })),
+    };
+  }
+
   async pendingApprovals(): Promise<number> {
     try {
       const data = await this.call<Json>('GET', '/v1/approvals');
@@ -552,11 +650,16 @@ export class RestClient {
         if (!validUsageAnalyticsInput(input)) {
           throw new Error('Invalid usage analytics input');
         }
+      } else if (tab === 'plugins' && typeof payload.action === 'string' &&
+          (payload.action === 'manage' || payload.action === 'profile' || payload.action === 'settings')) {
+        if (!validPluginActionInput(payload.action, input)) {
+          throw new Error('Invalid plugins action input');
+        }
       } else {
         throw new Error('Unsupported settings action');
       }
-    } else if (operation === 'read' && tab === 'usage') {
-      // Owner usage insights read via POST /v1/settings/read { tab: 'usage' }.
+    } else if (operation === 'read' && (tab === 'usage' || tab === 'plugins')) {
+      // Owner usage insights or plugin settings snapshot read via POST /v1/settings/read.
     } else {
       if (!supportsPreferences(tab)) throw new Error('Unsupported settings tab');
       if (operation === 'save' && !validPreferences(tab, payload.patch, true)) {
@@ -564,11 +667,14 @@ export class RestClient {
       }
     }
     const data = await this.call<Json>('POST', `/v1/settings/${operation}`, payload);
+    const actionName = operation === 'action' && typeof payload.action === 'string' ? payload.action : null;
     const validResult = tab === 'backup'
       ? validBackup(data.result)
       : tab === 'usage'
         ? validUsageInsights(data.result)
-        : validPreferences(tab, data.result);
+        : tab === 'plugins'
+          ? validPluginSettingsResult(actionName, data.result)
+          : validPreferences(tab, data.result);
     if (data.ok !== true || !isRecord(data.result) || !validResult) {
       throw new GatewayHttpError('Settings response was not confirmed', 502);
     }
@@ -2409,5 +2515,87 @@ function toAutoReviewDecisionRecord(raw: unknown): AutoReviewDecisionRecord | nu
     botId: text(raw.bot_id).trim(),
     dryRun: raw.dry_run === true,
     timestamp: num(raw.timestamp) ?? 0,
+  };
+}
+
+const PLUGIN_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
+
+function requirePluginId(raw: string): string {
+  const id = typeof raw === 'string' ? raw.trim() : '';
+  if (!PLUGIN_ID_RE.test(id)) throw new Error('Invalid plugin id');
+  return id;
+}
+
+function toStringList(raw: unknown): string[] {
+  return Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string') : [];
+}
+
+function toPluginSettingField(raw: unknown): PluginSettingField | null {
+  if (!isRecord(raw)) return null;
+  const key = text(raw.key).trim();
+  const rawType = text(raw.type).trim();
+  if (!key || !['boolean', 'number', 'enum', 'json', 'string'].includes(rawType)) return null;
+  const field: PluginSettingField = {
+    key,
+    type: rawType as PluginSettingFieldType,
+    label: text(raw.label) || key.replaceAll('_', ' '),
+    description: text(raw.description),
+  };
+  if ('default' in raw) field.default = raw.default;
+  if ('value' in raw) field.value = raw.value;
+  if (Array.isArray(raw.choices)) field.choices = toStringList(raw.choices);
+  return field;
+}
+
+function toInstalledPlugin(raw: unknown): InstalledPlugin | null {
+  if (!isRecord(raw)) return null;
+  const id = (text(raw.id) || text(raw.key)).trim();
+  if (!id) return null;
+  const name = text(raw.name) || text(raw.title) || id;
+  return {
+    id,
+    key: text(raw.key) || id,
+    name,
+    title: text(raw.title) || name,
+    version: text(raw.version) || '0.0.0',
+    description: text(raw.description),
+    author: text(raw.author),
+    category: text(raw.category) || 'general',
+    tags: toStringList(raw.tags),
+    entry: typeof raw.entry === 'string' ? raw.entry : null,
+    source: text(raw.source) || 'local',
+    installed: raw.installed !== false,
+    enabled: raw.enabled === true,
+    loaded: raw.loaded === true,
+    healthy: typeof raw.healthy === 'boolean' ? raw.healthy : null,
+    error: text(raw.error),
+    hooks: toStringList(raw.hooks),
+    tools: toStringList(raw.tools),
+    config: isRecord(raw.config) ? raw.config : {},
+    settings_schema: Array.isArray(raw.settings_schema)
+      ? raw.settings_schema.map(toPluginSettingField).filter((f): f is PluginSettingField => f !== null)
+      : [],
+    installed_at: text(raw.installed_at),
+    updated_at: text(raw.updated_at),
+  };
+}
+
+function toCatalogPluginEntry(raw: unknown): CatalogPluginEntry | null {
+  if (!isRecord(raw)) return null;
+  const id = text(raw.id).trim();
+  if (!id) return null;
+  return {
+    id,
+    name: text(raw.name) || id,
+    version: text(raw.version) || '0.0.0',
+    description: text(raw.description),
+    author: text(raw.author),
+    category: text(raw.category) || 'general',
+    tags: toStringList(raw.tags),
+    hooks: toStringList(raw.hooks),
+    tools: toStringList(raw.tools),
+    installed: raw.installed === true,
+    enabled: raw.enabled === true,
+    featured: raw.featured === true,
   };
 }

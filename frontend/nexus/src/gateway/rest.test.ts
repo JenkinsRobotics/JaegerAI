@@ -2128,3 +2128,101 @@ test('getMonitoringInsights calls GET /v1/monitoring/insights and normalizes tel
   await assert.rejects(client.getMonitoringInsights({ days: 0 }), /between 1 and 365/);
   assert.equal(calls.length, 1);
 });
+
+test('H53 plugin runtime REST client covers catalog, install, toggle, reload, settings, hook test, and uninstall', async () => {
+  const calls: Array<{ method: string; path: string; body: unknown }> = [];
+  const samplePlugin = {
+    id: 'audit-trail',
+    key: 'audit-trail',
+    name: 'Audit Trail',
+    title: 'Audit Trail',
+    version: '1.0.0',
+    description: 'Records hook events.',
+    author: 'Jaeger',
+    category: 'observability',
+    tags: ['audit'],
+    entry: 'plugin.py',
+    source: 'catalog',
+    installed: true,
+    enabled: true,
+    loaded: true,
+    healthy: true,
+    error: '',
+    hooks: ['on_message'],
+    tools: ['audit_summary'],
+    config: { max_events: 100 },
+    settings_schema: [{ key: 'max_events', type: 'number', label: 'Max events', description: 'Cap', value: 100 }],
+    installed_at: '2026-12-19T14:00:00Z',
+    updated_at: '2026-12-19T14:00:00Z',
+  };
+  const client = new RestClient({
+    baseUrl: 'http://localhost',
+    fetchImpl: async (url, init) => {
+      const u = new URL(String(url));
+      const method = init?.method ?? 'GET';
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      calls.push({ method, path: u.pathname + u.search, body });
+      if (method === 'GET' && u.pathname === '/v1/plugins') {
+        return Response.json({ ok: true, plugins: [samplePlugin], plugins_dir: '/tmp/plugins' });
+      }
+      if (method === 'GET' && u.pathname === '/v1/plugins/catalog') {
+        return Response.json({
+          ok: true,
+          catalog: [{ id: 'audit-trail', name: 'Audit Trail', version: '1.0.0', description: 'Records hook events.', author: 'Jaeger', category: 'observability', tags: ['audit'], hooks: ['on_message'], tools: ['audit_summary'], installed: false, enabled: false, featured: true }],
+        });
+      }
+      if (method === 'POST' && u.pathname === '/v1/plugins/install') {
+        return Response.json({ ok: true, plugin: samplePlugin });
+      }
+      if (method === 'PUT' && u.pathname === '/v1/plugins/audit-trail') {
+        return Response.json({ ok: true, plugin: { ...samplePlugin, enabled: Boolean((body as Record<string, unknown>)?.enabled) } });
+      }
+      if (method === 'POST' && u.pathname === '/v1/plugins/audit-trail/reload') {
+        return Response.json({ ok: true, plugin: samplePlugin });
+      }
+      if (method === 'PUT' && u.pathname === '/v1/plugins/audit-trail/settings') {
+        return Response.json({ ok: true, plugin: { ...samplePlugin, config: { max_events: 250 } } });
+      }
+      if (method === 'POST' && u.pathname === '/v1/plugins/hooks/on_message/test') {
+        return Response.json({ ok: true, hook: 'on_message', results: [{ plugin_id: 'audit-trail', result: { recorded: true } }], errors: [] });
+      }
+      if (method === 'DELETE' && u.pathname === '/v1/plugins/audit-trail') {
+        return Response.json({ ok: true, uninstalled: true, plugin_id: 'audit-trail' });
+      }
+      return Response.json({ ok: false, error: 'unexpected' }, { status: 404 });
+    },
+  });
+
+  const cat = await client.listPluginCatalog({ query: 'audit', category: 'observability' });
+  assert.equal(cat.length, 1);
+  assert.equal(cat[0].id, 'audit-trail');
+
+  const installed = await client.installPlugin('audit-trail');
+  assert.equal(installed.id, 'audit-trail');
+
+  const list = await client.listPlugins();
+  assert.equal(list.plugins.length, 1);
+  assert.equal(list.pluginsDir, '/tmp/plugins');
+
+  const disabled = await client.setPluginEnabled('audit-trail', false);
+  assert.equal(disabled.enabled, false);
+
+  const reloaded = await client.reloadPlugin('audit-trail');
+  assert.equal(reloaded.loaded, true);
+
+  const updated = await client.updatePluginSettings('audit-trail', { max_events: 250 });
+  assert.equal(updated.config.max_events, 250);
+
+  const hookRes = await client.testPluginHook('on_message', { text: 'hello' });
+  assert.equal(hookRes.hook, 'on_message');
+  assert.equal(hookRes.results.length, 1);
+
+  const removed = await client.uninstallPlugin('audit-trail');
+  assert.deepEqual(removed, { uninstalled: true, pluginId: 'audit-trail' });
+
+  const countBefore = calls.length;
+  await assert.rejects(client.installPlugin('../evil'), /Invalid plugin id/);
+  await assert.rejects(client.updatePluginSettings('audit-trail', { secret_token: 'x' }), /Invalid plugin settings values/);
+  await assert.rejects(client.testPluginHook('../bad'), /Invalid plugin hook name/);
+  assert.equal(calls.length, countBefore);
+});
