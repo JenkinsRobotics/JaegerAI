@@ -1,4 +1,8 @@
 """Metadata only; no filesystem access or untrusted filenames."""
+
+import logging
+
+logger = logging.getLogger(__name__)
 import json
 
 
@@ -21,6 +25,7 @@ def read_library(store, params):
             try:
                 meta = json.loads(raw)
             except (ValueError, RecursionError, TypeError):
+                logger.debug("handled exception in navigation_library", exc_info=True)
                 continue
             if not isinstance(meta, dict) or not isinstance(meta.get('images'), list):
                 continue

@@ -12,6 +12,10 @@ requiring Elgato Stream Deck.app:
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import ctypes
 from collections import deque
 from collections.abc import Sequence
@@ -1078,6 +1082,7 @@ class NativeStreamDeckController:
             try:
                 self._run_display()
             except Exception as exc:  # noqa: BLE001 - blank a failed frame before reconnect
+                logger.warning("Stream Deck render failed: %s", exc, exc_info=True)
                 self._hid.last_error = f"Stream Deck render failed: {exc}"
                 self._last_state = {}
                 self._hid.close(blank_hardware=True)

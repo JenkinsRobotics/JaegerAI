@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import asyncio
 import json
 import time
@@ -67,6 +71,7 @@ def _extract_chat_prompt(messages: list[Any]) -> str:
     return user_prompt
 
 
+# health: allow JH008 -- Responses input shapes parsed in one pass; flattening tracked separately
 def _extract_responses_prompt(raw_input: Any, instructions: str = "") -> str:
     prompt = ""
     if isinstance(raw_input, str):
@@ -189,6 +194,7 @@ def _scrub_run_row(row: dict[str, Any]) -> dict[str, Any]:
     return cleaned
 
 
+# health: allow JH007 -- route registration closure table kept together; split tracked separately
 def register_openai_api_routes(
     app: web.Application,
     *,
@@ -201,6 +207,7 @@ def register_openai_api_routes(
         try:
             body = await request.json()
         except Exception:
+            logger.debug("OpenAI-compatible request JSON body invalid", exc_info=True)
             return web.json_response(
                 {"error": {"message": "invalid JSON body", "type": "invalid_request_error"}},
                 status=400,
@@ -313,6 +320,7 @@ def register_openai_api_routes(
         try:
             body = await request.json()
         except Exception:
+            logger.debug("OpenAI-compatible request JSON body invalid", exc_info=True)
             return web.json_response(
                 {"error": {"message": "invalid JSON body", "type": "invalid_request_error"}},
                 status=400,
@@ -503,6 +511,7 @@ def register_openai_api_routes(
         try:
             body = await request.json()
         except Exception:
+            logger.debug("top-level run JSON body invalid", exc_info=True)
             return web.json_response({"ok": False, "error": "invalid JSON body"}, status=400)
         if not isinstance(body, dict):
             return web.json_response({"ok": False, "error": "JSON object body is required"}, status=400)

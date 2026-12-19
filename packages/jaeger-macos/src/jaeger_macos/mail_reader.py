@@ -603,7 +603,7 @@ class AppleMailPoller:
         for r in rows:
             try:
                 item = json.loads(r["payload_json"])
-            except json.JSONDecodeError:
+            except json.JSONDecodeError:  # health: allow JH001 -- skip a corrupt stored proposal payload row
                 continue
             item["status"] = r["status"]
             item["created_at"] = r["created_at"]

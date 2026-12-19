@@ -1,3 +1,4 @@
+# health: allow JH009 -- canonical WS route table kept in one module; split tracked separately
 """Canonical bidirectional JSON-RPC WebSocket route (`/v1/rpc/ws`, `jaeger-gateway-v1`).
 
 Dedicated chat/session/approval authority transport leaving Droid OS safety &

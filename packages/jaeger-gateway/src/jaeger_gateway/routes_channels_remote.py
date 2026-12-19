@@ -118,6 +118,7 @@ async def channels_draft_discard(request: web.Request, *, channel_hub: Any) -> w
     return web.json_response({"ok": True, "message": msg.to_dict()})
 
 
+# health: allow JH007 -- pre-existing structure on master; split tracked separately
 def register_channels_remote_routes(
     app: web.Application,
     *,

@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import asyncio
 import base64
 import os
@@ -92,6 +96,7 @@ def register_chat_audio_routes(
             try:
                 raw_audio = _decode_data_url(data_url)
             except Exception as exc:  # noqa: BLE001
+                logger.debug("chat audio data URL decode failed", exc_info=True)
                 return web.json_response({"ok": False, "error": f"Invalid base64 audio: {exc}"}, status=400)
         else:
             raw_audio = await request.read()
@@ -100,6 +105,7 @@ def register_chat_audio_routes(
         try:
             res = await asyncio.to_thread(transcribe_clip_fn, raw_audio, require_speaker_gate=False)
         except Exception as exc:  # noqa: BLE001
+            logger.warning("chat audio transcription failed", exc_info=True)
             return web.json_response({"ok": False, "error": str(exc)}, status=422)
         text = str((res or {}).get("transcript") or "").strip()
         return web.json_response({"ok": True, "provider": "local_whisper", "transcript": text, "text": text})
@@ -115,6 +121,7 @@ def register_chat_audio_routes(
         try:
             mp3_bytes = await asyncio.to_thread(synth, text, voice=voice)
         except Exception as exc:  # noqa: BLE001
+            logger.warning("chat audio speech synthesis failed", exc_info=True)
             return web.json_response({"ok": False, "error": str(exc)}, status=500)
         b64 = base64.b64encode(mp3_bytes).decode("ascii")
         return web.json_response({

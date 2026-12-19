@@ -14,6 +14,10 @@ BudgetExceededError or ProviderCircuitOpenError so no cloud call leaks out.
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 from collections import deque
 from dataclasses import asdict, dataclass
 import threading
@@ -193,7 +197,7 @@ def _resolve_local_fallback(
             if r:
                 candidates.append(r)
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("preflight lookup failed; continuing with defaults", exc_info=True)
     for raw in (cfg.fallback, cfg.jev_local_model, cfg.background, cfg.primary):
         s = str(raw or "").strip()
         if s:
@@ -249,7 +253,7 @@ class PreflightGate:
                 if isinstance(loaded, HybridRoutingConfig):
                     return loaded
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("preflight lookup failed; continuing with defaults", exc_info=True)
         return self._static_config if self._static_config is not None else HybridRoutingConfig()
 
     def _record_decision(self, decision: PreflightDecision) -> None:
@@ -269,7 +273,7 @@ class PreflightGate:
             try:
                 self._metering_hook(decision)
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("preflight lookup failed; continuing with defaults", exc_info=True)
 
     def stats(self) -> dict[str, Any]:
         with self._lock:
@@ -317,6 +321,7 @@ class PreflightGate:
             try:
                 spend = float(self.ledger.spend_in_window(window_s=86400.0) or 0.0)
             except Exception:  # noqa: BLE001
+                logger.debug("preflight ledger lookup failed; using zero", exc_info=True)
                 spend = 0.0
 
         blocked_by = ""
@@ -347,6 +352,7 @@ class PreflightGate:
                     health = self.ledger.recent_health(model_id=mid, window_s=900.0) or {}
                     recent_errs = int(health.get("recent_errors") or 0)
                 except Exception:  # noqa: BLE001
+                    logger.debug("preflight ledger lookup failed; using zero", exc_info=True)
                     recent_errs = 0
                 if recent_errs >= threshold:
                     blocked_by = "circuit_breaker"
@@ -489,7 +495,7 @@ class PreflightGate:
                     "timestamp": ts,
                 })
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("preflight lookup failed; continuing with defaults", exc_info=True)
 
 
 def evaluate_preflight(

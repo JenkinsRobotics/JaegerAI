@@ -14,8 +14,11 @@ hijack the default route). Select them explicitly with `provider="brave"` or
 All network calls use bounded timeouts, refuse ambient secret leaks, and never retry
 deterministic 401/403/429 responses.
 """
-
 from __future__ import annotations
+
+import logging
+
+logger = logging.getLogger(__name__)
 
 import html
 import json
@@ -281,6 +284,7 @@ def web_search(
                 if bing_res.get("results"):
                     return bing_res
             except Exception:  # noqa: BLE001
+                logger.debug("handled exception in web_search", exc_info=True)
                 pass
             return {"provider": "duckduckgo", "query": q, "results": []}
 

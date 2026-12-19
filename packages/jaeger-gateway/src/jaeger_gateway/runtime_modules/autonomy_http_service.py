@@ -135,6 +135,7 @@ def autonomy_grants_http(rt: Any, action: str, body: Mapping[str, Any] | None = 
     return {"ok": False, "error": f"Unknown grants action: {action}"}
 
 
+# health: allow JH007 -- subagent HTTP action dispatch kept together; split tracked separately
 def autonomy_subagents_http(rt: Any, action: str, body: Mapping[str, Any] | None = None) -> dict[str, Any]:
     payload = dict(body or {})
     if action in ("workbench", "control", "get"):

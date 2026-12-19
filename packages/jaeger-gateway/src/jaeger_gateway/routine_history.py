@@ -134,6 +134,7 @@ def _json(value: Any) -> dict[str, Any]:
     try:
         parsed = json.loads(value or "{}")
     except (TypeError, ValueError):
+        logger.debug("handled exception in routine_history", exc_info=True)
         return {}
     return parsed if isinstance(parsed, dict) else {}
 

@@ -6,8 +6,11 @@ Clean-room Python implementation inspired by Codync `docs/features/agent-fallbac
 - Carries work completed so far to the next fallback model/agent instead of restarting blind.
 - Bounds every chain (each provider/model tried at most once per turn, max 4 steps).
 """
-
 from __future__ import annotations
+
+import logging
+
+logger = logging.getLogger(__name__)
 
 from email.utils import parsedate_to_datetime
 import re
@@ -106,6 +109,7 @@ def _parse_retry_after_ts(headers: Any, *, now: float) -> float | None:
         if ts > now:
             return min(ts, now + 7 * 86400.0)
     except (TypeError, ValueError, OverflowError):
+        logger.debug("handled exception in fallback_chain", exc_info=True)
         pass
     return None
 
@@ -134,6 +138,7 @@ def is_network_reachable(
             with socket.create_connection((host, port), timeout=timeout_s):
                 return True
         except OSError:
+            logger.debug("handled exception in fallback_chain", exc_info=True)
             continue
     return False
 

@@ -135,7 +135,7 @@ class HeadlightsController:
         try:
             return capturing(self.runtime)
         except Exception as exc:  # noqa: BLE001 - any sensor failure must turn the lamp off.
-            log.warning("Droid capture status unavailable: %s", exc)
+            log.warning("Droid capture status unavailable: %s", exc, exc_info=True)
             return False
 
     def sync(self, *, shutdown: bool = False) -> None:

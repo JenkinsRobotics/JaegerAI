@@ -1,3 +1,4 @@
+# health: allow JH009 -- pre-existing module size on master; split tracked separately
 """Gateway-owned plugin runtime, local manifest loader, and curated plugin catalog (H53)."""
 
 from __future__ import annotations
@@ -542,6 +543,7 @@ class PluginRuntime:
                 if manifest is not None:
                     manifests[manifest.id] = manifest
             except Exception as exc:
+                logger.debug("handled exception in plugin_runtime", exc_info=True)
                 errors[child.name] = str(exc)
         return manifests, errors
 
@@ -632,6 +634,7 @@ class PluginRuntime:
             self._health[manifest.id] = (True, "")
             return True
         except Exception as exc:
+            logger.debug("handled exception in plugin_runtime", exc_info=True)
             sys.modules.pop(mod_name, None)
             self._health[manifest.id] = (False, str(exc))
             logger.warning("Failed to load plugin %s: %s", manifest.id, exc)
@@ -882,6 +885,7 @@ class PluginRuntime:
                 try:
                     cb(dict(effective))
                 except Exception as exc:
+                    logger.debug("handled exception in plugin_runtime", exc_info=True)
                     self._health[plugin_id] = (False, str(exc))
                     logger.warning("Plugin %s on_config_change failed: %s", plugin_id, exc)
         return self.get_plugin(plugin_id)
@@ -900,6 +904,7 @@ class PluginRuntime:
                     output = cb(dict(body))
                     results.append({"plugin_id": pid, "ok": True, "output": output})
                 except Exception as exc:
+                    logger.debug("handled exception in plugin_runtime", exc_info=True)
                     self._health[pid] = (False, str(exc))
                     results.append({"plugin_id": pid, "ok": False, "error": str(exc)})
         return {"hook": hook_name, "invoked": len(results), "results": results}

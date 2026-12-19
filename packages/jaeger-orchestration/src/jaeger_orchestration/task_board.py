@@ -17,6 +17,10 @@ Key guarantees:
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import asyncio
 import hashlib
 import json
@@ -1426,6 +1430,7 @@ class TaskBoard:
             try:
                 payload = json.loads(r["payload_json"] or "{}")
             except Exception:
+                logger.debug("task board payload_json unreadable; using empty payload", exc_info=True)
                 payload = {}
             out.append(
                 {

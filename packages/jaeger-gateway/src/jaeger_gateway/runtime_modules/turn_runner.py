@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import os
 import re
 import time
@@ -246,6 +250,7 @@ def execute_turn(
         request_id = str(ctx.get("request_id") or "") or None
         mode = str(ctx.get("interaction_tier") or "") or None
     except Exception:  # noqa: BLE001
+        logger.debug("turn telemetry span setup failed; running turn without span", exc_info=True)
         return _execute_turn_inner(rt, session_id, prompt, generation, hub, images)
     with agent_span("jaeger", session_id, request_id, mode) as current:
         result = _execute_turn_inner(rt, session_id, prompt, generation, hub, images)

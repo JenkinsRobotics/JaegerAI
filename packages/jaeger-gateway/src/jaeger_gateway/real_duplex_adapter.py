@@ -13,6 +13,10 @@ Env knobs:
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import io
 import os
 import shutil
@@ -95,7 +99,7 @@ class RealDuplexAdapter:
             handler(pcm)
         except Exception as exc:  # noqa: BLE001 - capture loop must never die
             self._last_error = f"utterance_error: {exc}"
-            print(f"[jaeger-voice] {self._last_error}")
+            logger.warning("[jaeger-voice] %s", self._last_error, exc_info=True)
         finally:
             self._busy.release()
 
@@ -131,7 +135,7 @@ class RealDuplexAdapter:
         try:
             self.native.stop()
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("native duplex stop failed", exc_info=True)
         return {"ok": True, "was_handle_open": was_open}
 
     def set_muted(self, muted: bool) -> None:
@@ -161,7 +165,7 @@ class RealDuplexAdapter:
                 self._last_error = ""
         except Exception as exc:  # noqa: BLE001
             self._last_error = f"playback_error: {exc}"
-            print(f"[jaeger-voice] {self._last_error}")
+            logger.warning("[jaeger-voice] %s", self._last_error, exc_info=True)
         finally:
             with self._playing_lock:
                 self._playing = False
@@ -177,7 +181,7 @@ class RealDuplexAdapter:
         try:
             self.native.interrupt_playback()
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("native playback interrupt failed", exc_info=True)
         elapsed = round((time.monotonic() - t0) * 1000.0, 3)
         self._cancel_ms_history = (self._cancel_ms_history + [elapsed])[-200:]
         return {"ok": True, "reason": reason, "was_playing": was_playing,
@@ -194,6 +198,7 @@ class RealDuplexAdapter:
                 if isinstance(raw_st, Mapping):
                     native_st = raw_st
         except Exception:  # noqa: BLE001
+            logger.debug("native duplex status unavailable", exc_info=True)
             native_st = {}
         out: dict[str, Any] = {
             "device_id": self.device_id_override,
@@ -249,7 +254,7 @@ def room_service(
             try:
                 service.stop(reason="voice_sleep_command")
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("voice sleep stop failed", exc_info=True)
             return
         service.handle_transcript(transcript)
 

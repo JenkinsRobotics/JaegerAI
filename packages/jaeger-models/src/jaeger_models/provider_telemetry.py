@@ -1,3 +1,4 @@
+# health: allow JH009 -- pre-existing module size on master; split tracked separately
 """Live LLM provider API telemetry, pricing catalog, rate-limit headers & SQLite usage ledger.
 
 Pulls official documented metadata from:

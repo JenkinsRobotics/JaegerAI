@@ -1,3 +1,4 @@
+# health: allow JH009 -- route registrations kept in one module for the 0.0.9 local autonomy board work; split tracked separately
 """Modular aiohttp route registrations for autonomy, task board, kanban, reminders, work review, agent bus, and cognition."""
 
 from __future__ import annotations

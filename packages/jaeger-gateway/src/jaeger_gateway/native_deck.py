@@ -116,6 +116,7 @@ class NativeDeck:
             try:
                 await asyncio.wait_for(self._shutdown.wait(), timeout=1)
             except TimeoutError:
+                log.debug("native deck shutdown wait timed out; polling again")
                 continue
 
     async def stop(self) -> None:
