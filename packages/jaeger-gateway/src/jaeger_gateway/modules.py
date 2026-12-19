@@ -107,7 +107,7 @@ MODULE_CATALOG: tuple[ModuleSpec, ...] = (
         id="headlights",
         kind="interface",
         label="Droid Headlights (Desk Lamp)",
-        description="Physical 'I'm Live' status lamp driven by explicit macOS Shortcuts (Desk Light On / Desk Light Off)",
+        description="Droid light follows live, unmuted Jaeger voice input",
         default_enabled=False,
         requires_hardware=True,
     ),

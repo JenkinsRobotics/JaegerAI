@@ -124,8 +124,7 @@ def delete_wallpaper(state_dir: Path, name: str, native_deck: Any = None) -> dic
         gallery = [p for p in (nd_s.get("wallpaper_gallery") or []) if p != t_str]
         updates: dict[str, Any] = {"wallpaper_gallery": gallery}
         if str(nd_s.get("wallpaper_path") or "") == t_str:
-            fallback = gallery[0] if gallery else (str(state_dir / "deck-wallpaper.png") if (state_dir / "deck-wallpaper.png").is_file() else "")
-            updates["wallpaper_path"] = fallback
+            updates["wallpaper_path"] = gallery[0] if gallery else ""
         native_deck.invalidate_wallpaper_cache(t_str)
         native_deck.update_settings(**updates)
     return {"ok": True, "deleted": clean, **list_wallpapers(state_dir, native_deck)}
@@ -170,7 +169,7 @@ def enrich_modules_snapshot(screen: Any, raw: Any) -> dict[str, Any]:
         enriched["headlights"]["available"] = bool(hl_st.get("ready"))
         enriched["headlights"]["running"] = bool(hl_st.get("lit"))
         if not hl_st.get("ready"):
-            enriched["headlights"]["reason"] = "plug_unreachable" if hl_st.get("homeclaw_available") else "shortcuts_not_installed"
+            enriched["headlights"]["reason"] = "plug_unreachable" if hl_st.get("homeclaw_available") else "homeclaw_not_installed"
     data["modules"] = enriched
     return data
 
@@ -198,8 +197,6 @@ def set_screen_modules(screen: Any, payload: dict[str, Any]) -> dict[str, Any]:
     if "webui_surface" in changed:
         screen._webui_enabled = bool(changed["webui_surface"])
         local_effects["webui_surface"] = {"ok": True, "webui_live": screen._webui_enabled}
-    if "headlights" in changed and not changed["headlights"] and screen.headlights.lit:
-        local_effects["headlights"] = screen.headlights.set_power(False, reason="module_disabled")
     out = enrich_modules_snapshot(screen, data)
     out["local_effects"] = local_effects
     return out
