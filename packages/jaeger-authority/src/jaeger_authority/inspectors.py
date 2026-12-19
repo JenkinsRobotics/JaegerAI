@@ -27,6 +27,7 @@ from .canonical import (
     is_untrusted_actor,
 )
 from .destructive import destructive_reason, evasion_reason
+from .detectors.suite import ShellDetectorSuite, default_evasion_suite
 from .safety_floor import catastrophic_reason
 
 _SENSITIVE_HOME_DIRS = (".ssh", ".aws", ".gnupg", ".kube", ".jaeger")
@@ -302,6 +303,13 @@ class DestructiveAndEvasionInspector:
 
     name = "destructive_action"
 
+    def __init__(self, *, detector_suite: ShellDetectorSuite | None = None) -> None:
+        self._detector_suite = detector_suite if detector_suite is not None else default_evasion_suite()
+
+    @property
+    def detector_suite(self) -> ShellDetectorSuite:
+        return self._detector_suite
+
     def inspect(self, proposal: ActionProposal) -> PolicyVerdict | None:
         tool = canonical_tool_id(proposal.tool_name)
         if tool in SHELL_TOOL_IDS:
@@ -312,6 +320,25 @@ class DestructiveAndEvasionInspector:
                     DecisionKind.DENY,
                     ev,
                     "shell_evasion",
+                    proposal_id=proposal.proposal_id,
+                )
+            det_ctx = {
+                **(dict(proposal.context) if proposal.context else {}),
+                "workspace": str(proposal.workspace),
+            }
+            finding = self._detector_suite.first_hit(cmd, context=det_ctx)
+            if finding is not None:
+                if finding.severity == "deny":
+                    return PolicyVerdict(
+                        DecisionKind.DENY,
+                        finding.reason,
+                        f"shell_evasion:{finding.detector}",
+                        proposal_id=proposal.proposal_id,
+                    )
+                return PolicyVerdict(
+                    DecisionKind.REQUIRE_APPROVAL,
+                    finding.reason,
+                    finding.detector,
                     proposal_id=proposal.proposal_id,
                 )
             # Wire tirith pre-exec Unicode/homoglyph/injection scanner when enabled
