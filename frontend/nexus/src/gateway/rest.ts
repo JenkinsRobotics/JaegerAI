@@ -14,7 +14,7 @@
 //  - `GET  /health`                    -> `{ok, status, version, model, ...runtime_info}` (`routes_system_admin.py:58-81`)
 
 import { supportsPreferences, validPreferences, validBackup } from './settings.ts';
-import type { ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardAttachment, TaskBoardAttachmentCreateInput, TaskBoardComment, TaskBoardCommentCreateInput, TaskBoardCommentKind, TaskBoardEvent, TaskBoardMoveAction, TaskBoardNotification, TaskBoardNotificationsResult, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
+import type { ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardAttachment, TaskBoardAttachmentCreateInput, TaskBoardComment, TaskBoardCommentCreateInput, TaskBoardCommentKind, TaskBoardEvent, TaskBoardMoveAction, TaskBoardNotification, TaskBoardNotificationsResult, TaskBoardReview, TaskBoardReviewChecklistItem, TaskBoardReviewDecisionInput, TaskBoardReviewDecisionResult, TaskBoardReviewRequestInput, TaskBoardReviewRequestResult, TaskBoardReviewsResult, TaskBoardReviewStatus, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
 
 export interface RestClientOptions {
   /** Origin of the gateway, e.g. `http://127.0.0.1:33418`. */
@@ -1440,6 +1440,108 @@ export class RestClient {
     return Math.max(0, Math.trunc(num(data.acked) ?? 0));
   }
 
+  async listTaskBoardReviews(opts?: { itemId?: string; status?: TaskBoardReviewStatus; reviewer?: string; limit?: number }): Promise<TaskBoardReviewsResult> {
+    const qs = new URLSearchParams();
+    if (opts?.status) qs.set('status', opts.status);
+    if (opts?.reviewer?.trim()) qs.set('reviewer', opts.reviewer.trim());
+    if (typeof opts?.limit === 'number' && Number.isFinite(opts.limit) && opts.limit > 0) {
+      qs.set('limit', String(Math.trunc(opts.limit)));
+    }
+    const suffix = qs.toString() ? '?' + qs.toString() : '';
+    const itemId = opts?.itemId?.trim() || '';
+    const base = itemId
+      ? '/v1/autonomy/board/items/' + encodeURIComponent(itemId) + '/reviews'
+      : '/v1/autonomy/board/reviews';
+    const data = await this.call<Json>('GET', base + suffix);
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to load task reviews.', num(data.status) ?? 400);
+    }
+    const reviews = Array.isArray(data.reviews)
+      ? data.reviews.map(toTaskBoardReview).filter((r): r is TaskBoardReview => r !== null)
+      : [];
+    const pendingCount = Math.max(
+      0,
+      Math.trunc(num(data.pending_count) ?? reviews.filter((r) => r.status === 'pending').length),
+    );
+    const out: TaskBoardReviewsResult = { reviews, pendingCount };
+    const returnedItemId = text(data.item_id).trim() || itemId;
+    if (returnedItemId) out.itemId = returnedItemId;
+    return out;
+  }
+
+  async requestTaskBoardReview(itemId: string, input?: TaskBoardReviewRequestInput): Promise<TaskBoardReviewRequestResult> {
+    const id = itemId.trim();
+    if (!id) throw new GatewayHttpError('Task itemId is required.', 400);
+    const payload: Json = {};
+    if (typeof input?.reviewer === 'string' && input.reviewer.trim()) payload.reviewer = input.reviewer.trim();
+    if (typeof input?.requestedBy === 'string' && input.requestedBy.trim()) payload.requested_by = input.requestedBy.trim();
+    if (typeof input?.summary === 'string' && input.summary.trim()) payload.summary = input.summary.trim();
+    if (Array.isArray(input?.checklist) && input.checklist.length > 0) payload.checklist = input.checklist;
+    const data = await this.call<Json>(
+      'POST',
+      '/v1/autonomy/board/items/' + encodeURIComponent(id) + '/review/request',
+      payload,
+    );
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to request task review.', num(data.status) ?? 400);
+    }
+    const review = toTaskBoardReview(data.review);
+    const item = toTaskBoardItem(data.item);
+    if (!review || !item) throw new GatewayHttpError('Invalid task review response.', 502);
+    return { review, item };
+  }
+
+  async approveTaskBoardReview(itemId: string, input?: TaskBoardReviewDecisionInput): Promise<TaskBoardReviewDecisionResult> {
+    const id = itemId.trim();
+    if (!id) throw new GatewayHttpError('Task itemId is required.', 400);
+    const payload: Json = {};
+    if (typeof input?.feedback === 'string' && input.feedback.trim()) payload.feedback = input.feedback.trim();
+    if (typeof input?.decidedBy === 'string' && input.decidedBy.trim()) payload.decided_by = input.decidedBy.trim();
+    if (typeof input?.reviewId === 'string' && input.reviewId.trim()) payload.review_id = input.reviewId.trim();
+    if (typeof input?.targetState === 'string' && input.targetState.trim()) payload.target_state = input.targetState.trim();
+    const data = await this.call<Json>(
+      'POST',
+      '/v1/autonomy/board/items/' + encodeURIComponent(id) + '/review/approve',
+      payload,
+    );
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to approve task review.', num(data.status) ?? 400);
+    }
+    const review = toTaskBoardReview(data.review);
+    const item = toTaskBoardItem(data.item);
+    if (!review || !item) throw new GatewayHttpError('Invalid task review approval response.', 502);
+    const unlocked = Array.isArray(data.unlocked)
+      ? data.unlocked.map((u) => text(u).trim()).filter(Boolean)
+      : [];
+    return { review, item, unlocked };
+  }
+
+  async requestTaskBoardChanges(itemId: string, input: TaskBoardReviewDecisionInput): Promise<TaskBoardReviewDecisionResult> {
+    const id = itemId.trim();
+    const feedback = typeof input?.feedback === 'string' ? input.feedback.trim() : '';
+    if (!id) throw new GatewayHttpError('Task itemId is required.', 400);
+    if (!feedback) throw new GatewayHttpError('Feedback is required when requesting changes.', 400);
+    const payload: Json = { feedback };
+    if (typeof input.decidedBy === 'string' && input.decidedBy.trim()) payload.decided_by = input.decidedBy.trim();
+    if (typeof input.reviewId === 'string' && input.reviewId.trim()) payload.review_id = input.reviewId.trim();
+    if (typeof input.targetState === 'string' && input.targetState.trim()) payload.target_state = input.targetState.trim();
+    const data = await this.call<Json>(
+      'POST',
+      '/v1/autonomy/board/items/' + encodeURIComponent(id) + '/review/request-changes',
+      payload,
+    );
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to request changes.', num(data.status) ?? 400);
+    }
+    const review = toTaskBoardReview(data.review);
+    const item = toTaskBoardItem(data.item);
+    if (!review || !item) throw new GatewayHttpError('Invalid task review changes response.', 502);
+    const unlocked = Array.isArray(data.unlocked)
+      ? data.unlocked.map((u) => text(u).trim()).filter(Boolean)
+      : [];
+    return { review, item, unlocked };
+  }
+
   async listModels(refresh=false): Promise<ModelInfo[]> {
     const data = await this.call<Json>('GET', refresh?'/v1/models?refresh=1':'/v1/models');
     const entries = Array.isArray(data.models) ? data.models : Array.isArray(data.data) ? data.data : [];
@@ -1988,4 +2090,53 @@ export function toTaskBoardNotification(raw: unknown): TaskBoardNotification | n
     readAt,
     createdAt: num(raw.created_at) ?? 0,
   };
+}
+
+function normalizeReviewStatus(raw: unknown): TaskBoardReviewStatus {
+  const s = text(raw).trim().toLowerCase();
+  if (s === 'approved' || s === 'changes_requested' || s === 'superseded') return s;
+  return 'pending';
+}
+
+export function toTaskBoardReview(raw: unknown): TaskBoardReview | null {
+  if (!isRecord(raw)) return null;
+  const reviewId = text(raw.review_id).trim();
+  const itemId = text(raw.item_id).trim();
+  if (!reviewId || !itemId) return null;
+  const checklist: TaskBoardReviewChecklistItem[] = Array.isArray(raw.checklist)
+    ? raw.checklist
+        .map((entry): TaskBoardReviewChecklistItem | null => {
+          if (typeof entry === 'string') {
+            const label = entry.trim();
+            return label ? { label, passed: false } : null;
+          }
+          if (!isRecord(entry)) return null;
+          const label = text(entry.label || entry.item).trim();
+          return label ? { label, passed: entry.passed === true } : null;
+        })
+        .filter((e): e is TaskBoardReviewChecklistItem => e !== null)
+    : [];
+  const decidedAt = num(raw.decided_at);
+  const out: TaskBoardReview = {
+    reviewId,
+    itemId,
+    status: normalizeReviewStatus(raw.status),
+    requestedBy: text(raw.requested_by).trim() || 'owner',
+    reviewer: text(raw.reviewer).trim() || 'owner',
+    summary: text(raw.summary),
+    checklist,
+    feedback: text(raw.feedback),
+    decidedBy: text(raw.decided_by).trim(),
+    createdAt: num(raw.created_at) ?? 0,
+    decidedAt,
+  };
+  const itemTitle = text(raw.item_title).trim();
+  if (itemTitle) out.itemTitle = itemTitle;
+  const itemState = text(raw.item_state).trim();
+  if (itemState) out.itemState = itemState;
+  const itemLedger = text(raw.item_ledger_status).trim();
+  if (itemLedger) out.itemLedgerStatus = normalizeLedgerStatus(itemLedger, itemState);
+  const itemTaskKey = text(raw.item_task_key).trim();
+  if (itemTaskKey) out.itemTaskKey = itemTaskKey;
+  return out;
 }

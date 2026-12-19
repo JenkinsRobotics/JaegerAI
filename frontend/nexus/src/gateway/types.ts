@@ -283,6 +283,14 @@ export interface Gateway {
   ackTaskBoardNotification?(notificationId: string): Promise<TaskBoardNotification>;
   /** H7: mark all task board notifications (optionally for one recipient) as read. */
   ackAllTaskBoardNotifications?(recipient?: string): Promise<number>;
+  /** H5: list review records (board-wide or for one task item). */
+  listTaskBoardReviews?(opts?: { itemId?: string; status?: TaskBoardReviewStatus; reviewer?: string; limit?: number }): Promise<TaskBoardReviewsResult>;
+  /** H5: request review on a task board item (moves to for_review). */
+  requestTaskBoardReview?(itemId: string, input?: TaskBoardReviewRequestInput): Promise<TaskBoardReviewRequestResult>;
+  /** H5: approve a task board review (moves to done and unlocks dependents). */
+  approveTaskBoardReview?(itemId: string, input?: TaskBoardReviewDecisionInput): Promise<TaskBoardReviewDecisionResult>;
+  /** H5: request changes on a task board review (requires feedback). */
+  requestTaskBoardChanges?(itemId: string, input: TaskBoardReviewDecisionInput): Promise<TaskBoardReviewDecisionResult>;
   /** G11 list live pages / canvases (GET /v1/pages). */
   listPages?(botId?: string, limit?: number): Promise<LivePage[]>;
   /** G11 fetch one live page by slug or pageId (GET /v1/pages/{slug}). */
@@ -922,4 +930,63 @@ export type TaskBoardNotification = {
 export type TaskBoardNotificationsResult = {
   notifications: TaskBoardNotification[];
   unreadCount: number;
+};
+
+/** H5 review status for a task board review record. */
+export type TaskBoardReviewStatus = 'pending' | 'approved' | 'changes_requested' | 'superseded';
+
+/** H5 review checklist item. */
+export type TaskBoardReviewChecklistItem = {
+  label: string;
+  passed: boolean;
+};
+
+/** H5 durable review record attached to a task board item. */
+export type TaskBoardReview = {
+  reviewId: string;
+  itemId: string;
+  status: TaskBoardReviewStatus;
+  requestedBy: string;
+  reviewer: string;
+  summary: string;
+  checklist: TaskBoardReviewChecklistItem[];
+  feedback: string;
+  decidedBy: string;
+  createdAt: number;
+  decidedAt: number | null;
+  itemTitle?: string;
+  itemState?: string;
+  itemLedgerStatus?: TaskLedgerStatus;
+  itemTaskKey?: string;
+};
+
+export type TaskBoardReviewsResult = {
+  reviews: TaskBoardReview[];
+  pendingCount: number;
+  itemId?: string;
+};
+
+export type TaskBoardReviewRequestInput = {
+  reviewer?: string;
+  requestedBy?: string;
+  summary?: string;
+  checklist?: (string | TaskBoardReviewChecklistItem)[];
+};
+
+export type TaskBoardReviewDecisionInput = {
+  feedback?: string;
+  decidedBy?: string;
+  reviewId?: string;
+  targetState?: string;
+};
+
+export type TaskBoardReviewRequestResult = {
+  review: TaskBoardReview;
+  item: TaskBoardItem;
+};
+
+export type TaskBoardReviewDecisionResult = {
+  review: TaskBoardReview;
+  item: TaskBoardItem;
+  unlocked: string[];
 };

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createGateway, GatewayHttpError } from './index.ts';
-import { RestClient, toChatSearchHit, toEstopStatus, toChannelDraft, toChannelPairingRequest, toChannelApprovedSender, toMcpServer, toMcpCatalogPreset, toPermissionRule, toPermissionRuleSuggestion, toSubagentRun, toTaskBoardAttachment, toTaskBoardComment, toTaskBoardEvent, toTaskBoardItem, toTaskBoardNotification, toTaskMessageLink, toLivePage, toLivePageRevision,
+import { RestClient, toChatSearchHit, toEstopStatus, toChannelDraft, toChannelPairingRequest, toChannelApprovedSender, toMcpServer, toMcpCatalogPreset, toPermissionRule, toPermissionRuleSuggestion, toSubagentRun, toTaskBoardAttachment, toTaskBoardComment, toTaskBoardEvent, toTaskBoardItem, toTaskBoardNotification, toTaskBoardReview, toTaskMessageLink, toLivePage, toLivePageRevision,
   toRoutineCatchUpStatus, toRoutineHealth, toRoutineIncident, toRoutineRunEntry, toModelInfo, toRoutingInfo, toSessionLineage, toSessionSummary } from './rest.ts';
 
 type Handler = (req: IncomingMessage, res: ServerResponse, body: Record<string, unknown>) => void;
@@ -1801,6 +1801,117 @@ test('H7: task board comments, attachments, events, and notifications', async ()
     const ackAllReq = seen.find((s) => s.url === '/v1/autonomy/board/notifications/ack-all');
     assert.ok(ackAllReq);
     assert.deepEqual(ackAllReq.body, { recipient: 'owner' });
+  } finally {
+    await fake.close();
+  }
+});
+
+test('H5 task board review flow routes (list, request, approve, request-changes)', async () => {
+  const pendingReview = {
+    review_id: 'rev_1',
+    item_id: 'b_201',
+    status: 'pending',
+    requested_by: 'worker-a',
+    reviewer: 'owner',
+    summary: 'Ready for UI review',
+    checklist: [{ label: 'Unit tests pass', passed: true }, 'Build succeeds'],
+    feedback: '',
+    decided_by: '',
+    created_at: 1700001000,
+    decided_at: null,
+    item_title: 'Ship H5 review UI',
+    item_state: 'for_review',
+    item_ledger_status: 'for_review',
+    item_task_key: 'h5-webui',
+  };
+  const itemForReview = {
+    item_id: 'b_201',
+    title: 'Ship H5 review UI',
+    brief: 'Add review queue and decision controls',
+    state: 'for_review',
+    ledger_status: 'for_review',
+    task_key: 'h5-webui',
+    priority: 1,
+    created_at: 1700000900,
+    updated_at: 1700001000,
+  };
+  const parsed = toTaskBoardReview(pendingReview);
+  assert.ok(parsed);
+  assert.equal(parsed.reviewId, 'rev_1');
+  assert.equal(parsed.status, 'pending');
+  assert.equal(parsed.checklist.length, 2);
+  assert.equal(parsed.checklist[0].passed, true);
+  assert.equal(parsed.checklist[1].label, 'Build succeeds');
+  assert.equal(parsed.itemTitle, 'Ship H5 review UI');
+  assert.equal(parsed.itemLedgerStatus, 'for_review');
+  assert.equal(toTaskBoardReview({ review_id: '', item_id: 'b_201' }), null);
+
+  const seen: { method: string; url: string; body: Record<string, unknown> }[] = [];
+  const fake = await startFakeHttp((req, res, body) => {
+    seen.push({ method: String(req.method), url: String(req.url), body });
+    if (req.method === 'GET' && req.url === '/v1/autonomy/board/reviews?status=pending&reviewer=owner&limit=20') {
+      return json(res, 200, { ok: true, reviews: [pendingReview], pending_count: 1 });
+    }
+    if (req.method === 'GET' && req.url === '/v1/autonomy/board/items/b_201/reviews?limit=10') {
+      return json(res, 200, { ok: true, item_id: 'b_201', reviews: [pendingReview], pending_count: 1 });
+    }
+    if (req.method === 'POST' && req.url === '/v1/autonomy/board/items/b_201/review/request') {
+      return json(res, 201, { ok: true, review: pendingReview, item: itemForReview });
+    }
+    if (req.method === 'POST' && req.url === '/v1/autonomy/board/items/b_201/review/approve') {
+      return json(res, 200, {
+        ok: true,
+        review: { ...pendingReview, status: 'approved', decided_by: 'owner', feedback: 'LGTM', decided_at: 1700001100 },
+        item: { ...itemForReview, state: 'done', ledger_status: 'done' },
+        unlocked: ['b_202'],
+      });
+    }
+    if (req.method === 'POST' && req.url === '/v1/autonomy/board/items/b_201/review/request-changes') {
+      return json(res, 200, {
+        ok: true,
+        review: { ...pendingReview, status: 'changes_requested', decided_by: 'owner', feedback: 'Add empty state', decided_at: 1700001200 },
+        item: { ...itemForReview, state: 'ready', ledger_status: 'queued' },
+        unlocked: [],
+      });
+    }
+    return json(res, 404, { ok: false, error: 'unexpected route: ' + req.method + ' ' + req.url });
+  });
+
+  try {
+    const client = new RestClient({ baseUrl: fake.origin });
+
+    const queue = await client.listTaskBoardReviews({ status: 'pending', reviewer: 'owner', limit: 20 });
+    assert.equal(queue.pendingCount, 1);
+    assert.equal(queue.reviews[0].reviewId, 'rev_1');
+
+    const itemReviews = await client.listTaskBoardReviews({ itemId: 'b_201', limit: 10 });
+    assert.equal(itemReviews.itemId, 'b_201');
+    assert.equal(itemReviews.reviews.length, 1);
+
+    const requested = await client.requestTaskBoardReview('b_201', {
+      reviewer: 'owner',
+      summary: 'Ready for UI review',
+      checklist: ['Unit tests pass'],
+    });
+    assert.equal(requested.review.status, 'pending');
+    assert.equal(requested.item.state, 'for_review');
+
+    const approved = await client.approveTaskBoardReview('b_201', { feedback: 'LGTM', reviewId: 'rev_1' });
+    assert.equal(approved.review.status, 'approved');
+    assert.equal(approved.item.ledgerStatus, 'done');
+    assert.deepEqual(approved.unlocked, ['b_202']);
+
+    const changes = await client.requestTaskBoardChanges('b_201', { feedback: 'Add empty state', reviewId: 'rev_1' });
+    assert.equal(changes.review.status, 'changes_requested');
+    assert.equal(changes.item.ledgerStatus, 'queued');
+
+    await assert.rejects(() => client.requestTaskBoardReview('  '), /Task itemId is required/);
+    await assert.rejects(() => client.approveTaskBoardReview('  '), /Task itemId is required/);
+    await assert.rejects(() => client.requestTaskBoardChanges('b_201', { feedback: '   ' }), /Feedback is required/);
+
+    const reqPost = seen.find((s) => s.url === '/v1/autonomy/board/items/b_201/review/request');
+    assert.ok(reqPost);
+    assert.deepEqual(reqPost.body, { reviewer: 'owner', summary: 'Ready for UI review', checklist: ['Unit tests pass'] });
   } finally {
     await fake.close();
   }

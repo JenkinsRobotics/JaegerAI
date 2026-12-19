@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Nous Research. MIT notice in agents.css.
 import React, {useEffect, useRef, useState} from 'react';
 import type {PageProps} from './shared';
-import type {SubagentRun, TaskBoardAttachment, TaskBoardComment, TaskBoardCommentKind, TaskBoardEvent, TaskBoardItem, TaskBoardMoveAction, TaskBoardNotification, TaskLedgerStatus} from '../gateway/types';
+import type {SubagentRun, TaskBoardAttachment, TaskBoardComment, TaskBoardCommentKind, TaskBoardEvent, TaskBoardItem, TaskBoardMoveAction, TaskBoardNotification, TaskBoardReview, TaskLedgerStatus} from '../gateway/types';
 import './agents.css';
 
 type Agent = {id:string; name:string};
@@ -419,7 +419,7 @@ function TaskLedgerSection({gateway, go}: {gateway: PageProps['gateway']; go: Pa
   const [notifications, setNotifications] = useState<TaskBoardNotification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [showInbox, setShowInbox] = useState(false);
-  const [detailTab, setDetailTab] = useState<'comments' | 'attachments' | 'events'>('comments');
+  const [detailTab, setDetailTab] = useState<'reviews' | 'comments' | 'attachments' | 'events'>('comments');
   const [comments, setComments] = useState<TaskBoardComment[]>([]);
   const [attachments, setAttachments] = useState<TaskBoardAttachment[]>([]);
   const [events, setEvents] = useState<TaskBoardEvent[]>([]);
@@ -430,6 +430,14 @@ function TaskLedgerSection({gateway, go}: {gateway: PageProps['gateway']; go: Pa
   const [attUrl, setAttUrl] = useState('');
   const [attPath, setAttPath] = useState('');
   const [attNote, setAttNote] = useState('');
+  // H5: review queue + per-task review history, request review, approve, request changes
+  const [pendingReviews, setPendingReviews] = useState<TaskBoardReview[]>([]);
+  const [pendingReviewCount, setPendingReviewCount] = useState(0);
+  const [showReviewsQueue, setShowReviewsQueue] = useState(false);
+  const [itemReviews, setItemReviews] = useState<TaskBoardReview[]>([]);
+  const [reqReviewer, setReqReviewer] = useState('');
+  const [reqSummary, setReqSummary] = useState('');
+  const [reqChecklist, setReqChecklist] = useState('');
 
   const canList = typeof gateway.listTaskBoard === 'function';
 
@@ -437,6 +445,7 @@ function TaskLedgerSection({gateway, go}: {gateway: PageProps['gateway']; go: Pa
   const canComments = typeof gateway.listTaskBoardComments === 'function';
   const canAttachments = typeof gateway.listTaskBoardAttachments === 'function';
   const canEvents = typeof gateway.listTaskBoardEvents === 'function';
+  const canReviews = typeof gateway.listTaskBoardReviews === 'function';
 
   useEffect(() => {
     if (!canList) {
@@ -482,27 +491,55 @@ function TaskLedgerSection({gateway, go}: {gateway: PageProps['gateway']; go: Pa
   }, [gateway, canNotifications, tick, detailTick]);
 
   useEffect(() => {
+    if (!canReviews) {
+      setPendingReviews([]);
+      setPendingReviewCount(0);
+      return;
+    }
+    let active = true;
+    async function loadPendingReviews() {
+      try {
+        const res = await gateway.listTaskBoardReviews!({status: 'pending', limit: 50});
+        if (active) {
+          setPendingReviews(res.reviews);
+          setPendingReviewCount(res.pendingCount);
+        }
+      } catch {
+        if (active) {
+          setPendingReviews([]);
+          setPendingReviewCount(0);
+        }
+      }
+    }
+    void loadPendingReviews();
+    return () => { active = false; };
+  }, [gateway, canReviews, tick, detailTick]);
+
+  useEffect(() => {
     if (!selectedId) {
       setComments([]);
       setAttachments([]);
       setEvents([]);
+      setItemReviews([]);
       return;
     }
     let active = true;
     async function loadDetail() {
-      const [cRes, aRes, eRes] = await Promise.allSettled([
+      const [cRes, aRes, eRes, rRes] = await Promise.allSettled([
         canComments ? gateway.listTaskBoardComments!(selectedId, 100) : Promise.resolve([]),
         canAttachments ? gateway.listTaskBoardAttachments!(selectedId, 100) : Promise.resolve([]),
         canEvents ? gateway.listTaskBoardEvents!({itemId: selectedId, limit: 100}) : Promise.resolve([]),
+        canReviews ? gateway.listTaskBoardReviews!({itemId: selectedId, limit: 50}) : Promise.resolve({reviews: [], pendingCount: 0}),
       ]);
       if (!active) return;
       setComments(cRes.status === 'fulfilled' ? cRes.value : []);
       setAttachments(aRes.status === 'fulfilled' ? aRes.value : []);
       setEvents(eRes.status === 'fulfilled' ? eRes.value : []);
+      setItemReviews(rRes.status === 'fulfilled' ? rRes.value.reviews : []);
     }
     void loadDetail();
     return () => { active = false; };
-  }, [gateway, selectedId, canComments, canAttachments, canEvents, tick, detailTick]);
+  }, [gateway, selectedId, canComments, canAttachments, canEvents, canReviews, tick, detailTick]);
 
   if (!canList) return null;
 
@@ -735,7 +772,84 @@ function TaskLedgerSection({gateway, go}: {gateway: PageProps['gateway']; go: Pa
     }
   }
 
+  async function doRequestReview(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selected || !gateway.requestTaskBoardReview || busyAction) return;
+    setBusyAction('review-request');
+    setErr('');
+    setNotice('');
+    try {
+      const checklist = reqChecklist
+        .split(/[\n,]/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const res = await gateway.requestTaskBoardReview(selected.itemId, {
+        ...(reqReviewer.trim() ? {reviewer: reqReviewer.trim()} : {}),
+        ...(reqSummary.trim() ? {summary: reqSummary.trim()} : {}),
+        ...(checklist.length > 0 ? {checklist} : {}),
+      });
+      upsertItem(res.item);
+      setReqSummary('');
+      setReqChecklist('');
+      setNotice('Review requested (' + res.review.reviewId + ').');
+      setDetailTick((n) => n + 1);
+    } catch (ex) {
+      setErr(ex instanceof Error && ex.message ? ex.message : 'Could not request review.');
+    } finally {
+      setBusyAction('');
+    }
+  }
+
+  async function doApproveReview(itemId: string, reviewId?: string, feedback?: string) {
+    if (!gateway.approveTaskBoardReview || busyAction) return;
+    setBusyAction('review-approve');
+    setErr('');
+    setNotice('');
+    try {
+      const res = await gateway.approveTaskBoardReview(itemId, {
+        ...(reviewId ? {reviewId} : {}),
+        ...(feedback?.trim() ? {feedback: feedback.trim()} : {}),
+      });
+      upsertItem(res.item);
+      setReviewFeedback('');
+      const unlockedNote = res.unlocked.length > 0 ? ' Unlocked: ' + res.unlocked.join(', ') + '.' : '';
+      setNotice('Review approved — task marked done.' + unlockedNote);
+      setDetailTick((n) => n + 1);
+    } catch (ex) {
+      setErr(ex instanceof Error && ex.message ? ex.message : 'Could not approve review.');
+    } finally {
+      setBusyAction('');
+    }
+  }
+
+  async function doRequestChanges(e: React.FormEvent, itemId: string, reviewId?: string) {
+    e.preventDefault();
+    if (!gateway.requestTaskBoardChanges || busyAction) return;
+    if (!reviewFeedback.trim()) {
+      setErr('Feedback is required when requesting changes.');
+      return;
+    }
+    setBusyAction('review-changes');
+    setErr('');
+    setNotice('');
+    try {
+      const res = await gateway.requestTaskBoardChanges(itemId, {
+        feedback: reviewFeedback.trim(),
+        ...(reviewId ? {reviewId} : {}),
+      });
+      upsertItem(res.item);
+      setReviewFeedback('');
+      setNotice('Changes requested — task returned to queue.');
+      setDetailTick((n) => n + 1);
+    } catch (ex) {
+      setErr(ex instanceof Error && ex.message ? ex.message : 'Could not request changes.');
+    } finally {
+      setBusyAction('');
+    }
+  }
+
   const isTerminal = selected ? ['done', 'failed', 'cancelled'].includes(selected.state) : false;
+  const activePendingReview = itemReviews.find((r) => r.status === 'pending') ?? null;
 
   return (
     <section className="task-ledger-section">
@@ -756,6 +870,15 @@ function TaskLedgerSection({gateway, go}: {gateway: PageProps['gateway']; go: Pa
               </button>
             ))}
           </div>
+          {canReviews && (
+            <button
+              type="button"
+              className={'subagents-btn' + (pendingReviewCount > 0 ? ' primary' : '')}
+              onClick={() => setShowReviewsQueue((v) => !v)}
+            >
+              {showReviewsQueue ? 'Hide reviews' : pendingReviewCount > 0 ? ('Reviews (' + pendingReviewCount + ' pending)') : 'Reviews'}
+            </button>
+          )}
           {canNotifications && (
             <button
               type="button"
@@ -779,6 +902,59 @@ function TaskLedgerSection({gateway, go}: {gateway: PageProps['gateway']; go: Pa
           </button>
         </div>
       </div>
+
+      {showReviewsQueue && canReviews && (
+        <div className="task-ledger-inbox" aria-label="Pending task reviews">
+          <div className="task-ledger-inbox-head">
+            <strong>Pending reviews <small>({pendingReviewCount} pending)</small></strong>
+          </div>
+          {pendingReviews.length === 0 ? (
+            <p className="subagents-empty">No pending task reviews.</p>
+          ) : (
+            <ul className="task-ledger-inbox-list">
+              {pendingReviews.map((rev) => (
+                <li key={rev.reviewId} className="is-unread">
+                  <div className="task-ledger-inbox-main">
+                    <strong>
+                      {rev.itemTitle || rev.itemId}
+                      {rev.itemTaskKey && <span className="task-ledger-link-meta"> {rev.itemTaskKey}</span>}
+                    </strong>
+                    {rev.summary && <span className="task-ledger-inbox-body">{rev.summary}</span>}
+                    <span className="task-ledger-inbox-meta">
+                      reviewer: {rev.reviewer} · requested by {rev.requestedBy}
+                      {rev.checklist.length > 0 ? ' · ' + rev.checklist.length + ' checklist item(s)' : ''}
+                      {rev.createdAt > 0 ? ' · ' + formatTs(rev.createdAt) : ''}
+                    </span>
+                  </div>
+                  <div className="task-ledger-inbox-actions">
+                    <button
+                      type="button"
+                      className="subagents-btn"
+                      onClick={() => {
+                        setFilter('all');
+                        setSelectedId(rev.itemId);
+                        setDetailTab('reviews');
+                      }}
+                    >
+                      Open review
+                    </button>
+                    {typeof gateway.approveTaskBoardReview === 'function' && (
+                      <button
+                        type="button"
+                        className="subagents-btn primary"
+                        disabled={!!busyAction}
+                        onClick={() => void doApproveReview(rev.itemId, rev.reviewId)}
+                      >
+                        {busyAction === 'review-approve' ? 'Approving…' : 'Approve'}
+                      </button>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
 
       {showInbox && canNotifications && (
         <div className="task-ledger-inbox" aria-label="Task board notifications">
@@ -1002,20 +1178,41 @@ function TaskLedgerSection({gateway, go}: {gateway: PageProps['gateway']; go: Pa
           {selected.question && <p className="task-ledger-text"><strong>Question:</strong> {selected.question}</p>}
           {selected.result && <p className="task-ledger-text"><strong>Result:</strong> {selected.result}</p>}
 
-          {selected.state === 'for_review' && (
+          {(selected.state === 'for_review' || activePendingReview) && (
             <form
               className="subagents-action-form"
-              onSubmit={(e) => { e.preventDefault(); void doMove('request_changes', reviewFeedback); }}
+              onSubmit={(e) => {
+                if (typeof gateway.requestTaskBoardChanges === 'function') {
+                  void doRequestChanges(e, selected.itemId, activePendingReview?.reviewId);
+                } else {
+                  e.preventDefault();
+                  void doMove('request_changes', reviewFeedback);
+                }
+              }}
             >
               <input
-                aria-label="Request changes feedback"
-                placeholder="Review feedback to send back to queue…"
+                aria-label="Review decision feedback"
+                placeholder="Review feedback (required for request changes, optional for approve)…"
                 value={reviewFeedback}
                 disabled={!!busyAction}
                 onChange={(e) => setReviewFeedback(e.target.value)}
               />
-              <button type="submit" className="subagents-btn" disabled={!!busyAction}>
-                {busyAction === 'request_changes' ? 'Sending…' : 'Request changes'}
+              {typeof gateway.approveTaskBoardReview === 'function' && (
+                <button
+                  type="button"
+                  className="subagents-btn primary"
+                  disabled={!!busyAction}
+                  onClick={() => void doApproveReview(selected.itemId, activePendingReview?.reviewId, reviewFeedback)}
+                >
+                  {busyAction === 'review-approve' ? 'Approving…' : 'Approve review'}
+                </button>
+              )}
+              <button
+                type="submit"
+                className="subagents-btn"
+                disabled={!!busyAction || (typeof gateway.requestTaskBoardChanges === 'function' && !reviewFeedback.trim())}
+              >
+                {busyAction === 'review-changes' || busyAction === 'request_changes' ? 'Sending…' : 'Request changes'}
               </button>
             </form>
           )}
@@ -1094,9 +1291,20 @@ function TaskLedgerSection({gateway, go}: {gateway: PageProps['gateway']; go: Pa
             )}
           </div>
 
-          {(canComments || canAttachments || canEvents) && (
-            <div className="task-ledger-h7" aria-label="Task comments, attachments, and activity">
+          {(canReviews || canComments || canAttachments || canEvents) && (
+            <div className="task-ledger-h7" aria-label="Task reviews, comments, attachments, and activity">
               <div className="subagents-filters" role="tablist" aria-label="Task detail sections">
+                {canReviews && (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={detailTab === 'reviews'}
+                    className={detailTab === 'reviews' ? 'active' : ''}
+                    onClick={() => setDetailTab('reviews')}
+                  >
+                    Reviews ({itemReviews.length})
+                  </button>
+                )}
                 {canComments && (
                   <button
                     type="button"
@@ -1250,6 +1458,77 @@ function TaskLedgerSection({gateway, go}: {gateway: PageProps['gateway']; go: Pa
                         {busyAction === 'attachment' ? 'Adding…' : 'Add attachment'}
                       </button>
                     </form>
+                  )}
+                </div>
+              )}
+
+              {detailTab === 'reviews' && canReviews && (
+                <div className="task-ledger-h7-panel">
+                  {!isTerminal && typeof gateway.requestTaskBoardReview === 'function' && (
+                    <form className="task-ledger-review-form" onSubmit={(e) => void doRequestReview(e)}>
+                      <div className="task-ledger-form-row">
+                        <input
+                          aria-label="Reviewer (optional)"
+                          placeholder="Reviewer (default: owner)"
+                          value={reqReviewer}
+                          disabled={!!busyAction}
+                          onChange={(e) => setReqReviewer(e.target.value)}
+                        />
+                        <input
+                          aria-label="Review summary"
+                          placeholder="What should be reviewed?"
+                          value={reqSummary}
+                          disabled={!!busyAction}
+                          onChange={(e) => setReqSummary(e.target.value)}
+                        />
+                      </div>
+                      <div className="task-ledger-form-row">
+                        <input
+                          aria-label="Review checklist items"
+                          placeholder="Checklist items (comma-separated, optional)…"
+                          value={reqChecklist}
+                          disabled={!!busyAction}
+                          onChange={(e) => setReqChecklist(e.target.value)}
+                        />
+                        <button type="submit" className="subagents-btn primary" disabled={!!busyAction}>
+                          {busyAction === 'review-request' ? 'Requesting…' : 'Request review'}
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                  {itemReviews.length === 0 ? (
+                    <p className="subagents-empty">No reviews recorded for this task yet.</p>
+                  ) : (
+                    <ul className="task-ledger-comments-list">
+                      {itemReviews.map((rev) => (
+                        <li key={rev.reviewId}>
+                          <div className="task-ledger-comment-head">
+                            <span className={'task-ledger-review-badge status-' + rev.status}>
+                              {rev.status.replace('_', ' ')}
+                            </span>
+                            <strong>reviewer: {rev.reviewer}</strong>
+                            <span className="task-ledger-inbox-meta">
+                              by {rev.requestedBy}{rev.createdAt > 0 ? ' · ' + formatTs(rev.createdAt) : ''}
+                            </span>
+                          </div>
+                          {rev.summary && <p className="task-ledger-text">{rev.summary}</p>}
+                          {rev.checklist.length > 0 && (
+                            <ul className="task-ledger-checklist">
+                              {rev.checklist.map((item, idx) => (
+                                <li key={idx}>
+                                  <span aria-hidden>{item.passed ? '☑' : '☐'}</span> {item.label}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                          {rev.feedback && (
+                            <p className="task-ledger-text">
+                              <strong>Decision{rev.decidedBy ? ' (' + rev.decidedBy + ')' : ''}:</strong> {rev.feedback}
+                            </p>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
                   )}
                 </div>
               )}
