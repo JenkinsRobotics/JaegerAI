@@ -2528,3 +2528,256 @@ test('H14 OpenAI responses and top-level runs REST methods parse envelopes, chai
   await assert.rejects(rest.getRun(''), /Run ID is required/);
   await assert.rejects(rest.cancelRun(' '), /Run ID is required/);
 });
+
+
+test('G13: Web Push subscriptions, VAPID keys, deliveries, and inbound wakes', async () => {
+  const rest = new RestClient({
+    baseUrl: 'http://127.0.0.1:33418',
+    fetchImpl: async (rawUrl, init) => {
+      const method = (init?.method ?? 'GET').toUpperCase();
+      const u = new URL(String(rawUrl));
+      const url = u.pathname + u.search;
+      const json = (payload: unknown, status = 200) =>
+        new Response(JSON.stringify(payload), { status, headers: { 'content-type': 'application/json' } });
+
+      if (method === 'GET' && url === '/v1/push/status') {
+        return json({
+          ok: true,
+          vapid_public_key: 'BTestVapidKey123',
+          subject: 'mailto:jaeger@localhost',
+          vapid_created_at: 1734600000,
+          subscription_count: 1,
+          enabled_count: 1,
+          supported_categories: ['approvals', 'system', 'wakes'],
+          recent_deliveries: [
+            {
+              delivery_id: 'del_1',
+              subscription_id: 'sub_1',
+              category: 'wakes',
+              title: 'Wake alert',
+              body: 'Ping',
+              status: 'sent',
+              http_status: 201,
+              error: '',
+              created_at: 1734600010,
+            },
+          ],
+          recent_wakes: [
+            {
+              wake_id: 'wake_1',
+              source: 'webhook',
+              title: 'Deploy done',
+              body: 'Green',
+              priority: 'normal',
+              session_id: 'sess_1',
+              run_id: 'run_1',
+              metadata: { env: 'local' },
+              status: 'dispatched',
+              push_sent_count: 1,
+              created_at: 1734600020,
+            },
+          ],
+        });
+      }
+      if (method === 'GET' && url === '/v1/push/vapid-public-key') {
+        return json({ ok: true, public_key: 'BTestVapidKey123', subject: 'mailto:jaeger@localhost', created_at: 1734600000 });
+      }
+      if (method === 'POST' && url === '/v1/push/vapid-rotate') {
+        const body = JSON.parse(String(init?.body || '{}'));
+        assert.equal(body.subject, 'mailto:owner@example.com');
+        return json({ ok: true, public_key: 'BRotatedVapidKey456', subject: 'mailto:owner@example.com', created_at: 1734600100 });
+      }
+      if (method === 'GET' && url === '/v1/push/subscriptions') {
+        return json({
+          ok: true,
+          subscriptions: [
+            {
+              subscription_id: 'sub_1',
+              endpoint_origin: 'https://fcm.googleapis.com',
+              device_label: 'Mac Studio Safari',
+              user_agent: 'Safari',
+              categories: ['approvals', 'wakes'],
+              enabled: true,
+              has_keys: true,
+              created_at: 1734600000,
+              updated_at: 1734600001,
+              last_sent_at: null,
+              last_error: '',
+              failure_count: 0,
+            },
+          ],
+        });
+      }
+      if (method === 'POST' && url === '/v1/push/subscriptions') {
+        const body = JSON.parse(String(init?.body || '{}'));
+        assert.equal(body.endpoint, 'https://fcm.googleapis.com/fcm/send/abc');
+        assert.equal(body.keys.p256dh, 'p256dh_val');
+        assert.equal(body.keys.auth, 'auth_val');
+        return json({
+          ok: true,
+          subscription: {
+            subscription_id: 'sub_2',
+            endpoint_origin: 'https://fcm.googleapis.com',
+            device_label: body.device_label || '',
+            user_agent: '',
+            categories: body.categories || ['system'],
+            enabled: true,
+            has_keys: true,
+            created_at: 1734600050,
+            updated_at: 1734600050,
+            last_sent_at: null,
+            last_error: '',
+            failure_count: 0,
+          },
+        }, 201);
+      }
+      if (method === 'PATCH' && url === '/v1/push/subscriptions/sub_2') {
+        const body = JSON.parse(String(init?.body || '{}'));
+        assert.equal(body.enabled, false);
+        return json({
+          ok: true,
+          subscription: {
+            subscription_id: 'sub_2',
+            endpoint_origin: 'https://fcm.googleapis.com',
+            device_label: 'Phone',
+            user_agent: '',
+            categories: ['wakes'],
+            enabled: false,
+            has_keys: true,
+            created_at: 1734600050,
+            updated_at: 1734600060,
+            last_sent_at: null,
+            last_error: '',
+            failure_count: 0,
+          },
+        });
+      }
+      if (method === 'DELETE' && url === '/v1/push/subscriptions/sub_2') {
+        return json({ ok: true, subscription_id: 'sub_2', deleted: true });
+      }
+      if (method === 'POST' && url === '/v1/push/send') {
+        const body = JSON.parse(String(init?.body || '{}'));
+        assert.equal(body.title, 'Test push');
+        assert.equal(body.dry_run, true);
+        return json({
+          ok: true,
+          targeted: 1,
+          sent: 1,
+          failed: 0,
+          expired: 0,
+          dry_run: true,
+          deliveries: [{ delivery_id: 'del_2', subscription_id: 'sub_1', status: 'dry_run', http_status: null, error: '' }],
+        });
+      }
+      if (method === 'GET' && url === '/v1/push/deliveries?limit=10') {
+        return json({
+          ok: true,
+          deliveries: [
+            { delivery_id: 'del_2', subscription_id: 'sub_1', category: 'system', title: 'Test push', body: 'Hello', status: 'dry_run', http_status: null, error: '', created_at: 1734600070 },
+          ],
+        });
+      }
+      if (method === 'POST' && url === '/v1/wakes/inbound') {
+        const body = JSON.parse(String(init?.body || '{}'));
+        assert.equal(body.title, 'Build alert');
+        assert.equal(body.trigger_run, false);
+        return json({
+          ok: true,
+          wake: {
+            wake_id: 'wake_2',
+            source: body.source || 'external',
+            title: body.title,
+            body: body.body || '',
+            priority: body.priority || 'normal',
+            session_id: null,
+            run_id: null,
+            metadata: {},
+            status: 'received',
+            push_sent_count: 1,
+            created_at: 1734600080,
+          },
+          push: { targeted: 1, sent: 1, failed: 0, expired: 0, dry_run: true, deliveries: [] },
+        }, 201);
+      }
+      if (method === 'GET' && url === '/v1/wakes/inbound?source=ci&status=received&limit=5') {
+        return json({
+          ok: true,
+          wakes: [
+            { wake_id: 'wake_2', source: 'ci', title: 'Build alert', body: 'Done', priority: 'high', session_id: null, run_id: null, metadata: {}, status: 'received', push_sent_count: 1, created_at: 1734600080 },
+          ],
+        });
+      }
+      if (method === 'GET' && url === '/v1/wakes/inbound/wake_2') {
+        return json({
+          ok: true,
+          wake: { wake_id: 'wake_2', source: 'ci', title: 'Build alert', body: 'Done', priority: 'high', session_id: null, run_id: null, metadata: {}, status: 'received', push_sent_count: 1, created_at: 1734600080 },
+        });
+      }
+      if (method === 'DELETE' && url === '/v1/wakes/inbound/wake_2') {
+        return json({ ok: true, wake_id: 'wake_2', deleted: true });
+      }
+      throw new Error('Unexpected ' + method + ' ' + url);
+    },
+  });
+
+  const status = await rest.getWebPushStatus();
+  assert.equal(status.vapid_public_key, 'BTestVapidKey123');
+  assert.equal(status.enabled_count, 1);
+  assert.equal(status.recent_deliveries.length, 1);
+  assert.equal(status.recent_wakes.length, 1);
+
+  const key = await rest.getWebPushVapidKey();
+  assert.equal(key.public_key, 'BTestVapidKey123');
+
+  const rotated = await rest.rotateWebPushVapidKeys('mailto:owner@example.com');
+  assert.equal(rotated.public_key, 'BRotatedVapidKey456');
+
+  const subs = await rest.listWebPushSubscriptions();
+  assert.equal(subs.length, 1);
+  assert.equal(subs[0].subscription_id, 'sub_1');
+
+  const createdSub = await rest.upsertWebPushSubscription({
+    endpoint: 'https://fcm.googleapis.com/fcm/send/abc',
+    keys: { p256dh: 'p256dh_val', auth: 'auth_val' },
+    device_label: 'Phone',
+    categories: ['wakes'],
+  });
+  assert.equal(createdSub.subscription_id, 'sub_2');
+
+  const patchedSub = await rest.updateWebPushSubscription('sub_2', { enabled: false });
+  assert.equal(patchedSub.enabled, false);
+
+  const delSub = await rest.deleteWebPushSubscription('sub_2');
+  assert.equal(delSub.deleted, true);
+
+  const sent = await rest.sendWebPushNotification({ title: 'Test push', body: 'Hello', dry_run: true });
+  assert.equal(sent.sent, 1);
+  assert.equal(sent.dry_run, true);
+
+  const deliveries = await rest.listWebPushDeliveries({ limit: 10 });
+  assert.equal(deliveries.length, 1);
+  assert.equal(deliveries[0].delivery_id, 'del_2');
+
+  const createdWake = await rest.createInboundWake({ source: 'ci', title: 'Build alert', body: 'Done', priority: 'high', trigger_run: false, notify_push: true, dry_run: true });
+  assert.equal(createdWake.wake.wake_id, 'wake_2');
+  assert.equal(createdWake.push?.sent, 1);
+
+  const wakes = await rest.listInboundWakes({ source: 'ci', status: 'received', limit: 5 });
+  assert.equal(wakes.length, 1);
+  assert.equal(wakes[0].wake_id, 'wake_2');
+
+  const oneWake = await rest.getInboundWake('wake_2');
+  assert.equal(oneWake.source, 'ci');
+
+  const delWake = await rest.deleteInboundWake('wake_2');
+  assert.equal(delWake.deleted, true);
+
+  await assert.rejects(rest.upsertWebPushSubscription({ endpoint: '', keys: { p256dh: 'a', auth: 'b' } }), /endpoint is required/);
+  await assert.rejects(rest.upsertWebPushSubscription({ endpoint: 'https://x.test/1', keys: { p256dh: '', auth: 'b' } }), /keys\.p256dh/);
+  await assert.rejects(rest.updateWebPushSubscription(' ', { enabled: true }), /Subscription ID is required/);
+  await assert.rejects(rest.deleteWebPushSubscription(''), /Subscription ID is required/);
+  await assert.rejects(rest.sendWebPushNotification({ title: '  ' }), /title is required/);
+  await assert.rejects(rest.createInboundWake({ title: '' }), /Wake title is required/);
+  await assert.rejects(rest.getInboundWake(' '), /Wake ID is required/);
+  await assert.rejects(rest.deleteInboundWake(''), /Wake ID is required/);
+});

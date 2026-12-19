@@ -398,6 +398,19 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     getRun: (runId) => rest.getRun(runId),
     submitRun: (input) => rest.submitRun(input),
     cancelRun: (runId) => rest.cancelRun(runId),
+    getWebPushStatus: () => rest.getWebPushStatus(),
+    getWebPushVapidKey: () => rest.getWebPushVapidKey(),
+    rotateWebPushVapidKeys: (subject) => rest.rotateWebPushVapidKeys(subject),
+    listWebPushSubscriptions: () => rest.listWebPushSubscriptions(),
+    upsertWebPushSubscription: (input) => rest.upsertWebPushSubscription(input),
+    updateWebPushSubscription: (subscriptionId, patch) => rest.updateWebPushSubscription(subscriptionId, patch),
+    deleteWebPushSubscription: (subscriptionId) => rest.deleteWebPushSubscription(subscriptionId),
+    sendWebPushNotification: (input) => rest.sendWebPushNotification(input),
+    listWebPushDeliveries: (opts) => rest.listWebPushDeliveries(opts),
+    createInboundWake: (input) => rest.createInboundWake(input),
+    listInboundWakes: (opts) => rest.listInboundWakes(opts),
+    getInboundWake: (wakeId) => rest.getInboundWake(wakeId),
+    deleteInboundWake: (wakeId) => rest.deleteInboundWake(wakeId),
 
     onEvent(handler: (event: GatewayEvent) => void): () => void {
       handlers.add(handler);

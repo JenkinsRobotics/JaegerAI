@@ -14,7 +14,7 @@
 //  - `GET  /health`                    -> `{ok, status, version, model, ...runtime_info}` (`routes_system_admin.py:58-81`)
 
 import { supportsPreferences, validPreferences, validBackup, validUsageAnalyticsInput, validUsageInsights, validPluginActionInput, validPluginSettingsResult } from './settings.ts';
-import type { OpenAIResponseRecord, OpenAIResponseCreateInput, GatewayRunRecord, GatewayRunSubmitInput, GatewayRunCancelResult, CatalogPluginEntry, InstalledPlugin, InstalledPluginsResult, PluginHookTestResult, PluginSettingField, PluginSettingFieldType, MonitoringInsights, ApprovalHistoryResult, AutoReviewConfig, AutoReviewDecisionRecord, AutoReviewTestInput, AutoReviewTestResult, ExecutionModeOption, ExecutionModeState, ExecutionModeUpdateInput, ResolvedApprovalRecord, UnattendedApprovalPolicy, ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardAttachment, TaskBoardAttachmentCreateInput, TaskBoardComment, TaskBoardCommentCreateInput, TaskBoardCommentKind, TaskBoardEvent, TaskBoardMoveAction, TaskBoardNotification, TaskBoardNotificationsResult, TaskBoardReview, TaskBoardReviewChecklistItem, TaskBoardReviewDecisionInput, TaskBoardReviewDecisionResult, TaskBoardReviewRequestInput, TaskBoardReviewRequestResult, TaskBoardReviewsResult, TaskBoardReviewStatus, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineControlsPatch, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventSource, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
+import type { OpenAIResponseRecord, OpenAIResponseCreateInput, GatewayRunRecord, GatewayRunSubmitInput, GatewayRunCancelResult, WebPushVapidKey, WebPushSubscription, WebPushSubscriptionCreateInput, WebPushSubscriptionPatchInput, WebPushDelivery, WebPushSendInput, WebPushSendResult, InboundWakeRecord, InboundWakeCreateInput, InboundWakeCreateResult, WebPushStatusSnapshot, CatalogPluginEntry, InstalledPlugin, InstalledPluginsResult, PluginHookTestResult, PluginSettingField, PluginSettingFieldType, MonitoringInsights, ApprovalHistoryResult, AutoReviewConfig, AutoReviewDecisionRecord, AutoReviewTestInput, AutoReviewTestResult, ExecutionModeOption, ExecutionModeState, ExecutionModeUpdateInput, ResolvedApprovalRecord, UnattendedApprovalPolicy, ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardAttachment, TaskBoardAttachmentCreateInput, TaskBoardComment, TaskBoardCommentCreateInput, TaskBoardCommentKind, TaskBoardEvent, TaskBoardMoveAction, TaskBoardNotification, TaskBoardNotificationsResult, TaskBoardReview, TaskBoardReviewChecklistItem, TaskBoardReviewDecisionInput, TaskBoardReviewDecisionResult, TaskBoardReviewRequestInput, TaskBoardReviewRequestResult, TaskBoardReviewsResult, TaskBoardReviewStatus, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineControlsPatch, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventSource, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
 
 export interface RestClientOptions {
   /** Origin of the gateway, e.g. `http://127.0.0.1:33418`. */
@@ -2048,6 +2048,176 @@ export class RestClient {
       status: text(data.status),
     };
   }
+
+  /** G13: inspect Web Push VAPID status, subscription counts, and recent deliveries/wakes (GET /v1/push/status). */
+  async getWebPushStatus(): Promise<WebPushStatusSnapshot> {
+    const data = await this.call<Json>('GET', '/v1/push/status');
+    return toWebPushStatusSnapshot(data);
+  }
+
+  /** G13: fetch the current EC P-256 VAPID public key (GET /v1/push/vapid-public-key). */
+  async getWebPushVapidKey(): Promise<WebPushVapidKey> {
+    const data = await this.call<Json>('GET', '/v1/push/vapid-public-key');
+    return {
+      public_key: text(data.public_key),
+      subject: text(data.subject),
+      created_at: num(data.created_at) ?? 0,
+    };
+  }
+
+  /** G13: rotate the VAPID keypair (POST /v1/push/vapid-rotate). */
+  async rotateWebPushVapidKeys(subject?: string): Promise<WebPushVapidKey> {
+    const payload: Json = {};
+    if (typeof subject === 'string' && subject.trim()) payload.subject = subject.trim();
+    const data = await this.call<Json>('POST', '/v1/push/vapid-rotate', payload);
+    return {
+      public_key: text(data.public_key),
+      subject: text(data.subject),
+      created_at: num(data.created_at) ?? 0,
+    };
+  }
+
+  /** G13: list registered Web Push subscriptions (GET /v1/push/subscriptions). */
+  async listWebPushSubscriptions(): Promise<WebPushSubscription[]> {
+    const data = await this.call<Json>('GET', '/v1/push/subscriptions');
+    const rows = Array.isArray(data.subscriptions) ? data.subscriptions : [];
+    return rows.map(toWebPushSubscription).filter((r): r is WebPushSubscription => r !== null);
+  }
+
+  /** G13: register or update a Web Push subscription (POST /v1/push/subscriptions). */
+  async upsertWebPushSubscription(input: WebPushSubscriptionCreateInput): Promise<WebPushSubscription> {
+    const endpoint = typeof input?.endpoint === 'string' ? input.endpoint.trim() : '';
+    const p256dh = typeof input?.keys?.p256dh === 'string' ? input.keys.p256dh.trim() : '';
+    const auth = typeof input?.keys?.auth === 'string' ? input.keys.auth.trim() : '';
+    if (!endpoint) throw new GatewayHttpError('Subscription endpoint is required.', 400);
+    if (!p256dh || !auth) throw new GatewayHttpError('Subscription keys.p256dh and keys.auth are required.', 400);
+    const payload: Json = { endpoint, keys: { p256dh, auth } };
+    if (typeof input.device_label === 'string') payload.device_label = input.device_label;
+    if (typeof input.user_agent === 'string') payload.user_agent = input.user_agent;
+    if (Array.isArray(input.categories)) payload.categories = input.categories;
+    if (typeof input.enabled === 'boolean') payload.enabled = input.enabled;
+    const data = await this.call<Json>('POST', '/v1/push/subscriptions', payload);
+    const sub = toWebPushSubscription(data.subscription);
+    if (!sub) throw new GatewayHttpError('Invalid Web Push subscription payload.', 502);
+    return sub;
+  }
+
+  /** G13: update a Web Push subscription's label, categories, or enabled state (PATCH /v1/push/subscriptions/{id}). */
+  async updateWebPushSubscription(
+    subscriptionId: string,
+    patch: WebPushSubscriptionPatchInput,
+  ): Promise<WebPushSubscription> {
+    const id = subscriptionId.trim();
+    if (!id) throw new GatewayHttpError('Subscription ID is required.', 400);
+    const payload: Json = {};
+    if (typeof patch.device_label === 'string') payload.device_label = patch.device_label;
+    if (Array.isArray(patch.categories)) payload.categories = patch.categories;
+    if (typeof patch.enabled === 'boolean') payload.enabled = patch.enabled;
+    const data = await this.call<Json>('PATCH', '/v1/push/subscriptions/' + encodeURIComponent(id), payload);
+    const sub = toWebPushSubscription(data.subscription);
+    if (!sub) throw new GatewayHttpError('Invalid Web Push subscription payload.', 502);
+    return sub;
+  }
+
+  /** G13: delete a Web Push subscription (DELETE /v1/push/subscriptions/{id}). */
+  async deleteWebPushSubscription(subscriptionId: string): Promise<{ subscription_id: string; deleted: boolean }> {
+    const id = subscriptionId.trim();
+    if (!id) throw new GatewayHttpError('Subscription ID is required.', 400);
+    const data = await this.call<Json>('DELETE', '/v1/push/subscriptions/' + encodeURIComponent(id));
+    return {
+      subscription_id: text(data.subscription_id) || id,
+      deleted: data.deleted === true,
+    };
+  }
+
+  /** G13: send a Web Push notification (or dry-run) (POST /v1/push/send). */
+  async sendWebPushNotification(input: WebPushSendInput): Promise<WebPushSendResult> {
+    const title = typeof input?.title === 'string' ? input.title.trim() : '';
+    if (!title) throw new GatewayHttpError('Notification title is required.', 400);
+    const payload: Json = { title };
+    if (typeof input.body === 'string') payload.body = input.body;
+    if (typeof input.category === 'string' && input.category.trim()) payload.category = input.category.trim();
+    if (typeof input.url === 'string' && input.url.trim()) payload.url = input.url.trim();
+    if (typeof input.tag === 'string' && input.tag.trim()) payload.tag = input.tag.trim();
+    if (typeof input.urgency === 'string' && input.urgency.trim()) payload.urgency = input.urgency.trim();
+    if (typeof input.ttl_seconds === 'number' && Number.isFinite(input.ttl_seconds)) {
+      payload.ttl_seconds = Math.max(0, Math.trunc(input.ttl_seconds));
+    }
+    if (typeof input.subscription_id === 'string' && input.subscription_id.trim()) {
+      payload.subscription_id = input.subscription_id.trim();
+    }
+    if (typeof input.dry_run === 'boolean') payload.dry_run = input.dry_run;
+    if (input.data && isRecord(input.data)) payload.data = input.data;
+    const data = await this.call<Json>('POST', '/v1/push/send', payload);
+    return toWebPushSendResult(data);
+  }
+
+  /** G13: list recent Web Push delivery attempts (GET /v1/push/deliveries). */
+  async listWebPushDeliveries(opts?: { limit?: number }): Promise<WebPushDelivery[]> {
+    const params = new URLSearchParams();
+    if (typeof opts?.limit === 'number' && Number.isFinite(opts.limit)) {
+      params.set('limit', String(Math.max(1, Math.min(200, Math.trunc(opts.limit)))));
+    }
+    const qs = params.toString();
+    const data = await this.call<Json>('GET', '/v1/push/deliveries' + (qs ? '?' + qs : ''));
+    const rows = Array.isArray(data.deliveries) ? data.deliveries : [];
+    return rows.map(toWebPushDelivery).filter((r): r is WebPushDelivery => r !== null);
+  }
+
+  /** G13: submit an inbound wake event (POST /v1/wakes/inbound). */
+  async createInboundWake(input: InboundWakeCreateInput): Promise<InboundWakeCreateResult> {
+    const title = typeof input?.title === 'string' ? input.title.trim() : '';
+    if (!title) throw new GatewayHttpError('Wake title is required.', 400);
+    const payload: Json = { title };
+    if (typeof input.source === 'string' && input.source.trim()) payload.source = input.source.trim();
+    if (typeof input.body === 'string') payload.body = input.body;
+    if (typeof input.priority === 'string' && input.priority.trim()) payload.priority = input.priority.trim();
+    if (typeof input.session_id === 'string' && input.session_id.trim()) payload.session_id = input.session_id.trim();
+    if (input.metadata && isRecord(input.metadata)) payload.metadata = input.metadata;
+    if (typeof input.trigger_run === 'boolean') payload.trigger_run = input.trigger_run;
+    if (typeof input.notify_push === 'boolean') payload.notify_push = input.notify_push;
+    if (typeof input.dry_run === 'boolean') payload.dry_run = input.dry_run;
+    const data = await this.call<Json>('POST', '/v1/wakes/inbound', payload);
+    const wake = toInboundWakeRecord(data.wake);
+    if (!wake) throw new GatewayHttpError('Invalid inbound wake payload.', 502);
+    const push = isRecord(data.push) ? toWebPushSendResult(data.push) : null;
+    return { wake, push };
+  }
+
+  /** G13: list recent inbound wakes (GET /v1/wakes/inbound). */
+  async listInboundWakes(opts?: { source?: string; status?: string; limit?: number }): Promise<InboundWakeRecord[]> {
+    const params = new URLSearchParams();
+    if (opts?.source && opts.source.trim()) params.set('source', opts.source.trim());
+    if (opts?.status && opts.status.trim()) params.set('status', opts.status.trim());
+    if (typeof opts?.limit === 'number' && Number.isFinite(opts.limit)) {
+      params.set('limit', String(Math.max(1, Math.min(200, Math.trunc(opts.limit)))));
+    }
+    const qs = params.toString();
+    const data = await this.call<Json>('GET', '/v1/wakes/inbound' + (qs ? '?' + qs : ''));
+    const rows = Array.isArray(data.wakes) ? data.wakes : [];
+    return rows.map(toInboundWakeRecord).filter((r): r is InboundWakeRecord => r !== null);
+  }
+
+  /** G13: fetch one inbound wake (GET /v1/wakes/inbound/{wake_id}). */
+  async getInboundWake(wakeId: string): Promise<InboundWakeRecord> {
+    const id = wakeId.trim();
+    if (!id) throw new GatewayHttpError('Wake ID is required.', 400);
+    const data = await this.call<Json>('GET', '/v1/wakes/inbound/' + encodeURIComponent(id));
+    const wake = toInboundWakeRecord(data.wake);
+    if (!wake) throw new GatewayHttpError('Invalid inbound wake payload.', 502);
+    return wake;
+  }
+
+  /** G13: delete one inbound wake (DELETE /v1/wakes/inbound/{wake_id}). */
+  async deleteInboundWake(wakeId: string): Promise<{ wake_id: string; deleted: boolean }> {
+    const id = wakeId.trim();
+    if (!id) throw new GatewayHttpError('Wake ID is required.', 400);
+    const data = await this.call<Json>('DELETE', '/v1/wakes/inbound/' + encodeURIComponent(id));
+    return {
+      wake_id: text(data.wake_id) || id,
+      deleted: data.deleted === true,
+    };
+  }
 }
 
 export function toEstopStatus(value: unknown): EstopStatus {
@@ -2830,5 +3000,99 @@ export function toGatewayRunRecord(raw: unknown): GatewayRunRecord | null {
     completed_at: numOrNull(raw.completed_at),
     error: text(raw.error),
     result: isRecord(raw.result) ? raw.result : {},
+  };
+}
+
+
+export function toWebPushSubscription(raw: unknown): WebPushSubscription | null {
+  if (!isRecord(raw)) return null;
+  const subscriptionId = text(raw.subscription_id).trim();
+  if (!subscriptionId) return null;
+  return {
+    subscription_id: subscriptionId,
+    endpoint_origin: text(raw.endpoint_origin),
+    device_label: text(raw.device_label),
+    user_agent: text(raw.user_agent),
+    categories: toStringList(raw.categories),
+    enabled: raw.enabled !== false,
+    has_keys: raw.has_keys === true,
+    created_at: num(raw.created_at) ?? 0,
+    updated_at: num(raw.updated_at) ?? 0,
+    last_sent_at: numOrNull(raw.last_sent_at),
+    last_error: text(raw.last_error),
+    failure_count: num(raw.failure_count) ?? 0,
+  };
+}
+
+export function toWebPushDelivery(raw: unknown): WebPushDelivery | null {
+  if (!isRecord(raw)) return null;
+  const deliveryId = text(raw.delivery_id).trim();
+  if (!deliveryId) return null;
+  return {
+    delivery_id: deliveryId,
+    subscription_id: text(raw.subscription_id),
+    category: text(raw.category) || 'system',
+    title: text(raw.title),
+    body: text(raw.body),
+    status: text(raw.status) || 'unknown',
+    http_status: numOrNull(raw.http_status),
+    error: text(raw.error),
+    created_at: num(raw.created_at) ?? 0,
+  };
+}
+
+export function toWebPushSendResult(raw: unknown): WebPushSendResult {
+  const rec = isRecord(raw) ? raw : {};
+  const deliveriesRaw = Array.isArray(rec.deliveries) ? rec.deliveries : [];
+  return {
+    targeted: num(rec.targeted) ?? 0,
+    sent: num(rec.sent) ?? 0,
+    failed: num(rec.failed) ?? 0,
+    expired: num(rec.expired) ?? 0,
+    dry_run: rec.dry_run === true,
+    deliveries: deliveriesRaw
+      .filter((d): d is Json => isRecord(d))
+      .map((d) => ({
+        delivery_id: text(d.delivery_id),
+        subscription_id: text(d.subscription_id),
+        status: text(d.status) || 'unknown',
+        http_status: numOrNull(d.http_status),
+        error: text(d.error),
+      })),
+  };
+}
+
+export function toInboundWakeRecord(raw: unknown): InboundWakeRecord | null {
+  if (!isRecord(raw)) return null;
+  const wakeId = text(raw.wake_id).trim();
+  if (!wakeId) return null;
+  return {
+    wake_id: wakeId,
+    source: text(raw.source) || 'external',
+    title: text(raw.title),
+    body: text(raw.body),
+    priority: text(raw.priority) || 'normal',
+    session_id: typeof raw.session_id === 'string' && raw.session_id ? raw.session_id : null,
+    run_id: typeof raw.run_id === 'string' && raw.run_id ? raw.run_id : null,
+    metadata: isRecord(raw.metadata) ? raw.metadata : {},
+    status: text(raw.status) || 'received',
+    push_sent_count: num(raw.push_sent_count) ?? 0,
+    created_at: num(raw.created_at) ?? 0,
+  };
+}
+
+export function toWebPushStatusSnapshot(raw: unknown): WebPushStatusSnapshot {
+  const rec = isRecord(raw) ? raw : {};
+  const deliveriesRaw = Array.isArray(rec.recent_deliveries) ? rec.recent_deliveries : [];
+  const wakesRaw = Array.isArray(rec.recent_wakes) ? rec.recent_wakes : [];
+  return {
+    vapid_public_key: text(rec.vapid_public_key),
+    subject: text(rec.subject),
+    vapid_created_at: num(rec.vapid_created_at) ?? 0,
+    subscription_count: num(rec.subscription_count) ?? 0,
+    enabled_count: num(rec.enabled_count) ?? 0,
+    supported_categories: toStringList(rec.supported_categories),
+    recent_deliveries: deliveriesRaw.map(toWebPushDelivery).filter((r): r is WebPushDelivery => r !== null),
+    recent_wakes: wakesRaw.map(toInboundWakeRecord).filter((r): r is InboundWakeRecord => r !== null),
   };
 }

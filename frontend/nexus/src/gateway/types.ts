@@ -414,6 +414,32 @@ export interface Gateway {
   submitRun?(input: GatewayRunSubmitInput): Promise<GatewayRunRecord>;
   /** H14: cancel a queued or active top-level run (POST /v1/runs/{run_id}/cancel). */
   cancelRun?(runId: string): Promise<GatewayRunCancelResult>;
+  /** G13: inspect Web Push VAPID status, subscription counts, and recent deliveries/wakes (GET /v1/push/status). */
+  getWebPushStatus?(): Promise<WebPushStatusSnapshot>;
+  /** G13: fetch the current EC P-256 VAPID public key (GET /v1/push/vapid-public-key). */
+  getWebPushVapidKey?(): Promise<WebPushVapidKey>;
+  /** G13: rotate the VAPID keypair (POST /v1/push/vapid-rotate). */
+  rotateWebPushVapidKeys?(subject?: string): Promise<WebPushVapidKey>;
+  /** G13: list registered Web Push subscriptions (GET /v1/push/subscriptions). */
+  listWebPushSubscriptions?(): Promise<WebPushSubscription[]>;
+  /** G13: register or update a Web Push subscription (POST /v1/push/subscriptions). */
+  upsertWebPushSubscription?(input: WebPushSubscriptionCreateInput): Promise<WebPushSubscription>;
+  /** G13: update a Web Push subscription's label, categories, or enabled state (PATCH /v1/push/subscriptions/{id}). */
+  updateWebPushSubscription?(subscriptionId: string, patch: WebPushSubscriptionPatchInput): Promise<WebPushSubscription>;
+  /** G13: delete a Web Push subscription (DELETE /v1/push/subscriptions/{id}). */
+  deleteWebPushSubscription?(subscriptionId: string): Promise<{ subscription_id: string; deleted: boolean }>;
+  /** G13: send a Web Push notification (or dry-run) (POST /v1/push/send). */
+  sendWebPushNotification?(input: WebPushSendInput): Promise<WebPushSendResult>;
+  /** G13: list recent Web Push delivery attempts (GET /v1/push/deliveries). */
+  listWebPushDeliveries?(opts?: { limit?: number }): Promise<WebPushDelivery[]>;
+  /** G13: submit an inbound wake event (POST /v1/wakes/inbound). */
+  createInboundWake?(input: InboundWakeCreateInput): Promise<InboundWakeCreateResult>;
+  /** G13: list recent inbound wakes (GET /v1/wakes/inbound). */
+  listInboundWakes?(opts?: { source?: string; status?: string; limit?: number }): Promise<InboundWakeRecord[]>;
+  /** G13: fetch one inbound wake (GET /v1/wakes/inbound/{wake_id}). */
+  getInboundWake?(wakeId: string): Promise<InboundWakeRecord>;
+  /** G13: delete one inbound wake (DELETE /v1/wakes/inbound/{wake_id}). */
+  deleteInboundWake?(wakeId: string): Promise<{ wake_id: string; deleted: boolean }>;
   /** Current execution mode and local JEV Auto-review policy (`GET /v1/execution-mode`). */
   getExecutionMode?(): Promise<ExecutionModeState>;
   /** Update execution mode and/or local JEV Auto-review policy (`PUT /v1/execution-mode`). */
@@ -1354,4 +1380,126 @@ export type GatewayRunCancelResult = {
   cancelled: boolean;
   scope: string;
   status: string;
+};
+
+
+export type WebPushVapidKey = {
+  public_key: string;
+  subject: string;
+  created_at: number;
+};
+
+export type WebPushSubscription = {
+  subscription_id: string;
+  endpoint_origin: string;
+  device_label: string;
+  user_agent: string;
+  categories: string[];
+  enabled: boolean;
+  has_keys: boolean;
+  created_at: number;
+  updated_at: number;
+  last_sent_at: number | null;
+  last_error: string;
+  failure_count: number;
+};
+
+export type WebPushSubscriptionCreateInput = {
+  endpoint: string;
+  keys: {
+    p256dh: string;
+    auth: string;
+  };
+  device_label?: string;
+  user_agent?: string;
+  categories?: string[];
+  enabled?: boolean;
+};
+
+export type WebPushSubscriptionPatchInput = {
+  device_label?: string;
+  categories?: string[];
+  enabled?: boolean;
+};
+
+export type WebPushDelivery = {
+  delivery_id: string;
+  subscription_id: string;
+  category: string;
+  title: string;
+  body: string;
+  status: string;
+  http_status: number | null;
+  error: string;
+  created_at: number;
+};
+
+export type WebPushSendInput = {
+  title: string;
+  body?: string;
+  category?: string;
+  url?: string;
+  tag?: string;
+  urgency?: 'very-low' | 'low' | 'normal' | 'high';
+  ttl_seconds?: number;
+  subscription_id?: string;
+  dry_run?: boolean;
+  data?: Record<string, unknown>;
+};
+
+export type WebPushSendResult = {
+  targeted: number;
+  sent: number;
+  failed: number;
+  expired: number;
+  dry_run: boolean;
+  deliveries: Array<{
+    delivery_id: string;
+    subscription_id: string;
+    status: string;
+    http_status: number | null;
+    error: string;
+  }>;
+};
+
+export type InboundWakeRecord = {
+  wake_id: string;
+  source: string;
+  title: string;
+  body: string;
+  priority: string;
+  session_id: string | null;
+  run_id: string | null;
+  metadata: Record<string, unknown>;
+  status: string;
+  push_sent_count: number;
+  created_at: number;
+};
+
+export type InboundWakeCreateInput = {
+  source?: string;
+  title: string;
+  body?: string;
+  priority?: 'low' | 'normal' | 'high' | 'urgent';
+  session_id?: string;
+  metadata?: Record<string, unknown>;
+  trigger_run?: boolean;
+  notify_push?: boolean;
+  dry_run?: boolean;
+};
+
+export type InboundWakeCreateResult = {
+  wake: InboundWakeRecord;
+  push: WebPushSendResult | null;
+};
+
+export type WebPushStatusSnapshot = {
+  vapid_public_key: string;
+  subject: string;
+  vapid_created_at: number;
+  subscription_count: number;
+  enabled_count: number;
+  supported_categories: string[];
+  recent_deliveries: WebPushDelivery[];
+  recent_wakes: InboundWakeRecord[];
 };
