@@ -572,6 +572,123 @@ def register_autonomy_board_routes(
         )
         return web.json_response(res, status=200 if res.get("ok") else int(res.get("status") or 400))
 
+    @owner_required
+    async def autonomy_board_comments_get(request: web.Request) -> web.Response:
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "task board unavailable"}, status=501)
+        payload: dict[str, Any] = {"item_id": request.match_info["item_id"]}
+        if limit := request.query.get("limit", "").strip():
+            payload["limit"] = limit
+        res = await asyncio.to_thread(autonomy_subagents_handler, "board_comments_list", payload)
+        return web.json_response(res, status=200 if res.get("ok") else int(res.get("status") or 400))
+
+    async def autonomy_board_comments_post(request: web.Request) -> web.Response:
+        if not has_owner_access(request):
+            return web.json_response({"ok": False, "error": "Task board updates require owner access."}, status=403)
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "task board unavailable"}, status=501)
+        body = await strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        res = await asyncio.to_thread(
+            autonomy_subagents_handler,
+            "board_comment_add",
+            {**body, "item_id": request.match_info["item_id"]},
+        )
+        return web.json_response(res, status=201 if res.get("ok") else int(res.get("status") or 400))
+
+    @owner_required
+    async def autonomy_board_attachments_get(request: web.Request) -> web.Response:
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "task board unavailable"}, status=501)
+        payload: dict[str, Any] = {"item_id": request.match_info["item_id"]}
+        if limit := request.query.get("limit", "").strip():
+            payload["limit"] = limit
+        res = await asyncio.to_thread(autonomy_subagents_handler, "board_attachments_list", payload)
+        return web.json_response(res, status=200 if res.get("ok") else int(res.get("status") or 400))
+
+    async def autonomy_board_attachments_post(request: web.Request) -> web.Response:
+        if not has_owner_access(request):
+            return web.json_response({"ok": False, "error": "Task board updates require owner access."}, status=403)
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "task board unavailable"}, status=501)
+        body = await strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        res = await asyncio.to_thread(
+            autonomy_subagents_handler,
+            "board_attachment_add",
+            {**body, "item_id": request.match_info["item_id"]},
+        )
+        return web.json_response(res, status=201 if res.get("ok") else int(res.get("status") or 400))
+
+    async def autonomy_board_attachment_delete(request: web.Request) -> web.Response:
+        if not has_owner_access(request):
+            return web.json_response({"ok": False, "error": "Task board updates require owner access."}, status=403)
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "task board unavailable"}, status=501)
+        res = await asyncio.to_thread(
+            autonomy_subagents_handler,
+            "board_attachment_delete",
+            {
+                "item_id": request.match_info["item_id"],
+                "attachment_id": request.match_info["attachment_id"],
+            },
+        )
+        return web.json_response(res, status=200 if res.get("ok") else int(res.get("status") or 400))
+
+    @owner_required
+    async def autonomy_board_events_get(request: web.Request) -> web.Response:
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "task board unavailable"}, status=501)
+        payload: dict[str, Any] = {}
+        if item_id := request.match_info.get("item_id"):
+            payload["item_id"] = item_id
+        for k in ("event_type", "limit"):
+            if v := request.query.get(k, "").strip():
+                payload[k] = v
+        res = await asyncio.to_thread(autonomy_subagents_handler, "board_events_list", payload)
+        return web.json_response(res, status=200 if res.get("ok") else int(res.get("status") or 400))
+
+    @owner_required
+    async def autonomy_board_notifications_get(request: web.Request) -> web.Response:
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "task board unavailable"}, status=501)
+        payload: dict[str, Any] = {}
+        for k in ("recipient", "unread_only", "limit"):
+            if v := request.query.get(k, "").strip():
+                payload[k] = v
+        res = await asyncio.to_thread(autonomy_subagents_handler, "board_notifications_list", payload)
+        return web.json_response(res, status=200 if res.get("ok") else int(res.get("status") or 400))
+
+    async def autonomy_board_notification_ack_post(request: web.Request) -> web.Response:
+        if not has_owner_access(request):
+            return web.json_response({"ok": False, "error": "Task board updates require owner access."}, status=403)
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "task board unavailable"}, status=501)
+        res = await asyncio.to_thread(
+            autonomy_subagents_handler,
+            "board_notification_ack",
+            {"notification_id": request.match_info["notification_id"]},
+        )
+        return web.json_response(res, status=200 if res.get("ok") else int(res.get("status") or 400))
+
+    async def autonomy_board_notifications_ack_all_post(request: web.Request) -> web.Response:
+        if not has_owner_access(request):
+            return web.json_response({"ok": False, "error": "Task board updates require owner access."}, status=403)
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "task board unavailable"}, status=501)
+        body: dict[str, Any] = {}
+        if request.can_read_body:
+            raw = await request.text()
+            if raw.strip():
+                parsed = await strict_json_object(request)
+                if isinstance(parsed, web.Response):
+                    return parsed
+                body = parsed
+        res = await asyncio.to_thread(autonomy_subagents_handler, "board_notifications_ack_all", body)
+        return web.json_response(res, status=200 if res.get("ok") else int(res.get("status") or 400))
+
     async def autonomy_templates(request: web.Request) -> web.Response:
         if not has_owner_access(request):
             return web.json_response({"ok": False, "error": "Task templates require owner access."}, status=403)
@@ -655,6 +772,16 @@ def register_autonomy_board_routes(
     app.router.add_get("/v1/autonomy/board/items/by-key/{task_key}", autonomy_board_get_by_key)
     app.router.add_post("/v1/autonomy/board/items/{item_id}/move", autonomy_board_move_post)
     app.router.add_post("/v1/autonomy/board/items/{item_id}/links", autonomy_board_link_message_post)
+    app.router.add_get("/v1/autonomy/board/items/{item_id}/comments", autonomy_board_comments_get)
+    app.router.add_post("/v1/autonomy/board/items/{item_id}/comments", autonomy_board_comments_post)
+    app.router.add_get("/v1/autonomy/board/items/{item_id}/attachments", autonomy_board_attachments_get)
+    app.router.add_post("/v1/autonomy/board/items/{item_id}/attachments", autonomy_board_attachments_post)
+    app.router.add_delete("/v1/autonomy/board/items/{item_id}/attachments/{attachment_id}", autonomy_board_attachment_delete)
+    app.router.add_get("/v1/autonomy/board/items/{item_id}/events", autonomy_board_events_get)
+    app.router.add_get("/v1/autonomy/board/events", autonomy_board_events_get)
+    app.router.add_get("/v1/autonomy/board/notifications", autonomy_board_notifications_get)
+    app.router.add_post("/v1/autonomy/board/notifications/ack-all", autonomy_board_notifications_ack_all_post)
+    app.router.add_post("/v1/autonomy/board/notifications/{notification_id}/ack", autonomy_board_notification_ack_post)
     app.router.add_get("/v1/autonomy/board/templates", autonomy_templates)
     app.router.add_put("/v1/autonomy/board/templates/{template_id}", autonomy_templates)
     app.router.add_post("/v1/autonomy/board/templates/{template_id}/run", autonomy_templates)

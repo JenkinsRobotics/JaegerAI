@@ -324,6 +324,114 @@ def autonomy_subagents_http(rt: Any, action: str, body: Mapping[str, Any] | None
             return {"ok": True, "item": updated.to_dict()}
         except BoardError as exc:
             return {"ok": False, "code": exc.code, "error": str(exc), "status": exc.status}
+    if action == "board_comments_list":
+        item_id = str(payload.get("item_id") or "").strip()
+        try:
+            limit = int(payload.get("limit") or 100)
+            comments = rt.task_board.list_comments(item_id, limit=limit)
+            return {"ok": True, "item_id": item_id, "comments": comments}
+        except BoardError as exc:
+            return {"ok": False, "code": exc.code, "error": str(exc), "status": exc.status}
+        except (TypeError, ValueError):
+            return {"ok": False, "code": "board_bad_input", "error": "Invalid limit parameter.", "status": 400}
+    if action == "board_comment_add":
+        item_id = str(payload.get("item_id") or "").strip()
+        try:
+            comment = rt.task_board.add_comment(
+                item_id,
+                str(payload.get("body") or ""),
+                author=str(payload.get("author") or "owner"),
+                kind=str(payload.get("kind") or "comment"),
+            )
+            bus = getattr(rt, "global_bus", None)
+            if bus is not None:
+                bus.publish("task_board.comment_added", {"item_id": item_id, "comment": comment})
+            return {"ok": True, "comment": comment}
+        except BoardError as exc:
+            return {"ok": False, "code": exc.code, "error": str(exc), "status": exc.status}
+    if action == "board_attachments_list":
+        item_id = str(payload.get("item_id") or "").strip()
+        try:
+            limit = int(payload.get("limit") or 100)
+            attachments = rt.task_board.list_attachments(item_id, limit=limit)
+            return {"ok": True, "item_id": item_id, "attachments": attachments}
+        except BoardError as exc:
+            return {"ok": False, "code": exc.code, "error": str(exc), "status": exc.status}
+        except (TypeError, ValueError):
+            return {"ok": False, "code": "board_bad_input", "error": "Invalid limit parameter.", "status": 400}
+    if action == "board_attachment_add":
+        item_id = str(payload.get("item_id") or "").strip()
+        try:
+            attachment = rt.task_board.add_attachment(
+                item_id,
+                name=str(payload.get("name") or ""),
+                url=str(payload.get("url") or ""),
+                path=str(payload.get("path") or ""),
+                mime_type=str(payload.get("mime_type") or "application/octet-stream"),
+                size_bytes=payload.get("size_bytes", 0),
+                note=str(payload.get("note") or ""),
+                added_by=str(payload.get("added_by") or "owner"),
+            )
+            bus = getattr(rt, "global_bus", None)
+            if bus is not None:
+                bus.publish("task_board.attachment_added", {"item_id": item_id, "attachment": attachment})
+            return {"ok": True, "attachment": attachment}
+        except BoardError as exc:
+            return {"ok": False, "code": exc.code, "error": str(exc), "status": exc.status}
+    if action == "board_attachment_delete":
+        item_id = str(payload.get("item_id") or "").strip()
+        attachment_id = str(payload.get("attachment_id") or "").strip()
+        try:
+            deleted = rt.task_board.delete_attachment(
+                item_id,
+                attachment_id,
+                actor=str(payload.get("actor") or "owner"),
+            )
+            bus = getattr(rt, "global_bus", None)
+            if bus is not None:
+                bus.publish("task_board.attachment_deleted", {"item_id": item_id, "attachment_id": attachment_id})
+            return {"ok": True, **deleted}
+        except BoardError as exc:
+            return {"ok": False, "code": exc.code, "error": str(exc), "status": exc.status}
+    if action == "board_events_list":
+        item_id = str(payload.get("item_id") or "").strip() or None
+        event_type = str(payload.get("event_type") or "").strip() or None
+        try:
+            limit = int(payload.get("limit") or 100)
+            events = rt.task_board.list_events(item_id=item_id, event_type=event_type, limit=limit)
+            return {"ok": True, "events": events, **({"item_id": item_id} if item_id else {})}
+        except BoardError as exc:
+            return {"ok": False, "code": exc.code, "error": str(exc), "status": exc.status}
+        except (TypeError, ValueError):
+            return {"ok": False, "code": "board_bad_input", "error": "Invalid limit parameter.", "status": 400}
+    if action == "board_notifications_list":
+        recipient = str(payload.get("recipient") or "").strip() or None
+        unread_raw = payload.get("unread_only")
+        unread_only = str(unread_raw).strip().lower() in ("1", "true", "yes") if unread_raw is not None else False
+        try:
+            limit = int(payload.get("limit") or 100)
+            notifications = rt.task_board.list_notifications(
+                recipient=recipient,
+                unread_only=unread_only,
+                limit=limit,
+            )
+            unread_count = sum(1 for n in notifications if not n["read"]) if not unread_only else len(notifications)
+            return {"ok": True, "notifications": notifications, "unread_count": unread_count}
+        except BoardError as exc:
+            return {"ok": False, "code": exc.code, "error": str(exc), "status": exc.status}
+        except (TypeError, ValueError):
+            return {"ok": False, "code": "board_bad_input", "error": "Invalid limit parameter.", "status": 400}
+    if action == "board_notification_ack":
+        notification_id = str(payload.get("notification_id") or "").strip()
+        try:
+            notification = rt.task_board.ack_notification(notification_id)
+            return {"ok": True, "notification": notification}
+        except BoardError as exc:
+            return {"ok": False, "code": exc.code, "error": str(exc), "status": exc.status}
+    if action == "board_notifications_ack_all":
+        recipient = str(payload.get("recipient") or "").strip() or None
+        count = rt.task_board.ack_all_notifications(recipient=recipient)
+        return {"ok": True, "acked": count}
     if action == "workers_upsert":
         try:
             bid = str(payload.get("bot_id") or "").strip()
