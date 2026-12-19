@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createGateway, GatewayHttpError } from './index.ts';
-import { RestClient, toChatSearchHit, toEstopStatus, toChannelDraft, toChannelPairingRequest, toChannelApprovedSender, toMcpServer, toMcpCatalogPreset, toPermissionRule, toPermissionRuleSuggestion, toSubagentRun, toLivePage, toLivePageRevision,
+import { RestClient, toChatSearchHit, toEstopStatus, toChannelDraft, toChannelPairingRequest, toChannelApprovedSender, toMcpServer, toMcpCatalogPreset, toPermissionRule, toPermissionRuleSuggestion, toSubagentRun, toTaskBoardItem, toTaskMessageLink, toLivePage, toLivePageRevision,
   toRoutineCatchUpStatus, toRoutineHealth, toRoutineIncident, toRoutineRunEntry, toModelInfo, toRoutingInfo, toSessionLineage, toSessionSummary } from './rest.ts';
 
 type Handler = (req: IncomingMessage, res: ServerResponse, body: Record<string, unknown>) => void;
@@ -1495,6 +1495,150 @@ test('H15 routines: webhook/event triggers, one-time token rotation, and event a
     await assert.rejects(
       rest.activateEventRoutines({ eventSource: '  ' }),
       /Event source is required/,
+    );
+  } finally {
+    await fake.close();
+  }
+});
+
+
+test('G7: task board ledger statuses, durable keys, review transitions, and message links', async () => {
+  const sampleRaw = {
+    item_id: 'b_101',
+    title: 'Verify G7 ledger',
+    brief: 'Check task_key and message_links',
+    state: 'for_review',
+    ledger_status: 'for_review',
+    human_status: 'For review',
+    needs: [],
+    for_bot: 'jaeger-gateway',
+    holder: '',
+    holder_since: 0,
+    attempts: 1,
+    question: '',
+    later_at: null,
+    later_note: '',
+    result: 'Ready for owner review',
+    priority: 1,
+    labels: { area: 'nexus' },
+    goal_id: 'goal_1',
+    task_key: 'g7-ledger-ui',
+    message_links: [
+      { session_id: 'sess_42', message_id: 'msg_7', channel: 'web', label: 'Spec thread' },
+    ],
+    created_by: 'owner',
+    created_at: 1700000000,
+    updated_at: 1700000100,
+  };
+
+  const parsed = toTaskBoardItem(sampleRaw);
+  assert.ok(parsed);
+  assert.equal(parsed.itemId, 'b_101');
+  assert.equal(parsed.ledgerStatus, 'for_review');
+  assert.equal(parsed.taskKey, 'g7-ledger-ui');
+  assert.equal(parsed.messageLinks.length, 1);
+  assert.equal(parsed.messageLinks[0].sessionId, 'sess_42');
+  assert.equal(toTaskMessageLink({ label: 'missing target' }), null);
+
+  const fallback = toTaskBoardItem({ item_id: 'b_102', title: 'Queued item', state: 'waiting' });
+  assert.ok(fallback);
+  assert.equal(fallback.ledgerStatus, 'queued');
+
+  const fake = await startFakeHttp((req, res, body) => {
+    if (req.method === 'GET' && req.url?.startsWith('/v1/autonomy/board?')) {
+      return json(res, 200, { ok: true, items: [sampleRaw] });
+    }
+    if (req.method === 'GET' && req.url === '/v1/autonomy/board') {
+      return json(res, 200, { ok: true, items: [sampleRaw] });
+    }
+    if (req.method === 'GET' && req.url === '/v1/autonomy/board/items/by-key/g7-ledger-ui') {
+      return json(res, 200, { ok: true, item: sampleRaw });
+    }
+    if (req.method === 'GET' && req.url === '/v1/autonomy/board/items/by-key/missing-key') {
+      return json(res, 404, { ok: false, code: 'board_not_found', error: 'No task found for key: missing-key' });
+    }
+    if (req.method === 'POST' && req.url === '/v1/autonomy/board/items') {
+      return json(res, 201, {
+        ok: true,
+        items: [{
+          ...sampleRaw,
+          item_id: 'b_103',
+          title: body.title,
+          state: 'ready',
+          ledger_status: 'queued',
+          task_key: body.task_key ?? '',
+          message_links: body.message_links ?? [],
+        }],
+      });
+    }
+    if (req.method === 'POST' && req.url === '/v1/autonomy/board/items/b_103/move') {
+      const nextState = body.action === 'submit_review' ? 'for_review' : 'ready';
+      const nextLedger = body.action === 'submit_review' ? 'for_review' : 'queued';
+      return json(res, 200, {
+        ok: true,
+        item: { ...sampleRaw, item_id: 'b_103', state: nextState, ledger_status: nextLedger, result: body.text ?? '' },
+      });
+    }
+    if (req.method === 'POST' && req.url === '/v1/autonomy/board/items/b_103/links') {
+      return json(res, 200, {
+        ok: true,
+        item: {
+          ...sampleRaw,
+          item_id: 'b_103',
+          message_links: [...sampleRaw.message_links, body],
+        },
+      });
+    }
+    return json(res, 404, { ok: false, error: 'unexpected route' });
+  });
+
+  try {
+    const gw = createGateway({ url: fake.origin, reconnect: false });
+    const rest = new RestClient({ baseUrl: fake.origin });
+
+    const filtered = await gw.listTaskBoard!({ ledgerStatus: 'for_review', taskKey: 'g7-ledger-ui' });
+    assert.equal(filtered.length, 1);
+    assert.equal(filtered[0].taskKey, 'g7-ledger-ui');
+    assert.equal(fake.requests[0].url, '/v1/autonomy/board?ledger_status=for_review&task_key=g7-ledger-ui');
+
+    const found = await gw.getTaskByKey!('g7-ledger-ui');
+    assert.ok(found);
+    assert.equal(found.itemId, 'b_101');
+
+    const missing = await gw.getTaskByKey!('missing-key');
+    assert.equal(missing, null);
+
+    const created = await gw.createTaskBoardItem!({
+      title: 'Ship G7 UI',
+      taskKey: 'g7-ui-ship',
+      forBot: 'jaeger-gateway',
+      messageLinks: [{ sessionId: 'sess_99', label: 'Origin chat' }],
+    });
+    assert.equal(created.itemId, 'b_103');
+    assert.equal(created.ledgerStatus, 'queued');
+    assert.equal(created.taskKey, 'g7-ui-ship');
+    assert.equal((fake.requests[3].body as Record<string, unknown>).task_key, 'g7-ui-ship');
+
+    const submitted = await gw.moveTaskBoardItem!('b_103', 'submit_review', { text: 'PR verified' });
+    assert.equal(submitted.ledgerStatus, 'for_review');
+    assert.equal((fake.requests[4].body as Record<string, unknown>).action, 'submit_review');
+
+    const linked = await gw.linkTaskBoardMessage!('b_103', {
+      sessionId: 'sess_100',
+      messageId: 'msg_9',
+      channel: 'nexus',
+      label: 'Review reply',
+    });
+    assert.equal(linked.messageLinks.length, 2);
+    assert.equal(linked.messageLinks[1].sessionId, 'sess_100');
+
+    await assert.rejects(
+      rest.linkTaskBoardMessage('b_103', { label: 'no target' }),
+      /requires sessionId, messageId, or url/,
+    );
+    await assert.rejects(
+      rest.getTaskByKey('   '),
+      /Task key is required/,
     );
   } finally {
     await fake.close();

@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Nous Research. MIT notice in agents.css.
 import React, {useEffect, useRef, useState} from 'react';
 import type {PageProps} from './shared';
-import type {SubagentRun} from '../gateway/types';
+import type {SubagentRun, TaskBoardItem, TaskBoardMoveAction, TaskLedgerStatus} from '../gateway/types';
 import './agents.css';
 
 type Agent = {id:string; name:string};
@@ -380,6 +380,487 @@ function SubagentRunsSection({gateway, go}: {gateway: PageProps["gateway"]; go: 
   );
 }
 
+
+const LEDGER_FILTERS: readonly {key: 'all' | TaskLedgerStatus; label: string}[] = [
+  {key: 'all', label: 'All'},
+  {key: 'queued', label: 'Queued'},
+  {key: 'in_progress', label: 'In progress'},
+  {key: 'for_review', label: 'For review'},
+  {key: 'done', label: 'Done'},
+  {key: 'canceled', label: 'Canceled'},
+];
+
+function safeExternalUrl(url?: string): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  return /^https?:\/\//i.test(trimmed) ? trimmed : null;
+}
+
+function TaskLedgerSection({gateway, go}: {gateway: PageProps['gateway']; go: PageProps['go']}) {
+  const [items, setItems] = useState<TaskBoardItem[] | null>();
+  const [filter, setFilter] = useState<'all' | TaskLedgerStatus>('all');
+  const [selectedId, setSelectedId] = useState('');
+  const [lookupKey, setLookupKey] = useState('');
+  const [showCreate, setShowCreate] = useState(false);
+  const [newTitle, setNewTitle] = useState('');
+  const [newKey, setNewKey] = useState('');
+  const [newBot, setNewBot] = useState('');
+  const [newBrief, setNewBrief] = useState('');
+  const [reviewFeedback, setReviewFeedback] = useState('');
+  const [linkSessionId, setLinkSessionId] = useState('');
+  const [linkMessageId, setLinkMessageId] = useState('');
+  const [linkLabel, setLinkLabel] = useState('');
+  const [linkUrl, setLinkUrl] = useState('');
+  const [busyAction, setBusyAction] = useState('');
+  const [notice, setNotice] = useState('');
+  const [err, setErr] = useState('');
+  const [tick, setTick] = useState(0);
+
+  const canList = typeof gateway.listTaskBoard === 'function';
+
+  useEffect(() => {
+    if (!canList) {
+      setItems(null);
+      return;
+    }
+    let active = true;
+    async function load() {
+      try {
+        const list = await gateway.listTaskBoard!();
+        if (active) setItems(list);
+      } catch {
+        if (active) setItems(null);
+      }
+    }
+    void load();
+    return () => { active = false; };
+  }, [gateway, canList, tick]);
+
+  if (!canList) return null;
+
+  const list = items ?? [];
+  const counts: Record<'all' | TaskLedgerStatus, number> = {
+    all: list.length,
+    queued: 0,
+    in_progress: 0,
+    for_review: 0,
+    done: 0,
+    canceled: 0,
+  };
+  for (const it of list) counts[it.ledgerStatus] += 1;
+
+  const visible = filter === 'all' ? list : list.filter((it) => it.ledgerStatus === filter);
+  const selected = list.find((it) => it.itemId === selectedId) ?? null;
+
+  function upsertItem(updated: TaskBoardItem) {
+    setItems((prev) => {
+      const cur = prev ?? [];
+      const exists = cur.some((x) => x.itemId === updated.itemId);
+      return exists ? cur.map((x) => (x.itemId === updated.itemId ? updated : x)) : [updated, ...cur];
+    });
+    setSelectedId(updated.itemId);
+  }
+
+  async function doLookupKey(e: React.FormEvent) {
+    e.preventDefault();
+    const key = lookupKey.trim();
+    if (!key || typeof gateway.getTaskByKey !== 'function') return;
+    setBusyAction('lookup');
+    setErr('');
+    setNotice('');
+    try {
+      const found = await gateway.getTaskByKey(key);
+      if (!found) {
+        setNotice('No task found for key "' + key + '".');
+      } else {
+        upsertItem(found);
+        setFilter('all');
+        setNotice('Opened task "' + found.title + '" (' + found.taskKey + ').');
+      }
+    } catch (e2) {
+      setErr(e2 instanceof Error ? e2.message : 'Failed to look up task key.');
+    } finally {
+      setBusyAction('');
+    }
+  }
+
+  async function doCreate(e: React.FormEvent) {
+    e.preventDefault();
+    const title = newTitle.trim();
+    if (!title || typeof gateway.createTaskBoardItem !== 'function') return;
+    setBusyAction('create');
+    setErr('');
+    setNotice('');
+    try {
+      const created = await gateway.createTaskBoardItem({
+        title,
+        ...(newKey.trim() ? {taskKey: newKey.trim()} : {}),
+        ...(newBot.trim() ? {forBot: newBot.trim()} : {}),
+        ...(newBrief.trim() ? {brief: newBrief.trim()} : {}),
+      });
+      upsertItem(created);
+      setNewTitle('');
+      setNewKey('');
+      setNewBot('');
+      setNewBrief('');
+      setShowCreate(false);
+      setNotice('Created task "' + created.title + '".');
+    } catch (e2) {
+      setErr(e2 instanceof Error ? e2.message : 'Failed to create task.');
+    } finally {
+      setBusyAction('');
+    }
+  }
+
+  async function doMove(action: TaskBoardMoveAction, textValue?: string) {
+    if (!selected || typeof gateway.moveTaskBoardItem !== 'function') return;
+    setBusyAction(action);
+    setErr('');
+    setNotice('');
+    try {
+      const updated = await gateway.moveTaskBoardItem(
+        selected.itemId,
+        action,
+        textValue?.trim() ? {text: textValue.trim()} : undefined,
+      );
+      upsertItem(updated);
+      if (action === 'request_changes') setReviewFeedback('');
+      setNotice('Updated "' + updated.title + '" -> ' + updated.ledgerStatus.replace('_', ' ') + '.');
+    } catch (e2) {
+      setErr(e2 instanceof Error ? e2.message : 'Failed to update task.');
+    } finally {
+      setBusyAction('');
+    }
+  }
+
+  async function doLinkMessage(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selected || typeof gateway.linkTaskBoardMessage !== 'function') return;
+    if (!linkSessionId.trim() && !linkMessageId.trim() && !linkUrl.trim()) {
+      setErr('Provide a session ID, message ID, or URL to attach.');
+      return;
+    }
+    setBusyAction('link');
+    setErr('');
+    setNotice('');
+    try {
+      const updated = await gateway.linkTaskBoardMessage(selected.itemId, {
+        ...(linkSessionId.trim() ? {sessionId: linkSessionId.trim()} : {}),
+        ...(linkMessageId.trim() ? {messageId: linkMessageId.trim()} : {}),
+        ...(linkLabel.trim() ? {label: linkLabel.trim()} : {}),
+        ...(linkUrl.trim() ? {url: linkUrl.trim()} : {}),
+      });
+      upsertItem(updated);
+      setLinkSessionId('');
+      setLinkMessageId('');
+      setLinkLabel('');
+      setLinkUrl('');
+      setNotice('Attached message link to "' + updated.title + '".');
+    } catch (e2) {
+      setErr(e2 instanceof Error ? e2.message : 'Failed to attach message link.');
+    } finally {
+      setBusyAction('');
+    }
+  }
+
+  const isTerminal = selected ? ['done', 'failed', 'cancelled'].includes(selected.state) : false;
+
+  return (
+    <section className="task-ledger-section">
+      <div className="subagents-head">
+        <h2>Task ledger <small>{items ? visible.length : ''}</small></h2>
+        <div className="subagents-controls">
+          <div className="subagents-filters" role="tablist" aria-label="Filter tasks by ledger status">
+            {LEDGER_FILTERS.map((f) => (
+              <button
+                key={f.key}
+                type="button"
+                role="tab"
+                aria-selected={filter === f.key}
+                className={filter === f.key ? 'active' : ''}
+                onClick={() => setFilter(f.key)}
+              >
+                {f.label} ({counts[f.key]})
+              </button>
+            ))}
+          </div>
+          {typeof gateway.createTaskBoardItem === 'function' && (
+            <button
+              type="button"
+              className="subagents-btn"
+              onClick={() => setShowCreate((v) => !v)}
+            >
+              {showCreate ? 'Close form' : '+ New task'}
+            </button>
+          )}
+          <button type="button" className="subagents-refresh" onClick={() => setTick((n) => n + 1)}>
+            Refresh
+          </button>
+        </div>
+      </div>
+
+      {typeof gateway.getTaskByKey === 'function' && (
+        <form className="task-ledger-lookup" onSubmit={(e) => void doLookupKey(e)}>
+          <input
+            aria-label="Lookup task by durable key"
+            placeholder="Lookup by durable task_key…"
+            value={lookupKey}
+            disabled={!!busyAction}
+            onChange={(e) => setLookupKey(e.target.value)}
+          />
+          <button type="submit" className="subagents-btn" disabled={!!busyAction || !lookupKey.trim()}>
+            {busyAction === 'lookup' ? 'Finding…' : 'Find key'}
+          </button>
+        </form>
+      )}
+
+      {showCreate && (
+        <form className="task-ledger-create" onSubmit={(e) => void doCreate(e)}>
+          <div className="task-ledger-form-row">
+            <input
+              required
+              aria-label="Task title"
+              placeholder="Task title…"
+              value={newTitle}
+              disabled={!!busyAction}
+              onChange={(e) => setNewTitle(e.target.value)}
+            />
+            <input
+              aria-label="Durable task key (optional)"
+              placeholder="task_key (optional)"
+              value={newKey}
+              disabled={!!busyAction}
+              onChange={(e) => setNewKey(e.target.value)}
+            />
+            <input
+              aria-label="Assignee bot (optional)"
+              placeholder="for_bot (optional)"
+              value={newBot}
+              disabled={!!busyAction}
+              onChange={(e) => setNewBot(e.target.value)}
+            />
+          </div>
+          <div className="task-ledger-form-row">
+            <input
+              aria-label="Task brief (optional)"
+              placeholder="Brief / acceptance notes (optional)…"
+              value={newBrief}
+              disabled={!!busyAction}
+              onChange={(e) => setNewBrief(e.target.value)}
+            />
+            <button type="submit" className="subagents-btn primary" disabled={!!busyAction || !newTitle.trim()}>
+              {busyAction === 'create' ? 'Creating…' : 'Create task'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {notice && <p className="subagents-notice" role="status">{notice}</p>}
+      {err && <p role="alert">{err}</p>}
+
+      {items === undefined ? (
+        <p role="status">Loading task ledger…</p>
+      ) : items === null ? (
+        <p role="alert">
+          Task ledger unavailable. <button type="button" onClick={() => setTick((n) => n + 1)}>Retry</button>
+        </p>
+      ) : visible.length === 0 ? (
+        <p className="subagents-empty">No tasks in this ledger status.</p>
+      ) : (
+        <div className="subagents-list">
+          {visible.map((it) => {
+            const active = selectedId === it.itemId;
+            return (
+              <button
+                key={it.itemId}
+                type="button"
+                className={'subagents-row' + (active ? ' selected' : '')}
+                onClick={() => { setSelectedId(active ? '' : it.itemId); setErr(''); setNotice(''); }}
+              >
+                <span className={'task-ledger-dot status-' + it.ledgerStatus} aria-hidden />
+                <span className="subagents-row-main">
+                  <span className="subagents-row-title">
+                    {it.title}
+                    {it.taskKey && <code className="task-ledger-key">{it.taskKey}</code>}
+                  </span>
+                  <span className="subagents-row-meta">
+                    {[
+                      it.humanStatus,
+                      it.forBot ? 'bot: ' + it.forBot : '',
+                      it.messageLinks.length ? it.messageLinks.length + ' link' + (it.messageLinks.length === 1 ? '' : 's') : '',
+                      formatTs(it.updatedAt),
+                    ].filter(Boolean).join(' · ')}
+                  </span>
+                </span>
+                <span className="subagents-pill">{it.ledgerStatus.replace('_', ' ')}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {selected && (
+        <div className="subagents-detail" aria-label="Task ledger detail">
+          <div className="subagents-detail-head">
+            <div>
+              <strong>{selected.title}</strong>
+              <span className="subagents-detail-id">
+                {selected.itemId}{selected.taskKey ? ' · key: ' + selected.taskKey : ''}
+              </span>
+            </div>
+            <div className="subagents-detail-actions">
+              {(selected.state === 'ready' || selected.state === 'working') && (
+                <button
+                  type="button"
+                  className="subagents-btn"
+                  disabled={!!busyAction}
+                  onClick={() => void doMove('submit_review')}
+                >
+                  {busyAction === 'submit_review' ? 'Submitting…' : 'Submit for review'}
+                </button>
+              )}
+              {(selected.state === 'ready' || selected.state === 'working' || selected.state === 'for_review') && (
+                <button
+                  type="button"
+                  className="subagents-btn primary"
+                  disabled={!!busyAction}
+                  onClick={() => void doMove('done')}
+                >
+                  {busyAction === 'done' ? 'Approving…' : 'Mark done'}
+                </button>
+              )}
+              {!isTerminal ? (
+                <button
+                  type="button"
+                  className="subagents-btn danger"
+                  disabled={!!busyAction}
+                  onClick={() => void doMove('cancel')}
+                >
+                  {busyAction === 'cancel' ? 'Canceling…' : 'Cancel'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="subagents-btn"
+                  disabled={!!busyAction}
+                  onClick={() => void doMove('reopen')}
+                >
+                  {busyAction === 'reopen' ? 'Reopening…' : 'Reopen'}
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="subagents-meta-grid">
+            <span>Ledger: <b>{selected.ledgerStatus.replace('_', ' ')}</b></span>
+            <span>State: <b>{selected.state}</b></span>
+            {selected.forBot && <span>Bot: <b>{selected.forBot}</b></span>}
+            {selected.holder && <span>Holder: <b>{selected.holder}</b></span>}
+            <span>Priority: <b>P{selected.priority}</b></span>
+            {selected.updatedAt > 0 && <span>Updated: <b>{formatTs(selected.updatedAt)}</b></span>}
+          </div>
+
+          {selected.brief && <p className="task-ledger-text">{selected.brief}</p>}
+          {selected.question && <p className="task-ledger-text"><strong>Question:</strong> {selected.question}</p>}
+          {selected.result && <p className="task-ledger-text"><strong>Result:</strong> {selected.result}</p>}
+
+          {selected.state === 'for_review' && (
+            <form
+              className="subagents-action-form"
+              onSubmit={(e) => { e.preventDefault(); void doMove('request_changes', reviewFeedback); }}
+            >
+              <input
+                aria-label="Request changes feedback"
+                placeholder="Review feedback to send back to queue…"
+                value={reviewFeedback}
+                disabled={!!busyAction}
+                onChange={(e) => setReviewFeedback(e.target.value)}
+              />
+              <button type="submit" className="subagents-btn" disabled={!!busyAction}>
+                {busyAction === 'request_changes' ? 'Sending…' : 'Request changes'}
+              </button>
+            </form>
+          )}
+
+          <div className="task-ledger-links">
+            <span className="subagents-progress-label">
+              Message links ({selected.messageLinks.length})
+            </span>
+            {selected.messageLinks.length > 0 && (
+              <ul className="task-ledger-links-list">
+                {selected.messageLinks.map((lnk, idx) => {
+                  const extUrl = safeExternalUrl(lnk.url);
+                  const caption = lnk.label || lnk.messageId || lnk.sessionId || lnk.url || 'Link';
+                  return (
+                    <li key={idx}>
+                      <span>{caption}</span>
+                      {lnk.channel && <span className="task-ledger-link-meta">{lnk.channel}</span>}
+                      {lnk.sessionId && (
+                        <button
+                          type="button"
+                          className="subagents-btn"
+                          onClick={() => go('chat', lnk.sessionId!)}
+                        >
+                          Open chat
+                        </button>
+                      )}
+                      {extUrl && (
+                        <a href={extUrl} target="_blank" rel="noreferrer noopener" className="task-ledger-ext-link">
+                          Open URL
+                        </a>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+
+            {typeof gateway.linkTaskBoardMessage === 'function' && (
+              <form className="task-ledger-link-form" onSubmit={(e) => void doLinkMessage(e)}>
+                <input
+                  aria-label="Link session ID"
+                  placeholder="session_id"
+                  value={linkSessionId}
+                  disabled={!!busyAction}
+                  onChange={(e) => setLinkSessionId(e.target.value)}
+                />
+                <input
+                  aria-label="Link message ID"
+                  placeholder="message_id"
+                  value={linkMessageId}
+                  disabled={!!busyAction}
+                  onChange={(e) => setLinkMessageId(e.target.value)}
+                />
+                <input
+                  aria-label="Link label"
+                  placeholder="label"
+                  value={linkLabel}
+                  disabled={!!busyAction}
+                  onChange={(e) => setLinkLabel(e.target.value)}
+                />
+                <input
+                  aria-label="Link URL"
+                  placeholder="https://…"
+                  value={linkUrl}
+                  disabled={!!busyAction}
+                  onChange={(e) => setLinkUrl(e.target.value)}
+                />
+                <button
+                  type="submit"
+                  className="subagents-btn"
+                  disabled={!!busyAction || (!linkSessionId.trim() && !linkMessageId.trim() && !linkUrl.trim())}
+                >
+                  {busyAction === 'link' ? 'Linking…' : 'Link message'}
+                </button>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
 export default function Page({gateway,go,back}:PageProps) {
   const nav=gateway.navigation;
   const api=gateway.destinations;
@@ -498,7 +979,7 @@ export default function Page({gateway,go,back}:PageProps) {
             {sections.map(section=><details key={section} open><summary>{section}</summary>{grid(visible.filter(a=>meta.get(a.id)?.section===section))}</details>)}
           </>}
         </>}
-      </section><SubagentRunsSection gateway={gateway} go={go}/><section><h2>All agents</h2><div className="agent-directory-shared-row">Agent preferences {prefs}</div></section></div>
+      </section><SubagentRunsSection gateway={gateway} go={go}/><TaskLedgerSection gateway={gateway} go={go}/><section><h2>All agents</h2><div className="agent-directory-shared-row">Agent preferences {prefs}</div></section></div>
     </>}
     <dialog ref={dialog} aria-label={`Create ${mode}`} onCancel={e=>{if(busy)e.preventDefault()}} onClose={()=>setError('')}>
       <form onSubmit={e=>{e.preventDefault(); if(name.trim()) void run(mode)}}>

@@ -255,6 +255,16 @@ export interface Gateway {
   stopSubagent?(agentId: string, reason?: string): Promise<SubagentStopResult>;
   /** G2 resume a finished or stopped subagent with a follow-up prompt (POST /v1/autonomy/subagents/{agent_id}/resume). */
   resumeSubagent?(agentId: string, prompt: string): Promise<SubagentResumeResult>;
+  /** List task board ledger items with optional G7 filters (GET /v1/autonomy/board). */
+  listTaskBoard?(filter?: TaskBoardFilter): Promise<TaskBoardItem[]>;
+  /** Look up a single task board item by durable task_key (GET /v1/autonomy/board/items/by-key/{task_key}). */
+  getTaskByKey?(taskKey: string): Promise<TaskBoardItem | null>;
+  /** Create a task board item (POST /v1/autonomy/board/items). */
+  createTaskBoardItem?(input: TaskBoardCreateInput): Promise<TaskBoardItem>;
+  /** Move/transition a task board item (POST /v1/autonomy/board/items/{id}/move). */
+  moveTaskBoardItem?(itemId: string, action: TaskBoardMoveAction, opts?: { text?: string; minutes?: number }): Promise<TaskBoardItem>;
+  /** Attach a message or session link to a task board item (POST /v1/autonomy/board/items/{id}/links). */
+  linkTaskBoardMessage?(itemId: string, link: TaskMessageLink): Promise<TaskBoardItem>;
   /** G11 list live pages / canvases (GET /v1/pages). */
   listPages?(botId?: string, limit?: number): Promise<LivePage[]>;
   /** G11 fetch one live page by slug or pageId (GET /v1/pages/{slug}). */
@@ -750,3 +760,75 @@ export type McpServerPatchInput = {
   enabled?: boolean;
   connect?: boolean;
 };
+
+
+/** G7 canonical Grok Bot ledger status mapped from board item state. */
+export type TaskLedgerStatus = 'queued' | 'in_progress' | 'for_review' | 'done' | 'canceled';
+
+/** G7 message or chat session link attached to a task board item. */
+export type TaskMessageLink = {
+  sessionId?: string;
+  messageId?: string;
+  channel?: string;
+  label?: string;
+  url?: string;
+};
+
+/** G7 task board item with canonical ledger status, durable task_key, and message links. */
+export type TaskBoardItem = {
+  itemId: string;
+  title: string;
+  brief: string;
+  state: string;
+  ledgerStatus: TaskLedgerStatus;
+  humanStatus: string;
+  needs: string[];
+  forBot: string;
+  holder: string;
+  holderSince: number;
+  attempts: number;
+  question: string;
+  laterAt: number | null;
+  laterNote: string;
+  result: string;
+  priority: number;
+  labels: Record<string, string>;
+  goalId: string;
+  taskKey: string;
+  messageLinks: TaskMessageLink[];
+  createdBy: string;
+  createdAt: number;
+  updatedAt: number;
+};
+
+export type TaskBoardFilter = {
+  ledgerStatus?: TaskLedgerStatus;
+  state?: string;
+  goalId?: string;
+  taskKey?: string;
+};
+
+export type TaskBoardCreateInput = {
+  title: string;
+  brief?: string;
+  forBot?: string;
+  priority?: number;
+  taskKey?: string;
+  goalId?: string;
+  labels?: Record<string, string>;
+  messageLinks?: TaskMessageLink[];
+};
+
+export type TaskBoardMoveAction =
+  | 'take'
+  | 'done'
+  | 'failed'
+  | 'ask'
+  | 'answer'
+  | 'later'
+  | 'wake'
+  | 'submit_review'
+  | 'request_changes'
+  | 'release'
+  | 'cancel'
+  | 'reopen';

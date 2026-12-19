@@ -14,7 +14,7 @@
 //  - `GET  /health`                    -> `{ok, status, version, model, ...runtime_info}` (`routes_system_admin.py:58-81`)
 
 import { supportsPreferences, validPreferences, validBackup } from './settings.ts';
-import type { ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
+import type { ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardMoveAction, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
 
 export interface RestClientOptions {
   /** Origin of the gateway, e.g. `http://127.0.0.1:33418`. */
@@ -1189,6 +1189,102 @@ export class RestClient {
     };
   }
 
+  async listTaskBoard(filter?: TaskBoardFilter): Promise<TaskBoardItem[]> {
+    const qs = new URLSearchParams();
+    if (filter?.ledgerStatus) qs.set('ledger_status', filter.ledgerStatus);
+    if (filter?.state?.trim()) qs.set('state', filter.state.trim());
+    if (filter?.goalId?.trim()) qs.set('goal_id', filter.goalId.trim());
+    if (filter?.taskKey?.trim()) qs.set('task_key', filter.taskKey.trim());
+    const suffix = qs.toString() ? '?' + qs.toString() : '';
+    const data = await this.call<Json>('GET', '/v1/autonomy/board' + suffix);
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to load task board.', 400);
+    }
+    return Array.isArray(data.items)
+      ? data.items.map(toTaskBoardItem).filter((it): it is TaskBoardItem => it !== null)
+      : [];
+  }
+
+  async getTaskByKey(taskKey: string): Promise<TaskBoardItem | null> {
+    const clean = taskKey.trim();
+    if (!clean) throw new GatewayHttpError('Task key is required.', 400);
+    try {
+      const data = await this.call<Json>('GET', '/v1/autonomy/board/items/by-key/' + encodeURIComponent(clean));
+      if (data.ok === false) {
+        if (num(data.status) === 404 || text(data.code) === 'board_not_found') return null;
+        throw new GatewayHttpError(text(data.error) || 'Failed to look up task key.', 400);
+      }
+      const item = toTaskBoardItem(data.item);
+      if (!item) throw new GatewayHttpError('Invalid task board item response.', 502);
+      return item;
+    } catch (err) {
+      if (err instanceof GatewayHttpError && err.status === 404) return null;
+      throw err;
+    }
+  }
+
+  async createTaskBoardItem(input: TaskBoardCreateInput): Promise<TaskBoardItem> {
+    const title = input.title.trim();
+    if (!title) throw new GatewayHttpError('Task title is required.', 400);
+    const body: Json = { title };
+    if (typeof input.brief === 'string' && input.brief.trim()) body.brief = input.brief.trim();
+    if (typeof input.forBot === 'string' && input.forBot.trim()) body.for_bot = input.forBot.trim();
+    if (typeof input.priority === 'number' && Number.isFinite(input.priority)) body.priority = Math.trunc(input.priority);
+    if (typeof input.taskKey === 'string' && input.taskKey.trim()) body.task_key = input.taskKey.trim();
+    if (typeof input.goalId === 'string' && input.goalId.trim()) body.goal_id = input.goalId.trim();
+    if (input.labels && Object.keys(input.labels).length) body.labels = input.labels;
+    if (Array.isArray(input.messageLinks) && input.messageLinks.length) {
+      body.message_links = input.messageLinks.map(serializeTaskMessageLink);
+    }
+    const data = await this.call<Json>('POST', '/v1/autonomy/board/items', body);
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to create task.', num(data.status) ?? 400);
+    }
+    const first = Array.isArray(data.items) ? data.items[0] : data.item;
+    const item = toTaskBoardItem(first);
+    if (!item) throw new GatewayHttpError('Invalid create task response.', 502);
+    return item;
+  }
+
+  async moveTaskBoardItem(
+    itemId: string,
+    action: TaskBoardMoveAction,
+    opts?: { text?: string; minutes?: number },
+  ): Promise<TaskBoardItem> {
+    const body: Json = { action };
+    if (typeof opts?.text === 'string' && opts.text.trim()) body.text = opts.text.trim();
+    if (typeof opts?.minutes === 'number' && Number.isFinite(opts.minutes)) body.minutes = opts.minutes;
+    const data = await this.call<Json>(
+      'POST',
+      '/v1/autonomy/board/items/' + encodeURIComponent(itemId) + '/move',
+      body,
+    );
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to update task.', num(data.status) ?? 409);
+    }
+    const item = toTaskBoardItem(data.item);
+    if (!item) throw new GatewayHttpError('Invalid move task response.', 502);
+    return item;
+  }
+
+  async linkTaskBoardMessage(itemId: string, link: TaskMessageLink): Promise<TaskBoardItem> {
+    const payload = serializeTaskMessageLink(link);
+    if (!payload.session_id && !payload.message_id && !payload.url) {
+      throw new GatewayHttpError('Message link requires sessionId, messageId, or url.', 400);
+    }
+    const data = await this.call<Json>(
+      'POST',
+      '/v1/autonomy/board/items/' + encodeURIComponent(itemId) + '/links',
+      payload,
+    );
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to link message.', num(data.status) ?? 400);
+    }
+    const item = toTaskBoardItem(data.item);
+    if (!item) throw new GatewayHttpError('Invalid link message response.', 502);
+    return item;
+  }
+
   async listModels(refresh=false): Promise<ModelInfo[]> {
     const data = await this.call<Json>('GET', refresh?'/v1/models?refresh=1':'/v1/models');
     const entries = Array.isArray(data.models) ? data.models : Array.isArray(data.data) ? data.data : [];
@@ -1563,5 +1659,98 @@ export function toMcpCatalogPreset(raw: unknown): McpCatalogPreset | null {
     instructions: text(raw.instructions),
     tags,
     supportsMultiAccount: raw.supports_multi_account === true,
+  };
+}
+
+
+function serializeTaskMessageLink(link: TaskMessageLink): Json {
+  const out: Json = {};
+  if (typeof link.sessionId === 'string' && link.sessionId.trim()) out.session_id = link.sessionId.trim();
+  if (typeof link.messageId === 'string' && link.messageId.trim()) out.message_id = link.messageId.trim();
+  if (typeof link.channel === 'string' && link.channel.trim()) out.channel = link.channel.trim();
+  if (typeof link.label === 'string' && link.label.trim()) out.label = link.label.trim();
+  if (typeof link.url === 'string' && link.url.trim()) out.url = link.url.trim();
+  return out;
+}
+
+const LEDGER_STATUS_SET = new Set<TaskLedgerStatus>(['queued', 'in_progress', 'for_review', 'done', 'canceled']);
+
+function normalizeLedgerStatus(raw: unknown, state: string): TaskLedgerStatus {
+  const s = text(raw).trim().toLowerCase() as TaskLedgerStatus;
+  if (LEDGER_STATUS_SET.has(s)) return s;
+  switch (state) {
+    case 'waiting':
+    case 'ready':
+      return 'queued';
+    case 'working':
+    case 'needs_person':
+      return 'in_progress';
+    case 'for_review':
+      return 'for_review';
+    case 'done':
+      return 'done';
+    default:
+      return 'canceled';
+  }
+}
+
+export function toTaskMessageLink(raw: unknown): TaskMessageLink | null {
+  if (!isRecord(raw)) return null;
+  const sessionId = text(raw.session_id).trim();
+  const messageId = text(raw.message_id).trim();
+  const channel = text(raw.channel).trim();
+  const label = text(raw.label).trim();
+  const url = text(raw.url).trim();
+  if (!sessionId && !messageId && !url) return null;
+  return {
+    ...(sessionId ? { sessionId } : {}),
+    ...(messageId ? { messageId } : {}),
+    ...(channel ? { channel } : {}),
+    ...(label ? { label } : {}),
+    ...(url ? { url } : {}),
+  };
+}
+
+export function toTaskBoardItem(raw: unknown): TaskBoardItem | null {
+  if (!isRecord(raw)) return null;
+  const itemId = text(raw.item_id).trim();
+  const title = text(raw.title).trim();
+  if (!itemId || !title) return null;
+  const state = text(raw.state).trim() || 'ready';
+  const ledgerStatus = normalizeLedgerStatus(raw.ledger_status, state);
+  const needs = Array.isArray(raw.needs) ? raw.needs.filter((x): x is string => typeof x === 'string') : [];
+  const labels: Record<string, string> = {};
+  if (isRecord(raw.labels)) {
+    for (const [k, v] of Object.entries(raw.labels)) {
+      if (typeof v === 'string') labels[k] = v;
+    }
+  }
+  const messageLinks = Array.isArray(raw.message_links)
+    ? raw.message_links.map(toTaskMessageLink).filter((m): m is TaskMessageLink => m !== null)
+    : [];
+  return {
+    itemId,
+    title,
+    brief: text(raw.brief),
+    state,
+    ledgerStatus,
+    humanStatus: text(raw.human_status) || ledgerStatus.replace('_', ' '),
+    needs,
+    forBot: text(raw.for_bot),
+    holder: text(raw.holder),
+    holderSince: num(raw.holder_since) ?? 0,
+    attempts: Math.max(0, Math.trunc(num(raw.attempts) ?? 0)),
+    question: text(raw.question),
+    laterAt: num(raw.later_at),
+    laterNote: text(raw.later_note),
+    result: text(raw.result),
+    priority: Math.trunc(num(raw.priority) ?? 2),
+    labels,
+    goalId: text(raw.goal_id),
+    taskKey: text(raw.task_key),
+    messageLinks,
+    createdBy: text(raw.created_by) || 'owner',
+    createdAt: num(raw.created_at) ?? 0,
+    updatedAt: num(raw.updated_at) ?? 0,
   };
 }
