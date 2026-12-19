@@ -146,8 +146,6 @@ def register_runs_ws_routes(
     hub: Any,
     global_bus: Any = None,
     evidence_store: Any = None,
-    browser_grant: Callable[[str, str], dict[str, Any]] | None = None,
-    browser_stop: Callable[[str], dict[str, Any]] | None = None,
     approval_guard: Callable[[Mapping[str, Any], str], str | None] | None = None,
     on_approval_resolved: Callable[[str, str, str], None] | None = None,
     on_approvals_polled: Callable[[], None] | None = None,
@@ -314,44 +312,6 @@ def register_runs_ws_routes(
         body = await optional_json_body(request)
         reason = str(body.get("reason") or "Stopped by owner")
         return web.json_response(coordinator.cancel_active(sid, reason=reason))
-
-    async def grant_supervised_browser(request: web.Request) -> web.Response:
-        if not owner_local_only(request):
-            return web.json_response({"ok": False, "error": "Browser grants are owner-local only."}, status=403)
-        sid = request.match_info["session_id"]
-        if store.get_session(sid) is None:
-            return web.json_response({"ok": False, "error": "session not found"}, status=404)
-        if browser_grant is None:
-            return web.json_response({"ok": False, "error": "browser consent unavailable"}, status=503)
-        body = await strict_json_object(request)
-        if isinstance(body, web.Response):
-            return body
-        url = body.get("url")
-        if not isinstance(url, str) or not url.strip():
-            return web.json_response({"ok": False, "error": "url is required and must be a string"}, status=400)
-        interactive = bool(body.get("interactive", False))
-        try:
-            result = await (asyncio.to_thread(browser_grant, sid, url.strip(), True) if interactive else asyncio.to_thread(browser_grant, sid, url.strip()))
-        except Exception:  # noqa: BLE001
-            return web.json_response({"ok": False, "error": "browser grant failed"}, status=400)
-        return web.json_response({"ok": True, "grant": result})
-
-    async def stop_supervised_browser(request: web.Request) -> web.Response:
-        if not owner_local_only(request):
-            return web.json_response({"ok": False, "error": "Browser stop is owner-local only."}, status=403)
-        sid = request.match_info["session_id"]
-        if store.get_session(sid) is None:
-            return web.json_response({"ok": False, "error": "session not found"}, status=404)
-        if browser_stop is None:
-            return web.json_response({"ok": False, "error": "browser consent unavailable"}, status=503)
-        body = await strict_json_object(request)
-        if isinstance(body, web.Response):
-            return body
-        try:
-            result = await asyncio.to_thread(browser_stop, sid)
-        except Exception:  # noqa: BLE001
-            return web.json_response({"ok": False, "error": "browser stop failed"}, status=400)
-        return web.json_response({"ok": True, "stopped": result})
 
     async def stream_events(request: web.Request) -> web.StreamResponse:
         audience = ApprovalAudience.from_request(request)
@@ -540,8 +500,6 @@ def register_runs_ws_routes(
     app.router.add_post("/v1/sessions/{session_id}/queue/{request_id}/steer", promote_queued_run)
     app.router.add_post("/v1/sessions/{session_id}/steer", steer_session)
     app.router.add_post("/v1/sessions/{session_id}/cancel", cancel_active_run)
-    app.router.add_post("/v1/sessions/{session_id}/browser/grant", grant_supervised_browser)
-    app.router.add_post("/v1/sessions/{session_id}/browser/stop", stop_supervised_browser)
     app.router.add_get("/v1/sessions/{session_id}/events", stream_events)
     app.router.add_get("/v1/sessions/{session_id}/stream", stream_events)
     app.router.add_get("/v1/events/global", stream_global_events)

@@ -104,7 +104,13 @@ from .runtime_config_helpers import _env_truthy, refresh_device_registry
 from .session_lifecycle import reset_session_context, session_compress, session_diff, session_fork, session_rewind
 from .system_soak_service import relieve_system_pressure, soak_report, soak_reset, system_monitor_info
 from .tool_apple_integration import apple_home_status, apple_home_setup, apple_reminders_tool
-from .tool_browser_remote import grant_supervised_browser, stop_supervised_browser
+from .tool_browser_remote import (
+    execute_supervised_browser_action,
+    grant_supervised_browser,
+    revoke_supervised_browser_grant,
+    stop_supervised_browser,
+    supervised_browser_status,
+)
 from .tool_dispatcher import import_external_agent_tool
 from .turn_model_router import (
     check_jev_upstream,
@@ -260,7 +266,10 @@ def build_runtime_app(
         },
         autodream_handler=lambda act, body: autodream_http(rt, act, body),
         static_ui_dir=rt.static_ui_dir if serve_ui else None,
+        browser_status=lambda sid=None: supervised_browser_status(rt, sid),
         browser_grant=lambda sid, url, interactive=False: grant_supervised_browser(rt, sid, url, interactive),
+        browser_action=lambda sid, act, direction="down", **kw: execute_supervised_browser_action(rt, sid, act, direction, **kw),
+        browser_revoke=lambda sid, pid: revoke_supervised_browser_grant(rt, sid, pid),
         browser_stop=lambda sid: stop_supervised_browser(rt, sid),
         session_resetter=lambda sid, reason="owner_requested": reset_session_context(rt, sid, reason=reason),
         health_auditor=lambda: self_health(rt, action="diagnose"),

@@ -355,6 +355,82 @@ class SupervisedBrowser:
             with self._lock:
                 self._in_flight -= 1
 
+    # -- status and single-grant revocation ----------------------------------
+
+    def session_status(self, session_id: str) -> dict[str, Any]:
+        """Return non-secret supervision state and live grants for one session."""
+        if not isinstance(session_id, str) or not session_id.strip() or len(session_id) > _MAX_SESSION_CHARS:
+            raise GrantDenied("invalid session id")
+        sid = session_id.strip()
+        with self._lock:
+            now = self._clock()
+            record = self._sessions.get(sid)
+            if record is None:
+                return {
+                    "session_id": sid,
+                    "stopped": False,
+                    "in_flight": self._in_flight,
+                    "total_grants_used": 0,
+                    "max_total_grants": self._max_total,
+                    "max_active_grants": self._max_active,
+                    "grant_ttl_s": self._grant_ttl_s,
+                    "active_grants": [],
+                }
+            record["grants"] = [g for g in record["grants"] if g.live(now)]
+            grants = [
+                {
+                    "url": g.url,
+                    "origin": g.origin,
+                    "page_id": g.page_id,
+                    "interactive": g.interactive,
+                    "expires_in_s": round(max(0.0, g.expires_at - now), 3),
+                }
+                for g in record["grants"]
+            ]
+            return {
+                "session_id": sid,
+                "stopped": bool(record["stopped"]),
+                "in_flight": self._in_flight,
+                "total_grants_used": int(record["total"]),
+                "max_total_grants": self._max_total,
+                "max_active_grants": self._max_active,
+                "grant_ttl_s": self._grant_ttl_s,
+                "active_grants": grants,
+            }
+
+    def revoke(self, session_id: str, page_id: str) -> dict[str, Any]:
+        """Revoke one active grant by page_id and close its dedicated tab without latching the session."""
+        if not isinstance(page_id, str) or not page_id.strip():
+            raise SupervisedBrowserError("page_id is required")
+        pid = page_id.strip()
+        with self._lock:
+            record = self._session(session_id)
+            now = self._clock()
+            record["grants"] = [g for g in record["grants"] if g.live(now)]
+            match = None
+            remaining: list[_Grant] = []
+            for g in record["grants"]:
+                if g.page_id == pid and match is None:
+                    match = g
+                else:
+                    remaining.append(g)
+            if match is None:
+                raise NoActiveGrant(f"no active browser grant for page_id {pid!r}")
+            match.revoked = True
+            record["grants"] = remaining
+        closed = False
+        try:
+            self._client.action({"action": "close", "page_id": match.page_id})
+            closed = True
+        except Exception:  # noqa: BLE001 - best effort; revocation is what matters
+            closed = False
+        return {
+            "session_id": session_id.strip(),
+            "page_id": match.page_id,
+            "origin": match.origin,
+            "closed": closed,
+        }
+
     # -- visible stop --------------------------------------------------------
 
     def stop(self, session_id: str) -> dict[str, Any]:
