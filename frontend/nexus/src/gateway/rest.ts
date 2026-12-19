@@ -14,7 +14,7 @@
 //  - `GET  /health`                    -> `{ok, status, version, model, ...runtime_info}` (`routes_system_admin.py:58-81`)
 
 import { supportsPreferences, validPreferences, validBackup, validUsageAnalyticsInput, validUsageInsights, validPluginActionInput, validPluginSettingsResult } from './settings.ts';
-import type { BrowserActionInput, BrowserActionName, BrowserActionResult, BrowserGrantInput, BrowserGrantRecord, BrowserRevokeResult, BrowserSessionStatus, BrowserSnapshotHeading, BrowserStatusResult, BrowserStopResult, BrowserWorkerStatus, PermissionTier, GateDecisionKind, ObjectiveRollupStatus, ObjectiveStepRecord, ObjectiveGateDecision, ObjectiveDryRunReport, ObjectivePlanRecord, ObjectivePlanInput, ObjectivePlanResult, ObjectiveRollupCounts, ObjectiveRollupJob, ObjectiveRollup, ObjectiveAdvanceResult, VaultAuditEvent, VaultEntriesResult, VaultEntryCreateInput, VaultEntryKind, VaultEntryPatchInput, VaultEntryRecord, VaultRequestCreateInput, VaultRequestFulfillInput, VaultRequestFulfillResult, VaultRequestRecord, VaultRequestsResult, VaultRequestStatus, VaultSummary, PeerLinkRecord, PeerLinkSummary, PeerLinkListResult, PeerLinkCreateInput, PeerLinkCreateResult, PeerLinkPatchInput, PeerLinkPingResult, PeerExchangeRecord, PeerMessageInput, PeerMessageResult, BotDmMessage, BotDmSendInput, BotDmSendResult, BotDmThreadResult, BotExchangeRecord, BotExchangeSendInput, BotExchangeSendResult, BotPairExchangesResult, BotPendingQuestion, BotProfileRecord, BotUpsertInput, OpenAIResponseRecord, OpenAIResponseCreateInput, GatewayRunRecord, GatewayRunSubmitInput, GatewayRunCancelResult, WebPushVapidKey, WebPushSubscription, WebPushSubscriptionCreateInput, WebPushSubscriptionPatchInput, WebPushDelivery, WebPushSendInput, WebPushSendResult, InboundWakeRecord, InboundWakeCreateInput, InboundWakeCreateResult, WebPushStatusSnapshot, CatalogPluginEntry, InstalledPlugin, InstalledPluginsResult, PluginHookTestResult, PluginSettingField, PluginSettingFieldType, MonitoringInsights, ApprovalHistoryResult, AutoReviewConfig, AutoReviewDecisionRecord, AutoReviewTestInput, AutoReviewTestResult, ExecutionModeOption, ExecutionModeState, ExecutionModeUpdateInput, ResolvedApprovalRecord, UnattendedApprovalPolicy, ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardAttachment, TaskBoardAttachmentCreateInput, TaskBoardComment, TaskBoardCommentCreateInput, TaskBoardCommentKind, TaskBoardEvent, TaskBoardMoveAction, TaskBoardNotification, TaskBoardNotificationsResult, TaskBoardReview, TaskBoardReviewChecklistItem, TaskBoardReviewDecisionInput, TaskBoardReviewDecisionResult, TaskBoardReviewRequestInput, TaskBoardReviewRequestResult, TaskBoardReviewsResult, TaskBoardReviewStatus, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineControlsPatch, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventSource, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
+import type { BrowserActionInput, DeliveryLedgerListResult, DeliveryLedgerQuery, DeliveryLedgerRecoverResult, DeliveryLedgerStats, DeliveryObligationRecord, GatewayReliabilityStatus, IdleRestartActiveMap, IdleRestartStatus, RestartCancelResult, RestartDrainInput, RestartDrainResult, RuntimeLockOwner, BrowserActionName, BrowserActionResult, BrowserGrantInput, BrowserGrantRecord, BrowserRevokeResult, BrowserSessionStatus, BrowserSnapshotHeading, BrowserStatusResult, BrowserStopResult, BrowserWorkerStatus, PermissionTier, GateDecisionKind, ObjectiveRollupStatus, ObjectiveStepRecord, ObjectiveGateDecision, ObjectiveDryRunReport, ObjectivePlanRecord, ObjectivePlanInput, ObjectivePlanResult, ObjectiveRollupCounts, ObjectiveRollupJob, ObjectiveRollup, ObjectiveAdvanceResult, VaultAuditEvent, VaultEntriesResult, VaultEntryCreateInput, VaultEntryKind, VaultEntryPatchInput, VaultEntryRecord, VaultRequestCreateInput, VaultRequestFulfillInput, VaultRequestFulfillResult, VaultRequestRecord, VaultRequestsResult, VaultRequestStatus, VaultSummary, PeerLinkRecord, PeerLinkSummary, PeerLinkListResult, PeerLinkCreateInput, PeerLinkCreateResult, PeerLinkPatchInput, PeerLinkPingResult, PeerExchangeRecord, PeerMessageInput, PeerMessageResult, BotDmMessage, BotDmSendInput, BotDmSendResult, BotDmThreadResult, BotExchangeRecord, BotExchangeSendInput, BotExchangeSendResult, BotPairExchangesResult, BotPendingQuestion, BotProfileRecord, BotUpsertInput, OpenAIResponseRecord, OpenAIResponseCreateInput, GatewayRunRecord, GatewayRunSubmitInput, GatewayRunCancelResult, WebPushVapidKey, WebPushSubscription, WebPushSubscriptionCreateInput, WebPushSubscriptionPatchInput, WebPushDelivery, WebPushSendInput, WebPushSendResult, InboundWakeRecord, InboundWakeCreateInput, InboundWakeCreateResult, WebPushStatusSnapshot, CatalogPluginEntry, InstalledPlugin, InstalledPluginsResult, PluginHookTestResult, PluginSettingField, PluginSettingFieldType, MonitoringInsights, ApprovalHistoryResult, AutoReviewConfig, AutoReviewDecisionRecord, AutoReviewTestInput, AutoReviewTestResult, ExecutionModeOption, ExecutionModeState, ExecutionModeUpdateInput, ResolvedApprovalRecord, UnattendedApprovalPolicy, ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardAttachment, TaskBoardAttachmentCreateInput, TaskBoardComment, TaskBoardCommentCreateInput, TaskBoardCommentKind, TaskBoardEvent, TaskBoardMoveAction, TaskBoardNotification, TaskBoardNotificationsResult, TaskBoardReview, TaskBoardReviewChecklistItem, TaskBoardReviewDecisionInput, TaskBoardReviewDecisionResult, TaskBoardReviewRequestInput, TaskBoardReviewRequestResult, TaskBoardReviewsResult, TaskBoardReviewStatus, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineControlsPatch, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventSource, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
 
 export interface RestClientOptions {
   /** Origin of the gateway, e.g. `http://127.0.0.1:33418`. */
@@ -2765,6 +2765,91 @@ export class RestClient {
     if (!stopped) throw new Error('Malformed browser stop response.');
     return stopped;
   }
+
+  /** P1-2/M4: inspect idle-restart drain status, delivery ledger stats, and runtime lock owner. */
+  async getReliabilityStatus(): Promise<GatewayReliabilityStatus> {
+    const data = await this.call<Json>('GET', '/v1/system/reliability');
+    return {
+      idle_restart: toIdleRestartStatus(data.idle_restart),
+      delivery_ledger: toDeliveryLedgerStats(data.delivery_ledger),
+      runtime_lock: toRuntimeLockOwner(data.runtime_lock),
+    };
+  }
+
+  /** P1-2/M4: initiate a graceful idle-restart drain (handles 200 drained and 409 timed_out). */
+  async requestRestartDrain(input?: RestartDrainInput): Promise<RestartDrainResult> {
+    const payload: Json = {};
+    if (typeof input?.reason === 'string' && input.reason.trim()) {
+      payload.reason = input.reason.trim();
+    }
+    if (typeof input?.drain_timeout_seconds === 'number' && Number.isFinite(input.drain_timeout_seconds)) {
+      payload.drain_timeout_seconds = input.drain_timeout_seconds;
+    }
+    const response = await this.fetchImpl(this.base + '/v1/system/restart/drain', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    let parsed: unknown = null;
+    try {
+      parsed = await response.json();
+    } catch {
+      parsed = null;
+    }
+    const data = isRecord(parsed) ? parsed : {};
+    if (response.ok || (response.status === 409 && typeof data.drained === 'boolean')) {
+      return {
+        ok: data.ok === true,
+        drained: data.drained === true,
+        timed_out: data.timed_out === true,
+        reason: text(data.reason, payload.reason ? String(payload.reason) : 'owner_http_drain'),
+        elapsed_seconds: num(data.elapsed_seconds) ?? 0,
+        remaining: toIdleRestartActiveMap(data.remaining),
+        status: toIdleRestartStatus(data.status),
+      };
+    }
+    const fallbackErr = 'Gateway HTTP ' + String(response.status);
+    throw new GatewayHttpError(text(data.error, fallbackErr) || fallbackErr, response.status);
+  }
+
+  /** P1-2/M4: cancel an active or timed-out idle-restart drain. */
+  async cancelRestartDrain(): Promise<RestartCancelResult> {
+    const data = await this.call<Json>('POST', '/v1/system/restart/cancel', {});
+    return {
+      cancelled: data.cancelled === true,
+      status: toIdleRestartStatus(data.status),
+    };
+  }
+
+  /** P1-2/M4: list delivery ledger obligations and summary stats. */
+  async listDeliveryLedger(query?: DeliveryLedgerQuery): Promise<DeliveryLedgerListResult> {
+    const params = new URLSearchParams();
+    if (query?.status) params.set('status', query.status);
+    if (typeof query?.channel === 'string' && query.channel.trim()) params.set('channel', query.channel.trim());
+    if (typeof query?.limit === 'number' && Number.isFinite(query.limit) && query.limit > 0) {
+      params.set('limit', String(Math.floor(query.limit)));
+    }
+    const qs = params.toString();
+    const data = await this.call<Json>('GET', '/v1/system/delivery-ledger' + (qs ? '?' + qs : ''));
+    const obligations = (Array.isArray(data.obligations) ? data.obligations : [])
+      .map(toDeliveryObligationRecord)
+      .filter((item): item is DeliveryObligationRecord => item !== null);
+    return {
+      stats: toDeliveryLedgerStats(data.stats),
+      obligations,
+    };
+  }
+
+  /** P1-2/M4: recover crashed in-flight delivery obligations back to pending. */
+  async recoverDeliveryLedger(owner?: string): Promise<DeliveryLedgerRecoverResult> {
+    const payload: Json = {};
+    if (typeof owner === 'string' && owner.trim()) payload.owner = owner.trim();
+    const data = await this.call<Json>('POST', '/v1/system/delivery-ledger/recover', payload);
+    return {
+      recovered: num(data.recovered) ?? 0,
+      stats: toDeliveryLedgerStats(data.stats),
+    };
+  }
 }
 
 export function toEstopStatus(value: unknown): EstopStatus {
@@ -4125,5 +4210,90 @@ export function toBrowserStopResult(raw: unknown): BrowserStopResult | null {
     session_id: sid,
     stopped: raw.stopped !== false,
     closed_pages: toStringList(raw.closed_pages),
+  };
+}
+
+export function toIdleRestartActiveMap(raw: unknown): IdleRestartActiveMap {
+  if (!isRecord(raw)) return {};
+  const out: IdleRestartActiveMap = {};
+  for (const [k, v] of Object.entries(raw)) {
+    out[k] = toStringList(v);
+  }
+  return out;
+}
+
+export function toIdleRestartStatus(raw: unknown): IdleRestartStatus {
+  const r = isRecord(raw) ? raw : {};
+  const active = toIdleRestartActiveMap(r.active);
+  const activeCounts: Record<string, number> = {};
+  if (isRecord(r.active_counts)) {
+    for (const [k, v] of Object.entries(r.active_counts)) {
+      activeCounts[k] = num(v) ?? 0;
+    }
+  } else {
+    for (const [k, ids] of Object.entries(active)) {
+      activeCounts[k] = ids.length;
+    }
+  }
+  const computedTotal = Object.values(activeCounts).reduce((acc, n) => acc + n, 0);
+  const state = text(r.state, 'running') || 'running';
+  return {
+    state,
+    accepting_work: typeof r.accepting_work === 'boolean' ? r.accepting_work : state === 'running',
+    reason: typeof r.reason === 'string' && r.reason.trim() ? r.reason.trim() : null,
+    active,
+    active_counts: activeCounts,
+    active_total: num(r.active_total) ?? computedTotal,
+  };
+}
+
+export function toRuntimeLockOwner(raw: unknown): RuntimeLockOwner | null {
+  if (!isRecord(raw)) return null;
+  const pid = num(raw.pid);
+  if (pid === null) return null;
+  return {
+    pid,
+    hostname: text(raw.hostname),
+    instance_id: text(raw.instance_id),
+    state_dir: text(raw.state_dir),
+    started_at: num(raw.started_at) ?? 0,
+  };
+}
+
+export function toDeliveryLedgerStats(raw: unknown): DeliveryLedgerStats {
+  const r = isRecord(raw) ? raw : {};
+  const pending = num(r.pending) ?? 0;
+  const in_flight = num(r.in_flight) ?? 0;
+  const delivered = num(r.delivered) ?? 0;
+  const dead_letter = num(r.dead_letter) ?? 0;
+  return {
+    pending,
+    in_flight,
+    delivered,
+    dead_letter,
+    total: num(r.total) ?? (pending + in_flight + delivered + dead_letter),
+  };
+}
+
+export function toDeliveryObligationRecord(raw: unknown): DeliveryObligationRecord | null {
+  if (!isRecord(raw)) return null;
+  const obligationId = text(raw.obligation_id).trim();
+  if (!obligationId) return null;
+  return {
+    obligation_id: obligationId,
+    channel: text(raw.channel),
+    target: text(raw.target),
+    direction: text(raw.direction),
+    dedupe_key: text(raw.dedupe_key),
+    payload: isRecord(raw.payload) ? raw.payload : {},
+    status: text(raw.status, 'pending') || 'pending',
+    attempt_count: num(raw.attempt_count) ?? 0,
+    max_attempts: num(raw.max_attempts) ?? 0,
+    retry_not_before: num(raw.retry_not_before) ?? 0,
+    last_error: typeof raw.last_error === 'string' && raw.last_error.trim() ? raw.last_error : null,
+    claimed_by: typeof raw.claimed_by === 'string' && raw.claimed_by.trim() ? raw.claimed_by : null,
+    created_at: num(raw.created_at) ?? 0,
+    updated_at: num(raw.updated_at) ?? 0,
+    delivered_at: raw.delivered_at === null || raw.delivered_at === undefined ? null : num(raw.delivered_at),
   };
 }

@@ -515,6 +515,16 @@ export interface Gateway {
   revokeSupervisedBrowserGrant?(sessionId: string, pageId: string): Promise<BrowserRevokeResult>;
   /** G10/H28: visibly stop a session's supervised browser, latching it off and closing its tabs (POST /v1/sessions/{session_id}/browser/stop). */
   stopSupervisedBrowser?(sessionId: string): Promise<BrowserStopResult>;
+  /** P1-2/M4: inspect idle-restart drain status, delivery ledger stats, and runtime lock owner (GET /v1/system/reliability). */
+  getReliabilityStatus?(): Promise<GatewayReliabilityStatus>;
+  /** P1-2/M4: initiate a graceful idle-restart drain (POST /v1/system/restart/drain). */
+  requestRestartDrain?(input?: RestartDrainInput): Promise<RestartDrainResult>;
+  /** P1-2/M4: cancel an active or timed-out idle-restart drain (POST /v1/system/restart/cancel). */
+  cancelRestartDrain?(): Promise<RestartCancelResult>;
+  /** P1-2/M4: list delivery ledger obligations and summary stats (GET /v1/system/delivery-ledger). */
+  listDeliveryLedger?(query?: DeliveryLedgerQuery): Promise<DeliveryLedgerListResult>;
+  /** P1-2/M4: recover crashed in-flight delivery obligations back to pending (POST /v1/system/delivery-ledger/recover). */
+  recoverDeliveryLedger?(owner?: string): Promise<DeliveryLedgerRecoverResult>;
   /** Current execution mode and local JEV Auto-review policy (`GET /v1/execution-mode`). */
   getExecutionMode?(): Promise<ExecutionModeState>;
   /** Update execution mode and/or local JEV Auto-review policy (`PUT /v1/execution-mode`). */
@@ -2116,4 +2126,97 @@ export interface BrowserStopResult {
   session_id: string;
   stopped: boolean;
   closed_pages: string[];
+}
+
+// ── P1-2 / M4: Gateway reliability (idle restart, runtime lock, delivery ledger) ──
+
+export type IdleRestartState = 'running' | 'draining' | 'drained' | 'timed_out' | string;
+
+export type IdleRestartActiveMap = Record<string, string[]>;
+
+export interface IdleRestartStatus {
+  state: IdleRestartState;
+  accepting_work: boolean;
+  reason: string | null;
+  active: IdleRestartActiveMap;
+  active_counts: Record<string, number>;
+  active_total: number;
+}
+
+export interface RuntimeLockOwner {
+  pid: number;
+  hostname: string;
+  instance_id: string;
+  state_dir: string;
+  started_at: number;
+}
+
+export type DeliveryObligationStatus = 'pending' | 'in_flight' | 'delivered' | 'dead_letter';
+
+export interface DeliveryLedgerStats {
+  pending: number;
+  in_flight: number;
+  delivered: number;
+  dead_letter: number;
+  total: number;
+}
+
+export interface DeliveryObligationRecord {
+  obligation_id: string;
+  channel: string;
+  target: string;
+  direction: string;
+  dedupe_key: string;
+  payload: Record<string, unknown>;
+  status: DeliveryObligationStatus | string;
+  attempt_count: number;
+  max_attempts: number;
+  retry_not_before: number;
+  last_error: string | null;
+  claimed_by: string | null;
+  created_at: number;
+  updated_at: number;
+  delivered_at: number | null;
+}
+
+export interface GatewayReliabilityStatus {
+  idle_restart: IdleRestartStatus;
+  delivery_ledger: DeliveryLedgerStats;
+  runtime_lock: RuntimeLockOwner | null;
+}
+
+export interface RestartDrainInput {
+  reason?: string;
+  drain_timeout_seconds?: number;
+}
+
+export interface RestartDrainResult {
+  ok: boolean;
+  drained: boolean;
+  timed_out: boolean;
+  reason: string;
+  elapsed_seconds: number;
+  remaining: IdleRestartActiveMap;
+  status: IdleRestartStatus;
+}
+
+export interface RestartCancelResult {
+  cancelled: boolean;
+  status: IdleRestartStatus;
+}
+
+export interface DeliveryLedgerQuery {
+  status?: DeliveryObligationStatus;
+  channel?: string;
+  limit?: number;
+}
+
+export interface DeliveryLedgerListResult {
+  stats: DeliveryLedgerStats;
+  obligations: DeliveryObligationRecord[];
+}
+
+export interface DeliveryLedgerRecoverResult {
+  recovered: number;
+  stats: DeliveryLedgerStats;
 }

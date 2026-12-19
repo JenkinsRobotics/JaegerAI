@@ -16,6 +16,7 @@ const groups: [string, Row[]][] = [
     ['backup', 'Backup', 'Back up or transfer your Jaeger setup and agents.', 'link'],
     ['keys', 'API keys', 'Manage provider credentials and environment variables.', 'link'],
     ['plugins', 'Plugins', 'Configure desktop and agent plugins.', 'link'],
+    ['reliability', 'Gateway reliability', 'Inspect runtime lock owner, drain or cancel graceful idle restarts, and view or recover delivery ledger obligations.', 'link'],
   ]],
   ['Agent runtime', [
     ['agent.max_turns', 'Maximum turns', 'Limit the number of turns in a run.', 'number'],

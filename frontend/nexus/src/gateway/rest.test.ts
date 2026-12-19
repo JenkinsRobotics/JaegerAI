@@ -3570,3 +3570,182 @@ test('G10/H28 supervised local-Chromium browser status, grant, action, revoke, a
     await fake.close();
   }
 });
+
+test('P1-2/M4 gateway reliability status, drain/cancel, and delivery ledger routes', async () => {
+  let drainCount = 0;
+  let lastLedgerUrl = '';
+  let lastRecoverBody: Record<string, unknown> | null = null;
+  const fake = await startFakeHttp((req, res, body) => {
+    if (req.method === 'GET' && req.url === '/v1/system/reliability') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        ok: true,
+        idle_restart: {
+          state: 'running',
+          accepting_work: true,
+          reason: null,
+          active: { turns: ['t_1'], subagents: [], notices: [] },
+          active_counts: { turns: 1, subagents: 0, notices: 0 },
+          active_total: 1,
+        },
+        delivery_ledger: { pending: 2, in_flight: 1, delivered: 5, dead_letter: 0, total: 8 },
+        runtime_lock: {
+          pid: 4242,
+          hostname: 'mac-studio.local',
+          instance_id: 'gw_abc123',
+          state_dir: '/tmp/jaeger-state',
+          started_at: 1766170000,
+        },
+      }));
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/v1/system/restart/drain') {
+      drainCount += 1;
+      const parsed = body;
+      if (drainCount === 1) {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({
+          ok: true,
+          drained: true,
+          timed_out: false,
+          reason: parsed.reason ?? 'owner_http_drain',
+          elapsed_seconds: 0.12,
+          remaining: { turns: [], subagents: [], notices: [] },
+          status: {
+            state: 'drained',
+            accepting_work: false,
+            reason: parsed.reason ?? 'owner_http_drain',
+            active: { turns: [], subagents: [], notices: [] },
+            active_counts: { turns: 0, subagents: 0, notices: 0 },
+            active_total: 0,
+          },
+        }));
+        return;
+      }
+      if (drainCount === 2) {
+        res.writeHead(409, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({
+          ok: false,
+          drained: false,
+          timed_out: true,
+          reason: parsed.reason ?? 'owner_http_drain',
+          elapsed_seconds: 1.5,
+          remaining: { turns: ['t_stuck'], subagents: [], notices: [] },
+          status: {
+            state: 'timed_out',
+            accepting_work: false,
+            reason: parsed.reason ?? 'owner_http_drain',
+            active: { turns: ['t_stuck'], subagents: [], notices: [] },
+            active_counts: { turns: 1, subagents: 0, notices: 0 },
+            active_total: 1,
+          },
+        }));
+        return;
+      }
+      res.writeHead(409, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        ok: false,
+        error: 'Restart drain is already in progress.',
+      }));
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/v1/system/restart/cancel') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        ok: true,
+        cancelled: true,
+        status: {
+          state: 'running',
+          accepting_work: true,
+          reason: null,
+          active: { turns: [], subagents: [], notices: [] },
+          active_counts: { turns: 0, subagents: 0, notices: 0 },
+          active_total: 0,
+        },
+      }));
+      return;
+    }
+    if (req.method === 'GET' && (req.url ?? '').startsWith('/v1/system/delivery-ledger')) {
+      lastLedgerUrl = req.url ?? '';
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        ok: true,
+        stats: { pending: 1, in_flight: 1, delivered: 3, dead_letter: 0, total: 5 },
+        obligations: [
+          {
+            obligation_id: 'obl_01',
+            channel: 'slack',
+            target: 'C123',
+            direction: 'outbound',
+            dedupe_key: 'dk_1',
+            payload: { text: 'hello' },
+            status: 'in_flight',
+            attempt_count: 1,
+            max_attempts: 5,
+            retry_not_before: 0,
+            last_error: null,
+            claimed_by: 'worker_1',
+            created_at: 1766170001,
+            updated_at: 1766170002,
+            delivered_at: null,
+          },
+        ],
+      }));
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/v1/system/delivery-ledger/recover') {
+      lastRecoverBody = body;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        ok: true,
+        recovered: 1,
+        stats: { pending: 2, in_flight: 0, delivered: 3, dead_letter: 0, total: 5 },
+      }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  try {
+    const gw = createGateway({ url: fake.origin });
+
+    const rel = await gw.getReliabilityStatus!();
+    assert.equal(rel.idle_restart.state, 'running');
+    assert.equal(rel.idle_restart.active_total, 1);
+    assert.deepEqual(rel.idle_restart.active.turns, ['t_1']);
+    assert.equal(rel.runtime_lock?.pid, 4242);
+    assert.equal(rel.delivery_ledger.total, 8);
+
+    const drained = await gw.requestRestartDrain!({ reason: 'upgrade', drain_timeout_seconds: 10 });
+    assert.equal(drained.drained, true);
+    assert.equal(drained.timed_out, false);
+    assert.equal(drained.status.state, 'drained');
+
+    const timedOut = await gw.requestRestartDrain!({ reason: 'upgrade', drain_timeout_seconds: 1 });
+    assert.equal(timedOut.drained, false);
+    assert.equal(timedOut.timed_out, true);
+    assert.deepEqual(timedOut.remaining.turns, ['t_stuck']);
+    assert.equal(timedOut.status.state, 'timed_out');
+
+    await assert.rejects(() => gw.requestRestartDrain!(), /already in progress/i);
+
+    const cancelled = await gw.cancelRestartDrain!();
+    assert.equal(cancelled.cancelled, true);
+    assert.equal(cancelled.status.accepting_work, true);
+
+    const ledger = await gw.listDeliveryLedger!({ status: 'in_flight', channel: 'slack', limit: 25 });
+    assert.equal(lastLedgerUrl, '/v1/system/delivery-ledger?status=in_flight&channel=slack&limit=25');
+    assert.equal(ledger.stats.in_flight, 1);
+    assert.equal(ledger.obligations.length, 1);
+    assert.equal(ledger.obligations[0].obligation_id, 'obl_01');
+    assert.equal(ledger.obligations[0].claimed_by, 'worker_1');
+
+    const recovered = await gw.recoverDeliveryLedger!('worker_1');
+    assert.deepEqual(lastRecoverBody, { owner: 'worker_1' });
+    assert.equal(recovered.recovered, 1);
+    assert.equal(recovered.stats.in_flight, 0);
+  } finally {
+    await fake.close();
+  }
+});

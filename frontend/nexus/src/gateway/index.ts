@@ -448,6 +448,11 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     executeSupervisedBrowserAction: (sessionId, input) => rest.executeSupervisedBrowserAction(sessionId, input),
     revokeSupervisedBrowserGrant: (sessionId, pageId) => rest.revokeSupervisedBrowserGrant(sessionId, pageId),
     stopSupervisedBrowser: (sessionId) => rest.stopSupervisedBrowser(sessionId),
+    getReliabilityStatus: () => rest.getReliabilityStatus(),
+    requestRestartDrain: (input) => rest.requestRestartDrain(input),
+    cancelRestartDrain: () => rest.cancelRestartDrain(),
+    listDeliveryLedger: (query) => rest.listDeliveryLedger(query),
+    recoverDeliveryLedger: (owner) => rest.recoverDeliveryLedger(owner),
 
     onEvent(handler: (event: GatewayEvent) => void): () => void {
       handlers.add(handler);
