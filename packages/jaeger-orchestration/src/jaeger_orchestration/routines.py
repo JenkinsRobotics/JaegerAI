@@ -360,6 +360,23 @@ class RoutineStore:
             row = conn.execute("SELECT * FROM bot_routines WHERE routine_id = ?", (routine_id,)).fetchone()
         return self._row_to_routine(row)
 
+    def rotate_webhook_token(self, routine_id: str, *, bot_id: str = "") -> BotRoutine:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT * FROM bot_routines WHERE routine_id = ?", (routine_id,)).fetchone()
+            if row is None:
+                raise RoutineError("not_found", f"Routine not found: {routine_id}", status=404)
+            if bot_id and str(row["bot_id"]) != bot_id.strip().lower():
+                raise RoutineError("forbidden", "Ask the owning bot via message_bot to manage its routine.", status=403)
+            if str(row["trigger_type"]) != "webhook":
+                raise RoutineError("not_webhook", f"Routine {routine_id} is not webhook-triggered.", status=400)
+            new_token = secrets.token_urlsafe(24)
+            conn.execute(
+                "UPDATE bot_routines SET webhook_token = ?, updated_at = ? WHERE routine_id = ?",
+                (new_token, time.time(), routine_id),
+            )
+            row = conn.execute("SELECT * FROM bot_routines WHERE routine_id = ?", (routine_id,)).fetchone()
+        return self._row_to_routine(row)
+
     def delete_routine(self, routine_id: str, *, bot_id: str = "") -> bool:
         with self._lock, self._connect() as conn:
             row = conn.execute("SELECT bot_id FROM bot_routines WHERE routine_id = ?", (routine_id,)).fetchone()

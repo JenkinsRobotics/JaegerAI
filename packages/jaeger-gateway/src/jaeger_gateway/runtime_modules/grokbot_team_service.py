@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from contextvars import ContextVar
+import hashlib
 import hmac
+import json
 import logging
 import threading
 import time
@@ -304,17 +306,170 @@ def run_routine_now(rt: Any, routine_id: str, *, payload: Mapping[str, Any] | No
     return dispatch_routine_run(rt, routine, trigger_payload=payload)
 
 
-def trigger_routine_webhook(rt: Any, routine_id: str, token: str, payload: Mapping[str, Any] | None = None) -> dict[str, Any]:
+def _verify_webhook_signature(secret: str, raw_body: bytes, signature: str) -> bool:
+    sig = str(signature or "").strip()
+    if not secret or not sig:
+        return False
+    if sig.lower().startswith("sha256="):
+        provided = sig[7:].strip().lower()
+    else:
+        return False
+    expected = hmac.new(secret.encode("utf-8"), raw_body or b"", hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, provided)
+
+
+def trigger_routine_webhook(
+    rt: Any,
+    routine_id: str,
+    token: str,
+    payload: Mapping[str, Any] | None = None,
+    *,
+    raw_body: bytes = b"",
+    signature: str = "",
+) -> dict[str, Any]:
     routine = rt.routines.get(routine_id)
     if routine is None:
         raise RoutineError("not_found", f"Routine not found: {routine_id}", status=404)
     if routine.trigger_type != "webhook" or not routine.webhook_token:
         raise RoutineError("not_webhook", f"Routine {routine_id} is not webhook-triggered.", status=400)
-    if not token or not hmac.compare_digest(routine.webhook_token, str(token)):
-        raise RoutineError("unauthorized", "Invalid routine webhook token.", status=401)
+    token_ok = bool(token) and hmac.compare_digest(routine.webhook_token, str(token))
+    sig_ok = bool(signature) and _verify_webhook_signature(routine.webhook_token, raw_body, signature)
+    if not (token_ok or sig_ok):
+        raise RoutineError("unauthorized", "Invalid routine webhook token or signature.", status=401)
     if not routine.enabled:
         raise RoutineError("disabled", f"Routine {routine_id} is paused.", status=409)
     return dispatch_routine_run(rt, routine, trigger_payload=payload)
+
+
+def rotate_routine_webhook_token(rt: Any, routine_id: str) -> dict[str, Any]:
+    """Rotate a webhook routine's secret token and return the updated routine with the new secret."""
+    routine = rt.routines.rotate_webhook_token(routine_id)
+    return {"ok": True, "routine": routine.to_dict(include_secret=True)}
+
+
+def _resolve_payload_path(payload: Mapping[str, Any], path: str) -> tuple[bool, Any]:
+    cur: Any = payload
+    for seg in path.split("."):
+        if not isinstance(cur, Mapping) or seg not in cur:
+            return False, None
+        cur = cur[seg]
+    return True, cur
+
+
+def _matches_event_filter(event_filter: str, *, event_type: str, payload: Mapping[str, Any]) -> bool:
+    flt = str(event_filter or "").strip()
+    if not flt:
+        return True
+    if "=" in flt:
+        clauses = [c.strip() for c in flt.split(",") if c.strip()]
+        if not clauses:
+            return True
+        for clause in clauses:
+            if "=" not in clause:
+                return False
+            key, expected = clause.split("=", 1)
+            key = key.strip()
+            expected_low = expected.strip().lower()
+            if not key:
+                return False
+            if key.lower() in ("type", "event", "event_type"):
+                if str(event_type or "").strip().lower() != expected_low:
+                    return False
+                continue
+            found, val = _resolve_payload_path(payload, key)
+            if not found:
+                return False
+            if isinstance(val, (list, tuple, set)):
+                if not any(str(item).strip().lower() == expected_low for item in val):
+                    return False
+            elif str(val).strip().lower() != expected_low:
+                return False
+        return True
+    needle = flt.lower()
+    if needle in str(event_type or "").lower():
+        return True
+    try:
+        haystack = json.dumps(payload, sort_keys=True, default=str)[:8000].lower()
+    except Exception:  # noqa: BLE001
+        haystack = str(payload)[:8000].lower()
+    return needle in haystack
+
+
+def activate_event_routines(
+    rt: Any,
+    event_source: str,
+    *,
+    event_type: str = "",
+    payload: Mapping[str, Any] | None = None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Match and dispatch enabled event-triggered routines for an inbound event."""
+    src = str(event_source or "").strip().lower()
+    if not src:
+        raise RoutineError("invalid_event_source", "event_source is required.", status=400)
+    etype = str(event_type or "").strip()
+    event_payload = dict(payload) if isinstance(payload, Mapping) else {}
+    routines = rt.routines.list_routines(enabled_only=True)
+    matched: list[dict[str, Any]] = []
+    triggered: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
+    trigger_envelope = {
+        "event_source": src,
+        "event_type": etype,
+        "payload": event_payload,
+        "received_at": time.time(),
+    }
+    for routine in routines:
+        if routine.trigger_type != "event":
+            continue
+        r_src = str(routine.event_source or "").strip().lower()
+        if r_src not in ("", "*", src):
+            continue
+        if not _matches_event_filter(routine.event_filter, event_type=etype, payload=event_payload):
+            continue
+        entry = {
+            "routine_id": routine.routine_id,
+            "bot_id": routine.bot_id,
+            "name": routine.name,
+            "event_source": routine.event_source,
+            "event_filter": routine.event_filter,
+        }
+        matched.append(entry)
+        if dry_run:
+            continue
+        try:
+            res = dispatch_routine_run(rt, routine, trigger_payload=trigger_envelope)
+            if res.get("ok"):
+                triggered.append({**entry, "run": res})
+            else:
+                errors.append({**entry, "error": str(res.get("error") or "dispatch_failed")})
+        except Exception as exc:  # noqa: BLE001
+            errors.append({**entry, "error": str(exc)})
+    if not dry_run and triggered and getattr(rt, "global_bus", None) is not None:
+        try:
+            rt.global_bus.publish(
+                "routine.event_activated",
+                {
+                    "event_source": src,
+                    "event_type": etype,
+                    "matched_count": len(matched),
+                    "triggered_count": len(triggered),
+                    "routine_ids": [t["routine_id"] for t in triggered],
+                },
+            )
+        except Exception:  # noqa: BLE001
+            pass
+    return {
+        "ok": True,
+        "event_source": src,
+        "event_type": etype,
+        "dry_run": bool(dry_run),
+        "matched_count": len(matched),
+        "triggered_count": len(triggered),
+        "matched": matched,
+        "triggered": triggered,
+        "errors": errors,
+    }
 
 
 def _resolve_hop_chain(
@@ -590,9 +745,11 @@ def send_async_bot_message(
 
 __all__ = [
     "MAX_BOT_EXCHANGE_HOPS",
+    "activate_event_routines",
     "dispatch_follow_up",
     "dispatch_routine_run",
     "get_active_bot_hop_chain",
+    "rotate_routine_webhook_token",
     "routines_and_follow_ups_tick",
     "run_routine_now",
     "send_async_bot_message",

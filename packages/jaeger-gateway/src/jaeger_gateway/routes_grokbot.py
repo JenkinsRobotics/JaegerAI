@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Mapping
 from functools import wraps
+import inspect
+import json
 from typing import Any
 
 from aiohttp import web
@@ -41,6 +43,8 @@ def register_grokbot_routes(
     live_pages = ctx.get("live_pages")
     provider_rests = ctx.get("provider_rests")
     webhook_trigger = ctx.get("trigger_routine_webhook")
+    webhook_rotator = ctx.get("rotate_routine_webhook_token")
+    event_activator = ctx.get("activate_event_routines")
     routine_runner = ctx.get("run_routine_now")
     bot_messenger = ctx.get("send_async_bot_message")
 
@@ -175,10 +179,81 @@ def register_grokbot_routes(
                 status=409,
             )
         rid = request.match_info["routine_id"]
-        token = (request.headers.get("X-Routine-Token") or request.query.get("token") or "").strip()
-        payload = await optional_json_body(request)
+        auth_hdr = (request.headers.get("Authorization") or "").strip()
+        bearer = auth_hdr[7:].strip() if auth_hdr.lower().startswith("bearer ") else ""
+        token = (request.headers.get("X-Routine-Token") or bearer or request.query.get("token") or "").strip()
+        signature = (
+            request.headers.get("X-Jaeger-Signature-256")
+            or request.headers.get("X-Hub-Signature-256")
+            or ""
+        ).strip()
+        raw_body = await request.read()
+        payload: dict[str, Any] = {}
+        if raw_body.strip():
+            try:
+                parsed = json.loads(raw_body.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                return web.json_response({"ok": False, "error": "Invalid JSON body"}, status=400)
+            if isinstance(parsed, Mapping):
+                payload = dict(parsed)
+            else:
+                return web.json_response({"ok": False, "error": "JSON body must be an object"}, status=400)
         try:
-            res = await asyncio.to_thread(webhook_trigger, rid, token, payload)
+            params = inspect.signature(webhook_trigger).parameters
+            accepts_sig = any(
+                p.kind == inspect.Parameter.VAR_KEYWORD or name in ("raw_body", "signature")
+                for name, p in params.items()
+            )
+            if accepts_sig:
+                res = await asyncio.to_thread(
+                    webhook_trigger, rid, token, payload, raw_body=raw_body, signature=signature
+                )
+            else:
+                res = await asyncio.to_thread(webhook_trigger, rid, token, payload)
+            return web.json_response(res)
+        except Exception as exc:  # noqa: BLE001
+            return _err_resp(exc)
+
+    @owner_required
+    async def rotate_webhook_token_route(request: web.Request) -> web.Response:
+        rid = request.match_info["routine_id"]
+        try:
+            if webhook_rotator is not None:
+                res = await asyncio.to_thread(webhook_rotator, rid)
+                return web.json_response(res)
+            if routines is None:
+                return web.json_response({"ok": False, "error": "Routines store unavailable"}, status=503)
+            r = routines.rotate_webhook_token(rid)
+            return web.json_response({"ok": True, "routine": r.to_dict(include_secret=True)})
+        except Exception as exc:  # noqa: BLE001
+            return _err_resp(exc)
+
+    @owner_required
+    async def activate_event_route(request: web.Request) -> web.Response:
+        if event_activator is None:
+            return web.json_response({"ok": False, "error": "Event activation unavailable"}, status=503)
+        if governor_estop_active(governor):
+            return web.json_response(
+                {"ok": False, "error": "estop_active", "detail": "Routine execution is paused while Emergency Stop is active."},
+                status=409,
+            )
+        body = await strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        event_source = str(body.get("event_source") or "").strip()
+        event_type = str(body.get("event_type") or "").strip()
+        raw_payload = body.get("payload")
+        if raw_payload is not None and not isinstance(raw_payload, Mapping):
+            return web.json_response({"ok": False, "error": "payload must be a JSON object"}, status=400)
+        dry_run = bool(body.get("dry_run", False))
+        try:
+            res = await asyncio.to_thread(
+                event_activator,
+                event_source,
+                event_type=event_type,
+                payload=dict(raw_payload) if isinstance(raw_payload, Mapping) else {},
+                dry_run=dry_run,
+            )
             return web.json_response(res)
         except Exception as exc:  # noqa: BLE001
             return _err_resp(exc)
@@ -376,7 +451,9 @@ def register_grokbot_routes(
     app.router.add_get("/v1/routines/{routine_id}/progress", progress_route)
     app.router.add_put("/v1/routines/{routine_id}/progress", progress_route)
     app.router.add_post("/v1/routines/{routine_id}/webhook", webhook_route)
+    app.router.add_post("/v1/routines/{routine_id}/webhook/rotate", rotate_webhook_token_route)
     app.router.add_post("/v1/routines/{routine_id}/run", run_routine_now_route)
+    app.router.add_post("/v1/events/activate", activate_event_route)
     app.router.add_get("/v1/follow-ups", list_follow_ups_route)
     app.router.add_post("/v1/follow-ups", create_follow_up_route)
     app.router.add_post("/v1/follow-ups/{follow_up_id}/cancel", cancel_follow_up_route)

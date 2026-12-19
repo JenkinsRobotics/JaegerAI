@@ -56,7 +56,13 @@ from .health_restart_service import gateway_restart, self_health
 from .instance_lock import GatewayInstanceLock, resolve_effective_state_dir
 from .startup_watchdog import arm_startup_watchdog
 from .grokbot_rooms_service import export_team_pack_markdown, import_team_pack_markdown, post_room_message
-from .grokbot_team_service import run_routine_now, send_async_bot_message, trigger_routine_webhook
+from .grokbot_team_service import (
+    activate_event_routines,
+    rotate_routine_webhook_token,
+    run_routine_now,
+    send_async_bot_message,
+    trigger_routine_webhook,
+)
 from .mcp_registry_service import (
     delete_mcp_server,
     mcp_oauth_refresh,
@@ -326,7 +332,9 @@ def build_runtime_app(
             "provider_rests": getattr(rt, "provider_rests", None),
             "rooms": getattr(rt, "rooms", None),
             "acp_bridge": getattr(rt, "acp_bridge", None),
-            "trigger_routine_webhook": lambda rid, tok, pl=None: trigger_routine_webhook(rt, rid, tok, pl),
+            "trigger_routine_webhook": lambda rid, tok, pl=None, **kw: trigger_routine_webhook(rt, rid, tok, pl, **kw),
+            "rotate_routine_webhook_token": lambda rid: rotate_routine_webhook_token(rt, rid),
+            "activate_event_routines": lambda src, **kw: activate_event_routines(rt, src, **kw),
             "run_routine_now": lambda rid, pl=None: run_routine_now(rt, rid, payload=pl),
             "send_async_bot_message": lambda **kw: send_async_bot_message(rt, **kw),
             "post_room_message": lambda rid, **kw: post_room_message(rt, rid, **kw),
