@@ -11,6 +11,7 @@ from typing import Any
 
 from aiohttp import web
 from jaeger_orchestration import RoutineError, collapse_consecutive_exchanges
+from jaeger_orchestration.routines import EVENT_SOURCE_CATALOG
 
 from .live_pages import LivePageStore
 from .routes_helpers import (
@@ -107,6 +108,12 @@ def register_grokbot_routes(
                 timeout_s=float(body.get("timeout_s") or 900.0),
                 enabled=body.get("enabled", False),
                 routine_id=str(body.get("routine_id") or ""),
+                paused_until=body.get("paused_until"),
+                expires_at=body.get("expires_at"),
+                max_runs=body.get("max_runs"),
+                active_hours=str(body.get("active_hours") or ""),
+                active_days=str(body.get("active_days") or ""),
+                cooldown_s=body.get("cooldown_s"),
             )
             emit_global(global_bus, "routine.updated", {"routine_id": r.routine_id, "bot_id": r.bot_id})
             return web.json_response(
@@ -117,6 +124,11 @@ def register_grokbot_routes(
             return _err_resp(exc)
 
     @owner_required
+    async def list_event_sources_route(request: web.Request) -> web.Response:
+        sources = [dict(item) for item in EVENT_SOURCE_CATALOG]
+        return web.json_response({"ok": True, "sources": sources, "count": len(sources)})
+
+    @owner_required
     async def patch_routine_route(request: web.Request) -> web.Response:
         if routines is None:
             return web.json_response({"ok": False, "error": "Routines store unavailable"}, status=503)
@@ -125,9 +137,85 @@ def register_grokbot_routes(
         if isinstance(body, web.Response):
             return body
         try:
-            if not isinstance(body.get("enabled"), bool):
-                return web.json_response({"ok": False, "error": "enabled boolean is required"}, status=400)
-            r = routines.set_enabled(rid, body["enabled"], bot_id=str(body.get("bot_id") or ""))
+            bot_id = str(body.get("bot_id") or "")
+            if body.get("resume") is True:
+                r = routines.resume_routine(
+                    rid,
+                    clear_expiry=bool(body.get("clear_expiry", False)),
+                    bot_id=bot_id,
+                )
+                emit_global(global_bus, "routine.updated", {"routine_id": r.routine_id, "enabled": r.enabled})
+                return web.json_response({"ok": True, "routine": r.to_dict()})
+            if "pause_for_s" in body:
+                r = routines.pause_routine(rid, duration_s=float(body["pause_for_s"]), bot_id=bot_id)
+                emit_global(global_bus, "routine.updated", {"routine_id": r.routine_id, "paused_until": r.paused_until})
+                return web.json_response({"ok": True, "routine": r.to_dict()})
+            control_keys = (
+                "enabled",
+                "paused_until",
+                "expires_at",
+                "max_runs",
+                "active_hours",
+                "active_days",
+                "cooldown_s",
+                "event_source",
+                "event_filter",
+            )
+            if not any(k in body for k in control_keys):
+                return web.json_response(
+                    {"ok": False, "error": "At least one routine control field is required"},
+                    status=400,
+                )
+            if "enabled" in body and not isinstance(body["enabled"], bool):
+                return web.json_response({"ok": False, "error": "enabled must be a boolean"}, status=400)
+            kwargs: dict[str, Any] = {"bot_id": bot_id}
+            if "enabled" in body:
+                kwargs["enabled"] = body["enabled"]
+            for key in control_keys[1:]:
+                if key in body:
+                    kwargs[key] = body[key]
+            r = routines.update_controls(rid, **kwargs)
+            emit_global(global_bus, "routine.updated", {"routine_id": r.routine_id, "enabled": r.enabled})
+            return web.json_response({"ok": True, "routine": r.to_dict()})
+        except Exception as exc:  # noqa: BLE001
+            return _err_resp(exc)
+
+    @owner_required
+    async def pause_routine_route(request: web.Request) -> web.Response:
+        if routines is None:
+            return web.json_response({"ok": False, "error": "Routines store unavailable"}, status=503)
+        rid = request.match_info["routine_id"]
+        body = await optional_json_body(request)
+        try:
+            dur = body.get("duration_s")
+            until = body.get("paused_until")
+            r = routines.pause_routine(
+                rid,
+                duration_s=float(dur) if dur is not None else None,
+                paused_until=float(until) if until is not None else None,
+                bot_id=str(body.get("bot_id") or ""),
+            )
+            emit_global(
+                global_bus,
+                "routine.updated",
+                {"routine_id": r.routine_id, "enabled": r.enabled, "paused_until": r.paused_until},
+            )
+            return web.json_response({"ok": True, "routine": r.to_dict()})
+        except Exception as exc:  # noqa: BLE001
+            return _err_resp(exc)
+
+    @owner_required
+    async def resume_routine_route(request: web.Request) -> web.Response:
+        if routines is None:
+            return web.json_response({"ok": False, "error": "Routines store unavailable"}, status=503)
+        rid = request.match_info["routine_id"]
+        body = await optional_json_body(request)
+        try:
+            r = routines.resume_routine(
+                rid,
+                clear_expiry=bool(body.get("clear_expiry", False)),
+                bot_id=str(body.get("bot_id") or ""),
+            )
             emit_global(global_bus, "routine.updated", {"routine_id": r.routine_id, "enabled": r.enabled})
             return web.json_response({"ok": True, "routine": r.to_dict()})
         except Exception as exc:  # noqa: BLE001
@@ -445,8 +533,11 @@ def register_grokbot_routes(
         return web.json_response({"ok": True, "rests": rests, "count": len(rests)})
 
     app.router.add_get("/v1/routines", list_routines_route)
+    app.router.add_get("/v1/routines/event-sources", list_event_sources_route)
     app.router.add_post("/v1/routines", save_routine_route)
     app.router.add_patch("/v1/routines/{routine_id}", patch_routine_route)
+    app.router.add_post("/v1/routines/{routine_id}/pause", pause_routine_route)
+    app.router.add_post("/v1/routines/{routine_id}/resume", resume_routine_route)
     app.router.add_delete("/v1/routines/{routine_id}", delete_routine_route)
     app.router.add_get("/v1/routines/{routine_id}/progress", progress_route)
     app.router.add_put("/v1/routines/{routine_id}/progress", progress_route)

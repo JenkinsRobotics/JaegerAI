@@ -22,6 +22,10 @@ from jaeger_orchestration import (
     RoutineError,
     is_silent_pass,
 )
+from jaeger_orchestration.routines import (
+    EVENT_SOURCE_CATALOG,
+    routine_lifecycle_status,
+)
 
 from ..coordinator import ACTIVE_RUN_CONTEXT
 from ..store import MAIN_CHAT_SESSION_ID
@@ -336,9 +340,26 @@ def trigger_routine_webhook(
     sig_ok = bool(signature) and _verify_webhook_signature(routine.webhook_token, raw_body, signature)
     if not (token_ok or sig_ok):
         raise RoutineError("unauthorized", "Invalid routine webhook token or signature.", status=401)
-    if not routine.enabled:
+    now = time.time()
+    status = routine_lifecycle_status(routine, now=now)
+    if status == "expired":
+        try:
+            rt.routines.set_enabled(routine.routine_id, False)
+        except Exception:  # noqa: BLE001
+            pass
+        raise RoutineError("expired", f"Routine {routine_id} has expired.", status=409)
+    if status == "disabled":
         raise RoutineError("disabled", f"Routine {routine_id} is paused.", status=409)
-    return dispatch_routine_run(rt, routine, trigger_payload=payload)
+    if status == "paused":
+        raise RoutineError("paused", f"Routine {routine_id} is temporarily paused.", status=409)
+    if status == "outside_window":
+        raise RoutineError("outside_window", f"Routine {routine_id} is outside its active timing window.", status=409)
+    if status == "cooldown":
+        raise RoutineError("cooldown", f"Routine {routine_id} is in cooldown.", status=429)
+    res = dispatch_routine_run(rt, routine, trigger_payload=payload)
+    if res.get("ok"):
+        rt.routines.record_trigger_run(routine.routine_id, now=now)
+    return res
 
 
 def rotate_routine_webhook_token(rt: Any, routine_id: str) -> dict[str, Any]:
@@ -395,6 +416,20 @@ def _matches_event_filter(event_filter: str, *, event_type: str, payload: Mappin
     return needle in haystack
 
 
+def _matches_event_source(routine_source: str, incoming_source: str, payload: Mapping[str, Any]) -> bool:
+    raw = str(routine_source or "").strip().lower()
+    if not raw or raw == "*":
+        return True
+    tokens = {tok.strip() for tok in raw.split(",") if tok.strip()}
+    if "*" in tokens or incoming_source in tokens:
+        return True
+    if incoming_source == "email" and str(payload.get("provider") or "").strip().lower() == "gmail" and "gmail" in tokens:
+        return True
+    if incoming_source == "gmail" and "email" in tokens:
+        return True
+    return False
+
+
 def activate_event_routines(
     rt: Any,
     event_source: str,
@@ -402,6 +437,7 @@ def activate_event_routines(
     event_type: str = "",
     payload: Mapping[str, Any] | None = None,
     dry_run: bool = False,
+    now: float | None = None,
 ) -> dict[str, Any]:
     """Match and dispatch enabled event-triggered routines for an inbound event."""
     src = str(event_source or "").strip().lower()
@@ -409,21 +445,22 @@ def activate_event_routines(
         raise RoutineError("invalid_event_source", "event_source is required.", status=400)
     etype = str(event_type or "").strip()
     event_payload = dict(payload) if isinstance(payload, Mapping) else {}
+    ts = time.time() if now is None else float(now)
     routines = rt.routines.list_routines(enabled_only=True)
     matched: list[dict[str, Any]] = []
     triggered: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
     errors: list[dict[str, Any]] = []
     trigger_envelope = {
         "event_source": src,
         "event_type": etype,
         "payload": event_payload,
-        "received_at": time.time(),
+        "received_at": ts,
     }
     for routine in routines:
         if routine.trigger_type != "event":
             continue
-        r_src = str(routine.event_source or "").strip().lower()
-        if r_src not in ("", "*", src):
+        if not _matches_event_source(routine.event_source, src, event_payload):
             continue
         if not _matches_event_filter(routine.event_filter, event_type=etype, payload=event_payload):
             continue
@@ -434,12 +471,22 @@ def activate_event_routines(
             "event_source": routine.event_source,
             "event_filter": routine.event_filter,
         }
+        status = routine_lifecycle_status(routine, now=ts)
+        if status != "active":
+            if status == "expired" and not dry_run:
+                try:
+                    rt.routines.set_enabled(routine.routine_id, False)
+                except Exception:  # noqa: BLE001
+                    pass
+            skipped.append({**entry, "reason": status})
+            continue
         matched.append(entry)
         if dry_run:
             continue
         try:
             res = dispatch_routine_run(rt, routine, trigger_payload=trigger_envelope)
             if res.get("ok"):
+                rt.routines.record_trigger_run(routine.routine_id, now=ts)
                 triggered.append({**entry, "run": res})
             else:
                 errors.append({**entry, "error": str(res.get("error") or "dispatch_failed")})
@@ -454,6 +501,7 @@ def activate_event_routines(
                     "event_type": etype,
                     "matched_count": len(matched),
                     "triggered_count": len(triggered),
+                    "skipped_count": len(skipped),
                     "routine_ids": [t["routine_id"] for t in triggered],
                 },
             )
@@ -466,10 +514,37 @@ def activate_event_routines(
         "dry_run": bool(dry_run),
         "matched_count": len(matched),
         "triggered_count": len(triggered),
+        "skipped_count": len(skipped),
         "matched": matched,
         "triggered": triggered,
+        "skipped": skipped,
         "errors": errors,
     }
+
+
+def dispatch_channel_event_to_routines(
+    rt: Any,
+    *,
+    channel: str,
+    sender: str = "",
+    text: str = "",
+    event_type: str = "message.received",
+    metadata: Mapping[str, Any] | None = None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Bridge an inbound channel/poller message (Gmail, Slack, GitHub, Linear, etc.) into event routines."""
+    payload: dict[str, Any] = dict(metadata) if isinstance(metadata, Mapping) else {}
+    if sender and "sender" not in payload:
+        payload["sender"] = str(sender)
+    if text and "text" not in payload:
+        payload["text"] = str(text)[:4000]
+    return activate_event_routines(
+        rt,
+        str(channel or "").strip().lower(),
+        event_type=event_type,
+        payload=payload,
+        dry_run=dry_run,
+    )
 
 
 def _resolve_hop_chain(
@@ -746,6 +821,7 @@ def send_async_bot_message(
 __all__ = [
     "MAX_BOT_EXCHANGE_HOPS",
     "activate_event_routines",
+    "dispatch_channel_event_to_routines",
     "dispatch_follow_up",
     "dispatch_routine_run",
     "get_active_bot_hop_chain",
