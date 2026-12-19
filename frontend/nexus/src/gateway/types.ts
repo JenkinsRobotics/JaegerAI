@@ -503,6 +503,18 @@ export interface Gateway {
   getObjectiveRollup?(objectiveId: string): Promise<ObjectiveRollup>;
   /** Slice 4: re-evaluate waiting objective steps against permission-tier gate (POST /v1/autonomy/objectives/{objective_id}/advance). */
   advanceObjectiveGate?(objectiveId: string, opts?: { cleared_tiers?: PermissionTier[] }): Promise<ObjectiveAdvanceResult>;
+  /** G10/H28: inspect local Chromium worker status without spawning Chromium (GET /v1/browser/status). */
+  getBrowserStatus?(): Promise<BrowserStatusResult>;
+  /** G10/H28: inspect local Chromium worker + session supervision status (GET /v1/sessions/{session_id}/browser/status). */
+  getSessionBrowserStatus?(sessionId: string): Promise<BrowserStatusResult>;
+  /** G10/H28: mint an owner-local exact-URL browser grant on a dedicated tab (POST /v1/sessions/{session_id}/browser/grant). */
+  grantSupervisedBrowser?(sessionId: string, input: BrowserGrantInput): Promise<BrowserGrantRecord>;
+  /** G10/H28: execute one supervised browser action on a granted tab (POST /v1/sessions/{session_id}/browser/action). */
+  executeSupervisedBrowserAction?(sessionId: string, input: BrowserActionInput): Promise<BrowserActionResult>;
+  /** G10/H28: revoke one active browser grant and close its dedicated tab (POST /v1/sessions/{session_id}/browser/revoke). */
+  revokeSupervisedBrowserGrant?(sessionId: string, pageId: string): Promise<BrowserRevokeResult>;
+  /** G10/H28: visibly stop a session's supervised browser, latching it off and closing its tabs (POST /v1/sessions/{session_id}/browser/stop). */
+  stopSupervisedBrowser?(sessionId: string): Promise<BrowserStopResult>;
   /** Current execution mode and local JEV Auto-review policy (`GET /v1/execution-mode`). */
   getExecutionMode?(): Promise<ExecutionModeState>;
   /** Update execution mode and/or local JEV Auto-review policy (`PUT /v1/execution-mode`). */
@@ -2021,4 +2033,87 @@ export interface ObjectivePlanResult {
 export interface ObjectiveAdvanceResult {
   mutated_count: number;
   rollup: ObjectiveRollup;
+}
+
+export type BrowserActionName = 'open' | 'observe' | 'scroll' | 'screenshot' | 'click' | 'type';
+export type BrowserScrollDirection = 'up' | 'down';
+
+export interface BrowserWorkerStatus {
+  mode: string;
+  running: boolean;
+  port: number | null;
+  pid?: number | null;
+  raw?: Record<string, unknown>;
+}
+
+export interface BrowserGrantRecord {
+  session_id?: string;
+  url: string;
+  origin: string;
+  page_id: string;
+  interactive: boolean;
+  expires_in_s: number;
+}
+
+export interface BrowserSessionStatus {
+  session_id: string;
+  stopped: boolean;
+  in_flight: number;
+  total_grants_used: number;
+  max_total_grants: number;
+  max_active_grants: number;
+  grant_ttl_s: number;
+  active_grants: BrowserGrantRecord[];
+}
+
+export interface BrowserStatusResult {
+  local_only: boolean;
+  worker: BrowserWorkerStatus;
+  session?: BrowserSessionStatus;
+}
+
+export interface BrowserGrantInput {
+  url: string;
+  interactive?: boolean;
+}
+
+export interface BrowserActionInput {
+  action: BrowserActionName;
+  direction?: BrowserScrollDirection;
+  selector?: string;
+  element?: number;
+  text?: string;
+}
+
+export interface BrowserSnapshotHeading {
+  level: string;
+  text: string;
+}
+
+export interface BrowserActionResult {
+  ok: boolean;
+  action?: string;
+  url?: string;
+  origin?: string;
+  title?: string;
+  text?: string;
+  headings?: BrowserSnapshotHeading[];
+  mime?: string;
+  png_base64?: string;
+  bytes?: number;
+  untrusted?: boolean;
+  note?: string;
+}
+
+export interface BrowserRevokeResult {
+  session_id: string;
+  page_id: string;
+  origin: string;
+  closed: boolean;
+}
+
+export interface BrowserStopResult {
+  session_id: string;
+  stopped: boolean;
+  closed_pages: string[];
 }

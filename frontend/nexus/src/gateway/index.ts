@@ -442,6 +442,12 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     listObjectives: (opts) => rest.listObjectives(opts),
     getObjectiveRollup: (objectiveId) => rest.getObjectiveRollup(objectiveId),
     advanceObjectiveGate: (objectiveId, opts) => rest.advanceObjectiveGate(objectiveId, opts),
+    getBrowserStatus: () => rest.getBrowserStatus(),
+    getSessionBrowserStatus: (sessionId) => rest.getSessionBrowserStatus(sessionId),
+    grantSupervisedBrowser: (sessionId, input) => rest.grantSupervisedBrowser(sessionId, input),
+    executeSupervisedBrowserAction: (sessionId, input) => rest.executeSupervisedBrowserAction(sessionId, input),
+    revokeSupervisedBrowserGrant: (sessionId, pageId) => rest.revokeSupervisedBrowserGrant(sessionId, pageId),
+    stopSupervisedBrowser: (sessionId) => rest.stopSupervisedBrowser(sessionId),
 
     onEvent(handler: (event: GatewayEvent) => void): () => void {
       handlers.add(handler);

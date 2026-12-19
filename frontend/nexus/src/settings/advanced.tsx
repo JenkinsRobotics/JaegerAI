@@ -28,6 +28,7 @@ const groups: [string, Row[]][] = [
     ['pairing', 'Channel pairing', 'Configure per-channel open, pairing, or allowlist policies, approve DM pairing codes, and manage allowed senders.', 'link'],
     ['connectors', 'MCP connectors', 'Search and install MCP catalog presets, add multi-account instances, and edit per-connector instructions.', 'link'],
     ['vault', 'Credential vault', 'Store encrypted logins, API keys, and tokens locally, fulfill or deny masked secret requests, and inspect vault audit history.', 'link'],
+    ['browser', 'Supervised browser', 'Inspect local Chromium worker status, mint per-session origin-pinned URL grants, run supervised actions, and revoke or stop browser sessions.', 'link'],
     ['tools', 'Tools', 'Review available tools and toolsets.', 'link'],
     ['agent.tool_use_enforcement', 'Tool use enforcement', 'Configure when an agent must use a tool.'],
   ]],

@@ -14,7 +14,7 @@
 //  - `GET  /health`                    -> `{ok, status, version, model, ...runtime_info}` (`routes_system_admin.py:58-81`)
 
 import { supportsPreferences, validPreferences, validBackup, validUsageAnalyticsInput, validUsageInsights, validPluginActionInput, validPluginSettingsResult } from './settings.ts';
-import type { PermissionTier, GateDecisionKind, ObjectiveRollupStatus, ObjectiveStepRecord, ObjectiveGateDecision, ObjectiveDryRunReport, ObjectivePlanRecord, ObjectivePlanInput, ObjectivePlanResult, ObjectiveRollupCounts, ObjectiveRollupJob, ObjectiveRollup, ObjectiveAdvanceResult, VaultAuditEvent, VaultEntriesResult, VaultEntryCreateInput, VaultEntryKind, VaultEntryPatchInput, VaultEntryRecord, VaultRequestCreateInput, VaultRequestFulfillInput, VaultRequestFulfillResult, VaultRequestRecord, VaultRequestsResult, VaultRequestStatus, VaultSummary, PeerLinkRecord, PeerLinkSummary, PeerLinkListResult, PeerLinkCreateInput, PeerLinkCreateResult, PeerLinkPatchInput, PeerLinkPingResult, PeerExchangeRecord, PeerMessageInput, PeerMessageResult, BotDmMessage, BotDmSendInput, BotDmSendResult, BotDmThreadResult, BotExchangeRecord, BotExchangeSendInput, BotExchangeSendResult, BotPairExchangesResult, BotPendingQuestion, BotProfileRecord, BotUpsertInput, OpenAIResponseRecord, OpenAIResponseCreateInput, GatewayRunRecord, GatewayRunSubmitInput, GatewayRunCancelResult, WebPushVapidKey, WebPushSubscription, WebPushSubscriptionCreateInput, WebPushSubscriptionPatchInput, WebPushDelivery, WebPushSendInput, WebPushSendResult, InboundWakeRecord, InboundWakeCreateInput, InboundWakeCreateResult, WebPushStatusSnapshot, CatalogPluginEntry, InstalledPlugin, InstalledPluginsResult, PluginHookTestResult, PluginSettingField, PluginSettingFieldType, MonitoringInsights, ApprovalHistoryResult, AutoReviewConfig, AutoReviewDecisionRecord, AutoReviewTestInput, AutoReviewTestResult, ExecutionModeOption, ExecutionModeState, ExecutionModeUpdateInput, ResolvedApprovalRecord, UnattendedApprovalPolicy, ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardAttachment, TaskBoardAttachmentCreateInput, TaskBoardComment, TaskBoardCommentCreateInput, TaskBoardCommentKind, TaskBoardEvent, TaskBoardMoveAction, TaskBoardNotification, TaskBoardNotificationsResult, TaskBoardReview, TaskBoardReviewChecklistItem, TaskBoardReviewDecisionInput, TaskBoardReviewDecisionResult, TaskBoardReviewRequestInput, TaskBoardReviewRequestResult, TaskBoardReviewsResult, TaskBoardReviewStatus, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineControlsPatch, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventSource, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
+import type { BrowserActionInput, BrowserActionName, BrowserActionResult, BrowserGrantInput, BrowserGrantRecord, BrowserRevokeResult, BrowserSessionStatus, BrowserSnapshotHeading, BrowserStatusResult, BrowserStopResult, BrowserWorkerStatus, PermissionTier, GateDecisionKind, ObjectiveRollupStatus, ObjectiveStepRecord, ObjectiveGateDecision, ObjectiveDryRunReport, ObjectivePlanRecord, ObjectivePlanInput, ObjectivePlanResult, ObjectiveRollupCounts, ObjectiveRollupJob, ObjectiveRollup, ObjectiveAdvanceResult, VaultAuditEvent, VaultEntriesResult, VaultEntryCreateInput, VaultEntryKind, VaultEntryPatchInput, VaultEntryRecord, VaultRequestCreateInput, VaultRequestFulfillInput, VaultRequestFulfillResult, VaultRequestRecord, VaultRequestsResult, VaultRequestStatus, VaultSummary, PeerLinkRecord, PeerLinkSummary, PeerLinkListResult, PeerLinkCreateInput, PeerLinkCreateResult, PeerLinkPatchInput, PeerLinkPingResult, PeerExchangeRecord, PeerMessageInput, PeerMessageResult, BotDmMessage, BotDmSendInput, BotDmSendResult, BotDmThreadResult, BotExchangeRecord, BotExchangeSendInput, BotExchangeSendResult, BotPairExchangesResult, BotPendingQuestion, BotProfileRecord, BotUpsertInput, OpenAIResponseRecord, OpenAIResponseCreateInput, GatewayRunRecord, GatewayRunSubmitInput, GatewayRunCancelResult, WebPushVapidKey, WebPushSubscription, WebPushSubscriptionCreateInput, WebPushSubscriptionPatchInput, WebPushDelivery, WebPushSendInput, WebPushSendResult, InboundWakeRecord, InboundWakeCreateInput, InboundWakeCreateResult, WebPushStatusSnapshot, CatalogPluginEntry, InstalledPlugin, InstalledPluginsResult, PluginHookTestResult, PluginSettingField, PluginSettingFieldType, MonitoringInsights, ApprovalHistoryResult, AutoReviewConfig, AutoReviewDecisionRecord, AutoReviewTestInput, AutoReviewTestResult, ExecutionModeOption, ExecutionModeState, ExecutionModeUpdateInput, ResolvedApprovalRecord, UnattendedApprovalPolicy, ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardAttachment, TaskBoardAttachmentCreateInput, TaskBoardComment, TaskBoardCommentCreateInput, TaskBoardCommentKind, TaskBoardEvent, TaskBoardMoveAction, TaskBoardNotification, TaskBoardNotificationsResult, TaskBoardReview, TaskBoardReviewChecklistItem, TaskBoardReviewDecisionInput, TaskBoardReviewDecisionResult, TaskBoardReviewRequestInput, TaskBoardReviewRequestResult, TaskBoardReviewsResult, TaskBoardReviewStatus, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineControlsPatch, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventSource, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
 
 export interface RestClientOptions {
   /** Origin of the gateway, e.g. `http://127.0.0.1:33418`. */
@@ -2688,6 +2688,83 @@ export class RestClient {
       rollup,
     };
   }
+
+  /** G10/H28: inspect local Chromium worker status without spawning Chromium. */
+  async getBrowserStatus(): Promise<BrowserStatusResult> {
+    const data = await this.call<Json>('GET', '/v1/browser/status');
+    return {
+      local_only: data.local_only !== false,
+      worker: toBrowserWorkerStatus(data.worker),
+      session: data.session !== undefined ? toBrowserSessionStatus(data.session) ?? undefined : undefined,
+    };
+  }
+
+  /** G10/H28: inspect local Chromium worker + session supervision status. */
+  async getSessionBrowserStatus(sessionId: string): Promise<BrowserStatusResult> {
+    const sid = sessionId.trim();
+    if (!sid) throw new Error('Session id is required.');
+    const data = await this.call<Json>('GET', '/v1/sessions/' + encodeURIComponent(sid) + '/browser/status');
+    const session = toBrowserSessionStatus(data.session);
+    if (!session) throw new Error('Malformed session browser status response.');
+    return {
+      local_only: data.local_only !== false,
+      worker: toBrowserWorkerStatus(data.worker),
+      session,
+    };
+  }
+
+  /** G10/H28: mint an owner-local exact-URL browser grant on a dedicated tab. */
+  async grantSupervisedBrowser(sessionId: string, input: BrowserGrantInput): Promise<BrowserGrantRecord> {
+    const sid = sessionId.trim();
+    if (!sid) throw new Error('Session id is required.');
+    const url = (input.url || '').trim();
+    if (!url) throw new Error('URL is required.');
+    const payload: Json = { url };
+    if (input.interactive !== undefined) payload.interactive = Boolean(input.interactive);
+    const data = await this.call<Json>('POST', '/v1/sessions/' + encodeURIComponent(sid) + '/browser/grant', payload);
+    const grant = toBrowserGrantRecord(data.grant);
+    if (!grant) throw new Error('Malformed browser grant response.');
+    return grant;
+  }
+
+  /** G10/H28: execute one supervised browser action on a granted tab. */
+  async executeSupervisedBrowserAction(sessionId: string, input: BrowserActionInput): Promise<BrowserActionResult> {
+    const sid = sessionId.trim();
+    if (!sid) throw new Error('Session id is required.');
+    const validActions: BrowserActionName[] = ['open', 'observe', 'scroll', 'screenshot', 'click', 'type'];
+    if (!validActions.includes(input.action)) {
+      throw new Error('Action must be one of ' + validActions.join(', ') + '.');
+    }
+    const payload: Json = { action: input.action };
+    if (input.direction !== undefined) payload.direction = input.direction;
+    if (input.selector !== undefined && input.selector.trim()) payload.selector = input.selector.trim();
+    if (input.element !== undefined) payload.element = input.element;
+    if (input.text !== undefined && input.text !== '') payload.text = input.text;
+    const data = await this.call<Json>('POST', '/v1/sessions/' + encodeURIComponent(sid) + '/browser/action', payload);
+    return toBrowserActionResult(data.result);
+  }
+
+  /** G10/H28: revoke one active browser grant and close its dedicated tab. */
+  async revokeSupervisedBrowserGrant(sessionId: string, pageId: string): Promise<BrowserRevokeResult> {
+    const sid = sessionId.trim();
+    if (!sid) throw new Error('Session id is required.');
+    const pid = pageId.trim();
+    if (!pid) throw new Error('Page id is required.');
+    const data = await this.call<Json>('POST', '/v1/sessions/' + encodeURIComponent(sid) + '/browser/revoke', { page_id: pid });
+    const revoked = toBrowserRevokeResult(data.revoked);
+    if (!revoked) throw new Error('Malformed browser revoke response.');
+    return revoked;
+  }
+
+  /** G10/H28: visibly stop a session's supervised browser, latching it off and closing its tabs. */
+  async stopSupervisedBrowser(sessionId: string): Promise<BrowserStopResult> {
+    const sid = sessionId.trim();
+    if (!sid) throw new Error('Session id is required.');
+    const data = await this.call<Json>('POST', '/v1/sessions/' + encodeURIComponent(sid) + '/browser/stop', {});
+    const stopped = toBrowserStopResult(data.stopped);
+    if (!stopped) throw new Error('Malformed browser stop response.');
+    return stopped;
+  }
 }
 
 export function toEstopStatus(value: unknown): EstopStatus {
@@ -3949,5 +4026,104 @@ export function toObjectiveRollup(raw: unknown): ObjectiveRollup | null {
     counts,
     summary: text(raw.summary),
     jobs,
+  };
+}
+
+export function toBrowserWorkerStatus(raw: unknown): BrowserWorkerStatus {
+  const r = isRecord(raw) ? raw : {};
+  const port = num(r.port);
+  const pid = num(r.pid);
+  const result: BrowserWorkerStatus = {
+    mode: text(r.mode) || 'unknown',
+    running: r.running === true,
+    port: port !== null ? port : null,
+  };
+  if (pid !== null) result.pid = pid;
+  if (isRecord(raw)) result.raw = raw;
+  return result;
+}
+
+export function toBrowserGrantRecord(raw: unknown): BrowserGrantRecord | null {
+  if (!isRecord(raw)) return null;
+  const pageId = text(raw.page_id).trim();
+  const url = text(raw.url).trim();
+  if (!pageId || !url) return null;
+  const rec: BrowserGrantRecord = {
+    url,
+    origin: text(raw.origin).trim(),
+    page_id: pageId,
+    interactive: raw.interactive === true,
+    expires_in_s: num(raw.expires_in_s) ?? 0,
+  };
+  const sid = text(raw.session_id).trim();
+  if (sid) rec.session_id = sid;
+  return rec;
+}
+
+export function toBrowserSessionStatus(raw: unknown): BrowserSessionStatus | null {
+  if (!isRecord(raw)) return null;
+  const sid = text(raw.session_id).trim();
+  if (!sid) return null;
+  const activeGrants = (Array.isArray(raw.active_grants) ? raw.active_grants : [])
+    .map(toBrowserGrantRecord)
+    .filter((g): g is BrowserGrantRecord => g !== null);
+  return {
+    session_id: sid,
+    stopped: raw.stopped === true,
+    in_flight: num(raw.in_flight) ?? 0,
+    total_grants_used: num(raw.total_grants_used) ?? 0,
+    max_total_grants: num(raw.max_total_grants) ?? 20,
+    max_active_grants: num(raw.max_active_grants) ?? 4,
+    grant_ttl_s: num(raw.grant_ttl_s) ?? 600,
+    active_grants: activeGrants,
+  };
+}
+
+export function toBrowserActionResult(raw: unknown): BrowserActionResult {
+  const r = isRecord(raw) ? raw : {};
+  const headings: BrowserSnapshotHeading[] | undefined = Array.isArray(r.headings)
+    ? r.headings
+        .filter(isRecord)
+        .map((h) => ({ level: text(h.level), text: text(h.text) }))
+    : undefined;
+  const out: BrowserActionResult = {
+    ok: r.ok !== false,
+  };
+  if (typeof r.action === 'string') out.action = r.action;
+  if (typeof r.url === 'string') out.url = r.url;
+  if (typeof r.origin === 'string') out.origin = r.origin;
+  if (typeof r.title === 'string') out.title = r.title;
+  if (typeof r.text === 'string') out.text = r.text;
+  if (headings) out.headings = headings;
+  if (typeof r.mime === 'string') out.mime = r.mime;
+  if (typeof r.png_base64 === 'string') out.png_base64 = r.png_base64;
+  const bytes = num(r.bytes);
+  if (bytes !== null) out.bytes = bytes;
+  if (typeof r.untrusted === 'boolean') out.untrusted = r.untrusted;
+  if (typeof r.note === 'string') out.note = r.note;
+  return out;
+}
+
+export function toBrowserRevokeResult(raw: unknown): BrowserRevokeResult | null {
+  if (!isRecord(raw)) return null;
+  const sid = text(raw.session_id).trim();
+  const pid = text(raw.page_id).trim();
+  if (!sid || !pid) return null;
+  return {
+    session_id: sid,
+    page_id: pid,
+    origin: text(raw.origin).trim(),
+    closed: raw.closed === true,
+  };
+}
+
+export function toBrowserStopResult(raw: unknown): BrowserStopResult | null {
+  if (!isRecord(raw)) return null;
+  const sid = text(raw.session_id).trim();
+  if (!sid) return null;
+  return {
+    session_id: sid,
+    stopped: raw.stopped !== false,
+    closed_pages: toStringList(raw.closed_pages),
   };
 }
