@@ -216,7 +216,23 @@ def autonomy_subagents_http(rt: Any, action: str, body: Mapping[str, Any] | None
         )
     if action == "board_list":
         now_t = time.time()
-        items = [it.to_dict(now=now_t) for it in rt.task_board.list_items(limit=120)]
+        try:
+            raw_state = payload.get("state")
+            raw_ledger = payload.get("ledger_status")
+            raw_goal = str(payload.get("goal_id") or "").strip() or None
+            raw_key = str(payload.get("task_key") or "").strip() or None
+            items = [
+                it.to_dict(now=now_t)
+                for it in rt.task_board.list_items(
+                    state=raw_state or None,
+                    ledger_status=raw_ledger or None,
+                    goal_id=raw_goal,
+                    task_key=raw_key,
+                    limit=120,
+                )
+            ]
+        except BoardError as exc:
+            return {"ok": False, "code": exc.code, "error": str(exc), "status": exc.status}
         assignments = [a.to_dict() for a in rt.assignments.list_assignments(limit=40)]
         running_roles = {
             str(a.get("role") or "")
@@ -292,6 +308,22 @@ def autonomy_subagents_http(rt: Any, action: str, body: Mapping[str, Any] | None
             actor_kind="owner", text=str(payload.get("text") or ""),
             minutes=float(payload["minutes"]) if payload.get("minutes") is not None else None,
         )
+    if action == "board_get_by_key":
+        task_key = str(payload.get("task_key") or "").strip()
+        item = rt.task_board.get_by_key(task_key)
+        if item is None:
+            return {"ok": False, "code": "board_not_found", "error": f"No task found for key: {task_key}", "status": 404}
+        return {"ok": True, "item": item.to_dict()}
+    if action == "board_link_message":
+        item_id = str(payload.get("item_id") or "").strip()
+        link_payload = payload.get("link") if isinstance(payload.get("link"), dict) else {
+            k: payload.get(k) for k in ("session_id", "message_id", "channel", "label", "url") if payload.get(k) is not None
+        }
+        try:
+            updated = rt.task_board.link_message(item_id, link_payload)
+            return {"ok": True, "item": updated.to_dict()}
+        except BoardError as exc:
+            return {"ok": False, "code": exc.code, "error": str(exc), "status": exc.status}
     if action == "workers_upsert":
         try:
             bid = str(payload.get("bot_id") or "").strip()

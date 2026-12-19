@@ -502,7 +502,24 @@ def register_autonomy_board_routes(
     async def autonomy_board_get(request: web.Request) -> web.Response:
         if autonomy_subagents_handler is None:
             return web.json_response({"ok": False, "error": "task board unavailable"}, status=501)
-        return web.json_response(await asyncio.to_thread(autonomy_subagents_handler, "board_list", {}))
+        query_payload = {
+            k: v
+            for k in ("ledger_status", "state", "goal_id", "task_key")
+            if (v := request.query.get(k, "").strip())
+        }
+        res = await asyncio.to_thread(autonomy_subagents_handler, "board_list", query_payload)
+        return web.json_response(res, status=200 if res.get("ok") else int(res.get("status") or 400))
+
+    @owner_required
+    async def autonomy_board_get_by_key(request: web.Request) -> web.Response:
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "task board unavailable"}, status=501)
+        res = await asyncio.to_thread(
+            autonomy_subagents_handler,
+            "board_get_by_key",
+            {"task_key": request.match_info["task_key"]},
+        )
+        return web.json_response(res, status=200 if res.get("ok") else int(res.get("status") or 404))
 
     async def autonomy_plans(request: web.Request) -> web.Response:
         if not owner_local_only(request):
@@ -538,6 +555,21 @@ def register_autonomy_board_routes(
         if isinstance(body, web.Response):
             return body
         res = await asyncio.to_thread(autonomy_subagents_handler, "board_move", {**body, "item_id": request.match_info["item_id"]})
+        return web.json_response(res, status=200 if res.get("ok") else int(res.get("status") or 400))
+
+    async def autonomy_board_link_message_post(request: web.Request) -> web.Response:
+        if not has_owner_access(request):
+            return web.json_response({"ok": False, "error": "Task board updates require owner access."}, status=403)
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "task board unavailable"}, status=501)
+        body = await strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        res = await asyncio.to_thread(
+            autonomy_subagents_handler,
+            "board_link_message",
+            {**body, "item_id": request.match_info["item_id"]},
+        )
         return web.json_response(res, status=200 if res.get("ok") else int(res.get("status") or 400))
 
     async def autonomy_templates(request: web.Request) -> web.Response:
@@ -620,7 +652,9 @@ def register_autonomy_board_routes(
     app.router.add_get("/v1/autonomy/board/plans", autonomy_plans)
     app.router.add_post("/v1/autonomy/board/plans/{plan_id}", autonomy_plans)
     app.router.add_post("/v1/autonomy/board/items", autonomy_board_add_post)
+    app.router.add_get("/v1/autonomy/board/items/by-key/{task_key}", autonomy_board_get_by_key)
     app.router.add_post("/v1/autonomy/board/items/{item_id}/move", autonomy_board_move_post)
+    app.router.add_post("/v1/autonomy/board/items/{item_id}/links", autonomy_board_link_message_post)
     app.router.add_get("/v1/autonomy/board/templates", autonomy_templates)
     app.router.add_put("/v1/autonomy/board/templates/{template_id}", autonomy_templates)
     app.router.add_post("/v1/autonomy/board/templates/{template_id}/run", autonomy_templates)

@@ -35,18 +35,113 @@ from jaeger_contracts.completion import normalize_completion
 
 __all__ = [
     "BOARD_OPEN_STATES",
+    "BOARD_STATE_TO_LEDGER_STATUS",
     "BOARD_TERMINAL_STATES",
     "BoardError",
     "CheckBackItem",
     "CheckBackStore",
+    "LEDGER_STATUSES",
     "TaskBoard",
     "TaskBoardDispatcher",
     "TaskBoardItem",
+    "ledger_status_to_states",
+    "normalize_ledger_status",
+    "normalize_message_links",
     "parse_check_back_when",
 ]
 
-BOARD_OPEN_STATES = frozenset({"waiting", "ready", "working", "needs_person"})
+BOARD_OPEN_STATES = frozenset({"waiting", "ready", "working", "needs_person", "for_review"})
 BOARD_TERMINAL_STATES = frozenset({"done", "failed", "cancelled"})
+LEDGER_STATUSES: tuple[str, ...] = ("queued", "in_progress", "for_review", "done", "canceled")
+BOARD_STATE_TO_LEDGER_STATUS: dict[str, str] = {
+    "waiting": "queued",
+    "ready": "queued",
+    "working": "in_progress",
+    "needs_person": "in_progress",
+    "for_review": "for_review",
+    "done": "done",
+    "failed": "canceled",
+    "cancelled": "canceled",
+}
+_LEDGER_STATUS_ALIASES: dict[str, str] = {
+    "queued": "queued",
+    "waiting": "queued",
+    "ready": "queued",
+    "in_progress": "in_progress",
+    "in-progress": "in_progress",
+    "working": "in_progress",
+    "for_review": "for_review",
+    "for-review": "for_review",
+    "review": "for_review",
+    "done": "done",
+    "canceled": "canceled",
+    "cancelled": "canceled",
+}
+_MAX_MESSAGE_LINKS = 20
+
+
+def normalize_ledger_status(raw: str) -> str:
+    norm = str(raw or "").strip().lower()
+    mapped = _LEDGER_STATUS_ALIASES.get(norm)
+    if mapped is None:
+        raise BoardError(
+            "board_bad_input",
+            f"Unsupported ledger status '{raw}'. Expected one of: {', '.join(LEDGER_STATUSES)}.",
+            status=400,
+        )
+    return mapped
+
+
+def ledger_status_to_states(ledger_status: str) -> tuple[str, ...]:
+    canonical = normalize_ledger_status(ledger_status)
+    return tuple(state for state, status in BOARD_STATE_TO_LEDGER_STATUS.items() if status == canonical)
+
+
+def _normalize_single_message_link(raw: Any) -> dict[str, str]:
+    if not isinstance(raw, Mapping):
+        raise BoardError("board_bad_input", "Each message link must be an object.", status=400)
+    session_id = str(raw.get("session_id") or "").strip()[:120]
+    message_id = str(raw.get("message_id") or "").strip()[:120]
+    channel = str(raw.get("channel") or "").strip()[:64]
+    label = str(raw.get("label") or "").strip()[:140]
+    url = str(raw.get("url") or "").strip()[:500]
+    if not (session_id or message_id or url):
+        raise BoardError(
+            "board_bad_input",
+            "Message link requires at least one of session_id, message_id, or url.",
+            status=400,
+        )
+    entry: dict[str, str] = {}
+    if session_id:
+        entry["session_id"] = session_id
+    if message_id:
+        entry["message_id"] = message_id
+    if channel:
+        entry["channel"] = channel
+    if label:
+        entry["label"] = label
+    if url:
+        entry["url"] = url
+    return entry
+
+
+def normalize_message_links(raw_links: Any) -> list[dict[str, str]]:
+    if raw_links is None:
+        return []
+    if not isinstance(raw_links, (list, tuple)):
+        raise BoardError("board_bad_input", "message_links must be a list of link objects.", status=400)
+    out: list[dict[str, str]] = []
+    seen: set[tuple[str, str, str]] = set()
+    for raw in raw_links:
+        link = _normalize_single_message_link(raw)
+        sig = (link.get("session_id", ""), link.get("message_id", ""), link.get("url", ""))
+        if sig in seen:
+            continue
+        seen.add(sig)
+        out.append(link)
+        if len(out) >= _MAX_MESSAGE_LINKS:
+            break
+    return out
 _MAX_NEEDS = 10
 _MAX_TRIES = 3
 _MAX_LATER = 20
@@ -82,9 +177,16 @@ class TaskBoardItem:
     priority: int = 2
     labels: dict[str, str] = field(default_factory=dict)
     goal_id: str = ""
+    task_key: str = ""
+    message_links: list[dict[str, str]] = field(default_factory=list)
     created_by: str = "owner"
     created_at: float = 0.0
     updated_at: float = 0.0
+
+    @property
+    def ledger_status(self) -> str:
+        """Grok Bot canonical ledger status: queued | in_progress | for_review | done | canceled."""
+        return BOARD_STATE_TO_LEDGER_STATUS.get(self.state, "canceled")
 
     def human_status(self, *, now: float | None = None) -> str:
         """Plain-English status pill (OpenMausBot DESIGN.md style)."""
@@ -99,6 +201,8 @@ class TaskBoardItem:
             return f"{who} working"
         if self.state == "needs_person":
             return "Needs you"
+        if self.state == "for_review":
+            return "For review"
         if self.state == "done":
             return "Done"
         if self.state == "failed":
@@ -108,6 +212,7 @@ class TaskBoardItem:
     def to_dict(self, *, now: float | None = None) -> dict[str, Any]:
         d = asdict(self)
         d["human_status"] = self.human_status(now=now)
+        d["ledger_status"] = self.ledger_status
         return d
 
 
@@ -132,6 +237,8 @@ def _row_to_item(row: sqlite3.Row) -> TaskBoardItem:
         priority=int(row["priority"] or 2),
         labels=json.loads(row["labels_json"] or "{}"),
         goal_id=str(row["goal_id"]),
+        task_key=str(row["task_key"]) if "task_key" in row.keys() and row["task_key"] is not None else "",
+        message_links=json.loads(row["message_links_json"] or "[]") if "message_links_json" in row.keys() else [],
         created_by=str(row["created_by"]),
         created_at=float(row["created_at"]),
         updated_at=float(row["updated_at"]),
@@ -188,6 +295,8 @@ class TaskBoard:
                     priority INTEGER NOT NULL DEFAULT 2,
                     labels_json TEXT NOT NULL DEFAULT '{}',
                     goal_id TEXT NOT NULL DEFAULT '',
+                    task_key TEXT NOT NULL DEFAULT '',
+                    message_links_json TEXT NOT NULL DEFAULT '[]',
                     created_by TEXT NOT NULL DEFAULT 'owner',
                     created_at REAL NOT NULL,
                     updated_at REAL NOT NULL
@@ -219,9 +328,15 @@ class TaskBoard:
             )
             conn.execute("BEGIN IMMEDIATE")
             columns = {r["name"] for r in conn.execute("PRAGMA table_info(board_items)")}
-            for column in ("completion_json", "verification_json"):
+            for column, default_sql in (
+                ("completion_json", "'{}'"),
+                ("verification_json", "'{}'"),
+                ("task_key", "''"),
+                ("message_links_json", "'[]'"),
+            ):
                 if column not in columns:
-                    conn.execute(f"ALTER TABLE board_items ADD COLUMN {column} TEXT NOT NULL DEFAULT '{{}}'")
+                    conn.execute(f"ALTER TABLE board_items ADD COLUMN {column} TEXT NOT NULL DEFAULT {default_sql}")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_board_items_task_key ON board_items(task_key)")
             plan_columns = {r["name"] for r in conn.execute("PRAGMA table_info(work_plans)")}
             for column, sql_type in (("first_decision", "TEXT"), ("first_decision_at", "REAL")):
                 if column not in plan_columns:
@@ -545,6 +660,9 @@ class TaskBoard:
 
         # Build provisional map for cycle & dependency validation
         provisional = dict(existing)
+        open_task_keys = {
+            x.task_key for x in existing.values() if x.task_key and x.state in BOARD_OPEN_STATES
+        }
         staged: list[TaskBoardItem] = []
         for iid, raw in allocated:
             title = " ".join(str(raw.get("title") or "").split()).strip()[:140]
@@ -556,6 +674,12 @@ class TaskBoard:
                 raise BoardError("board_bad_input", "Only the approved plan can queue steps under its ID.", status=400)
             raw_labels = raw.get("labels") if isinstance(raw.get("labels"), Mapping) else {}
             labels = {str(k)[:32]: str(v)[:80] for k, v in list(raw_labels.items())[:12]}
+            task_key = str(raw.get("task_key") or raw.get("ledger_key") or raw.get("dedupe_key") or "").strip()[:120]
+            if task_key:
+                if task_key in open_task_keys:
+                    raise BoardError("board_duplicate_key", f"An open task already exists for key: {task_key}", status=409)
+                open_task_keys.add(task_key)
+            message_links = normalize_message_links(raw.get("message_links"))
             try:
                 completion = normalize_completion(raw["completion"]) if "completion" in raw else {}
             except ValueError as exc:
@@ -588,6 +712,8 @@ class TaskBoard:
                 labels=labels,
                 completion=completion,
                 goal_id=goal_id,
+                task_key=task_key,
+                message_links=message_links,
                 created_by=str(created_by or "owner")[:80],
                 created_at=now,
                 updated_at=now,
@@ -605,8 +731,8 @@ class TaskBoard:
                 """INSERT INTO board_items(
                        item_id, title, brief, state, needs_json, for_bot, holder, holder_since,
                        attempts, question, later_at, later_note, later_count, result, priority,
-                       labels_json, goal_id, created_by, created_at, updated_at, completion_json
-                   ) VALUES (?, ?, ?, ?, ?, ?, '', 0.0, 0, '', NULL, '', 0, '', ?, ?, ?, ?, ?, ?, ?)""",
+                       labels_json, goal_id, task_key, message_links_json, created_by, created_at, updated_at, completion_json
+                   ) VALUES (?, ?, ?, ?, ?, ?, '', 0.0, 0, '', NULL, '', 0, '', ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     item.item_id,
                     item.title,
@@ -617,6 +743,8 @@ class TaskBoard:
                     item.priority,
                     json.dumps(item.labels),
                     item.goal_id,
+                    item.task_key,
+                    json.dumps(item.message_links),
                     item.created_by,
                     item.created_at,
                     item.updated_at,
@@ -636,6 +764,8 @@ class TaskBoard:
         priority: int = 2,
         labels: Mapping[str, str] | None = None,
         goal_id: str = "",
+        task_key: str = "",
+        message_links: Sequence[Mapping[str, Any]] = (),
         created_by: str = "owner",
     ) -> TaskBoardItem:
         return self.add_batch(
@@ -647,6 +777,8 @@ class TaskBoard:
                 "priority": priority,
                 "labels": dict(labels or {}),
                 "goal_id": goal_id,
+                "task_key": task_key,
+                "message_links": list(message_links),
             }],
             created_by=created_by,
         )[0]
@@ -781,8 +913,42 @@ class TaskBoard:
                        WHERE item_id = ?""",
                     (now, now, item_id),
                 )
+            elif act in ("submit_review", "for_review", "request_review"):
+                if item.state == "working":
+                    if not (is_holder or is_disp or is_owner):
+                        raise BoardError("board_bad_move", "Only the owner or holding worker can submit for review.")
+                elif item.state == "ready":
+                    if not is_owner:
+                        raise BoardError("board_bad_move", "Only the owner can move a ready item directly to review.")
+                else:
+                    raise BoardError("board_bad_move", f"Cannot submit item for review from state {item.state}")
+                conn.execute(
+                    """UPDATE board_items
+                       SET state = 'for_review', holder = '', holder_since = 0.0, question = '',
+                           later_at = NULL, later_note = '', result = ?, updated_at = ?
+                       WHERE item_id = ?""",
+                    (str(text or item.result)[:2000], now, item_id),
+                )
+            elif act in ("request_changes", "changes_requested"):
+                if item.state != "for_review":
+                    raise BoardError("board_bad_move", f"Item is {item.state}, not waiting for review.")
+                if not (is_owner or is_disp):
+                    raise BoardError("board_bad_move", "Only the owner or dispatcher can request changes.")
+                feedback = str(text or "").strip()[:1000]
+                updated_brief = (
+                    f"{item.brief}\n\n[Review feedback]: {feedback}".strip()[:3000]
+                    if feedback
+                    else item.brief
+                )
+                conn.execute(
+                    """UPDATE board_items
+                       SET state = 'ready', brief = ?, holder = '', holder_since = 0.0,
+                           question = '', later_at = NULL, later_note = '', updated_at = ?
+                       WHERE item_id = ?""",
+                    (updated_brief, now, item_id),
+                )
             elif act == "release":
-                if item.state not in ("working", "needs_person"):
+                if item.state not in ("working", "needs_person", "for_review"):
                     raise BoardError("board_bad_move", f"Cannot release item in state {item.state}")
                 if item.state == "working" and item.attempts >= _MAX_TRIES:
                     conn.execute(
@@ -837,27 +1003,78 @@ class TaskBoard:
             row = conn.execute("SELECT * FROM board_items WHERE item_id = ?", (item_id,)).fetchone()
         return _row_to_item(row) if row is not None else None
 
+    def get_by_key(self, task_key: str, *, include_closed: bool = True) -> TaskBoardItem | None:
+        key = str(task_key or "").strip()
+        if not key:
+            return None
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM board_items WHERE task_key = ? ORDER BY updated_at DESC, created_at DESC",
+                (key,),
+            ).fetchall()
+        items = [_row_to_item(r) for r in rows]
+        for item in items:
+            if item.state in BOARD_OPEN_STATES:
+                return item
+        return items[0] if (include_closed and items) else None
+
+    def link_message(self, item_id: str, link: Mapping[str, Any]) -> TaskBoardItem:
+        normalized = _normalize_single_message_link(link)
+        now = time.time()
+        with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT * FROM board_items WHERE item_id = ?", (item_id,)).fetchone()
+            if row is None:
+                raise BoardError("board_not_found", f"Board item not found: {item_id}", status=404)
+            item = _row_to_item(row)
+            merged = normalize_message_links([*item.message_links, normalized])
+            conn.execute(
+                "UPDATE board_items SET message_links_json = ?, updated_at = ? WHERE item_id = ?",
+                (json.dumps(merged), now, item_id),
+            )
+            updated = _row_to_item(
+                conn.execute("SELECT * FROM board_items WHERE item_id = ?", (item_id,)).fetchone()
+            )
+        self._emit_change()
+        return updated
+
     def list_items(
         self,
         *,
         state: str | Sequence[str] | None = None,
+        ledger_status: str | Sequence[str] | None = None,
         goal_id: str | None = None,
+        task_key: str | None = None,
         limit: int = 80,
     ) -> list[TaskBoardItem]:
         clauses: list[str] = []
         params: list[Any] = []
+        effective_states: list[str] = []
         if state is not None:
-            if isinstance(state, str):
-                clauses.append("state = ?")
-                params.append(state)
+            raw_states = [state] if isinstance(state, str) else list(state)
+            effective_states.extend(str(s).strip() for s in raw_states if str(s).strip())
+        if ledger_status is not None:
+            raw_ls = [ledger_status] if isinstance(ledger_status, str) else list(ledger_status)
+            ls_states: list[str] = []
+            for ls in raw_ls:
+                if str(ls or "").strip():
+                    ls_states.extend(ledger_status_to_states(str(ls)))
+            if effective_states:
+                effective_states = [s for s in effective_states if s in ls_states]
+                if not effective_states:
+                    return []
             else:
-                sts = [str(s) for s in state if str(s)]
-                if sts:
-                    clauses.append(f"state IN ({','.join('?' for _ in sts)})")
-                    params.extend(sts)
+                effective_states = ls_states
+        if effective_states:
+            deduped = list(dict.fromkeys(effective_states))
+            clauses.append(f"state IN ({','.join('?' for _ in deduped)})")
+            params.extend(deduped)
         if goal_id:
             clauses.append("goal_id = ?")
             params.append(goal_id)
+        if task_key:
+            clauses.append("task_key = ?")
+            params.append(str(task_key).strip())
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         params.append(max(1, min(int(limit), 250)))
         with self._lock, self._connect() as conn:
