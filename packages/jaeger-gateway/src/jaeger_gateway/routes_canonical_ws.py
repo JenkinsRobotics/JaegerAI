@@ -12,6 +12,7 @@ import json
 import logging
 import time
 import uuid
+
 from typing import Any, Callable, Mapping
 
 from aiohttp import WSMsgType, web
@@ -168,7 +169,8 @@ class CanonicalRpcAuthority:
             exec_state = ExecutionState.IDLE.value
         return {
             "session_id": sid,
-            "agent_id": (row.get("metadata") or {}).get("bot_id"),
+            # Legacy dispatcher logs must not synthesize a second agent in the sidebar.
+            "agent_id": None if sid == "sess_bot_chief" else (row.get("metadata") or {}).get("bot_id"),
             "instance_id": self.instance_id,
             "authority_epoch": self.authority_epoch,
             "revision": self._revision(row),
@@ -318,6 +320,8 @@ class CanonicalRpcAuthority:
     ) -> dict[str, Any]:
         self._require_owner(caller, "session.create")
         req_sid = (params.session_id or "").strip() or None
+        if req_sid and req_sid.lower() == "sess_bot_chief":
+            raise ContractValidationError(4004, "Use Jaeger for the lead conversation.", field_path="session_id")
         if req_sid and not self._check_session_visible(caller, req_sid):
             raise ContractValidationError(4004, "Session not_found", field_path="session_id")
         if params.agent_id is not None:
