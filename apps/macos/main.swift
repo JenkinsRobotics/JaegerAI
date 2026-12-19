@@ -73,8 +73,8 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
             )
             window.title = "JaegerAI"
             window.isReleasedWhenClosed = false
-            window.minSize = NSSize(width: 480, height: 420)
             window.contentView = view
+            ShellChrome.apply(to: window, webView: view)
             window.center()
             window.setFrameAutosaveName("JaegerAI")
             self.window = window
