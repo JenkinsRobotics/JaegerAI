@@ -16,7 +16,7 @@ def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
     def _save_routine(args: Mapping[str, Any]) -> dict[str, Any]:
         if args.get('enabled', False) is not False or 'routine_id' in args:
             return {'ok': False, 'error': 'Owner review required for activation or edits'}
-        if args.get('deliver_to', 'bot_dm') not in ('main_chat', 'bot_dm', 'silent'):
+        if args.get('deliver_to', 'bot_dm') not in ('main_chat', 'bot_dm', 'silent', 'channel'):
             return {'ok': False, 'error': 'Unsupported delivery'}
         r = runtime.routines.save_routine(
             bot_id=str(args.get("bot_id") or "chief"),
@@ -27,6 +27,8 @@ def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
             interval_s=args.get("interval_s"),
             timezone=str(args.get("timezone") or "local"),
             deliver_to=args.get("deliver_to", "bot_dm"),
+            delivery_channel=str(args.get("delivery_channel") or ""),
+            delivery_recipient=str(args.get("delivery_recipient") or ""),
             folder=str(args.get("folder") or ""),
             enabled=False,
             routine_id=str(args.get("routine_id") or ""),
@@ -144,7 +146,9 @@ def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
                 "trigger_type": {"type": "string", "enum": ["cron", "interval", "webhook", "event"]},
                 "cron_expr": {"type": "string"},
                 "interval_s": {"type": "number"},
-                "deliver_to": {"type": "string", "enum": ["main_chat", "bot_dm", "silent"], "default": "bot_dm"},
+                "deliver_to": {"type": "string", "enum": ["main_chat", "bot_dm", "silent", "channel"], "default": "bot_dm"},
+                "delivery_channel": {"type": "string", "description": "Messaging channel when deliver_to is channel (local_log, imessage, telegram, discord, slack, webhook, email)"},
+                "delivery_recipient": {"type": "string", "description": "Recipient target when deliver_to is channel"},
                 "folder": {"type": "string"},
             },
             "required": ["name", "instruction"],

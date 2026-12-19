@@ -95,6 +95,8 @@ def register_grokbot_routes(
                 interval_s=body.get("interval_s"),
                 timezone=str(body.get("timezone") or "local"),
                 deliver_to=str(body.get("deliver_to") or "bot_dm"),
+                delivery_channel=str(body.get("delivery_channel") or ""),
+                delivery_recipient=str(body.get("delivery_recipient") or ""),
                 folder=str(body.get("folder") or ""),
                 event_source=str(body.get("event_source") or ""),
                 event_filter=str(body.get("event_filter") or ""),

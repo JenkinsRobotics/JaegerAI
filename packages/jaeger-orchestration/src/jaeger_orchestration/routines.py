@@ -88,6 +88,17 @@ def is_silent_pass(text: str) -> bool:
     return bool(_PASS_RE.match(str(text or "")))
 
 
+SUPPORTED_DELIVERY_CHANNELS = (
+    "local_log",
+    "imessage",
+    "telegram",
+    "discord",
+    "slack",
+    "webhook",
+    "email",
+)
+
+
 @dataclass
 class BotRoutine:
     routine_id: str
@@ -98,7 +109,9 @@ class BotRoutine:
     cron_expr: str = ""
     interval_s: float | None = None
     timezone: str = "local"
-    deliver_to: str = "bot_dm"  # main_chat | bot_dm | room | silent
+    deliver_to: str = "bot_dm"  # main_chat | bot_dm | channel | room | silent
+    delivery_channel: str = ""
+    delivery_recipient: str = ""
     folder: str = ""
     event_source: str = ""
     event_filter: str = ""
@@ -150,6 +163,8 @@ class RoutineStore:
                     interval_s REAL,
                     timezone TEXT NOT NULL DEFAULT 'local',
                     deliver_to TEXT NOT NULL DEFAULT 'bot_dm',
+                    delivery_channel TEXT NOT NULL DEFAULT '',
+                    delivery_recipient TEXT NOT NULL DEFAULT '',
                     folder TEXT NOT NULL DEFAULT '',
                     event_source TEXT NOT NULL DEFAULT '',
                     event_filter TEXT NOT NULL DEFAULT '',
@@ -170,6 +185,10 @@ class RoutineStore:
             cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(bot_routines)").fetchall()}
             if "deliver_to" not in cols:
                 conn.execute("ALTER TABLE bot_routines ADD COLUMN deliver_to TEXT NOT NULL DEFAULT 'bot_dm'")
+            if "delivery_channel" not in cols:
+                conn.execute("ALTER TABLE bot_routines ADD COLUMN delivery_channel TEXT NOT NULL DEFAULT ''")
+            if "delivery_recipient" not in cols:
+                conn.execute("ALTER TABLE bot_routines ADD COLUMN delivery_recipient TEXT NOT NULL DEFAULT ''")
 
     @staticmethod
     def _row_to_routine(row: sqlite3.Row) -> BotRoutine:
@@ -183,6 +202,8 @@ class RoutineStore:
             interval_s=float(row["interval_s"]) if row["interval_s"] is not None else None,
             timezone=str(row["timezone"]),
             deliver_to=str(row["deliver_to"]) if "deliver_to" in row.keys() else "bot_dm",
+            delivery_channel=str(row["delivery_channel"]) if "delivery_channel" in row.keys() else "",
+            delivery_recipient=str(row["delivery_recipient"]) if "delivery_recipient" in row.keys() else "",
             folder=str(row["folder"]),
             event_source=str(row["event_source"]),
             event_filter=str(row["event_filter"]),
@@ -208,6 +229,8 @@ class RoutineStore:
         interval_s: float | None = None,
         timezone: str = "local",
         deliver_to: str = "bot_dm",
+        delivery_channel: str = "",
+        delivery_recipient: str = "",
         folder: str = "",
         event_source: str = "",
         event_filter: str = "",
@@ -221,8 +244,23 @@ class RoutineStore:
         trig = str(trigger_type or "cron").strip().lower()
         clean_tz = str(timezone or "local").strip()[:64] or "local"
         clean_deliver = str(deliver_to or "bot_dm").strip().lower()
-        if clean_deliver not in ("main_chat", "bot_dm", "room", "silent"):
+        if clean_deliver not in ("main_chat", "bot_dm", "channel", "room", "silent"):
             clean_deliver = "bot_dm"
+        clean_channel = ""
+        clean_recipient = ""
+        if clean_deliver == "channel":
+            clean_channel = str(delivery_channel or "").strip().lower()
+            clean_recipient = str(delivery_recipient or "").strip()[:240]
+            if clean_channel not in SUPPORTED_DELIVERY_CHANNELS:
+                raise RoutineError(
+                    "bad_delivery",
+                    f"Unsupported delivery_channel: {clean_channel!r}",
+                )
+            if not clean_recipient:
+                raise RoutineError(
+                    "bad_delivery",
+                    "delivery_recipient is required when deliver_to='channel'.",
+                )
         if not bid or not clean_name or not clean_instr:
             raise RoutineError("bad_input", "bot_id, name, and instruction are required.")
         if trig not in ("cron", "interval", "webhook", "event"):
@@ -258,15 +296,17 @@ class RoutineStore:
             conn.execute(
                 """INSERT INTO bot_routines(
                        routine_id, bot_id, name, instruction, trigger_type, cron_expr, interval_s,
-                       timezone, deliver_to, folder, event_source, event_filter, webhook_token, timeout_s,
-                       enabled, progress_note, next_run_at, last_run_at, last_status, created_at, updated_at
-                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                       timezone, deliver_to, delivery_channel, delivery_recipient, folder, event_source,
+                       event_filter, webhook_token, timeout_s, enabled, progress_note, next_run_at,
+                       last_run_at, last_status, created_at, updated_at
+                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT(routine_id) DO UPDATE SET
                        name=excluded.name, instruction=excluded.instruction, trigger_type=excluded.trigger_type,
                        cron_expr=excluded.cron_expr, interval_s=excluded.interval_s, timezone=excluded.timezone,
-                       deliver_to=excluded.deliver_to, folder=excluded.folder, event_source=excluded.event_source,
-                       event_filter=excluded.event_filter, webhook_token=excluded.webhook_token,
-                       timeout_s=excluded.timeout_s, enabled=excluded.enabled,
+                       deliver_to=excluded.deliver_to, delivery_channel=excluded.delivery_channel,
+                       delivery_recipient=excluded.delivery_recipient, folder=excluded.folder,
+                       event_source=excluded.event_source, event_filter=excluded.event_filter,
+                       webhook_token=excluded.webhook_token, timeout_s=excluded.timeout_s, enabled=excluded.enabled,
                        next_run_at=CASE WHEN bot_routines.trigger_type IS excluded.trigger_type
                            AND bot_routines.interval_s IS excluded.interval_s
                            AND bot_routines.cron_expr IS excluded.cron_expr
@@ -276,7 +316,7 @@ class RoutineStore:
                        updated_at=excluded.updated_at""",
                 (
                     rid, bid, clean_name, clean_instr, trig, clean_cron, clean_int,
-                    clean_tz, clean_deliver, str(folder or "").strip()[:400],
+                    clean_tz, clean_deliver, clean_channel, clean_recipient, str(folder or "").strip()[:400],
                     str(event_source or "").strip().lower()[:40], str(event_filter or "").strip()[:200],
                     wh_token, max(30.0, min(float(timeout_s), 86400.0)),
                     1 if enabled else 0, progress, next_at,

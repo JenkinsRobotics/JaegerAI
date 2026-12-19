@@ -12,7 +12,14 @@ from typing import Any, Mapping, Sequence
 
 from jaeger_contracts import SandboxProfile
 from jaeger_models import infer_local_model_backend
-from jaeger_orchestration import BotRoutine, FollowUpItem, PriorityTier, RoutineError, is_silent_pass
+from jaeger_orchestration import (
+    SUPPORTED_DELIVERY_CHANNELS,
+    BotRoutine,
+    FollowUpItem,
+    PriorityTier,
+    RoutineError,
+    is_silent_pass,
+)
 
 from ..coordinator import ACTIVE_RUN_CONTEXT
 from ..store import MAIN_CHAT_SESSION_ID
@@ -59,7 +66,12 @@ def dispatch_routine_run(rt: Any, routine: BotRoutine, *, trigger_payload: Mappi
         prompt += f"\n\n[Trigger payload]\n{str(dict(trigger_payload))[:1500]}"
     try:
         profile = _routine_profile(rt, routine.folder or '')
-        if routine.deliver_to not in ('main_chat', 'bot_dm', 'silent'):
+        if routine.deliver_to not in ('main_chat', 'bot_dm', 'silent', 'channel'):
+            raise ValueError
+        if routine.deliver_to == 'channel' and (
+            routine.delivery_channel not in SUPPORTED_DELIVERY_CHANNELS
+            or not str(routine.delivery_recipient or '').strip()
+        ):
             raise ValueError
     except (ValueError, OSError, RuntimeError):
         rt.routines.record_outcome(routine.routine_id, 'blocked_scope')
@@ -108,6 +120,51 @@ def dispatch_routine_run(rt: Any, routine: BotRoutine, *, trigger_payload: Mappi
                 "scheduled.result",
                 {"bot_id": routine.bot_id, "routine_id": routine.routine_id, "session_id": MAIN_CHAT_SESSION_ID, "ok": ok},
             )
+        elif routine.deliver_to == "channel":
+            channels = getattr(rt, "channels", None)
+            if channels is None:
+                logger.warning(
+                    "Channel hub unavailable for routine %s (%s -> %s)",
+                    routine.routine_id,
+                    routine.delivery_channel,
+                    routine.delivery_recipient,
+                )
+                rt.global_bus.publish(
+                    "scheduled.result",
+                    {
+                        "bot_id": routine.bot_id,
+                        "routine_id": routine.routine_id,
+                        "session_id": sid,
+                        "ok": ok,
+                        "deliver_to": "channel",
+                        "channel": routine.delivery_channel,
+                        "recipient": routine.delivery_recipient,
+                        "delivery_status": "unavailable",
+                    },
+                )
+            else:
+                delivery_key = f"routine:{routine.routine_id}:{aid or int(t0 * 1000)}"
+                msg = channels.enqueue(
+                    channel=routine.delivery_channel,
+                    recipient=routine.delivery_recipient,
+                    body=body,
+                    approved=(routine.delivery_channel == "local_log"),
+                    delivery_key=delivery_key,
+                )
+                rt.global_bus.publish(
+                    "scheduled.result",
+                    {
+                        "bot_id": routine.bot_id,
+                        "routine_id": routine.routine_id,
+                        "session_id": sid,
+                        "ok": ok,
+                        "deliver_to": "channel",
+                        "channel": msg.channel,
+                        "recipient": msg.recipient,
+                        "message_id": msg.message_id,
+                        "delivery_status": msg.status,
+                    },
+                )
         else:
             append_bot_dm_message(
                 rt,

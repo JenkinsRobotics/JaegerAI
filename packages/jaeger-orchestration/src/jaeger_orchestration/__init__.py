@@ -17,6 +17,7 @@ from .roster import BotRoster, DEFAULT_SPECIALISTS, SpecialistBot
 from .routines import (
     BotExchangeStore,
     BotRoutine,
+    SUPPORTED_DELIVERY_CHANNELS,
     FollowUpItem,
     FollowUpStore,
     RoutineError,
@@ -100,6 +101,7 @@ __all__ = [
     "BotExchangeStore",
     "BotRoster",
     "BotRoutine",
+    "SUPPORTED_DELIVERY_CHANNELS",
     "CheckBackItem",
     "CheckBackStore",
     "Command",

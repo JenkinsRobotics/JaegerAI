@@ -12,7 +12,13 @@ def _info(row):
         # The dedicated run endpoint is not a navigation action.
         'actions': [],
     }
-    if row.deliver_to in _DELIVERY:
+    if row.deliver_to == 'channel':
+        ch = getattr(row, 'delivery_channel', '') or ''
+        rcpt = getattr(row, 'delivery_recipient', '') or ''
+        info['delivery'] = f'Channel ({ch}: {rcpt})' if ch and rcpt else 'Channel'
+        info['delivery_channel'] = ch
+        info['delivery_recipient'] = rcpt
+    elif row.deliver_to in _DELIVERY:
         info['delivery'] = _DELIVERY[row.deliver_to]
     if row.trigger_type == 'cron':
         info['cron'] = row.cron_expr
