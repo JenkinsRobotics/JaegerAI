@@ -371,7 +371,7 @@ def create_gateway_app(
     vault = vault_service or VaultService(store.db_path.parent / "vault.db")
     app[VAULT_KEY] = vault
     register_vault_routes(app, vault=vault, global_bus=global_bus)
-    active_idle_restart = idle_restart or coordinator.idle_restart or IdleRestartController()
+    active_idle_restart = idle_restart or (coordinator.idle_restart if coordinator is not None else None) or IdleRestartController()
     owned_ledger = delivery_ledger is None
     active_delivery_ledger = delivery_ledger or DeliveryLedger(store.db_path.parent / "delivery_ledger.sqlite3")
     register_reliability_routes(

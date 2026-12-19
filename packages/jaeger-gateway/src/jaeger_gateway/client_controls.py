@@ -234,7 +234,10 @@ class ClientToolGate:
 
     def list_tools(self):
         """Expose the same turn-local boundary to routing and execution."""
-        return [row for row in self.tools.list_tools() if self._permitted(row["name"])]
+        list_fn = getattr(self.tools, "list_tools", None)
+        if not callable(list_fn):
+            return []
+        return [row for row in list_fn() if self._permitted(row["name"])]
 
     def get_spec(self, name):
         return self.tools.get_spec(name) if self._permitted(name) else None

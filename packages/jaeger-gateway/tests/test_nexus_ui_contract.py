@@ -103,6 +103,7 @@ async def test_latest_messages_page_has_role_content_and_time_in_order(runtime: 
 
 @pytest.mark.asyncio
 async def test_models_list_and_routing_get_put_round_trip(runtime: Any) -> None:
+    runtime.routing.update(primary="ollama:contract-fixture")
     async with _served(runtime) as client:
         models = await client.get("/v1/models")
         assert models.status == 200
