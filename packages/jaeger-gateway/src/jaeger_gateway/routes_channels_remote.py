@@ -16,7 +16,7 @@ from .routes_channels_pairing import register_channel_pairing_routes
 from .routes_helpers import owner_local_only, strict_json_object
 from .store import RequestConflictError
 
-SUPPORTED_EXTERNAL_CHANNELS = frozenset({"telegram", "discord", "slack", "imessage", "webhook"})
+SUPPORTED_EXTERNAL_CHANNELS = frozenset({"telegram", "discord", "slack", "imessage", "matrix", "webhook"})
 
 
 async def channels_reconcile(request: web.Request, *, channel_hub: Any) -> web.Response:

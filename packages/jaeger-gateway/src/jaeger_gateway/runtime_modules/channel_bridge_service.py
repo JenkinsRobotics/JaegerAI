@@ -13,10 +13,12 @@ from typing import Any, Mapping
 from jaeger_authority import redact_text
 from jaeger_channels import (
     DiscordChannelPoller,
+    MatrixChannelPoller,
     SlackChannelPoller,
     TelegramPoller,
     build_discord_adapter,
     build_imessage_adapter,
+    build_matrix_adapter,
     build_slack_adapter,
     build_telegram_adapter,
 )
@@ -169,6 +171,31 @@ def register_configured_channels(rt: Any) -> None:
     im_cfg = cfg.get("imessage") if isinstance(cfg.get("imessage"), Mapping) else {}
     if sys.platform == "darwin" and bool(im_cfg.get("enabled", False)):
         rt.channels.register_adapter("imessage", build_imessage_adapter())
+
+    mx_cfg = cfg.get("matrix") if isinstance(cfg.get("matrix"), Mapping) else {}
+    mx_url = str(mx_cfg.get("homeserver_url") or "").strip()
+    mx_tok = str(mx_cfg.get("access_token") or "").strip()
+    if mx_url and mx_tok and bool(mx_cfg.get("enabled", True)):
+        try:
+            rt.channels.register_adapter("matrix", build_matrix_adapter(mx_url, mx_tok))
+            if bool(mx_cfg.get("poll_inbound", True)):
+                rooms = [str(r).strip() for r in (mx_cfg.get("room_ids") or ()) if str(r).strip()]
+                allowed_s = {str(s).strip() for s in (mx_cfg.get("allowed_senders") or ()) if str(s).strip()}
+                bot_uid = str(mx_cfg.get("bot_user_id") or "").strip() or None
+                rt.channel_ingress.register_poller(
+                    "matrix",
+                    MatrixChannelPoller(
+                        mx_url,
+                        mx_tok,
+                        on_message=rt._handle_channel_inbound,
+                        room_ids=rooms or None,
+                        allowed_senders=allowed_s or None,
+                        bot_user_id=bot_uid,
+                        auto_reply_owner=bool(mx_cfg.get("auto_reply_owner", False)),
+                    ),
+                )
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def active_run_sessions(rt: Any) -> list[str]:
