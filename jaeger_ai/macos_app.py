@@ -16,6 +16,7 @@ from .stack import stack_up
 from .webui import installed_webui
 
 ROOT = Path(__file__).resolve().parents[1]
+MACOS_APP_VERSION = "0.0.9-dev"
 _LSREGISTER = Path(
     "/System/Library/Frameworks/CoreServices.framework/Frameworks/"
     "LaunchServices.framework/Support/lsregister"
@@ -68,12 +69,14 @@ def _prune_stale_cached_apps(cache: Path, keep_revision: str) -> None:
 
 
 def build_app(gateway_url: str, cache: Path) -> Path:
-    from . import __version__
-
     source = ROOT / "apps" / "macos"
     plist = plistlib.loads((source / "Info.plist").read_bytes())
     plist["JaegerGatewayURL"] = gateway_url
-    plist["CFBundleShortVersionString"] = __version__
+    # The 0.0.9-dev branch stamps the Mac app bundle as 0.0.9-dev. The product
+    # version (jaeger_ai.__version__) stays 0.0.8 until 0.0.9 is cut, because
+    # jaeger.toml and the gateway version must stay aligned with it.
+    plist["CFBundleShortVersionString"] = MACOS_APP_VERSION
+    plist["CFBundleVersion"] = MACOS_APP_VERSION
     info = plistlib.dumps(plist)
     sources = sorted(source.glob("*.swift"))
     digest = hashlib.sha256(info)
