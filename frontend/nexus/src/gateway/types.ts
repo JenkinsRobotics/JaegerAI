@@ -467,6 +467,16 @@ export interface Gateway {
   /** Dry-run local JEV Auto-review without mutating audit history (`POST /v1/approvals/auto-review/test`). */
   testAutoReview?(input: AutoReviewTestInput): Promise<AutoReviewTestResult>;
   /** Approvals waiting for the user (`GET /v1/approvals`). */
+  /** Control Plane: configured providers and reachability (GET /v1/models/providers). */
+  getModelProviders?(): Promise<Record<string, unknown>>;
+  /** Control Plane: providers cooling down (GET /v1/models/rests). */
+  getModelRests?(): Promise<Record<string, unknown>>;
+  /** Control Plane: usage ledger and provider telemetry (GET /v1/models/telemetry). */
+  getModelTelemetry?(windowDays?: number): Promise<Record<string, unknown>>;
+  /** Control Plane: business team and budget summary (GET /v1/business/team). */
+  getBusinessTeam?(): Promise<Record<string, unknown>>;
+  /** Control Plane: 24h cloud spend, budget caps and governor previews (GET /v1/system/efficiency). */
+  getSystemEfficiency?(): Promise<Record<string, unknown>>;
   pendingApprovals(): Promise<number>;
   onEvent(handler: (event: GatewayEvent) => void): () => void;
 }

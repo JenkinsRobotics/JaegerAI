@@ -2218,6 +2218,34 @@ export class RestClient {
       deleted: data.deleted === true,
     };
   }
+
+  // ---- Control Plane (settings/control-plane.tsx) ----
+
+  /** Control Plane: configured providers and reachability (GET /v1/models/providers). Raw body; see control-plane-model.ts. */
+  async getModelProviders(): Promise<Record<string, unknown>> {
+    return this.call<Json>('GET', '/v1/models/providers');
+  }
+
+  /** Control Plane: providers cooling down after errors/limits (GET /v1/models/rests) -> {ok, rests: [{provider_key, reason, streak, until, updated_at}], count}. */
+  async getModelRests(): Promise<Record<string, unknown>> {
+    return this.call<Json>('GET', '/v1/models/rests');
+  }
+
+  /** Control Plane: usage ledger and live provider telemetry (GET /v1/models/telemetry). */
+  async getModelTelemetry(windowDays?: number): Promise<Record<string, unknown>> {
+    const qs = typeof windowDays === 'number' && Number.isFinite(windowDays) && windowDays > 0 ? '?window_days=' + encodeURIComponent(String(windowDays)) : '';
+    return this.call<Json>('GET', '/v1/models/telemetry' + qs);
+  }
+
+  /** Control Plane: business team and budget summary (GET /v1/business/team) -> {ok, team, budgets, projects}. */
+  async getBusinessTeam(): Promise<Record<string, unknown>> {
+    return this.call<Json>('GET', '/v1/business/team');
+  }
+
+  /** Control Plane: 24h cloud spend, budget caps and governor previews (GET /v1/system/efficiency). */
+  async getSystemEfficiency(): Promise<Record<string, unknown>> {
+    return this.call<Json>('GET', '/v1/system/efficiency');
+  }
 }
 
 export function toEstopStatus(value: unknown): EstopStatus {
