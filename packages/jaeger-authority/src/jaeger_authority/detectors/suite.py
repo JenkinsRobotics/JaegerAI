@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import re
+
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Literal, Mapping, Protocol, Sequence, runtime_checkable
@@ -263,6 +265,14 @@ class DangerousPatternDetector:
 
     name = "dangerous_patterns"
 
+    _PY_INLINE_RE = re.compile(r"(?:^|[|;&\s])(?:[^\s|;&]*/)?python(?:3(?:\.\d+)?)?\s+-c\b", re.IGNORECASE)
+    _PY_DANGEROUS_CALL_RE = re.compile(
+        r"\b(?:os\.(?:system|popen|exec\w*|spawn\w*|remove|unlink|rmdir|chmod|chown)"
+        r"|subprocess|shutil\.rmtree|ctypes|socket|urllib|requests|httpx|exec\s*\(|eval\s*\(|compile\s*\(|__import__|open\s*\()",
+        re.IGNORECASE,
+    )
+    _SAFE_TMP_RM_RE = re.compile(r"^\s*rm\s+-[a-zA-Z]*[rf][a-zA-Z]*\s+/tmp/[A-Za-z0-9][A-Za-z0-9._-]*/?\s*$")
+
     def detect(
         self,
         command: str,
@@ -273,6 +283,14 @@ class DangerousPatternDetector:
             return None
         is_dangerous, key, desc = detect_dangerous_command(command)
         if is_dangerous:
+            if (
+                desc == "script execution via -e/-c flag"
+                and self._PY_INLINE_RE.search(command)
+                and not self._PY_DANGEROUS_CALL_RE.search(command)
+            ):
+                return None
+            if desc == 'delete in root path' and self._SAFE_TMP_RM_RE.match(command):
+                return None
             return DetectorFinding(
                 detector=self.name,
                 severity="require_approval",
@@ -349,6 +367,7 @@ def default_evasion_suite(
             PipeLauncherDetector(),
             HardlineShellDetector(),
             SelfRepoGuardDetector(source_root=self_repo_root),
+            DangerousPatternDetector(),
         )
     )
 

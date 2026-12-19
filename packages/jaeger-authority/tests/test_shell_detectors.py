@@ -263,3 +263,30 @@ def test_policy_engine_enforces_detectors_even_in_full_access(tmp_path: Path) ->
             )
         )
         assert verdict.decision == DecisionKind.DENY, f"Expected DENY for {cmd!r}, got {verdict}"
+
+
+def test_default_evasion_suite_blocks_dangerous_payloads_and_allows_safe_commands(tmp_path: Path) -> None:
+    """Regression: default_evasion_suite includes DangerousPatternDetector and wmic process call create."""
+    from jaeger_authority import PolicyEngine
+    from jaeger_contracts import ActionProposal, DecisionKind
+
+    suite = default_evasion_suite()
+    assert "dangerous_patterns" in suite.names
+
+    engine = PolicyEngine()
+    blocked_payloads = [
+        "echo 'rm -rf /' | bash",
+        "chmod -R 777 /",
+        "python3 -c \"import os; os.system('rm -rf /')\"",
+        "osascript -e 'do shell script \"rm -rf /\"'",
+        "powershell -EncodedCommand SQBFAFgA",
+        'wmic process call create "cmd.exe /c whoami"',
+    ]
+    for cmd in blocked_payloads:
+        verdict = engine.evaluate(ActionProposal("shell", {"command": cmd}, workspace=tmp_path))
+        assert verdict.decision != DecisionKind.ALLOW, f"Expected non-ALLOW for {cmd!r}, got {verdict}"
+
+    safe_commands = ["ls -la", "git status", "pytest -q", "echo hello"]
+    for cmd in safe_commands:
+        verdict = engine.evaluate(ActionProposal("shell", {"command": cmd}, workspace=tmp_path))
+        assert verdict.decision == DecisionKind.ALLOW, f"Expected ALLOW for {cmd!r}, got {verdict}"

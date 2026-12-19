@@ -59,7 +59,7 @@ def register_intake_routes(
                 if state["index"] is None:
                     from jaeger_memory.intake import KnowledgeIndex, OllamaEmbeddingClient
 
-                    state["index"] = KnowledgeIndex(_store(), embedder=OllamaEmbeddingClient())
+                    state["index"] = KnowledgeIndex(_store(), embedder=OllamaEmbeddingClient(timeout=1.5))
         return state["index"]
 
     def _run_search(query: str, sources: Any, people: Any, since: Any, limit: int) -> list[Any]:

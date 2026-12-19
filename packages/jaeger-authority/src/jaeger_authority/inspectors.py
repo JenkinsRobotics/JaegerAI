@@ -326,19 +326,20 @@ class DestructiveAndEvasionInspector:
                 **(dict(proposal.context) if proposal.context else {}),
                 "workspace": str(proposal.workspace),
             }
-            finding = self._detector_suite.first_hit(cmd, context=det_ctx)
-            if finding is not None:
-                if finding.severity == "deny":
-                    return PolicyVerdict(
-                        DecisionKind.DENY,
-                        finding.reason,
-                        f"shell_evasion:{finding.detector}",
-                        proposal_id=proposal.proposal_id,
-                    )
+            deny_finding = self._detector_suite.first_hit(cmd, context=det_ctx, severity="deny")
+            if deny_finding is not None:
+                return PolicyVerdict(
+                    DecisionKind.DENY,
+                    deny_finding.reason,
+                    f"shell_evasion:{deny_finding.detector}",
+                    proposal_id=proposal.proposal_id,
+                )
+            cat_early = catastrophic_reason(proposal.tool_name, proposal.arguments)
+            if cat_early:
                 return PolicyVerdict(
                     DecisionKind.REQUIRE_APPROVAL,
-                    finding.reason,
-                    finding.detector,
+                    f"Hard safety floor requires fresh owner approval: {cat_early}",
+                    self.name,
                     proposal_id=proposal.proposal_id,
                 )
             # Wire tirith pre-exec Unicode/homoglyph/injection scanner when enabled
@@ -379,6 +380,15 @@ class DestructiveAndEvasionInspector:
                 self.name,
                 proposal_id=proposal.proposal_id,
             )
+        if tool in SHELL_TOOL_IDS:
+            approval_finding = self._detector_suite.first_hit(cmd, context=det_ctx, severity="require_approval")
+            if approval_finding is not None:
+                return PolicyVerdict(
+                    DecisionKind.REQUIRE_APPROVAL,
+                    approval_finding.reason,
+                    approval_finding.detector,
+                    proposal_id=proposal.proposal_id,
+                )
         return None
 
 

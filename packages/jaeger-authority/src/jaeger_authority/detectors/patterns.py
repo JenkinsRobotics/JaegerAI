@@ -605,6 +605,7 @@ DANGEROUS_PATTERNS = [
     # DANGEROUS_PATTERNS_COMPILED swaps in WmicShadowDeleteMatcher (approval/detection/wmic.py), which checks each
     # command-position word (wrappers, full paths, cmd /c, pwsh) instead of an unanchored regex over the whole line.
     (r'wmic shadowcopy delete', _WMIC_SHADOW_DELETE_DESCRIPTION),
+    (r'\bwmic(?:\.exe)?\b[^\n]*\bprocess\s+call\s+create\b', "spawn process via wmic"),
     (r'\bwbadmin\b[^\n]*\bdelete\b', "delete backups (wbadmin)"),
     (r'\bbcdedit\b[^\n]*\s/set\b', "modify boot configuration (bcdedit /set)"),
     # Registry deletion with force flag.
