@@ -265,7 +265,7 @@ class DangerousPatternDetector:
 
     name = "dangerous_patterns"
 
-    _PY_INLINE_RE = re.compile(r"(?:^|[|;&\s])(?:[^\s|;&]*/)?python(?:3(?:\.\d+)?)?\s+-c\b", re.IGNORECASE)
+    _PY_INLINE_RE = re.compile(r"(?:^|[|;&\s])(?:[^\s|;&]*/)?python(?:3(?:\.\d+)?)?(?:\s+-[a-zA-Z]+)*\s+-c\b", re.IGNORECASE)
     _PY_DANGEROUS_CALL_RE = re.compile(
         r"\b(?:os\.(?:system|popen|exec\w*|spawn\w*|remove|unlink|rmdir|chmod|chown)"
         r"|subprocess|shutil\.rmtree|ctypes|socket|urllib|requests|httpx|exec\s*\(|eval\s*\(|compile\s*\(|__import__|open\s*\()",
