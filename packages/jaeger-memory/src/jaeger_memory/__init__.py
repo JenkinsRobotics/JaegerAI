@@ -1,6 +1,20 @@
 """jaeger-memory: SQLite WAL checkpoints+writes, history invariants, context guard, compaction, offloading."""
 
-from . import compactor, context_guard, history, history_processors, learning, markdown_sync, statusbar
+from . import backup, compactor, context_guard, history, history_processors, learning, markdown_sync, statusbar
+from .backup import (
+    BackupError,
+    BackupManifest,
+    DatabaseBackupEntry,
+    PruneReport,
+    RestoreReport,
+    SqliteBackupManager,
+    VerifyReport,
+    atomic_write_json,
+    backup_sqlite_file,
+    is_sqlite_file,
+    sha256_file,
+    verify_sqlite_integrity,
+)
 from .markdown_sync import (
     export_memory_markdown,
     import_memory_markdown,
@@ -58,6 +72,19 @@ from .store import (
 from .wiki import LocalWikiStore, WIKI_SECTIONS, WikiStoreError
 
 __all__ = [
+    "BackupError",
+    "BackupManifest",
+    "DatabaseBackupEntry",
+    "PruneReport",
+    "RestoreReport",
+    "SqliteBackupManager",
+    "VerifyReport",
+    "atomic_write_json",
+    "backup",
+    "backup_sqlite_file",
+    "is_sqlite_file",
+    "sha256_file",
+    "verify_sqlite_integrity",
     "ContextBudget",
     "ContextGuard",
     "ContextOverflow",
