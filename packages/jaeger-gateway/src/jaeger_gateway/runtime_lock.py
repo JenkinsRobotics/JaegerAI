@@ -13,8 +13,17 @@ from __future__ import annotations
 
 import contextlib
 import errno
-import fcntl
 import json
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows lacks fcntl
+    fcntl = None  # type: ignore[assignment]
+
+try:
+    import msvcrt
+except ImportError:  # pragma: no cover - POSIX lacks msvcrt
+    msvcrt = None  # type: ignore[assignment]
 import os
 import socket
 import time
@@ -24,6 +33,38 @@ from pathlib import Path
 from types import TracebackType
 
 DEFAULT_LOCK_NAME = "gateway.runtime.lock"
+
+_LOCK_CONTENTION_ERRNOS = frozenset(
+    e
+    for e in (
+        getattr(errno, "EAGAIN", None),
+        getattr(errno, "EACCES", None),
+        getattr(errno, "EWOULDBLOCK", None),
+        getattr(errno, "EDEADLK", None),
+    )
+    if e is not None
+)
+
+
+def _lock_fd_nonblocking(fd: int) -> None:
+    if fcntl is not None:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return
+    if msvcrt is not None:
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        return
+    raise RuntimeLockError("No supported file locking backend (fcntl/msvcrt) available on this platform")
+
+
+def _unlock_fd(fd: int) -> None:
+    if fcntl is not None:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return
+    if msvcrt is not None:
+        with contextlib.suppress(OSError):
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
 
 
 @dataclass
@@ -135,12 +176,13 @@ class RuntimeLock:
         self.state_dir.mkdir(parents=True, exist_ok=True)
         fd = os.open(str(self.lock_path), os.O_RDWR | os.O_CREAT | getattr(os, "O_CLOEXEC", 0), 0o600)
         try:
-            with contextlib.suppress(OSError):  # e.g. foreign-owned file on exotic fs
-                os.fchmod(fd, 0o600)
+            if hasattr(os, "fchmod"):
+                with contextlib.suppress(OSError):  # e.g. foreign-owned file on exotic fs
+                    os.fchmod(fd, 0o600)
             try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                _lock_fd_nonblocking(fd)
             except OSError as exc:
-                if exc.errno not in (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK):
+                if exc.errno not in _LOCK_CONTENTION_ERRNOS:
                     raise
                 owner = self._read_fd_owner(fd)
                 if owner is None:
@@ -206,7 +248,7 @@ class RuntimeLock:
         self._identity = None
         self._owner = None
         try:
-            fcntl.flock(fd, fcntl.LOCK_UN)
+            _unlock_fd(fd)
         finally:
             os.close(fd)
 

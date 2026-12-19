@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import os
 import sqlite3
 import stat
@@ -393,3 +394,35 @@ def test_runtime_close_logs_when_delivery_ledger_close_raises(caplog) -> None:
     with caplog.at_level(logging.DEBUG, logger="jaeger_gateway.runtime"):
         rt.close()
     assert any("DeliveryLedger close failed" in rec.message for rec in caplog.records)
+
+
+def test_runtime_lock_msvcrt_fallback_when_fcntl_absent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Windows lacks fcntl; verify RuntimeLock falls back to msvcrt.locking cleanly."""
+    from types import SimpleNamespace
+    import jaeger_gateway.runtime_lock as rl_mod
+
+    locked_fds: set[int] = set()
+
+    def _fake_locking(fd: int, mode: int, nbytes: int) -> None:
+        if mode == 2:  # LK_NBLCK
+            if fd in locked_fds or locked_fds:
+                raise OSError(errno.EACCES, "already locked")
+            locked_fds.add(fd)
+        elif mode == 0:  # LK_UNLCK
+            locked_fds.discard(fd)
+
+    fake_msvcrt = SimpleNamespace(LK_UNLCK=0, LK_NBLCK=2, locking=_fake_locking)
+    monkeypatch.setattr(rl_mod, "fcntl", None)
+    monkeypatch.setattr(rl_mod, "msvcrt", fake_msvcrt)
+
+    lock1 = rl_mod.RuntimeLock(tmp_path)
+    owner = lock1.acquire()
+    assert owner.pid == os.getpid()
+    assert lock1.held
+
+    lock2 = rl_mod.RuntimeLock(tmp_path)
+    with pytest.raises(rl_mod.RuntimeLockError):
+        lock2.acquire()
+
+    lock1.release()
+    assert not locked_fds

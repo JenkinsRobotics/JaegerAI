@@ -7,7 +7,10 @@ on the existing assignments table (no duplicate subagent database table).
 from __future__ import annotations
 
 import json
+import logging
 import time
+
+logger = logging.getLogger(__name__)
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any
@@ -502,6 +505,7 @@ class SubagentResumeController:
                 try:
                     dispatch(rec, spec, brief)
                 except Exception as exc:
+                    logger.exception("Failed to auto-resume subagent %s", assignment_id)
                     dispatch_errors.append({"assignment_id": assignment_id, "error": str(exc)[:240]})
                     continue
             with self.runtime._lock, self.runtime._connect() as conn:

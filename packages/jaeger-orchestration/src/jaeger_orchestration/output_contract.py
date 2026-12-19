@@ -8,7 +8,10 @@ structured retry-message generation when subagent output violates its contract.
 from __future__ import annotations
 
 import json
+import logging
 import re
+
+logger = logging.getLogger(__name__)
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -81,8 +84,8 @@ def _extract_balanced_json(text: str) -> tuple[Any, str] | None:
                 best = (parsed, text[idx:end])
                 idx = end
                 continue
-            except json.JSONDecodeError:
-                pass
+            except json.JSONDecodeError as exc:
+                logger.debug("Skipping non-JSON token at offset %d: %s", idx, exc)
         idx += 1
     return best
 
@@ -98,8 +101,8 @@ def extract_json_payload(text: str) -> tuple[Any, str, str | None]:
 
     try:
         return json.loads(raw), raw, None
-    except json.JSONDecodeError:
-        pass
+    except json.JSONDecodeError as exc:
+        logger.debug("Raw output is not standalone JSON, trying fenced/prose extraction: %s", exc)
 
     matches = list(_FENCE_RE.finditer(raw))
     for match in reversed(matches):
@@ -108,7 +111,8 @@ def extract_json_payload(text: str) -> tuple[Any, str, str | None]:
             continue
         try:
             return json.loads(candidate), candidate, None
-        except json.JSONDecodeError:
+        except json.JSONDecodeError as exc:
+            logger.debug("Skipping non-JSON fenced block: %s", exc)
             continue
 
     balanced = _extract_balanced_json(raw)

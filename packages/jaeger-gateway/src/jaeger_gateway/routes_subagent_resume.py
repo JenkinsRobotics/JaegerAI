@@ -14,6 +14,7 @@ Exposes inspection and owner-local lifecycle controls over durable subagent resu
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Callable, Mapping
 from typing import Any
 
@@ -30,20 +31,19 @@ SUBAGENT_RESUME_KEY: web.AppKey[SubagentResumeController] = web.AppKey(
 _CONTINUABLE_STATES = frozenset({"paused", "needs_input", "completed", "failed"})
 
 
+logger = logging.getLogger(__name__)
+
+
 def _parse_bool_query(value: str | None) -> bool:
     return str(value or "").strip().lower() in {"1", "true", "yes"}
 
 
-def register_subagent_resume_routes(
+def _register_subagent_read_routes(
     app: web.Application,
     *,
     controller: SubagentResumeController,
-    global_bus: Any = None,
-    on_continue: Callable[[str], Any] | None = None,
+    owner_local_only: Callable[[web.Request], bool],
 ) -> None:
-    """Register owner-local /v1/system/subagents/resume* routes."""
-    app[SUBAGENT_RESUME_KEY] = controller
-
     async def list_subagent_resumes(request: web.Request) -> web.Response:
         if not owner_local_only(request):
             return web.json_response({"ok": False, "error": "Subagent resume is owner-local only."}, status=403)
@@ -140,6 +140,22 @@ def register_subagent_resume_routes(
                 status=404,
             )
         return web.json_response(payload)
+
+    app.router.add_get("/v1/system/subagents/resume", list_subagent_resumes)
+    app.router.add_get("/v1/system/subagents/resume/{assignment_id}", get_subagent_resume)
+
+
+def register_subagent_resume_routes(
+    app: web.Application,
+    *,
+    controller: SubagentResumeController,
+    global_bus: Any = None,
+    on_continue: Callable[[str], Any] | None = None,
+) -> None:
+    """Register owner-local /v1/system/subagents/resume* routes."""
+    app[SUBAGENT_RESUME_KEY] = controller
+
+    _register_subagent_read_routes(app, controller=controller, owner_local_only=owner_local_only)
 
     async def post_subagent_resume_spec(request: web.Request) -> web.Response:
         if not owner_local_only(request):
@@ -268,6 +284,7 @@ def register_subagent_resume_routes(
                 await asyncio.to_thread(on_continue, assignment_id)
                 result["dispatched"] = True
             except Exception as exc:
+                logger.exception("Failed to dispatch continued subagent %s", assignment_id)
                 result["dispatched"] = False
                 result["dispatch_error"] = str(exc)[:240]
         emit_global(global_bus, "system.subagent_continued", result)
@@ -314,9 +331,7 @@ def register_subagent_resume_routes(
         emit_global(global_bus, "system.subagent_auto_resume", payload)
         return web.json_response(payload)
 
-    app.router.add_get("/v1/system/subagents/resume", list_subagent_resumes)
     app.router.add_post("/v1/system/subagents/resume/auto-resume", post_subagent_auto_resume)
-    app.router.add_get("/v1/system/subagents/resume/{assignment_id}", get_subagent_resume)
     app.router.add_post("/v1/system/subagents/resume/{assignment_id}/spec", post_subagent_resume_spec)
     app.router.add_post("/v1/system/subagents/resume/{assignment_id}/checkpoint", post_subagent_checkpoint)
     app.router.add_post("/v1/system/subagents/resume/{assignment_id}/stop", post_subagent_stop)
