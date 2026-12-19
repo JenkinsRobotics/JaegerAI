@@ -46,6 +46,9 @@ from .routes_web_push import WEB_PUSH_KEY, register_web_push_routes
 from .web_push import WebPushService
 from .routes_peers import PEER_LINKS_KEY, register_peer_routes
 from .peer_links import PeerLinkService
+from .delivery_ledger import DeliveryLedger
+from .idle_restart import IdleRestartController
+from .routes_reliability import register_reliability_routes
 from .routes_vault import VAULT_KEY, register_vault_routes
 from .vault import VaultService
 from .routes_settings import register_settings_routes
@@ -216,6 +219,8 @@ def create_gateway_app(
     health_auditor: Callable[[], dict[str, Any]] | None = None,
     self_healer: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     gateway_restarter: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    idle_restart: IdleRestartController | None = None,
+    delivery_ledger: DeliveryLedger | None = None,
     model_warmer: Callable[..., dict[str, Any]] | None = None,
     soak_reporter: Callable[[], dict[str, Any]] | None = None,
     soak_resetter: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
@@ -359,6 +364,20 @@ def create_gateway_app(
     vault = vault_service or VaultService(store.db_path.parent / "vault.db")
     app[VAULT_KEY] = vault
     register_vault_routes(app, vault=vault, global_bus=global_bus)
+    active_idle_restart = idle_restart or coordinator.idle_restart or IdleRestartController()
+    owned_ledger = delivery_ledger is None
+    active_delivery_ledger = delivery_ledger or DeliveryLedger(store.db_path.parent / "delivery_ledger.sqlite3")
+    register_reliability_routes(
+        app,
+        state_dir=store.db_path.parent,
+        idle_restart=active_idle_restart,
+        delivery_ledger=active_delivery_ledger,
+        global_bus=global_bus,
+    )
+    if owned_ledger:
+        async def _close_owned_ledger(_app: web.Application) -> None:
+            active_delivery_ledger.close()
+        app.on_cleanup.append(_close_owned_ledger)
     register_browser_routes(
         app, store=store, global_bus=global_bus,
         browser_status=browser_status, browser_grant=browser_grant,

@@ -9,8 +9,11 @@ import uuid
 from collections import deque
 from concurrent.futures import Future
 from contextvars import ContextVar
-from dataclasses import dataclass, field
-from typing import Any, Callable, Mapping
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, Any, Callable, Mapping
+
+if TYPE_CHECKING:
+    from .idle_restart import IdleRestartController
 
 from jaeger_authority import redact_text
 from jaeger_loop.primitives import MailPriority, TurnMailbox
@@ -67,11 +70,13 @@ class RunCoordinator:
         hub: SessionEventHub,
         executor: RunExecutor,
         worker_count: Callable[[], int] | None = None,
+        idle_restart: IdleRestartController | None = None,
     ) -> None:
         self._store = store
         self._hub = hub
         self._executor = executor
         self._worker_count = worker_count
+        self._idle_restart = idle_restart
         # Image-aware executors accept the run's images as a 5th positional arg; older ones take 4.
         try:
             self._executor_takes_images = len(inspect.signature(executor).parameters) >= 5
@@ -123,24 +128,7 @@ class RunCoordinator:
                 while pending:
                     item = pending.popleft()
                     if not replaced and item.request_id == request_id:
-                        updated.append(
-                            _QueuedRun(
-                                session_id=item.session_id,
-                                request_id=item.request_id,
-                                prompt=cleaned,
-                                future=item.future,
-                                start_guard=item.start_guard,
-                                owner_schedule_proposal_allowed=item.owner_schedule_proposal_allowed,
-                                images=item.images,
-                                image_attachments=item.image_attachments,
-                                character_id=item.character_id,
-                                agent_id=item.agent_id,
-                                embodiment=item.embodiment,
-                                client_controls=item.client_controls,
-                                voice_mode=item.voice_mode,
-                                enqueued_at=item.enqueued_at,
-                            )
-                        )
+                        updated.append(replace(item, prompt=cleaned))
                         replaced = True
                     else:
                         updated.append(item)
@@ -367,6 +355,9 @@ class RunCoordinator:
         with self._doorbell:
             if self._closed:
                 raise RuntimeError("Run coordinator is closed")
+            if self._idle_restart is not None and not self._idle_restart.is_accepting_work:
+                if not request_id or self._store.get_request(request_id) is None:
+                    raise RuntimeError("Gateway is draining for restart; new turns are temporarily paused")
             is_busy = session_id in self._active_sessions or bool(self._queues.get(session_id))
             if strat == "reject" and is_busy and (
                 not request_id or self._store.get_request(request_id) is None
@@ -412,6 +403,8 @@ class RunCoordinator:
             # A client detaching from a shared result must not cancel the admitted turn.
             fut.set_running_or_notify_cancel()
             self._live_requests[rid] = fut
+            if self._idle_restart is not None:
+                self._idle_restart.begin_work("turn", rid, allow_while_draining=True)
             fut.add_done_callback(lambda _done: self._forget_request(rid))
             if strat == "interrupt" and is_busy:
                 # Supersede queued work, abort active turn mailbox (Realtime barge-in), and mint a fresh generation
@@ -491,9 +484,15 @@ class RunCoordinator:
         )
         return rid, fut
 
+    @property
+    def idle_restart(self) -> IdleRestartController | None:
+        return self._idle_restart
+
     def _forget_request(self, request_id: str) -> None:
         with self._doorbell:
             self._live_requests.pop(request_id, None)
+        if self._idle_restart is not None:
+            self._idle_restart.end_work("turn", request_id)
 
     def _pop_next_ready(self) -> _QueuedRun | None:
         for sid, q in self._queues.items():
@@ -533,6 +532,8 @@ class RunCoordinator:
             self._mailboxes.pop(item.session_id, None)
             self._stop_requests.discard(item.request_id)
             self._doorbell.notify_all()
+        if self._idle_restart is not None:
+            self._idle_restart.end_work("turn", item.request_id)
 
     def _run_item(self, item: _QueuedRun) -> None:
         gen = self._hub.open_generation(item.session_id, request_id=item.request_id)

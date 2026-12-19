@@ -97,6 +97,12 @@ class ModularGatewayRuntime:
         return _launcher.build_runtime_app(self, serve_ui=serve_ui, auth=auth)
 
     def close(self) -> None:
+        ledger = self.__dict__.get("delivery_ledger")
+        if ledger is not None:
+            try:
+                ledger.close()
+            except Exception:  # noqa: BLE001
+                logger.debug("DeliveryLedger close failed", exc_info=True)
         if not any(k in self.__dict__ for k in ("_scheduler_thread", "coordinator", "mcp", "sysmon", "browser_manager", "subagents")):
             if "_scheduler_stop" in self.__dict__:
                 self.__dict__["_scheduler_stop"].set()
@@ -204,7 +210,9 @@ class ModularGatewayRuntime:
             "sandbox": ("jaeger_authority", "DisabledProcessSandbox", lambda: ((), {})),
             "tools": ("jaeger_tools", "ToolRegistry", lambda: ((), {"workspace": self.workspace, "policy": self.policy, "sandbox": self.sandbox, "autonomy_mode": self._autonomy_mode, "approval_handler": self._request_tool_approval})),
             "mcp": ("jaeger_mcp", "LiveMCPManager", lambda: (([],), {"image_dir": sd / "offload/mcp_images"})),
-            "coordinator": ("jaeger_gateway.coordinator", "RunCoordinator", lambda: ((), {"store": self.store, "hub": self.hub, "executor": self._execute_turn})),
+            "idle_restart": ("jaeger_gateway.idle_restart", "IdleRestartController", lambda: ((), {})),
+            "delivery_ledger": ("jaeger_gateway.delivery_ledger", "DeliveryLedger", lambda: ((sd / "delivery_ledger.sqlite3",), {})),
+            "coordinator": ("jaeger_gateway.coordinator", "RunCoordinator", lambda: ((), {"store": self.store, "hub": self.hub, "executor": self._execute_turn, "idle_restart": self.idle_restart})),
             "soak": ("jaeger_gateway.soak", "SoakMonitor", lambda: ((sd,), {})),
             "nudges": ("jaeger_loop", "LearningNudgeTracker", lambda: ((), {})),
         }

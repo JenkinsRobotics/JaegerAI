@@ -286,6 +286,8 @@ def build_runtime_app(
             dry_run=bool(body.get("dry_run", False)),
             delay_s=float(body.get("delay_s") or 1.2),
         ),
+        idle_restart=rt.idle_restart,
+        delivery_ledger=rt.delivery_ledger,
         model_warmer=lambda **kw: warm_primary_model(rt, **kw),
         soak_reporter=lambda: soak_report(rt),
         soak_resetter=lambda body: soak_reset(rt, body),
