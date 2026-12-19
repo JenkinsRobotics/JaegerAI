@@ -49,6 +49,8 @@ from .peer_links import PeerLinkService
 from .delivery_ledger import DeliveryLedger
 from .idle_restart import IdleRestartController
 from .routes_reliability import register_reliability_routes
+from jaeger_tools.worktree_pool import WorktreePool
+from .routes_worktree_pool import register_worktree_pool_routes
 from .routes_vault import VAULT_KEY, register_vault_routes
 from .vault import VaultService
 from .routes_settings import register_settings_routes
@@ -221,6 +223,7 @@ def create_gateway_app(
     gateway_restarter: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     idle_restart: IdleRestartController | None = None,
     delivery_ledger: DeliveryLedger | None = None,
+    worktree_pool: WorktreePool | None = None,
     model_warmer: Callable[..., dict[str, Any]] | None = None,
     soak_reporter: Callable[[], dict[str, Any]] | None = None,
     soak_resetter: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
@@ -378,6 +381,8 @@ def create_gateway_app(
         async def _close_owned_ledger(_app: web.Application) -> None:
             active_delivery_ledger.close()
         app.on_cleanup.append(_close_owned_ledger)
+    active_worktree_pool = worktree_pool or WorktreePool(base_dir=store.db_path.parent / "worktree-pool")
+    register_worktree_pool_routes(app, worktree_pool=active_worktree_pool, global_bus=global_bus)
     register_browser_routes(
         app, store=store, global_bus=global_bus,
         browser_status=browser_status, browser_grant=browser_grant,

@@ -288,6 +288,7 @@ def build_runtime_app(
         ),
         idle_restart=rt.idle_restart,
         delivery_ledger=rt.delivery_ledger,
+        worktree_pool=rt.worktree_pool,
         model_warmer=lambda **kw: warm_primary_model(rt, **kw),
         soak_reporter=lambda: soak_report(rt),
         soak_resetter=lambda body: soak_reset(rt, body),
