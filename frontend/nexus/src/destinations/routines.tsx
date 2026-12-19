@@ -35,6 +35,7 @@ const DELIVERY_CHANNELS: {value: RoutineDeliveryChannel; label: string; placehol
   {value: 'telegram', label: 'Telegram', placeholder: 'chat_id or @handle'},
   {value: 'discord', label: 'Discord', placeholder: 'channel_id or #channel'},
   {value: 'slack', label: 'Slack', placeholder: '#channel or C01234567'},
+  {value: 'matrix', label: 'Matrix', placeholder: '!room_id:server or @user:server'},
   {value: 'webhook', label: 'Webhook', placeholder: 'https://example.com/hook'},
   {value: 'email', label: 'Email', placeholder: 'recipient@example.com'},
 ];

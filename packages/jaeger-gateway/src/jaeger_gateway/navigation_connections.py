@@ -6,7 +6,7 @@ from jaeger_channels import SUPPORTED_CHANNELS
 
 _PUBLIC_NAMES = {
     'imessage': 'iMessage', 'telegram': 'Telegram', 'discord': 'Discord',
-    'slack': 'Slack', 'webhook': 'Webhook', 'email': 'Email',
+    'slack': 'Slack', 'matrix': 'Matrix', 'webhook': 'Webhook', 'email': 'Email',
 }
 
 

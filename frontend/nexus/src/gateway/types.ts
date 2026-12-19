@@ -56,6 +56,7 @@ export type RoutineDeliveryChannel =
   | 'telegram'
   | 'discord'
   | 'slack'
+  | 'matrix'
   | 'webhook'
   | 'email';
 export type RoutineLifecycleStatus =

@@ -3063,3 +3063,78 @@ test('G1/H22 specialist bots roster, profiles, 1-on-1 DMs, and bot-to-bot exchan
   await assert.rejects(rest.sendBotMessage({ target_bot_id: ' ', text: 'hi' }), /Target bot ID is required/);
   await assert.rejects(rest.sendBotMessage({ target_bot_id: 'ops', text: '  ' }), /Message text is required/);
 });
+
+
+test('H51 Matrix channel: routine delivery and DM pairing over REST', async () => {
+  const createdRoutines: Array<Record<string, unknown>> = [];
+  const pairingCalls: Array<{ method: string; url: string; body: Record<string, unknown> }> = [];
+  const fake = await startFakeHttp((req, res, body) => {
+    if (req.method === 'POST' && req.url === '/v1/routines') {
+      createdRoutines.push(body);
+      json(res, 201, {
+        ok: true,
+        routine: {
+          routine_id: 'rt_matrix',
+          name: body.name,
+          instruction: body.instruction,
+          schedule: '0 9 * * *',
+          deliver_to: body.deliver_to,
+          delivery_channel: body.delivery_channel,
+          delivery_recipient: body.delivery_recipient,
+          enabled: true,
+        },
+      });
+      return;
+    }
+    if (req.method === 'PUT' && req.url === '/v1/channels/pairing/policy') {
+      pairingCalls.push({ method: req.method, url: req.url, body });
+      json(res, 200, { ok: true, channel: body.channel, policy: body.policy });
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/v1/channels/pairing/request') {
+      pairingCalls.push({ method: req.method, url: req.url, body });
+      json(res, 201, {
+        ok: true,
+        request: {
+          code: 'MTX12345',
+          channel: body.channel,
+          sender_id: body.sender_id,
+          display_name: body.display_name || '',
+          created_at: 1000,
+          expires_at: 1900,
+          status: 'pending',
+        },
+      });
+      return;
+    }
+    json(res, 404, { error: 'not found' });
+  });
+  try {
+    const rest = new RestClient({ baseUrl: fake.origin });
+    const gw = createGateway({ url: fake.origin });
+    const created = await gw.createRoutine!('Matrix digest', 'Summarize alerts', '0 9 * * *', {
+      deliverTo: 'channel',
+      deliveryChannel: 'matrix',
+      deliveryRecipient: '!ops:matrix.example.org',
+    });
+    assert.equal(createdRoutines.length, 1);
+    assert.equal(createdRoutines[0].delivery_channel, 'matrix');
+    assert.equal(createdRoutines[0].delivery_recipient, '!ops:matrix.example.org');
+    assert.equal(created.routine.deliveryChannel, 'matrix');
+
+    const pol = await gw.setChannelPairingPolicy!('matrix', 'pairing');
+    assert.equal(pol.channel, 'matrix');
+    assert.equal(pol.policy, 'pairing');
+
+    const req = await rest.requestChannelPairing({
+      channel: 'matrix',
+      senderId: '@alice:matrix.example.org',
+      displayName: 'Alice',
+    });
+    assert.equal(req.channel, 'matrix');
+    assert.equal(req.code, 'MTX12345');
+    assert.equal(pairingCalls.length, 2);
+  } finally {
+    await fake.close();
+  }
+});

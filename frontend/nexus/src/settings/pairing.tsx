@@ -12,6 +12,7 @@ const CHANNELS = [
   'telegram',
   'discord',
   'slack',
+  'matrix',
   'email',
   'webhook',
   'local_log',

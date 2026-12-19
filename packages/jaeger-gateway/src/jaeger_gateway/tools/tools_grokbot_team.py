@@ -147,7 +147,7 @@ def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
                 "cron_expr": {"type": "string"},
                 "interval_s": {"type": "number"},
                 "deliver_to": {"type": "string", "enum": ["main_chat", "bot_dm", "silent", "channel"], "default": "bot_dm"},
-                "delivery_channel": {"type": "string", "description": "Messaging channel when deliver_to is channel (local_log, imessage, telegram, discord, slack, webhook, email)"},
+                "delivery_channel": {"type": "string", "description": "Messaging channel when deliver_to is channel (local_log, imessage, telegram, discord, slack, matrix, webhook, email)"},
                 "delivery_recipient": {"type": "string", "description": "Recipient target when deliver_to is channel"},
                 "folder": {"type": "string"},
             },

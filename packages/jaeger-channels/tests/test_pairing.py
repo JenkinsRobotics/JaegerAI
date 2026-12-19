@@ -83,3 +83,18 @@ def test_redacts_secrets_in_display_name_and_label(tmp_path):
     assert "sk-1234567890abcdef1234567890" not in req.display_name
     approved = store.add_approved("telegram", "u_sec2", label="key ghp_abcdefghijklmnopqrstuvwxyz1234567890")
     assert "ghp_abcdefghijklmnopqrstuvwxyz1234567890" not in approved.label
+
+
+def test_matrix_channel_pairing_roundtrip(tmp_path):
+    store = ChannelPairingStore(tmp_path)
+    store.set_policy("matrix", "pairing")
+    check = store.check_inbound("matrix", "@alice:matrix.example.org", display_name="Alice")
+    assert check["authorized"] is False
+    assert check["policy"] == "pairing"
+    assert check["pairing_required"] is True
+    code = check["code"]
+    approved = store.approve_code(code, label="Matrix owner")
+    assert approved["request"]["status"] == "approved"
+    assert approved["approved"]["channel"] == "matrix"
+    assert approved["approved"]["sender_id"] == "@alice:matrix.example.org"
+    assert store.is_authorized("matrix", "@alice:matrix.example.org") is True

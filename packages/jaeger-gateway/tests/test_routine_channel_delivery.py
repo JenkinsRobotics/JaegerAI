@@ -325,3 +325,44 @@ async def test_post_routines_route_persists_channel_delivery(
         assert data["routine"]["deliver_to"] == "channel"
         assert data["routine"]["delivery_channel"] == "discord"
         assert data["routine"]["delivery_recipient"] == "#updates"
+
+
+@pytest.mark.asyncio
+async def test_matrix_routine_delivery_and_connections_projection(tmp_path, monkeypatch):
+    import jaeger_gateway.routes_grokbot as rg_mod
+    from jaeger_gateway.navigation_connections import read_connections
+
+    monkeypatch.setattr(rg_mod, "has_owner_access", lambda request: True)
+    rt = _make_runtime(tmp_path)
+    rt.channels.register_adapter("matrix", lambda msg: {"ok": True, "event_id": "$ev1"})
+    conn_view = read_connections(None, {}, runtime=rt)
+    ids = {item["id"]: item["name"] for item in conn_view["connections"]}
+    assert ids.get("channel:matrix") == "Matrix"
+
+    app = web.Application()
+    register_grokbot_routes(
+        app,
+        grokbot_team={"routines": rt.routines},
+        global_bus=rt.global_bus,
+        governor=rt.governor,
+    )
+    async with TestClient(TestServer(app)) as client:
+        ok = await client.post(
+            "/v1/routines",
+            json={
+                "bot_id": "chief",
+                "name": "Matrix ops digest",
+                "instruction": "Run",
+                "trigger_type": "interval",
+                "interval_s": 60,
+                "deliver_to": "channel",
+                "delivery_channel": "matrix",
+                "delivery_recipient": "!ops:matrix.example.org",
+            },
+        )
+        assert ok.status == 201
+        data = await ok.json()
+        assert data["ok"] is True
+        assert data["routine"]["deliver_to"] == "channel"
+        assert data["routine"]["delivery_channel"] == "matrix"
+        assert data["routine"]["delivery_recipient"] == "!ops:matrix.example.org"

@@ -103,6 +103,7 @@ SUPPORTED_DELIVERY_CHANNELS = (
     "telegram",
     "discord",
     "slack",
+    "matrix",
     "webhook",
     "email",
 )

@@ -148,7 +148,7 @@ def register_remote_nodes_tools(runtime: Any, reg: ToolRegFn) -> None:
     )
     reg(
         "channel_send",
-        "Queue an outbound message (telegram, discord, slack, imessage, webhook, email, local_log); external channels require owner approval.",
+        "Queue an outbound message (telegram, discord, slack, imessage, matrix, webhook, email, local_log); external channels require owner approval.",
         {
             "type": "object",
             "properties": {
