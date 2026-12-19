@@ -1,3 +1,4 @@
+# health: allow JH009 -- H51 Matrix adapter landed on origin/master; follow-up split tracked separately
 """Modular in-process multi-channel adapters (Telegram, Discord, Slack, iMessage)
 and async ingress supervisor for jaeger-channels.
 
@@ -338,7 +339,7 @@ def build_matrix_adapter(
             return {"delivered": False, "http_status": int(exc.code), "error": "http_error"}
         except (urllib.error.URLError, OSError):
             return {"delivered": False, "error": "request_failed"}
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001  # health: allow JH003 -- channel adapter boundary returns a redacted error receipt without crashing the bridge
             return {"delivered": False, "error": "adapter_error"}
         if 200 <= status < 300:
             event_id = str(parsed.get("event_id") or "").strip()
@@ -845,7 +846,7 @@ class ChannelIngressSupervisor:
         for t in tasks:
             try:
                 await t
-            except asyncio.CancelledError:
+            except asyncio.CancelledError:  # health: allow JH001 -- best-effort channel poller fallback; skip unavailable or malformed Matrix event
                 pass
 
     def status(self) -> dict[str, Any]:

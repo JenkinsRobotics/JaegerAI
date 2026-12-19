@@ -61,6 +61,10 @@ def post_proactive_chat_briefing(rt: Any, headline: str, body: str, *, urgent: b
 
 def ensure_bot_dm_session(rt: Any, bot_id: str) -> str:
     clean = re.sub(r"[^a-zA-Z0-9._-]+", "_", str(bot_id or "").strip().lower()).strip("._-") or "worker"
+    # The dispatcher is Jaeger, not a specialist. Never put worker traffic in owner chat.
+    if clean == "chief":
+        rt.store.agent_session()
+        return AGENT_SESSION_ID
     sid = f"sess_bot_{clean}"
     if rt.store.get_session(sid) is None:
         bot = rt.bot_roster.get(clean)
@@ -91,6 +95,9 @@ def append_bot_dm_message(
     try:
         clean_bot = re.sub(r"[^a-zA-Z0-9._-]+", "_", str(bot_id or "").strip().lower()).strip("._-") or "worker"
         sid = ensure_bot_dm_session(rt, clean_bot)
+        if sid == AGENT_SESSION_ID:
+            return append_agent_session(rt, "Jaeger", clean_body, kind="dispatch",
+                                        meta={**dict(meta or {}), "dispatcher_role": role})
         resolved_role = "user" if role == "user" else "assistant"
         msg_meta: dict[str, Any] = {"source": "bot_dm", "bot_id": clean_bot, **dict(meta or {})}
         if resolved_role == "assistant":

@@ -221,7 +221,7 @@ def test_sync_bot_handoff_yields_and_restores_caller_local_heavy_lease(tmp_path:
             monkeypatch.setattr(peer, "complete", complete)
             return peer
 
-        monkeypatch.setattr("jaeger_gateway.runtime_modules.subagent_loop_builder.build_default_model", _fake_build)
+        monkeypatch.setattr("jaeger_gateway.runtime_modules.turn_model_router.build_default_model", _fake_build)
 
         # Caller (sess_bot_local_ollama) currently holds an active local heavy-model lease
         ok, _ = rt.governor.acquire_heavy_model(

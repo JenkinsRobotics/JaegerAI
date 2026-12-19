@@ -10,6 +10,8 @@ from typing import Any, Callable, Mapping
 from aiohttp import web
 
 from .auth import GatewayAuthPolicy
+from .deck_action_dispatch import dispatch_deck_action
+from .native_deck import NATIVE_DECK, NativeDeck
 from .nexus_deck_service import (
     HeadlightsController,
     delete_wallpaper,
@@ -63,6 +65,7 @@ def register_nexus_compat_routes(
     watch_along_controller: Mapping[str, Callable[..., Any]] | None = None,
     people_controller: Mapping[str, Callable[..., Any]] | None = None,
     minecraft_embodiment: Any = None,
+    headless_voice: Any = None,
 ) -> None:
     """Register canonical `/v1/deck/*`, `/v1/shell/*`, and legacy Nexus compat aliases onto the Gateway app."""
     state_dir = resolve_compat_state_dir(store=store, allow_temp_fallback=True)
@@ -160,8 +163,8 @@ def register_nexus_compat_routes(
                 effects["camera_gimbal"] = {"ok": False, "error": "estop_active"} if estop else await _safe_effect(droid_embodiment.wake, reason="module_enabled")
         return effects
 
-    async def _snapshot_with_overlay(request: web.Request) -> dict[str, Any]:
-        if live_vision_controller is None:
+    async def _snapshot_with_overlay(request: web.Request | None) -> dict[str, Any]:
+        if request is not None and live_vision_controller is None:
             sys_get = _find_route_handler("GET", "/v1/system/modules")
             if sys_get is not None:
                 try:
@@ -172,14 +175,17 @@ def register_nexus_compat_routes(
                     pass
         return modules_registry.snapshot(_module_runtime_overlay())
 
-    async def _finish_module_update(request: web.Request, changed: dict[str, bool], *, action: str | None = None) -> web.Response:
+    async def _module_result(request: web.Request | None, changed: dict[str, bool], *, action: str | None = None) -> dict[str, Any]:
         side_effects = await _apply_module_side_effects(changed, request=request)
         snap = await _snapshot_with_overlay(request)
         emit_global(global_bus, "module.state_changed", {"preset": snap["preset"], "changed": changed, "modules": snap["modules"]})
         payload = {**snap, "changed": changed, "side_effects": side_effects}
         if action:
             payload["action"] = action
-        return web.json_response(payload)
+        return payload
+
+    async def _finish_module_update(request: web.Request, changed: dict[str, bool], *, action: str | None = None) -> web.Response:
+        return web.json_response(await _module_result(request, changed, action=action))
 
     async def api_modules(request: web.Request) -> web.Response:
         if (err := _auth_compat(request)) is not None:
@@ -337,8 +343,12 @@ def register_nexus_compat_routes(
         if transcribe_clip_fn is None:
             return web.json_response({"ok": False, "error": "transcribe unavailable"}, status=501)
         raw = await request.read()
+        enroll = (request.query.get("enroll") or "").strip().lower() in ("1", "true", "yes", "on")
         try:
-            res = await asyncio.to_thread(transcribe_clip_fn, raw, require_speaker_gate=False)
+            if enroll:
+                res = await asyncio.to_thread(transcribe_clip_fn, raw, enroll=True, require_speaker_gate=False)
+            else:
+                res = await asyncio.to_thread(transcribe_clip_fn, raw, require_speaker_gate=False)
         except Exception as exc:  # noqa: BLE001
             return web.json_response({"ok": False, "error": str(exc)}, status=422)
         return web.json_response({"heard": str(res.get("transcript") or "").strip(), **res})
@@ -393,25 +403,73 @@ def register_nexus_compat_routes(
             return web.json_response(await asyncio.to_thread(roundtable_runner, prompt=prompt, models=[bg or str(body.get("model") or "")], consensus=False))
         return web.json_response({"error": "Unknown control"}, status=404)
 
-    async def deck_state_route(request: web.Request) -> web.Response:
-        if (err := _auth_compat(request)) is not None:
-            return err
-        mods_snap = await _snapshot_with_overlay(request) if modules_registry is not None else {"preset": "assistant", "modules": {}}
+    def _deck_snapshot(mods_snap: dict[str, Any]) -> dict[str, Any]:
         mods_map = mods_snap.get("modules") or {}
         droid_obs = droid_embodiment.observe() if droid_embodiment is not None else {}
         sys_cur = (system_monitor_getter() or {}).get("current", {}) if system_monitor_getter is not None else {}
-        approvals = store.list_pending_approvals()
-        return web.json_response({
-            "ok": True, "session": _main_sid(), "ready": True,
+        v_st = dict(headless_voice.status()) if headless_voice is not None else {}
+        v_dup = v_st.get("duplex") if isinstance(v_st.get("duplex"), Mapping) else {}
+        counts = getattr(coordinator, "activity_counts", lambda: {})()
+        working = bool(counts.get("running") or sys_cur.get("thinking"))
+        sys_cur = {**sys_cur, "thinking": working}
+        camera = bool(droid_obs.get("awake"))
+        voice = bool(v_st.get("running"))
+        vision = (mods_map.get("live_vision") or {}).get("running", False)
+        pose = droid_obs.get("pose") or {}
+        return {
             "preset": mods_snap.get("preset", "assistant"), "modules": mods_map,
             "stream_deck_enabled": bool((mods_map.get("stream_deck") or {}).get("enabled", True)),
             "estop_latched": governor_estop_active(governor),
-            "camera_awake": bool(droid_obs.get("awake")),
-            "pose": droid_obs.get("pose") or {},
-            "approvals": {"pending_count": len(approvals), "items": approvals[:8]},
+            "camera_awake": camera, "camera_sleeping": not camera,
+            "droid_awake": bool(working or voice or vision or droid_obs.get("camera") == "streaming"),
+            "deck_wallpaper_visible": deck.wallpaper_visible(),
+            "speaking": bool(v_dup.get("playing", False)),
+            "voice_running": voice, "host_duplex_running": voice,
+            "voice_muted": bool(v_st.get("muted", False)),
+            "voice_error": str(v_dup.get("last_error") or ""),
+            "live_vision_running": bool(vision),
+            "pose": pose, "tracking": bool(pose.get("tracking")),
             "resources": sys_cur,
             "headlights": hl.status(enabled=bool((mods_map.get("headlights") or {}).get("enabled", False))),
+        }
+
+    async def deck_state_route(request: web.Request) -> web.Response:
+        if (err := _auth_compat(request)) is not None:
+            return err
+        mods = await _snapshot_with_overlay(request) if modules_registry is not None else {}
+        approvals = store.list_pending_approvals()
+        return web.json_response({
+            "ok": True, "session": _main_sid(), "ready": True,
+            **await asyncio.to_thread(_deck_snapshot, mods),
+            "approvals": {"pending_count": len(approvals), "items": approvals[:8]},
+            "native_deck": deck.status(),
         })
+
+    async def _dispatch(act: str, args: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        return await dispatch_deck_action(
+            act, args, droid_actor=droid_actor, droid_embodiment=droid_embodiment,
+            headless_voice=headless_voice, headlights=hl, governor=governor,
+            live_vision_controller=live_vision_controller, watch_along_controller=watch_along_controller,
+            system_monitor_getter=system_monitor_getter,
+        )
+
+    async def _physical_key(act: str, args: dict[str, Any]) -> dict[str, Any]:
+        if modules_registry is None or not modules_registry.is_enabled("stream_deck"):
+            return {"ok": False, "error": "stream_deck_disabled"}
+        if governor_estop_active(governor) and act not in ("estop.toggle", "system.status"):
+            return {"ok": False, "error": "estop_active"}
+        if act == "mode.cycle":
+            _, changed = modules_registry.cycle_preset()
+            return await _module_result(None, changed, action=act)
+        return (await _dispatch(act, args))[1]
+
+    deck = NativeDeck(
+        state_dir,
+        enabled=lambda: modules_registry is not None and modules_registry.is_enabled("stream_deck"),
+        snapshot=lambda: _deck_snapshot(modules_registry.snapshot(_module_runtime_overlay())),
+        dispatch=_physical_key,
+    )
+    app[NATIVE_DECK] = deck
 
     async def deck_action_route(request: web.Request) -> web.Response:
         if (err := _auth_compat(request)) is not None:
@@ -429,20 +487,20 @@ def register_nexus_compat_routes(
             except ValueError as exc:
                 return web.json_response({"ok": False, "error": str(exc)}, status=400)
             return await _finish_module_update(request, changed, action="preset.apply")
-        if act in ("droid.camera_on", "droid.camera_off", "droid.center") and droid_actor is not None:
-            mapped = act.removeprefix("droid.")
-            return web.json_response(await asyncio.to_thread(droid_actor, mapped, body.get("args") or {}))
-        return web.json_response({"ok": False, "error": f"Unsupported gateway deck action: {act}"}, status=400)
+        status_code, payload = await _dispatch(act, body.get("args") or {})
+        return web.json_response(payload, status=status_code)
 
     async def deck_wallpapers_route(request: web.Request) -> web.Response:
         if (err := _auth_compat(request)) is not None:
             return err
         if request.method == "GET":
-            return web.json_response(await asyncio.to_thread(list_wallpapers, state_dir))
+            return web.json_response(await asyncio.to_thread(list_wallpapers, state_dir, deck.controller))
+        if not is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Wallpaper changes require owner access."}, status=403)
         if request.path.endswith("/delete"):
             body = await optional_json_body(request)
-            return web.json_response(await asyncio.to_thread(delete_wallpaper, state_dir, str(body.get("name") or "")))
-        return web.json_response(await asyncio.to_thread(upload_wallpaper, state_dir, await optional_json_body(request)))
+            return web.json_response(await asyncio.to_thread(delete_wallpaper, state_dir, str(body.get("name") or ""), deck.controller))
+        return web.json_response(await asyncio.to_thread(upload_wallpaper, state_dir, await optional_json_body(request), deck.controller))
 
     async def deck_wallpaper_file_route(request: web.Request) -> web.StreamResponse:
         if (err := _auth_compat(request)) is not None:

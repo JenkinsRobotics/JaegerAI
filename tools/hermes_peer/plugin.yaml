@@ -1,0 +1,4 @@
+name: jaeger-peer
+version: 1.0.0
+description: Local Jaeger review and escalation events for a bound Hermes conversation.
+author: JaegerAI

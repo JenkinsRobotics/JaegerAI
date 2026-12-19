@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -240,74 +238,12 @@ def apple_home_setup(rt: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def desk_light_tool(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
-    action = str(args.get("action") or "status").strip().lower()
-    if action not in ("on", "off", "status"):
-        return {"ok": False, "error": f"action must be 'on', 'off', or 'status' (got {action!r})"}
-    if action == "on" and bool(rt.governor.snapshot().get("estop_active")):
-        return {"ok": False, "error": "estop_active"}
-
-    on_sc = (os.environ.get("JAEGER_HEADLIGHTS_ON_SHORTCUT") or "Desk Light On").strip()
-    off_sc = (os.environ.get("JAEGER_HEADLIGHTS_OFF_SHORTCUT") or "Desk Light Off").strip()
-    accessory = (os.environ.get("JAEGER_HEADLIGHTS_ACCESSORY") or "Computer").strip()
-
-    from jaeger_macos import list_shortcuts, run_shortcut
-
-    sc_info = list_shortcuts()
-    sc_names = set(sc_info.get("shortcuts") or []) if sc_info.get("ok") else set()
-    shortcuts_ready = (on_sc in sc_names) and (off_sc in sc_names)
-
-    hc_cli = next(
-        (c for c in (shutil.which("homeclaw-cli"), "/usr/local/bin/homeclaw-cli", "/opt/homebrew/bin/homeclaw-cli") if c and Path(c).is_file()),
-        "",
-    )
-
-    if action == "status":
-        hc_reach = False
-        hc_power: bool | None = None
-        if hc_cli:
-            try:
-                p = subprocess.run([hc_cli, "get", accessory, "--no-refresh", "--json"], capture_output=True, text=True, timeout=5.0, check=False)
-                if p.returncode == 0 and p.stdout.strip().startswith("{"):
-                    info = json.loads(p.stdout)
-                    hc_reach = bool(info.get("reachable"))
-                    for svc in info.get("services") or []:
-                        for ch in svc.get("characteristics") or []:
-                            if ch.get("name") == "power":
-                                hc_power = str(ch.get("value")).lower() in ("true", "1", "on")
-            except (OSError, subprocess.SubprocessError, ValueError):
-                pass
-        return {
-            "ok": True,
-            "accessory": accessory,
-            "shortcuts_ready": shortcuts_ready,
-            "shortcuts_needed": [on_sc, off_sc],
-            "homeclaw_available": bool(hc_cli),
-            "homeclaw_reachable": hc_reach,
-            "power": hc_power,
-            "headlights_module_enabled": rt.modules.is_enabled("headlights"),
-        }
-
-    if shortcuts_ready:
-        target = on_sc if action == "on" else off_sc
-        res = run_shortcut(target, approved=True)
-        return {**res, "backend": "shortcuts", "shortcut": target, "state": action}
-
-    if hc_cli:
-        val = "true" if action == "on" else "false"
-        try:
-            p = subprocess.run([hc_cli, "set", accessory, "power", val, "--json"], capture_output=True, text=True, timeout=10.0, check=False)
-        except (OSError, subprocess.SubprocessError) as exc:
-            return {"ok": False, "backend": "homeclaw", "accessory": accessory, "error": str(exc)}
-        if p.returncode != 0:
-            err = (p.stderr or p.stdout or f"homeclaw-cli exited {p.returncode}").strip()
-            return {"ok": False, "backend": "homeclaw", "accessory": accessory, "error": err}
-        return {"ok": True, "backend": "homeclaw", "accessory": accessory, "state": action, "verified": True}
-
-    return {
-        "ok": False,
-        "error": "Neither Desk Light Shortcuts nor HomeClaw CLI are ready.",
-        "shortcuts_needed": [on_sc, off_sc],
-    }
+    lamp = getattr(rt, "headlights", None)
+    if str(args.get("action") or "status").strip().lower() != "status":
+        return {"ok": False, "error": "automatic_indicator", "hint": "Droid follows live camera and microphone capture. Use status."}
+    if lamp is None:
+        return {"ok": False, "error": "indicator_unavailable", "hint": "Check the local Gateway."}
+    return {"ok": True, **lamp.status(enabled=rt.modules.is_enabled("headlights"))}
 
 
 def apple_home_tool(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
@@ -330,5 +266,8 @@ def apple_home_tool(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
         raw_args = args.get("cli_args")
         if not isinstance(raw_args, list) or not raw_args:
             raise ValueError("cli_args list is required for action='cli'")
+        lamp = getattr(rt, "headlights", None)
+        if lamp and len(raw_args) > 1 and str(raw_args[0]).lower() == "set" and str(raw_args[1]).casefold() == lamp.accessory.casefold():
+            return {"ok": False, "error": "automatic_indicator", "hint": "Use desk_light status."}
         return run_homeclaw_cli(raw_args, approved=bool(args.get("approved", False)))
     raise ValueError(f"Unsupported apple_home action: {action!r}")

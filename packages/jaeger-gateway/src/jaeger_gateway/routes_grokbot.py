@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import asyncio
 from collections.abc import Mapping
 from functools import wraps
@@ -361,6 +365,7 @@ def register_grokbot_routes(
             res = await asyncio.to_thread(routine_runner, rid, payload)
             return web.json_response(res)
         except Exception as exc:  # noqa: BLE001
+            logger.debug("handled exception in routes_grokbot", exc_info=True)
             return _err_resp(exc)
 
     # ── Follow-Ups ───────────────────────────────────────────────────────────
@@ -388,6 +393,7 @@ def register_grokbot_routes(
             )
             return web.json_response({"ok": True, "follow_up": item.to_dict()}, status=201)
         except Exception as exc:  # noqa: BLE001
+            logger.debug("handled exception in routes_grokbot", exc_info=True)
             return _err_resp(exc)
 
     @owner_required
@@ -434,6 +440,7 @@ def register_grokbot_routes(
             )
             return web.json_response(res, status=201)
         except Exception as exc:  # noqa: BLE001
+            logger.debug("handled exception in routes_grokbot", exc_info=True)
             return _err_resp(exc)
 
     # ── Live Pages (Versioned Markdown / Sandboxed HTML) ─────────────────────
@@ -466,6 +473,7 @@ def register_grokbot_routes(
             emit_global(global_bus, "page.updated", {"page_id": page.page_id, "slug": page.slug, "bot_id": page.bot_id})
             return web.json_response({"ok": True, "page": page.to_dict()}, status=201)
         except Exception as exc:  # noqa: BLE001
+            logger.debug("handled exception in routes_grokbot", exc_info=True)
             return _err_resp(exc)
 
     @owner_required

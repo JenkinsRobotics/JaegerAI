@@ -209,11 +209,12 @@ class BotRoster:
     def list_bots(self, *, enabled_only: bool = False) -> list[SpecialistBot]:
         with self._lock:
             bots = self._load_unlocked()
-        return [b for b in bots if (b.enabled or not enabled_only)]
+        # Preserve legacy dispatcher records on disk, never expose them as specialist targets.
+        return [b for b in bots if b.bot_id.lower() != "chief" and (b.enabled or not enabled_only)]
 
     def get(self, bot_id_or_name: str) -> SpecialistBot | None:
         needle = str(bot_id_or_name or "").strip().lower()
-        if not needle:
+        if not needle or needle == "chief":
             return None
         for b in self.list_bots():
             if b.bot_id.lower() == needle or b.name.lower() == needle:
@@ -242,6 +243,8 @@ class BotRoster:
         if not clean_name:
             raise ValueError("Specialist name is required.")
         slug = _slugify(bot_id or clean_name)
+        if slug == "chief" or clean_name.lower() == "chief" or is_chief:
+            raise ValueError("Jaeger already coordinates the team. Choose a specialist role instead.")
         if not slug:
             raise ValueError("Invalid specialist bot_id.")
         clean_spec = " ".join(str(specialty or "").split()).strip()[:200]

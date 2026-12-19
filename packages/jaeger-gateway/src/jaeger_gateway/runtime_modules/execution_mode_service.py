@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import json
 import os
 import sys
@@ -72,6 +76,7 @@ def load_auto_review_config(rt: Any) -> dict[str, Any]:
             if isinstance(data, Mapping) and isinstance(data.get("auto_review"), Mapping):
                 cfg = normalize_auto_review_config(data["auto_review"], base=cfg)
         except (OSError, ValueError):
+            logger.debug("handled exception in execution_mode_service", exc_info=True)
             pass
     if os.environ.get("JAEGER_AUTO_REVIEW", "").strip():
         cfg["enabled"] = _env_truthy("JAEGER_AUTO_REVIEW", False)

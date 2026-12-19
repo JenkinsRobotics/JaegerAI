@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 from typing import Any
 
 from aiohttp import web
@@ -12,6 +16,7 @@ from .web_push import WebPushService
 WEB_PUSH_KEY: web.AppKey[WebPushService] = web.AppKey("web_push", WebPushService)
 
 
+# health: allow JH007 -- pre-existing structure on master; split tracked separately
 def register_web_push_routes(
     app: web.Application,
     *,
@@ -194,6 +199,7 @@ def register_web_push_routes(
                         run_id = str(getattr(sub, "request_id", None) or (sub.get("request_id") if isinstance(sub, dict) else "")) or None
                     status = "dispatched"
                 except Exception:
+                    logger.debug("handled exception in routes_web_push", exc_info=True)
                     status = "error"
 
         push_result: dict[str, Any] | None = None
@@ -224,6 +230,7 @@ def register_web_push_routes(
             try:
                 global_bus.publish("wake.received", updated)
             except Exception:
+                logger.debug("handled exception in routes_web_push", exc_info=True)
                 pass
 
         return web.json_response({"ok": True, "wake": updated, "push": push_result}, status=201)

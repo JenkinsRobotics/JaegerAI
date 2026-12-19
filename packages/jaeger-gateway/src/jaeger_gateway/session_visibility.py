@@ -15,7 +15,9 @@ class SessionVisibility:
     internal: bool = False
     scheduled: bool = False
 
+
     def permits(self, sid: str) -> bool:
+
         if sid.startswith("sess_job_"):
             return self.scheduled
         if sid in _INTERNAL_IDS or sid.startswith(_INTERNAL_PREFIXES):
@@ -33,6 +35,7 @@ class SessionVisibility:
         sid = f"{table}.session_id"
         meta = f"{table}.metadata_json"
         terms = []
+
         if not self.scheduled:
             terms.append(f"{sid} NOT GLOB 'sess_job_*'")
             if table != "s":

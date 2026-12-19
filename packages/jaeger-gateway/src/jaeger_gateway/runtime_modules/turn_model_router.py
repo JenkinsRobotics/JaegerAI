@@ -21,6 +21,7 @@ from jaeger_models import (
     JevRoutedModel,
     OllamaModel,
     OllamaScorer,
+    PreflightGuardedModel,
     StickyFallbackModel,
     build_default_model,
     check_upstream_jev_release,
@@ -28,7 +29,11 @@ from jaeger_models import (
     evaluate_route_governance,
     get_cached_llamacpp_scorer,
     install_jevos_gguf,
+    infer_capability_tier,
+    is_capability_tier,
     is_cloud_model_id,
+    normalize_capability_tier,
+    resolve_capability_tier,
     is_quiet_hour,
     llamacpp_available,
     peek_cached_llamacpp_scorer,
@@ -311,9 +316,96 @@ def build_active_model(rt: Any, *, explicit_model_id: str | None = None, allow_f
     return primary
 
 
-def resolve_turn_model(rt: Any, prompt: str) -> tuple[Any, str]:
-    """Select a per-task override model (coding or research) when configured, else return default `rt.model`."""
+
+def guard_with_preflight(
+    rt: Any,
+    model: Any,
+    *,
+    is_autonomous: bool = False,
+    allow_local_fallback: bool = True,
+) -> Any:
+    """Wrap a ModelPort with the runtime central PreflightGate if configured."""
+    gate = getattr(rt, "preflight_gate", None)
+    if gate is None or isinstance(model, (UnconfiguredModel, PreflightGuardedModel)):
+        return model
+    return PreflightGuardedModel(
+        model,
+        gate=gate,
+        is_autonomous=is_autonomous,
+        allow_local_fallback=allow_local_fallback,
+    )
+
+
+def resolve_model_or_tier(
+    rt: Any,
+    model_or_tier: str,
+    *,
+    allow_fallback: bool = True,
+    is_autonomous: bool = False,
+) -> tuple[Any, str]:
+    """Resolve a capability tier name or explicit model ID through routing and cooldowns."""
+    raw = str(model_or_tier or "").strip()
     cfg = rt.routing.load()
+    tier = normalize_capability_tier(raw)
+    if tier is not None:
+        resolved = resolve_capability_tier(tier, cfg)
+        eff_fallback = False if resolved.local_only else allow_fallback
+        model = build_active_model(rt, explicit_model_id=resolved.model_id, allow_fallback=eff_fallback)
+        if eff_fallback and is_cloud_model_id(resolved.model_id):
+            local_fb = (
+                (cfg.fallback if cfg.fallback and not is_cloud_model_id(cfg.fallback) else "")
+                or (cfg.jev_local_model if cfg.jev_local_model and not is_cloud_model_id(cfg.jev_local_model) else "")
+            ).strip()
+            if local_fb and local_fb != resolved.model_id and not isinstance(model, StickyFallbackModel):
+                fb_mod = build_default_model(model=local_fb)
+                if isinstance(fb_mod, OllamaModel):
+                    fb_mod.reasoning_effort = cfg.reasoning_effort
+                model = StickyFallbackModel(
+                    primary=model,
+                    fallbacks=(fb_mod,),
+                    rests=getattr(rt, "provider_rests", None),
+                )
+        return model, f"tier:{resolved.tier}"
+    primary = build_default_model(model=raw)
+    if isinstance(primary, OllamaModel):
+        primary.reasoning_effort = cfg.reasoning_effort
+    if allow_fallback and is_cloud_model_id(raw):
+        local_fb = (
+            (cfg.fallback if cfg.fallback and not is_cloud_model_id(cfg.fallback) else "")
+            or (cfg.jev_local_model if cfg.jev_local_model and not is_cloud_model_id(cfg.jev_local_model) else "")
+            or (cfg.background if cfg.background and not is_cloud_model_id(cfg.background) else "")
+        ).strip()
+        if local_fb and local_fb != raw:
+            fb_mod = build_default_model(model=local_fb)
+            if isinstance(fb_mod, OllamaModel):
+                fb_mod.reasoning_effort = cfg.reasoning_effort
+            return StickyFallbackModel(
+                primary=primary,
+                fallbacks=(fb_mod,),
+                rests=getattr(rt, "provider_rests", None),
+            ), "override"
+    return primary, "override"
+
+
+def resolve_turn_model(
+    rt: Any,
+    prompt: str,
+    *,
+    capability_tier: str | None = None,
+    is_autonomous: bool = False,
+    sensitive: bool = False,
+    allow_fallback: bool = True,
+) -> tuple[Any, str]:
+    """Select a per-turn model via capability tier or per-task override, else default rt.model."""
+    cfg = rt.routing.load()
+    if capability_tier is not None and str(capability_tier).strip():
+        return resolve_model_or_tier(
+            rt, str(capability_tier).strip(), allow_fallback=allow_fallback, is_autonomous=is_autonomous,
+        )
+    if sensitive:
+        return resolve_model_or_tier(rt, "private-only", allow_fallback=False, is_autonomous=is_autonomous)
+    if is_autonomous:
+        return resolve_model_or_tier(rt, "local-routine", allow_fallback=False, is_autonomous=True)
     if cfg.primary_pinned:
         return rt.model, "default"
     coding_id = str(getattr(cfg, "coding_model", "") or "").strip()

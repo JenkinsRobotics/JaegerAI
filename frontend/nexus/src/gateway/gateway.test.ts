@@ -142,8 +142,8 @@ test('openSession maps stored messages to history and emits a history event', as
     gateway.onEvent(seen.handler);
     const history = await gateway.openSession(SESSION);
     assert.deepEqual(history, [
-      { id: '1', role: 'user', content: 'Hi there', createdAt: 1700000000500 },
-      { id: '2', role: 'assistant', content: 'Hello.', createdAt: 1700000001000, error: 'boom', thinking: 'Let me think' },
+      { id: '1', role: 'user', content: 'Hi there', createdAt: 1700000000500, metadata: { request_id: 'req_u1' } },
+      { id: '2', role: 'assistant', content: 'Hello.', createdAt: 1700000001000, error: 'boom', thinking: 'Let me think', metadata: { error: 'boom', presentation: [{ type: 'thinking', text: 'Let me think' }, { type: 'text', text: 'Hello.' }], request_id: 'req_a1' } },
     ]);
     assert.deepEqual(seen.of('history'), [{ type: 'history', messages: history }]);
     assert.deepEqual(seen.of('turn.state'), [{ type: 'turn.state', state: 'idle' }]);

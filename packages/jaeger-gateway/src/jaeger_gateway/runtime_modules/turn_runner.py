@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import os
 import re
 import time
@@ -77,6 +81,8 @@ from .turn_context_builder import (
 from .turn_model_router import (
     UnconfiguredModel,
     record_turn_telemetry,
+    guard_with_preflight,
+    resolve_model_or_tier,
     resolve_turn_model,
 )
 from .vision_inference_service import describe_images
@@ -244,6 +250,7 @@ def execute_turn(
         request_id = str(ctx.get("request_id") or "") or None
         mode = str(ctx.get("interaction_tier") or "") or None
     except Exception:  # noqa: BLE001
+        logger.debug("turn telemetry span setup failed; running turn without span", exc_info=True)
         return _execute_turn_inner(rt, session_id, prompt, generation, hub, images)
     with agent_span("jaeger", session_id, request_id, mode) as current:
         result = _execute_turn_inner(rt, session_id, prompt, generation, hub, images)
@@ -372,15 +379,25 @@ def _execute_turn_inner(
             return slash_res
     bot_override = str(getattr(direct_bot, "model_override", "") or "").strip()
     try:
-        if client_controls.model:
-            turn_model = rt._build_active_model(explicit_model_id=client_controls.model, allow_fallback=False)
-            task_route = "client"
+        if client_controls.capability_tier:
+            turn_model, task_route = resolve_turn_model(
+                rt, prompt, capability_tier=client_controls.capability_tier,
+            )
+        elif client_controls.model:
+            from jaeger_models import is_capability_tier as _is_cap_tier
+            if _is_cap_tier(client_controls.model):
+                turn_model, task_route = resolve_turn_model(
+                    rt, prompt, capability_tier=client_controls.model,
+                )
+            else:
+                turn_model = rt._build_active_model(explicit_model_id=client_controls.model, allow_fallback=False)
+                task_route = "client"
         elif bot_override:
-            turn_model = build_default_model(model=bot_override)
-            task_route = f"bot:{direct_bot.bot_id}"
+            turn_model, _bot_route = resolve_model_or_tier(rt, bot_override, allow_fallback=True)
+            task_route = f"bot:{direct_bot.bot_id}" if _bot_route == "override" else f"bot:{direct_bot.bot_id}:{_bot_route}"
         else:
             turn_model, task_route = resolve_turn_model(rt, prompt)
-    except (ImportError, OSError, ValueError, RuntimeError) as exc:
+    except (ImportError, OSError, ValueError, RuntimeError, PermissionError) as exc:
         return provider_failure(exc)
     if isinstance(turn_model, UnconfiguredModel):
         return failure("model_unavailable" if client_controls.model else "setup_required")
@@ -388,6 +405,7 @@ def _execute_turn_inner(
         return failure("local_model_required")
     if offline and images:
         return failure("offline_vision")
+    turn_model = guard_with_preflight(rt, turn_model, is_autonomous=False, allow_local_fallback=True)
     base_mod = getattr(turn_model, "active_model", getattr(turn_model, "primary", turn_model))
     model_id = str(getattr(base_mod, "model_id", base_mod.name))
     local_backend = infer_local_model_backend(model_id)

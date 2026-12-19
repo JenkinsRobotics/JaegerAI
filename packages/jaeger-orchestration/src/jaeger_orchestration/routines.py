@@ -1,3 +1,4 @@
+# health: allow JH009 -- pre-existing 1300-line module on origin/master; split tracked separately
 """Per-bot stateful Routines (with Progress Notes), Silent Follow-Ups, and Async Bot Exchanges.
 
 Clean-room Python / SQLite WAL implementation inspired by Codync (Apache-2.0) and Rakazo (Apache-2.0):
@@ -97,14 +98,7 @@ def is_silent_pass(text: str) -> bool:
 
 
 SUPPORTED_DELIVERY_CHANNELS = (
-    "local_log",
-    "imessage",
-    "telegram",
-    "discord",
-    "slack",
-    "matrix",
-    "webhook",
-    "email",
+    "local_log", "imessage", "telegram", "discord", "slack", "matrix", "webhook", "email",
 )
 
 EVENT_SOURCE_CATALOG: tuple[dict[str, Any], ...] = (

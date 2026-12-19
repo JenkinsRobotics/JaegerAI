@@ -22,9 +22,10 @@ import Approvals from './approvals';
 import Permissions from './permissions';
 import Pairing from './pairing';
 import Connectors from './connectors';
+import ControlPlane from './control-plane';
 import Vault from './vault';
 
-const pages:Record<string,ComponentType<TabProps>>={billing:Billing,usage:Usage,sessions:Sessions,backup:Backup,models:Models,providers:Providers,appearance:Appearance,notifications:Notifications,keybinds:Keybinds,gateway:Gateway,system:System,about:About,plugins:Plugins,advanced:Advanced,approvals:Approvals,permissions:Permissions,pairing:Pairing,connectors:Connectors,vault:Vault};
+const pages:Record<string,ComponentType<TabProps>>={billing:Billing,usage:Usage,sessions:Sessions,backup:Backup,models:Models,providers:Providers,appearance:Appearance,notifications:Notifications,keybinds:Keybinds,gateway:Gateway,system:System,about:About,plugins:Plugins,advanced:Advanced,approvals:Approvals,permissions:Permissions,pairing:Pairing,connectors:Connectors,'control-plane':ControlPlane,vault:Vault};
 const docs='https://github.com/JenkinsRobotics/JaegerAI#readme';
 type Props=Pick<TabProps,'gateway'> & {request:{tab:string};close:()=>void; layouts:()=>void; legacy:{id:string;label:string;path?:string}[]; mac:ReactNode};
 export function SettingsHome({request,gateway,close,layouts,legacy,mac}:Props){

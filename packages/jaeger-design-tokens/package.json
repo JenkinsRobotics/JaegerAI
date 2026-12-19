@@ -1,0 +1,39 @@
+{
+  "name": "@jaeger/design-tokens",
+  "version": "1.1.0",
+  "description": "Canonical Jaeger design tokens with deterministic generators (CSS --jg-*, VS Code map, Swift JaegerTheme) and WCAG 2.2 AA verification.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "private": true,
+  "engines": {
+    "node": ">=18"
+  },
+  "main": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.mjs"
+    },
+    "./tokens.json": "./tokens/jaeger-tokens.json",
+    "./css": "./dist/jaeger-tokens.css",
+    "./vscode.css": "./dist/jaeger-vscode.css",
+    "./JaegerTheme.swift": "./dist/JaegerTheme.swift"
+  },
+  "files": [
+    "tokens",
+    "dist",
+    "scripts",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "scripts": {
+    "build": "node scripts/generate.mjs",
+    "verify": "node scripts/verify.mjs",
+    "test": "node --test test/*.test.mjs",
+    "check": "node scripts/verify.mjs && node --test test/*.test.mjs",
+    "audit:nexus": "node scripts/codemod-tokens.mjs --dry-run",
+    "lint:tokens": "node scripts/codemod-tokens.mjs --lint"
+  }
+}

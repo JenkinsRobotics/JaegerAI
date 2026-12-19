@@ -111,6 +111,15 @@ def is_local_heavy_model(model_id: str) -> bool:
 def estimate_local_model_gb(model_id: str, *, model: Any = None) -> float:
     """Conservative resident RAM estimate (GiB) for Apple Silicon 32 GB cap enforcement."""
     low = str(model_id or "").strip().lower()
+    # Gateway guards (governor, pre-flight) wrap the serving instance; look through
+    # those wrappers so a confirmed SSD-offload oMLX model keeps its discounted estimate.
+    for _ in range(8):
+        if model is None or isinstance(model, OmlxLocalModel):
+            break
+        inner = getattr(model, "_inner", None)
+        if inner is None or inner is model:
+            break
+        model = inner
     if "qwen4-35b" in low:
         # The oQ3e checkpoint alone uses 28.7 GiB with its n-gram table
         # resident. Only discount it when this serving instance confirms

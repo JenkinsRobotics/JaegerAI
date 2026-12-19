@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import asyncio
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -233,6 +237,7 @@ def register_mcp_and_bot_routes(
         try:
             body = await request.json()
         except Exception:  # noqa: BLE001
+            logger.debug("handled exception in routes_mcp_and_bots", exc_info=True)
             body = {}
         name = str((body if isinstance(body, Mapping) else {}).get("name") or "").strip()
         if not name:
@@ -241,6 +246,7 @@ def register_mcp_and_bot_routes(
             res = await asyncio.to_thread(mcp_oauth_refresh, name)
             return web.json_response(res, status=200 if res.get("ok") else 400)
         except Exception as exc:  # noqa: BLE001
+            logger.debug("handled exception in routes_mcp_and_bots", exc_info=True)
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
     app.router.add_get("/v1/bots", list_bots_route)

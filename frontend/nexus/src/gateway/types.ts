@@ -13,6 +13,7 @@ export type HistoryMessage = {
   createdAt: number; // epoch milliseconds
   error?: string;
   thinking?: string;
+  metadata?: Record<string, unknown>;
 };
 
 export type SessionSummary = { sessionId: string; title: string; updatedAt: number; pinned?:boolean; status?: string };
@@ -44,6 +45,7 @@ export type GatewayEvent =
   | { type: 'request.open'; requestId: string; kind: string; prompt?: string }
   | { type: 'message.complete'; requestId: string; content: string }
   | { type: 'turn.state'; state: string }
+  | { type: 'scheduled.result'; summary?: string; payload?: Record<string, unknown> }
   | { type: 'error'; message: string; requestId?: string };
 
 export type RoutineTriggerType = 'cron' | 'interval' | 'webhook' | 'event';
@@ -530,6 +532,18 @@ export interface Gateway {
   /** Dry-run local JEV Auto-review without mutating audit history (`POST /v1/approvals/auto-review/test`). */
   testAutoReview?(input: AutoReviewTestInput): Promise<AutoReviewTestResult>;
   /** Approvals waiting for the user (`GET /v1/approvals`). */
+  /** Control Plane: configured providers and reachability (GET /v1/models/providers). */
+  getModelProviders?(): Promise<Record<string, unknown>>;
+  /** Control Plane: providers cooling down (GET /v1/models/rests). */
+  getModelRests?(): Promise<Record<string, unknown>>;
+  /** Control Plane: usage ledger and provider telemetry (GET /v1/models/telemetry). */
+  getModelTelemetry?(windowDays?: number): Promise<Record<string, unknown>>;
+  /** Control Plane: business team and budget summary (GET /v1/business/team). */
+  getBusinessTeam?(): Promise<Record<string, unknown>>;
+  /** Control Plane: 24h cloud spend, budget caps and governor previews (GET /v1/system/efficiency). */
+  getSystemEfficiency?(): Promise<Record<string, unknown>>;
+  /** List authorized remote SSH/LAN hosts (GET /v1/remote/hosts). */
+  listRemoteHosts?(): Promise<RemoteHostRecord[]>;
   pendingApprovals(): Promise<number>;
   onEvent(handler: (event: GatewayEvent) => void): () => void;
 }
@@ -1779,6 +1793,19 @@ export interface BotExchangeSendResult {
   exchange: BotExchangeRecord | null;
   raw: Record<string, unknown>;
 }
+/** Authorized remote host from GET /v1/remote/hosts (public fields only). */
+export type RemoteHostRecord = {
+  alias: string;
+  hostname: string;
+  user: string;
+  port: number;
+  enabled: boolean;
+  notes: string;
+  status?: string;
+  online?: boolean;
+  latencyMs?: number | null;
+  lastSeenAt?: number | null;
+};
 
 export type VaultEntryKind = 'login' | 'api_key' | 'token' | 'note' | 'custom';
 export type VaultRequestStatus = 'pending' | 'fulfilled' | 'denied' | 'expired';

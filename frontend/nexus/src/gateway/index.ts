@@ -76,6 +76,7 @@ export function toHistoryMessage(row: unknown): HistoryMessage | null {
   };
   if (typeof metadata.error === 'string' && metadata.error) message.error = metadata.error;
   if (thinking) message.thinking = thinking;
+  if (Object.keys(metadata).length > 0) message.metadata = metadata;
   return message;
 }
 
@@ -118,6 +119,8 @@ export function translateEvent(event: WireEvent, drafts: Map<string, { answer: s
     case 'turn.recovery_wait':
       // A visible backoff is the gateway's `recovering` state (`ExecutionState`, `contracts/events.py:18`).
       return [{ type: 'turn.state', state: 'recovering' }];
+    case 'scheduled.result':
+      return [{ type: 'scheduled.result', summary: text(p.summary) || text(p.title) || text(p.content) || undefined, payload: p }];
     default:
       return [];
   }
@@ -296,6 +299,11 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     getRouting: () => rest.getRouting(),
     setRouting: (patch: Record<string, unknown>) => rest.setRouting(patch),
     health: () => rest.health(),
+    getModelProviders: () => rest.getModelProviders(),
+    getModelRests: () => rest.getModelRests(),
+    getModelTelemetry: (windowDays?: number) => rest.getModelTelemetry(windowDays),
+    getBusinessTeam: () => rest.getBusinessTeam(),
+    getSystemEfficiency: () => rest.getSystemEfficiency(),
     settings: rest.settings,
     navigation: rest.navigation,
     destinations: rest.destinations,
@@ -389,6 +397,7 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     updateExecutionMode: (input) => rest.updateExecutionMode(input),
     getApprovalHistory: (opts) => rest.getApprovalHistory(opts),
     testAutoReview: (input) => rest.testAutoReview(input),
+    listRemoteHosts: () => rest.listRemoteHosts(),
     pendingApprovals: () => rest.pendingApprovals(),
     listOpenAIResponses: (opts) => rest.listOpenAIResponses(opts),
     getOpenAIResponse: (responseId) => rest.getOpenAIResponse(responseId),
