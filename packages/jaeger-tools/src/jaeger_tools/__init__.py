@@ -36,6 +36,15 @@ from .remote_exec import (
 from .diagnostics import Diagnostic, DiagnosticReport, diagnose_file
 from .mentions import ExpandedMention, expand_file_mentions
 from .worktree import WorktreeInfo, WorktreeManager
+from .worktree_pool import (
+    MergeResult,
+    ProvisionResult,
+    ReleaseOutcome,
+    SNAPSHOT_REF_PREFIX,
+    WorktreeLease,
+    WorktreePool,
+    WorktreePoolError,
+)
 from .editors import (
     ApplyPatchEditor,
     EditEngine,
@@ -106,7 +115,14 @@ __all__ = [
     "ToolSpec",
     "ToolVisibility",
     "WorktreeInfo",
+    "MergeResult",
+    "ProvisionResult",
+    "ReleaseOutcome",
+    "SNAPSHOT_REF_PREFIX",
+    "WorktreeLease",
     "WorktreeManager",
+    "WorktreePool",
+    "WorktreePoolError",
     "arg_coercion",
     "build_repo_map",
     "builtins",
