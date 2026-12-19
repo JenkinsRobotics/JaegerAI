@@ -95,6 +95,17 @@ from .pregel import (
 )
 from .safe_expr import UnsafeExpressionError, evaluate_condition, validate_condition
 from .sysmon import PressureAction, SystemMonitor, SystemSnapshot, probe_system_snapshot
+from .output_contract import (
+    OutputContractValidation,
+    append_output_contract,
+    build_retry_message,
+    extract_json_payload,
+    validate_output,
+)
+from .subagent_resume import (
+    ResumeSpec,
+    SubagentResumeController,
+)
 from .workflow import (
     StepRecord,
     StepStatus,
@@ -191,5 +202,12 @@ __all__ = [
     "halt_objective_on_estop",
     "list_objective_rollups",
     "plan_objective",
+    "OutputContractValidation",
+    "ResumeSpec",
+    "SubagentResumeController",
+    "append_output_contract",
+    "build_retry_message",
+    "extract_json_payload",
+    "validate_output",
     "validate_kept_note",
 ]

@@ -1,3 +1,4 @@
+- **P1-1 / M1 (Resumable subagents, structured output contracts & post-restart auto-resume — jaeger-orchestration):** Added `output_contract.py` (JSON Schema prompt contract injection, raw/fenced/prose JSON extraction, jsonschema + stdlib validation, and retry prompt generation) and `subagent_resume.py` (`ResumeSpec` persisted on `assignments.resume_spec_json`, `SubagentResumeController` with `record_start`, `checkpoint`, `record_stop` worktree retention, durable `continue_subagent`, auto-retrying `validate_and_settle`, and crash-safe `run_post_restart_auto_resume`) + unit tests.
 # Changelog
 
 JaegerAI follows pragmatic semver — major.minor.patch — with the
