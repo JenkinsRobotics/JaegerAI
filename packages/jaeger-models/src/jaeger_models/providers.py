@@ -395,6 +395,45 @@ class OllamaModel:
         think: bool | str | None = None,
         cancel_event: threading.Event | None = None,
     ) -> Mapping[str, Any]:
+        if self._is_local_runner():
+            from .local_concurrency import shared_local_ollama_gate
+
+            # Hold one interactive-priority slot for the whole call (retries included).
+            with shared_local_ollama_gate().slot():
+                return self._complete_gated(
+                    messages,
+                    tools=tools,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    think=think,
+                    cancel_event=cancel_event,
+                )
+        return self._complete_gated(
+            messages,
+            tools=tools,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            think=think,
+            cancel_event=cancel_event,
+        )
+
+    def _is_local_runner(self) -> bool:
+        # True for the local Ollama app on loopback, not hosted Ollama Cloud models.
+        if self.declared_cloud or self._model.endswith((":cloud", "-cloud")):
+            return False
+        host = (urllib.parse.urlsplit(self._base_url).hostname or "").lower()
+        return host in ("localhost", "127.0.0.1", "::1")
+
+    def _complete_gated(
+        self,
+        messages: Sequence[Mapping[str, Any]],
+        *,
+        tools: Sequence[Mapping[str, Any]] | None = None,
+        temperature: float = 0.2,
+        max_tokens: int | None = None,
+        think: bool | str | None = None,
+        cancel_event: threading.Event | None = None,
+    ) -> Mapping[str, Any]:
         check_cancelled(cancel_event)
         sink = _stream_sink_var.get()
         emitted = False
