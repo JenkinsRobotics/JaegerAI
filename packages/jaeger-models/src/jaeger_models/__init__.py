@@ -106,6 +106,17 @@ from .omlx import (
     unload_resident_ollama_models_verified,
     unload_resident_omlx_models,
 )
+from .preflight import (
+    BudgetExceededError,
+    PreflightBlockedError,
+    PreflightDecision,
+    PreflightGate,
+    PreflightGuardedModel,
+    ProviderCircuitBreaker,
+    ProviderCircuitOpenError,
+    evaluate_preflight,
+    infer_provider_key,
+)
 from .overlay import current_model_overlay, model_overlay, resolve_overlaid_model
 from .provider_config import (
     BUILTIN_CLOUD_MODELS,
@@ -177,6 +188,15 @@ __all__ = [
     "is_capability_tier",
     "normalize_capability_tier",
     "resolve_capability_tier",
+    "BudgetExceededError",
+    "PreflightBlockedError",
+    "PreflightDecision",
+    "PreflightGate",
+    "PreflightGuardedModel",
+    "ProviderCircuitBreaker",
+    "ProviderCircuitOpenError",
+    "evaluate_preflight",
+    "infer_provider_key",
     "CallableModel",
     "ChoiceAnswer",
     "DecisionRouter",

@@ -77,6 +77,7 @@ from .turn_context_builder import (
 from .turn_model_router import (
     UnconfiguredModel,
     record_turn_telemetry,
+    guard_with_preflight,
     resolve_model_or_tier,
     resolve_turn_model,
 )
@@ -399,6 +400,7 @@ def _execute_turn_inner(
         return failure("local_model_required")
     if offline and images:
         return failure("offline_vision")
+    turn_model = guard_with_preflight(rt, turn_model, is_autonomous=False, allow_local_fallback=True)
     base_mod = getattr(turn_model, "active_model", getattr(turn_model, "primary", turn_model))
     model_id = str(getattr(base_mod, "model_id", base_mod.name))
     local_backend = infer_local_model_backend(model_id)

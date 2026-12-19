@@ -289,6 +289,8 @@ def _worker_model(
     resolved_mid = str(getattr(primary_model, "model_id", getattr(primary_model, "name", "")))
     if child_id in rt._subagent_meta:
         rt._subagent_meta[child_id]["model_id"] = resolved_mid
+    from .turn_model_router import guard_with_preflight
+    model = guard_with_preflight(rt, model, is_autonomous=is_autonomous, allow_local_fallback=True)
     if getattr(rt, "governor", None) is None:
         return model
     return guard_local_model_port(

@@ -1106,8 +1106,30 @@ def build_default_model(
     model: str | None = None,
     ollama_url: str | None = None,
     timeout_s: float | None = None,
+    preflight_gate: Any = None,
+    is_autonomous: bool = False,
+    allow_local_fallback: bool = True,
 ) -> Any:
     """Resolve the active model provider from env, ContextVar overlay, or explicit override."""
+    built = _build_default_model_inner(model=model, ollama_url=ollama_url, timeout_s=timeout_s)
+    if preflight_gate is not None:
+        from .preflight import PreflightGuardedModel
+        if not isinstance(built, PreflightGuardedModel):
+            return PreflightGuardedModel(
+                built,
+                gate=preflight_gate,
+                is_autonomous=is_autonomous,
+                allow_local_fallback=allow_local_fallback,
+            )
+    return built
+
+
+def _build_default_model_inner(
+    *,
+    model: str | None = None,
+    ollama_url: str | None = None,
+    timeout_s: float | None = None,
+) -> Any:
     from .overlay import resolve_overlaid_model
 
     chosen_raw = (model or os.environ.get("JAEGER_GATEWAY_OLLAMA_MODEL") or "mistral-large-4:cloud").strip()

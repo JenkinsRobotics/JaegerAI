@@ -21,6 +21,7 @@ from jaeger_models import (
     JevRoutedModel,
     OllamaModel,
     OllamaScorer,
+    PreflightGuardedModel,
     StickyFallbackModel,
     build_default_model,
     check_upstream_jev_release,
@@ -313,6 +314,26 @@ def build_active_model(rt: Any, *, explicit_model_id: str | None = None, allow_f
             rests=getattr(rt, "provider_rests", None),
         )
     return primary
+
+
+
+def guard_with_preflight(
+    rt: Any,
+    model: Any,
+    *,
+    is_autonomous: bool = False,
+    allow_local_fallback: bool = True,
+) -> Any:
+    """Wrap a ModelPort with the runtime central PreflightGate if configured."""
+    gate = getattr(rt, "preflight_gate", None)
+    if gate is None or isinstance(model, (UnconfiguredModel, PreflightGuardedModel)):
+        return model
+    return PreflightGuardedModel(
+        model,
+        gate=gate,
+        is_autonomous=is_autonomous,
+        allow_local_fallback=allow_local_fallback,
+    )
 
 
 def resolve_model_or_tier(

@@ -141,3 +141,34 @@ async def test_openai_routes_pass_capability_tier_to_coordinator(tmp_path: Path)
         assert seen_controls[2] == {"capability_tier": "private-only"}
     finally:
         rt.close()
+
+
+def test_bot_model_override_goes_through_preflight_gate(tmp_path: Path) -> None:
+    from jaeger_models import PreflightGuardedModel
+    rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path)
+    _set_routing(
+        rt,
+        HybridRoutingConfig(
+            primary="openai:gpt-5",
+            fallback="ollama:qwen3:8b",
+            daily_cloud_budget_usd=1.0,
+        ),
+    )
+    rt.model_ledger.record_call(
+        model_id="openai:gpt-5",
+        provider="openai",
+        prompt_tokens=1000,
+        completion_tokens=500,
+        estimated_cost_usd=2.50,
+        http_status=200,
+    )
+    try:
+        bot = SimpleNamespace(bot_id="cloud-bot", model_override="openai:gpt-5")
+        worker_mod = _worker_model(rt, "child-preflight", bot, None, admitted=False, is_autonomous=False)
+        assert isinstance(worker_mod, PreflightGuardedModel)
+        dec = rt.preflight_gate.evaluate("openai:gpt-5")
+        assert dec.action == "force_local"
+        assert dec.blocked_by == "budget_cap"
+        assert dec.effective_model == "ollama:qwen3:8b"
+    finally:
+        rt.close()
