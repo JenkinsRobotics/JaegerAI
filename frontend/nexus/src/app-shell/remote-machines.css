@@ -1,0 +1,213 @@
+/* Hermes-style Remote Machines collapsible section inside the left sidebar / mobile drawer.
+ * Styled strictly with Jaeger / Aether design tokens (--jg-* / --aether-*). */
+
+.nx-machines {
+  margin: 6px 0 4px;
+  padding: 6px 0 4px;
+  border-top: 1px solid var(--aether-color-border-subtle, var(--jg-border, rgba(242, 242, 242, 0.08)));
+  border-bottom: 1px solid var(--aether-color-border-subtle, var(--jg-border, rgba(242, 242, 242, 0.08)));
+}
+
+.nx-machines-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.nx-machines-toggle {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--jg-text-2, rgba(242, 242, 242, 0.68));
+  font: 600 11px/1.2 var(--aether-font-family, inherit);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  text-align: left;
+  cursor: pointer;
+}
+
+.nx-machines-toggle:hover {
+  background: rgba(242, 242, 242, 0.07);
+  color: var(--jg-text, #f2f2f2);
+}
+
+.nx-machines-toggle:focus-visible,
+.nx-machines-refresh:focus-visible,
+.nx-machine-row:focus-visible {
+  outline: 2px solid var(--aether-color-border-focus, var(--jg-accent, #3b82f6));
+  outline-offset: -2px;
+}
+
+.nx-machines-title {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nx-machines-count {
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  color: var(--jg-text-3, rgba(242, 242, 242, 0.52));
+}
+
+.nx-machines-refresh {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--jg-text-2, rgba(242, 242, 242, 0.65));
+  cursor: pointer;
+}
+
+.nx-machines-refresh:hover {
+  background: rgba(242, 242, 242, 0.09);
+  color: var(--jg-text, #f2f2f2);
+}
+
+.nx-machines-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 4px;
+}
+
+.nx-machines-list[hidden] {
+  display: none;
+}
+
+.nx-machine-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 5px 8px;
+  box-sizing: border-box;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--jg-text, rgba(242, 242, 242, 0.9));
+  font: 500 13px/1.25 var(--aether-font-family, inherit);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.nx-machine-row:hover {
+  background: rgba(242, 242, 242, 0.07);
+  color: var(--jg-text, #f2f2f2);
+}
+
+.nx-machine-row[data-active="true"] {
+  background: rgba(59, 130, 246, 0.16);
+  border-color: rgba(96, 165, 250, 0.45);
+  color: var(--jg-text, #f2f2f2);
+}
+
+.nx-machine-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: var(--jg-text-3, rgba(242, 242, 242, 0.52));
+}
+
+.nx-machine-dot[data-status="online"] {
+  background: var(--aether-color-ok, var(--jg-ok, #32cf84));
+  box-shadow: 0 0 0 2px rgba(50, 207, 132, 0.18);
+}
+
+.nx-machine-dot[data-status="checking"] {
+  background: var(--aether-color-warn, var(--jg-warn, #e7a843));
+}
+
+.nx-machine-dot[data-status="offline"] {
+  background: var(--jg-text-3, rgba(242, 242, 242, 0.52));
+  opacity: 0.7;
+}
+
+.nx-machine-info {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.nx-machine-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.nx-machine-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--jg-text-2, rgba(242, 242, 242, 0.62));
+}
+
+.nx-machine-check {
+  flex: none;
+  color: var(--aether-color-accent-icon, var(--jg-accent-text, #60a5fa));
+}
+
+.nx-machines-note {
+  margin: 2px 0 0;
+  padding: 4px 8px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--jg-text-3, rgba(242, 242, 242, 0.52));
+}
+
+/* Hide expanded Remote Machines block when desktop sidebar is collapsed into icon rail */
+.nx-app[data-sidebar-closed="true"] .nx-machines {
+  display: none;
+}
+
+/* Compact mobile drawer: >= 44px touch targets */
+@media (max-width: 599px) {
+  .nx-machines-toggle {
+    min-height: 44px;
+    font-size: 12px;
+  }
+  .nx-machines-refresh {
+    width: 44px;
+    height: 44px;
+  }
+  .nx-machine-row {
+    min-height: 46px;
+    padding: 8px 10px;
+  }
+  .nx-machine-name {
+    font-size: 14px;
+  }
+  .nx-machine-meta {
+    font-size: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nx-machine-row {
+    transition: none;
+  }
+}

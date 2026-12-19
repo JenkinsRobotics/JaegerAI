@@ -8,12 +8,22 @@ export const SYSTEM_SOURCES = new Set<string>([
   'bot_dm',
   'delegate_task',
   'subagent_handoff',
+  'handoff',
+  'handoff.sent',
+  'handoff.result',
+  'bot_handoff',
+  'peer_message',
 ]);
 
 export const HANDOFF_SOURCES = new Set<string>([
   'agent_to_agent',
   'delegate_task',
   'subagent_handoff',
+  'handoff',
+  'handoff.sent',
+  'handoff.result',
+  'bot_handoff',
+  'peer_message',
 ]);
 
 export const LEGACY_TELEMETRY_MARKERS: readonly string[] = [
@@ -97,7 +107,7 @@ export function classifyMessage(msg: ClassifiableMessage): MessageClassification
     if (isRoutineAlert(meta)) return 'alert';
     if (
       HANDOFF_SOURCES.has(source) &&
-      (str(meta?.caller) || str(meta?.recipient) || str(meta?.from_agent) || str(meta?.to_agent))
+      (str(meta?.caller) || str(meta?.recipient) || str(meta?.from_agent) || str(meta?.to_agent) || str(meta?.from_bot) || str(meta?.to_bot) || str(meta?.handoff_id))
     ) {
       return 'handoff';
     }

@@ -17,6 +17,8 @@ import { Composer, currentModel } from './Composer.tsx';
 import { ConversationRail } from './ConversationRail.tsx';
 import { OfflineBanner } from './OfflineBanner.tsx';
 import { ShortcutHelp } from './ShortcutHelp.tsx';
+import type { SubagentRun } from '../gateway/types.ts';
+import { selectActiveSubagents } from './handoffs.ts';
 import { Transcript } from './Transcript.tsx';
 import { Welcome } from './Welcome.tsx';
 import type { ChatState } from './state.ts';
@@ -56,6 +58,27 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
   useEffect(()=>{if(tourRequest)setDrawer('tour');},[tourRequest]);
   const closeDrawer = () => setDrawer(null);
   const [help, setHelp] = useState(false);
+  const [activeSubagents, setActiveSubagents] = useState<SubagentRun[]>([]);
+  useEffect(() => {
+    const listFn = controller.gateway.listSubagents;
+    if (!listFn) return;
+    let alive = true;
+    const poll = () => {
+      void listFn().then((runs) => {
+        if (alive) setActiveSubagents(selectActiveSubagents(runs));
+      }).catch(() => {});
+    };
+    poll();
+    const timer = setInterval(poll, 5000);
+    return () => { alive = false; clearInterval(timer); };
+  }, [controller]);
+  const stopSubagent = (agentId: string) => {
+    const stopFn = controller.gateway.stopSubagent;
+    if (!stopFn) return;
+    void stopFn(agentId).then(() => {
+      setActiveSubagents((prev) => prev.filter((s) => s.agentId !== agentId));
+    }).catch(() => {});
+  };
   const [welcomeKey, setWelcomeKey] = useState(0);
   const root = useRef<HTMLElement>(null);
 
@@ -170,8 +193,8 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
           </div>
         </header>}
         <OfflineBanner state={state} onReconnect={() => void controller.reconnect()} />
-        {empty ? <Welcome onTour={()=>setDrawer('tour')} name={name} suggestions={suggestions} onSuggestion={(text) => { if (!offline) void controller.send(text); }} resetKey={welcomeKey} /> : (
-          <Transcript state={state} onRetry={(rowId) => void controller.retry(rowId)} onRespond={(requestId, decision, value) => void controller.respond(requestId, decision, value)} />
+        {empty && activeSubagents.length === 0 ? <Welcome onTour={()=>setDrawer('tour')} name={name} suggestions={suggestions} onSuggestion={(text) => { if (!offline) void controller.send(text); }} resetKey={welcomeKey} /> : (
+          <Transcript state={state} activeSubagents={activeSubagents} onStopSubagent={stopSubagent} onRetry={(rowId) => void controller.retry(rowId)} onRespond={(requestId, decision, value) => void controller.respond(requestId, decision, value)} />
         )}
         <Composer simple={simple} api={controller.gateway.composer} onRefresh={()=>controller.refreshModels(true)} onDefault={()=>controller.followDefault()}
           state={state}

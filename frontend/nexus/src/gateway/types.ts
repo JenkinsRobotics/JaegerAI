@@ -511,6 +511,8 @@ export interface Gateway {
   getBusinessTeam?(): Promise<Record<string, unknown>>;
   /** Control Plane: 24h cloud spend, budget caps and governor previews (GET /v1/system/efficiency). */
   getSystemEfficiency?(): Promise<Record<string, unknown>>;
+  /** List authorized remote SSH/LAN hosts (GET /v1/remote/hosts). */
+  listRemoteHosts?(): Promise<RemoteHostRecord[]>;
   pendingApprovals(): Promise<number>;
   onEvent(handler: (event: GatewayEvent) => void): () => void;
 }
@@ -1760,3 +1762,16 @@ export interface BotExchangeSendResult {
   exchange: BotExchangeRecord | null;
   raw: Record<string, unknown>;
 }
+/** Authorized remote host from GET /v1/remote/hosts (public fields only). */
+export type RemoteHostRecord = {
+  alias: string;
+  hostname: string;
+  user: string;
+  port: number;
+  enabled: boolean;
+  notes: string;
+  status?: string;
+  online?: boolean;
+  latencyMs?: number | null;
+  lastSeenAt?: number | null;
+};

@@ -9,6 +9,7 @@ import NavNotifications from './destinations/notifications';
 import './destinations/frame.css';
 import { FooterIcon as NavGlyph } from './status/FooterIcon.tsx';
 import {useMarketTabs} from './app-shell/useMarketTabs.ts';
+import { RemoteMachinesSection } from './app-shell/RemoteMachinesSection.tsx';
 import { Activity, BookOpen, Bot, Brain, Briefcase, Building2, Clapperboard, Cpu, Ellipsis, Laptop, Menu, MessageSquare, Mic, MicOff, PhoneOff, Plug, Radio, Rss, ScrollText, Server, SlidersHorizontal, Sparkles, Users, Video, VolumeX, Workflow, Wrench, Cable, Clock, Inbox as InboxIcon, File, Link2 }
 from 'lucide-react';
 import { LayoutEditor } from './layout-editor/LayoutEditor.tsx';
@@ -883,7 +884,7 @@ function App() {
   const up = bar.connection === 'connected' ? 'connected' as const : 'offline' as const;
   return (
     <>
-    <AppShell id="jaeger-ai" brand={{ name: 'Jaeger', suffix: 'AI', mark: 'jaeger-mark.svg' }} sections={navigation} palette={{load:()=>gateway.listSessions(),select:(id,sid)=>{
+    <AppShell id="jaeger-ai" brand={{ name: 'Jaeger', suffix: 'AI', mark: 'jaeger-mark.svg' }} sections={navigation} afterItem={{ itemId: 'agents', content: <RemoteMachinesSection gateway={gateway} localLabel="Mac Studio" localOnline={up === 'connected'} /> }} palette={{load:()=>gateway.listSessions(),select:(id,sid)=>{
         if(id==='layouts'){setPage('chat');setLayoutsOpen(true);}
         else if(sid||id==='new'){requestChat({sid});setPage('chat');}
         else go(id);

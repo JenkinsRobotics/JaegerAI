@@ -61,7 +61,13 @@ export function Row({ item, current, onSelect, className }: { item: ShellItem; c
     : <button {...shared} type="button" disabled={item.disabled} aria-pressed={item.pressed} onClick={go}>{body}</button>;
 }
 
-function Section({ id, section, current, onSelect }: { id: string; section: ShellSection; current?: string; onSelect?: (id: string) => void }) {
+function Section({ id, section, current, onSelect, afterItem }: {
+  id: string;
+  section: ShellSection;
+  current?: string;
+  onSelect?: (id: string) => void;
+  afterItem?: { itemId: string; content: ReactNode };
+}) {
   const key = `nx-shell-${id}-${section.id}`;
   const [open, setOpen] = useState(() => remembered(key, true));
   const toggle = () => { setOpen(!open); remember(key, !open); };
@@ -69,7 +75,14 @@ function Section({ id, section, current, onSelect }: { id: string; section: Shel
     <nav className="nx-section" aria-label={section.title ?? 'Navigation'}>
       {section.title ? <button type="button" className="nx-caption" aria-expanded={open} aria-label={`${open ? 'Hide' : 'Show'} ${section.title}`} onClick={toggle}>
         <span>{section.title}</span><Icon name={open ? 'chevron-down' : 'chevron-right'} /></button> : null}
-      <div className="nx-section-items" hidden={!open}>{section.items.map((it) => <Row key={it.id} item={it} current={it.id === current} onSelect={onSelect} />)}</div>
+      <div className="nx-section-items" hidden={!open}>
+        {section.items.map((it) => (
+          <div key={it.id} className="nx-section-slot">
+            <Row item={it} current={it.id === current} onSelect={onSelect} />
+            {afterItem && afterItem.itemId === it.id ? afterItem.content : null}
+          </div>
+        ))}
+      </div>
     </nav>
   );
 }
@@ -94,12 +107,13 @@ const MORE_DESTINATIONS = [
   { id: 'logs', label: 'Logs', icon: <ScrollText size={18} strokeWidth={1.75} /> },
 ];
 
-export function AppShell({ id, brand, sections, current, onSelect, tools, settings, apps, profile, status, closeNavigationRequest, onFooter, palette, account, notifications = 0, addons = [], children }: {
+export function AppShell({ id, brand, sections, current, onSelect, afterItem, tools, settings, apps, profile, status, closeNavigationRequest, onFooter, palette, account, notifications = 0, addons = [], children }: {
   id: string;
   brand: Brand;
   sections: ShellSection[];
   current?: string;
   onSelect?: (id: string) => void;
+  afterItem?: { itemId: string; content: ReactNode };
   tools?: ShellItem[];
   settings?: ShellItem;
   apps?: ShellItem;
@@ -251,7 +265,7 @@ export function AppShell({ id, brand, sections, current, onSelect, tools, settin
         ) : null}
         <div className="nx-sidebar-body">
           <div className="nx-sections">
-            {shown.map((s) => <Section key={s.id} id={id} section={s} current={current} onSelect={select} />)}
+            {shown.map((s) => <Section key={s.id} id={id} section={s} current={current} onSelect={select} afterItem={searching ? undefined : afterItem} />)}
             {searching && searchIsEmpty(sections, query) ? <p className="nx-search-empty" role="status">No matching items</p> : null}
           </div>
           {addons.length > 0 && !searching && (

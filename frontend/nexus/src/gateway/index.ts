@@ -397,6 +397,7 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     updateExecutionMode: (input) => rest.updateExecutionMode(input),
     getApprovalHistory: (opts) => rest.getApprovalHistory(opts),
     testAutoReview: (input) => rest.testAutoReview(input),
+    listRemoteHosts: () => rest.listRemoteHosts(),
     pendingApprovals: () => rest.pendingApprovals(),
     listOpenAIResponses: (opts) => rest.listOpenAIResponses(opts),
     getOpenAIResponse: (responseId) => rest.getOpenAIResponse(responseId),

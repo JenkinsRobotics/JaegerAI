@@ -4,7 +4,10 @@ import { useEffect, useLayoutEffect, useRef, useState, type UIEvent } from 'reac
 import { Check, ChevronDown, Copy, RotateCw, Wrench, X } from 'lucide-react';
 import { Markdown } from './Markdown.tsx';
 import { summarize } from './format.ts';
-import { summarizeAlertPill, summarizeHandoffPill } from './routine-filter.ts';
+import type { SubagentRun } from '../gateway/types.ts';
+import { summarizeAlertPill } from './routine-filter.ts';
+import { groupTranscriptRows } from './handoffs.ts';
+import { GroupedHandoffPill, LiveWorkingPill, SingleHandoffPill } from './HandoffIndicators.tsx';
 import type { ChatRow, ChatState, MessageRow, OpenRequest, ReplyDraft, ReplyRow, ToolCall } from './state.ts';
 
 const NEAR_BOTTOM = 80;
@@ -14,11 +17,17 @@ export function Transcript({
   onRetry,
   onRespond,
   onOpenActivity,
+  activeSubagents = [],
+  onStopSubagent,
+  onOpenAgents,
 }: {
   state: ChatState;
   onRetry: (rowId: string) => void;
   onRespond?: (requestId: string, decision: 'approve' | 'deny' | 'answer', value?: string) => void;
   onOpenActivity?: () => void;
+  activeSubagents?: readonly SubagentRun[];
+  onStopSubagent?: (agentId: string) => void;
+  onOpenAgents?: () => void;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const [pinned, setPinned] = useState(true); // true while the view follows the newest content
@@ -91,10 +100,19 @@ export function Transcript({
   return (
     <div className="nx-chat-transcript-wrap">
       <div className="nx-chat-transcript" ref={scroller} onScroll={onScroll} role="log" aria-live="polite" aria-label="Conversation">
-        {state.rows.length === 0 && !state.pending ? <EmptyTranscript /> : null}
-        {state.rows.map((row) => <RowView key={row.id} row={row} onRetry={onRetry} onOpenActivity={onOpenActivity} />)}
+        {state.rows.length === 0 && !state.pending && activeSubagents.length === 0 ? <EmptyTranscript /> : null}
+        {groupTranscriptRows(state.rows).map((seg) => {
+          if (seg.kind === 'handoff-single') {
+            return <SingleHandoffPill key={seg.id} entry={seg.entry} onOpenAgents={onOpenAgents} />;
+          }
+          if (seg.kind === 'handoff-group') {
+            return <GroupedHandoffPill key={seg.id} id={seg.id} label={seg.label} entries={seg.entries} onOpenAgents={onOpenAgents} />;
+          }
+          return <RowView key={seg.row.id} row={seg.row} onRetry={onRetry} onOpenActivity={onOpenActivity} />;
+        })}
         {state.pending ? <ReplyView reply={draftToReply(state.pending)} streaming onRetry={onRetry} /> : null}
         {state.openRequest && onRespond ? <RequestCard request={state.openRequest} onRespond={onRespond} /> : null}
+        {activeSubagents.length > 0 ? <LiveWorkingPill subagents={activeSubagents} onStop={onStopSubagent} onInspect={onOpenAgents} /> : null}
         {thinking ? <div className="nx-chat-thinking"><span className="nx-chat-dots"><i /><i /><i /></span>Thinking{state.turnState && state.turnState !== 'thinking' ? `: ${state.turnState}` : ''}…</div> : null}
       </div>
       {!pinned ? (
@@ -166,21 +184,7 @@ function AlertPillRow({ row, onOpenActivity }: { row: MessageRow; onOpenActivity
   );
 }
 
-function HandoffPillRow({ row }: { row: MessageRow }) {
-  const info = summarizeHandoffPill(row.content, row.metadata);
-  return (
-    <div className="nx-chat-row nx-chat-row-handoff" data-message-id={row.id}>
-      <details className="nx-chat-handoff-pill">
-        <summary>
-          <span className="nx-chat-pill-dot" aria-hidden="true" />
-          <span className="nx-chat-pill-title">{info.caller} → {info.recipient}</span>
-          <span className="nx-chat-pill-status">{info.status}</span>
-        </summary>
-        {info.summary ? <div className="nx-chat-system-pill-body">{info.summary}</div> : null}
-      </details>
-    </div>
-  );
-}
+/* handoffs rendered via HandoffIndicators */
 
 function RowView({ row, onRetry, onOpenActivity }: { row: ChatRow; onRetry: (rowId: string) => void; onOpenActivity?: () => void }) {
   if (row.kind === 'failed') {
@@ -193,7 +197,7 @@ function RowView({ row, onRetry, onOpenActivity }: { row: ChatRow; onRetry: (row
   }
   if (row.kind === 'message') {
     if (row.classification === 'alert') return <AlertPillRow row={row} onOpenActivity={onOpenActivity} />;
-    if (row.classification === 'handoff') return <HandoffPillRow row={row} />;
+    // handoff rows grouped in Transcript
     if (row.role === 'user') {
       return (
         <div className="nx-chat-row nx-chat-row-user" data-message-id={row.id}>
