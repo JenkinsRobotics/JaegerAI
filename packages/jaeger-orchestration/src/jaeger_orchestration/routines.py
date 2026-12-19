@@ -98,14 +98,7 @@ def is_silent_pass(text: str) -> bool:
 
 
 SUPPORTED_DELIVERY_CHANNELS = (
-    "local_log",
-    "imessage",
-    "telegram",
-    "discord",
-    "slack",
-    "matrix",
-    "webhook",
-    "email",
+    "local_log", "imessage", "telegram", "discord", "slack", "matrix", "webhook", "email",
 )
 
 EVENT_SOURCE_CATALOG: tuple[dict[str, Any], ...] = (
