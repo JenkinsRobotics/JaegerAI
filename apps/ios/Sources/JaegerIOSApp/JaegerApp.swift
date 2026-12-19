@@ -1,0 +1,34 @@
+import UIKit
+import JaegerIOSShellCore
+
+@main
+final class JaegerAppDelegate: UIResponder, UIApplicationDelegate {
+    func application(_ application: UIApplication,
+                     configurationForConnecting connectingSceneSession: UISceneSession,
+                     options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        let configuration = UISceneConfiguration(name: "Jaeger", sessionRole: connectingSceneSession.role)
+        configuration.delegateClass = JaegerSceneDelegate.self
+        return configuration
+    }
+}
+
+final class JaegerSceneDelegate: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
+
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
+               options connectionOptions: UIScene.ConnectionOptions) {
+        guard let windowScene = scene as? UIWindowScene else { return }
+        let raw = Bundle.main.object(forInfoDictionaryKey: "JaegerGatewayURL") as? String
+        let gateway: URL
+        do {
+            gateway = try GatewayURL.resolve(raw)
+        } catch {
+            fatalError("Jaeger iOS needs a valid Gateway URL (http on loopback, https elsewhere).")
+        }
+        let window = UIWindow(windowScene: windowScene)
+        window.backgroundColor = JaegerShellChrome.background
+        window.rootViewController = JaegerWebViewController(gateway: gateway)
+        window.makeKeyAndVisible()
+        self.window = window
+    }
+}

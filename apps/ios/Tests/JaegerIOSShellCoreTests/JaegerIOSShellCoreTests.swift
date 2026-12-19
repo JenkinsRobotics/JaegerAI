@@ -1,0 +1,168 @@
+import XCTest
+@testable import JaegerIOSShellCore
+
+final class GatewayURLTests: XCTestCase {
+    func testDefaultAddsHostMarker() throws {
+        XCTAssertEqual(try GatewayURL.resolve(nil).absoluteString, "http://127.0.0.1:8790/?host=ios")
+        XCTAssertEqual(try GatewayURL.resolve("  ").absoluteString, "http://127.0.0.1:8790/?host=ios")
+    }
+
+    func testReplacesExistingHostAndKeepsOtherQuery() throws {
+        let url = try GatewayURL.resolve("http://localhost:8790/?host=macos&tab=chat")
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertEqual(items.filter { $0.name == "host" }.map(\.value), ["ios"])
+        XCTAssertTrue(items.contains(URLQueryItem(name: "tab", value: "chat")))
+    }
+
+    func testTailscaleHTTPSAllowed() throws {
+        let url = try GatewayURL.resolve("https://mac-studio.example-tailnet.ts.net/")
+        XCTAssertEqual(url.absoluteString, "https://mac-studio.example-tailnet.ts.net/?host=ios")
+    }
+
+    func testRejectsPlainHTTPToRemoteHost() {
+        XCTAssertThrowsError(try GatewayURL.resolve("http://mac-studio.example-tailnet.ts.net:8790/")) {
+            XCTAssertEqual($0 as? GatewayURL.ValidationError, .insecureRemoteHost)
+        }
+    }
+
+    func testRejectsCredentialsAndBadSchemes() {
+        XCTAssertThrowsError(try GatewayURL.resolve("https://user:pw@example.com/")) {
+            XCTAssertEqual($0 as? GatewayURL.ValidationError, .embeddedCredentials)
+        }
+        XCTAssertThrowsError(try GatewayURL.resolve("file:///etc/hosts")) {
+            XCTAssertEqual($0 as? GatewayURL.ValidationError, .unsupportedScheme)
+        }
+        XCTAssertThrowsError(try GatewayURL.resolve("javascript:alert(1)")) {
+            XCTAssertEqual($0 as? GatewayURL.ValidationError, .unsupportedScheme)
+        }
+    }
+
+    func testSameOrigin() throws {
+        let gateway = try GatewayURL.resolve(nil)
+        XCTAssertTrue(GatewayURL.isSameOrigin(URL(string: "http://127.0.0.1:8790/chat")!, as: gateway))
+        XCTAssertTrue(GatewayURL.isSameOrigin(URL(string: "http://127.0.0.1/x")!, as: URL(string: "http://127.0.0.1:80/")!))
+        XCTAssertFalse(GatewayURL.isSameOrigin(URL(string: "http://127.0.0.1:9999/")!, as: gateway))
+        XCTAssertFalse(GatewayURL.isSameOrigin(URL(string: "https://evil.example/")!, as: gateway))
+    }
+}
+
+final class LayoutClassTests: XCTestCase {
+    /// Spec §B device → class map.
+    func testSpecDeviceMatrix() {
+        let rows: [(Double, Double, LayoutClass, Bool)] = [
+            (402, 874, .compact, false),   // 1a iPhone 18 portrait
+            (874, 402, .regular, true),    // 1b iPhone 18 landscape (width 874 → regular; spec lists medium+short)
+            (360, 780, .compact, false),   // 2a Duo cover portrait
+            (780, 360, .medium, true),     // 2b Duo cover landscape
+            (768, 840, .medium, false),    // 2c Duo inner portrait
+            (840, 768, .regular, false),   // 2d Duo inner landscape
+            (820, 1180, .medium, false),   // 3a iPad 11 portrait
+            (1180, 820, .regular, false),  // 3b iPad 11 landscape
+            (1024, 1366, .regular, false), // 3c iPad 13 portrait
+            (1366, 1024, .expanded, false),// 3d iPad 13 landscape
+            (375, 1024, .compact, false),  // 3e Split View 1/3
+            (507, 1024, .compact, false),  // 3f Split View 1/2
+            (320, 1024, .compact, false),  // Slide Over
+        ]
+        for (w, h, cls, short) in rows {
+            let g = SceneGeometry(width: w, height: h)
+            XCTAssertEqual(g.layoutClass, cls, "\(w)x\(h)")
+            XCTAssertEqual(g.isShort, short, "\(w)x\(h)")
+        }
+    }
+
+    func testBreakpoints() {
+        XCTAssertEqual(LayoutClass.classify(width: 599), .compact)
+        XCTAssertEqual(LayoutClass.classify(width: 600), .medium)
+        XCTAssertEqual(LayoutClass.classify(width: 839), .medium)
+        XCTAssertEqual(LayoutClass.classify(width: 840), .regular)
+        XCTAssertEqual(LayoutClass.classify(width: 1200), .expanded)
+        XCTAssertEqual(LayoutClass.classify(width: 1600), .wide)
+    }
+}
+
+final class SceneStateTests: XCTestCase {
+    func testDuoFoldUnfoldNeverReloadsOrRecreatesWebView() {
+        var s = SceneState()
+        s.webViewCreated()
+        s.update(width: 360, height: 780, safeArea: .zero)          // cover
+        s.update(width: 768, height: 840, safeArea: .zero)          // unfolded inner
+        s.update(width: 840, height: 768, safeArea: .zero)          // inner landscape
+        s.update(width: 360, height: 780, safeArea: .zero)          // fold back
+        XCTAssertEqual(s.webViewGeneration, 1)
+        XCTAssertEqual(s.reloadRequests, 0)
+        XCTAssertFalse(s.shouldReloadOnGeometryChange)
+        XCTAssertEqual(s.geometryChanges, 3)
+    }
+
+    func testIPadSplitViewAndSlideOverSequence() {
+        var s = SceneState()
+        s.webViewCreated()
+        for (w, h) in [(1180.0, 820.0), (507, 1024), (375, 1024), (320, 1024), (1180, 820)] {
+            s.update(width: w, height: h, safeArea: .zero)
+        }
+        XCTAssertEqual(s.webViewGeneration, 1)
+        XCTAssertEqual(s.reloadRequests, 0)
+        XCTAssertEqual(s.geometry?.layoutClass, .regular)
+    }
+
+    func testSafeAreaOnlyChangeIsReported() {
+        var s = SceneState()
+        XCTAssertTrue(s.update(width: 402, height: 874, safeArea: .zero))
+        XCTAssertFalse(s.update(width: 402, height: 874, safeArea: .zero))
+        XCTAssertTrue(s.update(width: 402, height: 874, safeArea: EdgeInsetsValue(top: 59, left: 0, bottom: 34, right: 0)))
+    }
+}
+
+final class BridgeCodecTests: XCTestCase {
+    func testDecode() {
+        XCTAssertEqual(BridgeCodec.decode(["type": "ready"]), .ready)
+        XCTAssertEqual(BridgeCodec.decode("{\"type\":\"reload\"}"), .reload)
+        XCTAssertEqual(BridgeCodec.decode(["type": "launch"]), .unknown("launch"))
+        XCTAssertNil(BridgeCodec.decode(["nope": 1]))
+        XCTAssertNil(BridgeCodec.decode(42))
+        XCTAssertEqual(BridgeCodec.handlerName, "jaegerIOS")
+    }
+
+    func testSceneDetailJSON() throws {
+        let payload = BridgeCodec.ScenePayload(
+            geometry: SceneGeometry(width: 402, height: 874),
+            safeArea: EdgeInsetsValue(top: 59, left: 0, bottom: 34, right: 0),
+            appearance: .dark)
+        let json = BridgeCodec.sceneDetailJSON(payload)
+        let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        XCTAssertEqual(obj["layoutClass"] as? String, "compact")
+        XCTAssertEqual(obj["background"] as? String, "#121212")
+        XCTAssertEqual((obj["safeArea"] as? [String: Any])?["top"] as? Double, 59)
+        let script = BridgeCodec.sceneScript(payload)
+        XCTAssertTrue(script.contains("jaeger:ios-scene"))
+        XCTAssertTrue(script.contains("--jaeger-native-safe-area-top"))
+    }
+
+    func testViewportScriptAddsCover() {
+        XCTAssertTrue(BridgeCodec.viewportFitCoverScript.contains("viewport-fit=cover"))
+    }
+}
+
+final class ThemeAndRetryTests: XCTestCase {
+    func testTokens() {
+        XCTAssertEqual(JaegerThemeTokens.backgroundHex(for: .light), "#fcfcfc")
+        XCTAssertEqual(JaegerThemeTokens.backgroundHex(for: .dark), "#121212")
+        let light = JaegerThemeTokens.rgb("#fcfcfc")!
+        XCTAssertEqual(light.red, 252.0 / 255.0, accuracy: 0.0001)
+        XCTAssertNil(JaegerThemeTokens.rgb("#xyz"))
+    }
+
+    func testStartupRetryWindow() {
+        var r = StartupRetry()
+        let t0 = Date()
+        XCTAssertFalse(r.shouldRetry(isCannotConnectToHost: true, isLoading: false, at: t0))
+        r.begin(at: t0)
+        XCTAssertTrue(r.shouldRetry(isCannotConnectToHost: true, isLoading: false, at: t0.addingTimeInterval(5)))
+        XCTAssertFalse(r.shouldRetry(isCannotConnectToHost: false, isLoading: false, at: t0.addingTimeInterval(5)))
+        XCTAssertFalse(r.shouldRetry(isCannotConnectToHost: true, isLoading: true, at: t0.addingTimeInterval(5)))
+        XCTAssertFalse(r.shouldRetry(isCannotConnectToHost: true, isLoading: false, at: t0.addingTimeInterval(31)))
+        r.finish()
+        XCTAssertFalse(r.shouldRetry(isCannotConnectToHost: true, isLoading: false, at: t0.addingTimeInterval(1)))
+    }
+}
