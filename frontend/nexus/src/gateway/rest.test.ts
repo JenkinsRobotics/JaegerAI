@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createGateway, GatewayHttpError } from './index.ts';
-import { RestClient, toChatSearchHit, toEstopStatus, toChannelDraft, toChannelPairingRequest, toChannelApprovedSender, toMcpServer, toMcpCatalogPreset, toPermissionRule, toPermissionRuleSuggestion, toSubagentRun, toTaskBoardItem, toTaskMessageLink, toLivePage, toLivePageRevision,
+import { RestClient, toChatSearchHit, toEstopStatus, toChannelDraft, toChannelPairingRequest, toChannelApprovedSender, toMcpServer, toMcpCatalogPreset, toPermissionRule, toPermissionRuleSuggestion, toSubagentRun, toTaskBoardAttachment, toTaskBoardComment, toTaskBoardEvent, toTaskBoardItem, toTaskBoardNotification, toTaskMessageLink, toLivePage, toLivePageRevision,
   toRoutineCatchUpStatus, toRoutineHealth, toRoutineIncident, toRoutineRunEntry, toModelInfo, toRoutingInfo, toSessionLineage, toSessionSummary } from './rest.ts';
 
 type Handler = (req: IncomingMessage, res: ServerResponse, body: Record<string, unknown>) => void;
@@ -1640,6 +1640,167 @@ test('G7: task board ledger statuses, durable keys, review transitions, and mess
       rest.getTaskByKey('   '),
       /Task key is required/,
     );
+  } finally {
+    await fake.close();
+  }
+});
+
+test('H7: task board comments, attachments, events, and notifications', async () => {
+  const commentRaw = {
+    comment_id: 'cmt_1',
+    item_id: 'b_101',
+    author: 'owner',
+    body: 'Looks good to ship',
+    kind: 'review',
+    created_at: 1700000200,
+  };
+  const attachmentRaw = {
+    attachment_id: 'att_1',
+    item_id: 'b_101',
+    name: 'parity-spec.md',
+    mime_type: 'text/markdown',
+    url: 'https://example.com/parity-spec.md',
+    path: '',
+    size_bytes: 2048,
+    note: 'H7 UI spec',
+    added_by: 'owner',
+    created_at: 1700000210,
+  };
+  const eventRaw = {
+    event_id: 'evt_1',
+    item_id: 'b_101',
+    event_type: 'comment_added',
+    actor: 'owner',
+    summary: 'Added review comment',
+    payload: { comment_id: 'cmt_1' },
+    created_at: 1700000200,
+  };
+  const notifRaw = {
+    notification_id: 'ntf_1',
+    item_id: 'b_101',
+    event_id: 'evt_1',
+    recipient: 'owner',
+    event_type: 'comment_added',
+    title: 'Review comment on Verify G7 ledger',
+    body: 'Looks good to ship',
+    read: false,
+    read_at: null,
+    created_at: 1700000200,
+  };
+
+  const cParsed = toTaskBoardComment(commentRaw);
+  assert.ok(cParsed);
+  assert.equal(cParsed.commentId, 'cmt_1');
+  assert.equal(cParsed.kind, 'review');
+  assert.equal(toTaskBoardComment({ comment_id: 'cmt_x', item_id: 'b_1' }), null);
+
+  const aParsed = toTaskBoardAttachment(attachmentRaw);
+  assert.ok(aParsed);
+  assert.equal(aParsed.attachmentId, 'att_1');
+  assert.equal(aParsed.sizeBytes, 2048);
+  assert.equal(toTaskBoardAttachment({ attachment_id: 'att_x' }), null);
+
+  const eParsed = toTaskBoardEvent(eventRaw);
+  assert.ok(eParsed);
+  assert.equal(eParsed.eventId, 'evt_1');
+  assert.equal(eParsed.payload.comment_id, 'cmt_1');
+  assert.equal(toTaskBoardEvent({ event_id: 'evt_x' }), null);
+
+  const nParsed = toTaskBoardNotification(notifRaw);
+  assert.ok(nParsed);
+  assert.equal(nParsed.notificationId, 'ntf_1');
+  assert.equal(nParsed.read, false);
+  assert.equal(nParsed.readAt, null);
+  assert.equal(toTaskBoardNotification({ notification_id: 'ntf_x' }), null);
+
+  const seen: { method: string; url: string; body: Record<string, unknown> }[] = [];
+  const fake = await startFakeHttp((req, res, body) => {
+    seen.push({ method: req.method ?? '', url: req.url ?? '', body });
+    if (req.method === 'GET' && req.url === '/v1/autonomy/board/items/b_101/comments?limit=25') {
+      return json(res, 200, { ok: true, item_id: 'b_101', comments: [commentRaw] });
+    }
+    if (req.method === 'POST' && req.url === '/v1/autonomy/board/items/b_101/comments') {
+      return json(res, 201, { ok: true, comment: commentRaw });
+    }
+    if (req.method === 'GET' && req.url === '/v1/autonomy/board/items/b_101/attachments') {
+      return json(res, 200, { ok: true, item_id: 'b_101', attachments: [attachmentRaw] });
+    }
+    if (req.method === 'POST' && req.url === '/v1/autonomy/board/items/b_101/attachments') {
+      return json(res, 201, { ok: true, attachment: attachmentRaw });
+    }
+    if (req.method === 'DELETE' && req.url === '/v1/autonomy/board/items/b_101/attachments/att_1') {
+      return json(res, 200, { ok: true, deleted: true, attachment_id: 'att_1' });
+    }
+    if (req.method === 'GET' && req.url === '/v1/autonomy/board/items/b_101/events?event_type=comment_added&limit=10') {
+      return json(res, 200, { ok: true, item_id: 'b_101', events: [eventRaw] });
+    }
+    if (req.method === 'GET' && req.url === '/v1/autonomy/board/events?limit=20') {
+      return json(res, 200, { ok: true, events: [eventRaw] });
+    }
+    if (req.method === 'GET' && req.url === '/v1/autonomy/board/notifications?recipient=owner&unread_only=1&limit=15') {
+      return json(res, 200, { ok: true, notifications: [notifRaw], unread_count: 1 });
+    }
+    if (req.method === 'POST' && req.url === '/v1/autonomy/board/notifications/ntf_1/ack') {
+      return json(res, 200, { ok: true, notification: { ...notifRaw, read: true, read_at: 1700000300 } });
+    }
+    if (req.method === 'POST' && req.url === '/v1/autonomy/board/notifications/ack-all') {
+      return json(res, 200, { ok: true, acked: 2 });
+    }
+    return json(res, 404, { ok: false, error: 'unexpected route: ' + req.method + ' ' + req.url });
+  });
+
+  try {
+    const client = new RestClient({ baseUrl: fake.origin });
+
+    const comments = await client.listTaskBoardComments('b_101', 25);
+    assert.equal(comments.length, 1);
+    assert.equal(comments[0].commentId, 'cmt_1');
+
+    const createdComment = await client.addTaskBoardComment('b_101', { body: 'Looks good to ship', kind: 'review' });
+    assert.equal(createdComment.kind, 'review');
+
+    const attachments = await client.listTaskBoardAttachments('b_101');
+    assert.equal(attachments.length, 1);
+    assert.equal(attachments[0].name, 'parity-spec.md');
+
+    const createdAtt = await client.addTaskBoardAttachment('b_101', {
+      name: 'parity-spec.md',
+      url: 'https://example.com/parity-spec.md',
+      mimeType: 'text/markdown',
+      sizeBytes: 2048,
+      note: 'H7 UI spec',
+    });
+    assert.equal(createdAtt.attachmentId, 'att_1');
+
+    const deleted = await client.deleteTaskBoardAttachment('b_101', 'att_1');
+    assert.equal(deleted.deleted, true);
+    assert.equal(deleted.attachmentId, 'att_1');
+
+    const itemEvents = await client.listTaskBoardEvents({ itemId: 'b_101', eventType: 'comment_added', limit: 10 });
+    assert.equal(itemEvents.length, 1);
+    assert.equal(itemEvents[0].eventType, 'comment_added');
+
+    const globalEvents = await client.listTaskBoardEvents({ limit: 20 });
+    assert.equal(globalEvents.length, 1);
+
+    const inbox = await client.listTaskBoardNotifications({ recipient: 'owner', unreadOnly: true, limit: 15 });
+    assert.equal(inbox.unreadCount, 1);
+    assert.equal(inbox.notifications[0].notificationId, 'ntf_1');
+
+    const ackedOne = await client.ackTaskBoardNotification('ntf_1');
+    assert.equal(ackedOne.read, true);
+    assert.equal(ackedOne.readAt, 1700000300);
+
+    const ackedCount = await client.ackAllTaskBoardNotifications('owner');
+    assert.equal(ackedCount, 2);
+
+    await assert.rejects(() => client.addTaskBoardComment('b_101', { body: '   ' }), /Comment body is required/);
+    await assert.rejects(() => client.addTaskBoardAttachment('b_101', { name: 'empty.txt' }), /requires a url or path/);
+    await assert.rejects(() => client.ackTaskBoardNotification('  '), /Notification ID is required/);
+
+    const ackAllReq = seen.find((s) => s.url === '/v1/autonomy/board/notifications/ack-all');
+    assert.ok(ackAllReq);
+    assert.deepEqual(ackAllReq.body, { recipient: 'owner' });
   } finally {
     await fake.close();
   }

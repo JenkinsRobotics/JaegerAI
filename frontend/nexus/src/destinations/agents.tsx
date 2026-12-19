@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Nous Research. MIT notice in agents.css.
 import React, {useEffect, useRef, useState} from 'react';
 import type {PageProps} from './shared';
-import type {SubagentRun, TaskBoardItem, TaskBoardMoveAction, TaskLedgerStatus} from '../gateway/types';
+import type {SubagentRun, TaskBoardAttachment, TaskBoardComment, TaskBoardCommentKind, TaskBoardEvent, TaskBoardItem, TaskBoardMoveAction, TaskBoardNotification, TaskLedgerStatus} from '../gateway/types';
 import './agents.css';
 
 type Agent = {id:string; name:string};
@@ -415,8 +415,28 @@ function TaskLedgerSection({gateway, go}: {gateway: PageProps['gateway']; go: Pa
   const [notice, setNotice] = useState('');
   const [err, setErr] = useState('');
   const [tick, setTick] = useState(0);
+  // H7: board notifications inbox + selected task comments, attachments, events
+  const [notifications, setNotifications] = useState<TaskBoardNotification[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [showInbox, setShowInbox] = useState(false);
+  const [detailTab, setDetailTab] = useState<'comments' | 'attachments' | 'events'>('comments');
+  const [comments, setComments] = useState<TaskBoardComment[]>([]);
+  const [attachments, setAttachments] = useState<TaskBoardAttachment[]>([]);
+  const [events, setEvents] = useState<TaskBoardEvent[]>([]);
+  const [detailTick, setDetailTick] = useState(0);
+  const [commentBody, setCommentBody] = useState('');
+  const [commentKind, setCommentKind] = useState<TaskBoardCommentKind>('comment');
+  const [attName, setAttName] = useState('');
+  const [attUrl, setAttUrl] = useState('');
+  const [attPath, setAttPath] = useState('');
+  const [attNote, setAttNote] = useState('');
 
   const canList = typeof gateway.listTaskBoard === 'function';
+
+  const canNotifications = typeof gateway.listTaskBoardNotifications === 'function';
+  const canComments = typeof gateway.listTaskBoardComments === 'function';
+  const canAttachments = typeof gateway.listTaskBoardAttachments === 'function';
+  const canEvents = typeof gateway.listTaskBoardEvents === 'function';
 
   useEffect(() => {
     if (!canList) {
@@ -435,6 +455,54 @@ function TaskLedgerSection({gateway, go}: {gateway: PageProps['gateway']; go: Pa
     void load();
     return () => { active = false; };
   }, [gateway, canList, tick]);
+
+  useEffect(() => {
+    if (!canNotifications) {
+      setNotifications([]);
+      setUnreadCount(0);
+      return;
+    }
+    let active = true;
+    async function loadInbox() {
+      try {
+        const res = await gateway.listTaskBoardNotifications!({limit: 50});
+        if (active) {
+          setNotifications(res.notifications);
+          setUnreadCount(res.unreadCount);
+        }
+      } catch {
+        if (active) {
+          setNotifications([]);
+          setUnreadCount(0);
+        }
+      }
+    }
+    void loadInbox();
+    return () => { active = false; };
+  }, [gateway, canNotifications, tick, detailTick]);
+
+  useEffect(() => {
+    if (!selectedId) {
+      setComments([]);
+      setAttachments([]);
+      setEvents([]);
+      return;
+    }
+    let active = true;
+    async function loadDetail() {
+      const [cRes, aRes, eRes] = await Promise.allSettled([
+        canComments ? gateway.listTaskBoardComments!(selectedId, 100) : Promise.resolve([]),
+        canAttachments ? gateway.listTaskBoardAttachments!(selectedId, 100) : Promise.resolve([]),
+        canEvents ? gateway.listTaskBoardEvents!({itemId: selectedId, limit: 100}) : Promise.resolve([]),
+      ]);
+      if (!active) return;
+      setComments(cRes.status === 'fulfilled' ? cRes.value : []);
+      setAttachments(aRes.status === 'fulfilled' ? aRes.value : []);
+      setEvents(eRes.status === 'fulfilled' ? eRes.value : []);
+    }
+    void loadDetail();
+    return () => { active = false; };
+  }, [gateway, selectedId, canComments, canAttachments, canEvents, tick, detailTick]);
 
   if (!canList) return null;
 
@@ -555,9 +623,113 @@ function TaskLedgerSection({gateway, go}: {gateway: PageProps['gateway']; go: Pa
       setLinkMessageId('');
       setLinkLabel('');
       setLinkUrl('');
+      setDetailTick((n) => n + 1);
       setNotice('Attached message link to "' + updated.title + '".');
     } catch (e2) {
       setErr(e2 instanceof Error ? e2.message : 'Failed to attach message link.');
+    } finally {
+      setBusyAction('');
+    }
+  }
+
+  async function doAddComment(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selected || typeof gateway.addTaskBoardComment !== 'function') return;
+    const body = commentBody.trim();
+    if (!body) return;
+    setBusyAction('comment');
+    setErr('');
+    setNotice('');
+    try {
+      const added = await gateway.addTaskBoardComment(selected.itemId, {body, kind: commentKind});
+      setComments((prev) => [...prev, added]);
+      setCommentBody('');
+      setDetailTick((n) => n + 1);
+      setNotice('Posted ' + added.kind + ' on "' + selected.title + '".');
+    } catch (e2) {
+      setErr(e2 instanceof Error ? e2.message : 'Failed to post comment.');
+    } finally {
+      setBusyAction('');
+    }
+  }
+
+  async function doAddAttachment(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selected || typeof gateway.addTaskBoardAttachment !== 'function') return;
+    const name = attName.trim();
+    const url = attUrl.trim();
+    const path = attPath.trim();
+    if (!name || (!url && !path)) {
+      setErr('Provide an attachment name and either a URL or local path.');
+      return;
+    }
+    setBusyAction('attachment');
+    setErr('');
+    setNotice('');
+    try {
+      const added = await gateway.addTaskBoardAttachment(selected.itemId, {
+        name,
+        ...(url ? {url} : {}),
+        ...(path ? {path} : {}),
+        ...(attNote.trim() ? {note: attNote.trim()} : {}),
+      });
+      setAttachments((prev) => [...prev, added]);
+      setAttName('');
+      setAttUrl('');
+      setAttPath('');
+      setAttNote('');
+      setDetailTick((n) => n + 1);
+      setNotice('Added attachment "' + added.name + '".');
+    } catch (e2) {
+      setErr(e2 instanceof Error ? e2.message : 'Failed to add attachment.');
+    } finally {
+      setBusyAction('');
+    }
+  }
+
+  async function doDeleteAttachment(attachmentId: string, name: string) {
+    if (!selected || typeof gateway.deleteTaskBoardAttachment !== 'function') return;
+    setBusyAction('del-att-' + attachmentId);
+    setErr('');
+    setNotice('');
+    try {
+      await gateway.deleteTaskBoardAttachment(selected.itemId, attachmentId);
+      setAttachments((prev) => prev.filter((a) => a.attachmentId !== attachmentId));
+      setDetailTick((n) => n + 1);
+      setNotice('Removed attachment "' + name + '".');
+    } catch (e2) {
+      setErr(e2 instanceof Error ? e2.message : 'Failed to remove attachment.');
+    } finally {
+      setBusyAction('');
+    }
+  }
+
+  async function doAckNotification(notificationId: string) {
+    if (typeof gateway.ackTaskBoardNotification !== 'function') return;
+    setBusyAction('ack-' + notificationId);
+    setErr('');
+    try {
+      const updated = await gateway.ackTaskBoardNotification(notificationId);
+      setNotifications((prev) => prev.map((n) => (n.notificationId === notificationId ? updated : n)));
+      setUnreadCount((c) => Math.max(0, c - 1));
+    } catch (e2) {
+      setErr(e2 instanceof Error ? e2.message : 'Failed to mark notification read.');
+    } finally {
+      setBusyAction('');
+    }
+  }
+
+  async function doAckAllNotifications() {
+    if (typeof gateway.ackAllTaskBoardNotifications !== 'function') return;
+    setBusyAction('ack-all');
+    setErr('');
+    try {
+      await gateway.ackAllTaskBoardNotifications();
+      const now = Math.floor(Date.now() / 1000);
+      setNotifications((prev) => prev.map((n) => (n.read ? n : {...n, read: true, readAt: now})));
+      setUnreadCount(0);
+    } catch (e2) {
+      setErr(e2 instanceof Error ? e2.message : 'Failed to mark all notifications read.');
     } finally {
       setBusyAction('');
     }
@@ -584,6 +756,15 @@ function TaskLedgerSection({gateway, go}: {gateway: PageProps['gateway']; go: Pa
               </button>
             ))}
           </div>
+          {canNotifications && (
+            <button
+              type="button"
+              className={'subagents-btn' + (unreadCount > 0 ? ' primary' : '')}
+              onClick={() => setShowInbox((v) => !v)}
+            >
+              {showInbox ? 'Hide inbox' : unreadCount > 0 ? ('Inbox (' + unreadCount + ' unread)') : 'Inbox'}
+            </button>
+          )}
           {typeof gateway.createTaskBoardItem === 'function' && (
             <button
               type="button"
@@ -598,6 +779,63 @@ function TaskLedgerSection({gateway, go}: {gateway: PageProps['gateway']; go: Pa
           </button>
         </div>
       </div>
+
+      {showInbox && canNotifications && (
+        <div className="task-ledger-inbox" aria-label="Task board notifications">
+          <div className="task-ledger-inbox-head">
+            <strong>Notifications <small>({unreadCount} unread)</small></strong>
+            {unreadCount > 0 && typeof gateway.ackAllTaskBoardNotifications === 'function' && (
+              <button
+                type="button"
+                className="subagents-btn"
+                disabled={!!busyAction}
+                onClick={() => void doAckAllNotifications()}
+              >
+                {busyAction === 'ack-all' ? 'Marking…' : 'Mark all read'}
+              </button>
+            )}
+          </div>
+          {notifications.length === 0 ? (
+            <p className="subagents-empty">No task notifications yet.</p>
+          ) : (
+            <ul className="task-ledger-inbox-list">
+              {notifications.map((n) => (
+                <li key={n.notificationId} className={n.read ? 'is-read' : 'is-unread'}>
+                  <div className="task-ledger-inbox-main">
+                    <strong>{n.title}</strong>
+                    {n.body && <span className="task-ledger-inbox-body">{n.body}</span>}
+                    <span className="task-ledger-inbox-meta">
+                      {n.eventType}{n.createdAt > 0 ? ' · ' + formatTs(n.createdAt) : ''}
+                    </span>
+                  </div>
+                  <div className="task-ledger-inbox-actions">
+                    <button
+                      type="button"
+                      className="subagents-btn"
+                      onClick={() => {
+                        setFilter('all');
+                        setSelectedId(n.itemId);
+                      }}
+                    >
+                      Open task
+                    </button>
+                    {!n.read && typeof gateway.ackTaskBoardNotification === 'function' && (
+                      <button
+                        type="button"
+                        className="subagents-btn"
+                        disabled={!!busyAction}
+                        onClick={() => void doAckNotification(n.notificationId)}
+                      >
+                        Mark read
+                      </button>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
 
       {typeof gateway.getTaskByKey === 'function' && (
         <form className="task-ledger-lookup" onSubmit={(e) => void doLookupKey(e)}>
@@ -855,6 +1093,188 @@ function TaskLedgerSection({gateway, go}: {gateway: PageProps['gateway']; go: Pa
               </form>
             )}
           </div>
+
+          {(canComments || canAttachments || canEvents) && (
+            <div className="task-ledger-h7" aria-label="Task comments, attachments, and activity">
+              <div className="subagents-filters" role="tablist" aria-label="Task detail sections">
+                {canComments && (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={detailTab === 'comments'}
+                    className={detailTab === 'comments' ? 'active' : ''}
+                    onClick={() => setDetailTab('comments')}
+                  >
+                    Comments ({comments.length})
+                  </button>
+                )}
+                {canAttachments && (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={detailTab === 'attachments'}
+                    className={detailTab === 'attachments' ? 'active' : ''}
+                    onClick={() => setDetailTab('attachments')}
+                  >
+                    Attachments ({attachments.length})
+                  </button>
+                )}
+                {canEvents && (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={detailTab === 'events'}
+                    className={detailTab === 'events' ? 'active' : ''}
+                    onClick={() => setDetailTab('events')}
+                  >
+                    Activity ({events.length})
+                  </button>
+                )}
+              </div>
+
+              {detailTab === 'comments' && canComments && (
+                <div className="task-ledger-h7-panel">
+                  {comments.length === 0 ? (
+                    <p className="subagents-empty">No comments on this task yet.</p>
+                  ) : (
+                    <ul className="task-ledger-comments-list">
+                      {comments.map((c) => (
+                        <li key={c.commentId}>
+                          <div className="task-ledger-comment-head">
+                            <strong>{c.author}</strong>
+                            <span className="task-ledger-link-meta">{c.kind}</span>
+                            {c.createdAt > 0 && <span className="task-ledger-inbox-meta">{formatTs(c.createdAt)}</span>}
+                          </div>
+                          <p className="task-ledger-text">{c.body}</p>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {typeof gateway.addTaskBoardComment === 'function' && (
+                    <form className="task-ledger-comment-form" onSubmit={(e) => void doAddComment(e)}>
+                      <select
+                        aria-label="Comment kind"
+                        value={commentKind}
+                        disabled={!!busyAction}
+                        onChange={(e) => setCommentKind(e.target.value as TaskBoardCommentKind)}
+                      >
+                        <option value="comment">comment</option>
+                        <option value="review">review</option>
+                        <option value="status">status</option>
+                      </select>
+                      <input
+                        aria-label="Add task comment"
+                        placeholder="Add a comment or review note…"
+                        value={commentBody}
+                        disabled={!!busyAction}
+                        onChange={(e) => setCommentBody(e.target.value)}
+                      />
+                      <button type="submit" className="subagents-btn" disabled={!!busyAction || !commentBody.trim()}>
+                        {busyAction === 'comment' ? 'Posting…' : 'Post comment'}
+                      </button>
+                    </form>
+                  )}
+                </div>
+              )}
+
+              {detailTab === 'attachments' && canAttachments && (
+                <div className="task-ledger-h7-panel">
+                  {attachments.length === 0 ? (
+                    <p className="subagents-empty">No attachments on this task yet.</p>
+                  ) : (
+                    <ul className="task-ledger-links-list">
+                      {attachments.map((att) => {
+                        const extUrl = safeExternalUrl(att.url);
+                        return (
+                          <li key={att.attachmentId}>
+                            <strong>{att.name}</strong>
+                            <span className="task-ledger-link-meta">{att.mimeType}</span>
+                            {att.sizeBytes > 0 && <span className="task-ledger-inbox-meta">{att.sizeBytes} B</span>}
+                            {att.path && <code className="task-ledger-key">{att.path}</code>}
+                            {extUrl && (
+                              <a href={extUrl} target="_blank" rel="noreferrer noopener" className="task-ledger-ext-link">
+                                Open URL
+                              </a>
+                            )}
+                            {att.note && <span className="task-ledger-inbox-meta">{att.note}</span>}
+                            {typeof gateway.deleteTaskBoardAttachment === 'function' && (
+                              <button
+                                type="button"
+                                className="subagents-btn danger"
+                                disabled={!!busyAction}
+                                onClick={() => void doDeleteAttachment(att.attachmentId, att.name)}
+                              >
+                                Remove
+                              </button>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                  {typeof gateway.addTaskBoardAttachment === 'function' && (
+                    <form className="task-ledger-link-form" onSubmit={(e) => void doAddAttachment(e)}>
+                      <input
+                        aria-label="Attachment name"
+                        placeholder="name (e.g. spec.md)"
+                        value={attName}
+                        disabled={!!busyAction}
+                        onChange={(e) => setAttName(e.target.value)}
+                      />
+                      <input
+                        aria-label="Attachment URL"
+                        placeholder="https://… (or path)"
+                        value={attUrl}
+                        disabled={!!busyAction}
+                        onChange={(e) => setAttUrl(e.target.value)}
+                      />
+                      <input
+                        aria-label="Attachment path"
+                        placeholder="/path/to/file (optional)"
+                        value={attPath}
+                        disabled={!!busyAction}
+                        onChange={(e) => setAttPath(e.target.value)}
+                      />
+                      <input
+                        aria-label="Attachment note"
+                        placeholder="note (optional)"
+                        value={attNote}
+                        disabled={!!busyAction}
+                        onChange={(e) => setAttNote(e.target.value)}
+                      />
+                      <button
+                        type="submit"
+                        className="subagents-btn"
+                        disabled={!!busyAction || !attName.trim() || (!attUrl.trim() && !attPath.trim())}
+                      >
+                        {busyAction === 'attachment' ? 'Adding…' : 'Add attachment'}
+                      </button>
+                    </form>
+                  )}
+                </div>
+              )}
+
+              {detailTab === 'events' && canEvents && (
+                <div className="task-ledger-h7-panel">
+                  {events.length === 0 ? (
+                    <p className="subagents-empty">No activity recorded for this task yet.</p>
+                  ) : (
+                    <ul className="task-ledger-events-list">
+                      {events.map((ev) => (
+                        <li key={ev.eventId}>
+                          <span className="task-ledger-link-meta">{ev.eventType}</span>
+                          <span>{ev.summary || ev.eventType}</span>
+                          <span className="task-ledger-inbox-meta">
+                            {ev.actor}{ev.createdAt > 0 ? ' · ' + formatTs(ev.createdAt) : ''}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
     </section>

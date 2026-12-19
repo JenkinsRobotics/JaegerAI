@@ -14,7 +14,7 @@
 //  - `GET  /health`                    -> `{ok, status, version, model, ...runtime_info}` (`routes_system_admin.py:58-81`)
 
 import { supportsPreferences, validPreferences, validBackup } from './settings.ts';
-import type { ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardMoveAction, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
+import type { ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardAttachment, TaskBoardAttachmentCreateInput, TaskBoardComment, TaskBoardCommentCreateInput, TaskBoardCommentKind, TaskBoardEvent, TaskBoardMoveAction, TaskBoardNotification, TaskBoardNotificationsResult, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
 
 export interface RestClientOptions {
   /** Origin of the gateway, e.g. `http://127.0.0.1:33418`. */
@@ -1285,6 +1285,161 @@ export class RestClient {
     return item;
   }
 
+  async listTaskBoardComments(itemId: string, limit?: number): Promise<TaskBoardComment[]> {
+    const id = itemId.trim();
+    if (!id) throw new GatewayHttpError('Task itemId is required.', 400);
+    const qs = new URLSearchParams();
+    if (typeof limit === 'number' && Number.isFinite(limit) && limit > 0) qs.set('limit', String(Math.trunc(limit)));
+    const suffix = qs.toString() ? '?' + qs.toString() : '';
+    const data = await this.call<Json>('GET', '/v1/autonomy/board/items/' + encodeURIComponent(id) + '/comments' + suffix);
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to load task comments.', num(data.status) ?? 400);
+    }
+    return Array.isArray(data.comments)
+      ? data.comments.map(toTaskBoardComment).filter((c): c is TaskBoardComment => c !== null)
+      : [];
+  }
+
+  async addTaskBoardComment(itemId: string, input: TaskBoardCommentCreateInput): Promise<TaskBoardComment> {
+    const id = itemId.trim();
+    const bodyText = input.body.trim();
+    if (!id) throw new GatewayHttpError('Task itemId is required.', 400);
+    if (!bodyText) throw new GatewayHttpError('Comment body is required.', 400);
+    const payload: Json = { body: bodyText };
+    if (typeof input.author === 'string' && input.author.trim()) payload.author = input.author.trim();
+    if (input.kind) payload.kind = input.kind;
+    const data = await this.call<Json>('POST', '/v1/autonomy/board/items/' + encodeURIComponent(id) + '/comments', payload);
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to add comment.', num(data.status) ?? 400);
+    }
+    const comment = toTaskBoardComment(data.comment);
+    if (!comment) throw new GatewayHttpError('Invalid comment response.', 502);
+    return comment;
+  }
+
+  async listTaskBoardAttachments(itemId: string, limit?: number): Promise<TaskBoardAttachment[]> {
+    const id = itemId.trim();
+    if (!id) throw new GatewayHttpError('Task itemId is required.', 400);
+    const qs = new URLSearchParams();
+    if (typeof limit === 'number' && Number.isFinite(limit) && limit > 0) qs.set('limit', String(Math.trunc(limit)));
+    const suffix = qs.toString() ? '?' + qs.toString() : '';
+    const data = await this.call<Json>('GET', '/v1/autonomy/board/items/' + encodeURIComponent(id) + '/attachments' + suffix);
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to load task attachments.', num(data.status) ?? 400);
+    }
+    return Array.isArray(data.attachments)
+      ? data.attachments.map(toTaskBoardAttachment).filter((a): a is TaskBoardAttachment => a !== null)
+      : [];
+  }
+
+  async addTaskBoardAttachment(itemId: string, input: TaskBoardAttachmentCreateInput): Promise<TaskBoardAttachment> {
+    const id = itemId.trim();
+    const name = input.name.trim();
+    const url = typeof input.url === 'string' ? input.url.trim() : '';
+    const path = typeof input.path === 'string' ? input.path.trim() : '';
+    if (!id) throw new GatewayHttpError('Task itemId is required.', 400);
+    if (!name) throw new GatewayHttpError('Attachment name is required.', 400);
+    if (!url && !path) throw new GatewayHttpError('Attachment requires a url or path.', 400);
+    const payload: Json = { name };
+    if (url) payload.url = url;
+    if (path) payload.path = path;
+    if (typeof input.mimeType === 'string' && input.mimeType.trim()) payload.mime_type = input.mimeType.trim();
+    if (typeof input.sizeBytes === 'number' && Number.isFinite(input.sizeBytes) && input.sizeBytes >= 0) {
+      payload.size_bytes = Math.trunc(input.sizeBytes);
+    }
+    if (typeof input.note === 'string' && input.note.trim()) payload.note = input.note.trim();
+    if (typeof input.addedBy === 'string' && input.addedBy.trim()) payload.added_by = input.addedBy.trim();
+    const data = await this.call<Json>('POST', '/v1/autonomy/board/items/' + encodeURIComponent(id) + '/attachments', payload);
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to add attachment.', num(data.status) ?? 400);
+    }
+    const attachment = toTaskBoardAttachment(data.attachment);
+    if (!attachment) throw new GatewayHttpError('Invalid attachment response.', 502);
+    return attachment;
+  }
+
+  async deleteTaskBoardAttachment(itemId: string, attachmentId: string): Promise<{ deleted: boolean; attachmentId: string }> {
+    const id = itemId.trim();
+    const attId = attachmentId.trim();
+    if (!id || !attId) throw new GatewayHttpError('Task itemId and attachmentId are required.', 400);
+    const data = await this.call<Json>(
+      'DELETE',
+      '/v1/autonomy/board/items/' + encodeURIComponent(id) + '/attachments/' + encodeURIComponent(attId),
+    );
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to delete attachment.', num(data.status) ?? 400);
+    }
+    return {
+      deleted: data.deleted !== false,
+      attachmentId: text(data.attachment_id) || attId,
+    };
+  }
+
+  async listTaskBoardEvents(opts?: { itemId?: string; eventType?: string; limit?: number }): Promise<TaskBoardEvent[]> {
+    const qs = new URLSearchParams();
+    if (opts?.eventType?.trim()) qs.set('event_type', opts.eventType.trim());
+    if (typeof opts?.limit === 'number' && Number.isFinite(opts.limit) && opts.limit > 0) {
+      qs.set('limit', String(Math.trunc(opts.limit)));
+    }
+    const suffix = qs.toString() ? '?' + qs.toString() : '';
+    const base = opts?.itemId?.trim()
+      ? '/v1/autonomy/board/items/' + encodeURIComponent(opts.itemId.trim()) + '/events'
+      : '/v1/autonomy/board/events';
+    const data = await this.call<Json>('GET', base + suffix);
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to load task events.', num(data.status) ?? 400);
+    }
+    return Array.isArray(data.events)
+      ? data.events.map(toTaskBoardEvent).filter((ev): ev is TaskBoardEvent => ev !== null)
+      : [];
+  }
+
+  async listTaskBoardNotifications(opts?: { recipient?: string; unreadOnly?: boolean; limit?: number }): Promise<TaskBoardNotificationsResult> {
+    const qs = new URLSearchParams();
+    if (opts?.recipient?.trim()) qs.set('recipient', opts.recipient.trim());
+    if (opts?.unreadOnly) qs.set('unread_only', '1');
+    if (typeof opts?.limit === 'number' && Number.isFinite(opts.limit) && opts.limit > 0) {
+      qs.set('limit', String(Math.trunc(opts.limit)));
+    }
+    const suffix = qs.toString() ? '?' + qs.toString() : '';
+    const data = await this.call<Json>('GET', '/v1/autonomy/board/notifications' + suffix);
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to load task notifications.', num(data.status) ?? 400);
+    }
+    const notifications = Array.isArray(data.notifications)
+      ? data.notifications.map(toTaskBoardNotification).filter((n): n is TaskBoardNotification => n !== null)
+      : [];
+    const unreadCount = typeof data.unread_count === 'number' && Number.isFinite(data.unread_count)
+      ? Math.max(0, Math.trunc(data.unread_count))
+      : notifications.filter((n) => !n.read).length;
+    return { notifications, unreadCount };
+  }
+
+  async ackTaskBoardNotification(notificationId: string): Promise<TaskBoardNotification> {
+    const nid = notificationId.trim();
+    if (!nid) throw new GatewayHttpError('Notification ID is required.', 400);
+    const data = await this.call<Json>(
+      'POST',
+      '/v1/autonomy/board/notifications/' + encodeURIComponent(nid) + '/ack',
+    );
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to acknowledge notification.', num(data.status) ?? 400);
+    }
+    const notification = toTaskBoardNotification(data.notification);
+    if (!notification) throw new GatewayHttpError('Invalid notification response.', 502);
+    return notification;
+  }
+
+  async ackAllTaskBoardNotifications(recipient?: string): Promise<number> {
+    const payload: Json = {};
+    if (typeof recipient === 'string' && recipient.trim()) payload.recipient = recipient.trim();
+    const data = await this.call<Json>('POST', '/v1/autonomy/board/notifications/ack-all', payload);
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to acknowledge notifications.', num(data.status) ?? 400);
+    }
+    return Math.max(0, Math.trunc(num(data.acked) ?? 0));
+  }
+
   async listModels(refresh=false): Promise<ModelInfo[]> {
     const data = await this.call<Json>('GET', refresh?'/v1/models?refresh=1':'/v1/models');
     const entries = Array.isArray(data.models) ? data.models : Array.isArray(data.data) ? data.data : [];
@@ -1752,5 +1907,85 @@ export function toTaskBoardItem(raw: unknown): TaskBoardItem | null {
     createdBy: text(raw.created_by) || 'owner',
     createdAt: num(raw.created_at) ?? 0,
     updatedAt: num(raw.updated_at) ?? 0,
+  };
+}
+
+function normalizeCommentKind(raw: unknown): TaskBoardCommentKind {
+  const s = text(raw).trim().toLowerCase();
+  if (s === 'review' || s === 'status' || s === 'system') return s;
+  return 'comment';
+}
+
+export function toTaskBoardComment(raw: unknown): TaskBoardComment | null {
+  if (!isRecord(raw)) return null;
+  const commentId = text(raw.comment_id).trim();
+  const itemId = text(raw.item_id).trim();
+  const body = text(raw.body).trim();
+  if (!commentId || !itemId || !body) return null;
+  return {
+    commentId,
+    itemId,
+    author: text(raw.author).trim() || 'owner',
+    body,
+    kind: normalizeCommentKind(raw.kind),
+    createdAt: num(raw.created_at) ?? 0,
+  };
+}
+
+export function toTaskBoardAttachment(raw: unknown): TaskBoardAttachment | null {
+  if (!isRecord(raw)) return null;
+  const attachmentId = text(raw.attachment_id).trim();
+  const itemId = text(raw.item_id).trim();
+  const name = text(raw.name).trim();
+  if (!attachmentId || !itemId || !name) return null;
+  return {
+    attachmentId,
+    itemId,
+    name,
+    mimeType: text(raw.mime_type).trim() || 'application/octet-stream',
+    url: text(raw.url).trim(),
+    path: text(raw.path).trim(),
+    sizeBytes: Math.max(0, Math.trunc(num(raw.size_bytes) ?? 0)),
+    note: text(raw.note),
+    addedBy: text(raw.added_by).trim() || 'owner',
+    createdAt: num(raw.created_at) ?? 0,
+  };
+}
+
+export function toTaskBoardEvent(raw: unknown): TaskBoardEvent | null {
+  if (!isRecord(raw)) return null;
+  const eventId = text(raw.event_id).trim();
+  const itemId = text(raw.item_id).trim();
+  const eventType = text(raw.event_type).trim();
+  if (!eventId || !itemId || !eventType) return null;
+  return {
+    eventId,
+    itemId,
+    eventType,
+    actor: text(raw.actor).trim() || 'owner',
+    summary: text(raw.summary),
+    payload: isRecord(raw.payload) ? raw.payload : {},
+    createdAt: num(raw.created_at) ?? 0,
+  };
+}
+
+export function toTaskBoardNotification(raw: unknown): TaskBoardNotification | null {
+  if (!isRecord(raw)) return null;
+  const notificationId = text(raw.notification_id).trim();
+  const itemId = text(raw.item_id).trim();
+  const title = text(raw.title).trim();
+  if (!notificationId || !itemId || !title) return null;
+  const readAt = num(raw.read_at);
+  return {
+    notificationId,
+    itemId,
+    eventId: text(raw.event_id).trim(),
+    recipient: text(raw.recipient).trim() || 'owner',
+    eventType: text(raw.event_type).trim(),
+    title,
+    body: text(raw.body),
+    read: raw.read === true || readAt !== null,
+    readAt,
+    createdAt: num(raw.created_at) ?? 0,
   };
 }
