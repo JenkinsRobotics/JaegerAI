@@ -3,6 +3,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import type {PageProps} from './shared';
 import type {BotDmThreadResult, BotExchangeRecord, BotProfileRecord, SubagentRun, TaskBoardAttachment, TaskBoardComment, TaskBoardCommentKind, TaskBoardEvent, TaskBoardItem, TaskBoardMoveAction, TaskBoardNotification, TaskBoardReview, TaskLedgerStatus} from '../gateway/types';
+import {ObjectivesSection} from './objectives';
 import './agents.css';
 
 type Agent = {id:string; name:string};
@@ -2124,7 +2125,7 @@ export default function Page({gateway,go,back}:PageProps) {
             {sections.map(section=><details key={section} open><summary>{section}</summary>{grid(visible.filter(a=>meta.get(a.id)?.section===section))}</details>)}
           </>}
         </>}
-      </section><BotTeamSection gateway={gateway} go={go}/><SubagentRunsSection gateway={gateway} go={go}/><TaskLedgerSection gateway={gateway} go={go}/><section><h2>All agents</h2><div className="agent-directory-shared-row">Agent preferences {prefs}</div></section></div>
+      </section><BotTeamSection gateway={gateway} go={go}/><SubagentRunsSection gateway={gateway} go={go}/><ObjectivesSection gateway={gateway}/><TaskLedgerSection gateway={gateway} go={go}/><section><h2>All agents</h2><div className="agent-directory-shared-row">Agent preferences {prefs}</div></section></div>
     </>}
     <dialog ref={dialog} aria-label={`Create ${mode}`} onCancel={e=>{if(busy)e.preventDefault()}} onClose={()=>setError('')}>
       <form onSubmit={e=>{e.preventDefault(); if(name.trim()) void run(mode)}}>

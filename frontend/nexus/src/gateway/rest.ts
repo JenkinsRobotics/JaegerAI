@@ -14,7 +14,7 @@
 //  - `GET  /health`                    -> `{ok, status, version, model, ...runtime_info}` (`routes_system_admin.py:58-81`)
 
 import { supportsPreferences, validPreferences, validBackup, validUsageAnalyticsInput, validUsageInsights, validPluginActionInput, validPluginSettingsResult } from './settings.ts';
-import type { RemoteHostRecord, VaultAuditEvent, VaultEntriesResult, VaultEntryCreateInput, VaultEntryKind, VaultEntryPatchInput, VaultEntryRecord, VaultRequestCreateInput, VaultRequestFulfillInput, VaultRequestFulfillResult, VaultRequestRecord, VaultRequestsResult, VaultRequestStatus, VaultSummary, PeerLinkRecord, PeerLinkSummary, PeerLinkListResult, PeerLinkCreateInput, PeerLinkCreateResult, PeerLinkPatchInput, PeerLinkPingResult, PeerExchangeRecord, PeerMessageInput, PeerMessageResult, BotDmMessage, BotDmSendInput, BotDmSendResult, BotDmThreadResult, BotExchangeRecord, BotExchangeSendInput, BotExchangeSendResult, BotPairExchangesResult, BotPendingQuestion, BotProfileRecord, BotUpsertInput, OpenAIResponseRecord, OpenAIResponseCreateInput, GatewayRunRecord, GatewayRunSubmitInput, GatewayRunCancelResult, WebPushVapidKey, WebPushSubscription, WebPushSubscriptionCreateInput, WebPushSubscriptionPatchInput, WebPushDelivery, WebPushSendInput, WebPushSendResult, InboundWakeRecord, InboundWakeCreateInput, InboundWakeCreateResult, WebPushStatusSnapshot, CatalogPluginEntry, InstalledPlugin, InstalledPluginsResult, PluginHookTestResult, PluginSettingField, PluginSettingFieldType, MonitoringInsights, ApprovalHistoryResult, AutoReviewConfig, AutoReviewDecisionRecord, AutoReviewTestInput, AutoReviewTestResult, ExecutionModeOption, ExecutionModeState, ExecutionModeUpdateInput, ResolvedApprovalRecord, UnattendedApprovalPolicy, ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardAttachment, TaskBoardAttachmentCreateInput, TaskBoardComment, TaskBoardCommentCreateInput, TaskBoardCommentKind, TaskBoardEvent, TaskBoardMoveAction, TaskBoardNotification, TaskBoardNotificationsResult, TaskBoardReview, TaskBoardReviewChecklistItem, TaskBoardReviewDecisionInput, TaskBoardReviewDecisionResult, TaskBoardReviewRequestInput, TaskBoardReviewRequestResult, TaskBoardReviewsResult, TaskBoardReviewStatus, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineControlsPatch, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventSource, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
+import type { RemoteHostRecord, PermissionTier, GateDecisionKind, ObjectiveRollupStatus, ObjectiveStepRecord, ObjectiveGateDecision, ObjectiveDryRunReport, ObjectivePlanRecord, ObjectivePlanInput, ObjectivePlanResult, ObjectiveRollupCounts, ObjectiveRollupJob, ObjectiveRollup, ObjectiveAdvanceResult, VaultAuditEvent, VaultEntriesResult, VaultEntryCreateInput, VaultEntryKind, VaultEntryPatchInput, VaultEntryRecord, VaultRequestCreateInput, VaultRequestFulfillInput, VaultRequestFulfillResult, VaultRequestRecord, VaultRequestsResult, VaultRequestStatus, VaultSummary, PeerLinkRecord, PeerLinkSummary, PeerLinkListResult, PeerLinkCreateInput, PeerLinkCreateResult, PeerLinkPatchInput, PeerLinkPingResult, PeerExchangeRecord, PeerMessageInput, PeerMessageResult, BotDmMessage, BotDmSendInput, BotDmSendResult, BotDmThreadResult, BotExchangeRecord, BotExchangeSendInput, BotExchangeSendResult, BotPairExchangesResult, BotPendingQuestion, BotProfileRecord, BotUpsertInput, OpenAIResponseRecord, OpenAIResponseCreateInput, GatewayRunRecord, GatewayRunSubmitInput, GatewayRunCancelResult, WebPushVapidKey, WebPushSubscription, WebPushSubscriptionCreateInput, WebPushSubscriptionPatchInput, WebPushDelivery, WebPushSendInput, WebPushSendResult, InboundWakeRecord, InboundWakeCreateInput, InboundWakeCreateResult, WebPushStatusSnapshot, CatalogPluginEntry, InstalledPlugin, InstalledPluginsResult, PluginHookTestResult, PluginSettingField, PluginSettingFieldType, MonitoringInsights, ApprovalHistoryResult, AutoReviewConfig, AutoReviewDecisionRecord, AutoReviewTestInput, AutoReviewTestResult, ExecutionModeOption, ExecutionModeState, ExecutionModeUpdateInput, ResolvedApprovalRecord, UnattendedApprovalPolicy, ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardAttachment, TaskBoardAttachmentCreateInput, TaskBoardComment, TaskBoardCommentCreateInput, TaskBoardCommentKind, TaskBoardEvent, TaskBoardMoveAction, TaskBoardNotification, TaskBoardNotificationsResult, TaskBoardReview, TaskBoardReviewChecklistItem, TaskBoardReviewDecisionInput, TaskBoardReviewDecisionResult, TaskBoardReviewRequestInput, TaskBoardReviewRequestResult, TaskBoardReviewsResult, TaskBoardReviewStatus, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineControlsPatch, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventSource, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
 
 export interface RestClientOptions {
   /** Origin of the gateway, e.g. `http://127.0.0.1:33418`. */
@@ -2661,6 +2661,73 @@ export class RestClient {
     const raw = Array.isArray(data.events) ? data.events : [];
     return raw.map(toVaultAuditEvent).filter((e): e is VaultAuditEvent => e !== null);
   }
+
+  /** Slice 4: plan an objective DAG (preview in plan/chat mode, enqueue in agent mode). */
+  async planObjective(input: ObjectivePlanInput): Promise<ObjectivePlanResult> {
+    const objective = (input.objective || '').trim();
+    const hasSteps = Array.isArray(input.steps) && input.steps.length > 0;
+    if (!objective && !hasSteps) {
+      throw new Error('Objective text or steps are required.');
+    }
+    const payload: Json = { objective };
+    if (input.title !== undefined && input.title.trim()) payload.title = input.title.trim();
+    if (input.objective_id !== undefined && input.objective_id.trim()) payload.objective_id = input.objective_id.trim();
+    if (input.mode !== undefined) payload.mode = input.mode;
+    if (input.cleared_tiers !== undefined) payload.cleared_tiers = input.cleared_tiers;
+    if (input.steps !== undefined) payload.steps = input.steps;
+    const data = await this.call<Json>('POST', '/v1/autonomy/objectives/plan', payload);
+    const plan = toObjectivePlanRecord(data.plan);
+    if (!plan) throw new Error('Malformed objective plan response.');
+    const rawItems = Array.isArray(data.items) ? data.items : [];
+    const items = rawItems.map(toTaskBoardItem).filter((it): it is TaskBoardItem => it !== null);
+    const rollup = data.rollup ? toObjectiveRollup(data.rollup) : null;
+    return {
+      mode: text(data.mode) || input.mode || 'agent',
+      enqueued: data.enqueued === true,
+      objective_id: text(data.objective_id).trim() || plan.objective_id,
+      plan,
+      items,
+      rollup,
+    };
+  }
+
+  /** Slice 4: list single status roll-ups for objectives. */
+  async listObjectives(opts?: { limit?: number }): Promise<ObjectiveRollup[]> {
+    const params = new URLSearchParams();
+    if (opts?.limit !== undefined) params.set('limit', String(opts.limit));
+    const qs = params.toString();
+    const data = await this.call<Json>('GET', '/v1/autonomy/objectives' + (qs ? '?' + qs : ''));
+    const raw = Array.isArray(data.objectives) ? data.objectives : [];
+    return raw.map(toObjectiveRollup).filter((r): r is ObjectiveRollup => r !== null);
+  }
+
+  /** Slice 4: fetch one objective's single status roll-up. */
+  async getObjectiveRollup(objectiveId: string): Promise<ObjectiveRollup> {
+    const id = objectiveId.trim();
+    if (!id) throw new Error('Objective id is required.');
+    const data = await this.call<Json>('GET', '/v1/autonomy/objectives/' + encodeURIComponent(id) + '/rollup');
+    const rollup = toObjectiveRollup(data.rollup);
+    if (!rollup) throw new Error('Malformed objective rollup response.');
+    return rollup;
+  }
+
+  /** Slice 4: re-evaluate waiting objective steps against permission-tier gate. */
+  async advanceObjectiveGate(
+    objectiveId: string,
+    opts?: { cleared_tiers?: PermissionTier[] },
+  ): Promise<ObjectiveAdvanceResult> {
+    const id = objectiveId.trim();
+    if (!id) throw new Error('Objective id is required.');
+    const payload: Json = {};
+    if (opts?.cleared_tiers !== undefined) payload.cleared_tiers = opts.cleared_tiers;
+    const data = await this.call<Json>('POST', '/v1/autonomy/objectives/' + encodeURIComponent(id) + '/advance', payload);
+    const rollup = toObjectiveRollup(data.rollup);
+    if (!rollup) throw new Error('Malformed objective advance response.');
+    return {
+      mutated_count: num(data.mutated_count) ?? 0,
+      rollup,
+    };
+  }
 }
 
 export function toEstopStatus(value: unknown): EstopStatus {
@@ -3795,5 +3862,151 @@ export function toVaultAuditEvent(raw: unknown): VaultAuditEvent | null {
     actor: text(raw.actor) || 'owner',
     detail: text(raw.detail),
     created_at: num(raw.created_at) ?? 0,
+  };
+}
+
+
+const VALID_PERMISSION_TIERS: ReadonlySet<PermissionTier> = new Set([
+  'read_only',
+  'local_safe',
+  'workspace_write',
+  'external_write',
+  'actuation',
+  'privileged',
+]);
+
+function toPermissionTier(raw: unknown): PermissionTier {
+  const s = text(raw).trim().toLowerCase() as PermissionTier;
+  return VALID_PERMISSION_TIERS.has(s) ? s : 'read_only';
+}
+
+function toGateDecisionKind(raw: unknown): GateDecisionKind {
+  const s = text(raw).trim().toLowerCase();
+  if (s === 'require_approval' || s === 'simulate_only') return s;
+  return 'auto_execute';
+}
+
+function toObjectiveRollupStatus(raw: unknown): ObjectiveRollupStatus {
+  const s = text(raw).trim().toLowerCase();
+  if (s === 'empty' || s === 'running' || s === 'waiting_approval' || s === 'completed' || s === 'failed' || s === 'cancelled') {
+    return s;
+  }
+  return 'running';
+}
+
+export function toObjectiveStepRecord(raw: unknown): ObjectiveStepRecord | null {
+  if (!isRecord(raw)) return null;
+  const key = text(raw.key).trim();
+  const title = text(raw.title).trim();
+  if (!key || !title) return null;
+  return {
+    key,
+    title,
+    brief: text(raw.brief),
+    needs: toStringList(raw.needs),
+    tier: toPermissionTier(raw.tier),
+    for_bot: text(raw.for_bot),
+    priority: num(raw.priority) ?? 2,
+    is_hardware: raw.is_hardware === true,
+    action: text(raw.action),
+  };
+}
+
+export function toObjectiveGateDecision(raw: unknown): ObjectiveGateDecision | null {
+  if (!isRecord(raw)) return null;
+  const stepKey = text(raw.step_key).trim();
+  if (!stepKey) return null;
+  return {
+    step_key: stepKey,
+    tier: toPermissionTier(raw.tier),
+    decision: toGateDecisionKind(raw.decision),
+    simulation_only: raw.simulation_only === true,
+    reason: text(raw.reason),
+  };
+}
+
+function toObjectiveDryRunReport(raw: unknown): ObjectiveDryRunReport {
+  const r = isRecord(raw) ? raw : {};
+  const steps = Array.isArray(r.steps) ? r.steps.length : (num(r.steps_count) ?? 0);
+  return {
+    summary: text(r.summary),
+    risk_level: text(r.risk_level) || 'low',
+    reversible: r.reversible !== false,
+    steps_count: steps,
+    raw: r,
+  };
+}
+
+export function toObjectivePlanRecord(raw: unknown): ObjectivePlanRecord | null {
+  if (!isRecord(raw)) return null;
+  const objectiveId = text(raw.objective_id).trim();
+  if (!objectiveId) return null;
+  const steps = (Array.isArray(raw.steps) ? raw.steps : [])
+    .map(toObjectiveStepRecord)
+    .filter((s): s is ObjectiveStepRecord => s !== null);
+  const decisions = (Array.isArray(raw.decisions) ? raw.decisions : [])
+    .map(toObjectiveGateDecision)
+    .filter((d): d is ObjectiveGateDecision => d !== null);
+  const clearedTiers = toStringList(raw.cleared_tiers).map(toPermissionTier);
+  return {
+    objective_id: objectiveId,
+    title: text(raw.title) || objectiveId,
+    objective: text(raw.objective),
+    cleared_tiers: clearedTiers,
+    created_at: num(raw.created_at) ?? 0,
+    steps,
+    decisions,
+    dry_run: toObjectiveDryRunReport(raw.dry_run),
+  };
+}
+
+export function toObjectiveRollupJob(raw: unknown): ObjectiveRollupJob | null {
+  if (!isRecord(raw)) return null;
+  const itemId = text(raw.item_id).trim();
+  if (!itemId) return null;
+  return {
+    item_id: itemId,
+    step_key: text(raw.step_key).trim() || itemId,
+    title: text(raw.title) || itemId,
+    state: text(raw.state) || 'waiting',
+    ledger_status: text(raw.ledger_status) || text(raw.state) || 'waiting',
+    permission_tier: toPermissionTier(raw.permission_tier),
+    gate_decision: toGateDecisionKind(raw.gate_decision),
+    simulation_only: raw.simulation_only === true,
+    needs: toStringList(raw.needs),
+    question: text(raw.question),
+    result: text(raw.result),
+  };
+}
+
+export function toObjectiveRollup(raw: unknown): ObjectiveRollup | null {
+  if (!isRecord(raw)) return null;
+  const objectiveId = text(raw.objective_id).trim();
+  if (!objectiveId) return null;
+  const c = isRecord(raw.counts) ? raw.counts : {};
+  const jobs = (Array.isArray(raw.jobs) ? raw.jobs : [])
+    .map(toObjectiveRollupJob)
+    .filter((j): j is ObjectiveRollupJob => j !== null);
+  const counts: ObjectiveRollupCounts = {
+    total: num(c.total) ?? jobs.length,
+    done: num(c.done) ?? 0,
+    simulated: num(c.simulated) ?? 0,
+    working: num(c.working) ?? 0,
+    ready: num(c.ready) ?? 0,
+    waiting: num(c.waiting) ?? 0,
+    needs_approval: num(c.needs_approval) ?? 0,
+    for_review: num(c.for_review) ?? 0,
+    failed: num(c.failed) ?? 0,
+    cancelled: num(c.cancelled) ?? 0,
+  };
+  return {
+    objective_id: objectiveId,
+    title: text(raw.title) || objectiveId,
+    status: toObjectiveRollupStatus(raw.status),
+    all_settled: raw.all_settled === true,
+    updated_at: num(raw.updated_at) ?? 0,
+    counts,
+    summary: text(raw.summary),
+    jobs,
   };
 }

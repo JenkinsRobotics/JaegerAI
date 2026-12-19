@@ -447,6 +447,10 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     fulfillVaultRequest: (requestId, input) => rest.fulfillVaultRequest(requestId, input),
     denyVaultRequest: (requestId, note) => rest.denyVaultRequest(requestId, note),
     listVaultAudit: (opts) => rest.listVaultAudit(opts),
+    planObjective: (input) => rest.planObjective(input),
+    listObjectives: (opts) => rest.listObjectives(opts),
+    getObjectiveRollup: (objectiveId) => rest.getObjectiveRollup(objectiveId),
+    advanceObjectiveGate: (objectiveId, opts) => rest.advanceObjectiveGate(objectiveId, opts),
 
     onEvent(handler: (event: GatewayEvent) => void): () => void {
       handlers.add(handler);

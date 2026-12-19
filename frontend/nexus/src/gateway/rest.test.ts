@@ -3339,3 +3339,117 @@ test('G9 credential vault & masked secret requests REST client round-trip', asyn
     await fake.close();
   }
 });
+
+test('Slice 4: objective planner, permission-tier gate, and status roll-ups', async () => {
+  const samplePlan = {
+    objective_id: 'obj_demo1',
+    title: 'Health & servo check',
+    objective: 'Inspect status\nTest servo arm\nSend Slack summary',
+    cleared_tiers: ['read_only', 'local_safe'],
+    created_at: 1766160000,
+    steps: [
+      { key: 'step_1', title: 'Inspect status', brief: 'Inspect status', needs: [], tier: 'read_only', for_bot: '', priority: 2, is_hardware: false, action: '' },
+      { key: 'step_2', title: 'Test servo arm', brief: 'Test servo arm', needs: ['step_1'], tier: 'actuation', for_bot: '', priority: 2, is_hardware: true, action: 'move_robot' },
+      { key: 'step_3', title: 'Send Slack summary', brief: 'Send Slack summary', needs: ['step_2'], tier: 'external_write', for_bot: '', priority: 2, is_hardware: false, action: '' },
+    ],
+    decisions: [
+      { step_key: 'step_1', tier: 'read_only', decision: 'auto_execute', simulation_only: false, reason: 'Cleared' },
+      { step_key: 'step_2', tier: 'actuation', decision: 'simulate_only', simulation_only: true, reason: 'Simulation only' },
+      { step_key: 'step_3', tier: 'external_write', decision: 'require_approval', simulation_only: false, reason: 'Approval required' },
+    ],
+    dry_run: { summary: '3 steps (1 simulated)', risk_level: 'medium', reversible: true, steps: [1, 2, 3] },
+  };
+  const sampleRollup = {
+    objective_id: 'obj_demo1',
+    title: 'Health & servo check',
+    status: 'waiting_approval',
+    all_settled: false,
+    updated_at: 1766160100,
+    counts: { total: 3, done: 2, simulated: 1, working: 0, ready: 0, waiting: 0, needs_approval: 1, for_review: 0, failed: 0, cancelled: 0 },
+    summary: "Objective 'Health & servo check' (obj_demo1): waiting_approval — 2 done (1 simulated), 0 working, 0 waiting, 1 needs approval, 0 failed.",
+    jobs: [
+      { item_id: 'tb_1', step_key: 'step_1', title: 'Inspect status', state: 'done', ledger_status: 'done', permission_tier: 'read_only', gate_decision: 'auto_execute', simulation_only: false, needs: [], question: '', result: 'ok' },
+      { item_id: 'tb_2', step_key: 'step_2', title: 'Test servo arm', state: 'done', ledger_status: 'done', permission_tier: 'actuation', gate_decision: 'simulate_only', simulation_only: true, needs: ['step_1'], question: '', result: '[SIMULATED] ok' },
+      { item_id: 'tb_3', step_key: 'step_3', title: 'Send Slack summary', state: 'needs_person', ledger_status: 'needs_person', permission_tier: 'external_write', gate_decision: 'require_approval', simulation_only: false, needs: ['step_2'], question: 'Approve external_write?', result: '' },
+    ],
+  };
+
+  const fake = await startFakeHttp((req, res, body) => {
+    if (req.method === 'POST' && req.url === '/v1/autonomy/objectives/plan') {
+      if (body.mode === 'plan') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, mode: 'plan', enqueued: false, objective_id: 'obj_demo1', plan: samplePlan }));
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, mode: 'agent', enqueued: true, objective_id: 'obj_demo1', plan: samplePlan, items: [], rollup: sampleRollup }));
+      return;
+    }
+    if (req.method === 'GET' && req.url?.startsWith('/v1/autonomy/objectives?limit=')) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, objectives: [sampleRollup] }));
+      return;
+    }
+    if (req.method === 'GET' && req.url === '/v1/autonomy/objectives/obj_demo1/rollup') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, rollup: sampleRollup }));
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/v1/autonomy/objectives/obj_demo1/advance') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, mutated_count: 1, rollup: { ...sampleRollup, status: 'running', counts: { ...sampleRollup.counts, needs_approval: 0, ready: 1 } } }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  try {
+    const rest = new RestClient({ baseUrl: fake.origin });
+    const gw = createGateway({ url: fake.origin });
+
+    const preview = await gw.planObjective!({
+      title: 'Health & servo check',
+      objective: 'Inspect status\nTest servo arm\nSend Slack summary',
+      mode: 'plan',
+      cleared_tiers: ['read_only', 'local_safe'],
+    });
+    assert.equal(preview.enqueued, false);
+    assert.equal(preview.mode, 'plan');
+    assert.equal(preview.plan.steps.length, 3);
+    assert.equal(preview.plan.decisions[1].decision, 'simulate_only');
+    assert.equal(preview.plan.decisions[1].simulation_only, true);
+    assert.equal(preview.rollup, null);
+
+    const enqueued = await gw.planObjective!({
+      title: 'Health & servo check',
+      objective: 'Inspect status\nTest servo arm\nSend Slack summary',
+      mode: 'agent',
+      cleared_tiers: ['read_only', 'local_safe'],
+    });
+    assert.equal(enqueued.enqueued, true);
+    assert.equal(enqueued.rollup?.counts.simulated, 1);
+    assert.equal(enqueued.rollup?.status, 'waiting_approval');
+
+    const listed = await gw.listObjectives!({ limit: 25 });
+    assert.equal(listed.length, 1);
+    assert.equal(listed[0].objective_id, 'obj_demo1');
+    assert.equal(listed[0].jobs[1].simulation_only, true);
+
+    const detail = await gw.getObjectiveRollup!('obj_demo1');
+    assert.equal(detail.counts.needs_approval, 1);
+    assert.equal(detail.jobs[2].permission_tier, 'external_write');
+
+    const advanced = await gw.advanceObjectiveGate!('obj_demo1', { cleared_tiers: ['read_only', 'local_safe', 'external_write'] });
+    assert.equal(advanced.mutated_count, 1);
+    assert.equal(advanced.rollup.status, 'running');
+    assert.equal(advanced.rollup.counts.needs_approval, 0);
+
+    await assert.rejects(() => rest.planObjective({ objective: '   ' }), /required/i);
+    await assert.rejects(() => rest.getObjectiveRollup('  '), /required/i);
+    await assert.rejects(() => rest.advanceObjectiveGate('  '), /required/i);
+    assert.ok(fake.requests.some((s) => s.url === '/v1/autonomy/objectives?limit=25'));
+  } finally {
+    await fake.close();
+  }
+});

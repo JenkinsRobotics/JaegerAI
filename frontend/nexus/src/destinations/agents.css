@@ -674,3 +674,31 @@ SOFTWARE.
 .nd-agents .bot-team-composer input[type="text"], .nd-agents .bot-team-composer input:not([type]) { flex: 1; min-width: 180px; }
 .nd-agents .bot-team-form { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 10px; border: 1px solid #ffffff1a; background: #ffffff06; margin-bottom: 10px; }
 .nd-agents .bot-team-form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; }
+
+/* Slice 4 Objective Planner, Permission-Tier Gate & Single Status Roll-ups */
+.nd-agents .objective-section { display: flex; flex-direction: column; gap: 10px; }
+.nd-agents .objective-form { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 10px; border: 1px solid #ffffff1a; background: #ffffff06; }
+.nd-agents .objective-form textarea { resize: vertical; font: inherit; }
+.nd-agents .objective-tiers { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; }
+.nd-agents .objective-tiers-label { color: #ffffff99; margin-right: 4px; }
+.nd-agents .objective-tier-chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 999px; border: 1px solid #ffffff1f; background: #ffffff0a; cursor: pointer; }
+.nd-agents .objective-tier-chip.locked { border-color: #38bdf84d; background: #38bdf814; color: #7dd3fc; cursor: default; }
+.nd-agents .objective-preview { padding: 12px; border-radius: 10px; border: 1px solid #38bdf84d; background: #38bdf80d; display: flex; flex-direction: column; gap: 8px; }
+.nd-agents .objective-step-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
+.nd-agents .objective-step-row, .nd-agents .objective-job-row { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border-radius: 8px; background: #ffffff08; }
+.nd-agents .objective-step-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13px; }
+.nd-agents .objective-list { display: flex; flex-direction: column; gap: 8px; }
+.nd-agents .objective-card { border-radius: 10px; border: 1px solid #ffffff1a; background: #ffffff06; overflow: hidden; }
+.nd-agents .objective-card.selected { border-color: #38bdf880; }
+.nd-agents .objective-card-head { width: 100%; display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; background: transparent; border: 0; color: inherit; text-align: left; cursor: pointer; }
+.nd-agents .objective-card-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14px; }
+.nd-agents .objective-card-counts { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12px; color: #ffffffb3; }
+.nd-agents .objective-detail { border-top: 1px solid #ffffff14; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; background: #ffffff04; }
+.nd-agents .objective-job-list { display: flex; flex-direction: column; gap: 6px; }
+.nd-agents .objective-status, .nd-agents .objective-decision { font-size: 11px; padding: 1px 7px; border-radius: 999px; background: #ffffff14; }
+.nd-agents .objective-status.status-completed, .nd-agents .objective-decision.decision-auto_execute { background: #22c55e24; color: #4ade80; }
+.nd-agents .objective-status.status-waiting_approval, .nd-agents .objective-decision.decision-require_approval, .nd-agents .objective-needs-approval { background: #f59e0b24; color: #fbbf24; }
+.nd-agents .objective-decision.decision-simulate_only { background: #38bdf824; color: #7dd3fc; }
+.nd-agents .objective-status.status-failed, .nd-agents .objective-failed { background: #ef444424; color: #f87171; }
+.nd-agents .objective-error { padding: 8px 10px; border-radius: 8px; background: #ef444424; color: #fecaca; font-size: 12px; margin: 0; }
+.nd-agents .objective-notice { padding: 8px 10px; border-radius: 8px; background: #22c55e1f; color: #bbf7d0; font-size: 12px; margin: 0; }
