@@ -14,7 +14,7 @@
 //  - `GET  /health`                    -> `{ok, status, version, model, ...runtime_info}` (`routes_system_admin.py:58-81`)
 
 import { supportsPreferences, validPreferences, validBackup } from './settings.ts';
-import type { ChannelDraft, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
+import type { ChannelDraft, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
 
 export interface RestClientOptions {
   /** Origin of the gateway, e.g. `http://127.0.0.1:33418`. */
@@ -700,6 +700,87 @@ export class RestClient {
       : [];
   }
 
+  async listSubagents(): Promise<SubagentRun[]> {
+    const data = await this.call<Json>('GET', '/v1/autonomy/subagents');
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to list subagents.', 400);
+    }
+    return Array.isArray(data.subagents)
+      ? data.subagents.map(toSubagentRun).filter((s): s is SubagentRun => s !== null)
+      : [];
+  }
+
+  async getSubagent(agentId: string): Promise<SubagentRun> {
+    const data = await this.call<Json>('GET', '/v1/autonomy/subagents/' + encodeURIComponent(agentId));
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Subagent not found.', 404);
+    }
+    const sub = toSubagentRun(data.subagent);
+    if (!sub) throw new GatewayHttpError('Invalid subagent response.', 502);
+    return sub;
+  }
+
+  async messageSubagent(
+    agentId: string,
+    message: string,
+    kind: 'steer' | 'instruction' | 'abort' = 'steer',
+  ): Promise<SubagentMessageResult> {
+    const data = await this.call<Json>(
+      'POST',
+      '/v1/autonomy/subagents/' + encodeURIComponent(agentId) + '/message',
+      { message, kind },
+    );
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to message subagent.', 400);
+    }
+    return {
+      ok: true,
+      delivered: data.delivered !== false,
+      agentId: text(data.agent_id) || agentId,
+      kind: text(data.kind) || kind,
+    };
+  }
+
+  async stopSubagent(agentId: string, reason?: string): Promise<SubagentStopResult> {
+    const body: Json = {};
+    if (typeof reason === 'string' && reason.trim()) body.reason = reason.trim();
+    const data = await this.call<Json>(
+      'POST',
+      '/v1/autonomy/subagents/' + encodeURIComponent(agentId) + '/stop',
+      body,
+    );
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to stop subagent.', 409);
+    }
+    return {
+      ok: true,
+      stopped: data.stopped !== false,
+      agentId: text(data.agent_id) || agentId,
+      status: text(data.status) || undefined,
+    };
+  }
+
+  async resumeSubagent(agentId: string, prompt: string): Promise<SubagentResumeResult> {
+    const data = await this.call<Json>(
+      'POST',
+      '/v1/autonomy/subagents/' + encodeURIComponent(agentId) + '/resume',
+      { prompt },
+    );
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.detail) || text(data.error) || 'Failed to resume subagent.', 409);
+    }
+    const newId = text(data.agent_id);
+    if (!newId) throw new GatewayHttpError('Invalid resume response.', 502);
+    return {
+      ok: true,
+      resumed: data.resumed !== false,
+      agentId: newId,
+      resumedFrom: text(data.resumed_from) || agentId,
+      role: text(data.role) || undefined,
+      status: text(data.status) || undefined,
+    };
+  }
+
   async listModels(refresh=false): Promise<ModelInfo[]> {
     const data = await this.call<Json>('GET', refresh?'/v1/models?refresh=1':'/v1/models');
     const entries = Array.isArray(data.models) ? data.models : Array.isArray(data.data) ? data.data : [];
@@ -902,4 +983,51 @@ export function toPermissionRuleSuggestion(raw: unknown): PermissionRuleSuggesti
     lastApprovedAt: num(raw.last_approved_at) ?? 0,
     samplePrompts: samples,
   };
+}
+
+
+export function toSubagentRun(raw: unknown): SubagentRun | null {
+  if (!isRecord(raw)) return null;
+  const agentId = text(raw.agent_id);
+  if (!agentId) return null;
+  const status = text(raw.status) || 'unknown';
+  const progress: SubagentProgressEvent[] = Array.isArray(raw.progress)
+    ? raw.progress
+        .filter(isRecord)
+        .map((p): SubagentProgressEvent | null => {
+          const event = text(p.event);
+          if (!event) return null;
+          const item: SubagentProgressEvent = { event };
+          if (text(p.tool)) item.tool = text(p.tool);
+          if (typeof p.ok === 'boolean') item.ok = p.ok;
+          return item;
+        })
+        .filter((p): p is SubagentProgressEvent => p !== null)
+    : [];
+  const out: SubagentRun = {
+    agentId,
+    role: text(raw.role) || 'worker',
+    title: text(raw.title) || agentId,
+    status,
+    steps: typeof raw.steps === 'number' && Number.isFinite(raw.steps) ? Math.max(0, Math.trunc(raw.steps)) : 0,
+    startedAt: numOrNull(raw.started_at),
+    finishedAt: numOrNull(raw.finished_at),
+    controlRevision: typeof raw.control_revision === 'number' && Number.isFinite(raw.control_revision)
+      ? Math.max(0, Math.trunc(raw.control_revision))
+      : 0,
+    controlState: text(raw.control_state),
+    deliveryIncomplete: raw.delivery_incomplete === true,
+    progress,
+  };
+  if (text(raw.project)) out.project = text(raw.project);
+  if (typeof raw.read_only === 'boolean') out.readOnly = raw.read_only;
+  if (text(raw.selected_model)) out.selectedModel = text(raw.selected_model);
+  if (text(raw.origin_session)) out.originSession = text(raw.origin_session);
+  if (text(raw.resumed_from)) out.resumedFrom = text(raw.resumed_from);
+  if (text(raw.direct_session)) out.directSession = text(raw.direct_session);
+  if (text(raw.goal_id)) out.goalId = text(raw.goal_id);
+  if (typeof raw.result_ready === 'boolean') out.resultReady = raw.result_ready;
+  out.canStop = typeof raw.can_stop === 'boolean' ? raw.can_stop : status === 'running';
+  out.canResume = typeof raw.can_resume === 'boolean' ? raw.can_resume : status !== 'running';
+  return out;
 }

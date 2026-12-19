@@ -328,6 +328,11 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     updatePermissionRule: (ruleId, patch) => rest.updatePermissionRule(ruleId, patch),
     deletePermissionRule: (ruleId) => rest.deletePermissionRule(ruleId),
     listPermissionRuleSuggestions: (minCount) => rest.listPermissionRuleSuggestions(minCount),
+    listSubagents: () => rest.listSubagents(),
+    getSubagent: (agentId) => rest.getSubagent(agentId),
+    messageSubagent: (agentId, message, kind) => rest.messageSubagent(agentId, message, kind),
+    stopSubagent: (agentId, reason) => rest.stopSubagent(agentId, reason),
+    resumeSubagent: (agentId, prompt) => rest.resumeSubagent(agentId, prompt),
     pendingApprovals: () => rest.pendingApprovals(),
 
     onEvent(handler: (event: GatewayEvent) => void): () => void {

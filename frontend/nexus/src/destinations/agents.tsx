@@ -2,6 +2,7 @@
 // Copyright (c) 2025 Nous Research. MIT notice in agents.css.
 import React, {useEffect, useRef, useState} from 'react';
 import type {PageProps} from './shared';
+import type {SubagentRun} from '../gateway/types';
 import './agents.css';
 
 type Agent = {id:string; name:string};
@@ -48,6 +49,335 @@ function Overview({agent,gateway}:{agent:Agent;gateway:PageProps['gateway']}) {
     })}
     {!data && <div role="status">{data===undefined?'Loading agent details…':<>Additional agent details unavailable. <button onClick={()=>retry(i=>i+1)}>Retry</button></>}</div>}
   </div>;
+}
+
+function formatTs(ts: number | null): string {
+  if (!ts || !Number.isFinite(ts)) return "";
+  const ms = ts > 1e12 ? ts : ts * 1000;
+  try {
+    return new Date(ms).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"});
+  } catch {
+    return "";
+  }
+}
+
+function SubagentRunsSection({gateway, go}: {gateway: PageProps["gateway"]; go: PageProps["go"]}) {
+  const [runs, setRuns] = useState<SubagentRun[] | null>();
+  const [filter, setFilter] = useState<"all" | "running" | "finished">("all");
+  const [selectedId, setSelectedId] = useState("");
+  const [detail, setDetail] = useState<SubagentRun | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [steerText, setSteerText] = useState("");
+  const [resumeText, setResumeText] = useState("");
+  const [busyAction, setBusyAction] = useState("");
+  const [notice, setNotice] = useState("");
+  const [err, setErr] = useState("");
+  const [tick, setTick] = useState(0);
+
+  const canList = typeof gateway.listSubagents === "function";
+
+  useEffect(() => {
+    if (!canList) {
+      setRuns(null);
+      return;
+    }
+    let active = true;
+    async function load() {
+      try {
+        const list = await gateway.listSubagents!();
+        if (active) setRuns(list);
+      } catch {
+        if (active) setRuns(null);
+      }
+    }
+    void load();
+    return () => { active = false; };
+  }, [gateway, canList, tick]);
+
+  useEffect(() => {
+    if (!selectedId || typeof gateway.getSubagent !== "function") {
+      setDetail(null);
+      return;
+    }
+    let active = true;
+    setDetailLoading(true);
+    async function loadDetail() {
+      try {
+        const row = await gateway.getSubagent!(selectedId);
+        if (active) {
+          setDetail(row);
+          setErr("");
+        }
+      } catch (e) {
+        if (active) {
+          setDetail(null);
+          setErr(e instanceof Error && e.message ? e.message : "Could not load subagent detail.");
+        }
+      } finally {
+        if (active) setDetailLoading(false);
+      }
+    }
+    void loadDetail();
+    return () => { active = false; };
+  }, [gateway, selectedId, tick]);
+
+  if (!canList) return null;
+
+  const visibleRuns = (runs ?? []).filter((r) => {
+    if (filter === "running") return r.status === "running";
+    if (filter === "finished") return r.status !== "running";
+    return true;
+  });
+
+  async function doSteer(e: React.FormEvent) {
+    e.preventDefault();
+    if (!detail || !steerText.trim() || !gateway.messageSubagent || busyAction) return;
+    setBusyAction("steer");
+    setErr("");
+    setNotice("");
+    try {
+      await gateway.messageSubagent(detail.agentId, steerText.trim(), "steer");
+      setSteerText("");
+      setNotice("Steering message delivered.");
+      setTick((n) => n + 1);
+    } catch (ex) {
+      setErr(ex instanceof Error && ex.message ? ex.message : "Could not steer subagent.");
+    } finally {
+      setBusyAction("");
+    }
+  }
+
+  async function doStop() {
+    if (!detail || !gateway.stopSubagent || busyAction) return;
+    setBusyAction("stop");
+    setErr("");
+    setNotice("");
+    try {
+      await gateway.stopSubagent(detail.agentId, "Stopped from Nexus Agents");
+      setNotice("Stop requested.");
+      setTick((n) => n + 1);
+    } catch (ex) {
+      setErr(ex instanceof Error && ex.message ? ex.message : "Could not stop subagent.");
+    } finally {
+      setBusyAction("");
+    }
+  }
+
+  async function doResume(e: React.FormEvent) {
+    e.preventDefault();
+    if (!detail || !resumeText.trim() || !gateway.resumeSubagent || busyAction) return;
+    setBusyAction("resume");
+    setErr("");
+    setNotice("");
+    try {
+      const res = await gateway.resumeSubagent(detail.agentId, resumeText.trim());
+      setResumeText("");
+      setNotice("Resumed as " + res.agentId + ".");
+      setSelectedId(res.agentId);
+      setTick((n) => n + 1);
+    } catch (ex) {
+      setErr(ex instanceof Error && ex.message ? ex.message : "Could not resume subagent.");
+    } finally {
+      setBusyAction("");
+    }
+  }
+
+  const runningCount = (runs ?? []).filter((r) => r.status === "running").length;
+
+  return (
+    <section className="subagents-section">
+      <div className="subagents-header">
+        <h2>
+          Subagent runs
+          {runs && <small>{runs.length}{runningCount > 0 ? " · " + runningCount + " running" : ""}</small>}
+        </h2>
+        <div className="subagents-toolbar">
+          <div className="subagents-filters" role="group" aria-label="Filter subagent runs">
+            {(["all", "running", "finished"] as const).map((f) => (
+              <button
+                key={f}
+                type="button"
+                className={"subagents-chip" + (filter === f ? " active" : "")}
+                onClick={() => setFilter(f)}
+              >
+                {f === "all" ? "All" : f === "running" ? "Running" : "Finished"}
+              </button>
+            ))}
+          </div>
+          <button type="button" className="subagents-btn" onClick={() => setTick((n) => n + 1)}>
+            Refresh
+          </button>
+        </div>
+      </div>
+
+      {runs === undefined ? (
+        <p role="status">Loading subagent runs…</p>
+      ) : runs === null ? (
+        <p role="alert">
+          Subagent runs unavailable. <button type="button" onClick={() => setTick((n) => n + 1)}>Retry</button>
+        </p>
+      ) : visibleRuns.length === 0 ? (
+        <p>{filter === "all" ? "No subagent runs recorded yet." : "No " + filter + " subagent runs."}</p>
+      ) : (
+        <div className="subagents-list">
+          {visibleRuns.map((run) => {
+            const isSelected = run.agentId === selectedId;
+            const metaParts = [
+              run.role,
+              run.status,
+              run.steps + (run.steps === 1 ? " step" : " steps"),
+              run.project || "",
+              formatTs(run.startedAt),
+            ].filter(Boolean);
+            return (
+              <button
+                key={run.agentId}
+                type="button"
+                className={"subagents-row" + (isSelected ? " selected" : "") + (run.status === "running" ? " running" : "")}
+                onClick={() => {
+                  setErr("");
+                  setNotice("");
+                  setSelectedId(isSelected ? "" : run.agentId);
+                }}
+              >
+                <span className="subagents-dot" aria-hidden />
+                <span className="subagents-row-copy">
+                  <span className="subagents-row-title">{run.title}</span>
+                  <span className="subagents-row-meta">{metaParts.join(" · ")}</span>
+                </span>
+                <span className="subagents-badge">{run.status}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {selectedId && (
+        <div className="subagents-detail" aria-live="polite">
+          <div className="subagents-detail-head">
+            <div>
+              <strong>{detail?.title ?? selectedId}</strong>
+              <span className="subagents-detail-id">{selectedId}</span>
+            </div>
+            <div className="subagents-detail-actions">
+              <button
+                type="button"
+                className="subagents-btn"
+                disabled={detailLoading || !!busyAction}
+                onClick={() => setTick((n) => n + 1)}
+              >
+                {detailLoading ? "Checking…" : "Check"}
+              </button>
+              {detail?.originSession && (
+                <button
+                  type="button"
+                  className="subagents-btn"
+                  onClick={() => go("chat", detail.originSession)}
+                >
+                  Origin chat
+                </button>
+              )}
+              {detail?.directSession && (
+                <button
+                  type="button"
+                  className="subagents-btn"
+                  onClick={() => go("chat", detail.directSession)}
+                >
+                  Direct chat
+                </button>
+              )}
+              {detail?.canStop && (
+                <button
+                  type="button"
+                  className="subagents-btn danger"
+                  disabled={!!busyAction}
+                  onClick={() => void doStop()}
+                >
+                  {busyAction === "stop" ? "Stopping…" : "Stop"}
+                </button>
+              )}
+              <button
+                type="button"
+                className="subagents-btn"
+                onClick={() => { setSelectedId(""); setErr(""); setNotice(""); }}
+              >
+                Close
+              </button>
+            </div>
+          </div>
+
+          {err && <p role="alert">{err}</p>}
+          {notice && <p role="status">{notice}</p>}
+
+          {detail && (
+            <>
+              <div className="subagents-meta-grid">
+                <span>Role: <b>{detail.role}</b></span>
+                <span>Status: <b>{detail.status}</b></span>
+                <span>Steps: <b>{detail.steps}</b></span>
+                {detail.selectedModel && <span>Model: <b>{detail.selectedModel}</b></span>}
+                {detail.project && <span>Project: <b>{detail.project}{detail.readOnly ? " (read-only)" : ""}</b></span>}
+                {detail.resumedFrom && <span>Resumed from: <b>{detail.resumedFrom}</b></span>}
+                {detail.resultReady !== undefined && <span>Result ready: <b>{detail.resultReady ? "yes" : "no"}</b></span>}
+              </div>
+
+              {detail.progress.length > 0 && (
+                <div className="subagents-progress">
+                  <span className="subagents-progress-label">Recent progress</span>
+                  <ul>
+                    {detail.progress.map((ev, i) => (
+                      <li key={i}>
+                        <code>{ev.event}</code>
+                        {ev.tool ? <> · <span>{ev.tool}</span>{ev.ok === false ? " (failed)" : ""}</> : null}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {detail.canStop && (
+                <form className="subagents-action-form" onSubmit={(e) => void doSteer(e)}>
+                  <input
+                    aria-label="Steer running subagent"
+                    placeholder="Send a live steering instruction…"
+                    value={steerText}
+                    disabled={!!busyAction}
+                    onChange={(e) => setSteerText(e.target.value)}
+                  />
+                  <button
+                    type="submit"
+                    className="subagents-btn primary"
+                    disabled={!!busyAction || !steerText.trim()}
+                  >
+                    {busyAction === "steer" ? "Sending…" : "Steer"}
+                  </button>
+                </form>
+              )}
+
+              {detail.canResume && (
+                <form className="subagents-action-form" onSubmit={(e) => void doResume(e)}>
+                  <input
+                    aria-label="Resume subagent with follow-up prompt"
+                    placeholder="Follow-up prompt to resume this subagent…"
+                    value={resumeText}
+                    disabled={!!busyAction}
+                    onChange={(e) => setResumeText(e.target.value)}
+                  />
+                  <button
+                    type="submit"
+                    className="subagents-btn primary"
+                    disabled={!!busyAction || !resumeText.trim()}
+                  >
+                    {busyAction === "resume" ? "Resuming…" : "Resume"}
+                  </button>
+                </form>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </section>
+  );
 }
 
 export default function Page({gateway,go,back}:PageProps) {
@@ -168,7 +498,7 @@ export default function Page({gateway,go,back}:PageProps) {
             {sections.map(section=><details key={section} open><summary>{section}</summary>{grid(visible.filter(a=>meta.get(a.id)?.section===section))}</details>)}
           </>}
         </>}
-      </section><section><h2>All agents</h2><div className="agent-directory-shared-row">Agent preferences {prefs}</div></section></div>
+      </section><SubagentRunsSection gateway={gateway} go={go}/><section><h2>All agents</h2><div className="agent-directory-shared-row">Agent preferences {prefs}</div></section></div>
     </>}
     <dialog ref={dialog} aria-label={`Create ${mode}`} onCancel={e=>{if(busy)e.preventDefault()}} onClose={()=>setError('')}>
       <form onSubmit={e=>{e.preventDefault(); if(name.trim()) void run(mode)}}>

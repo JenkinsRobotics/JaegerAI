@@ -184,6 +184,16 @@ export interface Gateway {
   deletePermissionRule?(ruleId: string): Promise<void>;
   /** H42 mine repeated past approvals into candidate permission rules (GET /v1/permissions/rules/suggestions). */
   listPermissionRuleSuggestions?(minCount?: number): Promise<PermissionRuleSuggestion[]>;
+  /** G2 list bounded subagent runs (GET /v1/autonomy/subagents). */
+  listSubagents?(): Promise<SubagentRun[]>;
+  /** G2 check one subagent's safe detail and controls (GET /v1/autonomy/subagents/{agent_id}). */
+  getSubagent?(agentId: string): Promise<SubagentRun>;
+  /** G2 steer or message a running subagent (POST /v1/autonomy/subagents/{agent_id}/message). */
+  messageSubagent?(agentId: string, message: string, kind?: 'steer' | 'instruction' | 'abort'): Promise<SubagentMessageResult>;
+  /** G2 stop a running subagent (POST /v1/autonomy/subagents/{agent_id}/stop). */
+  stopSubagent?(agentId: string, reason?: string): Promise<SubagentStopResult>;
+  /** G2 resume a finished or stopped subagent with a follow-up prompt (POST /v1/autonomy/subagents/{agent_id}/resume). */
+  resumeSubagent?(agentId: string, prompt: string): Promise<SubagentResumeResult>;
 
   connect(): Promise<void>;
   close(): void;
@@ -459,4 +469,58 @@ export type PermissionRuleSuggestion = {
   approvedCount: number;
   lastApprovedAt: number;
   samplePrompts: string[];
+};
+
+
+export type SubagentProgressEvent = {
+  event: string;
+  tool?: string;
+  ok?: boolean;
+};
+
+export type SubagentRun = {
+  agentId: string;
+  role: string;
+  title: string;
+  status: string;
+  steps: number;
+  startedAt: number | null;
+  finishedAt: number | null;
+  controlRevision: number;
+  controlState: string;
+  deliveryIncomplete: boolean;
+  progress: SubagentProgressEvent[];
+  project?: string;
+  readOnly?: boolean;
+  selectedModel?: string;
+  originSession?: string;
+  resumedFrom?: string;
+  directSession?: string;
+  goalId?: string;
+  resultReady?: boolean;
+  canStop?: boolean;
+  canResume?: boolean;
+};
+
+export type SubagentMessageResult = {
+  ok: boolean;
+  delivered: boolean;
+  agentId: string;
+  kind?: string;
+};
+
+export type SubagentStopResult = {
+  ok: boolean;
+  stopped: boolean;
+  agentId: string;
+  status?: string;
+};
+
+export type SubagentResumeResult = {
+  ok: boolean;
+  resumed: boolean;
+  agentId: string;
+  resumedFrom: string;
+  role?: string;
+  status?: string;
 };

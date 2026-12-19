@@ -245,3 +245,171 @@ SOFTWARE.
   outline: 2px solid #9bc8ff;
   outline-offset: 3px;
 }
+
+
+/* G2 Subagent runs check / steer / stop / resume controls */
+.nd-agents .subagents-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.nd-agents .subagents-header h2 { margin-bottom: 0; }
+.nd-agents .subagents-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.nd-agents .subagents-filters {
+  display: inline-flex;
+  gap: 4px;
+  padding: 2px;
+  border-radius: 9px;
+  background: #ffffff0a;
+}
+.nd-agents .subagents-chip {
+  padding: 4px 10px;
+  border-radius: 7px;
+  font-size: 12px;
+  color: #ffffffa8;
+}
+.nd-agents .subagents-chip.active {
+  background: #ffffff1f;
+  color: #fff;
+  font-weight: 500;
+}
+.nd-agents .subagents-btn {
+  border-radius: 8px;
+  background: #ffffff12;
+  padding: 0 12px;
+  height: 30px;
+  font-size: 12px;
+  font-weight: 500;
+}
+.nd-agents .subagents-btn:hover:not(:disabled) { background: #ffffff22; }
+.nd-agents .subagents-btn.primary { background: #3b82f6; color: #fff; }
+.nd-agents .subagents-btn.primary:hover:not(:disabled) { background: #2563eb; }
+.nd-agents .subagents-btn.danger { background: #dc262633; color: #fca5a5; }
+.nd-agents .subagents-btn.danger:hover:not(:disabled) { background: #dc262655; }
+.nd-agents .subagents-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.nd-agents .subagents-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid #ffffff16;
+  background: #ffffff08;
+}
+.nd-agents .subagents-row:hover { background: #ffffff12; }
+.nd-agents .subagents-row.selected { border-color: #9bc8ff88; background: #ffffff14; }
+.nd-agents .subagents-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: #ffffff55;
+}
+.nd-agents .subagents-row.running .subagents-dot { background: #4ade80; }
+.nd-agents .subagents-row-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.nd-agents .subagents-row-title {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nd-agents .subagents-row-meta {
+  font-size: 12px;
+  color: #ffffff8c;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nd-agents .subagents-badge {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #ffffff12;
+  color: #ffffffcc;
+  text-transform: lowercase;
+}
+.nd-agents .subagents-detail {
+  margin-top: 12px;
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px solid #ffffff1c;
+  background: #ffffff07;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.nd-agents .subagents-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.nd-agents .subagents-detail-id {
+  display: block;
+  font-size: 12px;
+  color: #ffffff80;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.nd-agents .subagents-detail-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.nd-agents .subagents-meta-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: 12px;
+  color: #ffffffa8;
+}
+.nd-agents .subagents-meta-grid b { color: #fff; font-weight: 500; }
+.nd-agents .subagents-progress {
+  font-size: 12px;
+  color: #ffffffa8;
+}
+.nd-agents .subagents-progress-label {
+  display: block;
+  margin-bottom: 4px;
+  font-weight: 500;
+  color: #ffffffcc;
+}
+.nd-agents .subagents-progress ul {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.nd-agents .subagents-action-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.nd-agents .subagents-action-form input {
+  margin-bottom: 0;
+  padding: 7px 10px;
+  font-size: 13px;
+  flex: 1;
+}

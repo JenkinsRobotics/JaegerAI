@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createGateway, GatewayHttpError } from './index.ts';
-import { RestClient, toChatSearchHit, toEstopStatus, toChannelDraft, toPermissionRule, toPermissionRuleSuggestion,
+import { RestClient, toChatSearchHit, toEstopStatus, toChannelDraft, toPermissionRule, toPermissionRuleSuggestion, toSubagentRun,
   toRoutineCatchUpStatus, toRoutineHealth, toRoutineIncident, toRoutineRunEntry, toModelInfo, toRoutingInfo, toSessionLineage, toSessionSummary } from './rest.ts';
 
 type Handler = (req: IncomingMessage, res: ServerResponse, body: Record<string, unknown>) => void;
@@ -541,6 +541,148 @@ test('H42 permission rules: list, create, update, delete and approval mining sug
     assert.equal(toPermissionRule({}), null);
     assert.equal(toPermissionRuleSuggestion(null), null);
     assert.equal(toPermissionRuleSuggestion({}), null);
+  } finally {
+    await fake.close();
+  }
+});
+
+
+test('G2 subagent list, check, steer, stop and resume client methods', async () => {
+  const runs = new Map<string, Record<string, unknown>>([
+    ['sub_1', {
+      agent_id: 'sub_1',
+      role: 'coder',
+      title: 'Inspect gateway routes',
+      status: 'running',
+      steps: 2,
+      started_at: 1700003000,
+      finished_at: null,
+      control_revision: 1,
+      control_state: 'idle',
+      project: 'JaegerAI',
+      read_only: false,
+      selected_model: 'qwen3-coder',
+      origin_session: 'sess_main',
+      progress: [{ event: 'tool.result', tool: 'read_file', ok: true }],
+    }],
+  ]);
+  let estop = false;
+  let lastSteer: Record<string, unknown> | null = null;
+  const fake = await startFakeHttp((req, res, body) => {
+    if (req.method === 'GET' && req.url === '/v1/autonomy/subagents') {
+      return json(res, 200, { ok: true, subagents: [...runs.values()] });
+    }
+    if (req.method === 'GET' && req.url?.startsWith('/v1/autonomy/subagents/')) {
+      const id = decodeURIComponent(req.url.slice('/v1/autonomy/subagents/'.length));
+      const row = runs.get(id);
+      if (!row) return json(res, 404, { ok: false, error: 'Subagent not found.' });
+      const running = row.status === 'running';
+      return json(res, 200, {
+        ok: true,
+        subagent: { ...row, result_ready: !running, can_stop: running, can_resume: !running },
+      });
+    }
+    if (req.method === 'POST' && req.url === '/v1/autonomy/subagents/sub_1/message') {
+      lastSteer = body;
+      return json(res, 200, { ok: true, delivered: true, agent_id: 'sub_1', kind: body.kind || 'steer' });
+    }
+    if (req.method === 'POST' && req.url === '/v1/autonomy/subagents/sub_1/stop') {
+      const row = runs.get('sub_1')!;
+      if (row.status !== 'running') {
+        return json(res, 409, { ok: false, error: 'Subagent is not running.' });
+      }
+      row.status = 'cancelled';
+      row.finished_at = 1700003050;
+      return json(res, 200, { ok: true, stopped: true, agent_id: 'sub_1', status: 'cancelled' });
+    }
+    if (req.method === 'POST' && req.url === '/v1/autonomy/subagents/sub_1/resume') {
+      if (estop) {
+        return json(res, 409, {
+          ok: false,
+          error: 'estop_active',
+          detail: 'Subagent resume is paused while Emergency Stop is active.',
+        });
+      }
+      if (!String(body.prompt || '').trim()) {
+        return json(res, 400, { ok: false, error: 'prompt must be 1-8000 characters' });
+      }
+      const next = {
+        agent_id: 'sub_2',
+        role: 'coder',
+        title: 'Inspect gateway routes',
+        status: 'running',
+        steps: 0,
+        started_at: 1700003100,
+        finished_at: null,
+        control_revision: 0,
+        control_state: 'idle',
+        resumed_from: 'sub_1',
+        progress: [],
+      };
+      runs.set('sub_2', next);
+      return json(res, 200, { ok: true, resumed: true, agent_id: 'sub_2', resumed_from: 'sub_1', role: 'coder', status: 'running' });
+    }
+    return json(res, 404, { ok: false, error: 'not found' });
+  });
+  try {
+    const rest = new RestClient({ baseUrl: fake.origin });
+    const list = await rest.listSubagents();
+    assert.equal(list.length, 1);
+    assert.equal(list[0].agentId, 'sub_1');
+    assert.equal(list[0].canStop, true);
+    assert.equal(list[0].canResume, false);
+    assert.equal(list[0].progress[0].tool, 'read_file');
+
+    const detail = await rest.getSubagent('sub_1');
+    assert.equal(detail.agentId, 'sub_1');
+    assert.equal(detail.resultReady, false);
+    assert.equal(detail.selectedModel, 'qwen3-coder');
+
+    await assert.rejects(
+      rest.getSubagent('missing'),
+      (e: unknown) => e instanceof GatewayHttpError && e.status === 404,
+    );
+
+    const steered = await rest.messageSubagent('sub_1', 'Focus on routes_autonomy_board.py', 'steer');
+    assert.equal(steered.delivered, true);
+    assert.deepEqual(lastSteer, { message: 'Focus on routes_autonomy_board.py', kind: 'steer' });
+
+    const stopped = await rest.stopSubagent('sub_1', 'Owner stopped');
+    assert.equal(stopped.stopped, true);
+    assert.equal(stopped.status, 'cancelled');
+
+    await assert.rejects(
+      rest.stopSubagent('sub_1'),
+      (e: unknown) => e instanceof GatewayHttpError && e.status === 409,
+    );
+
+    const afterStop = await rest.getSubagent('sub_1');
+    assert.equal(afterStop.canStop, false);
+    assert.equal(afterStop.canResume, true);
+    assert.equal(afterStop.resultReady, true);
+
+    estop = true;
+    await assert.rejects(
+      rest.resumeSubagent('sub_1', 'Continue'),
+      (e: unknown) => e instanceof GatewayHttpError && e.status === 409,
+    );
+    estop = false;
+
+    await assert.rejects(
+      rest.resumeSubagent('sub_1', '   '),
+      (e: unknown) => e instanceof GatewayHttpError && e.status === 400,
+    );
+
+    const resumed = await rest.resumeSubagent('sub_1', 'Continue with unit tests');
+    assert.equal(resumed.resumed, true);
+    assert.equal(resumed.agentId, 'sub_2');
+    assert.equal(resumed.resumedFrom, 'sub_1');
+
+    const resumedDetail = await rest.getSubagent('sub_2');
+    assert.equal(resumedDetail.resumedFrom, 'sub_1');
+
+    assert.equal(toSubagentRun(null), null);
+    assert.equal(toSubagentRun({}), null);
   } finally {
     await fake.close();
   }
