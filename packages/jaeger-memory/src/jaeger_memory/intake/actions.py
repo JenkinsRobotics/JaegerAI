@@ -14,7 +14,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping, Protocol
+from typing import Any, Callable, Mapping, Protocol
 
 from .store import IntakeStore, TRIAGE_ACTION
 
@@ -41,12 +41,22 @@ class BoardSink(Protocol):
     def get(self, item_id: str) -> Any | None: ...
 
 
-def default_board(state_dir: Path | str | None = None) -> BoardSink:
-    """Real task board, imported lazily so intake stays importable without orchestration."""
-    from jaeger_orchestration.task_board import TaskBoard
+_DEFAULT_BOARD_FACTORY: Callable[[Path | str | None], BoardSink] | None = None
 
-    root = Path(state_dir).expanduser() if state_dir else Path("~/.jaeger").expanduser()
-    return TaskBoard(root)
+
+def register_default_board_factory(factory: Callable[[Path | str | None], BoardSink] | None) -> None:
+    """Register an optional factory used when ``ActionSink`` is constructed without an explicit ``board``."""
+    global _DEFAULT_BOARD_FACTORY
+    _DEFAULT_BOARD_FACTORY = factory
+
+
+def default_board(state_dir: Path | str | None = None) -> BoardSink:
+    """Resolve a ``BoardSink`` via the registered factory without hard-importing ``jaeger_orchestration``."""
+    if _DEFAULT_BOARD_FACTORY is None:
+        raise RuntimeError(
+            "ActionSink requires an injected BoardSink (pass board=... or call register_default_board_factory)."
+        )
+    return _DEFAULT_BOARD_FACTORY(state_dir)
 
 
 @dataclass(frozen=True)
@@ -171,4 +181,4 @@ def is_actionable(item: Mapping[str, Any]) -> bool:
     return str(item.get("triage_state") or "") == TRIAGE_ACTION and bool(item.get("triage", {}).get("action"))
 
 
-__all__ = ["ACTION_PRIORITY", "ActionResult", "ActionSink", "BoardSink", "action_kind", "default_board", "is_actionable"]
+__all__ = ["ACTION_PRIORITY", "ActionResult", "ActionSink", "BoardSink", "action_kind", "default_board", "is_actionable", "register_default_board_factory"]

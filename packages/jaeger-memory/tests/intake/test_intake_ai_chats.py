@@ -64,12 +64,11 @@ def test_gateway_normalizer_is_reused_for_every_conversation(tmp_path: Path, mon
         calls.append(chat["id"])
         return real(chat)
 
-    monkeypatch.setattr(ChatGPTZip, "normalize", staticmethod(counting))
     home = tmp_path / "home"
     BUILDERS["codex"](home)
     BUILDERS["claude-code"](home)
     store = IntakeStore(tmp_path / "intake.sqlite3")
-    reader = AIChatReader(home)
+    reader = AIChatReader(home, normalizer=counting)
     assert reader.ingest(store, "codex")["added"] == 1 and reader.ingest(store, "claude-code")["added"] == 2
     assert set(calls) == {"31034567-abcd-abcd-abcd-0123456789ab", "31034567-abcd-abcd-abcd-0123456789ab#agent-1"}
     item = store.item(store.search("quokka-claude-code-servo-bus")[0]["item_id"])

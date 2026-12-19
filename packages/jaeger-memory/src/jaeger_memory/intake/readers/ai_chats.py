@@ -2,7 +2,7 @@
 
 Every tool adapter yields a ``RawChat`` in the tool's own shape (``ai_chat_tools``: file stores,
 ``ai_chat_dbs``: SQLite stores). ``build_mapping`` turns it into the ChatGPT-export ``mapping``
-shape and the Gateway's existing normalizer (``jaeger_gateway.conversation_archive.ChatGPTZip.normalize``)
+shape and ``default_normalizer()`` (or an injected normalizer callable)
 produces the canonical conversation: title, created/updated timestamps and the ordered message graph.
 Nothing here writes to a source, opens a credential file, or talks to a network; one bad file is
 counted on ``Stats`` and skipped, never fatal.

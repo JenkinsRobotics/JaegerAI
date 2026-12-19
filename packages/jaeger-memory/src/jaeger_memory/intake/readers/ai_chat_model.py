@@ -140,10 +140,70 @@ def build_mapping(raw: RawChat) -> dict | None:
             "update_time": stamp(raw.updated) or last, "current_node": next(reversed(mapping)), "mapping": mapping}
 
 
+@dataclass(frozen=True)
+class NormalizedChat:
+    """Pure normalized conversation produced from a ChatGPT-export ``mapping`` dict."""
+
+    title: str
+    created: float | None
+    updated: float | None
+    messages: tuple[tuple[str, str | None, str, float | None, str, int], ...]
+
+
+def normalize_chat_mapping(chat: dict) -> NormalizedChat:
+    """Normalize a ChatGPT-export ``mapping`` dict without depending on ``jaeger_gateway``."""
+    if not isinstance(chat, dict) or not isinstance(chat.get("mapping"), dict):
+        raise ValueError("A conversation has no valid message tree.")
+    mapping: dict[str, Any] = chat["mapping"]
+    current = chat.get("current_node")
+    current = current if isinstance(current, str) else None
+    active: set[str] = set()
+    cursor = current
+    while cursor in mapping and cursor not in active:
+        active.add(cursor)
+        node = mapping[cursor]
+        cursor = node.get("parent") if isinstance(node, dict) else None
+        if not isinstance(cursor, str):
+            break
+    messages: list[tuple[str, str | None, str, float | None, str, int]] = []
+    for node_id, node in mapping.items():
+        if not isinstance(node, dict):
+            raise ValueError("Invalid conversation tree node.")
+        msg = node.get("message")
+        if not isinstance(msg, dict):
+            continue
+        author = msg.get("author")
+        role = str(author.get("role") or "").strip().lower() if isinstance(author, dict) else ""
+        content = msg.get("content")
+        parts = content.get("parts") if isinstance(content, dict) else None
+        text = "\n".join(str(part) for part in parts if isinstance(part, str) and part).strip() if isinstance(parts, list) else ""
+        if not role or not text:
+            continue
+        parent = node.get("parent") if isinstance(node.get("parent"), str) else None
+        create_time = stamp(msg.get("create_time"))
+        messages.append((str(node_id), parent, role, create_time, text, 1 if node_id in active else 0))
+    title = str(chat.get("title") or "").strip() or str(chat.get("id") or "conversation")
+    return NormalizedChat(
+        title=title,
+        created=stamp(chat.get("create_time")),
+        updated=stamp(chat.get("update_time")),
+        messages=tuple(messages),
+    )
+
+
 def default_normalizer() -> Callable[[dict], Any]:
-    """The Gateway's conversation normalizer, resolved lazily (the Gateway depends on this package)."""
-    from jaeger_gateway.conversation_archive import ChatGPTZip
-    return ChatGPTZip.normalize
+    """Return the pure in-package conversation normalizer (callers may still inject a custom normalizer)."""
+    return normalize_chat_mapping
 
 
-__all__ = ["ChatSource", "RawChat", "Record", "ScanContext", "ScanResult", "build_mapping", "default_normalizer"]
+__all__ = [
+    "ChatSource",
+    "NormalizedChat",
+    "RawChat",
+    "Record",
+    "ScanContext",
+    "ScanResult",
+    "build_mapping",
+    "default_normalizer",
+    "normalize_chat_mapping",
+]
