@@ -32,6 +32,16 @@ from .home import (
     run_shortcut,
 )
 from .imessage import SEND_IMESSAGE_SCRIPT, decode_attributed_body, send_imessage
+from .mail_reader import (
+    AppleMailPoller,
+    MailMessage,
+    MailTriageProposal,
+    list_recent_mail,
+    mark_mail_message,
+    move_mail_message,
+    plan_mail_triage,
+    read_mail_body,
+)
 from .mail import ALIAS_GROUPS, MAIL_RESOLVER_AS, alias_candidates, resolve_mailbox_call
 from .media_pim import (
     check_find_my_shortcut,
@@ -70,6 +80,14 @@ __all__ = [
     "MAIL_RESOLVER_AS",
     "alias_candidates",
     "resolve_mailbox_call",
+    "read_mail_body",
+    "plan_mail_triage",
+    "move_mail_message",
+    "mark_mail_message",
+    "list_recent_mail",
+    "MailTriageProposal",
+    "MailMessage",
+    "AppleMailPoller",
     "LIST_CALENDARS_SCRIPT",
     "list_calendars",
     "list_upcoming_events",

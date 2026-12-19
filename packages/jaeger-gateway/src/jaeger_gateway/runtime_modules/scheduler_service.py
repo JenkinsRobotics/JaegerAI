@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 import math
+import os
 import re
 import subprocess
 import threading
@@ -439,9 +440,90 @@ def plan_catch_up(rt: Any) -> None:
         logger.info("Routine catch-up planned for %d overdue fire(s)", len(plans))
 
 
+
+
+def poll_apple_mail_once(
+    rt: Any,
+    *,
+    account: str = "",
+    mailbox: str = "INBOX",
+    limit: int = 25,
+    include_body: bool = True,
+    poller: Any = None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Run one strictly read-only Apple Mail poll, emit triage proposals, and notify email routines."""
+    from jaeger_macos.mail_reader import AppleMailPoller
+    from .grokbot_team_service import dispatch_channel_event_to_routines
+
+    active_poller = poller or getattr(rt, "apple_mail_poller", None)
+    if active_poller is None:
+        state_dir = Path(getattr(rt, "state_dir", Path.home() / ".jaeger"))
+        active_poller = AppleMailPoller(state_dir / "apple_mail_poller.sqlite3")
+        rt.apple_mail_poller = active_poller
+
+    poll_res = active_poller.poll_once(
+        account=account,
+        mailbox=mailbox,
+        limit=limit,
+        include_body=include_body,
+    )
+    proposals = list(poll_res.get("proposals") or [])
+    new_messages = list(poll_res.get("new_messages") or [])
+    dispatches: list[dict[str, Any]] = []
+
+    proposal_by_mid = {str(p.get("message_id") or ""): p for p in proposals}
+    for msg in new_messages:
+        mid = str(msg.get("message_id") or "")
+        subj = str(msg.get("subject") or "")
+        sndr = str(msg.get("sender") or "")
+        snippet = str(msg.get("snippet") or msg.get("body") or "")[:500]
+        prop = proposal_by_mid.get(mid) or {}
+        d = dispatch_channel_event_to_routines(
+            rt,
+            channel="email",
+            sender=sndr,
+            text="\n".join(part for part in (subj, snippet) if part).strip(),
+            event_type="mail.received",
+            metadata={
+                "source": "apple_mail",
+                "message_id": mid,
+                "account": str(msg.get("account") or account),
+                "mailbox": str(msg.get("mailbox") or mailbox),
+                "subject": subj,
+                "triage_proposal": prop,
+            },
+            dry_run=dry_run,
+        )
+        dispatches.append(d)
+
+    if proposals and getattr(rt, "global_bus", None) is not None:
+        try:
+            rt.global_bus.publish(
+                "mail.triage.proposed",
+                {
+                    "source": "apple_mail",
+                    "count": len(proposals),
+                    "proposals": proposals,
+                },
+            )
+        except Exception:  # noqa: BLE001
+            pass
+
+    return {
+        "ok": True,
+        "fetched_count": int(poll_res.get("fetched_count") or 0),
+        "new_count": len(new_messages),
+        "proposals": proposals,
+        "routine_dispatches": dispatches,
+        "watermark": poll_res.get("watermark") or {},
+    }
+
+
 def scheduler_loop(rt: Any) -> None:
     observed: dict[str, float] = {}
     next_scan = 0.0
+    next_mail_poll = 0.0
     while not rt._scheduler_stop.wait(timeout=0.5):
         try:
             now = time.monotonic()
@@ -449,6 +531,17 @@ def scheduler_loop(rt: Any) -> None:
                 next_scan = now + CHECK_INTERVAL_S
                 check_claims(rt, observed, now)
                 plan_catch_up(rt)
+            mail_enabled = bool(getattr(rt, "apple_mail_poll_enabled", False)) or (
+                os.environ.get("JAEGER_APPLE_MAIL_POLL_ENABLED", "").strip().lower() in ("1", "true", "yes")
+            )
+            if mail_enabled and now >= next_mail_poll:
+                interval_s = float(getattr(rt, "apple_mail_poll_interval_s", 0) or os.environ.get("JAEGER_APPLE_MAIL_POLL_INTERVAL_S", "300") or 300.0)
+                next_mail_poll = now + max(15.0, interval_s)
+                poll_apple_mail_once(
+                    rt,
+                    account=str(getattr(rt, "apple_mail_poll_account", "") or os.environ.get("JAEGER_APPLE_MAIL_ACCOUNT", "")),
+                    mailbox=str(getattr(rt, "apple_mail_poll_mailbox", "INBOX") or os.environ.get("JAEGER_APPLE_MAIL_MAILBOX", "INBOX")),
+                )
             dispatch_due_scheduled_job(rt)
         except Exception:  # noqa: BLE001
             logger.debug("Scheduler iteration failed", exc_info=True)
