@@ -453,6 +453,13 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     cancelRestartDrain: () => rest.cancelRestartDrain(),
     listDeliveryLedger: (query) => rest.listDeliveryLedger(query),
     recoverDeliveryLedger: (owner) => rest.recoverDeliveryLedger(owner),
+    listWorktrees: (query) => rest.listWorktrees(query),
+    getWorktree: (leaseId, query) => rest.getWorktree(leaseId, query),
+    snapshotWorktree: (leaseId, message) => rest.snapshotWorktree(leaseId, message),
+    restoreWorktree: (leaseId, ownerRun) => rest.restoreWorktree(leaseId, ownerRun),
+    mergeBackWorktree: (leaseId, input) => rest.mergeBackWorktree(leaseId, input),
+    releaseWorktree: (leaseId, input) => rest.releaseWorktree(leaseId, input),
+    gcWorktrees: (input) => rest.gcWorktrees(input),
 
     onEvent(handler: (event: GatewayEvent) => void): () => void {
       handlers.add(handler);

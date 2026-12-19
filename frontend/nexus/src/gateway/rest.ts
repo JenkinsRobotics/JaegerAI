@@ -14,7 +14,7 @@
 //  - `GET  /health`                    -> `{ok, status, version, model, ...runtime_info}` (`routes_system_admin.py:58-81`)
 
 import { supportsPreferences, validPreferences, validBackup, validUsageAnalyticsInput, validUsageInsights, validPluginActionInput, validPluginSettingsResult } from './settings.ts';
-import type { BrowserActionInput, DeliveryLedgerListResult, DeliveryLedgerQuery, DeliveryLedgerRecoverResult, DeliveryLedgerStats, DeliveryObligationRecord, GatewayReliabilityStatus, IdleRestartActiveMap, IdleRestartStatus, RestartCancelResult, RestartDrainInput, RestartDrainResult, RuntimeLockOwner, BrowserActionName, BrowserActionResult, BrowserGrantInput, BrowserGrantRecord, BrowserRevokeResult, BrowserSessionStatus, BrowserSnapshotHeading, BrowserStatusResult, BrowserStopResult, BrowserWorkerStatus, PermissionTier, GateDecisionKind, ObjectiveRollupStatus, ObjectiveStepRecord, ObjectiveGateDecision, ObjectiveDryRunReport, ObjectivePlanRecord, ObjectivePlanInput, ObjectivePlanResult, ObjectiveRollupCounts, ObjectiveRollupJob, ObjectiveRollup, ObjectiveAdvanceResult, VaultAuditEvent, VaultEntriesResult, VaultEntryCreateInput, VaultEntryKind, VaultEntryPatchInput, VaultEntryRecord, VaultRequestCreateInput, VaultRequestFulfillInput, VaultRequestFulfillResult, VaultRequestRecord, VaultRequestsResult, VaultRequestStatus, VaultSummary, PeerLinkRecord, PeerLinkSummary, PeerLinkListResult, PeerLinkCreateInput, PeerLinkCreateResult, PeerLinkPatchInput, PeerLinkPingResult, PeerExchangeRecord, PeerMessageInput, PeerMessageResult, BotDmMessage, BotDmSendInput, BotDmSendResult, BotDmThreadResult, BotExchangeRecord, BotExchangeSendInput, BotExchangeSendResult, BotPairExchangesResult, BotPendingQuestion, BotProfileRecord, BotUpsertInput, OpenAIResponseRecord, OpenAIResponseCreateInput, GatewayRunRecord, GatewayRunSubmitInput, GatewayRunCancelResult, WebPushVapidKey, WebPushSubscription, WebPushSubscriptionCreateInput, WebPushSubscriptionPatchInput, WebPushDelivery, WebPushSendInput, WebPushSendResult, InboundWakeRecord, InboundWakeCreateInput, InboundWakeCreateResult, WebPushStatusSnapshot, CatalogPluginEntry, InstalledPlugin, InstalledPluginsResult, PluginHookTestResult, PluginSettingField, PluginSettingFieldType, MonitoringInsights, ApprovalHistoryResult, AutoReviewConfig, AutoReviewDecisionRecord, AutoReviewTestInput, AutoReviewTestResult, ExecutionModeOption, ExecutionModeState, ExecutionModeUpdateInput, ResolvedApprovalRecord, UnattendedApprovalPolicy, ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardAttachment, TaskBoardAttachmentCreateInput, TaskBoardComment, TaskBoardCommentCreateInput, TaskBoardCommentKind, TaskBoardEvent, TaskBoardMoveAction, TaskBoardNotification, TaskBoardNotificationsResult, TaskBoardReview, TaskBoardReviewChecklistItem, TaskBoardReviewDecisionInput, TaskBoardReviewDecisionResult, TaskBoardReviewRequestInput, TaskBoardReviewRequestResult, TaskBoardReviewsResult, TaskBoardReviewStatus, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineControlsPatch, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventSource, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
+import type { BrowserActionInput, WorktreeCounts, WorktreeDetailQuery, WorktreeDetailResult, WorktreeGcInput, WorktreeGcResult, WorktreeLease, WorktreeListQuery, WorktreeListResult, WorktreeMergeInput, WorktreeMergeResponse, WorktreeMergeResult, WorktreeReleaseInput, WorktreeReleaseOutcome, WorktreeReleaseResponse, WorktreeRestoreResult, WorktreeSnapshotResult, DeliveryLedgerListResult, DeliveryLedgerQuery, DeliveryLedgerRecoverResult, DeliveryLedgerStats, DeliveryObligationRecord, GatewayReliabilityStatus, IdleRestartActiveMap, IdleRestartStatus, RestartCancelResult, RestartDrainInput, RestartDrainResult, RuntimeLockOwner, BrowserActionName, BrowserActionResult, BrowserGrantInput, BrowserGrantRecord, BrowserRevokeResult, BrowserSessionStatus, BrowserSnapshotHeading, BrowserStatusResult, BrowserStopResult, BrowserWorkerStatus, PermissionTier, GateDecisionKind, ObjectiveRollupStatus, ObjectiveStepRecord, ObjectiveGateDecision, ObjectiveDryRunReport, ObjectivePlanRecord, ObjectivePlanInput, ObjectivePlanResult, ObjectiveRollupCounts, ObjectiveRollupJob, ObjectiveRollup, ObjectiveAdvanceResult, VaultAuditEvent, VaultEntriesResult, VaultEntryCreateInput, VaultEntryKind, VaultEntryPatchInput, VaultEntryRecord, VaultRequestCreateInput, VaultRequestFulfillInput, VaultRequestFulfillResult, VaultRequestRecord, VaultRequestsResult, VaultRequestStatus, VaultSummary, PeerLinkRecord, PeerLinkSummary, PeerLinkListResult, PeerLinkCreateInput, PeerLinkCreateResult, PeerLinkPatchInput, PeerLinkPingResult, PeerExchangeRecord, PeerMessageInput, PeerMessageResult, BotDmMessage, BotDmSendInput, BotDmSendResult, BotDmThreadResult, BotExchangeRecord, BotExchangeSendInput, BotExchangeSendResult, BotPairExchangesResult, BotPendingQuestion, BotProfileRecord, BotUpsertInput, OpenAIResponseRecord, OpenAIResponseCreateInput, GatewayRunRecord, GatewayRunSubmitInput, GatewayRunCancelResult, WebPushVapidKey, WebPushSubscription, WebPushSubscriptionCreateInput, WebPushSubscriptionPatchInput, WebPushDelivery, WebPushSendInput, WebPushSendResult, InboundWakeRecord, InboundWakeCreateInput, InboundWakeCreateResult, WebPushStatusSnapshot, CatalogPluginEntry, InstalledPlugin, InstalledPluginsResult, PluginHookTestResult, PluginSettingField, PluginSettingFieldType, MonitoringInsights, ApprovalHistoryResult, AutoReviewConfig, AutoReviewDecisionRecord, AutoReviewTestInput, AutoReviewTestResult, ExecutionModeOption, ExecutionModeState, ExecutionModeUpdateInput, ResolvedApprovalRecord, UnattendedApprovalPolicy, ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardAttachment, TaskBoardAttachmentCreateInput, TaskBoardComment, TaskBoardCommentCreateInput, TaskBoardCommentKind, TaskBoardEvent, TaskBoardMoveAction, TaskBoardNotification, TaskBoardNotificationsResult, TaskBoardReview, TaskBoardReviewChecklistItem, TaskBoardReviewDecisionInput, TaskBoardReviewDecisionResult, TaskBoardReviewRequestInput, TaskBoardReviewRequestResult, TaskBoardReviewsResult, TaskBoardReviewStatus, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineControlsPatch, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventSource, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
 
 export interface RestClientOptions {
   /** Origin of the gateway, e.g. `http://127.0.0.1:33418`. */
@@ -2850,6 +2850,143 @@ export class RestClient {
       stats: toDeliveryLedgerStats(data.stats),
     };
   }
+
+  /** P1-6: list worktree pool leases and per-state summary counts. */
+  async listWorktrees(query?: WorktreeListQuery): Promise<WorktreeListResult> {
+    const params = new URLSearchParams();
+    if (query?.state) params.set('state', query.state);
+    if (typeof query?.repo === 'string' && query.repo.trim()) params.set('repo', query.repo.trim());
+    if (typeof query?.limit === 'number' && Number.isFinite(query.limit) && query.limit > 0) {
+      params.set('limit', String(Math.floor(query.limit)));
+    }
+    const qs = params.toString();
+    const data = await this.call<Json>('GET', '/v1/system/worktrees' + (qs ? '?' + qs : ''));
+    const leases = (Array.isArray(data.leases) ? data.leases : [])
+      .map(toWorktreeLease)
+      .filter((item): item is WorktreeLease => item !== null);
+    return {
+      base_dir: text(data.base_dir),
+      db_path: text(data.db_path),
+      total: num(data.total) ?? leases.length,
+      counts: toWorktreeCounts(data.counts),
+      leases,
+    };
+  }
+
+  /** P1-6: inspect a single worktree lease and optional working-tree diff. */
+  async getWorktree(leaseId: string, query?: WorktreeDetailQuery): Promise<WorktreeDetailResult> {
+    const id = encodeURIComponent(leaseId.trim());
+    const params = new URLSearchParams();
+    if (query?.include_diff) params.set('include_diff', '1');
+    if (typeof query?.max_chars === 'number' && Number.isFinite(query.max_chars) && query.max_chars > 0) {
+      params.set('max_chars', String(Math.floor(query.max_chars)));
+    }
+    const qs = params.toString();
+    const data = await this.call<Json>('GET', '/v1/system/worktrees/' + id + (qs ? '?' + qs : ''));
+    const lease = toWorktreeLease(data.lease);
+    if (!lease) {
+      throw new GatewayHttpError('Malformed worktree lease response.', 500);
+    }
+    const out: WorktreeDetailResult = { lease };
+    if (typeof data.diff === 'string') {
+      out.diff = data.diff;
+    }
+    return out;
+  }
+
+  /** P1-6: create a crash-safe synthetic snapshot commit for a worktree lease. */
+  async snapshotWorktree(leaseId: string, message?: string): Promise<WorktreeSnapshotResult> {
+    const id = encodeURIComponent(leaseId.trim());
+    const payload: Json = {};
+    if (typeof message === 'string' && message.trim()) {
+      payload.message = message.trim();
+    }
+    const data = await this.call<Json>('POST', '/v1/system/worktrees/' + id + '/snapshot', payload);
+    return {
+      lease_id: text(data.lease_id, leaseId.trim()),
+      snapshot_ref: text(data.snapshot_ref),
+      lease: toWorktreeLease(data.lease),
+    };
+  }
+
+  /** P1-6: restore a snapshotted worktree lease back into an active worktree. */
+  async restoreWorktree(leaseId: string, ownerRun?: string): Promise<WorktreeRestoreResult> {
+    const id = encodeURIComponent(leaseId.trim());
+    const payload: Json = {};
+    if (typeof ownerRun === 'string' && ownerRun.trim()) {
+      payload.owner_run = ownerRun.trim();
+    }
+    const data = await this.call<Json>('POST', '/v1/system/worktrees/' + id + '/restore', payload);
+    const lease = toWorktreeLease(data.lease);
+    if (!lease) {
+      throw new GatewayHttpError('Malformed restored worktree lease response.', 500);
+    }
+    return { lease };
+  }
+
+  /** P1-6: merge a worktree lease back (handles 200 merged and 409 structured conflict payload). */
+  async mergeBackWorktree(leaseId: string, input?: WorktreeMergeInput): Promise<WorktreeMergeResponse> {
+    const id = encodeURIComponent(leaseId.trim());
+    const payload: Json = {};
+    if (input?.strategy) {
+      payload.strategy = input.strategy;
+    }
+    if (typeof input?.target_ref === 'string' && input.target_ref.trim()) {
+      payload.target_ref = input.target_ref.trim();
+    }
+    const response = await this.fetchImpl(this.base + '/v1/system/worktrees/' + id + '/merge-back', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    let parsed: unknown = null;
+    try {
+      parsed = await response.json();
+    } catch {
+      parsed = null;
+    }
+    const data = isRecord(parsed) ? parsed : {};
+    if (response.ok || (response.status === 409 && isRecord(data.result))) {
+      const result = toWorktreeMergeResult(data.result, input?.strategy ?? 'cherry-pick');
+      return {
+        ok: data.ok === true && result.ok,
+        result,
+        lease: toWorktreeLease(data.lease),
+      };
+    }
+    const fallbackErr = 'Gateway HTTP ' + String(response.status);
+    throw new GatewayHttpError(text(data.error, fallbackErr) || fallbackErr, response.status);
+  }
+
+  /** P1-6: release a worktree lease, optionally discarding changes or deleting its branch. */
+  async releaseWorktree(leaseId: string, input?: WorktreeReleaseInput): Promise<WorktreeReleaseResponse> {
+    const id = encodeURIComponent(leaseId.trim());
+    const payload: Json = {};
+    if (typeof input?.discard === 'boolean') payload.discard = input.discard;
+    if (typeof input?.delete_branch === 'boolean') payload.delete_branch = input.delete_branch;
+    const data = await this.call<Json>('POST', '/v1/system/worktrees/' + id + '/release', payload);
+    return {
+      outcome: toWorktreeReleaseOutcome(data.outcome, leaseId.trim()),
+      lease: toWorktreeLease(data.lease),
+    };
+  }
+
+  /** P1-6: garbage-collect idle or excess worktree leases. */
+  async gcWorktrees(input?: WorktreeGcInput): Promise<WorktreeGcResult> {
+    const payload: Json = {};
+    if (typeof input?.idle_days === 'number' && Number.isFinite(input.idle_days)) {
+      payload.idle_days = input.idle_days;
+    }
+    if (typeof input?.keep_max === 'number' && Number.isFinite(input.keep_max)) {
+      payload.keep_max = Math.floor(input.keep_max);
+    }
+    const data = await this.call<Json>('POST', '/v1/system/worktrees/gc', payload);
+    const removedIds = toStringList(data.removed_ids);
+    return {
+      removed_ids: removedIds,
+      removed_count: num(data.removed_count) ?? removedIds.length,
+    };
+  }
 }
 
 export function toEstopStatus(value: unknown): EstopStatus {
@@ -4295,5 +4432,64 @@ export function toDeliveryObligationRecord(raw: unknown): DeliveryObligationReco
     created_at: num(raw.created_at) ?? 0,
     updated_at: num(raw.updated_at) ?? 0,
     delivered_at: raw.delivered_at === null || raw.delivered_at === undefined ? null : num(raw.delivered_at),
+  };
+}
+
+export function toWorktreeLease(raw: unknown): WorktreeLease | null {
+  if (!isRecord(raw)) return null;
+  const leaseId = text(raw.lease_id).trim();
+  if (!leaseId) return null;
+  return {
+    lease_id: leaseId,
+    repo: text(raw.repo),
+    path: text(raw.path),
+    branch: text(raw.branch),
+    base_sha: text(raw.base_sha),
+    owner_run: text(raw.owner_run),
+    created_at: num(raw.created_at) ?? 0,
+    heartbeat_at: num(raw.heartbeat_at) ?? 0,
+    state: text(raw.state, 'active') || 'active',
+    snapshot_ref: typeof raw.snapshot_ref === 'string' && raw.snapshot_ref.trim() ? raw.snapshot_ref.trim() : null,
+    metadata: isRecord(raw.metadata) ? raw.metadata : {},
+  };
+}
+
+export function toWorktreeCounts(raw: unknown): WorktreeCounts {
+  const r = isRecord(raw) ? raw : {};
+  const out: WorktreeCounts = {
+    active: num(r.active) ?? 0,
+    idle: num(r.idle) ?? 0,
+    snapshotted: num(r.snapshotted) ?? 0,
+    released: num(r.released) ?? 0,
+  };
+  for (const [k, v] of Object.entries(r)) {
+    const n = num(v);
+    if (n !== null) out[k] = n;
+  }
+  return out;
+}
+
+export function toWorktreeMergeResult(raw: unknown, fallbackStrategy = 'cherry-pick'): WorktreeMergeResult {
+  const r = isRecord(raw) ? raw : {};
+  return {
+    ok: r.ok === true,
+    strategy: text(r.strategy, fallbackStrategy) || fallbackStrategy,
+    applied_commits: toStringList(r.applied_commits),
+    conflicts: toStringList(r.conflicts),
+    patch_preview: text(r.patch_preview),
+    error: text(r.error),
+  };
+}
+
+export function toWorktreeReleaseOutcome(raw: unknown, fallbackLeaseId = ''): WorktreeReleaseOutcome {
+  const r = isRecord(raw) ? raw : {};
+  return {
+    lease_id: text(r.lease_id, fallbackLeaseId) || fallbackLeaseId,
+    removed: r.removed === true,
+    preserved: r.preserved === true,
+    snapshot_ref: typeof r.snapshot_ref === 'string' && r.snapshot_ref.trim() ? r.snapshot_ref.trim() : null,
+    branch: text(r.branch),
+    branch_deleted: r.branch_deleted === true,
+    reason: text(r.reason),
   };
 }

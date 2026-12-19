@@ -525,6 +525,20 @@ export interface Gateway {
   listDeliveryLedger?(query?: DeliveryLedgerQuery): Promise<DeliveryLedgerListResult>;
   /** P1-2/M4: recover crashed in-flight delivery obligations back to pending (POST /v1/system/delivery-ledger/recover). */
   recoverDeliveryLedger?(owner?: string): Promise<DeliveryLedgerRecoverResult>;
+  /** P1-6: list worktree pool leases and per-state summary counts (GET /v1/system/worktrees). */
+  listWorktrees?(query?: WorktreeListQuery): Promise<WorktreeListResult>;
+  /** P1-6: inspect a single worktree lease and optional working-tree diff (GET /v1/system/worktrees/{lease_id}). */
+  getWorktree?(leaseId: string, query?: WorktreeDetailQuery): Promise<WorktreeDetailResult>;
+  /** P1-6: create a crash-safe synthetic snapshot commit for a worktree lease (POST /v1/system/worktrees/{lease_id}/snapshot). */
+  snapshotWorktree?(leaseId: string, message?: string): Promise<WorktreeSnapshotResult>;
+  /** P1-6: restore a snapshotted worktree lease back into an active worktree (POST /v1/system/worktrees/{lease_id}/restore). */
+  restoreWorktree?(leaseId: string, ownerRun?: string): Promise<WorktreeRestoreResult>;
+  /** P1-6: merge a worktree lease back using cherry-pick, apply-patch, or rebase (POST /v1/system/worktrees/{lease_id}/merge-back). */
+  mergeBackWorktree?(leaseId: string, input?: WorktreeMergeInput): Promise<WorktreeMergeResponse>;
+  /** P1-6: release a worktree lease, optionally discarding changes or deleting its branch (POST /v1/system/worktrees/{lease_id}/release). */
+  releaseWorktree?(leaseId: string, input?: WorktreeReleaseInput): Promise<WorktreeReleaseResponse>;
+  /** P1-6: garbage-collect idle or excess worktree leases (POST /v1/system/worktrees/gc). */
+  gcWorktrees?(input?: WorktreeGcInput): Promise<WorktreeGcResult>;
   /** Current execution mode and local JEV Auto-review policy (`GET /v1/execution-mode`). */
   getExecutionMode?(): Promise<ExecutionModeState>;
   /** Update execution mode and/or local JEV Auto-review policy (`PUT /v1/execution-mode`). */
@@ -2219,4 +2233,113 @@ export interface DeliveryLedgerListResult {
 export interface DeliveryLedgerRecoverResult {
   recovered: number;
   stats: DeliveryLedgerStats;
+}
+
+export type WorktreeLeaseState = 'active' | 'idle' | 'snapshotted' | 'released';
+export type WorktreeMergeStrategy = 'cherry-pick' | 'apply-patch' | 'rebase';
+
+export interface WorktreeLease {
+  lease_id: string;
+  repo: string;
+  path: string;
+  branch: string;
+  base_sha: string;
+  owner_run: string;
+  created_at: number;
+  heartbeat_at: number;
+  state: WorktreeLeaseState | string;
+  snapshot_ref: string | null;
+  metadata: Record<string, unknown>;
+}
+
+export interface WorktreeCounts {
+  active: number;
+  idle: number;
+  snapshotted: number;
+  released: number;
+  [state: string]: number;
+}
+
+export interface WorktreeListQuery {
+  state?: WorktreeLeaseState;
+  repo?: string;
+  limit?: number;
+}
+
+export interface WorktreeListResult {
+  base_dir: string;
+  db_path: string;
+  total: number;
+  counts: WorktreeCounts;
+  leases: WorktreeLease[];
+}
+
+export interface WorktreeDetailQuery {
+  include_diff?: boolean;
+  max_chars?: number;
+}
+
+export interface WorktreeDetailResult {
+  lease: WorktreeLease;
+  diff?: string;
+}
+
+export interface WorktreeSnapshotResult {
+  lease_id: string;
+  snapshot_ref: string;
+  lease: WorktreeLease | null;
+}
+
+export interface WorktreeRestoreResult {
+  lease: WorktreeLease;
+}
+
+export interface WorktreeMergeInput {
+  strategy?: WorktreeMergeStrategy;
+  target_ref?: string;
+}
+
+export interface WorktreeMergeResult {
+  ok: boolean;
+  strategy: WorktreeMergeStrategy | string;
+  applied_commits: string[];
+  conflicts: string[];
+  patch_preview: string;
+  error: string;
+}
+
+export interface WorktreeMergeResponse {
+  ok: boolean;
+  result: WorktreeMergeResult;
+  lease: WorktreeLease | null;
+}
+
+export interface WorktreeReleaseInput {
+  discard?: boolean;
+  delete_branch?: boolean;
+}
+
+export interface WorktreeReleaseOutcome {
+  lease_id: string;
+  removed: boolean;
+  preserved: boolean;
+  snapshot_ref: string | null;
+  branch: string;
+  branch_deleted: boolean;
+  reason: string;
+}
+
+export interface WorktreeReleaseResponse {
+  outcome: WorktreeReleaseOutcome;
+  lease: WorktreeLease | null;
+}
+
+export interface WorktreeGcInput {
+  idle_days?: number;
+  keep_max?: number;
+}
+
+export interface WorktreeGcResult {
+  removed_ids: string[];
+  removed_count: number;
 }

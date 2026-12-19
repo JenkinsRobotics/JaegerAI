@@ -1866,6 +1866,7 @@ Idempotent. Re-runs venv setup only for changed dependencies; leaves
   longer applicable.
 
 ### Added
+- **P1-6 (Unified worktree lifecycle — Worktree pool — Nexus WebUI):** Added typed `/v1/system/worktrees*` methods (`listWorktrees`, `getWorktree`, `snapshotWorktree`, `restoreWorktree`, `mergeBackWorktree` with structured 409 conflict reporting, `releaseWorktree`, and `gcWorktrees`) on `src/gateway` and wired `Settings -> Worktree pool` (`settings/worktrees.tsx`, reachable via Settings search and `Advanced -> More settings`) with lease filtering, working-tree diff viewer, snapshot/restore/merge-back/release controls, and GC, plus unit tests.
 - **Slice 4 (Objective planner, permission-tier auto-execution gate & single status roll-up — Gateway backend):** Added `objective_planner.py` (`PermissionTier`, `PermissionTierGate` keeping hardware/actuation simulation-only via `DryRunSimulator`, `plan_objective` DAG splitter with cycle checking, `enqueue_objective` respecting Plan/Agent/Chat modes and E-Stop, `apply_objective_gate`, `halt_objective_on_estop`, `build_objective_rollup`, `list_objective_rollups`) and owner-protected `/v1/autonomy/objectives/plan`, `/v1/autonomy/objectives`, `/v1/autonomy/objectives/{id}/rollup`, and `/v1/autonomy/objectives/{id}/advance` routes wired into `autonomy_http_service.py` and `routes_autonomy_board.py`.
 
 - **`install.sh`** at repo root — local installer, sets up venv,

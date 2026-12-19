@@ -3749,3 +3749,192 @@ test('P1-2/M4 gateway reliability status, drain/cancel, and delivery ledger rout
     await fake.close();
   }
 });
+
+test('P1-6 WorktreePool REST methods: list, detail+diff, snapshot, restore, merge-back (200/409), release, gc', async () => {
+  let lastListUrl = '';
+  let lastDetailUrl = '';
+  let lastSnapshotBody: unknown = null;
+  let lastRestoreBody: unknown = null;
+  let lastReleaseBody: unknown = null;
+  let lastGcBody: unknown = null;
+  let mergeCall = 0;
+
+  const sampleLease = {
+    lease_id: 'wt_01',
+    repo: '/tmp/repo',
+    path: '/tmp/pool/wt_01',
+    branch: 'jaeger/wt_01',
+    base_sha: 'abc1234567890',
+    owner_run: 'run_42',
+    created_at: 1766170000,
+    heartbeat_at: 1766170050,
+    state: 'active',
+    snapshot_ref: null,
+    metadata: { task: 'p1-6' },
+  };
+
+  const fake = await startFakeHttp((req, res, body) => {
+    if (req.method === 'GET' && req.url?.startsWith('/v1/system/worktrees?')) {
+      lastListUrl = req.url;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        ok: true,
+        base_dir: '/tmp/pool',
+        db_path: '/tmp/pool/worktrees.db',
+        total: 2,
+        counts: { active: 1, idle: 0, snapshotted: 1, released: 0 },
+        leases: [sampleLease],
+      }));
+      return;
+    }
+    if (req.method === 'GET' && req.url?.startsWith('/v1/system/worktrees/wt_01')) {
+      lastDetailUrl = req.url;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        ok: true,
+        lease: sampleLease,
+        diff: 'diff --git a/a.txt b/a.txt\n+hello',
+      }));
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/v1/system/worktrees/wt_01/snapshot') {
+      lastSnapshotBody = body;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        ok: true,
+        lease_id: 'wt_01',
+        snapshot_ref: 'refs/jaeger/worktrees/wt_01',
+        lease: { ...sampleLease, state: 'snapshotted', snapshot_ref: 'refs/jaeger/worktrees/wt_01' },
+      }));
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/v1/system/worktrees/wt_01/restore') {
+      lastRestoreBody = body;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        ok: true,
+        lease: { ...sampleLease, state: 'active', owner_run: 'run_99' },
+      }));
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/v1/system/worktrees/wt_01/merge-back') {
+      mergeCall += 1;
+      if (mergeCall === 1) {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({
+          ok: true,
+          result: {
+            ok: true,
+            strategy: 'cherry-pick',
+            applied_commits: ['deadbeef'],
+            conflicts: [],
+            patch_preview: '',
+            error: '',
+          },
+          lease: sampleLease,
+        }));
+        return;
+      }
+      if (mergeCall === 2) {
+        res.writeHead(409, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({
+          ok: false,
+          result: {
+            ok: false,
+            strategy: 'apply-patch',
+            applied_commits: [],
+            conflicts: ['src/app.ts'],
+            patch_preview: '@@ -1 +1 @@\n-old\n+new',
+            error: 'patch does not apply',
+          },
+          lease: sampleLease,
+        }));
+        return;
+      }
+      res.writeHead(404, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, code: 'lease_not_found', error: 'Unknown worktree lease: wt_01' }));
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/v1/system/worktrees/wt_01/release') {
+      lastReleaseBody = body;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        ok: true,
+        outcome: {
+          lease_id: 'wt_01',
+          removed: true,
+          preserved: false,
+          snapshot_ref: null,
+          branch: 'jaeger/wt_01',
+          branch_deleted: true,
+          reason: 'discarded',
+        },
+        lease: { ...sampleLease, state: 'released' },
+      }));
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/v1/system/worktrees/gc') {
+      lastGcBody = body;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        ok: true,
+        removed_ids: ['wt_old_1', 'wt_old_2'],
+        removed_count: 2,
+      }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  try {
+    const gw = createGateway({ url: fake.origin });
+
+    const listed = await gw.listWorktrees!({ state: 'active', repo: '/tmp/repo', limit: 25 });
+    assert.equal(lastListUrl, '/v1/system/worktrees?state=active&repo=%2Ftmp%2Frepo&limit=25');
+    assert.equal(listed.total, 2);
+    assert.equal(listed.counts.active, 1);
+    assert.equal(listed.counts.snapshotted, 1);
+    assert.equal(listed.leases.length, 1);
+    assert.equal(listed.leases[0].lease_id, 'wt_01');
+
+    const detail = await gw.getWorktree!('wt_01', { include_diff: true, max_chars: 4096 });
+    assert.equal(lastDetailUrl, '/v1/system/worktrees/wt_01?include_diff=1&max_chars=4096');
+    assert.equal(detail.lease.branch, 'jaeger/wt_01');
+    assert.match(detail.diff ?? '', /\+hello/);
+
+    const snap = await gw.snapshotWorktree!('wt_01', 'checkpoint');
+    assert.deepEqual(lastSnapshotBody, { message: 'checkpoint' });
+    assert.equal(snap.snapshot_ref, 'refs/jaeger/worktrees/wt_01');
+    assert.equal(snap.lease?.state, 'snapshotted');
+
+    const restored = await gw.restoreWorktree!('wt_01', 'run_99');
+    assert.deepEqual(lastRestoreBody, { owner_run: 'run_99' });
+    assert.equal(restored.lease.state, 'active');
+    assert.equal(restored.lease.owner_run, 'run_99');
+
+    const merged = await gw.mergeBackWorktree!('wt_01', { strategy: 'cherry-pick', target_ref: 'master' });
+    assert.equal(merged.ok, true);
+    assert.deepEqual(merged.result.applied_commits, ['deadbeef']);
+
+    const conflicted = await gw.mergeBackWorktree!('wt_01', { strategy: 'apply-patch' });
+    assert.equal(conflicted.ok, false);
+    assert.deepEqual(conflicted.result.conflicts, ['src/app.ts']);
+    assert.match(conflicted.result.patch_preview, /\+new/);
+
+    await assert.rejects(() => gw.mergeBackWorktree!('wt_01'), /Unknown worktree lease/i);
+
+    const released = await gw.releaseWorktree!('wt_01', { discard: true, delete_branch: true });
+    assert.deepEqual(lastReleaseBody, { discard: true, delete_branch: true });
+    assert.equal(released.outcome.removed, true);
+    assert.equal(released.outcome.branch_deleted, true);
+    assert.equal(released.lease?.state, 'released');
+
+    const gc = await gw.gcWorktrees!({ idle_days: 3, keep_max: 20 });
+    assert.deepEqual(lastGcBody, { idle_days: 3, keep_max: 20 });
+    assert.equal(gc.removed_count, 2);
+    assert.deepEqual(gc.removed_ids, ['wt_old_1', 'wt_old_2']);
+  } finally {
+    await fake.close();
+  }
+});

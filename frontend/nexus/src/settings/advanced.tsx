@@ -17,6 +17,7 @@ const groups: [string, Row[]][] = [
     ['keys', 'API keys', 'Manage provider credentials and environment variables.', 'link'],
     ['plugins', 'Plugins', 'Configure desktop and agent plugins.', 'link'],
     ['reliability', 'Gateway reliability', 'Inspect runtime lock owner, drain or cancel graceful idle restarts, and view or recover delivery ledger obligations.', 'link'],
+    ['worktrees', 'Worktree pool', 'Inspect git worktree leases, view diffs, snapshot, restore, merge back, release, and run garbage collection.', 'link'],
   ]],
   ['Agent runtime', [
     ['agent.max_turns', 'Maximum turns', 'Limit the number of turns in a run.', 'number'],
