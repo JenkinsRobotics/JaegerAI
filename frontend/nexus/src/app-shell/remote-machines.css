@@ -216,3 +216,25 @@
     transition: none;
   }
 }
+
+/* Left sidebar rail stays dark navy (#131e3c / #0b0b18) in both themes; keep
+ * Remote Machines text high-contrast light-on-dark even under [data-theme="light"]. */
+.nx-sidebar .nx-machines {
+  border-top-color: rgba(242, 242, 242, 0.12);
+  border-bottom-color: rgba(242, 242, 242, 0.12);
+}
+.nx-sidebar .nx-machines-toggle,
+.nx-sidebar .nx-machines-refresh {
+  color: rgba(242, 242, 242, 0.78);
+}
+.nx-sidebar .nx-machines-count,
+.nx-sidebar .nx-machine-meta,
+.nx-sidebar .nx-machines-empty {
+  color: rgba(242, 242, 242, 0.72);
+}
+.nx-sidebar .nx-machine-row,
+.nx-sidebar .nx-machine-name,
+.nx-sidebar .nx-machines-toggle:hover,
+.nx-sidebar .nx-machines-refresh:hover {
+  color: rgba(242, 242, 242, 0.94);
+}

@@ -66,3 +66,26 @@
 .nx-workspace[data-page="chat"] { grid-template-rows: minmax(0, 1fr); }
 .nx-workspace[data-page="chat"] > .pane { min-height: 0; height: 100%; }
 .nx-workspace[data-page="chat"] .nx-chat { height: 100%; min-height: 0; }
+
+/* Light-mode WCAG AA (>=4.5:1) contrast fixes: composer placeholder, timestamps/Copy, active bottom tab */
+[data-light="true"] #root .nx-chat .nx-chat-input::placeholder,
+[data-theme="light"] #root .nx-chat .nx-chat-input::placeholder,
+[data-light="true"] .nx-chat .nx-chat-input::placeholder,
+[data-theme="light"] .nx-chat .nx-chat-input::placeholder {
+  color: #595959 !important;
+  opacity: 1 !important;
+}
+[data-light="true"] .nx-chat-meta,
+[data-theme="light"] .nx-chat-meta {
+  color: #595959 !important;
+  opacity: 1 !important;
+}
+[data-light="true"] .nx-chat-meta-copy:hover,
+[data-theme="light"] .nx-chat-meta-copy:hover {
+  background: rgba(28, 28, 28, 0.08);
+  color: #1c1c1c;
+}
+[data-light="true"] .nx-bottom-tab[aria-current="page"],
+[data-theme="light"] .nx-bottom-tab[aria-current="page"] {
+  color: #094fb3 !important;
+}
