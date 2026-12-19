@@ -36,12 +36,15 @@ export type ModelInfo = {
 
 export type RoutingInfo = { primary: string; fallback: string; primaryPinned: boolean; [k: string]: unknown };
 
+export type RequestApprovalChoice = 'approve' | 'allow_session' | 'allow_always' | 'deny';
+export type RequestDecision = RequestApprovalChoice | 'answer';
+
 export type GatewayEvent =
   | { type: 'connection'; state: 'connecting' | 'open' | 'closed' }
   | { type: 'history'; messages: HistoryMessage[] }
   | { type: 'message.delta'; channel: 'answer' | 'reasoning'; delta: string; requestId: string }
   | { type: 'tool.start' | 'tool.complete'; callId: string; tool: string; args?: unknown; output?: string; error?: string }
-  | { type: 'request.open'; requestId: string; kind: string; prompt?: string }
+  | { type: 'request.open'; requestId: string; kind: string; prompt?: string; toolName?: string; command?: string; choices?: RequestApprovalChoice[] }
   | { type: 'message.complete'; requestId: string; content: string }
   | { type: 'turn.state'; state: string }
   | { type: 'error'; message: string; requestId?: string };
@@ -377,7 +380,7 @@ export interface Gateway {
   openSession(sessionId: string): Promise<HistoryMessage[]>;
   send(sessionId: string, prompt: string, images?: string[]): Promise<string>; // returns requestId
   stop(sessionId: string): Promise<void>;
-  respond(requestId: string, decision: 'approve' | 'deny' | 'answer', value?: string): Promise<void>;
+  respond(requestId: string, decision: RequestDecision, value?: string): Promise<void>;
   listSessions(): Promise<SessionSummary[]>;
   createSession(title?: string): Promise<SessionSummary>;
   renameSession(sessionId: string, title: string): Promise<void>;
@@ -634,7 +637,7 @@ export type PendingPrompt = {
   session_id: string;
   execution_generation: number;
   created_at?: number;
-  approval?: { tool_name?: string; summary?: string; command?: string | null; arguments?: Record<string, unknown> } | null;
+  approval?: { tool_name?: string; summary?: string; command?: string | null; arguments?: Record<string, unknown>; choices?: RequestApprovalChoice[] } | null;
   clarify?: { question?: string; options?: unknown[]; allow_freeform?: boolean } | null;
 };
 

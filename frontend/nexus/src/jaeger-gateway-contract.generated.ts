@@ -5,7 +5,7 @@
 export const JAEGER_GATEWAY_PROTOCOL = "jaeger-gateway-v1" as const;
 export const JAEGER_GATEWAY_WS_PATH = "/v1/rpc/ws" as const;
 
-export type ApprovalDecision = "approve" | "allow_always" | "deny";
+export type ApprovalDecision = "approve" | "allow_session" | "allow_always" | "deny";
 export type ClientSource = "desktop" | "web" | "tui" | "cli" | "mobile";
 export type ExecutionState = "idle" | "running" | "waiting_approval" | "recovering" | "error";
 

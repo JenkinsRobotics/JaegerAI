@@ -2,7 +2,7 @@
 // a tool call, completion, stop, failure and retry, session switching, health. Nothing here reaches a model or a socket.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { ChatSearchHit, Gateway, GatewayEvent, HistoryMessage, ModelInfo, RoutingInfo, SessionLineage, SessionSummary } from '../gateway/index.ts';
+import type { ChatSearchHit, Gateway, GatewayEvent, HistoryMessage, ModelInfo, RoutingInfo, SessionLineage, SessionSummary , RequestDecision } from '../gateway/index.ts';
 import { ChatController } from './controller.ts';
 import { isOffline, retryPrompt, type ChatState } from './state.ts';
 
@@ -46,7 +46,7 @@ export class FakeGateway implements Gateway {
     return `r${this.nextRequestId++}`;
   }
   async stop(sessionId: string): Promise<void> { this.record('stop', [sessionId]); if (this.stopFails) throw new Error('not running'); }
-  async respond(requestId: string, decision: 'approve' | 'deny' | 'answer', value?: string): Promise<void> { this.record('respond', [requestId, decision, value]); }
+  async respond(requestId: string, decision: RequestDecision, value?: string): Promise<void> { this.record('respond', [requestId, decision, value]); }
   async listSessions(): Promise<SessionSummary[]> { this.record('listSessions'); return [...this.sessions]; }
   async createSession(title?: string): Promise<SessionSummary> {
     this.record('createSession', [title]);

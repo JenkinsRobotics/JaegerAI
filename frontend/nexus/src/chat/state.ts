@@ -1,7 +1,7 @@
 // Nexus chat state: a pure reducer from gateway events (and a few local actions) to the chat's state.
 // One transcript of rows (history messages, finished replies, failed rows), plus the single reply being streamed.
 // Answer text and reasoning text grow separately, by deltas. Nothing here touches the gateway; the controller feeds it.
-import type { GatewayEvent, HistoryMessage, ModelInfo, RoutingInfo, SessionSummary } from '../gateway/index.ts';
+import type { RequestApprovalChoice, GatewayEvent, HistoryMessage, ModelInfo, RoutingInfo, SessionSummary } from '../gateway/index.ts';
 
 export type ConnectionState = 'unknown' | 'connecting' | 'open' | 'closed';
 export type ToolStatus = 'running' | 'complete' | 'error';
@@ -11,7 +11,7 @@ export type ToolCall = { callId: string; tool: string; status: ToolStatus; args?
 export type ReplyDraft = { requestId: string; kind: string; prompt?: string; answer: string; reasoning: string; tools: ToolCall[] };
 
 /** A question from the agent awaiting the person's answer: an approval or a clarification. */
-export type OpenRequest = { requestId: string; kind: string; prompt?: string };
+export type OpenRequest = { requestId: string; kind: string; prompt?: string; toolName?: string; command?: string; choices?: RequestApprovalChoice[] };
 
 /** A message as history returned it, or as the person just typed it. */
 export type MessageRow = { kind: 'message'; id: string; role: 'user' | 'assistant'; content: string; createdAt: number; error?: string; thinking?: string; images?: string[] };
@@ -186,7 +186,13 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
     }
 
     case 'request.open': {
-      if (isQuestion(action.kind)) return { ...state, openRequest: { requestId: action.requestId, kind: action.kind, prompt: action.prompt } };
+      if (isQuestion(action.kind)) {
+        const openRequest: OpenRequest = { requestId: action.requestId, kind: action.kind, prompt: action.prompt };
+        if (action.toolName !== undefined) openRequest.toolName = action.toolName;
+        if (action.command !== undefined) openRequest.command = action.command;
+        if (action.choices !== undefined) openRequest.choices = action.choices;
+        return { ...state, openRequest };
+      }
       // A new request starts a fresh reply: the previous in-progress reply is closed off, not carried over.
       const same = state.pending && (state.pending.requestId === action.requestId || (state.pending.requestId === '' && !state.pending.answer && !state.pending.reasoning));
       const settled = same ? state : finishPending(state);

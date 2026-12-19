@@ -12,6 +12,7 @@ from .registry import server_request
 
 class ApprovalDecision(WireEnum):
     APPROVE = "approve"
+    ALLOW_SESSION = "allow_session"
     ALLOW_ALWAYS = "allow_always"
     DENY = "deny"
 
@@ -27,6 +28,7 @@ class ApprovalRequestParams(Params):
     choices: list[ApprovalDecision] = Field(
         default_factory=lambda: [
             ApprovalDecision.APPROVE,
+            ApprovalDecision.ALLOW_SESSION,
             ApprovalDecision.ALLOW_ALWAYS,
             ApprovalDecision.DENY,
         ]

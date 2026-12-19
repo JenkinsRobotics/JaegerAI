@@ -25,7 +25,9 @@ import {
   type GatewayEvent,
   type GatewayOptions,
   type HistoryMessage,
+  type RequestApprovalChoice,
   type PendingPrompt,
+  type RequestDecision,
   type SessionSummary,
   type WireEvent,
 } from './types.ts';
@@ -79,10 +81,35 @@ export function toHistoryMessage(row: unknown): HistoryMessage | null {
   return message;
 }
 
+const VALID_APPROVAL_CHOICES: ReadonlySet<RequestApprovalChoice> = new Set(['approve', 'allow_session', 'allow_always', 'deny']);
+
 /** The text a pending prompt shows to the user. */
 export function pendingPromptText(prompt: PendingPrompt): string | undefined {
   if (prompt.kind === 'clarify') return text(prompt.clarify?.question) || undefined;
   return text(prompt.approval?.summary) || text(prompt.approval?.command) || undefined;
+}
+
+/** Builds a request.open GatewayEvent, preserving optional approval scope metadata only when present. */
+export function toRequestOpenEvent(prompt: PendingPrompt): Extract<GatewayEvent, { type: 'request.open' }> {
+  const kind = text(prompt.kind) || 'approval';
+  const promptText = pendingPromptText(prompt);
+  const event: Extract<GatewayEvent, { type: 'request.open' }> = {
+    type: 'request.open',
+    requestId: prompt.prompt_id,
+    kind,
+    ...(promptText !== undefined ? { prompt: promptText } : {}),
+  };
+  if (kind !== 'clarify' && prompt.approval) {
+    const toolName = text(prompt.approval.tool_name);
+    if (toolName) event.toolName = toolName;
+    const command = text(prompt.approval.command);
+    if (command) event.command = command;
+    if (Array.isArray(prompt.approval.choices)) {
+      const choices = prompt.approval.choices.filter((c): c is RequestApprovalChoice => VALID_APPROVAL_CHOICES.has(c));
+      if (choices.length > 0) event.choices = choices;
+    }
+  }
+  return event;
 }
 
 /** Translates one wire event of the open session into contract events (possibly none). */
@@ -163,7 +190,7 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
         const prompt = isRecord(event.payload.prompt) ? (event.payload.prompt as unknown as PendingPrompt) : null;
         if (prompt && typeof prompt.prompt_id === 'string') {
           openRequests.set(prompt.prompt_id, prompt);
-          emit({ type: 'request.open', requestId: prompt.prompt_id, kind: text(prompt.kind) || 'approval', prompt: pendingPromptText(prompt) });
+          emit(toRequestOpenEvent(prompt));
         }
         return;
       }
@@ -199,7 +226,7 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
       const messages = snapshot.messages.map(toHistoryMessage).filter((m): m is HistoryMessage => m !== null);
       for (const prompt of snapshot.open_requests ?? []) {
         openRequests.set(prompt.prompt_id, prompt);
-        emit({ type: 'request.open', requestId: prompt.prompt_id, kind: prompt.kind, prompt: pendingPromptText(prompt) });
+        emit(toRequestOpenEvent(prompt));
       }
       emit({ type: 'history', messages });
       if (!isResume && snapshot.handle.execution_state) emit({ type: 'turn.state', state: snapshot.handle.execution_state });
@@ -252,20 +279,19 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
       if (!result.ok && result.detail !== 'no_active_run') throw new Error(result.detail || 'The gateway could not stop the turn.');
     },
 
-    async respond(requestId: string, decision: 'approve' | 'deny' | 'answer', value?: string): Promise<void> {
+    async respond(requestId: string, decision: RequestDecision, value?: string): Promise<void> {
       await socket.connect();
       const prompt = openRequests.get(requestId) ?? null;
       const sessionId = prompt?.session_id || activeSessionId;
       if (!sessionId) throw new Error('No session is open; open a session before answering a request.');
       const generation = Math.max(1, prompt?.execution_generation ?? ensureGeneration(sessionId));
+      const trimmedNote = typeof value === 'string' ? value.trim() : '';
       const payload: Record<string, unknown> =
         decision === 'answer'
-          ? { selected_ids: [], freeform_text: value ?? '' } // `ClarifyRequestResult`
-          : decision === 'deny'
-            ? { decision: 'deny' }
-            : value
-              ? { decision: 'approve', note: value }
-              : { decision: 'approve' };
+          ? { selected_ids: [], freeform_text: value ?? '' }
+          : trimmedNote
+            ? { decision, note: trimmedNote }
+            : { decision };
       const result = await socket
         .request('request.respond', { prompt_id: requestId, session_id: sessionId, execution_generation: generation, payload })
         .then(asRequestRespondResult);

@@ -1,14 +1,16 @@
 // The transcript: history, the reply being streamed (reasoning collapsed, tool cards, markdown), failed rows with Retry,
 // a thinking indicator while the first token is awaited, auto-follow near the bottom and a "Jump to latest" button.
 import { useEffect, useLayoutEffect, useRef, useState, type UIEvent } from 'react';
-import { Check, ChevronDown, RotateCw, Wrench, X } from 'lucide-react';
+import { ChevronDown, RotateCw, Wrench } from 'lucide-react';
 import { Markdown } from './Markdown.tsx';
+import { RequestCard } from './RequestCard.tsx';
 import { summarize } from './format.ts';
-import type { ChatRow, ChatState, OpenRequest, ReplyDraft, ReplyRow, ToolCall } from './state.ts';
+import type { RequestDecision } from '../gateway/index.ts';
+import type { ChatRow, ChatState, ReplyDraft, ReplyRow, ToolCall } from './state.ts';
 
 const NEAR_BOTTOM = 80;
 
-export function Transcript({ state, onRetry, onRespond }: { state: ChatState; onRetry: (rowId: string) => void; onRespond?: (requestId: string, decision: 'approve' | 'deny' | 'answer', value?: string) => void }) {
+export function Transcript({ state, onRetry, onRespond }: { state: ChatState; onRetry: (rowId: string) => void; onRespond?: (requestId: string, decision: RequestDecision, value?: string) => void }) {
   const scroller = useRef<HTMLDivElement>(null);
   const [pinned, setPinned] = useState(true); // true while the view follows the newest content
   const stick = useRef(true);
@@ -134,28 +136,6 @@ function ReplyView({ reply, streaming, onRetry }: { reply: ReplyRow; streaming?:
   );
 }
 
-/** An approval (Approve / Deny) or a clarification (a typed answer) from the agent, answered in place. */
-function RequestCard({ request, onRespond }: { request: OpenRequest; onRespond: (requestId: string, decision: 'approve' | 'deny' | 'answer', value?: string) => void }) {
-  const [answer, setAnswer] = useState('');
-  const clarify = request.kind.toLowerCase() === 'clarify';
-  return (
-    <div className={`nx-chat-request nx-chat-request-${clarify ? 'clarify' : 'approval'}`} role="alertdialog" aria-label={clarify ? 'The agent asks a question' : 'The agent asks for approval'}>
-      <div className="nx-chat-request-head">{clarify ? 'The agent asks' : 'The agent asks for approval'}</div>
-      {request.prompt ? <div className="nx-chat-request-prompt"><Markdown text={request.prompt} className="nx-chat-markdown nx-chat-request-text" /></div> : null}
-      {clarify ? (
-        <form className="nx-chat-request-form" onSubmit={(e) => { e.preventDefault(); if (answer.trim()) onRespond(request.requestId, 'answer', answer.trim()); }}>
-          <input className="nx-chat-request-input" value={answer} placeholder="Your answer" onChange={(e) => setAnswer(e.target.value)} aria-label="Your answer" />
-          <button type="submit" className="nx-chat-request-approve" disabled={!answer.trim()}><Check size={14} /> Answer</button>
-        </form>
-      ) : (
-        <div className="nx-chat-request-actions">
-          <button type="button" className="nx-chat-request-approve" onClick={() => onRespond(request.requestId, 'approve')}><Check size={14} /> Approve</button>
-          <button type="button" className="nx-chat-request-deny" onClick={() => onRespond(request.requestId, 'deny')}><X size={14} /> Deny</button>
-        </div>
-      )}
-    </div>
-  );
-}
 
 function ToolCard({ tool }: { tool: ToolCall }) {
   const label = tool.status === 'running' ? 'Running' : tool.status === 'error' ? 'Failed' : 'Done';

@@ -1,7 +1,7 @@
 // The chat controller: the one place the chat module talks to the gateway client. It subscribes to events, feeds them to
 // the pure reducer, and exposes the actions the screen needs (send, stop, retry, sessions, models, routing, health).
 // Components read `getState()` through useSyncExternalStore and call these methods; they never call the gateway directly.
-import type { ChatSearchHit, Gateway, GatewayEvent, ModelInfo, RoutingInfo, SessionExportFile, SessionExportFormat, SessionLineage, SessionSummary } from '../gateway/index.ts';
+import type { ChatSearchHit, Gateway, GatewayEvent, ModelInfo, RoutingInfo, SessionExportFile, SessionExportFormat, SessionLineage, SessionSummary , RequestDecision } from '../gateway/index.ts';
 import { emptyState, reduce, retryPrompt, type ChatAction, type ChatState } from './state.ts';
 
 export type ChatListener = (state: ChatState) => void;
@@ -338,7 +338,7 @@ export class ChatController {
   }
 
   /** Answer an approval or question the agent raised. */
-  async respond(requestId: string, decision: 'approve' | 'deny' | 'answer', value?: string): Promise<void> {
+  async respond(requestId: string, decision: RequestDecision, value?: string): Promise<void> {
     try {
       await this.gateway.respond(requestId, decision, value);
       this.dispatch({ type: 'request.answered', requestId });

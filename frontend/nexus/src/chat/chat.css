@@ -379,12 +379,14 @@
   flex-direction: column;
   gap: 8px;
 }
-.nx-chat-request-head { font-weight: 600; font-size: 13px; }
+.nx-chat-request-head { font-weight: 600; font-size: 13px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.nx-chat-request-tool { font-size: 11px; font-family: var(--nx-chat-mono); font-weight: 500; padding: 1px 6px; border-radius: var(--nx-chat-radius); background: var(--nx-chat-inset); color: var(--nx-chat-muted); border: 1px solid var(--aether-color-border-control, #46596f); }
 .nx-chat-request-prompt { background: var(--nx-chat-inset); border-radius: var(--nx-chat-radius); padding: 6px 8px; }
+.nx-chat-request-cmd { margin: 0; padding: 6px 8px; border-radius: var(--nx-chat-radius); background: var(--nx-chat-inset); font-family: var(--nx-chat-mono); font-size: 12px; overflow-x: auto; white-space: pre-wrap; word-break: break-word; }
 .nx-chat-request-text { font-size: 13px; font-family: var(--nx-chat-mono); }
-.nx-chat-request-actions, .nx-chat-request-form { display: flex; gap: 8px; align-items: center; }
-.nx-chat-request-input { flex: 1; font: inherit; padding: 5px 8px; border-radius: var(--nx-chat-radius); border: 1px solid var(--aether-color-border-control, #46596f); background: var(--nx-chat-inset); color: var(--nx-chat-text); }
-.nx-chat-request-approve, .nx-chat-request-deny {
+.nx-chat-request-actions, .nx-chat-request-form { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.nx-chat-request-input { flex: 1; min-width: 180px; font: inherit; padding: 5px 8px; border-radius: var(--nx-chat-radius); border: 1px solid var(--aether-color-border-control, #46596f); background: var(--nx-chat-inset); color: var(--nx-chat-text); }
+.nx-chat-request-approve, .nx-chat-request-scope, .nx-chat-request-deny {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -394,10 +396,14 @@
   font-size: 12px;
   border: 1px solid var(--aether-color-border-control, #46596f);
   color: var(--nx-chat-text);
+  background: transparent;
 }
 .nx-chat-request-approve { background: var(--nx-chat-selected); border-color: transparent; color: var(--aether-color-text-on-selected, #fff); }
 .nx-chat-request-approve:hover:not(:disabled) { background: var(--nx-chat-accent); }
+.nx-chat-request-scope:hover:not(:disabled) { border-color: var(--nx-chat-accent); color: var(--nx-chat-accent); }
 .nx-chat-request-deny:hover { color: var(--nx-chat-error); border-color: var(--nx-chat-error); }
+.nx-chat-request-deny-toggle { font-size: 12px; color: var(--nx-chat-muted); background: transparent; border: none; padding: 4px 6px; text-decoration: underline; cursor: pointer; }
+.nx-chat-request-deny-toggle:hover { color: var(--nx-chat-text); }
 
 /* ---------- markdown ---------- */
 

@@ -276,7 +276,7 @@ test('request.open becomes a request event and respond answers it with the promp
       20, 4,
     );
     await waitFor(() => seen.of('request.open').length === 1, 'request.open');
-    assert.deepEqual(seen.of('request.open'), [{ type: 'request.open', requestId: 'ap_1', kind: 'approval', prompt: 'Run rm -rf?' }]);
+    assert.deepEqual(seen.of('request.open'), [{ type: 'request.open', requestId: 'ap_1', kind: 'approval', prompt: 'Run rm -rf?', toolName: 'shell', choices: ['approve', 'deny'] }]);
     await gateway.respond('ap_1', 'deny');
     const respond = server.frames.find((f) => f.method === 'request.respond');
     assert.deepEqual(respond?.params, { prompt_id: 'ap_1', session_id: SESSION, execution_generation: 4, payload: { decision: 'deny' } });
@@ -383,4 +383,53 @@ test('a gateway that is down rejects connect without waiting for the retries', a
   } finally {
     gateway.close();
   }
+});
+
+
+test('respond forwards allow_session, allow_always, and deny reason note', async () => {
+  await withGateway(undefined, undefined, async ({ gateway, server }) => {
+    const seen = collector();
+    gateway.onEvent(seen.handler);
+    await gateway.openSession(SESSION);
+    const client = server.clients()[0];
+    client.pushEvent(
+      'request.open',
+      SESSION,
+      {
+        prompt: {
+          kind: 'approval',
+          prompt_id: 'ap_scope',
+          session_id: SESSION,
+          execution_generation: 5,
+          created_at: 1,
+          approval: {
+            tool_name: 'run_shell',
+            summary: 'Run tests',
+            command: 'pytest -q',
+            choices: ['approve', 'allow_session', 'allow_always', 'deny'],
+          },
+          clarify: null,
+        },
+      },
+      21,
+      5,
+    );
+    await waitFor(() => seen.of('request.open').length === 1, 'scoped request.open');
+    assert.deepEqual(seen.of('request.open')[0], {
+      type: 'request.open',
+      requestId: 'ap_scope',
+      kind: 'approval',
+      prompt: 'Run tests',
+      toolName: 'run_shell',
+      command: 'pytest -q',
+      choices: ['approve', 'allow_session', 'allow_always', 'deny'],
+    });
+    await gateway.respond('ap_scope', 'allow_session');
+    await gateway.respond('ap_scope', 'allow_always');
+    await gateway.respond('ap_scope', 'deny', 'Not on production');
+    const frames = server.frames.filter((f) => f.method === 'request.respond');
+    assert.deepEqual(frames[0]?.params, { prompt_id: 'ap_scope', session_id: SESSION, execution_generation: 5, payload: { decision: 'allow_session' } });
+    assert.deepEqual(frames[1]?.params, { prompt_id: 'ap_scope', session_id: SESSION, execution_generation: 5, payload: { decision: 'allow_always' } });
+    assert.deepEqual(frames[2]?.params, { prompt_id: 'ap_scope', session_id: SESSION, execution_generation: 5, payload: { decision: 'deny', note: 'Not on production' } });
+  });
 });
