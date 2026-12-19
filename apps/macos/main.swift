@@ -4,6 +4,9 @@ import WebKit
 
 final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate {
     private let gateway: URL
+    private let services: LocalServices?
+    private var startup: Task<Void, Never>?
+    private var retryUntil = Date.distantPast
     private let log = Logger(subsystem: "com.jenkinsrobotics.jaeger.app", category: "window")
     private lazy var companion = CompanionMenu(gateway: gateway) { [weak self] sessionID in
         self?.openChat(sessionID)
@@ -14,9 +17,14 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
 
     init(gateway: URL) {
         self.gateway = gateway
+        self.services = LocalServices(gateway: gateway)
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if let services {
+            retryUntil = Date().addingTimeInterval(30)
+            startup = Task.detached { services.start() }
+        }
         let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         let image = NSImage(systemSymbolName: "j.circle.fill", accessibilityDescription: "JaegerAI")
         image?.isTemplate = true
@@ -123,6 +131,20 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
         }
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let services else { return .terminateNow }
+        retryUntil = .distantPast
+        Task { @MainActor in
+            await startup?.value
+            let failures = await Task.detached { services.stop() }.value
+            if !failures.isEmpty {
+                log.error("Jaeger services still loaded after Quit: \(failures.joined(separator: ", "))")
+            }
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
     }
@@ -162,7 +184,17 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
         return nil
     }
 
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
+                 withError error: Error) {
+        guard (error as? URLError)?.code == .cannotConnectToHost, Date() < retryUntil else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            guard let self, Date() < self.retryUntil, !webView.isLoading else { return }
+            webView.load(URLRequest(url: self.gateway))
+        }
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        retryUntil = .distantPast
         updateSceneBudget()
         log.notice("Gateway page loaded at \(self.gateway.absoluteString, privacy: .public)")
     }
