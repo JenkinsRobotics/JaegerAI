@@ -53,35 +53,58 @@ def _direct_chat(rt: Any, role: str) -> str | None:
     return sid if meta.get("kind") == "bot_dm" and meta.get("bot_id") == role else None
 
 
+def _worker_row(rt: Any, agent: dict[str, Any], chats: dict[str, str | None]) -> dict[str, Any]:
+    aid = agent["agent_id"]
+    role = agent["role"]
+    row = {k: agent[k] for k in _FIELDS if k in agent}
+    row.setdefault("control_revision", 0)
+    if agent.get("delivery_failures"):
+        row["delivery_incomplete"] = True
+    row["progress"] = _recent(rt, aid)
+    profile = rt.subagents.effective_profile(aid)
+    if profile:
+        row.update(
+            project=profile.workspace.name, read_only=profile.read_only_default
+        )
+    meta = rt._subagent_meta.get(aid) or {}
+    selected = str(meta.get("model_id") or "")
+    if re.fullmatch(r"[a-zA-Z0-9._:/-]{1,128}", selected) and "://" not in selected:
+        row["selected_model"] = selected
+    origin = meta.get("origin_session")
+    if origin and rt.store.get_session(origin):
+        row["origin_session"] = origin
+    if meta.get("resumed_from"):
+        row["resumed_from"] = str(meta["resumed_from"])
+    if role not in chats:
+        chats[role] = _direct_chat(rt, role)
+    if chats[role]:
+        row["direct_session"] = chats[role]
+    return row
+
+
 def worker_activity(rt: Any) -> dict[str, Any]:
     rows = []
     chats: dict[str, str | None] = {}
     for agent in rt.subagents.list_agents(include_completed=True, limit=24):
-        aid = agent["agent_id"]
-        role = agent["role"]
-        row = {k: agent[k] for k in _FIELDS if k in agent}
-        row.setdefault("control_revision", 0)
-        if agent.get("delivery_failures"):
-            row["delivery_incomplete"] = True
-        row["progress"] = _recent(rt, aid)
-        profile = rt.subagents.effective_profile(aid)
-        if profile:
-            row.update(
-                project=profile.workspace.name, read_only=profile.read_only_default
-            )
-        meta = rt._subagent_meta.get(aid) or {}
-        selected = str(meta.get("model_id") or "")
-        if re.fullmatch(r"[a-zA-Z0-9._:/-]{1,128}", selected) and "://" not in selected:
-            row["selected_model"] = selected
-        origin = meta.get("origin_session")
-        if origin and rt.store.get_session(origin):
-            row["origin_session"] = origin
-        if role not in chats:
-            chats[role] = _direct_chat(rt, role)
-        if chats[role]:
-            row["direct_session"] = chats[role]
-        rows.append(row)
+        rows.append(_worker_row(rt, agent, chats))
     return {"ok": True, "subagents": rows}
+
+
+def worker_detail(rt: Any, agent_id: str) -> dict[str, Any]:
+    aid = str(agent_id or "").strip()
+    if not aid:
+        return {"ok": False, "error": "agent_id is required.", "not_found": True}
+    agent = rt.subagents.get_agent(aid)
+    if agent is None:
+        return {"ok": False, "error": "Subagent not found.", "not_found": True}
+    row = _worker_row(rt, agent, {})
+    meta = rt._subagent_meta.get(aid) or {}
+    if meta.get("goal_id"):
+        row["goal_id"] = str(meta["goal_id"])
+    row["result_ready"] = bool(rt.subagents.result_ready(aid))
+    row["can_stop"] = agent.get("status") == "running"
+    row["can_resume"] = agent.get("status") != "running"
+    return {"ok": True, "subagent": row}
 
 
 def control_worker(rt: Any, payload: dict[str, Any]) -> dict[str, Any]:

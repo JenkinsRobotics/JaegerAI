@@ -355,6 +355,92 @@ def message_subagent(
     return {**result, "agent_id": aid, "kind": clean_kind, "delivered_live": True, "cancelled": abort}
 
 
+def stop_subagent(
+    rt: Any,
+    *,
+    agent_id: str,
+    reason: str = "",
+) -> dict[str, Any]:
+    """Request an immediate stop for a running subagent."""
+    aid = str(agent_id or "").strip()
+    if not aid:
+        raise ValueError("agent_id is required")
+    if not isinstance(reason, str) or len(reason) > 4000:
+        raise ValueError("Invalid stop reason")
+    visible = workers_in_chat(rt, _TRUSTED_SUPERVISED_SESSION.get())
+    worker = rt.subagents.get_agent(aid) if visible is None or aid in visible else None
+    if worker is None:
+        return {"ok": False, "error": "Subagent not found.", "not_found": True}
+    if worker.get("status") != "running":
+        return {
+            "ok": False,
+            "error": "Subagent is not running.",
+            "status": worker.get("status"),
+            "conflict": True,
+        }
+    res = message_subagent(rt, agent_id=aid, message=reason.strip(), kind="abort")
+    if not res.get("ok"):
+        return {**res, "conflict": True}
+    return {**res, "stopped": True}
+
+
+def resume_subagent(
+    rt: Any,
+    *,
+    agent_id: str,
+    prompt: str,
+    max_steps: int = 20,
+) -> dict[str, Any]:
+    """Resume a finished or stopped subagent with a follow-up instruction."""
+    if rt.governor.snapshot().get("estop_active"):
+        raise RuntimeError("Subagent resume blocked while E-Stop is active.")
+    aid = str(agent_id or "").strip()
+    if not aid:
+        raise ValueError("agent_id is required")
+    if not isinstance(prompt, str):
+        raise ValueError("prompt must be a string")
+    clean_prompt = prompt.strip()
+    if not clean_prompt or len(clean_prompt) > 8000:
+        raise ValueError("prompt must be 1-8000 characters")
+    visible = workers_in_chat(rt, _TRUSTED_SUPERVISED_SESSION.get())
+    worker = rt.subagents.get_agent(aid) if visible is None or aid in visible else None
+    if worker is None:
+        return {"ok": False, "error": "Subagent not found.", "not_found": True}
+    if worker.get("status") == "running":
+        return {
+            "ok": False,
+            "error": "Subagent is still running; steer or stop it first.",
+            "status": "running",
+            "conflict": True,
+        }
+    meta = rt._subagent_meta.get(aid) or {}
+    role = str(meta.get("role") or worker.get("role") or "worker")
+    goal_id = str(meta.get("goal_id") or "")
+    read_only = bool(meta.get("read_only", False))
+    prior_title = str(worker.get("title") or "").strip()
+    prior_status = str(worker.get("status") or "completed")
+    resume_title = f"Resume: {prior_title}"[:140] if prior_title else clean_prompt.splitlines()[0][:140]
+    header = f"Resuming prior subagent {aid} (@{role}, prior status: {prior_status}"
+    if prior_title:
+        header += f", prior task: {prior_title}"
+    header += ")."
+    resume_task = f"{header}\n\nFollow-up instruction:\n{clean_prompt}"
+    res = delegate_task(
+        rt,
+        task=resume_task,
+        role=role,
+        read_only=read_only,
+        wait=False,
+        max_steps=max(4, min(int(max_steps), 40)),
+        goal_id=goal_id,
+        title=resume_title,
+    )
+    new_aid = str(res.get("agent_id") or "")
+    if new_aid and new_aid in rt._subagent_meta:
+        rt._subagent_meta[new_aid]["resumed_from"] = aid
+    return {"ok": True, "resumed": True, "resumed_from": aid, **res}
+
+
 def dispatch_autonomous_work(
     rt: Any,
     *,

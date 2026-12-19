@@ -428,6 +428,77 @@ def register_autonomy_board_routes(
         return web.json_response(res, status=200 if res.get("ok") else 400)
 
     @owner_required
+    async def autonomy_subagent_get(request: web.Request) -> web.Response:
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "subagents unavailable"}, status=501)
+        data = await asyncio.to_thread(
+            autonomy_subagents_handler, "get", {"agent_id": request.match_info["agent_id"]}
+        )
+        if not data.get("ok"):
+            status = 404 if data.get("not_found") else 400
+            return web.json_response(
+                {"ok": False, "error": data.get("error", "Subagent not found.")},
+                status=status,
+                headers={"Cache-Control": "no-store"},
+            )
+        return web.json_response(data, headers={"Cache-Control": "no-store"})
+
+    async def autonomy_subagent_stop_post(request: web.Request) -> web.Response:
+        if not has_owner_access(request):
+            return web.json_response({"ok": False, "error": "Stopping subagents requires owner access."}, status=403)
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "subagents unavailable"}, status=501)
+        raw = await request.read()
+        if raw.strip():
+            body = await strict_json_object(request)
+            if isinstance(body, web.Response):
+                return body
+        else:
+            body = {}
+        try:
+            res = await asyncio.to_thread(
+                autonomy_subagents_handler, "stop", {**body, "agent_id": request.match_info["agent_id"]}
+            )
+        except (ValueError, KeyError, RuntimeError, PermissionError) as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        if not res.get("ok"):
+            if res.get("not_found"):
+                return web.json_response({"ok": False, "error": res.get("error", "Subagent not found.")}, status=404)
+            return web.json_response(
+                {k: v for k, v in res.items() if k not in ("not_found", "conflict")},
+                status=409,
+            )
+        return web.json_response(res)
+
+    async def autonomy_subagent_resume_post(request: web.Request) -> web.Response:
+        if not has_owner_access(request):
+            return web.json_response({"ok": False, "error": "Resuming subagents requires owner access."}, status=403)
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "subagents unavailable"}, status=501)
+        if governor_estop_active(governor):
+            return web.json_response(
+                {"ok": False, "error": "estop_active", "detail": "Subagent resume is paused while Emergency Stop is active."},
+                status=409,
+            )
+        body = await strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        try:
+            res = await asyncio.to_thread(
+                autonomy_subagents_handler, "resume", {**body, "agent_id": request.match_info["agent_id"]}
+            )
+        except (ValueError, KeyError, RuntimeError, PermissionError) as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        if not res.get("ok"):
+            if res.get("not_found"):
+                return web.json_response({"ok": False, "error": res.get("error", "Subagent not found.")}, status=404)
+            return web.json_response(
+                {k: v for k, v in res.items() if k not in ("not_found", "conflict")},
+                status=409 if res.get("conflict") else 400,
+            )
+        return web.json_response(res)
+
+    @owner_required
     async def autonomy_board_get(request: web.Request) -> web.Response:
         if autonomy_subagents_handler is None:
             return web.json_response({"ok": False, "error": "task board unavailable"}, status=501)
@@ -541,7 +612,10 @@ def register_autonomy_board_routes(
     app.router.add_post("/v1/autonomy/grants", autonomy_grants_post)
     app.router.add_get("/v1/autonomy/subagents", autonomy_subagents_get)
     app.router.add_post("/v1/autonomy/dispatch", autonomy_dispatch_post)
+    app.router.add_get("/v1/autonomy/subagents/{agent_id}", autonomy_subagent_get)
     app.router.add_post("/v1/autonomy/subagents/{agent_id}/message", autonomy_subagent_message_post)
+    app.router.add_post("/v1/autonomy/subagents/{agent_id}/stop", autonomy_subagent_stop_post)
+    app.router.add_post("/v1/autonomy/subagents/{agent_id}/resume", autonomy_subagent_resume_post)
     app.router.add_get("/v1/autonomy/board", autonomy_board_get)
     app.router.add_get("/v1/autonomy/board/plans", autonomy_plans)
     app.router.add_post("/v1/autonomy/board/plans/{plan_id}", autonomy_plans)

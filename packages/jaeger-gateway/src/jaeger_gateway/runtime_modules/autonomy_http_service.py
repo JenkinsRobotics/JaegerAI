@@ -10,7 +10,7 @@ from jaeger_orchestration import BoardError
 from ..store import AGENT_SESSION_ID
 from .assignment_coordinator import run_assignment_worker
 from .board_worker_coordinator import task_board_update
-from .subagent_delegator import dispatch_autonomous_work, message_subagent
+from .subagent_delegator import dispatch_autonomous_work, message_subagent, resume_subagent, stop_subagent
 from .turn_model_router import efficiency_report
 
 
@@ -136,10 +136,14 @@ def autonomy_grants_http(rt: Any, action: str, body: Mapping[str, Any] | None = 
 
 def autonomy_subagents_http(rt: Any, action: str, body: Mapping[str, Any] | None = None) -> dict[str, Any]:
     payload = dict(body or {})
-    if action in ("workbench", "control"):
-        from .worker_activity import control_worker, worker_activity
+    if action in ("workbench", "control", "get"):
+        from .worker_activity import control_worker, worker_activity, worker_detail
 
-        return control_worker(rt, payload) if action == "control" else worker_activity(rt)
+        if action == "control":
+            return control_worker(rt, payload)
+        if action == "get":
+            return worker_detail(rt, str(payload.get("agent_id") or ""))
+        return worker_activity(rt)
     if action == "list":
         agents = rt.subagents.list_agents(include_completed=True, limit=24)
         running_count = sum(1 for a in agents if a.get("status") == "running")
@@ -181,6 +185,34 @@ def autonomy_subagents_http(rt: Any, action: str, body: Mapping[str, Any] | None
             agent_id=str(payload.get("agent_id") or ""),
             message=str(payload.get("message") or ""),
             kind=str(payload.get("kind") or "steer"),
+        )
+    if action == "stop":
+        if {"started_at", "control_revision"}.intersection(payload):
+            from .worker_activity import control_worker
+
+            ctrl_payload = {
+                "agent_id": str(payload.get("agent_id") or ""),
+                "started_at": payload.get("started_at"),
+                "control_revision": payload.get("control_revision"),
+                "kind": "abort",
+                "message": "",
+            }
+            res = control_worker(rt, ctrl_payload)
+            return {**res, "stopped": bool(res.get("ok"))}
+        return stop_subagent(
+            rt,
+            agent_id=str(payload.get("agent_id") or ""),
+            reason=str(payload.get("reason") or payload.get("message") or ""),
+        )
+    if action == "resume":
+        raw_steps = payload.get("max_steps", 20)
+        if isinstance(raw_steps, bool) or not isinstance(raw_steps, int):
+            raise ValueError("max_steps must be an integer")
+        return resume_subagent(
+            rt,
+            agent_id=str(payload.get("agent_id") or ""),
+            prompt=str(payload.get("prompt") or payload.get("message") or payload.get("task") or ""),
+            max_steps=raw_steps,
         )
     if action == "board_list":
         now_t = time.time()
