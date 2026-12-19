@@ -832,6 +832,7 @@ def register_autonomy_board_routes(
         autonomy_subagents_handler=autonomy_subagents_handler,
         governor=governor,
         has_owner_access=has_owner_access,
+        owner_local_only=owner_local_only,
         governor_estop_active=governor_estop_active,
         strict_json_object=strict_json_object,
         optional_json_body=optional_json_body,

@@ -15,6 +15,7 @@ def register_autonomy_objective_routes(
     autonomy_subagents_handler: Callable[..., Any] | None,
     governor: Any,
     has_owner_access: Callable[[web.Request], bool],
+    owner_local_only: Callable[[web.Request], bool],
     governor_estop_active: Callable[[Any], bool],
     strict_json_object: Callable[[web.Request], Any],
     optional_json_body: Callable[[web.Request], Any],
