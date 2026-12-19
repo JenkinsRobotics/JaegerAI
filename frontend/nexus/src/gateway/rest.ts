@@ -14,7 +14,7 @@
 //  - `GET  /health`                    -> `{ok, status, version, model, ...runtime_info}` (`routes_system_admin.py:58-81`)
 
 import { supportsPreferences, validPreferences, validBackup, validUsageAnalyticsInput, validUsageInsights, validPluginActionInput, validPluginSettingsResult } from './settings.ts';
-import type { OpenAIResponseRecord, OpenAIResponseCreateInput, GatewayRunRecord, GatewayRunSubmitInput, GatewayRunCancelResult, WebPushVapidKey, WebPushSubscription, WebPushSubscriptionCreateInput, WebPushSubscriptionPatchInput, WebPushDelivery, WebPushSendInput, WebPushSendResult, InboundWakeRecord, InboundWakeCreateInput, InboundWakeCreateResult, WebPushStatusSnapshot, CatalogPluginEntry, InstalledPlugin, InstalledPluginsResult, PluginHookTestResult, PluginSettingField, PluginSettingFieldType, MonitoringInsights, ApprovalHistoryResult, AutoReviewConfig, AutoReviewDecisionRecord, AutoReviewTestInput, AutoReviewTestResult, ExecutionModeOption, ExecutionModeState, ExecutionModeUpdateInput, ResolvedApprovalRecord, UnattendedApprovalPolicy, ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardAttachment, TaskBoardAttachmentCreateInput, TaskBoardComment, TaskBoardCommentCreateInput, TaskBoardCommentKind, TaskBoardEvent, TaskBoardMoveAction, TaskBoardNotification, TaskBoardNotificationsResult, TaskBoardReview, TaskBoardReviewChecklistItem, TaskBoardReviewDecisionInput, TaskBoardReviewDecisionResult, TaskBoardReviewRequestInput, TaskBoardReviewRequestResult, TaskBoardReviewsResult, TaskBoardReviewStatus, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineControlsPatch, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventSource, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
+import type { PeerLinkRecord, PeerLinkSummary, PeerLinkListResult, PeerLinkCreateInput, PeerLinkCreateResult, PeerLinkPatchInput, PeerLinkPingResult, PeerExchangeRecord, PeerMessageInput, PeerMessageResult, OpenAIResponseRecord, OpenAIResponseCreateInput, GatewayRunRecord, GatewayRunSubmitInput, GatewayRunCancelResult, WebPushVapidKey, WebPushSubscription, WebPushSubscriptionCreateInput, WebPushSubscriptionPatchInput, WebPushDelivery, WebPushSendInput, WebPushSendResult, InboundWakeRecord, InboundWakeCreateInput, InboundWakeCreateResult, WebPushStatusSnapshot, CatalogPluginEntry, InstalledPlugin, InstalledPluginsResult, PluginHookTestResult, PluginSettingField, PluginSettingFieldType, MonitoringInsights, ApprovalHistoryResult, AutoReviewConfig, AutoReviewDecisionRecord, AutoReviewTestInput, AutoReviewTestResult, ExecutionModeOption, ExecutionModeState, ExecutionModeUpdateInput, ResolvedApprovalRecord, UnattendedApprovalPolicy, ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardAttachment, TaskBoardAttachmentCreateInput, TaskBoardComment, TaskBoardCommentCreateInput, TaskBoardCommentKind, TaskBoardEvent, TaskBoardMoveAction, TaskBoardNotification, TaskBoardNotificationsResult, TaskBoardReview, TaskBoardReviewChecklistItem, TaskBoardReviewDecisionInput, TaskBoardReviewDecisionResult, TaskBoardReviewRequestInput, TaskBoardReviewRequestResult, TaskBoardReviewsResult, TaskBoardReviewStatus, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineControlsPatch, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventSource, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
 
 export interface RestClientOptions {
   /** Origin of the gateway, e.g. `http://127.0.0.1:33418`. */
@@ -2246,6 +2246,134 @@ export class RestClient {
   async getSystemEfficiency(): Promise<Record<string, unknown>> {
     return this.call<Json>('GET', '/v1/system/efficiency');
   }
+
+  /** H23: list configured LAN peer links and summary (GET /v1/peers). */
+  async listPeers(): Promise<PeerLinkListResult> {
+    const data = await this.call<Json>('GET', '/v1/peers');
+    const raw = Array.isArray(data.peers) ? data.peers : [];
+    const peers = raw.map(toPeerLinkRecord).filter((r): r is PeerLinkRecord => r !== null);
+    return { peers, summary: toPeerLinkSummary(data.summary, peers) };
+  }
+
+  /** H23: fetch one LAN peer link (GET /v1/peers/{peer_id}). */
+  async getPeer(peerId: string): Promise<PeerLinkRecord> {
+    const id = peerId.trim();
+    if (!id) throw new GatewayHttpError('Peer ID is required.', 400);
+    const data = await this.call<Json>('GET', '/v1/peers/' + encodeURIComponent(id));
+    const peer = toPeerLinkRecord(data.peer);
+    if (!peer) throw new GatewayHttpError('Invalid peer link payload.', 502);
+    return peer;
+  }
+
+  /** H23: create a LAN peer link (POST /v1/peers). */
+  async createPeer(input: PeerLinkCreateInput): Promise<PeerLinkCreateResult> {
+    const name = input.name.trim();
+    const baseUrl = input.base_url.trim();
+    if (!name) throw new GatewayHttpError('Peer name is required.', 400);
+    if (!baseUrl) throw new GatewayHttpError('Peer base_url is required.', 400);
+    const body: Json = { name, base_url: baseUrl };
+    if (input.remote_bot_id !== undefined && input.remote_bot_id.trim()) body.remote_bot_id = input.remote_bot_id.trim();
+    if (input.local_bot_id !== undefined && input.local_bot_id.trim()) body.local_bot_id = input.local_bot_id.trim();
+    if (input.scope !== undefined && input.scope.trim()) body.scope = input.scope.trim();
+    if (input.outbound_token !== undefined) body.outbound_token = input.outbound_token;
+    if (input.enabled !== undefined) body.enabled = input.enabled;
+    if (input.notes !== undefined) body.notes = input.notes;
+    if (input.peer_id !== undefined && input.peer_id.trim()) body.peer_id = input.peer_id.trim();
+    const data = await this.call<Json>('POST', '/v1/peers', body);
+    const peer = toPeerLinkRecord(data.peer);
+    if (!peer) throw new GatewayHttpError('Invalid peer link payload.', 502);
+    return { peer, inbound_token_once: text(data.inbound_token_once) };
+  }
+
+  /** H23: update a LAN peer link (PATCH /v1/peers/{peer_id}). */
+  async updatePeer(peerId: string, patch: PeerLinkPatchInput): Promise<PeerLinkRecord> {
+    const id = peerId.trim();
+    if (!id) throw new GatewayHttpError('Peer ID is required.', 400);
+    const body: Json = {};
+    if (patch.name !== undefined) body.name = patch.name;
+    if (patch.base_url !== undefined) body.base_url = patch.base_url;
+    if (patch.remote_bot_id !== undefined) body.remote_bot_id = patch.remote_bot_id;
+    if (patch.local_bot_id !== undefined) body.local_bot_id = patch.local_bot_id;
+    if (patch.scope !== undefined) body.scope = patch.scope;
+    if (patch.outbound_token !== undefined) body.outbound_token = patch.outbound_token;
+    if (patch.enabled !== undefined) body.enabled = patch.enabled;
+    if (patch.notes !== undefined) body.notes = patch.notes;
+    const data = await this.call<Json>('PATCH', '/v1/peers/' + encodeURIComponent(id), body);
+    const peer = toPeerLinkRecord(data.peer);
+    if (!peer) throw new GatewayHttpError('Invalid peer link payload.', 502);
+    return peer;
+  }
+
+  /** H23: delete a LAN peer link (DELETE /v1/peers/{peer_id}). */
+  async deletePeer(peerId: string): Promise<{ peer_id: string; deleted: boolean }> {
+    const id = peerId.trim();
+    if (!id) throw new GatewayHttpError('Peer ID is required.', 400);
+    const data = await this.call<Json>('DELETE', '/v1/peers/' + encodeURIComponent(id));
+    return { peer_id: text(data.peer_id) || id, deleted: data.deleted === true };
+  }
+
+  /** H23: rotate a peer's inbound bearer token (POST /v1/peers/{peer_id}/rotate-token). */
+  async rotatePeerToken(peerId: string): Promise<PeerLinkCreateResult> {
+    const id = peerId.trim();
+    if (!id) throw new GatewayHttpError('Peer ID is required.', 400);
+    const data = await this.call<Json>('POST', '/v1/peers/' + encodeURIComponent(id) + '/rotate-token');
+    const peer = toPeerLinkRecord(data.peer);
+    if (!peer) throw new GatewayHttpError('Invalid peer link payload.', 502);
+    return { peer, inbound_token_once: text(data.inbound_token_once) };
+  }
+
+  /** H23: health-ping a LAN peer gateway (POST /v1/peers/{peer_id}/ping). */
+  async pingPeer(peerId: string): Promise<PeerLinkPingResult> {
+    const id = peerId.trim();
+    if (!id) throw new GatewayHttpError('Peer ID is required.', 400);
+    const data = await this.call<Json>('POST', '/v1/peers/' + encodeURIComponent(id) + '/ping');
+    const peer = toPeerLinkRecord(data.peer);
+    if (!peer) throw new GatewayHttpError('Invalid peer ping payload.', 502);
+    return {
+      ok: data.ok === true,
+      reachable: data.reachable === true,
+      http_status: numOrNull(data.http_status),
+      latency_ms: numOrNull(data.latency_ms),
+      error: typeof data.error === 'string' && data.error ? data.error : null,
+      peer,
+    };
+  }
+
+  /** H23: send an authenticated bot-to-bot message to a LAN peer (POST /v1/peers/{peer_id}/message). */
+  async sendPeerMessage(peerId: string, input: PeerMessageInput): Promise<PeerMessageResult> {
+    const id = peerId.trim();
+    if (!id) throw new GatewayHttpError('Peer ID is required.', 400);
+    const content = input.content.trim();
+    if (!content) throw new GatewayHttpError('Message content is required.', 400);
+    const body: Json = { content };
+    if (input.from_bot !== undefined && input.from_bot.trim()) body.from_bot = input.from_bot.trim();
+    if (input.to_bot !== undefined && input.to_bot.trim()) body.to_bot = input.to_bot.trim();
+    if (input.dispatch !== undefined) body.dispatch = input.dispatch;
+    if (input.metadata !== undefined) body.metadata = input.metadata;
+    const data = await this.call<Json>('POST', '/v1/peers/' + encodeURIComponent(id) + '/message', body);
+    const exchange = toPeerExchangeRecord(data.exchange);
+    if (!exchange) throw new GatewayHttpError('Invalid peer exchange payload.', 502);
+    return {
+      ok: data.ok === true,
+      exchange,
+      peer: toPeerLinkRecord(data.peer),
+    };
+  }
+
+  /** H23: list recent peer message exchanges (GET /v1/peers/exchanges or /v1/peers/{peer_id}/exchanges). */
+  async listPeerExchanges(opts?: { peer_id?: string; direction?: 'inbound' | 'outbound'; limit?: number }): Promise<PeerExchangeRecord[]> {
+    const params = new URLSearchParams();
+    if (opts?.direction) params.set('direction', opts.direction);
+    if (opts?.limit !== undefined && Number.isFinite(opts.limit)) params.set('limit', String(Math.max(1, Math.min(200, Math.floor(opts.limit)))));
+    const peerId = opts?.peer_id?.trim();
+    const qs = params.toString();
+    const path = peerId
+      ? '/v1/peers/' + encodeURIComponent(peerId) + '/exchanges' + (qs ? '?' + qs : '')
+      : '/v1/peers/exchanges' + (qs ? '?' + qs : '');
+    const data = await this.call<Json>('GET', path);
+    const raw = Array.isArray(data.exchanges) ? data.exchanges : [];
+    return raw.map(toPeerExchangeRecord).filter((r): r is PeerExchangeRecord => r !== null);
+  }
 }
 
 export function toEstopStatus(value: unknown): EstopStatus {
@@ -3122,5 +3250,60 @@ export function toWebPushStatusSnapshot(raw: unknown): WebPushStatusSnapshot {
     supported_categories: toStringList(rec.supported_categories),
     recent_deliveries: deliveriesRaw.map(toWebPushDelivery).filter((r): r is WebPushDelivery => r !== null),
     recent_wakes: wakesRaw.map(toInboundWakeRecord).filter((r): r is InboundWakeRecord => r !== null),
+  };
+}
+
+export function toPeerLinkRecord(raw: unknown): PeerLinkRecord | null {
+  if (!isRecord(raw)) return null;
+  const peerId = text(raw.peer_id).trim();
+  if (!peerId) return null;
+  return {
+    peer_id: peerId,
+    name: text(raw.name) || peerId,
+    base_url: text(raw.base_url),
+    remote_bot_id: text(raw.remote_bot_id) || 'jaeger',
+    local_bot_id: text(raw.local_bot_id) || 'jaeger',
+    scope: text(raw.scope) || 'message',
+    has_outbound_token: raw.has_outbound_token === true,
+    has_inbound_token: raw.has_inbound_token === true,
+    enabled: raw.enabled !== false,
+    status: text(raw.status) || 'unknown',
+    last_seen_at: numOrNull(raw.last_seen_at),
+    last_error: typeof raw.last_error === 'string' && raw.last_error ? raw.last_error : null,
+    last_latency_ms: numOrNull(raw.last_latency_ms),
+    notes: text(raw.notes),
+    created_at: num(raw.created_at) ?? 0,
+    updated_at: num(raw.updated_at) ?? 0,
+  };
+}
+
+export function toPeerLinkSummary(raw: unknown, peers: PeerLinkRecord[]): PeerLinkSummary {
+  const rec = isRecord(raw) ? raw : {};
+  return {
+    total: num(rec.total) ?? peers.length,
+    enabled: num(rec.enabled) ?? peers.filter((p) => p.enabled).length,
+    online: num(rec.online) ?? peers.filter((p) => p.status === 'online').length,
+  };
+}
+
+export function toPeerExchangeRecord(raw: unknown): PeerExchangeRecord | null {
+  if (!isRecord(raw)) return null;
+  const exchangeId = text(raw.exchange_id).trim();
+  const peerId = text(raw.peer_id).trim();
+  if (!exchangeId || !peerId) return null;
+  return {
+    exchange_id: exchangeId,
+    peer_id: peerId,
+    direction: text(raw.direction) || 'outbound',
+    from_bot: text(raw.from_bot) || 'jaeger',
+    to_bot: text(raw.to_bot) || 'jaeger',
+    content: text(raw.content),
+    reply_content: typeof raw.reply_content === 'string' ? raw.reply_content : null,
+    session_id: typeof raw.session_id === 'string' && raw.session_id ? raw.session_id : null,
+    run_id: typeof raw.run_id === 'string' && raw.run_id ? raw.run_id : null,
+    status: text(raw.status) || 'unknown',
+    error: typeof raw.error === 'string' && raw.error ? raw.error : null,
+    metadata: isRecord(raw.metadata) ? raw.metadata : {},
+    created_at: num(raw.created_at) ?? 0,
   };
 }

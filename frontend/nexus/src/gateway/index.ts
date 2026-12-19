@@ -416,6 +416,15 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     listInboundWakes: (opts) => rest.listInboundWakes(opts),
     getInboundWake: (wakeId) => rest.getInboundWake(wakeId),
     deleteInboundWake: (wakeId) => rest.deleteInboundWake(wakeId),
+    listPeers: () => rest.listPeers(),
+    getPeer: (peerId) => rest.getPeer(peerId),
+    createPeer: (input) => rest.createPeer(input),
+    updatePeer: (peerId, patch) => rest.updatePeer(peerId, patch),
+    deletePeer: (peerId) => rest.deletePeer(peerId),
+    rotatePeerToken: (peerId) => rest.rotatePeerToken(peerId),
+    pingPeer: (peerId) => rest.pingPeer(peerId),
+    sendPeerMessage: (peerId, input) => rest.sendPeerMessage(peerId, input),
+    listPeerExchanges: (opts) => rest.listPeerExchanges(opts),
 
     onEvent(handler: (event: GatewayEvent) => void): () => void {
       handlers.add(handler);
