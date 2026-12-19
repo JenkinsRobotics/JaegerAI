@@ -3138,3 +3138,204 @@ test('H51 Matrix channel: routine delivery and DM pairing over REST', async () =
     await fake.close();
   }
 });
+
+test('G9 credential vault & masked secret requests REST client round-trip', async () => {
+  const fake = await startFakeHttp((req, res, rawBody) => {
+    const body = (rawBody && typeof rawBody === 'object' ? rawBody : {}) as Record<string, unknown>;
+    if (req.method === 'GET' && (req.url || '').startsWith('/v1/vault/entries?')) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        ok: true,
+        entries: [{
+          entry_id: 've_1', label: 'GitHub PAT', kind: 'token', site_domain: 'github.com',
+          username: 'shuwalker', field_names: ['token'], masked_fields: { token: '••••••••' },
+          has_secret: true, tags: ['dev'], notes: 'CI token', backend: 'keychain',
+          created_at: 1700000000, updated_at: 1700000100, last_used_at: null,
+        }],
+        summary: { backend: 'keychain', total_entries: 1, by_kind: { token: 1 }, pending_requests: 1 },
+      }));
+      return;
+    }
+    if (req.method === 'GET' && req.url === '/v1/vault/entries/ve_1') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        ok: true,
+        entry: {
+          entry_id: 've_1', label: 'GitHub PAT', kind: 'token', site_domain: 'github.com',
+          username: 'shuwalker', field_names: ['token'], masked_fields: { token: '••••••••' },
+          has_secret: true, tags: ['dev'], notes: 'CI token', backend: 'keychain',
+          created_at: 1700000000, updated_at: 1700000100, last_used_at: null,
+        },
+      }));
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/v1/vault/entries') {
+      const sec = (body.secrets && typeof body.secrets === 'object' ? body.secrets : {}) as Record<string, unknown>;
+      res.writeHead(201, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        ok: true,
+        entry: {
+          entry_id: 've_2', label: body.label, kind: body.kind || 'login', site_domain: body.site_domain || '',
+          username: body.username || '', field_names: Object.keys(sec), masked_fields: { password: '••••••••' },
+          has_secret: true, tags: body.tags || [], notes: body.notes || '', backend: 'keychain',
+          created_at: 1700000200, updated_at: 1700000200, last_used_at: null,
+        },
+      }));
+      return;
+    }
+    if (req.method === 'PATCH' && req.url === '/v1/vault/entries/ve_2') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        ok: true,
+        entry: {
+          entry_id: 've_2', label: body.label || 'Updated', kind: 'login', site_domain: 'example.com',
+          username: 'alice', field_names: ['password'], masked_fields: { password: '••••••••' },
+          has_secret: true, tags: ['prod'], notes: '', backend: 'keychain',
+          created_at: 1700000200, updated_at: 1700000300, last_used_at: null,
+        },
+      }));
+      return;
+    }
+    if (req.method === 'DELETE' && req.url === '/v1/vault/entries/ve_2') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, deleted: true, entry_id: 've_2' }));
+      return;
+    }
+    if (req.method === 'GET' && (req.url || '').startsWith('/v1/vault/requests')) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        ok: true,
+        requests: [{
+          request_id: 'vr_1', label: 'Staging API key', kind: 'api_key', site_domain: 'staging.example.com',
+          reason: 'Deploy check', requested_by: 'agent', session_id: 'sess_1', fields: ['api_key'],
+          status: 'pending', entry_id: null, created_at: 1700000000, updated_at: 1700000000,
+          expires_at: 1700000900, resolved_at: null, resolution_note: '',
+        }],
+        summary: { backend: 'keychain', total_entries: 1, by_kind: { token: 1 }, pending_requests: 1 },
+      }));
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/v1/vault/requests') {
+      res.writeHead(201, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        ok: true,
+        request: {
+          request_id: 'vr_2', label: body.label, kind: body.kind || 'login', site_domain: body.site_domain || '',
+          reason: body.reason || '', requested_by: body.requested_by || 'agent', session_id: '',
+          fields: body.fields || ['password'], status: 'pending', entry_id: null,
+          created_at: 1700000400, updated_at: 1700000400, expires_at: 1700001300, resolved_at: null, resolution_note: '',
+        },
+      }));
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/v1/vault/requests/vr_1/fulfill') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        ok: true,
+        request: {
+          request_id: 'vr_1', label: 'Staging API key', kind: 'api_key', site_domain: 'staging.example.com',
+          reason: 'Deploy check', requested_by: 'agent', session_id: 'sess_1', fields: ['api_key'],
+          status: 'fulfilled', entry_id: 've_3', created_at: 1700000000, updated_at: 1700000500,
+          expires_at: 1700000900, resolved_at: 1700000500, resolution_note: '',
+        },
+        entry: {
+          entry_id: 've_3', label: 'Staging API key', kind: 'api_key', site_domain: 'staging.example.com',
+          username: '', field_names: ['api_key'], masked_fields: { api_key: '••••••••' },
+          has_secret: true, tags: ['staging'], notes: '', backend: 'keychain',
+          created_at: 1700000500, updated_at: 1700000500, last_used_at: null,
+        },
+      }));
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/v1/vault/requests/vr_2/deny') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        ok: true,
+        request: {
+          request_id: 'vr_2', label: 'Temp login', kind: 'login', site_domain: 'example.com',
+          reason: '', requested_by: 'agent', session_id: '', fields: ['password'],
+          status: 'denied', entry_id: null, created_at: 1700000400, updated_at: 1700000600,
+          expires_at: 1700001300, resolved_at: 1700000600, resolution_note: body.note || '',
+        },
+      }));
+      return;
+    }
+    if (req.method === 'GET' && (req.url || '').startsWith('/v1/vault/audit')) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        ok: true,
+        events: [{
+          id: 1, event_type: 'entry.created', entry_id: 've_1', request_id: null,
+          actor: 'owner', detail: 'kind=token', created_at: 1700000000,
+        }],
+      }));
+      return;
+    }
+    res.writeHead(404, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ ok: false, error: 'not found' }));
+  });
+
+  try {
+    const rest = new RestClient({ baseUrl: fake.origin });
+    const gw = createGateway({ url: fake.origin });
+
+    const list = await gw.listVaultEntries!({ kind: 'token', q: 'GitHub' });
+    assert.equal(list.entries.length, 1);
+    assert.equal(list.entries[0].masked_fields.token, '••••••••');
+    assert.equal(list.summary.backend, 'keychain');
+
+    const one = await gw.getVaultEntry!('ve_1');
+    assert.equal(one.entry_id, 've_1');
+
+    const created = await gw.createVaultEntry!({
+      label: 'Example login',
+      kind: 'login',
+      site_domain: 'example.com',
+      username: 'alice',
+      secrets: { password: 'test-placeholder-value' },
+      tags: ['prod'],
+    });
+    assert.equal(created.entry_id, 've_2');
+    assert.equal(created.has_secret, true);
+
+    const updated = await gw.updateVaultEntry!('ve_2', { label: 'Example prod' });
+    assert.equal(updated.label, 'Example prod');
+
+    const del = await gw.deleteVaultEntry!('ve_2');
+    assert.equal(del.deleted, true);
+
+    const reqs = await gw.listVaultRequests!({ status: 'pending', limit: 20 });
+    assert.equal(reqs.requests.length, 1);
+    assert.equal(reqs.requests[0].status, 'pending');
+
+    const createdReq = await gw.createVaultRequest!({
+      label: 'Temp login',
+      kind: 'login',
+      site_domain: 'example.com',
+      fields: ['password'],
+    });
+    assert.equal(createdReq.request_id, 'vr_2');
+
+    const fulfilled = await gw.fulfillVaultRequest!('vr_1', {
+      secrets: { api_key: 'test-placeholder-key' },
+      tags: ['staging'],
+    });
+    assert.equal(fulfilled.request.status, 'fulfilled');
+    assert.equal(fulfilled.entry.entry_id, 've_3');
+
+    const denied = await gw.denyVaultRequest!('vr_2', 'Not needed');
+    assert.equal(denied.status, 'denied');
+    assert.equal(denied.resolution_note, 'Not needed');
+
+    const audit = await gw.listVaultAudit!({ limit: 10 });
+    assert.equal(audit.length, 1);
+    assert.equal(audit[0].event_type, 'entry.created');
+
+    await assert.rejects(() => rest.createVaultEntry({ label: '', secrets: { password: 'x' } }), /label is required/i);
+    await assert.rejects(() => rest.createVaultEntry({ label: 'No secret', secrets: {} }), /secret field is required/i);
+    await assert.rejects(() => rest.fulfillVaultRequest('vr_1', { secrets: {} }), /secret value is required/i);
+    assert.ok(fake.requests.some((s) => s.url === '/v1/vault/entries?kind=token&q=GitHub'));
+  } finally {
+    await fake.close();
+  }
+});

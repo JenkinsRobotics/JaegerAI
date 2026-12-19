@@ -436,6 +436,17 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     sendBotDm: (botId, input) => rest.sendBotDm(botId, input),
     listBotExchanges: (botId, peerId, opts) => rest.listBotExchanges(botId, peerId, opts),
     sendBotMessage: (input) => rest.sendBotMessage(input),
+    listVaultEntries: (opts) => rest.listVaultEntries(opts),
+    getVaultEntry: (entryId) => rest.getVaultEntry(entryId),
+    createVaultEntry: (input) => rest.createVaultEntry(input),
+    updateVaultEntry: (entryId, patch) => rest.updateVaultEntry(entryId, patch),
+    deleteVaultEntry: (entryId) => rest.deleteVaultEntry(entryId),
+    listVaultRequests: (opts) => rest.listVaultRequests(opts),
+    getVaultRequest: (requestId) => rest.getVaultRequest(requestId),
+    createVaultRequest: (input) => rest.createVaultRequest(input),
+    fulfillVaultRequest: (requestId, input) => rest.fulfillVaultRequest(requestId, input),
+    denyVaultRequest: (requestId, note) => rest.denyVaultRequest(requestId, note),
+    listVaultAudit: (opts) => rest.listVaultAudit(opts),
 
     onEvent(handler: (event: GatewayEvent) => void): () => void {
       handlers.add(handler);
