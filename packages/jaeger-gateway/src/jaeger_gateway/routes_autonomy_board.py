@@ -521,6 +521,18 @@ def register_autonomy_board_routes(
         )
         return web.json_response(res, status=200 if res.get("ok") else int(res.get("status") or 404))
 
+    async def hermes_backlog(request: web.Request) -> web.Response:
+        # Deliberately no move, claim, auto-run or bulk-create operations here.
+        if not owner_local_only(request):
+            return web.json_response({"ok": False, "error": "Local owner required."}, status=403)
+        if autonomy_subagents_handler is None:
+            return web.json_response({"ok": False, "error": "Task board unavailable."}, status=501)
+        body = await strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        result = await asyncio.to_thread(autonomy_subagents_handler, "hermes_backlog", body)
+        return web.json_response(result, status=200 if result.get("ok") else int(result.get("status") or 400))
+
     async def autonomy_plans(request: web.Request) -> web.Response:
         if not owner_local_only(request):
             return web.json_response({"ok": False, "error": "Work plan review requires the local owner."}, status=403)
@@ -825,6 +837,7 @@ def register_autonomy_board_routes(
     app.router.add_post("/v1/autonomy/subagents/{agent_id}/stop", autonomy_subagent_stop_post)
     app.router.add_post("/v1/autonomy/subagents/{agent_id}/resume", autonomy_subagent_resume_post)
     app.router.add_get("/v1/autonomy/board", autonomy_board_get)
+    app.router.add_post("/v1/autonomy/board/hermes", hermes_backlog)
     app.router.add_get("/v1/autonomy/board/plans", autonomy_plans)
     app.router.add_post("/v1/autonomy/board/plans/{plan_id}", autonomy_plans)
     app.router.add_post("/v1/autonomy/board/items", autonomy_board_add_post)
