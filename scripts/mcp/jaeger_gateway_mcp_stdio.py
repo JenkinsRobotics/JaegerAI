@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""Read-only stdio MCP adapter that lists the live JaegerAI gateway's tools.
+"""Stdio MCP bridge for the live JaegerAI gateway (loopback-only).
 
 Hermes (config-only MCP client) launches this on demand over stdio. It fronts the
-live Jaeger gateway on loopback and exposes discovery/listing of Jaeger's tools
-(tools/list plus the jaeger_list_tools meta tool). It never executes Jaeger
-tools: any other tools/call is refused, so the bridge stays read-only.
+live Jaeger gateway on loopback:
+- When the gateway exposes POST /v1/mcp, tools/list and tools/call are forwarded
+  cleanly so safe read-only (and policy-approved) Jaeger tools execute inside the
+  gateway under its loopback, approval, and budget gates.
+- Against older running gateways that do not expose /v1/mcp (HTTP 404/405/501),
+  it degrades safely to read-only tool discovery via GET /v1/tools and refuses
+  tools/call cleanly without crashing.
 
 Environment:
   JAEGER_GATEWAY_URL  loopback gateway base URL (default http://127.0.0.1:33418)
@@ -14,15 +18,17 @@ from __future__ import annotations
 import json
 import os
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any, Mapping
 
 SERVER_NAME = "jaeger-gateway-tools"
-SERVER_VERSION = "0.1.0"
+SERVER_VERSION = "0.2.0"
 PROTOCOL_VERSION = "2024-11-05"
 DEFAULT_GATEWAY = "http://127.0.0.1:33418"
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+UNSUPPORTED_MCP_STATUSES = {404, 405, 501}
 
 LIST_TOOL: dict[str, Any] = {
     "name": "jaeger_list_tools",
@@ -50,12 +56,53 @@ def gateway_base() -> str:
     return url
 
 
+def _session_id() -> str:
+    return "stdio-%d" % (os.getpid(),)
+
+
 def fetch_tools(timeout: float = 6.0) -> list[dict[str, Any]]:
     req = urllib.request.Request(gateway_base() + "/v1/tools", headers={"Accept": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         data = json.loads(resp.read())
     tools = data.get("tools") if isinstance(data, Mapping) else None
     return [t for t in (tools or []) if isinstance(t, Mapping) and t.get("name")]
+
+
+def post_mcp(msg: Mapping[str, Any], timeout: float = 30.0) -> tuple[int, dict[str, Any] | None]:
+    """POST a JSON-RPC 2.0 payload to /v1/mcp and return (http_status, parsed_json)."""
+    payload = json.dumps(msg).encode("utf-8")
+    req = urllib.request.Request(
+        gateway_base() + "/v1/mcp",
+        data=payload,
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "X-Jaeger-MCP-Session": _session_id(),
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read()
+            if not raw:
+                return resp.status, None
+            parsed = json.loads(raw)
+            return resp.status, parsed if isinstance(parsed, dict) else None
+    except urllib.error.HTTPError as exc:
+        raw = b""
+        try:
+            raw = exc.read()
+        except Exception:
+            pass
+        parsed = None
+        if raw:
+            try:
+                data = json.loads(raw)
+                if isinstance(data, dict):
+                    parsed = data
+            except json.JSONDecodeError:
+                parsed = None
+        return exc.code, parsed
 
 
 def to_mcp_tool(item: Mapping[str, Any]) -> dict[str, Any]:
@@ -98,6 +145,23 @@ def _text(payload: Any, is_error: bool = False) -> dict[str, Any]:
     return {"content": [{"type": "text", "text": json.dumps(payload, indent=2)}], "isError": is_error}
 
 
+def _fallback_tools_list(msg_id: Any) -> dict[str, Any]:
+    try:
+        tools = fetch_tools()
+    except Exception as exc:
+        return _error(msg_id, -32603, "Jaeger gateway tool listing failed: %s" % (exc,))
+    return _result(msg_id, {"tools": [to_mcp_tool(t) for t in tools] + [LIST_TOOL]})
+
+
+def _fallback_meta_list(msg_id: Any, args: Mapping[str, Any]) -> dict[str, Any]:
+    try:
+        tools = fetch_tools()
+    except Exception as exc:
+        return _result(msg_id, _text({"error": "Jaeger gateway tool listing failed: %s" % (exc,)}, is_error=True))
+    listed = filter_tools(tools, args)
+    return _result(msg_id, _text({"ok": True, "total": len(tools), "matched": len(listed), "tools": listed}))
+
+
 def handle(msg: Mapping[str, Any]) -> dict[str, Any] | None:
     method = msg.get("method")
     msg_id = msg.get("id")
@@ -115,26 +179,66 @@ def handle(msg: Mapping[str, Any]) -> dict[str, Any] | None:
         return _result(msg_id, {})
     if method == "tools/list":
         try:
-            tools = fetch_tools()
-        except Exception as exc:
-            return _error(msg_id, -32603, "Jaeger gateway tool listing failed: %s" % (exc,))
-        return _result(msg_id, {"tools": [to_mcp_tool(t) for t in tools] + [LIST_TOOL]})
+            status, body = post_mcp({"jsonrpc": "2.0", "id": msg_id, "method": "tools/list"})
+        except Exception:
+            return _fallback_tools_list(msg_id)
+        if status == 200 and isinstance(body, Mapping) and "result" in body:
+            reply = dict(body)
+            reply["id"] = msg_id
+            return reply
+        if status in UNSUPPORTED_MCP_STATUSES:
+            return _fallback_tools_list(msg_id)
+        if isinstance(body, Mapping) and "error" in body:
+            reply = dict(body)
+            reply["id"] = msg_id
+            return reply
+        return _fallback_tools_list(msg_id)
     if method == "tools/call":
         params = msg.get("params") or {}
         if not isinstance(params, Mapping):
             params = {}
         name = str(params.get("name") or "")
         args = params.get("arguments") or {}
-        if name != "jaeger_list_tools":
-            return _result(msg_id, _text(
-                {"error": "read-only adapter: executing Jaeger tool %r is not permitted through this bridge" % (name,)},
-                is_error=True))
+        args_map = args if isinstance(args, Mapping) else {}
         try:
-            tools = fetch_tools()
+            status, body = post_mcp({
+                "jsonrpc": "2.0",
+                "id": msg_id,
+                "method": "tools/call",
+                "params": {"name": name, "arguments": dict(args_map)},
+            })
         except Exception as exc:
-            return _result(msg_id, _text({"error": "Jaeger gateway tool listing failed: %s" % (exc,)}, is_error=True))
-        listed = filter_tools(tools, args if isinstance(args, Mapping) else {})
-        return _result(msg_id, _text({"ok": True, "total": len(tools), "matched": len(listed), "tools": listed}))
+            if name == "jaeger_list_tools":
+                return _fallback_meta_list(msg_id, args_map)
+            return _result(msg_id, _text(
+                {"ok": False, "code": "gateway_unreachable", "error": "Jaeger gateway MCP call failed: %s" % (exc,)},
+                is_error=True,
+            ))
+
+        if status == 200 and isinstance(body, Mapping) and ("result" in body or "error" in body):
+            reply = dict(body)
+            reply["id"] = msg_id
+            return reply
+        if status in UNSUPPORTED_MCP_STATUSES:
+            if name == "jaeger_list_tools":
+                return _fallback_meta_list(msg_id, args_map)
+            return _result(msg_id, _text(
+                {
+                    "ok": False,
+                    "code": "mcp_endpoint_unsupported",
+                    "read_only_fallback": True,
+                    "error": (
+                        "Running Jaeger gateway does not expose /v1/mcp (HTTP %d); "
+                        "degraded to read-only discovery mode. Executing tool %r is unavailable."
+                    ) % (status, name),
+                },
+                is_error=True,
+            ))
+        err_msg = (
+            str(body.get("error")) if isinstance(body, Mapping) and body.get("error")
+            else "Gateway /v1/mcp returned HTTP %d" % (status,)
+        )
+        return _result(msg_id, _text({"ok": False, "code": "gateway_http_error", "status": status, "error": err_msg}, is_error=True))
     if method == "resources/list":
         return _result(msg_id, {"resources": []})
     if method == "prompts/list":

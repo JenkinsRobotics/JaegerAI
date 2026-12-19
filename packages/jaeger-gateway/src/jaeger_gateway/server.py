@@ -48,6 +48,7 @@ from .web_push import WebPushService
 from .routes_settings import register_settings_routes
 from .routes_navigation import register_navigation_routes
 from .routes_market_sidebar import register_market_sidebar_routes
+from .routes_mcp_server import register_mcp_server_routes
 from .routes_sessions_ext import register_session_ext_routes
 from .routes_system_admin import register_system_admin_routes
 from .routes_terminal import TERMINAL_PATH, register_terminal_routes
@@ -90,6 +91,9 @@ def create_gateway_app(
     auth: GatewayAuthPolicy | None = None,
     runtime_info: Callable[[], dict[str, Any]] | None = None,
     tools_provider: Callable[[], list[dict[str, Any]]] | None = None,
+    tool_executor: Callable[..., Any] | None = None,
+    mcp_approval_policy: Any = None,
+    mcp_budget: Any = None,
     tool_workspace: ToolWorkspace | None = None,
     models_provider: Callable[[], dict[str, Any]] | None = None,
     model_selector: Callable[[str], dict[str, Any]] | None = None,
@@ -423,6 +427,13 @@ def create_gateway_app(
         permission_rule_updater=permission_rule_updater,
         permission_rule_suggestions_getter=permission_rule_suggestions_getter, authorized_tasks=authorized_tasks,
         execution_mode_getter=execution_mode_getter, execution_mode_setter=execution_mode_setter,
+    )
+    register_mcp_server_routes(
+        app,
+        tools_provider=tools_provider,
+        tool_executor=tool_executor,
+        approval_policy=mcp_approval_policy,
+        budget=mcp_budget,
     )
     register_channels_remote_routes(
         app, store=store, channel_hub=channel_hub, channel_config=channel_config, channel_ingress=channel_ingress,
