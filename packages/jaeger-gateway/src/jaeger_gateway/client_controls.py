@@ -151,6 +151,7 @@ class ClientControls:
     max_tool_calls: int | None = None
     system_prompt: str = ""
     model: str = ""
+    capability_tier: str = ""
     offline_only: bool = False
 
     @classmethod
@@ -174,7 +175,17 @@ class ClientControls:
         model = value.get('model', '')
         if not isinstance(model, str) or len(model) > 300:
             raise ValueError('Model must be a Gateway model ID of at most 300 characters')
-        return cls(**{**value, "disabled_tools": tuple(disabled)})
+        raw_tier = value.get('capability_tier', '')
+        if not isinstance(raw_tier, str) or len(raw_tier) > 64:
+            raise ValueError('capability_tier must be a string of at most 64 characters')
+        norm_tier = ''
+        if raw_tier.strip():
+            from jaeger_models import normalize_capability_tier
+            resolved_tier = normalize_capability_tier(raw_tier)
+            if resolved_tier is None:
+                raise ValueError(f'Unknown capability_tier: {raw_tier!r}')
+            norm_tier = resolved_tier
+        return cls(**{**value, "disabled_tools": tuple(disabled), "capability_tier": norm_tier})
 
     def budget(self, existing):
         return {**existing,

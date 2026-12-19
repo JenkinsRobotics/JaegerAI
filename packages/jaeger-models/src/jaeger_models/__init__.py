@@ -2,6 +2,18 @@
 
 from . import cache_health, overlay, reasoning_tags
 from .cache_health import CacheCollapseEvent, ConversationCacheMarkStore
+from .capability_tiers import (
+    CAPABILITY_TIERS,
+    CAPABILITY_TIER_DEEP_CODING,
+    CAPABILITY_TIER_LOCAL_ROUTINE,
+    CAPABILITY_TIER_PRIVATE_ONLY,
+    CAPABILITY_TIER_STANDARD,
+    CapabilityTierResolution,
+    infer_capability_tier,
+    is_capability_tier,
+    normalize_capability_tier,
+    resolve_capability_tier,
+)
 from .catalog import BUILTIN_PROFILES, ModelCatalog
 from .decide import (
     BUILTIN_JEV_DECIDER_ID,
@@ -155,6 +167,16 @@ __all__ = [
     "BUILTIN_JEV_DECIDER_ID",
     "BUILTIN_ON_DEVICE_CATALOG",
     "BUILTIN_PROFILES",
+    "CAPABILITY_TIERS",
+    "CAPABILITY_TIER_DEEP_CODING",
+    "CAPABILITY_TIER_LOCAL_ROUTINE",
+    "CAPABILITY_TIER_PRIVATE_ONLY",
+    "CAPABILITY_TIER_STANDARD",
+    "CapabilityTierResolution",
+    "infer_capability_tier",
+    "is_capability_tier",
+    "normalize_capability_tier",
+    "resolve_capability_tier",
     "CallableModel",
     "ChoiceAnswer",
     "DecisionRouter",

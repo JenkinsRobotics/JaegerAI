@@ -77,6 +77,7 @@ from .turn_context_builder import (
 from .turn_model_router import (
     UnconfiguredModel,
     record_turn_telemetry,
+    resolve_model_or_tier,
     resolve_turn_model,
 )
 from .vision_inference_service import describe_images
@@ -372,15 +373,25 @@ def _execute_turn_inner(
             return slash_res
     bot_override = str(getattr(direct_bot, "model_override", "") or "").strip()
     try:
-        if client_controls.model:
-            turn_model = rt._build_active_model(explicit_model_id=client_controls.model, allow_fallback=False)
-            task_route = "client"
+        if client_controls.capability_tier:
+            turn_model, task_route = resolve_turn_model(
+                rt, prompt, capability_tier=client_controls.capability_tier,
+            )
+        elif client_controls.model:
+            from jaeger_models import is_capability_tier as _is_cap_tier
+            if _is_cap_tier(client_controls.model):
+                turn_model, task_route = resolve_turn_model(
+                    rt, prompt, capability_tier=client_controls.model,
+                )
+            else:
+                turn_model = rt._build_active_model(explicit_model_id=client_controls.model, allow_fallback=False)
+                task_route = "client"
         elif bot_override:
-            turn_model = build_default_model(model=bot_override)
-            task_route = f"bot:{direct_bot.bot_id}"
+            turn_model, _bot_route = resolve_model_or_tier(rt, bot_override, allow_fallback=True)
+            task_route = f"bot:{direct_bot.bot_id}" if _bot_route == "override" else f"bot:{direct_bot.bot_id}:{_bot_route}"
         else:
             turn_model, task_route = resolve_turn_model(rt, prompt)
-    except (ImportError, OSError, ValueError, RuntimeError) as exc:
+    except (ImportError, OSError, ValueError, RuntimeError, PermissionError) as exc:
         return provider_failure(exc)
     if isinstance(turn_model, UnconfiguredModel):
         return failure("model_unavailable" if client_controls.model else "setup_required")

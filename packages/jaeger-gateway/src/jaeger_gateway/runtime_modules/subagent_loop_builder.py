@@ -277,7 +277,8 @@ def _worker_model(
 ) -> Any:
     """An admitted delegate must never fall through to a newly selected route."""
     if bot is not None and (override := bot.model_override.strip()):
-        model = build_default_model(model=override)
+        from .turn_model_router import resolve_model_or_tier
+        model, _ = resolve_model_or_tier(rt, override, allow_fallback=True, is_autonomous=is_autonomous)
     elif inherited_route is not None:
         model = inherited_route.launch(rt)
     elif admitted:

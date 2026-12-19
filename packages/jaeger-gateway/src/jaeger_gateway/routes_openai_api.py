@@ -10,9 +10,22 @@ from typing import Any
 
 from aiohttp import web
 
+from jaeger_models import normalize_capability_tier
+
 from .client_controls import ClientControls, restrictive_header_controls
 from .routes_helpers import external_session_guard, owner_local_only
 from .store_db import RequestConflictError
+
+
+
+def _merge_tier_controls(controls: dict[str, Any] | None, model_name: str) -> dict[str, Any] | None:
+    """When incoming OpenAI model is a canonical capability tier, pass it as capability_tier."""
+    tier = normalize_capability_tier(model_name)
+    if tier is None:
+        return controls
+    merged = dict(controls or {})
+    merged.setdefault("capability_tier", tier)
+    return merged
 
 
 def _extract_text_from_content(content: Any) -> str:
@@ -234,11 +247,12 @@ def register_openai_api_routes(
         completion_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
         created = int(time.time())
 
+        submit_controls = _merge_tier_controls(header_controls, model_name)
         _, fut = coordinator.submit(
             sid,
             prompt,
             owner_schedule_proposal_allowed=owner_local_only(request) and header_controls is None,
-            client_controls=header_controls,
+            client_controls=submit_controls,
         )
         outcome = await asyncio.to_thread(fut.result, 180.0)
         reply_text = str(outcome.get("content") or "")
@@ -356,11 +370,12 @@ def register_openai_api_routes(
         message_id = f"msg_{uuid.uuid4().hex[:16]}"
         created_at = int(time.time())
 
+        submit_controls = _merge_tier_controls(header_controls, model_name)
         _, fut = coordinator.submit(
             sid,
             prompt,
             owner_schedule_proposal_allowed=owner_local_only(request) and header_controls is None,
-            client_controls=header_controls,
+            client_controls=submit_controls,
         )
         outcome = await asyncio.to_thread(fut.result, 180.0)
         reply_text = str(outcome.get("content") or "")
@@ -512,7 +527,9 @@ def register_openai_api_routes(
         except ValueError as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
-        controls = body.get("client_controls") if body.get("client_controls") is not None else header_controls
+        base_controls = body.get("client_controls") if body.get("client_controls") is not None else header_controls
+        run_model_name = str(body.get("model") or body.get("capability_tier") or "").strip()
+        controls = _merge_tier_controls(base_controls, run_model_name)
         req_id = body.get("request_id") or body.get("idempotency_key")
         strategy = str(body.get("multitask_strategy") or "enqueue")
         try:
