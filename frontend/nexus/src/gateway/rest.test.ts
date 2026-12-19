@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createGateway, GatewayHttpError } from './index.ts';
-import { RestClient, toChatSearchHit, toEstopStatus, toChannelDraft, toChannelPairingRequest, toChannelApprovedSender, toPermissionRule, toPermissionRuleSuggestion, toSubagentRun, toLivePage, toLivePageRevision,
+import { RestClient, toChatSearchHit, toEstopStatus, toChannelDraft, toChannelPairingRequest, toChannelApprovedSender, toMcpServer, toMcpCatalogPreset, toPermissionRule, toPermissionRuleSuggestion, toSubagentRun, toLivePage, toLivePageRevision,
   toRoutineCatchUpStatus, toRoutineHealth, toRoutineIncident, toRoutineRunEntry, toModelInfo, toRoutingInfo, toSessionLineage, toSessionSummary } from './rest.ts';
 
 type Handler = (req: IncomingMessage, res: ServerResponse, body: Record<string, unknown>) => void;
@@ -1059,6 +1059,177 @@ test('H43 channel pairing policies, DM codes, and approved senders', async () =>
     assert.equal(toChannelPairingRequest({}), null);
     assert.equal(toChannelApprovedSender(null), null);
     assert.equal(toChannelApprovedSender({}), null);
+  } finally {
+    await fake.close();
+  }
+});
+
+test('MCP catalog search/install, per-connector instructions, and multi-account routes (G8)', async () => {
+  const presets = [
+    {
+      preset_id: 'aether_studio',
+      name: 'aether_studio',
+      title: 'AetherStudio CAD',
+      description: 'Parametric 3D CAD connector',
+      transport: 'streamable_http',
+      default_url: 'http://127.0.0.1:8792/mcp',
+      default_command: '',
+      default_args: [],
+      requires_token: false,
+      token_label: 'Studio Bearer Token',
+      category: 'jenkins_robotics',
+      instructions: '',
+      tags: ['cad', '3d'],
+      supports_multi_account: true,
+    },
+    {
+      preset_id: 'playwright',
+      name: 'playwright',
+      title: 'Playwright MCP',
+      description: 'Headless browser QA',
+      transport: 'stdio',
+      default_url: '',
+      default_command: 'npx',
+      default_args: ['-y', '@playwright/mcp@latest'],
+      requires_token: false,
+      token_label: 'Bearer Token (optional)',
+      category: 'qa_browser',
+      instructions: '',
+      tags: ['browser', 'e2e'],
+      supports_multi_account: false,
+    },
+  ];
+  const servers: Record<string, unknown>[] = [];
+  const fake = await startFakeHttp((req, res, body) => {
+    const u = new URL(req.url || '/', 'http://127.0.0.1');
+    if (req.method === 'GET' && u.pathname === '/v1/mcp/servers') {
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ ok: true, servers, count: servers.length, presets }));
+      return;
+    }
+    if (req.method === 'GET' && u.pathname === '/v1/mcp/catalog') {
+      const q = (u.searchParams.get('q') || '').toLowerCase();
+      const cat = (u.searchParams.get('category') || '').toLowerCase();
+      const filtered = presets.filter((p) => {
+        if (cat && p.category.toLowerCase() !== cat) return false;
+        if (q && !(p.title + ' ' + p.description + ' ' + p.tags.join(' ')).toLowerCase().includes(q)) return false;
+        return true;
+      });
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ ok: true, presets: filtered, count: filtered.length }));
+      return;
+    }
+    if (req.method === 'POST' && u.pathname === '/v1/mcp/catalog/install') {
+      const pid = String(body.preset_id || '');
+      const acct = String(body.account_label || '');
+      const name = acct ? pid + '__' + acct.toLowerCase() : pid;
+      servers.push({
+        name,
+        transport: 'streamable_http',
+        connected: Boolean(body.connect),
+        enabled: true,
+        tools_count: body.connect ? 4 : 0,
+        error: '',
+        last_checked_at: 1700000000,
+        url: String(body.url || 'http://127.0.0.1:8792/mcp'),
+        account_label: acct,
+        instructions: String(body.instructions || ''),
+        preset_id: pid,
+      });
+      res.statusCode = 201;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ ok: true, servers }));
+      return;
+    }
+    const patchMatch = u.pathname.match(/^\/v1\/mcp\/servers\/([^/]+)$/);
+    if (req.method === 'PATCH' && patchMatch) {
+      const name = decodeURIComponent(patchMatch[1]);
+      const target = servers.find((s) => s.name === name);
+      if (!target) {
+        res.statusCode = 404;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ ok: false, error: 'Unknown MCP server' }));
+        return;
+      }
+      if ('instructions' in body) target.instructions = String(body.instructions || '');
+      if ('account_label' in body) target.account_label = String(body.account_label || '');
+      if (typeof body.enabled === 'boolean') target.enabled = body.enabled;
+      if (body.connect === true && target.enabled) target.connected = true;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ ok: true, servers }));
+      return;
+    }
+    if (req.method === 'DELETE' && patchMatch) {
+      const name = decodeURIComponent(patchMatch[1]);
+      const idx = servers.findIndex((s) => s.name === name);
+      if (idx >= 0) servers.splice(idx, 1);
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ ok: true, servers }));
+      return;
+    }
+    if (req.method === 'POST' && u.pathname === '/v1/mcp/reload') {
+      for (const s of servers) {
+        if (s.enabled) s.connected = true;
+      }
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ ok: true, servers }));
+      return;
+    }
+    res.statusCode = 404;
+    res.end();
+  });
+
+  try {
+    const rest = new RestClient({ baseUrl: fake.origin });
+    const gw = createGateway({ url: fake.origin });
+
+    const overview0 = await gw.listMcpServers!();
+    assert.equal(overview0.count, 0);
+    assert.equal(overview0.presets.length, 2);
+    assert.equal(overview0.presets[0].supportsMultiAccount, true);
+
+    const cadCatalog = await gw.searchMcpCatalog!('cad', 'jenkins_robotics');
+    assert.equal(cadCatalog.length, 1);
+    assert.equal(cadCatalog[0].presetId, 'aether_studio');
+
+    const afterInstall = await rest.installMcpCatalogPreset({
+      presetId: 'aether_studio',
+      accountLabel: 'Work',
+      instructions: 'Always use millimeter units.',
+      connect: false,
+    });
+    assert.equal(afterInstall.length, 1);
+    assert.equal(afterInstall[0].name, 'aether_studio__work');
+    assert.equal(afterInstall[0].accountLabel, 'Work');
+    assert.equal(afterInstall[0].instructions, 'Always use millimeter units.');
+    assert.equal(afterInstall[0].connected, false);
+
+    const afterPatch = await gw.patchMcpServer!('aether_studio__work', {
+      instructions: 'Use mm and confirm before exporting STEP.',
+      accountLabel: 'Work Lab',
+      enabled: true,
+      connect: true,
+    });
+    assert.equal(afterPatch[0].accountLabel, 'Work Lab');
+    assert.equal(afterPatch[0].instructions, 'Use mm and confirm before exporting STEP.');
+    assert.equal(afterPatch[0].connected, true);
+
+    await assert.rejects(
+      rest.patchMcpServer('missing_srv', { instructions: 'nope' }),
+      (e: unknown) => e instanceof GatewayHttpError && e.status === 404,
+    );
+
+    const afterReload = await gw.reloadMcpServers!();
+    assert.equal(afterReload.length, 1);
+    assert.equal(afterReload[0].connected, true);
+
+    const afterDelete = await gw.deleteMcpServer!('aether_studio__work');
+    assert.equal(afterDelete.length, 0);
+
+    assert.equal(toMcpServer(null), null);
+    assert.equal(toMcpServer({}), null);
+    assert.equal(toMcpCatalogPreset(null), null);
+    assert.equal(toMcpCatalogPreset({ preset_id: 'only_id' }), null);
   } finally {
     await fake.close();
   }

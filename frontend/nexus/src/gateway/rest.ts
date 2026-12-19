@@ -14,7 +14,7 @@
 //  - `GET  /health`                    -> `{ok, status, version, model, ...runtime_info}` (`routes_system_admin.py:58-81`)
 
 import { supportsPreferences, validPreferences, validBackup } from './settings.ts';
-import type { ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
+import type { ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
 
 export interface RestClientOptions {
   /** Origin of the gateway, e.g. `http://127.0.0.1:33418`. */
@@ -839,6 +839,96 @@ export class RestClient {
     };
   }
 
+  async listMcpServers(): Promise<McpServersOverview> {
+    const data = await this.call<Json>('GET', '/v1/mcp/servers');
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to load MCP servers.', 400);
+    }
+    const servers = (Array.isArray(data.servers) ? data.servers : [])
+      .map(toMcpServer)
+      .filter((s): s is McpServer => s !== null);
+    const presets = (Array.isArray(data.presets) ? data.presets : [])
+      .map(toMcpCatalogPreset)
+      .filter((p): p is McpCatalogPreset => p !== null);
+    return {
+      servers,
+      presets,
+      count: typeof data.count === 'number' && Number.isFinite(data.count) ? Math.max(0, Math.trunc(data.count)) : servers.length,
+    };
+  }
+
+  async searchMcpCatalog(query?: string, category?: string): Promise<McpCatalogPreset[]> {
+    const params = new URLSearchParams();
+    if (query && query.trim()) params.set('q', query.trim());
+    if (category && category.trim()) params.set('category', category.trim());
+    const qs = params.toString();
+    const data = await this.call<Json>('GET', '/v1/mcp/catalog' + (qs ? '?' + qs : ''));
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to search MCP catalog.', 400);
+    }
+    return (Array.isArray(data.presets) ? data.presets : [])
+      .map(toMcpCatalogPreset)
+      .filter((p): p is McpCatalogPreset => p !== null);
+  }
+
+  async installMcpCatalogPreset(input: McpCatalogInstallInput): Promise<McpServer[]> {
+    const presetId = input.presetId.trim();
+    if (!presetId) throw new GatewayHttpError('presetId is required.', 400);
+    const body: Record<string, unknown> = { preset_id: presetId };
+    if (input.accountLabel !== undefined && input.accountLabel.trim()) body.account_label = input.accountLabel.trim();
+    if (input.instructions !== undefined) body.instructions = input.instructions;
+    if (input.url !== undefined && input.url.trim()) body.url = input.url.trim();
+    if (input.token !== undefined && input.token.trim()) body.token = input.token.trim();
+    if (input.name !== undefined && input.name.trim()) body.name = input.name.trim();
+    if (input.connect !== undefined) body.connect = input.connect;
+    const data = await this.call<Json>('POST', '/v1/mcp/catalog/install', body);
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to install MCP preset.', 400);
+    }
+    return (Array.isArray(data.servers) ? data.servers : [])
+      .map(toMcpServer)
+      .filter((s): s is McpServer => s !== null);
+  }
+
+  async patchMcpServer(name: string, patch: McpServerPatchInput): Promise<McpServer[]> {
+    const cleanName = name.trim();
+    if (!cleanName) throw new GatewayHttpError('MCP server name is required.', 400);
+    const body: Record<string, unknown> = {};
+    if (patch.instructions !== undefined) body.instructions = patch.instructions;
+    if (patch.accountLabel !== undefined) body.account_label = patch.accountLabel;
+    if (patch.enabled !== undefined) body.enabled = patch.enabled;
+    if (patch.connect !== undefined) body.connect = patch.connect;
+    const data = await this.call<Json>('PATCH', '/v1/mcp/servers/' + encodeURIComponent(cleanName), body);
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to update MCP server.', 400);
+    }
+    return (Array.isArray(data.servers) ? data.servers : [])
+      .map(toMcpServer)
+      .filter((s): s is McpServer => s !== null);
+  }
+
+  async deleteMcpServer(name: string): Promise<McpServer[]> {
+    const cleanName = name.trim();
+    if (!cleanName) throw new GatewayHttpError('MCP server name is required.', 400);
+    const data = await this.call<Json>('DELETE', '/v1/mcp/servers/' + encodeURIComponent(cleanName));
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to delete MCP server.', 400);
+    }
+    return (Array.isArray(data.servers) ? data.servers : [])
+      .map(toMcpServer)
+      .filter((s): s is McpServer => s !== null);
+  }
+
+  async reloadMcpServers(): Promise<McpServer[]> {
+    const data = await this.call<Json>('POST', '/v1/mcp/reload', {});
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to reload MCP servers.', 400);
+    }
+    return (Array.isArray(data.servers) ? data.servers : [])
+      .map(toMcpServer)
+      .filter((s): s is McpServer => s !== null);
+  }
+
   async listPermissionRules(): Promise<PermissionRule[]> {
     const data = await this.call<Json>('GET', '/v1/permissions/rules');
     if (data.ok === false) {
@@ -1309,5 +1399,56 @@ export function toChannelApprovedSender(raw: unknown): ChannelApprovedSender | n
     label: text(raw.label),
     approvedAt: num(raw.approved_at) ?? 0,
     approvedVia: text(raw.approved_via) || 'manual',
+  };
+}
+
+export function toMcpServer(raw: unknown): McpServer | null {
+  if (!isRecord(raw)) return null;
+  const name = text(raw.name);
+  if (!name) return null;
+  const url = text(raw.url);
+  return {
+    name,
+    transport: text(raw.transport) || 'stdio',
+    connected: raw.connected === true,
+    enabled: raw.enabled === undefined ? true : raw.enabled === true,
+    toolsCount: typeof raw.tools_count === 'number' && Number.isFinite(raw.tools_count)
+      ? Math.max(0, Math.trunc(raw.tools_count))
+      : 0,
+    error: text(raw.error),
+    lastCheckedAt: num(raw.last_checked_at) ?? 0,
+    ...(url ? { url } : {}),
+    accountLabel: text(raw.account_label),
+    instructions: text(raw.instructions),
+    presetId: text(raw.preset_id),
+  };
+}
+
+export function toMcpCatalogPreset(raw: unknown): McpCatalogPreset | null {
+  if (!isRecord(raw)) return null;
+  const presetId = text(raw.preset_id);
+  const name = text(raw.name);
+  if (!presetId || !name) return null;
+  const defaultArgs = Array.isArray(raw.default_args)
+    ? raw.default_args.filter((a): a is string => typeof a === 'string')
+    : [];
+  const tags = Array.isArray(raw.tags)
+    ? raw.tags.filter((t): t is string => typeof t === 'string')
+    : [];
+  return {
+    presetId,
+    name,
+    title: text(raw.title) || name,
+    description: text(raw.description),
+    transport: text(raw.transport) || 'stdio',
+    defaultUrl: text(raw.default_url),
+    defaultCommand: text(raw.default_command),
+    defaultArgs,
+    requiresToken: raw.requires_token === true,
+    tokenLabel: text(raw.token_label) || 'Bearer Token (optional)',
+    category: text(raw.category) || 'ecosystem',
+    instructions: text(raw.instructions),
+    tags,
+    supportsMultiAccount: raw.supports_multi_account === true,
   };
 }

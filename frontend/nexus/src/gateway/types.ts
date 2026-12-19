@@ -220,6 +220,12 @@ export interface Gateway {
   addApprovedChannelSender?(input: { channel: string; senderId: string; label?: string }): Promise<ChannelApprovedSender>;
   /** H43 revoke an approved sender for a channel (DELETE /v1/channels/pairing/approved/{channel}/{sender_id}). */
   revokeApprovedChannelSender?(channel: string, senderId: string): Promise<{ channel: string; senderId: string }>;
+  listMcpServers?(): Promise<McpServersOverview>;
+  searchMcpCatalog?(query?: string, category?: string): Promise<McpCatalogPreset[]>;
+  installMcpCatalogPreset?(input: McpCatalogInstallInput): Promise<McpServer[]>;
+  patchMcpServer?(name: string, patch: McpServerPatchInput): Promise<McpServer[]>;
+  deleteMcpServer?(name: string): Promise<McpServer[]>;
+  reloadMcpServers?(): Promise<McpServer[]>;
 
   connect(): Promise<void>;
   close(): void;
@@ -628,4 +634,58 @@ export type ChannelPairingPolicyUpdate = {
   channel: string;
   policy: ChannelPairingPolicy;
   updatedAt: number;
+};
+
+export type McpServer = {
+  name: string;
+  transport: string;
+  connected: boolean;
+  enabled: boolean;
+  toolsCount: number;
+  error: string;
+  lastCheckedAt: number;
+  url?: string;
+  accountLabel: string;
+  instructions: string;
+  presetId: string;
+};
+
+export type McpCatalogPreset = {
+  presetId: string;
+  name: string;
+  title: string;
+  description: string;
+  transport: string;
+  defaultUrl: string;
+  defaultCommand: string;
+  defaultArgs: string[];
+  requiresToken: boolean;
+  tokenLabel: string;
+  category: string;
+  instructions: string;
+  tags: string[];
+  supportsMultiAccount: boolean;
+};
+
+export type McpServersOverview = {
+  servers: McpServer[];
+  presets: McpCatalogPreset[];
+  count: number;
+};
+
+export type McpCatalogInstallInput = {
+  presetId: string;
+  accountLabel?: string;
+  instructions?: string;
+  url?: string;
+  token?: string;
+  name?: string;
+  connect?: boolean;
+};
+
+export type McpServerPatchInput = {
+  instructions?: string;
+  accountLabel?: string;
+  enabled?: boolean;
+  connect?: boolean;
 };

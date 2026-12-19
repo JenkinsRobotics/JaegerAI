@@ -20,8 +20,9 @@ import Plugins from './plugins';
 import Advanced from './advanced';
 import Permissions from './permissions';
 import Pairing from './pairing';
+import Connectors from './connectors';
 
-const pages:Record<string,ComponentType<TabProps>>={billing:Billing,usage:Usage,sessions:Sessions,backup:Backup,models:Models,providers:Providers,appearance:Appearance,notifications:Notifications,keybinds:Keybinds,gateway:Gateway,system:System,about:About,plugins:Plugins,advanced:Advanced,permissions:Permissions,pairing:Pairing};
+const pages:Record<string,ComponentType<TabProps>>={billing:Billing,usage:Usage,sessions:Sessions,backup:Backup,models:Models,providers:Providers,appearance:Appearance,notifications:Notifications,keybinds:Keybinds,gateway:Gateway,system:System,about:About,plugins:Plugins,advanced:Advanced,permissions:Permissions,pairing:Pairing,connectors:Connectors};
 const docs='https://github.com/JenkinsRobotics/JaegerAI#readme';
 type Props=Pick<TabProps,'gateway'> & {request:{tab:string};close:()=>void; layouts:()=>void; legacy:{id:string;label:string;path?:string}[]; mac:ReactNode};
 export function SettingsHome({request,gateway,close,layouts,legacy,mac}:Props){
@@ -35,7 +36,7 @@ export function SettingsHome({request,gateway,close,layouts,legacy,mac}:Props){
   const [plugins,setPlugins]=useState(false);
   useEffect(()=>{let live=true;gateway.settings?.read('plugins').then(d=>{const entries=d.plugins??d.entries;if(live)setPlugins(Array.isArray(entries)&&entries.length>0)}).catch(()=>{});return()=>{live=false}},[gateway]);
   const rows=groups.flatMap(g=>g.rows).filter(r=>plugins||r.id!=='plugins');
-  const options=[...rows,...legacy.filter(l=>!rows.some(r=>r.id===l.id)),{id:'layouts',label:'Layouts'},{id:'agents',label:'Agent settings'},{id:'permissions',label:'Permission rules'},{id:'pairing',label:'Channel pairing'}];
+  const options=[...rows,...legacy.filter(l=>!rows.some(r=>r.id===l.id)),{id:'layouts',label:'Layouts'},{id:'agents',label:'Agent settings'},{id:'permissions',label:'Permission rules'},{id:'pairing',label:'Channel pairing'},{id:'connectors',label:'MCP connectors'}];
   const results=options.filter(r=>(r.label+' '+('description' in r?r.description:'')).toLowerCase().includes(query.trim().toLowerCase()));
   const current=trail.at(-1)||'',Page=pages[current],old=legacy.find(r=>r.id===current);
   function open(id:string){
