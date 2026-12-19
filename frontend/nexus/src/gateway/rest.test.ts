@@ -1234,3 +1234,102 @@ test('MCP catalog search/install, per-connector instructions, and multi-account 
     await fake.close();
   }
 });
+
+test('H11 routines: listRoutines parses delivery fields and createRoutine supports channel delivery', async () => {
+  const createdPayloads: Record<string, unknown>[] = [];
+  const fake = await startFakeHttp((req, res, body) => {
+    if (req.method === 'GET' && req.url === '/v1/routines') {
+      json(res, 200, {
+        routines: [
+          {
+            routine_id: 'rt_dm',
+            name: 'Morning brief',
+            enabled: true,
+            deliver_to: 'bot_dm',
+            delivery_channel: '',
+            delivery_recipient: '',
+          },
+          {
+            routine_id: 'rt_slack',
+            name: 'Ops digest',
+            enabled: false,
+            deliver_to: 'channel',
+            delivery_channel: 'slack',
+            delivery_recipient: '#ops-alerts',
+          },
+        ],
+      });
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/v1/routines') {
+      createdPayloads.push(body);
+      json(res, 201, {
+        ok: true,
+        routine: {
+          routine_id: 'rt_created_' + createdPayloads.length,
+          name: body.name,
+          enabled: false,
+          deliver_to: body.deliver_to,
+          delivery_channel: body.delivery_channel ?? '',
+          delivery_recipient: body.delivery_recipient ?? '',
+        },
+      });
+      return;
+    }
+    res.writeHead(404).end();
+  });
+
+  try {
+    const rest = new RestClient({ baseUrl: fake.origin });
+    const gw = createGateway({ url: fake.origin });
+
+    const list = await gw.listRoutines!();
+    assert.equal(list.length, 2);
+    assert.deepEqual(list[0], {
+      id: 'rt_dm',
+      name: 'Morning brief',
+      enabled: true,
+      deliverTo: 'bot_dm',
+    });
+    assert.deepEqual(list[1], {
+      id: 'rt_slack',
+      name: 'Ops digest',
+      enabled: false,
+      deliverTo: 'channel',
+      deliveryChannel: 'slack',
+      deliveryRecipient: '#ops-alerts',
+    });
+
+    await rest.createRoutine('Default routine', 'Check status', '0 9 * * *');
+    assert.equal(createdPayloads[0].deliver_to, 'bot_dm');
+    assert.equal(createdPayloads[0].delivery_channel, undefined);
+    assert.equal(createdPayloads[0].delivery_recipient, undefined);
+
+    await gw.createRoutine!('Slack digest', 'Summarize alerts', '0 8 * * 1-5', {
+      deliverTo: 'channel',
+      deliveryChannel: ' SLACK ',
+      deliveryRecipient: ' #ops-alerts ',
+    });
+    assert.equal(createdPayloads[1].deliver_to, 'channel');
+    assert.equal(createdPayloads[1].delivery_channel, 'slack');
+    assert.equal(createdPayloads[1].delivery_recipient, '#ops-alerts');
+
+    await gw.createRoutine!('Silent check', 'Audit logs', '30 * * * *', {
+      deliverTo: 'silent',
+    });
+    assert.equal(createdPayloads[2].deliver_to, 'silent');
+    assert.equal(createdPayloads[2].delivery_channel, undefined);
+
+    await assert.rejects(
+      rest.createRoutine('Bad channel', 'Do thing', '0 9 * * *', {
+        deliverTo: 'channel',
+        deliveryChannel: 'telegram',
+        deliveryRecipient: '   ',
+      }),
+      /Delivery channel and recipient are required/,
+    );
+    assert.equal(createdPayloads.length, 3);
+  } finally {
+    await fake.close();
+  }
+});

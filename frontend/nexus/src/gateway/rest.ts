@@ -14,7 +14,7 @@
 //  - `GET  /health`                    -> `{ok, status, version, model, ...runtime_info}` (`routes_system_admin.py:58-81`)
 
 import { supportsPreferences, validPreferences, validBackup } from './settings.ts';
-import type { ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
+import type { ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineDeliveryOptions, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
 
 export interface RestClientOptions {
   /** Origin of the gateway, e.g. `http://127.0.0.1:33418`. */
@@ -264,12 +264,20 @@ export class RestClient {
   }
 
   /** Live machine and gateway load from `GET /v1/system/monitor` (null values when the gateway does not report them). */
-  async listRoutines() {
+  async listRoutines(): Promise<Routine[]> {
     const data = await this.call<Json>('GET', '/v1/routines');
     if (!Array.isArray(data.routines)) throw new Error('Routines unavailable');
     return data.routines.filter(isRecord).flatMap(r => {
       const id = text(r.routine_id);
-      return id && typeof r.enabled === 'boolean' ? [{id, name: text(r.name) || id, enabled: r.enabled}] : [];
+      if (!id || typeof r.enabled !== 'boolean') return [];
+      const item: Routine = {id, name: text(r.name) || id, enabled: r.enabled};
+      const deliverTo = text(r.deliver_to);
+      if (deliverTo) item.deliverTo = deliverTo;
+      const deliveryChannel = text(r.delivery_channel);
+      if (deliveryChannel) item.deliveryChannel = deliveryChannel;
+      const deliveryRecipient = text(r.delivery_recipient);
+      if (deliveryRecipient) item.deliveryRecipient = deliveryRecipient;
+      return [item];
     });
   }
 
@@ -278,11 +286,27 @@ export class RestClient {
     if (!isRecord(routine) || routine.enabled !== enabled) throw new Error('Change not confirmed');
   }
 
-  async createRoutine(name: string, instruction: string, cron: string) {
-    const {routine} = await this.call<Json>('POST', '/v1/routines', {
+  async createRoutine(
+    name: string,
+    instruction: string,
+    cron: string,
+    delivery?: RoutineDeliveryOptions,
+  ) {
+    const deliverTo = (delivery?.deliverTo || 'bot_dm').trim().toLowerCase();
+    const body: Json = {
       name, instruction, bot_id: 'chief', trigger_type: 'cron', cron_expr: cron,
-      timezone: 'local', deliver_to: 'bot_dm', enabled: false,
-    });
+      timezone: 'local', deliver_to: deliverTo, enabled: false,
+    };
+    if (deliverTo === 'channel') {
+      const ch = (delivery?.deliveryChannel || '').trim().toLowerCase();
+      const rcpt = (delivery?.deliveryRecipient || '').trim();
+      if (!ch || !rcpt) {
+        throw new Error('Delivery channel and recipient are required when delivering to a channel');
+      }
+      body.delivery_channel = ch;
+      body.delivery_recipient = rcpt;
+    }
+    const {routine} = await this.call<Json>('POST', '/v1/routines', body);
     if (!isRecord(routine) || !routine.routine_id) throw new Error('Creation not confirmed');
   }
 

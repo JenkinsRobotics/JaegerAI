@@ -46,7 +46,28 @@ export type GatewayEvent =
   | { type: 'turn.state'; state: string }
   | { type: 'error'; message: string; requestId?: string };
 
-export type Routine = { id: string; name: string; enabled: boolean };
+export type RoutineDeliverTo = 'bot_dm' | 'main_chat' | 'channel' | 'silent';
+export type RoutineDeliveryChannel =
+  | 'local_log'
+  | 'imessage'
+  | 'telegram'
+  | 'discord'
+  | 'slack'
+  | 'webhook'
+  | 'email';
+export type RoutineDeliveryOptions = {
+  deliverTo?: RoutineDeliverTo;
+  deliveryChannel?: RoutineDeliveryChannel | string;
+  deliveryRecipient?: string;
+};
+export type Routine = {
+  id: string;
+  name: string;
+  enabled: boolean;
+  deliverTo?: RoutineDeliverTo | string;
+  deliveryChannel?: string;
+  deliveryRecipient?: string;
+};
 export type RoutineHealthState = 'ok' | 'degraded' | 'failing' | 'stopped';
 export type RoutineHealth = {
   state: RoutineHealthState;
@@ -155,7 +176,7 @@ export interface Gateway {
   };
   listRoutines?(): Promise<Routine[]>;
   enableRoutine?(id: string, enabled: boolean): Promise<void>;
-  createRoutine?(name: string, instruction: string, cron: string): Promise<void>;
+  createRoutine?(name: string, instruction: string, cron: string, delivery?: RoutineDeliveryOptions): Promise<void>;
   /** H10 routine run history, missed-run gaps, incidents and health (GET /v1/sessions/{main}/jobs/{id}/runs). */
   getRoutineRuns?(jobId: string, limit?: number): Promise<RoutineRunsReport>;
   /** H10 routine incidents (GET /v1/sessions/{main}/routine-incidents). */

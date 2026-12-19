@@ -1,18 +1,47 @@
 // Adapted from Hermes Desktop app/routines (Nous Research, MIT; notice in routines.css).
 import {useEffect, useRef, useState} from 'react';
 import {ChevronRight, Pause, Pencil, Play, Plus, RefreshCw, X} from 'lucide-react';
-import type {Routine, RoutineCatchUpStatus, RoutineIncident, RoutineRunsReport} from '../gateway/types';
+import type {Routine, RoutineCatchUpStatus, RoutineDeliverTo, RoutineDeliveryChannel, RoutineIncident, RoutineRunsReport} from '../gateway/types';
 import type {PageProps} from './shared';
 import './routines.css';
 
 // Optional gateway extension: read('routines') => {routines: Info[], templates?: Template[]}.
 // Only UI-safe strings, no raw logs/config. action('routines', run|stop|edit, {id,...draft})
 // must return {ok:true}; edit replaces only name, instruction and local cron.
-type Draft = {name:string; instruction:string; cron:string};
-type Template = Draft & {category:string};
+type Draft = {
+  name:string;
+  instruction:string;
+  cron:string;
+  deliverTo?:RoutineDeliverTo;
+  deliveryChannel?:RoutineDeliveryChannel;
+  deliveryRecipient?:string;
+};
+type Template = {name:string; instruction:string; cron:string; category:string};
 type Info = Partial<Draft> & {id:string; agent?:string; schedule?:string; delivery?:string;
+  delivery_channel?:string; delivery_recipient?:string;
   last?:string; next?:string; status?:'failed'|'delivery'|'overdue'|'running'|'finished';
   actions?:string[]; runs?:{when:string; duration?:string; outcome:string; sid?:string}[]};
+const DELIVERY_CHANNELS: {value: RoutineDeliveryChannel; label: string; placeholder: string}[] = [
+  {value: 'local_log', label: 'Local log', placeholder: 'routine-log'},
+  {value: 'imessage', label: 'iMessage', placeholder: '+15551234567 or Apple ID'},
+  {value: 'telegram', label: 'Telegram', placeholder: 'chat_id or @handle'},
+  {value: 'discord', label: 'Discord', placeholder: 'channel_id or #channel'},
+  {value: 'slack', label: 'Slack', placeholder: '#channel or C01234567'},
+  {value: 'webhook', label: 'Webhook', placeholder: 'https://example.com/hook'},
+  {value: 'email', label: 'Email', placeholder: 'recipient@example.com'},
+];
+function formatDelivery(row: Routine, info?: Info): string | undefined {
+  if (info?.delivery) return info.delivery;
+  if (row.deliverTo === 'channel') {
+    const ch = info?.delivery_channel || row.deliveryChannel || '';
+    const rcpt = info?.delivery_recipient || row.deliveryRecipient || '';
+    return ch && rcpt ? `Channel (${ch}: ${rcpt})` : 'Channel';
+  }
+  if (row.deliverTo === 'main_chat') return 'Main chat';
+  if (row.deliverTo === 'bot_dm') return 'Bot direct messages';
+  if (row.deliverTo === 'silent') return 'Silent';
+  return undefined;
+}
 type Extra = {destinations?:{
   read(id:string):Promise<Record<string,unknown>>;
   action(id:string,action:string,input:Record<string,unknown>):Promise<Record<string,unknown>>;
@@ -176,7 +205,13 @@ export default function Page({gateway,go,back}:PageProps) {
     </div>
     {sheet && <Sheet initial={sheet==='edit' && row?{name:row.name,instruction:info!.instruction!,cron:info!.cron!}:undefined}
       templates={templates} busy={busy} error={error} close={()=>{open(null);setError('')}}
-      save={draft=>sheet==='edit'?void act('edit',draft):void change(()=>gateway.createRoutine!(draft.name,draft.instruction,draft.cron))}/>}
+      save={draft=>sheet==='edit'
+        ? void act('edit',{name:draft.name,instruction:draft.instruction,cron:draft.cron})
+        : void change(()=>gateway.createRoutine!(draft.name,draft.instruction,draft.cron,{
+            deliverTo:draft.deliverTo,
+            deliveryChannel:draft.deliveryChannel,
+            deliveryRecipient:draft.deliveryRecipient,
+          }))}/>}
   </div>;
 }
 
@@ -197,7 +232,7 @@ function Detail({gateway,row,info,go,retry}:{gateway:PageProps['gateway'];row:Ro
   },[gateway,row.id,info?.runs]);
   const text=info?.instruction||unavailable;
   const long=text.length>640||text.split('\n').length>8;
-  const facts=[['Frequency',info?.schedule||info?.cron],['Last ran',info?.last],['Next run',row.enabled?info?.next:'Paused'],['Send results to',info?.delivery]];
+  const facts=[['Frequency',info?.schedule||info?.cron],['Last ran',info?.last],['Next run',row.enabled?info?.next:'Paused'],['Send results to',formatDelivery(row,info)]];
   const healthClass = h10 ? (h10.health.state==='ok'?'chip':h10.health.state==='degraded'?'chip warn':'chip bad') : 'chip';
   return <div className="sections">
     {group(row,info)===0 && <div role="alert">{labels[info!.status!]} {retry && <button onClick={retry}>Retry</button>}</div>}
@@ -226,17 +261,39 @@ function Sheet({initial,templates,busy,error,close,save}:{initial?:Draft;templat
   const [frequency,choose]=useState(initial?'Custom':'Daily');
   const [time,at]=useState('09:00');
   const [day,on]=useState('1');
+  const [deliverTo,setDeliverTo]=useState<RoutineDeliverTo>(initial?.deliverTo||'bot_dm');
+  const [deliveryChannel,setDeliveryChannel]=useState<RoutineDeliveryChannel>(initial?.deliveryChannel||'slack');
+  const [deliveryRecipient,setDeliveryRecipient]=useState(initial?.deliveryRecipient||'');
   useEffect(()=>{const el=dialog.current!;el.showModal();return ()=>el.close()},[]);
   const [hour,minute]=time.split(':').map(Number);
   const cron=frequency==='Custom'?draft?.cron.trim():`${minute} ${frequency==='Hourly'?'*':hour} ${frequency==='Monthly'?day:'*'} * ${frequency==='Weekly'?day:frequency==='Weekdays'?'1-5':'*'}`;
   const choices=templates.filter(t=>matches(query,t.name+' '+t.category));
+  const channelSpec=DELIVERY_CHANNELS.find(c=>c.value===deliveryChannel)||DELIVERY_CHANNELS[0];
+  const needsRecipient=!initial && deliverTo==='channel' && !deliveryRecipient.trim();
+  const deliveryHint = deliverTo==='channel'
+    ? (deliveryChannel==='local_log'
+      ? 'Created paused. Completed runs log directly to local_log.'
+      : 'Created paused. External channel results stage in Inbox Drafts for owner approval before sending.')
+    : deliverTo==='main_chat'
+      ? 'Created paused. Results go to Main chat.'
+      : deliverTo==='silent'
+        ? 'Created paused. Runs stay silent (no message delivered).'
+        : 'Created paused. Results go to the bot’s direct messages.';
   return <dialog ref={dialog} aria-label={initial?'Edit routine':'New routine'} onCancel={e=>{e.preventDefault();if(!busy)close()}} onClick={e=>{if(e.target===dialog.current&&!busy)close()}}>
-    <form onSubmit={e=>{e.preventDefault();if(draft && cron && !busy)save({name:draft.name.trim(),instruction:draft.instruction.trim(),cron})}}>
+    <form onSubmit={e=>{e.preventDefault();if(draft && cron && !busy && !needsRecipient)save({
+      name:draft.name.trim(),
+      instruction:draft.instruction.trim(),
+      cron,
+      ...(!initial ? {
+        deliverTo,
+        ...(deliverTo==='channel' ? {deliveryChannel, deliveryRecipient:deliveryRecipient.trim()} : {}),
+      } : {}),
+    })}}>
       <h2>{initial?'Edit routine':'New routine'}<button type="button" aria-label="Close" disabled={busy} onClick={close}><X size={16}/></button></h2>
       {!draft ? <><p>Start from</p><button type="button" onClick={()=>set({name:'',instruction:'',cron:''})}>Blank routine<ChevronRight size={16}/></button>
         {templates.length ? <><input type="search" aria-label="Search templates" placeholder="Search templates" value={query} onChange={e=>search(e.target.value)}/>
           {!choices.length && <p>No matching templates.</p>}
-          {choices.map((t,i)=><button type="button" key={i} onClick={()=>{set(t);choose('Custom')}}>{t.name} · {t.category}</button>)}</>:<p>Templates unavailable.</p>}</> : <>
+          {choices.map(t=><button key={t.category+t.name} type="button" onClick={()=>{set(t);choose('Custom')}}><span>{t.name}<small>{t.category}</small></span><ChevronRight size={16}/></button>)}</>:null}</> : <>
         <label>Name<input required value={draft.name} onChange={e=>set({...draft,name:e.target.value})}/></label>
         <label>Instruction<textarea rows={5} required value={draft.instruction} onChange={e=>set({...draft,instruction:e.target.value})}/></label>
         <label>Frequency (local time)<select value={frequency} onChange={e=>{choose(e.target.value);on('1')}}>{['Hourly','Daily','Weekdays','Weekly','Monthly','Custom'].map(f=><option key={f}>{f}</option>)}</select></label>
@@ -245,9 +302,23 @@ function Sheet({initial,templates,busy,error,close,save}:{initial?:Draft;templat
           {frequency==='Monthly' && <label>Day of month<input required type="number" min={1} max={31} value={day} onChange={e=>on(e.target.value)}/></label>}
           {frequency==='Hourly'?<label>Minute of each hour<input type="number" min={0} max={59} required value={time.split(':')[1]} onChange={e=>at('09:'+e.target.value)}/></label>:<label>At<input type="time" required value={time} onChange={e=>at(e.target.value)}/></label>}
         </>}
-        {!initial && <p>Created paused. Results go to the bot’s direct messages.</p>}
+        {!initial && <>
+          <label>Send results to<select value={deliverTo} onChange={e=>setDeliverTo(e.target.value as RoutineDeliverTo)}>
+            <option value="bot_dm">Bot direct messages</option>
+            <option value="main_chat">Main chat</option>
+            <option value="channel">Messaging channel</option>
+            <option value="silent">Silent (log only)</option>
+          </select></label>
+          {deliverTo==='channel' && <>
+            <label>Channel<select value={deliveryChannel} onChange={e=>setDeliveryChannel(e.target.value as RoutineDeliveryChannel)}>
+              {DELIVERY_CHANNELS.map(c=><option key={c.value} value={c.value}>{c.label}</option>)}
+            </select></label>
+            <label>Recipient<input required placeholder={channelSpec.placeholder} value={deliveryRecipient} onChange={e=>setDeliveryRecipient(e.target.value)}/></label>
+          </>}
+          <p>{deliveryHint}</p>
+        </>}
         {error && <p role="alert">{error}</p>}
-        <footer><button type="button" disabled={busy} onClick={close}>Cancel</button><button className="primary" disabled={busy||!draft.name.trim()||!draft.instruction.trim()||!cron}>{initial?'Save changes':'Create routine'}</button></footer>
+        <footer><button type="button" disabled={busy} onClick={close}>Cancel</button><button className="primary" disabled={busy||!draft.name.trim()||!draft.instruction.trim()||!cron||needsRecipient}>{initial?'Save changes':'Create routine'}</button></footer>
       </>}
     </form>
   </dialog>;
