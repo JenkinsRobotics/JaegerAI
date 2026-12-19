@@ -440,6 +440,24 @@ export interface Gateway {
   getInboundWake?(wakeId: string): Promise<InboundWakeRecord>;
   /** G13: delete one inbound wake (DELETE /v1/wakes/inbound/{wake_id}). */
   deleteInboundWake?(wakeId: string): Promise<{ wake_id: string; deleted: boolean }>;
+  /** H23: list configured LAN peer links and summary (GET /v1/peers). */
+  listPeers?(): Promise<PeerLinkListResult>;
+  /** H23: fetch one LAN peer link (GET /v1/peers/{peer_id}). */
+  getPeer?(peerId: string): Promise<PeerLinkRecord>;
+  /** H23: create a LAN peer link and return its one-time inbound bearer token (POST /v1/peers). */
+  createPeer?(input: PeerLinkCreateInput): Promise<PeerLinkCreateResult>;
+  /** H23: update a LAN peer link (PATCH /v1/peers/{peer_id}). */
+  updatePeer?(peerId: string, patch: PeerLinkPatchInput): Promise<PeerLinkRecord>;
+  /** H23: delete a LAN peer link (DELETE /v1/peers/{peer_id}). */
+  deletePeer?(peerId: string): Promise<{ peer_id: string; deleted: boolean }>;
+  /** H23: rotate a peer's inbound bearer token (POST /v1/peers/{peer_id}/rotate-token). */
+  rotatePeerToken?(peerId: string): Promise<PeerLinkCreateResult>;
+  /** H23: health-ping a LAN peer gateway (POST /v1/peers/{peer_id}/ping). */
+  pingPeer?(peerId: string): Promise<PeerLinkPingResult>;
+  /** H23: send an authenticated bot-to-bot message to a LAN peer (POST /v1/peers/{peer_id}/message). */
+  sendPeerMessage?(peerId: string, input: PeerMessageInput): Promise<PeerMessageResult>;
+  /** H23: list recent peer message exchanges (GET /v1/peers/exchanges or /v1/peers/{peer_id}/exchanges). */
+  listPeerExchanges?(opts?: { peer_id?: string; direction?: 'inbound' | 'outbound'; limit?: number }): Promise<PeerExchangeRecord[]>;
   /** Current execution mode and local JEV Auto-review policy (`GET /v1/execution-mode`). */
   getExecutionMode?(): Promise<ExecutionModeState>;
   /** Update execution mode and/or local JEV Auto-review policy (`PUT /v1/execution-mode`). */
@@ -1503,3 +1521,101 @@ export type WebPushStatusSnapshot = {
   recent_deliveries: WebPushDelivery[];
   recent_wakes: InboundWakeRecord[];
 };
+
+/** H23: configured LAN peer link record (secrets never returned). */
+export interface PeerLinkRecord {
+  peer_id: string;
+  name: string;
+  base_url: string;
+  remote_bot_id: string;
+  local_bot_id: string;
+  scope: string;
+  has_outbound_token: boolean;
+  has_inbound_token: boolean;
+  enabled: boolean;
+  status: string;
+  last_seen_at: number | null;
+  last_error: string | null;
+  last_latency_ms: number | null;
+  notes: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface PeerLinkSummary {
+  total: number;
+  enabled: number;
+  online: number;
+}
+
+export interface PeerLinkListResult {
+  peers: PeerLinkRecord[];
+  summary: PeerLinkSummary;
+}
+
+export interface PeerLinkCreateInput {
+  name: string;
+  base_url: string;
+  remote_bot_id?: string;
+  local_bot_id?: string;
+  scope?: string;
+  outbound_token?: string;
+  enabled?: boolean;
+  notes?: string;
+  peer_id?: string;
+}
+
+export interface PeerLinkCreateResult {
+  peer: PeerLinkRecord;
+  inbound_token_once: string;
+}
+
+export interface PeerLinkPatchInput {
+  name?: string;
+  base_url?: string;
+  remote_bot_id?: string;
+  local_bot_id?: string;
+  scope?: string;
+  outbound_token?: string;
+  enabled?: boolean;
+  notes?: string;
+}
+
+export interface PeerLinkPingResult {
+  ok: boolean;
+  reachable: boolean;
+  http_status: number | null;
+  latency_ms: number | null;
+  error: string | null;
+  peer: PeerLinkRecord;
+}
+
+export interface PeerExchangeRecord {
+  exchange_id: string;
+  peer_id: string;
+  direction: string;
+  from_bot: string;
+  to_bot: string;
+  content: string;
+  reply_content: string | null;
+  session_id: string | null;
+  run_id: string | null;
+  status: string;
+  error: string | null;
+  metadata: Record<string, unknown>;
+  created_at: number;
+}
+
+export interface PeerMessageInput {
+  content: string;
+  from_bot?: string;
+  to_bot?: string;
+  dispatch?: boolean;
+  metadata?: Record<string, unknown>;
+}
+
+export interface PeerMessageResult {
+  ok: boolean;
+  exchange: PeerExchangeRecord;
+  peer: PeerLinkRecord | null;
+}

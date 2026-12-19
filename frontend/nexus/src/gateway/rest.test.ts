@@ -2781,3 +2781,138 @@ test('G13: Web Push subscriptions, VAPID keys, deliveries, and inbound wakes', a
   await assert.rejects(rest.getInboundWake(' '), /Wake ID is required/);
   await assert.rejects(rest.deleteInboundWake(''), /Wake ID is required/);
 });
+
+test('H23: LAN peer links CRUD, token rotation, ping, message relay, and exchanges', async () => {
+  const jsonResponse = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const samplePeer = {
+    peer_id: 'peer_lab',
+    name: 'Lab Mac Studio',
+    base_url: 'http://192.168.1.50:33418',
+    remote_bot_id: 'jaeger-lab',
+    local_bot_id: 'jaeger-main',
+    scope: 'dispatch',
+    has_outbound_token: true,
+    has_inbound_token: true,
+    enabled: true,
+    status: 'online',
+    last_seen_at: 1700000100,
+    last_error: null,
+    last_latency_ms: 14,
+    notes: 'Secondary workstation',
+    created_at: 1700000000,
+    updated_at: 1700000100,
+  };
+  const sampleExchange = {
+    exchange_id: 'ex_1',
+    peer_id: 'peer_lab',
+    direction: 'outbound',
+    from_bot: 'jaeger-main',
+    to_bot: 'jaeger-lab',
+    content: 'Sync status check',
+    reply_content: null,
+    session_id: 'sess_peer_1',
+    run_id: 'run_1',
+    status: 'delivered',
+    error: null,
+    metadata: { dispatch: true },
+    created_at: 1700000120,
+  };
+
+  const calls: { method: string; path: string; body: unknown }[] = [];
+  const rest = new RestClient({
+    baseUrl: 'http://127.0.0.1:33418',
+    fetchImpl: async (input, init) => {
+      const url = new URL(String(input));
+      const method = init?.method ?? 'GET';
+      const path = url.pathname + url.search;
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      calls.push({ method, path, body });
+
+      if (method === 'GET' && path === '/v1/peers') {
+        return jsonResponse({ ok: true, peers: [samplePeer], summary: { total: 1, enabled: 1, online: 1 } });
+      }
+      if (method === 'POST' && path === '/v1/peers') {
+        return jsonResponse({ ok: true, peer: samplePeer, inbound_token_once: 'jgp_once_123' }, 201);
+      }
+      if (method === 'GET' && path === '/v1/peers/peer_lab') {
+        return jsonResponse({ ok: true, peer: samplePeer });
+      }
+      if (method === 'PATCH' && path === '/v1/peers/peer_lab') {
+        return jsonResponse({ ok: true, peer: { ...samplePeer, enabled: false } });
+      }
+      if (method === 'POST' && path === '/v1/peers/peer_lab/rotate-token') {
+        return jsonResponse({ ok: true, peer: samplePeer, inbound_token_once: 'jgp_rotated_456' });
+      }
+      if (method === 'POST' && path === '/v1/peers/peer_lab/ping') {
+        return jsonResponse({ ok: true, reachable: true, http_status: 200, latency_ms: 12, peer: { ...samplePeer, last_latency_ms: 12 } });
+      }
+      if (method === 'POST' && path === '/v1/peers/peer_lab/message') {
+        return jsonResponse({ ok: true, exchange: sampleExchange, peer: samplePeer });
+      }
+      if (method === 'GET' && path === '/v1/peers/exchanges?direction=outbound&limit=10') {
+        return jsonResponse({ ok: true, exchanges: [sampleExchange], count: 1 });
+      }
+      if (method === 'GET' && path === '/v1/peers/peer_lab/exchanges?limit=5') {
+        return jsonResponse({ ok: true, exchanges: [sampleExchange], count: 1 });
+      }
+      if (method === 'DELETE' && path === '/v1/peers/peer_lab') {
+        return jsonResponse({ ok: true, peer_id: 'peer_lab', deleted: true });
+      }
+      return jsonResponse({ ok: false, error: 'unexpected ' + method + ' ' + path }, 500);
+    },
+  });
+
+  const listed = await rest.listPeers();
+  assert.equal(listed.peers.length, 1);
+  assert.equal(listed.summary.online, 1);
+
+  const created = await rest.createPeer({
+    name: 'Lab Mac Studio',
+    base_url: 'http://192.168.1.50:33418',
+    remote_bot_id: 'jaeger-lab',
+    local_bot_id: 'jaeger-main',
+    scope: 'dispatch',
+    outbound_token: 'secret_out',
+  });
+  assert.equal(created.peer.peer_id, 'peer_lab');
+  assert.equal(created.inbound_token_once, 'jgp_once_123');
+
+  const fetched = await rest.getPeer('peer_lab');
+  assert.equal(fetched.name, 'Lab Mac Studio');
+
+  const patched = await rest.updatePeer('peer_lab', { enabled: false });
+  assert.equal(patched.enabled, false);
+
+  const rotated = await rest.rotatePeerToken('peer_lab');
+  assert.equal(rotated.inbound_token_once, 'jgp_rotated_456');
+
+  const pinged = await rest.pingPeer('peer_lab');
+  assert.equal(pinged.reachable, true);
+  assert.equal(pinged.latency_ms, 12);
+
+  const sent = await rest.sendPeerMessage('peer_lab', { content: 'Sync status check', dispatch: true });
+  assert.equal(sent.ok, true);
+  assert.equal(sent.exchange.exchange_id, 'ex_1');
+
+  const allEx = await rest.listPeerExchanges({ direction: 'outbound', limit: 10 });
+  assert.equal(allEx.length, 1);
+  assert.equal(allEx[0].status, 'delivered');
+
+  const peerEx = await rest.listPeerExchanges({ peer_id: 'peer_lab', limit: 5 });
+  assert.equal(peerEx.length, 1);
+
+  const removed = await rest.deletePeer('peer_lab');
+  assert.equal(removed.deleted, true);
+
+  assert.equal(calls.length, 10);
+
+  await assert.rejects(rest.createPeer({ name: ' ', base_url: 'http://127.0.0.1:33418' }), /Peer name is required/);
+  await assert.rejects(rest.createPeer({ name: 'Lab', base_url: ' ' }), /base_url is required/);
+  await assert.rejects(rest.getPeer(' '), /Peer ID is required/);
+  await assert.rejects(rest.updatePeer('', { enabled: false }), /Peer ID is required/);
+  await assert.rejects(rest.deletePeer(' '), /Peer ID is required/);
+  await assert.rejects(rest.rotatePeerToken(''), /Peer ID is required/);
+  await assert.rejects(rest.pingPeer(' '), /Peer ID is required/);
+  await assert.rejects(rest.sendPeerMessage(' ', { content: 'hi' }), /Peer ID is required/);
+  await assert.rejects(rest.sendPeerMessage('peer_lab', { content: '  ' }), /Message content is required/);
+});
