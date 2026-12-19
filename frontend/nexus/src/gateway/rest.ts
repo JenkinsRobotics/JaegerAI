@@ -14,7 +14,7 @@
 //  - `GET  /health`                    -> `{ok, status, version, model, ...runtime_info}` (`routes_system_admin.py:58-81`)
 
 import { supportsPreferences, validPreferences, validBackup, validUsageAnalyticsInput, validUsageInsights, validPluginActionInput, validPluginSettingsResult } from './settings.ts';
-import type { PeerLinkRecord, PeerLinkSummary, PeerLinkListResult, PeerLinkCreateInput, PeerLinkCreateResult, PeerLinkPatchInput, PeerLinkPingResult, PeerExchangeRecord, PeerMessageInput, PeerMessageResult, BotDmMessage, BotDmSendInput, BotDmSendResult, BotDmThreadResult, BotExchangeRecord, BotExchangeSendInput, BotExchangeSendResult, BotPairExchangesResult, BotPendingQuestion, BotProfileRecord, BotUpsertInput, OpenAIResponseRecord, OpenAIResponseCreateInput, GatewayRunRecord, GatewayRunSubmitInput, GatewayRunCancelResult, WebPushVapidKey, WebPushSubscription, WebPushSubscriptionCreateInput, WebPushSubscriptionPatchInput, WebPushDelivery, WebPushSendInput, WebPushSendResult, InboundWakeRecord, InboundWakeCreateInput, InboundWakeCreateResult, WebPushStatusSnapshot, CatalogPluginEntry, InstalledPlugin, InstalledPluginsResult, PluginHookTestResult, PluginSettingField, PluginSettingFieldType, MonitoringInsights, ApprovalHistoryResult, AutoReviewConfig, AutoReviewDecisionRecord, AutoReviewTestInput, AutoReviewTestResult, ExecutionModeOption, ExecutionModeState, ExecutionModeUpdateInput, ResolvedApprovalRecord, UnattendedApprovalPolicy, ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardAttachment, TaskBoardAttachmentCreateInput, TaskBoardComment, TaskBoardCommentCreateInput, TaskBoardCommentKind, TaskBoardEvent, TaskBoardMoveAction, TaskBoardNotification, TaskBoardNotificationsResult, TaskBoardReview, TaskBoardReviewChecklistItem, TaskBoardReviewDecisionInput, TaskBoardReviewDecisionResult, TaskBoardReviewRequestInput, TaskBoardReviewRequestResult, TaskBoardReviewsResult, TaskBoardReviewStatus, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineControlsPatch, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventSource, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
+import type { VaultAuditEvent, VaultEntriesResult, VaultEntryCreateInput, VaultEntryKind, VaultEntryPatchInput, VaultEntryRecord, VaultRequestCreateInput, VaultRequestFulfillInput, VaultRequestFulfillResult, VaultRequestRecord, VaultRequestsResult, VaultRequestStatus, VaultSummary, PeerLinkRecord, PeerLinkSummary, PeerLinkListResult, PeerLinkCreateInput, PeerLinkCreateResult, PeerLinkPatchInput, PeerLinkPingResult, PeerExchangeRecord, PeerMessageInput, PeerMessageResult, BotDmMessage, BotDmSendInput, BotDmSendResult, BotDmThreadResult, BotExchangeRecord, BotExchangeSendInput, BotExchangeSendResult, BotPairExchangesResult, BotPendingQuestion, BotProfileRecord, BotUpsertInput, OpenAIResponseRecord, OpenAIResponseCreateInput, GatewayRunRecord, GatewayRunSubmitInput, GatewayRunCancelResult, WebPushVapidKey, WebPushSubscription, WebPushSubscriptionCreateInput, WebPushSubscriptionPatchInput, WebPushDelivery, WebPushSendInput, WebPushSendResult, InboundWakeRecord, InboundWakeCreateInput, InboundWakeCreateResult, WebPushStatusSnapshot, CatalogPluginEntry, InstalledPlugin, InstalledPluginsResult, PluginHookTestResult, PluginSettingField, PluginSettingFieldType, MonitoringInsights, ApprovalHistoryResult, AutoReviewConfig, AutoReviewDecisionRecord, AutoReviewTestInput, AutoReviewTestResult, ExecutionModeOption, ExecutionModeState, ExecutionModeUpdateInput, ResolvedApprovalRecord, UnattendedApprovalPolicy, ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardAttachment, TaskBoardAttachmentCreateInput, TaskBoardComment, TaskBoardCommentCreateInput, TaskBoardCommentKind, TaskBoardEvent, TaskBoardMoveAction, TaskBoardNotification, TaskBoardNotificationsResult, TaskBoardReview, TaskBoardReviewChecklistItem, TaskBoardReviewDecisionInput, TaskBoardReviewDecisionResult, TaskBoardReviewRequestInput, TaskBoardReviewRequestResult, TaskBoardReviewsResult, TaskBoardReviewStatus, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineControlsPatch, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventSource, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
 
 export interface RestClientOptions {
   /** Origin of the gateway, e.g. `http://127.0.0.1:33418`. */
@@ -2455,6 +2455,172 @@ export class RestClient {
       raw: isRecord(data) ? data : {},
     };
   }
+  /** G9: list local credential vault entries and summary (GET /v1/vault/entries). */
+  async listVaultEntries(opts?: {
+    kind?: VaultEntryKind;
+    site_domain?: string;
+    q?: string;
+    tag?: string;
+  }): Promise<VaultEntriesResult> {
+    const params = new URLSearchParams();
+    if (opts?.kind) params.set('kind', opts.kind);
+    if (opts?.site_domain && opts.site_domain.trim()) params.set('site_domain', opts.site_domain.trim());
+    if (opts?.q && opts.q.trim()) params.set('q', opts.q.trim());
+    if (opts?.tag && opts.tag.trim()) params.set('tag', opts.tag.trim());
+    const qs = params.toString();
+    const data = await this.call<Json>('GET', '/v1/vault/entries' + (qs ? '?' + qs : ''));
+    const raw = Array.isArray(data.entries) ? data.entries : [];
+    const entries = raw.map(toVaultEntryRecord).filter((r): r is VaultEntryRecord => r !== null);
+    return { entries, summary: toVaultSummary(data.summary, entries) };
+  }
+
+  /** G9: fetch one credential vault entry metadata record (GET /v1/vault/entries/{entry_id}). */
+  async getVaultEntry(entryId: string): Promise<VaultEntryRecord> {
+    const id = entryId.trim();
+    if (!id) throw new GatewayHttpError('Vault entry ID is required.', 400);
+    const data = await this.call<Json>('GET', '/v1/vault/entries/' + encodeURIComponent(id));
+    const entry = toVaultEntryRecord(data.entry);
+    if (!entry) throw new GatewayHttpError('Invalid vault entry payload.', 502);
+    return entry;
+  }
+
+  /** G9: create a credential vault entry (POST /v1/vault/entries). */
+  async createVaultEntry(input: VaultEntryCreateInput): Promise<VaultEntryRecord> {
+    const label = input.label.trim();
+    if (!label) throw new GatewayHttpError('Vault entry label is required.', 400);
+    const secrets: Record<string, string> = {};
+    for (const [k, v] of Object.entries(input.secrets || {})) {
+      const key = k.trim();
+      if (key && typeof v === 'string' && v.length > 0) secrets[key] = v;
+    }
+    if (Object.keys(secrets).length === 0) {
+      throw new GatewayHttpError('At least one non-empty secret field is required.', 400);
+    }
+    const body: Json = { label, secrets };
+    if (input.kind) body.kind = input.kind;
+    if (input.site_domain !== undefined) body.site_domain = input.site_domain;
+    if (input.username !== undefined) body.username = input.username;
+    if (input.tags !== undefined) body.tags = input.tags;
+    if (input.notes !== undefined) body.notes = input.notes;
+    if (input.entry_id !== undefined && input.entry_id.trim()) body.entry_id = input.entry_id.trim();
+    const data = await this.call<Json>('POST', '/v1/vault/entries', body);
+    const entry = toVaultEntryRecord(data.entry);
+    if (!entry) throw new GatewayHttpError('Invalid vault entry payload.', 502);
+    return entry;
+  }
+
+  /** G9: update credential vault entry metadata or rotate secrets (PATCH /v1/vault/entries/{entry_id}). */
+  async updateVaultEntry(entryId: string, patch: VaultEntryPatchInput): Promise<VaultEntryRecord> {
+    const id = entryId.trim();
+    if (!id) throw new GatewayHttpError('Vault entry ID is required.', 400);
+    const body: Json = {};
+    if (patch.label !== undefined) body.label = patch.label;
+    if (patch.kind !== undefined) body.kind = patch.kind;
+    if (patch.secrets !== undefined) body.secrets = patch.secrets;
+    if (patch.site_domain !== undefined) body.site_domain = patch.site_domain;
+    if (patch.username !== undefined) body.username = patch.username;
+    if (patch.tags !== undefined) body.tags = patch.tags;
+    if (patch.notes !== undefined) body.notes = patch.notes;
+    const data = await this.call<Json>('PATCH', '/v1/vault/entries/' + encodeURIComponent(id), body);
+    const entry = toVaultEntryRecord(data.entry);
+    if (!entry) throw new GatewayHttpError('Invalid vault entry payload.', 502);
+    return entry;
+  }
+
+  /** G9: delete a credential vault entry (DELETE /v1/vault/entries/{entry_id}). */
+  async deleteVaultEntry(entryId: string): Promise<{ entry_id: string; deleted: boolean }> {
+    const id = entryId.trim();
+    if (!id) throw new GatewayHttpError('Vault entry ID is required.', 400);
+    const data = await this.call<Json>('DELETE', '/v1/vault/entries/' + encodeURIComponent(id));
+    return { entry_id: text(data.entry_id) || id, deleted: data.deleted === true };
+  }
+
+  /** G9: list masked secret requests and summary (GET /v1/vault/requests). */
+  async listVaultRequests(opts?: {
+    status?: VaultRequestStatus;
+    limit?: number;
+  }): Promise<VaultRequestsResult> {
+    const params = new URLSearchParams();
+    if (opts?.status) params.set('status', opts.status);
+    if (opts?.limit !== undefined) params.set('limit', String(opts.limit));
+    const qs = params.toString();
+    const data = await this.call<Json>('GET', '/v1/vault/requests' + (qs ? '?' + qs : ''));
+    const raw = Array.isArray(data.requests) ? data.requests : [];
+    const requests = raw.map(toVaultRequestRecord).filter((r): r is VaultRequestRecord => r !== null);
+    return { requests, summary: toVaultSummary(data.summary, []) };
+  }
+
+  /** G9: fetch one masked secret request (GET /v1/vault/requests/{request_id}). */
+  async getVaultRequest(requestId: string): Promise<VaultRequestRecord> {
+    const id = requestId.trim();
+    if (!id) throw new GatewayHttpError('Vault request ID is required.', 400);
+    const data = await this.call<Json>('GET', '/v1/vault/requests/' + encodeURIComponent(id));
+    const req = toVaultRequestRecord(data.request);
+    if (!req) throw new GatewayHttpError('Invalid vault request payload.', 502);
+    return req;
+  }
+
+  /** G9: create a masked secret request (POST /v1/vault/requests). */
+  async createVaultRequest(input: VaultRequestCreateInput): Promise<VaultRequestRecord> {
+    const label = input.label.trim();
+    if (!label) throw new GatewayHttpError('Vault request label is required.', 400);
+    const body: Json = { label };
+    if (input.kind) body.kind = input.kind;
+    if (input.site_domain !== undefined) body.site_domain = input.site_domain;
+    if (input.reason !== undefined) body.reason = input.reason;
+    if (input.requested_by !== undefined) body.requested_by = input.requested_by;
+    if (input.session_id !== undefined) body.session_id = input.session_id;
+    if (input.fields !== undefined) body.fields = input.fields;
+    if (input.expires_in_seconds !== undefined) body.expires_in_seconds = input.expires_in_seconds;
+    const data = await this.call<Json>('POST', '/v1/vault/requests', body);
+    const req = toVaultRequestRecord(data.request);
+    if (!req) throw new GatewayHttpError('Invalid vault request payload.', 502);
+    return req;
+  }
+
+  /** G9: fulfill a pending masked secret request (POST /v1/vault/requests/{request_id}/fulfill). */
+  async fulfillVaultRequest(requestId: string, input: VaultRequestFulfillInput): Promise<VaultRequestFulfillResult> {
+    const id = requestId.trim();
+    if (!id) throw new GatewayHttpError('Vault request ID is required.', 400);
+    const secrets: Record<string, string> = {};
+    for (const [k, v] of Object.entries(input.secrets || {})) {
+      const key = k.trim();
+      if (key && typeof v === 'string' && v.length > 0) secrets[key] = v;
+    }
+    if (Object.keys(secrets).length === 0) {
+      throw new GatewayHttpError('At least one non-empty secret value is required to fulfill the request.', 400);
+    }
+    const body: Json = { secrets };
+    if (input.username !== undefined) body.username = input.username;
+    if (input.label !== undefined) body.label = input.label;
+    if (input.tags !== undefined) body.tags = input.tags;
+    if (input.notes !== undefined) body.notes = input.notes;
+    const data = await this.call<Json>('POST', '/v1/vault/requests/' + encodeURIComponent(id) + '/fulfill', body);
+    const request = toVaultRequestRecord(data.request);
+    const entry = toVaultEntryRecord(data.entry);
+    if (!request || !entry) throw new GatewayHttpError('Invalid vault fulfill payload.', 502);
+    return { request, entry };
+  }
+
+  /** G9: deny a pending masked secret request (POST /v1/vault/requests/{request_id}/deny). */
+  async denyVaultRequest(requestId: string, note = ''): Promise<VaultRequestRecord> {
+    const id = requestId.trim();
+    if (!id) throw new GatewayHttpError('Vault request ID is required.', 400);
+    const data = await this.call<Json>('POST', '/v1/vault/requests/' + encodeURIComponent(id) + '/deny', { note });
+    const req = toVaultRequestRecord(data.request);
+    if (!req) throw new GatewayHttpError('Invalid vault request payload.', 502);
+    return req;
+  }
+
+  /** G9: list recent vault audit events (GET /v1/vault/audit). */
+  async listVaultAudit(opts?: { limit?: number }): Promise<VaultAuditEvent[]> {
+    const params = new URLSearchParams();
+    if (opts?.limit !== undefined) params.set('limit', String(opts.limit));
+    const qs = params.toString();
+    const data = await this.call<Json>('GET', '/v1/vault/audit' + (qs ? '?' + qs : ''));
+    const raw = Array.isArray(data.events) ? data.events : [];
+    return raw.map(toVaultAuditEvent).filter((e): e is VaultAuditEvent => e !== null);
+  }
 }
 
 export function toEstopStatus(value: unknown): EstopStatus {
@@ -3460,5 +3626,115 @@ export function toBotExchangeRecord(raw: unknown): BotExchangeRecord | null {
     hops: num(raw.hops) ?? 0,
     hop_chain: toStringList(raw.hop_chain),
     status: text(raw.status) || 'sent',
+  };
+}
+
+const VALID_VAULT_KINDS = new Set<VaultEntryKind>(['login', 'api_key', 'token', 'note', 'custom']);
+const VALID_VAULT_STATUSES = new Set<VaultRequestStatus>(['pending', 'fulfilled', 'denied', 'expired']);
+
+function toVaultKind(value: unknown): VaultEntryKind {
+  const s = text(value).trim().toLowerCase() as VaultEntryKind;
+  return VALID_VAULT_KINDS.has(s) ? s : 'login';
+}
+
+function toVaultStatus(value: unknown): VaultRequestStatus {
+  const s = text(value).trim().toLowerCase() as VaultRequestStatus;
+  return VALID_VAULT_STATUSES.has(s) ? s : 'pending';
+}
+
+export function toVaultSummary(raw: unknown, fallbackEntries: VaultEntryRecord[]): VaultSummary {
+  if (!isRecord(raw)) {
+    const byKind: Record<string, number> = {};
+    for (const e of fallbackEntries) byKind[e.kind] = (byKind[e.kind] ?? 0) + 1;
+    return {
+      backend: 'unknown',
+      total_entries: fallbackEntries.length,
+      by_kind: byKind,
+      pending_requests: 0,
+    };
+  }
+  const byKind: Record<string, number> = {};
+  if (isRecord(raw.by_kind)) {
+    for (const [k, v] of Object.entries(raw.by_kind)) {
+      const n = num(v);
+      if (n !== null) byKind[k] = n;
+    }
+  }
+  return {
+    backend: text(raw.backend) || 'unknown',
+    total_entries: num(raw.total_entries) ?? fallbackEntries.length,
+    by_kind: byKind,
+    pending_requests: num(raw.pending_requests) ?? 0,
+  };
+}
+
+export function toVaultEntryRecord(raw: unknown): VaultEntryRecord | null {
+  if (!isRecord(raw)) return null;
+  const entryId = text(raw.entry_id).trim();
+  if (!entryId) return null;
+  const fieldNames = toStringList(raw.field_names);
+  const masked: Record<string, string> = {};
+  if (isRecord(raw.masked_fields)) {
+    for (const [k, v] of Object.entries(raw.masked_fields)) {
+      masked[k] = text(v) || '••••••••';
+    }
+  } else {
+    for (const f of fieldNames) masked[f] = '••••••••';
+  }
+  return {
+    entry_id: entryId,
+    label: text(raw.label) || entryId,
+    kind: toVaultKind(raw.kind),
+    site_domain: text(raw.site_domain),
+    username: text(raw.username),
+    field_names: fieldNames,
+    masked_fields: masked,
+    has_secret: raw.has_secret === true || fieldNames.length > 0,
+    tags: toStringList(raw.tags),
+    notes: text(raw.notes),
+    backend: text(raw.backend) || 'unknown',
+    created_at: num(raw.created_at) ?? 0,
+    updated_at: num(raw.updated_at) ?? 0,
+    last_used_at: num(raw.last_used_at),
+  };
+}
+
+export function toVaultRequestRecord(raw: unknown): VaultRequestRecord | null {
+  if (!isRecord(raw)) return null;
+  const requestId = text(raw.request_id).trim();
+  if (!requestId) return null;
+  const fields = toStringList(raw.fields);
+  return {
+    request_id: requestId,
+    label: text(raw.label) || requestId,
+    kind: toVaultKind(raw.kind),
+    site_domain: text(raw.site_domain),
+    reason: text(raw.reason),
+    requested_by: text(raw.requested_by) || 'agent',
+    session_id: text(raw.session_id),
+    fields: fields.length > 0 ? fields : ['password'],
+    status: toVaultStatus(raw.status),
+    entry_id: typeof raw.entry_id === 'string' && raw.entry_id.trim() ? raw.entry_id.trim() : null,
+    created_at: num(raw.created_at) ?? 0,
+    updated_at: num(raw.updated_at) ?? 0,
+    expires_at: num(raw.expires_at) ?? 0,
+    resolved_at: num(raw.resolved_at),
+    resolution_note: text(raw.resolution_note),
+  };
+}
+
+export function toVaultAuditEvent(raw: unknown): VaultAuditEvent | null {
+  if (!isRecord(raw)) return null;
+  const id = num(raw.id);
+  const eventType = text(raw.event_type).trim();
+  if (id === null || !eventType) return null;
+  return {
+    id,
+    event_type: eventType,
+    entry_id: typeof raw.entry_id === 'string' && raw.entry_id.trim() ? raw.entry_id.trim() : null,
+    request_id: typeof raw.request_id === 'string' && raw.request_id.trim() ? raw.request_id.trim() : null,
+    actor: text(raw.actor) || 'owner',
+    detail: text(raw.detail),
+    created_at: num(raw.created_at) ?? 0,
   };
 }

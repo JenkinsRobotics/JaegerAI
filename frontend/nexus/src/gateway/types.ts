@@ -473,6 +473,28 @@ export interface Gateway {
   listBotExchanges?(botId: string, peerId: string, opts?: { limit?: number }): Promise<BotPairExchangesResult>;
   /** G1/H22: send a direct bot-to-bot message (POST /v1/bots/message). */
   sendBotMessage?(input: BotExchangeSendInput): Promise<BotExchangeSendResult>;
+  /** G9: list local credential vault entries and summary (GET /v1/vault/entries). */
+  listVaultEntries?(opts?: { kind?: VaultEntryKind; site_domain?: string; q?: string; tag?: string }): Promise<VaultEntriesResult>;
+  /** G9: fetch one credential vault entry metadata record (GET /v1/vault/entries/{entry_id}). */
+  getVaultEntry?(entryId: string): Promise<VaultEntryRecord>;
+  /** G9: create a credential vault entry (POST /v1/vault/entries). */
+  createVaultEntry?(input: VaultEntryCreateInput): Promise<VaultEntryRecord>;
+  /** G9: update credential vault entry metadata or rotate secrets (PATCH /v1/vault/entries/{entry_id}). */
+  updateVaultEntry?(entryId: string, patch: VaultEntryPatchInput): Promise<VaultEntryRecord>;
+  /** G9: delete a credential vault entry and its secrets (DELETE /v1/vault/entries/{entry_id}). */
+  deleteVaultEntry?(entryId: string): Promise<{ entry_id: string; deleted: boolean }>;
+  /** G9: list masked secret requests and summary (GET /v1/vault/requests). */
+  listVaultRequests?(opts?: { status?: VaultRequestStatus; limit?: number }): Promise<VaultRequestsResult>;
+  /** G9: fetch one masked secret request (GET /v1/vault/requests/{request_id}). */
+  getVaultRequest?(requestId: string): Promise<VaultRequestRecord>;
+  /** G9: create a masked secret request (POST /v1/vault/requests). */
+  createVaultRequest?(input: VaultRequestCreateInput): Promise<VaultRequestRecord>;
+  /** G9: fulfill a pending masked secret request (POST /v1/vault/requests/{request_id}/fulfill). */
+  fulfillVaultRequest?(requestId: string, input: VaultRequestFulfillInput): Promise<VaultRequestFulfillResult>;
+  /** G9: deny a pending masked secret request (POST /v1/vault/requests/{request_id}/deny). */
+  denyVaultRequest?(requestId: string, note?: string): Promise<VaultRequestRecord>;
+  /** G9: list recent vault audit events (GET /v1/vault/audit). */
+  listVaultAudit?(opts?: { limit?: number }): Promise<VaultAuditEvent[]>;
   /** Current execution mode and local JEV Auto-review policy (`GET /v1/execution-mode`). */
   getExecutionMode?(): Promise<ExecutionModeState>;
   /** Update execution mode and/or local JEV Auto-review policy (`PUT /v1/execution-mode`). */
@@ -1748,4 +1770,114 @@ export interface BotExchangeSendResult {
   ok: boolean;
   exchange: BotExchangeRecord | null;
   raw: Record<string, unknown>;
+}
+
+export type VaultEntryKind = 'login' | 'api_key' | 'token' | 'note' | 'custom';
+export type VaultRequestStatus = 'pending' | 'fulfilled' | 'denied' | 'expired';
+
+export interface VaultSummary {
+  backend: string;
+  total_entries: number;
+  by_kind: Record<string, number>;
+  pending_requests: number;
+}
+
+export interface VaultEntryRecord {
+  entry_id: string;
+  label: string;
+  kind: VaultEntryKind;
+  site_domain: string;
+  username: string;
+  field_names: string[];
+  masked_fields: Record<string, string>;
+  has_secret: boolean;
+  tags: string[];
+  notes: string;
+  backend: string;
+  created_at: number;
+  updated_at: number;
+  last_used_at: number | null;
+}
+
+export interface VaultEntriesResult {
+  entries: VaultEntryRecord[];
+  summary: VaultSummary;
+}
+
+export interface VaultEntryCreateInput {
+  label: string;
+  secrets: Record<string, string>;
+  kind?: VaultEntryKind;
+  site_domain?: string;
+  username?: string;
+  tags?: string[];
+  notes?: string;
+  entry_id?: string;
+}
+
+export interface VaultEntryPatchInput {
+  label?: string;
+  kind?: VaultEntryKind;
+  secrets?: Record<string, string>;
+  site_domain?: string;
+  username?: string;
+  tags?: string[];
+  notes?: string;
+}
+
+export interface VaultRequestRecord {
+  request_id: string;
+  label: string;
+  kind: VaultEntryKind;
+  site_domain: string;
+  reason: string;
+  requested_by: string;
+  session_id: string;
+  fields: string[];
+  status: VaultRequestStatus;
+  entry_id: string | null;
+  created_at: number;
+  updated_at: number;
+  expires_at: number;
+  resolved_at: number | null;
+  resolution_note: string;
+}
+
+export interface VaultRequestsResult {
+  requests: VaultRequestRecord[];
+  summary: VaultSummary;
+}
+
+export interface VaultRequestCreateInput {
+  label: string;
+  kind?: VaultEntryKind;
+  site_domain?: string;
+  reason?: string;
+  requested_by?: string;
+  session_id?: string;
+  fields?: string[];
+  expires_in_seconds?: number;
+}
+
+export interface VaultRequestFulfillInput {
+  secrets: Record<string, string>;
+  username?: string;
+  label?: string;
+  tags?: string[];
+  notes?: string;
+}
+
+export interface VaultRequestFulfillResult {
+  request: VaultRequestRecord;
+  entry: VaultEntryRecord;
+}
+
+export interface VaultAuditEvent {
+  id: number;
+  event_type: string;
+  entry_id: string | null;
+  request_id: string | null;
+  actor: string;
+  detail: string;
+  created_at: number;
 }
