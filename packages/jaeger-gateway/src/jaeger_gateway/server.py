@@ -48,6 +48,8 @@ from .routes_web_push import WEB_PUSH_KEY, register_web_push_routes
 from .web_push import WebPushService
 from .routes_peers import PEER_LINKS_KEY, register_peer_routes
 from .peer_links import PeerLinkService
+from .routes_vault import VAULT_KEY, register_vault_routes
+from .vault import VaultService
 from .routes_settings import register_settings_routes
 from .routes_navigation import register_navigation_routes
 from .routes_market_sidebar import register_market_sidebar_routes
@@ -126,6 +128,7 @@ def create_gateway_app(
     plugin_runtime: PluginRuntime | None = None,
     web_push_service: WebPushService | None = None,
     peer_link_service: PeerLinkService | None = None,
+    vault_service: VaultService | None = None,
     reminder_store: Any = None,
     avatar_packs_provider: Callable[[], dict[str, Any]] | None = None,
     characters_getter: Callable[[], dict[str, Any]] | None = None,
@@ -358,6 +361,9 @@ def create_gateway_app(
     peer_links = peer_link_service or PeerLinkService(store.db_path.parent / "peer_links.db")
     app[PEER_LINKS_KEY] = peer_links
     register_peer_routes(app, peer_links=peer_links, store=store, coordinator=coordinator, global_bus=global_bus, governor=governor)
+    vault = vault_service or VaultService(store.db_path.parent / "vault.db")
+    app[VAULT_KEY] = vault
+    register_vault_routes(app, vault=vault, global_bus=global_bus)
     register_runs_ws_routes(
         app, store=store, coordinator=coordinator, hub=hub, global_bus=global_bus, evidence_store=evidence_store,
         browser_grant=browser_grant, browser_stop=browser_stop,
