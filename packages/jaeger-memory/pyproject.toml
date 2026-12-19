@@ -7,7 +7,7 @@ name = "jaeger-memory"
 version = "0.1.0"
 description = "SQLite checkpoints & memory, disk tool-output offloading, pure context assembly, tiered compaction, and isolated git snapshots."
 requires-python = ">=3.11"
-dependencies = ["jaeger-contracts", "jaeger-authority"]
+dependencies = ["jaeger-contracts", "jaeger-authority", "jaeger-macos"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
